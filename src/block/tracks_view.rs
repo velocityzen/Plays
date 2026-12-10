@@ -126,7 +126,7 @@ fn add_file_row(kind: TrackKind, theme: &Theme, cx: &Context<BlockView>) -> Div 
 }
 
 /// The command that plays a track of `kind`.
-fn select_command(kind: TrackKind) -> &'static str {
+pub(super) fn select_command(kind: TrackKind) -> &'static str {
     match kind {
         TrackKind::Video => "block.video.select_track",
         TrackKind::Audio => "block.audio.select_track",

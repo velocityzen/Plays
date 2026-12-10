@@ -122,11 +122,16 @@ pub const COMMANDS: &[Spec] = &[
         "window.close",
         "Close Window",
         "Close the window and the files in it; with none named, the window in front, \
-         Settings and About too.",
+         Settings, About and a block's console window too.",
         Scope::AnyWindow,
         close,
     )
-    .tells(&["block.closed", "window.closed", "window.active_changed"])
+    .tells(&[
+        "block.closed",
+        "window.closed",
+        "window.active_changed",
+        "block.console.window.off",
+    ])
     // ⌘W closes the file in front, and this where there's none.
     .keys(&["secondary-alt-w", "secondary-w"]),
     Spec::custom(

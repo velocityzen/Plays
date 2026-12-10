@@ -1,0 +1,334 @@
+use gpui::{Entity, SharedString, TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::api::{self, Invocation};
+use crate::media::tracks::TrackKind;
+use crate::testing::{self, click, fixture, scroll_to, shows};
+
+/// The app with a block playing `file` and its console window open, in
+/// front: the player window's context, the block, and the console's.
+fn console_of(
+    cx: &mut TestAppContext,
+    file: &str,
+) -> (VisualTestContext, Entity<Block>, VisualTestContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture(file)], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    run(&mut cx, &block, "block.console.window.on", Value::Null);
+    let handle = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<ConsoleWindowView>())
+        .expect("a console window");
+    let mut console = VisualTestContext::from_window(handle.into(), &cx);
+    console.update(|window, _| window.activate_window());
+    console.run_until_parked();
+    (cx, block, console)
+}
+
+/// Run `command` on `block`, given `args`.
+fn run(cx: &mut VisualTestContext, block: &Entity<Block>, command: &str, args: Value) {
+    let name = block.read_with(cx, |block, _| block.id().to_string());
+    TestAppContext::update(cx, |cx| {
+        api::run(Invocation::new(command).with_args(args).on_block(name), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// What's drawn of the text in the element tagged `selector`.
+fn text_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {
+    let bounds = testing::find(cx, selector);
+    testing::painted(cx)
+        .into_iter()
+        .filter(|(_, at)| bounds.contains(&at.center()))
+        .map(|(text, _)| text.to_string())
+        .collect()
+}
+
+/// Whether `text` is drawn anywhere in the window.
+fn drawn(cx: &mut VisualTestContext, text: &str) -> bool {
+    testing::painted(cx).iter().any(|(drawn, _)| drawn == text)
+}
+
+/// The console window's title, as last set.
+fn title(cx: &VisualTestContext) -> SharedString {
+    let view = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<ConsoleWindowView>())
+        .expect("a console window");
+    view.read_with(cx, |view, _| view.title.clone()).unwrap()
+}
+
+/// Let the window catch up with what changed elsewhere, as it does on its
+/// own while open.
+fn refreshed(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(REFRESH);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn says_what_the_console_says_under_a_heading_each(cx: &mut TestAppContext) {
+    let (_, block, mut console) = console_of(cx, "clip-languages.mkv");
+    for heading in ["File", "Video", "Audio", "Subtitles"] {
+        assert!(drawn(&mut console, heading), "{heading}");
+    }
+    for label in ["Format", "Time", "Decoder", "Shown", "Output", DELAY] {
+        assert!(drawn(&mut console, label), "{label}");
+    }
+    assert_eq!(title(&console), "Console — clip-languages.mkv");
+    let shows_console = block.read_with(&console, |block, _| block.shows_console());
+    assert!(!shows_console, "and nothing over the video");
+}
+
+#[gpui::test]
+fn picks_its_tracks_and_adds_files(cx: &mut TestAppContext) {
+    let (_, block, mut console) = console_of(cx, "clip-languages.mkv");
+    let picked = |console: &mut VisualTestContext, kind| {
+        block.read_with(console, |block, _| block.picked(kind))
+    };
+    assert_eq!(picked(&mut console, TrackKind::Audio), Some(1));
+    assert!(shows(&mut console, "audio-track-1") && shows(&mut console, "audio-track-2"));
+    assert!(testing::checked(&mut console, "audio-track-1"));
+    assert!(!testing::checked(&mut console, "audio-track-2"));
+    assert!(
+        !shows(&mut console, "video-track-1"),
+        "one video track, nothing to pick"
+    );
+
+    scroll_to(&mut console, "audio-track-2");
+    click(&mut console, "audio-track-2");
+    let switched = testing::wait_until(&mut console, |cx| {
+        block.read_with(cx, |block, _| block.picked(TrackKind::Audio)) == Some(2)
+    });
+    assert!(switched, "the other sound plays");
+    refreshed(&mut console);
+    assert!(
+        testing::checked(&mut console, "audio-track-2"),
+        "checked as it plays"
+    );
+    assert!(!testing::checked(&mut console, "audio-track-1"));
+
+    scroll_to(&mut console, "subtitles-track-2");
+    click(&mut console, "subtitles-track-2");
+    let shown = testing::wait_until(&mut console, |cx| {
+        block.read_with(cx, |block, _| block.picked(TrackKind::Subtitle)) == Some(2)
+    });
+    assert!(shown, "subtitles show");
+    scroll_to(&mut console, "subtitles-track-off");
+    click(&mut console, "subtitles-track-off");
+    let off = testing::wait_until(&mut console, |cx| {
+        block
+            .read_with(cx, |block, _| block.picked(TrackKind::Subtitle))
+            .is_none()
+    });
+    assert!(off, "and hide");
+
+    let name = block.read_with(&console, |block, _| block.id().to_string());
+    console.update(|_, cx| api::intercept(cx));
+    for (button, command) in [
+        ("add-audio-file", "block.audio.add_file"),
+        ("add-subtitle-file", "block.subtitles.add_file"),
+    ] {
+        scroll_to(&mut console, button);
+        click(&mut console, button);
+        console.run_until_parked();
+        assert_eq!(
+            console.update(|_, cx| api::recorded(cx)),
+            [Invocation::new(command)
+                .with_args(Value::Null)
+                .on_block(&name)],
+            "{button} asks for a file"
+        );
+    }
+}
+
+#[gpui::test]
+fn fits_reshapes_and_crops_its_picture(cx: &mut TestAppContext) {
+    let (_, block, mut console) = console_of(cx, "clip.mp4");
+    let picture = |console: &mut VisualTestContext| {
+        block.read_with(console, |block, _| {
+            let adjustments = block.adjustments();
+            (
+                block.fit(),
+                adjustments.aspect.map(|ratio| ratio.name),
+                adjustments.crop.map(|ratio| ratio.name),
+            )
+        })
+    };
+    assert_eq!(picture(&mut console), (VideoFit::Fit, None, None));
+
+    click(&mut console, "fit-Fill");
+    click(&mut console, "aspect-ratio-16:9");
+    click(&mut console, "crop-2.39:1");
+    console.run_until_parked();
+    assert_eq!(
+        picture(&mut console),
+        (VideoFit::Fill, Some("16:9"), Some("2.39:1"))
+    );
+
+    click(&mut console, "fit-Fit");
+    click(&mut console, "aspect-ratio-Original");
+    click(&mut console, "crop-None");
+    console.run_until_parked();
+    assert_eq!(picture(&mut console), (VideoFit::Fit, None, None), "back");
+}
+
+#[gpui::test]
+fn moves_the_delays_earlier_later_and_back(cx: &mut TestAppContext) {
+    let (_, block, mut console) = console_of(cx, "clip-languages.mkv");
+    // In milliseconds: they're kept as f32.
+    let delays = |console: &mut VisualTestContext| {
+        block.read_with(console, |block, _| {
+            let player = block.player();
+            let ms = |seconds: f64| (seconds * 1000.0).round() as i64;
+            (ms(player.audio_delay()), ms(player.subtitle_delay()))
+        })
+    };
+    assert_eq!(text_in(&mut console, "audio-delay"), ["+0.00 s"]);
+    assert!(
+        !shows(&mut console, "subtitles-delay"),
+        "subtitles that don't show have none"
+    );
+
+    // At none, Reset does nothing.
+    console.update(|_, cx| api::record(cx));
+    scroll_to(&mut console, "audio-reset-delay");
+    click(&mut console, "audio-reset-delay");
+    console.run_until_parked();
+    assert_eq!(console.update(|_, cx| api::recorded(cx)), []);
+
+    click(&mut console, "audio-later");
+    click(&mut console, "audio-later");
+    click(&mut console, "audio-earlier");
+    console.run_until_parked();
+    assert_eq!(delays(&mut console).0, 50);
+    assert_eq!(text_in(&mut console, "audio-delay"), ["+0.05 s"]);
+    click(&mut console, "audio-reset-delay");
+    console.run_until_parked();
+    assert_eq!(delays(&mut console).0, 0, "back");
+
+    scroll_to(&mut console, "subtitles-track-1");
+    click(&mut console, "subtitles-track-1");
+    let shown = testing::wait_until(&mut console, |cx| {
+        block.read_with(cx, |block, _| block.picked(TrackKind::Subtitle)) == Some(1)
+    });
+    assert!(shown);
+    refreshed(&mut console);
+    console.update(|_, cx| api::recorded(cx));
+    scroll_to(&mut console, "subtitles-reset-delay");
+    click(&mut console, "subtitles-reset-delay");
+    console.run_until_parked();
+    assert_eq!(
+        console.update(|_, cx| api::recorded(cx)),
+        [],
+        "none to undo"
+    );
+    scroll_to(&mut console, "subtitles-earlier");
+    click(&mut console, "subtitles-earlier");
+    console.run_until_parked();
+    assert_eq!(delays(&mut console).1, -100);
+    assert_eq!(text_in(&mut console, "subtitles-delay"), ["-0.1 s"]);
+    click(&mut console, "subtitles-reset-delay");
+    console.run_until_parked();
+    assert_eq!(delays(&mut console).1, 0);
+}
+
+#[gpui::test]
+fn keeps_up_with_what_changes_elsewhere(cx: &mut TestAppContext) {
+    let (mut player, block, mut console) = console_of(cx, "clip-languages.mkv");
+    run(&mut player, &block, "block.audio.later", Value::Null);
+    run(
+        &mut player,
+        &block,
+        "block.rename",
+        json!({"label": "Intro"}),
+    );
+    refreshed(&mut console);
+    assert_eq!(text_in(&mut console, "audio-delay"), ["+0.05 s"]);
+    assert_eq!(title(&console), "Console — Intro", "named as it is");
+}
+
+#[gpui::test]
+fn a_sound_file_has_no_picture_or_tracks_to_change(cx: &mut TestAppContext) {
+    let (_, _, mut console) = console_of(cx, "tone.m4a");
+    assert!(drawn(&mut console, "Audio"));
+    assert!(!drawn(&mut console, "Video") && !drawn(&mut console, "Subtitles"));
+    for none in [
+        "fit",
+        "aspect-ratio",
+        "crop",
+        "audio-track-1",
+        "add-audio-file",
+        "add-subtitle-file",
+    ] {
+        assert!(!shows(&mut console, none), "{none}");
+    }
+    assert!(
+        shows(&mut console, "audio-delay"),
+        "its sound's delay changes"
+    );
+}
+
+#[gpui::test]
+fn a_video_with_no_sound_or_subtitles_can_take_them_from_files(cx: &mut TestAppContext) {
+    let (_, block, mut console) = console_of(cx, "clip-ip.mkv");
+    for heading in ["Audio", "Subtitles"] {
+        assert!(drawn(&mut console, heading), "{heading}");
+    }
+    assert!(drawn(&mut console, "None") && drawn(&mut console, "Off"));
+    assert!(
+        !shows(&mut console, "audio-delay") && !shows(&mut console, "subtitles-delay"),
+        "nothing to delay"
+    );
+    assert!(
+        !shows(&mut console, "audio-track-1") && !shows(&mut console, "subtitles-track-off"),
+        "no tracks to pick"
+    );
+    assert!(!drawn(&mut console, "Audio tracks") && !drawn(&mut console, "Subtitles tracks"));
+
+    let name = block.read_with(&console, |block, _| block.id().to_string());
+    console.update(|_, cx| api::intercept(cx));
+    scroll_to(&mut console, "add-audio-file");
+    click(&mut console, "add-audio-file");
+    scroll_to(&mut console, "add-subtitle-file");
+    click(&mut console, "add-subtitle-file");
+    console.run_until_parked();
+    assert_eq!(
+        console.update(|_, cx| api::recorded(cx)),
+        [
+            Invocation::new("block.audio.add_file")
+                .with_args(Value::Null)
+                .on_block(&name),
+            Invocation::new("block.subtitles.add_file")
+                .with_args(Value::Null)
+                .on_block(&name),
+        ]
+    );
+}
+
+#[gpui::test]
+fn lists_tracks_only_where_theres_a_choice(cx: &mut TestAppContext) {
+    let (_, _, mut console) = console_of(cx, "clip-subs.mkv");
+    for one in ["video-track-1", "audio-track-1"] {
+        assert!(
+            !shows(&mut console, one),
+            "{one}: the one track, nothing to pick"
+        );
+    }
+    assert!(!drawn(&mut console, "Audio tracks"));
+    for listed in ["subtitles-track-off", "subtitles-track-1", "add-audio-file"] {
+        assert!(shows(&mut console, listed), "{listed}");
+    }
+    assert!(drawn(&mut console, "Subtitles tracks"));
+}

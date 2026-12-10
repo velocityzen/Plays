@@ -580,6 +580,40 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.console.off"])
     .keywords(&["info", "stats", "codec", "debug"]),
+    Spec::custom(
+        "block.console.window.toggle",
+        "Show/Hide Console Window",
+        "Show what the block's file is and how it plays in a window of its own, beside the \
+         one it's in, where its tracks, picture and delays change too; or close it.",
+        Scope::Block,
+        |_, target, cx| turn_console_window(Switch::Toggle, target, cx),
+    )
+    .tells(&["block.console.window.on", "block.console.window.off"])
+    .keywords(CONSOLE_WINDOW)
+    .keys(&["alt-~", "alt-`"])
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.shows_console_window()))
+    }),
+    Spec::custom(
+        "block.console.window.on",
+        "Show Console Window",
+        "Show what the block's file is and how it plays in a window of its own, beside the \
+         one it's in, where its tracks, picture and delays change too; one open comes to the \
+         front.",
+        Scope::Block,
+        |_, target, cx| turn_console_window(Switch::On, target, cx),
+    )
+    .tells(&["block.console.window.on"])
+    .keywords(CONSOLE_WINDOW),
+    Spec::custom(
+        "block.console.window.off",
+        "Close Console Window",
+        "Close the block's console window, unless it's closed already.",
+        Scope::Block,
+        |_, target, cx| turn_console_window(Switch::Off, target, cx),
+    )
+    .tells(&["block.console.window.off"])
+    .keywords(CONSOLE_WINDOW),
     video::BLOCK_FIT,
     video::BLOCK_FIT_TOGGLE,
 ];
@@ -646,6 +680,17 @@ pub const EVENTS: &[EventKind] = &[
         &[],
     ),
     EventKind::block(
+        "block.console.window.on",
+        "A block's console window opened.",
+        &[],
+    ),
+    EventKind::block(
+        "block.console.window.off",
+        "A block's console window closed, while the block stays.",
+        &[],
+    )
+    .causes(&["the window's own close button"]),
+    EventKind::block(
         "block.ui.on",
         "A panel showed over a block's video, where none did.",
         &[],
@@ -704,6 +749,26 @@ pub const EVENTS: &[EventKind] = &[
 ];
 
 /// Close the block named, or the one keys go to.
+/// What the console window is looked for by.
+const CONSOLE_WINDOW: &[&str] = &[
+    "info",
+    "stats",
+    "codec",
+    "inspector",
+    "tracks",
+    "delay",
+    "aspect ratio",
+    "crop",
+];
+
+/// Open the console window of the block named, or the one keys go to, or
+/// close it, as `switch` says.
+fn turn_console_window(switch: Switch, target: &Target, cx: &mut App) -> Outcome {
+    let (window, block) = target::block(target, cx)?;
+    crate::block::turn_console_window(&block, window.into(), |open| switch.turn(open), cx);
+    done()
+}
+
 fn close(_: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let id = Entity::entity_id(&block);

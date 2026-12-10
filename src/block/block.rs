@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task};
+use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task, WindowHandle};
 
 use self::osd::Osd;
 use self::playback::Playback;
+use super::console_window_view::ConsoleWindowView;
 use super::playlist::Playlist;
 use crate::api::events::cues;
 use crate::api::{self, Invocation, Run};
@@ -43,6 +44,8 @@ pub(super) mod cast;
 pub(super) mod commands;
 #[path = "console.rs"]
 pub(super) mod console;
+#[path = "console_window.rs"]
+pub(super) mod console_window;
 #[path = "failed.rs"]
 pub(super) mod failed;
 #[path = "inspect.rs"]
@@ -140,6 +143,8 @@ pub struct Block {
     upscaling: Upscaling,
     /// The console, while it shows: what keeps it up to date.
     console: Option<Task<()>>,
+    /// The console's window of its own, while it's open.
+    console_window: Option<WindowHandle<ConsoleWindowView>>,
     /// Picture in Picture, as the view drawing it says.
     picture_in_picture: PictureInPicture,
     /// The output it plays through of its own, picked for it, instead of
@@ -310,6 +315,7 @@ impl Block {
             fit: settings.video_fit,
             upscaling: settings.upscaling,
             console: None,
+            console_window: None,
             picture_in_picture: PictureInPicture::Closed,
             sound: None,
             screen_sound: None,

@@ -44,7 +44,7 @@ fn heard_here(id: &str, kind: &str) -> bool {
 }
 
 /// Events commands tell that can't be heard here, and why.
-const NOT_HEARD: [(&str, &str, &str); 14] = [
+const NOT_HEARD: [(&str, &str, &str); 15] = [
     (
         "block.picture_in_picture.toggle",
         "block.picture_in_picture.on",
@@ -114,6 +114,11 @@ const NOT_HEARD: [(&str, &str, &str); 14] = [
         "output.set_device",
         "output.route_changed",
         "tests play no sound, so it goes nowhere",
+    ),
+    (
+        "window.close",
+        "block.console.window.off",
+        "a player window is in front here, not a console window",
     ),
 ];
 

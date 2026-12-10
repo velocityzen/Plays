@@ -1,6 +1,7 @@
 //! The console: what plays in a block, stream by stream as the file has
 //! them, and how playback is going, kept up to date while it shows. `~`
-//! shows and hides it on the block in front.
+//! shows and hides it on the block in front; ⌥~ shows it in a window of
+//! its own (`console_window`).
 
 use gpui::Context;
 
@@ -15,7 +16,23 @@ use crate::time::Seconds;
 use crate::ui::theme::console::REFRESH;
 
 /// A line of the console: what it is about, and what is known.
-type Row = (&'static str, String);
+pub(in crate::block) type Row = (&'static str, String);
+
+/// What a group of the console's lines is about, in the order they're
+/// shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::block) enum Topic {
+    File,
+    Video,
+    Audio,
+    Subtitles,
+}
+
+/// A group of the console's lines, and what it's about.
+pub(in crate::block) type Section = (Topic, Vec<Row>);
+
+/// What the line of the sound's delay, or the subtitles', is about.
+pub(in crate::block) const DELAY: &str = "Delay";
 
 impl Block {
     pub fn shows_console(&self) -> bool {
@@ -43,6 +60,25 @@ impl Block {
             })),
         };
         cx.notify();
+    }
+
+    /// The console's lines, in groups, as what it plays says now.
+    pub(in crate::block) fn console_sections(&self) -> Vec<Section> {
+        let player = self.player();
+        let info = player.info();
+        sections(&Facts {
+            source: player.source().to_string(),
+            info: info.as_deref(),
+            stats: player.stats(),
+            position: player.position(),
+            duration: player.duration().filter(|_| !player.is_live()),
+            picture: player.frame().map(|frame| describe(&frame)),
+            output_rate: player.mixer().map(|mixer| mixer.sample_rate()),
+            audio_delay: player.audio_delay(),
+            subtitle_delay: player.subtitle_delay(),
+            buffering: player.is_buffering(),
+            network: player.is_network(),
+        })
     }
 }
 
@@ -73,21 +109,21 @@ pub(in crate::block) fn describe(picture: &Picture) -> (&'static str, (u32, u32)
 
 /// The console's lines, in groups: the file, its video, its sound, its
 /// subtitles.
-pub(in crate::block) fn sections(facts: &Facts) -> Vec<Vec<Row>> {
+pub(in crate::block) fn sections(facts: &Facts) -> Vec<Section> {
     let mut file = vec![("File", facts.source.clone())];
     let Some(info) = facts.info else {
         file.push(("State", "Opening…".to_owned()));
-        return vec![file];
+        return vec![(Topic::File, file)];
     };
     file.extend(file_rows(facts, info));
-    let mut sections = vec![file];
+    let mut sections = vec![(Topic::File, file)];
     if let Some(video) = &info.video_details {
-        sections.push(video_rows(facts, info, video));
+        sections.push((Topic::Video, video_rows(facts, info, video)));
     }
     if let Some(audio) = &info.audio_details {
-        sections.push(audio_rows(facts, info, audio));
+        sections.push((Topic::Audio, audio_rows(facts, info, audio)));
     }
-    sections.extend(subtitle_rows(facts, info));
+    sections.extend(subtitle_rows(facts, info).map(|rows| (Topic::Subtitles, rows)));
     sections
 }
 
@@ -251,7 +287,7 @@ fn audio_rows(facts: &Facts, info: &MediaInfo, audio: &AudioDetails) -> Vec<Row>
         .unwrap_or_default();
     output.push(format!("{:.2} s queued", facts.stats.queued_audio));
     rows.push(("Output", joined(output)));
-    rows.push(("Delay", seconds(facts.audio_delay, 2)));
+    rows.push((DELAY, seconds(facts.audio_delay, 2)));
     rows
 }
 
@@ -268,7 +304,7 @@ fn subtitle_rows(facts: &Facts, info: &MediaInfo) -> Option<Vec<Row>> {
             .map_or(1, |at| at + 1);
         vec![
             ("Subtitles", joined([track.label(number), track.detail()])),
-            ("Delay", seconds(facts.subtitle_delay, 1)),
+            (DELAY, seconds(facts.subtitle_delay, 1)),
         ]
     })
 }

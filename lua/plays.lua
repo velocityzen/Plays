@@ -152,6 +152,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.picture_in_picture.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.picture_in_picture.off?, string?
 ---@overload fun(event: "block.console.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.on?, string?
 ---@overload fun(event: "block.console.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.off?, string?
+---@overload fun(event: "block.console.window.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.window.on?, string?
+---@overload fun(event: "block.console.window.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.window.off?, string?
 ---@overload fun(event: "block.ui.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.ui.on?, string?
 ---@overload fun(event: "block.ui.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.ui.off?, string?
 ---@overload fun(event: "block.controls.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.controls.on?, string?
@@ -245,6 +247,8 @@ function plays.mark() end
 ---@overload fun(event: "block.picture_in_picture.off", handler: fun(ctx: plays.Context, event: plays.Event.block.picture_in_picture.off))
 ---@overload fun(event: "block.console.on", handler: fun(ctx: plays.Context, event: plays.Event.block.console.on))
 ---@overload fun(event: "block.console.off", handler: fun(ctx: plays.Context, event: plays.Event.block.console.off))
+---@overload fun(event: "block.console.window.on", handler: fun(ctx: plays.Context, event: plays.Event.block.console.window.on))
+---@overload fun(event: "block.console.window.off", handler: fun(ctx: plays.Context, event: plays.Event.block.console.window.off))
 ---@overload fun(event: "block.ui.on", handler: fun(ctx: plays.Context, event: plays.Event.block.ui.on))
 ---@overload fun(event: "block.ui.off", handler: fun(ctx: plays.Context, event: plays.Event.block.ui.off))
 ---@overload fun(event: "block.controls.on", handler: fun(ctx: plays.Context, event: plays.Event.block.controls.on))
@@ -476,6 +480,9 @@ function plays.exec.start(argv, options) end
 ---| "block.console.toggle" # Show/Hide Console
 ---| "block.console.on" # Show Console
 ---| "block.console.off" # Hide Console
+---| "block.console.window.toggle" # Show/Hide Console Window
+---| "block.console.window.on" # Show Console Window
+---| "block.console.window.off" # Close Console Window
 ---| "block.fit" # Fit or Fill
 ---| "block.fit.toggle" # Fit/Fill
 ---| "block.playback.play_pause" # Play/Pause
@@ -756,6 +763,8 @@ function plays.exec.start(argv, options) end
 ---| "block.picture_in_picture.off" # A block plays in its block again, not in the small window.
 ---| "block.console.on" # What a block's file is and how it plays showed over its picture.
 ---| "block.console.off" # What a block's file is and how it plays hid.
+---| "block.console.window.on" # A block's console window opened.
+---| "block.console.window.off" # A block's console window closed, while the block stays.
 ---| "block.ui.on" # A panel showed over a block's video, where none did.
 ---| "block.ui.off" # Every panel over a block's video hid.
 ---| "block.controls.on" # The seek bar and buttons at the bottom of a block showed.
@@ -1931,6 +1940,7 @@ end
 
 do
   ---@class plays.block.console
+  ---@field window plays.block.console.window
   local node = {}
 
   ---**Show/Hide Console**
@@ -1952,6 +1962,35 @@ do
   ---**Hide Console**
   ---
   ---Hide what the block's file is and how it plays, unless it's hidden already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
+end
+
+do
+  ---@class plays.block.console.window
+  local node = {}
+
+  ---**Show/Hide Console Window**
+  ---
+  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; or close it.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Show Console Window**
+  ---
+  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; one open comes to the front.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Close Console Window**
+  ---
+  ---Close the block's console window, unless it's closed already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2950,7 +2989,7 @@ do
 
   ---**Close Window**
   ---
-  ---Close the window and the files in it; with none named, the window in front, Settings and About too.
+  ---Close the window and the files in it; with none named, the window in front, Settings, About and a block's console window too.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4047,6 +4086,7 @@ end
 
 do
   ---@class plays.Block.console
+  ---@field window plays.Block.console.window
   local node = {}
 
   ---**Show/Hide Console**
@@ -4066,6 +4106,32 @@ do
   ---**Hide Console**
   ---
   ---Hide what the block's file is and how it plays, unless it's hidden already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+end
+
+do
+  ---@class plays.Block.console.window
+  local node = {}
+
+  ---**Show/Hide Console Window**
+  ---
+  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; or close it.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Show Console Window**
+  ---
+  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; one open comes to the front.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Close Console Window**
+  ---
+  ---Close the block's console window, unless it's closed already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4778,6 +4844,8 @@ do
   ---@overload fun(event: "picture_in_picture.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.picture_in_picture.off?, string?
   ---@overload fun(event: "console.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.on?, string?
   ---@overload fun(event: "console.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.off?, string?
+  ---@overload fun(event: "console.window.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.window.on?, string?
+  ---@overload fun(event: "console.window.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.window.off?, string?
   ---@overload fun(event: "ui.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.ui.on?, string?
   ---@overload fun(event: "ui.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.ui.off?, string?
   ---@overload fun(event: "controls.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.controls.on?, string?
@@ -4925,6 +4993,8 @@ end
 ---| "picture_in_picture.off"
 ---| "console.on"
 ---| "console.off"
+---| "console.window.on"
+---| "console.window.off"
 ---| "ui.on"
 ---| "ui.off"
 ---| "controls.on"
@@ -5922,7 +5992,7 @@ do
 
   ---**Close Window**
   ---
-  ---Close the window and the files in it; with none named, the window in front, Settings and About too.
+  ---Close the window and the files in it; with none named, the window in front, Settings, About and a block's console window too.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close() end
@@ -6680,6 +6750,20 @@ end
 
 ---What a block's file is and how it plays hid.
 ---@class plays.Event.block.console.off
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block's console window opened.
+---@class plays.Event.block.console.window.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block's console window closed, while the block stays.
+---@class plays.Event.block.console.window.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.

@@ -11,6 +11,7 @@ mod block;
 mod block_view;
 mod cast_view;
 mod console_view;
+mod console_window_view;
 mod content_view;
 mod controls_view;
 mod drag_view;
@@ -28,13 +29,14 @@ mod visualizer;
 
 pub use block::Block;
 pub use block::screenshot;
-use block::{cast, console, osd, skip};
+use block::{cast, console, console_window, osd, skip};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 #[cfg(test)]
 pub(crate) use cast::CAST_POLL;
 pub use cast::cast_to;
 #[cfg(test)]
 pub(crate) use cast::pair_and_cast;
+pub use console_window::turn_console_window;
 pub use drag_view::{DraggedBlock, move_window_once_dragged};
 pub use graveyard::Graveyard;
 pub use osd_view::update_note;

@@ -103,6 +103,8 @@ pub struct BlockSeen {
     pub looping: bool,
     /// It shows what its file is and how it plays, over its picture.
     pub console: bool,
+    /// Its console window is open.
+    pub console_window: bool,
     /// The panels it shows over its video.
     pub over_video: OverVideo,
 }
@@ -411,10 +413,16 @@ fn block_changes(
     }
     if let Some(old) = old {
         let console = ["block.console.on", "block.console.off"];
+        let console_window = ["block.console.window.on", "block.console.window.off"];
         let looping = ["block.playback.loop.on", "block.playback.loop.off"];
         let switches = panels_switched(old.over_video, block.over_video, &BLOCK_PANELS)
             .into_iter()
             .chain(switched(old.console, block.console, console))
+            .chain(switched(
+                old.console_window,
+                block.console_window,
+                console_window,
+            ))
             .chain(switched(old.looping, block.looping, looping));
         for kind in switches {
             tell(kind, json!({}));

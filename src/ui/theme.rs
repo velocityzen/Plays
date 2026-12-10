@@ -754,7 +754,7 @@ pub mod player {
 pub mod console {
     use std::time::Duration;
 
-    use gpui::{Pixels, px};
+    use gpui::{Pixels, Size, px, size};
 
     /// The labels' column, and the most it is wide.
     pub const LABEL_WIDTH: Pixels = px(72.);
@@ -767,6 +767,9 @@ pub mod console {
     };
     /// How often it updates while nothing else redraws the block.
     pub const REFRESH: Duration = Duration::from_millis(250);
+    /// Its window, as it opens, and the smallest it goes.
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(480.), px(640.));
+    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(360.), px(240.));
 }
 
 /// The About window.

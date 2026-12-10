@@ -102,7 +102,9 @@ GPU-accelerated UI framework.
 ### And
 
 - Screenshots at full resolution, HDR as 16-bit PNG, alpha kept in PNG
-- A console: format, streams, decoder, dropped frames, A/V offset
+- A console: format, streams, decoder, dropped frames, A/V offset; in a
+  window beside the video too, where tracks, fit, aspect ratio, crop and
+  delays change
 - Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts you can change:
   [docs/keyboard.md](docs/keyboard.md)
 - The `plays` command line

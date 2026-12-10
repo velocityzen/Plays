@@ -99,6 +99,8 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 
 | Keys | Command |
 | --- | --- |
+| ⌥\` | [Show/Hide Console Window](commands.md#showhide-console-window) |
+| ⌥~ | [Show/Hide Console Window](commands.md#showhide-console-window) |
 | ⌥← | [Previous Frame](commands.md#previous-frame) |
 | ⌥⇧← | [Previous Frame in Every Window](commands.md#previous-frame-in-every-window) |
 | ⌥→ | [Next Frame](commands.md#next-frame) |

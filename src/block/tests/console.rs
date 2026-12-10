@@ -82,7 +82,7 @@ fn shows_the_file_its_streams_and_how_they_play() {
     let sections = sections(&facts(&info));
     let rows: Vec<String> = sections
         .iter()
-        .flatten()
+        .flat_map(|(_, rows)| rows)
         .map(|(label, value)| format!("{label}: {value}"))
         .collect();
     assert_eq!(
@@ -102,7 +102,8 @@ fn shows_the_file_its_streams_and_how_they_play() {
             "Delay: +0.00 s",
         ]
     );
-    assert_eq!(sections.len(), 3);
+    let topics: Vec<Topic> = sections.iter().map(|&(topic, _)| topic).collect();
+    assert_eq!(topics, [Topic::File, Topic::Video, Topic::Audio]);
 }
 
 #[test]
@@ -124,7 +125,7 @@ fn hdr_and_live_streams_say_so() {
     facts.buffering = true;
     let rows: Vec<String> = sections(&facts)
         .into_iter()
-        .flatten()
+        .flat_map(|(_, rows)| rows)
         .map(|(label, value)| format!("{label}: {value}"))
         .collect();
     assert!(rows.contains(&"Time: 0:12.0 · live".to_owned()));
@@ -149,7 +150,7 @@ fn prores_raw_says_how_its_stored_and_what_it_develops_into() {
         };
         sections(&facts(&info))
             .into_iter()
-            .flatten()
+            .flat_map(|(_, rows)| rows)
             .map(|(label, value)| format!("{label}: {value}"))
             .filter(|row| {
                 row.starts_with("Video") || row.starts_with("Color") || row.starts_with("Developed")

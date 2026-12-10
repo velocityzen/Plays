@@ -28,8 +28,13 @@
 <text class="legend" x="786" y="27">F11</text>
 <rect class="cap free" x="844" y="12" width="60" height="76" rx="6"/>
 <text class="legend" x="850" y="27">F12</text>
-<rect class="cap free" x="12" y="92" width="60" height="76" rx="6"/>
+<rect class="cap video" x="12" y="92" width="60" height="76" rx="6"/>
 <text class="legend" x="18" y="107">`</text>
+<text class="label" x="18" y="120">Show/Hide</text>
+<text class="label" x="18" y="130.5">Console</text>
+<text class="label" x="18" y="141">Window</text>
+<text class="label shifted" x="18" y="151.5">⇧ Show/</text>
+<text class="label shifted" x="18" y="162">Hide…</text>
 <rect class="cap free" x="76" y="92" width="60" height="76" rx="6"/>
 <text class="legend" x="82" y="107">1</text>
 <rect class="cap free" x="140" y="92" width="60" height="76" rx="6"/>
@@ -174,5 +179,6 @@
 <text class="label shifted" x="978" y="471.5">Frame in</text>
 <text class="label shifted" x="978" y="482">Every…</text>
 <rect class="cap playback" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Playback</text>
+<rect class="cap video" x="103.95999" y="501" width="14" height="14" rx="3"/><text class="note" x="123.95999" y="512">Video</text>
 <text class="note shifted" x="1032" y="512" text-anchor="end">⇧ with Shift too</text>
 </svg>

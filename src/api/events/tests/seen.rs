@@ -29,6 +29,7 @@ fn block(id: Id) -> BlockSeen {
         picture_in_picture: false,
         looping: false,
         console: false,
+        console_window: false,
         over_video: OverVideo::default(),
     }
 }
@@ -844,15 +845,24 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
     let looping = BlockSeen {
         looping: true,
         console: true,
+        console_window: true,
         ..here.clone()
     };
     assert_eq!(
         kinds(&block_changes(&here, &looping)),
-        ["block.console.on", "block.playback.loop.on"]
+        [
+            "block.console.on",
+            "block.console.window.on",
+            "block.playback.loop.on"
+        ]
     );
     assert_eq!(
         kinds(&block_changes(&looping, &here)),
-        ["block.console.off", "block.playback.loop.off"]
+        [
+            "block.console.off",
+            "block.console.window.off",
+            "block.playback.loop.off"
+        ]
     );
 }
 

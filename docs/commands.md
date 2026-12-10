@@ -1743,6 +1743,34 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: [`block.console.off`](#blockconsoleoff).
 
+#### Show/Hide Console Window
+
+`block.console.window.toggle`: Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; or close it.
+
+- Acts on a block.
+- Keys: ⌥~, ⌥`
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.console.window.on`](#blockconsolewindowon), [`block.console.window.off`](#blockconsolewindowoff).
+
+#### Show Console Window
+
+`block.console.window.on`: Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; one open comes to the front.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.console.window.on`](#blockconsolewindowon).
+
+#### Close Console Window
+
+`block.console.window.off`: Close the block's console window, unless it's closed already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.console.window.off`](#blockconsolewindowoff).
+
 #### Next Video Track
 
 `block.video.next_track`: Show the file's next video track, the first after the last.
@@ -2380,6 +2408,24 @@ What a block's file is and how it plays hid.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
 - Caused by: [`block.console.toggle`](#showhide-console), or [`block.console.off`](#blockconsoleoff).
+
+#### block.console.window.on
+
+A block's console window opened.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`block.console.window.toggle`](#showhide-console-window), or [`block.console.window.on`](#blockconsolewindowon).
+
+#### block.console.window.off
+
+A block's console window closed, while the block stays.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`window.close`](#close-window), [`block.console.window.toggle`](#showhide-console-window), [`block.console.window.off`](#blockconsolewindowoff), or the window's own close button.
 
 ## Interface
 
@@ -3480,13 +3526,13 @@ Keys go to another block in a window, or to none.
 
 #### Close Window
 
-`window.close`: Close the window and the files in it; with none named, the window in front, Settings and About too.
+`window.close`: Close the window and the files in it; with none named, the window in front, Settings, About and a block's console window too.
 
 - Acts on a window, Settings and About too.
 - Keys: ⌥⌘W, ⌘W
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.closed`](#blockclosed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
+- Events: [`block.closed`](#blockclosed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed), [`block.console.window.off`](#blockconsolewindowoff).
 
 #### Close Other Windows
 

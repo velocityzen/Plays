@@ -186,6 +186,7 @@ impl Block {
             picture_in_picture: self.in_picture_in_picture(),
             looping: self.is_looping(),
             console: self.shows_console(),
+            console_window: self.shows_console_window(),
             over_video: self.over_video(),
         }
     }

@@ -331,6 +331,7 @@ fn video_menu(state: &MenuState) -> Menu {
             "block.video.take_screenshot",
             "",
             "block.console.toggle",
+            "block.console.window.toggle",
         ],
         state,
     ));
