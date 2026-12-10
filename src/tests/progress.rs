@@ -331,8 +331,8 @@ fn places_too_old_are_left_out_of_the_file(cx: &mut TestAppContext) {
     files::write_whole(&path, json.as_bytes()).unwrap();
     start(cx, &folder);
     cx.update(|cx| {
-        assert_eq!(recall(Path::new("/videos/old.mkv"), cx), None);
-        assert_eq!(recall(Path::new("/videos/new.mkv"), cx), Some(90.0));
+        assert_eq!(recall(Path::new("/videos/old.mkv"), false, cx), None);
+        assert_eq!(recall(Path::new("/videos/new.mkv"), false, cx), Some(90.0));
     });
     save(cx);
     let saved = fs::read_to_string(&path).unwrap();
@@ -340,6 +340,37 @@ fn places_too_old_are_left_out_of_the_file(cx: &mut TestAppContext) {
         !saved.contains("old.mkv") && saved.contains("new.mkv"),
         "{saved}"
     );
+}
+
+/// A file in a playlist resumes as one alone does, unless Settings say
+/// files in a playlist don't: then it's as if it had never played. Alone,
+/// it resumes either way; with files not resuming, neither.
+#[gpui::test]
+fn a_file_in_a_playlist_resumes_only_as_settings_say(cx: &mut TestAppContext) {
+    start(cx, &Folder::for_test("progress-playlists"));
+    let movie = Path::new("/videos/movie.mkv");
+    let picked = Picked {
+        audio: Some(2),
+        subtitles: None,
+    };
+    cx.update(|cx| note([with(movie, 600.0, 7200.0, picked)], false, cx));
+    let resumed = |resume_files, resume_in_playlists, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            gpui::BorrowAppContext::update_global::<Settings, _>(cx, |settings, _| {
+                settings.resume_files = resume_files;
+                settings.resume_in_playlists = resume_in_playlists;
+            });
+            [false, true].map(|in_playlist| {
+                let place = recall(movie, in_playlist, cx);
+                (place, kept(movie, in_playlist, cx).picked.audio)
+            })
+        })
+    };
+    let (there, fresh) = ((Some(600.0), Some(2)), (None, None));
+    assert_eq!(resumed(true, true, cx), [there, there], "as they start");
+    assert_eq!(resumed(true, false, cx), [there, fresh]);
+    assert_eq!(resumed(false, true, cx), [fresh, fresh]);
+    assert_eq!(resumed(false, false, cx), [fresh, fresh]);
 }
 
 #[gpui::test]
@@ -374,7 +405,7 @@ fn forgetting_every_place_removes_the_file(cx: &mut TestAppContext) {
         // One waiting to be written, too.
         note([at(movie, 900.0, 7200.0)], true, cx);
         forget_all(cx);
-        assert_eq!(recall(movie, cx), None);
+        assert_eq!(recall(movie, false, cx), None);
     });
     cx.run_until_parked();
     assert!(!path.exists());
@@ -392,8 +423,8 @@ fn the_tracks_picked_are_saved_and_read_back(cx: &mut TestAppContext) {
     };
     cx.update(|cx| {
         note([with(movie, 1.0, 7200.0, picked)], true, cx);
-        assert_eq!(super::kept(movie, cx).picked, picked);
-        assert_eq!(recall(movie, cx), None);
+        assert_eq!(super::kept(movie, false, cx).picked, picked);
+        assert_eq!(recall(movie, false, cx), None);
     });
     cx.run_until_parked();
     let loaded = Progress::load(&folder);
@@ -411,15 +442,15 @@ fn no_places_are_kept_when_settings_say_not_to(cx: &mut TestAppContext) {
     };
     cx.update(|cx| {
         note([with(movie, 600.0, 7200.0, picked)], false, cx);
-        assert_eq!(super::kept(movie, cx).picked, picked);
+        assert_eq!(super::kept(movie, false, cx).picked, picked);
         Settings::update(cx, Save::Later, |settings| settings.resume_files = false);
         assert_eq!(
-            super::kept(movie, cx).picked,
+            super::kept(movie, false, cx).picked,
             Picked::default(),
             "nor picks"
         );
         note([at(movie, 600.0, 7200.0)], true, cx);
-        assert_eq!(recall(movie, cx), None);
+        assert_eq!(recall(movie, false, cx), None);
     });
     cx.run_until_parked();
     assert!(!folder.file(FILE).unwrap().exists());

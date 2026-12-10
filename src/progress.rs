@@ -322,19 +322,26 @@ pub fn note(notes: impl IntoIterator<Item = Note>, save: bool, cx: &mut App) {
     }
 }
 
-/// Where `file` was, if Settings say to resume files and it played within
-/// `KEEP_DAYS`.
-pub fn recall(file: &Path, cx: &App) -> Option<f64> {
-    if !cx.global::<Settings>().resume_files {
+/// Whether files resume, as Settings say: one in a playlist
+/// (`in_playlist`) only if they say so too.
+fn resumes(in_playlist: bool, cx: &App) -> bool {
+    let settings = cx.global::<Settings>();
+    settings.resume_files && (settings.resume_in_playlists || !in_playlist)
+}
+
+/// Where `file` was, if Settings say to resume it, in a playlist or not
+/// (`in_playlist`), and it played within `KEEP_DAYS`.
+pub fn recall(file: &Path, in_playlist: bool, cx: &App) -> Option<f64> {
+    if !resumes(in_playlist, cx) {
         return None;
     }
     cx.try_global::<Progress>()?.recall(file, now())
 }
 
-/// How `file` was set to play, if Settings say to resume files and it
-/// played within `KEEP_DAYS`.
-pub fn kept(file: &Path, cx: &App) -> Kept {
-    if !cx.global::<Settings>().resume_files {
+/// How `file` was set to play, if Settings say to resume it, in a
+/// playlist or not (`in_playlist`), and it played within `KEEP_DAYS`.
+pub fn kept(file: &Path, in_playlist: bool, cx: &App) -> Kept {
+    if !resumes(in_playlist, cx) {
         return Kept::default();
     }
     cx.try_global::<Progress>()

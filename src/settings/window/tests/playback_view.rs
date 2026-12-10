@@ -56,3 +56,30 @@ fn several_files_open_together_in_turn_or_in_a_window_each_as_picked(cx: &mut Te
     click(&mut settings, "several-files-Together");
     assert_eq!(picked(&mut settings), SeveralFiles::Together);
 }
+
+#[gpui::test]
+fn resuming_in_a_playlist_is_set_only_while_files_resume(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let on = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let settings = cx.global::<Settings>();
+            (settings.resume_files, settings.resume_in_playlists)
+        })
+    };
+    click(&mut settings, "pane-Playback");
+    testing::scroll_to(&mut settings, "resume-in-playlists");
+    assert_eq!(on(&mut settings), (true, true), "on by default");
+    click(&mut settings, "resume-in-playlists");
+    assert_eq!(on(&mut settings), (true, false), "off");
+    click(&mut settings, "resume-in-playlists");
+    assert_eq!(on(&mut settings), (true, true), "on again");
+
+    // Greyed out while files don't resume.
+    click(&mut settings, "resume");
+    click(&mut settings, "resume-in-playlists");
+    assert_eq!(on(&mut settings), (false, true), "left as it was");
+    click(&mut settings, "resume");
+    click(&mut settings, "resume-in-playlists");
+    assert_eq!(on(&mut settings), (true, false), "set again");
+}

@@ -312,6 +312,12 @@ settings! {
     ),
     LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
     RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
+    RESUME_IN_PLAYLISTS = (
+        "resume_in_playlists",
+        "Resume files in a playlist",
+        "Playback",
+        Kind::Toggle,
+    ),
     CHAPTER_MARKS = ("chapter_marks", "Show chapters on the seek bar", "Playback", Kind::Toggle),
     DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Playback", PERCENT),
     SEEK_STEP_SECONDS = (

@@ -763,6 +763,9 @@ pub struct Settings {
     /// Start a file opened again where it was left, as it was set to play,
     /// within a while (`progress::KEEP_DAYS`).
     pub resume_files: bool,
+    /// Files in a playlist resume too, as `resume_files` says; else each
+    /// opens there as if it had never played.
+    pub resume_in_playlists: bool,
     pub seek_step_seconds: u32,
     /// How much of a live stream but HLS is recorded as it plays, to seek
     /// back and pause in, in megabytes: none, it isn't.
@@ -860,6 +863,7 @@ impl Default for Settings {
             next_episode_countdown: true,
             loop_by_default: false,
             resume_files: true,
+            resume_in_playlists: true,
             // How far the arrow keys seek.
             seek_step_seconds: 5,
             live_recording_megabytes: 2048,

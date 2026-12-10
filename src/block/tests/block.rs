@@ -491,6 +491,122 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
     );
 }
 
+/// Open `files` in `window`, as Settings say: the block they open in,
+/// once its file has opened, the first block there.
+fn open_in(
+    window: PlayerWindowHandle,
+    files: &[&str],
+    cx: &mut VisualTestContext,
+) -> Entity<Block> {
+    let paths = files.iter().map(|file| fixture(file)).collect();
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
+        .unwrap();
+    opened(window, cx)
+}
+
+/// Close the block in front, leaving its file where it is.
+fn close_front(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    TestAppContext::update(cx, |cx| api::run(Invocation::new("block.close"), cx)).unwrap();
+    cx.run_until_parked();
+}
+
+/// Where `block` is, the audio track it plays, how late it's heard, and
+/// where it is in its playlist.
+fn as_opened(
+    block: &Entity<Block>,
+    cx: &mut VisualTestContext,
+) -> (f64, Option<usize>, f64, Option<String>) {
+    cx.run_until_parked();
+    block.read_with(cx, |view, _| {
+        (
+            view.position(),
+            view.picked(TrackKind::Audio),
+            view.player().audio_delay(),
+            view.playlist_counter(),
+        )
+    })
+}
+
+/// Play the next file in `block`'s playlist, `file`, once it has opened.
+fn next_in_playlist(block: &Entity<Block>, file: &str, cx: &mut VisualTestContext) {
+    block.update(cx, |view, cx| view.open_neighbor(1, cx));
+    let next = testing::wait_until(cx, |cx| {
+        block.read_with(cx, |view, _| {
+            view.player().is_known() && view.file().and_then(Path::file_name) == Some(file.as_ref())
+        })
+    });
+    assert!(next, "{file} opens");
+}
+
+/// Leave clip-languages.mkv a second in, its second audio track playing,
+/// heard 0.2 s late; and clip.mp4 a second in.
+fn leave_both(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
+    for file in ["clip-languages.mkv", "clip.mp4"] {
+        let block = open_in(window, &[file], cx);
+        block.update(cx, |view, cx| {
+            if file == "clip-languages.mkv" {
+                assert!(view.select_track_number(TrackKind::Audio, Some(2), cx));
+                view.set_audio_delay(0.2, cx);
+            }
+            view.pause();
+            view.seek(1.0);
+        });
+        close_front(cx);
+    }
+}
+
+#[gpui::test]
+fn files_in_a_playlist_open_as_if_never_played_as_settings_say(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.autoplay = false;
+            s.several_files = crate::settings::SeveralFiles::Playlist;
+        });
+    });
+    let near = |(at, track, delay, counter): (f64, Option<usize>, f64, Option<String>)| {
+        let tenths = |it: f64| (it * 10.0).round() / 10.0;
+        (tenths(at), track, tenths(delay), counter)
+    };
+    let (one, two) = (Some("1 of 2".to_owned()), Some("2 of 2".to_owned()));
+    let both = ["clip-languages.mkv", "clip.mp4"];
+
+    // As Settings start: each where it was left, as it was set.
+    leave_both(window, &mut cx);
+    let block = open_in(window, &both, &mut cx);
+    assert_eq!(
+        near(as_opened(&block, &mut cx)),
+        (1.0, Some(2), 0.2, one.clone())
+    );
+    next_in_playlist(&block, "clip.mp4", &mut cx);
+    assert_eq!(near(as_opened(&block, &mut cx)).0, 1.0);
+    close_front(&mut cx);
+
+    // Not in a playlist: as if never played, the first and the rest.
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.resume_in_playlists = false));
+    leave_both(window, &mut cx);
+    let block = open_in(window, &both, &mut cx);
+    assert_eq!(near(as_opened(&block, &mut cx)), (0.0, Some(1), 0.0, one));
+    next_in_playlist(&block, "clip.mp4", &mut cx);
+    assert_eq!(near(as_opened(&block, &mut cx)).0, 0.0);
+    close_front(&mut cx);
+    leave_both(window, &mut cx);
+    let block = open_in(window, &["clip.mp4", "clip-languages.mkv"], &mut cx);
+    next_in_playlist(&block, "clip-languages.mkv", &mut cx);
+    assert_eq!(near(as_opened(&block, &mut cx)), (0.0, Some(1), 0.0, two));
+    close_front(&mut cx);
+
+    // Alone, each where it was left, as it was set, whatever Settings say
+    // of playlists.
+    leave_both(window, &mut cx);
+    let block = open_in(window, &["clip-languages.mkv"], &mut cx);
+    assert_eq!(near(as_opened(&block, &mut cx)), (1.0, Some(2), 0.2, None));
+}
+
 /// The block `window` has, once it has one and its file has opened or
 /// failed to.
 fn opened_or_failed(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {

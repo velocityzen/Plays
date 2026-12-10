@@ -257,11 +257,11 @@ fn names(source: &Source) -> (SharedString, Option<SharedString>) {
 }
 
 /// The tracks to play as `source` opens: those picked in it before, with
-/// the files added to it, if Settings say to resume files, else in the
-/// languages Settings prefer.
-fn wanted(source: &Source, cx: &App) -> Wanted {
+/// the files added to it, if Settings say to resume it, in a playlist or
+/// not (`in_playlist`), else in the languages Settings prefer.
+fn wanted(source: &Source, in_playlist: bool, cx: &App) -> Wanted {
     let kept = match source {
-        Source::File(path) => progress::kept(path, cx),
+        Source::File(path) => progress::kept(path, in_playlist, cx),
         Source::Url(_) => Kept::default(),
     };
     let languages = &cx.global::<Settings>().languages;
@@ -276,11 +276,19 @@ fn wanted(source: &Source, cx: &App) -> Wanted {
 
 impl Block {
     /// A block for `source`, playing from the moment it opens if
-    /// `autoplay`.
-    pub fn new(source: Source, autoplay: bool, mixer: Option<Arc<Mixer>>, cx: &App) -> Self {
+    /// `autoplay`, and then the rest of `playlist`, the first of which
+    /// `source` is; none for fewer than two.
+    pub fn new(
+        source: Source,
+        playlist: Vec<Source>,
+        autoplay: bool,
+        mixer: Option<Arc<Mixer>>,
+        cx: &App,
+    ) -> Self {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
-        let wanted = wanted(&source, cx);
+        let playlist = Playlist::new(playlist);
+        let wanted = wanted(&source, playlist.is_some(), cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::default();
@@ -312,7 +320,7 @@ impl Block {
             stem,
             neighbors: None,
             finding_neighbors: Task::ready(()),
-            playlist: None,
+            playlist,
             stays: false,
             scrub: None,
             over_video: settings.over_video,
@@ -571,7 +579,7 @@ impl Block {
             player.audio_delay(),
             (player.subtitle_delay(), player.subtitle_speed()),
         );
-        let wanted = wanted(&source, cx);
+        let wanted = wanted(&source, self.playlist.is_some(), cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
         self.added.clone_from(&wanted.added);
@@ -717,13 +725,18 @@ impl Block {
     }
 
     /// Start its file where it was left, as it was set to play, if Settings
-    /// say to and it played lately (`progress::KEEP_DAYS`). Its tracks are
-    /// picked as it opens (`wanted`).
+    /// say to, in its playlist or not, and it played lately
+    /// (`progress::KEEP_DAYS`). Its tracks are picked as it opens
+    /// (`wanted`).
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         let Source::File(path) = self.playback.local().source() else {
             return;
         };
-        let (kept, position) = (progress::kept(path, cx), progress::recall(path, cx));
+        let in_playlist = self.playlist.is_some();
+        let (kept, position) = (
+            progress::kept(path, in_playlist, cx),
+            progress::recall(path, in_playlist, cx),
+        );
         self.adjustments = kept.picture;
         self.playback.set_audio_delay(kept.audio_delay);
         self.playback.set_subtitle_delay(kept.subtitle_delay);

@@ -110,9 +110,8 @@ impl PlayerWindow {
             }
             let mixer = mixer.clone();
             let block = cx.new(|cx| {
-                let mut block = Block::new(source, autoplay, mixer, cx);
+                let mut block = Block::new(source, playlist, autoplay, mixer, cx);
                 block.set_over_video(shown, cx);
-                block.set_playlist(playlist, cx);
                 block.resume(cx);
                 block.find_neighbors(cx);
                 block

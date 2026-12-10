@@ -36,7 +36,7 @@ GPU-accelerated UI framework.
 - Chapters, and Skip Intro, Skip Credits and Next Episode
 - Binge Mode
 - Files resume where they were left, with their tracks, picture
-  adjustments and delays
+  adjustments and delays; in a playlist too, or from their beginning
 - Music Mode for audio files: cover art, title, artist, album and quality
 - Every block in a window, or in every window, controlled at once
 - [Lua scripts](docs/lua.md)

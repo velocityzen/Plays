@@ -3,7 +3,7 @@
 
 use gpui::{Context, Window};
 
-use super::form::{Group, group, percent_slider, row_for, set};
+use super::form::{Group, Row, group, percent_slider, row_for, set};
 use super::{Pane, SettingsView};
 use crate::progress::{self, KEEP_DAYS};
 use crate::settings::fields::setting;
@@ -76,22 +76,8 @@ impl Pane for PlaybackPane {
                     Switch::new("loop", s.loop_by_default)
                         .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
                 ),
-                row_for(
-                    &setting::RESUME_FILES,
-                    Some(
-                        format!(
-                            "Each opens where it was and as it was set, for {KEEP_DAYS} days since it last played"
-                        )
-                        .into(),
-                    ),
-                    Switch::new("resume", s.resume_files).on_toggle(|&on, _, cx| {
-                        set(&setting::RESUME_FILES, on, cx);
-                        // Stopping keeps no places behind.
-                        if !on {
-                            progress::forget_all(cx);
-                        }
-                    }),
-                ),
+                resume_row(s),
+                resume_in_playlists_row(s),
                 row_for(
                     &setting::CHAPTER_MARKS,
                     None,
@@ -130,6 +116,41 @@ impl Pane for PlaybackPane {
             ],
         )]
     }
+}
+
+/// Whether files resume where they were left.
+fn resume_row(s: &Settings) -> Row {
+    row_for(
+        &setting::RESUME_FILES,
+        Some(
+            format!(
+                "Each opens where it was and as it was set, for {KEEP_DAYS} days since it last played"
+            )
+            .into(),
+        ),
+        Switch::new("resume", s.resume_files).on_toggle(|&on, _, cx| {
+            set(&setting::RESUME_FILES, on, cx);
+            // Stopping keeps no places behind.
+            if !on {
+                progress::forget_all(cx);
+            }
+        }),
+    )
+}
+
+/// Whether files in a playlist resume too, as files do.
+fn resume_in_playlists_row(s: &Settings) -> Row {
+    row_for(
+        &setting::RESUME_IN_PLAYLISTS,
+        Some(
+            "Off, each file in a playlist opens from its beginning, as if it had \
+             never played"
+                .into(),
+        ),
+        Switch::new("resume-in-playlists", s.resume_in_playlists)
+            .disabled(!s.resume_files)
+            .on_toggle(|&on, _, cx| set(&setting::RESUME_IN_PLAYLISTS, on, cx)),
+    )
 }
 
 #[cfg(test)]
