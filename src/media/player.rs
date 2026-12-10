@@ -9,6 +9,7 @@ use subtitles::Showing;
 
 use super::audio::Mixer;
 use super::decoder::{self, Command, DecodeOptions, MediaInfo, SeekMode, Shared, VideoFrame};
+use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::picking::Wanted;
 use super::picture::{Picture, SharedTone};
@@ -44,6 +45,9 @@ pub struct PlayerOptions {
     /// How its block tone maps HDR, which its pictures are converted by;
     /// told what they are.
     pub tone: SharedTone,
+    /// How its block has its frames deinterlaced and deblocked as they're
+    /// decoded.
+    pub filters: SharedFilters,
 }
 
 /// What the view needs to do after advancing the player.
@@ -282,7 +286,7 @@ impl Player {
             },
             options.wanted,
             receiver,
-            options.tone,
+            (options.tone, options.filters),
         );
         Self {
             source,

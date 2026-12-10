@@ -142,6 +142,9 @@ pub struct VideoInfo {
     /// Its pixels' shape is its container's alone, its coded pictures
     /// giving another: a copy into a stream loses it.
     pub container_aspect: bool,
+    /// Its frames are interlaced, as its stream says: each two fields,
+    /// taken a field's time apart.
+    pub interlaced: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -261,7 +264,7 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
     let dolby_vision = DolbyVision::is_tagged(&parameters).then(|| DolbyVision::of(&parameters));
     // SAFETY: the parameters belong to an open stream. They are read through
     // the pointer, never a reference.
-    let (width, height, format, picture) = unsafe {
+    let (width, height, format, picture, fields) = unsafe {
         let raw = parameters.as_ptr();
         let disposition = (*stream.as_ptr()).disposition;
         (
@@ -269,6 +272,7 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
             (*raw).height.max(0) as u32,
             (*raw).format,
             disposition & ffi::AV_DISPOSITION_ATTACHED_PIC != 0,
+            (*raw).field_order,
         )
     };
     let container_shape = ffmpeg_safe::container_aspect(stream).map(f64::from);
@@ -328,6 +332,10 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
         own,
         container_aspect: container_shape
             .is_some_and(|shape| (shape - coded_shape.unwrap_or(1.0)).abs() > 1e-9),
+        interlaced: !matches!(
+            fields,
+            ffi::AVFieldOrder::AV_FIELD_UNKNOWN | ffi::AVFieldOrder::AV_FIELD_PROGRESSIVE
+        ),
     }
 }
 

@@ -28,6 +28,7 @@ fn block(id: Id) -> BlockSeen {
         casting: None,
         picture_in_picture: false,
         looping: false,
+        deinterlace: false,
         console: false,
         console_window: false,
         over_video: OverVideo::default(),
@@ -844,6 +845,7 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
 
     let looping = BlockSeen {
         looping: true,
+        deinterlace: true,
         console: true,
         console_window: true,
         ..here.clone()
@@ -853,7 +855,8 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         [
             "block.console.on",
             "block.console.window.on",
-            "block.playback.loop.on"
+            "block.playback.loop.on",
+            "block.video.deinterlace.on"
         ]
     );
     assert_eq!(
@@ -861,7 +864,8 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         [
             "block.console.off",
             "block.console.window.off",
-            "block.playback.loop.off"
+            "block.playback.loop.off",
+            "block.video.deinterlace.off"
         ]
     );
 }

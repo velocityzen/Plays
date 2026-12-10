@@ -162,12 +162,12 @@ pub(super) fn sibling(url: &str, name: &str) -> String {
     format!("{}{name}", &url[..=url.rfind('/').unwrap()])
 }
 
-struct Probed {
+pub(super) struct Probed {
     codec: Id,
     width: u32,
     height: u32,
     /// Each packet's presentation time, in seconds, in the order read.
-    times: Vec<f64>,
+    pub(super) times: Vec<f64>,
     keys: Vec<bool>,
 }
 
@@ -239,7 +239,7 @@ fn probe(bytes: &[u8], extension: &str) -> (Option<Probed>, Option<Probed>) {
 
 /// Segment `number` as a device gets it (MP4 ones after the init segment),
 /// read back: its video and its sound.
-fn fetch(url: &str, kind: Segments, number: usize) -> (Probed, Option<Probed>) {
+pub(super) fn fetch(url: &str, kind: Segments, number: usize) -> (Probed, Option<Probed>) {
     let name = format!("{number}.{}", crate::playlist::extension(kind));
     let segment = get(&sibling(url, &name));
     assert_eq!(segment.status, 200, "{name}");

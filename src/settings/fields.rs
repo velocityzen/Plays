@@ -16,11 +16,11 @@ use crate::media::picture::Tone;
 use crate::media::tracks;
 
 use super::{
-    BlockFocus, ControlsVisibility, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE, IconColor,
-    JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE,
-    SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles,
-    SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeDuration,
-    TimePrecision, Transparency, Upscaling, VideoFit, Visualizer,
+    BlockFocus, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE,
+    IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS,
+    SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr,
+    Settings, SeveralFiles, SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS,
+    ThemeMode, TimeDuration, TimePrecision, Transparency, Upscaling, VideoFit, Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -124,6 +124,12 @@ pub const UPSCALINGS: [(Upscaling, &str); 3] = [
     (Upscaling::Smooth, "Smooth"),
     (Upscaling::Sharp, "Sharp"),
     (Upscaling::Nearest, "Nearest"),
+];
+
+pub const DEBLOCKINGS: [(Deblocking, &str); 3] = [
+    (Deblocking::Off, "Off"),
+    (Deblocking::Light, "Light"),
+    (Deblocking::Strong, "Strong"),
 ];
 
 pub const TRANSPARENCIES: [(Transparency, &str); 3] = [
@@ -349,6 +355,13 @@ settings! {
         "Upscaling",
         "Video",
         Kind::Choice(|| choices(&UPSCALINGS)),
+    ),
+    DEINTERLACE = ("deinterlace", "Deinterlace", "Video", Kind::Toggle),
+    DEBLOCKING = (
+        "deblocking",
+        "Deblocking",
+        "Video",
+        Kind::Choice(|| choices(&DEBLOCKINGS)),
     ),
     SDR_GAMMA = ("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
     HDR_GAMMA = ("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),

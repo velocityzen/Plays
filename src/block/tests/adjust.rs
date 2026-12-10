@@ -88,6 +88,20 @@ fn the_upscaling_reel_lists_smooth_then_sharp_then_nearest() {
     assert_eq!((reel.at, reel.roll), (0, Roll::Back));
 }
 
+/// The reel the deblocking shortcuts roll lists each way, at the one
+/// picked, rolling the way it went.
+#[test]
+fn the_deblocking_reel_lists_off_then_light_then_strong() {
+    let reel = deblocking_reel(Deblocking::Strong, Roll::Forward);
+    assert_eq!(
+        labels(&reel),
+        ["Deblocking off", "Deblocking light", "Deblocking strong"]
+    );
+    assert_eq!((reel.at, reel.roll, reel.ends), (2, Roll::Forward, false));
+    let reel = deblocking_reel(Deblocking::Off, Roll::Back);
+    assert_eq!((reel.at, reel.roll), (0, Roll::Back));
+}
+
 /// The blocks of a window with `files` open in it, in order, once each
 /// has opened.
 fn opened(
@@ -286,4 +300,162 @@ fn settings_fit_a_block_quietly_drawing_it_so(cx: &mut gpui::TestAppContext) {
         Some(bounds.size),
         "filling it"
     );
+}
+
+/// How `block` filters its frames, and what shows over it: the row of
+/// the reel at it, or a note.
+fn filtering(
+    block: &gpui::Entity<Block>,
+    cx: &gpui::VisualTestContext,
+) -> ((bool, Deblocking), Option<String>) {
+    use crate::block::osd::Osd;
+
+    block.read_with(cx, |view, _| {
+        let shown = view.osd().map(|(osd, _)| match osd {
+            Osd::Reel(reel) => reel.rows[reel.at].label.clone(),
+            Osd::Text(text) => text.to_string(),
+        });
+        ((view.deinterlaces(), view.deblocking()), shown)
+    })
+}
+
+#[gpui::test]
+fn a_block_deinterlaces_and_deblocks_as_picked_saying_so_if_it_shows_video(
+    cx: &mut gpui::TestAppContext,
+) {
+    use Deblocking::{Light, Off, Strong};
+
+    let (blocks, mut cx) = opened(&["clip.mp4", "tone.m4a"], cx);
+    let [video, sound] = &blocks[..] else {
+        panic!("two blocks");
+    };
+    assert_eq!(
+        filtering(video, &cx),
+        ((false, Off), None),
+        "as Settings say"
+    );
+    let shown = |label: &str| Some(label.to_owned());
+    let rolled = |cx: &gpui::VisualTestContext| {
+        video.read_with(cx, |view, _| match view.osd() {
+            Some((crate::block::osd::Osd::Reel(reel), _)) => Some(reel.roll),
+            _ => None,
+        })
+    };
+
+    video.update(&mut cx, |view, cx| view.turn_deinterlace(|on| !on, cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((true, Off), shown("Deinterlace on"))
+    );
+    video.update(&mut cx, |view, cx| view.turn_deinterlace(|_| true, cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((true, Off), shown("Deinterlace on")),
+        "on already"
+    );
+    video.update(&mut cx, |view, cx| view.set_deblocking(Strong, cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((true, Strong), shown("Deblocking strong"))
+    );
+    assert_eq!(rolled(&cx), Some(Roll::Still), "picked, not stepped to");
+    video.update(&mut cx, |view, cx| view.next_deblocking(cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((true, Off), shown("Deblocking off")),
+        "round"
+    );
+    assert_eq!(rolled(&cx), Some(Roll::Forward));
+    video.update(&mut cx, |view, cx| view.next_deblocking(cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((true, Light), shown("Deblocking light"))
+    );
+    video.update(&mut cx, |view, cx| view.previous_deblocking(cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((true, Off), shown("Deblocking off"))
+    );
+    video.update(&mut cx, |view, cx| view.previous_deblocking(cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((true, Strong), shown("Deblocking strong")),
+        "back round"
+    );
+    assert_eq!(rolled(&cx), Some(Roll::Back));
+    video.update(&mut cx, |view, cx| view.turn_deinterlace(|on| !on, cx));
+    assert_eq!(
+        filtering(video, &cx),
+        ((false, Strong), shown("Deinterlace off"))
+    );
+    let asked = video.read_with(&cx, |view, _| view.filters());
+    assert_eq!(
+        asked,
+        filters::Filters {
+            deinterlace: false,
+            deblock: filters::Deblock::Strong,
+        },
+        "as its decoder is asked"
+    );
+
+    // Nothing to filter.
+    sound.update(&mut cx, |view, cx| view.turn_deinterlace(|on| !on, cx));
+    assert_eq!(filtering(sound, &cx), ((false, Off), shown("No video")));
+    sound.update(&mut cx, |view, cx| view.set_deblocking(Light, cx));
+    assert_eq!(filtering(sound, &cx), ((false, Off), shown("No video")));
+    sound.update(&mut cx, |view, cx| view.next_deblocking(cx));
+    assert_eq!(filtering(sound, &cx), ((false, Off), shown("No video")));
+}
+
+/// Its frames filtered otherwise, a paused block decodes the frame on
+/// screen again, seeking to it, as it's to look now; one filtered as
+/// before doesn't, nor one playing, whose frames from now on are.
+#[gpui::test]
+fn a_paused_block_decodes_its_picture_again_once_its_filtered_otherwise(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, mut cx) = crate::testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![crate::testing::fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let block = |cx: &gpui::TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
+            .unwrap()
+    };
+    let framed = crate::testing::wait_until(&mut cx, |cx| {
+        crate::testing::all_started(window, 1, cx)
+            && block(cx)
+                .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
+    });
+    assert!(framed, "a frame on screen");
+    let video = &block(&cx).unwrap();
+    let seeks =
+        |cx: &gpui::VisualTestContext| video.read_with(cx, |view, _| view.player().serial());
+    let playing = seeks(&cx);
+    assert!(video.read_with(&cx, |view, _| view.is_playing()));
+    video.update(&mut cx, |view, cx| view.set_deinterlace_quietly(true, cx));
+    assert_eq!(
+        seeks(&cx),
+        playing,
+        "playing on, its frames filtered from now"
+    );
+    video.update(&mut cx, |view, cx| view.set_deinterlace_quietly(false, cx));
+    video.update(&mut cx, |view, _| view.pause());
+    let before = seeks(&cx);
+    video.update(&mut cx, |view, cx| {
+        view.set_deblocking_quietly(Deblocking::Off, cx)
+    });
+    video.update(&mut cx, |view, cx| view.set_deinterlace_quietly(false, cx));
+    assert_eq!(seeks(&cx), before, "as before");
+    video.update(&mut cx, |view, cx| {
+        view.set_deblocking_quietly(Deblocking::Light, cx)
+    });
+    assert_eq!(seeks(&cx), before + 1, "deblocked");
+    video.update(&mut cx, |view, cx| view.set_deinterlace_quietly(true, cx));
+    assert_eq!(seeks(&cx), before + 2, "deinterlaced");
 }

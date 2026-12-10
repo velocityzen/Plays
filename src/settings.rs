@@ -165,6 +165,65 @@ impl IconColor {
     }
 }
 
+/// How hard the edges are smoothed of the 8 × 8 blocks older codecs leave
+/// at low bitrates, as video's decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Deblocking {
+    Off,
+    /// The samples either side of an edge nudged together.
+    Light,
+    /// Three samples either side averaged, where both sides are flat.
+    Strong,
+}
+
+impl Deblocking {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Light, Self::Strong];
+
+    /// What commands and the settings file call it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Light => "light",
+            Self::Strong => "strong",
+        }
+    }
+
+    /// The one commands call `key`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|deblocking| deblocking.key() == key)
+    }
+
+    /// The next of `ALL` (`back`, the one before), the first after the
+    /// last.
+    pub fn step(self, back: bool) -> Self {
+        let at = Self::ALL.iter().position(|each| *each == self).unwrap_or(0);
+        let count = Self::ALL.len();
+        let next = if back { at + count - 1 } else { at + 1 };
+        Self::ALL[next % count]
+    }
+
+    /// As frames are filtered by it.
+    pub fn filtered(self) -> filters::Deblock {
+        match self {
+            Self::Off => filters::Deblock::Off,
+            Self::Light => filters::Deblock::Light,
+            Self::Strong => filters::Deblock::Strong,
+        }
+    }
+
+    /// The one frames are filtered by as `deblock` says.
+    pub fn of(deblock: filters::Deblock) -> Self {
+        match deblock {
+            filters::Deblock::Off => Self::Off,
+            filters::Deblock::Light => Self::Light,
+            filters::Deblock::Strong => Self::Strong,
+        }
+    }
+}
+
 /// What shows where video is see-through, as ProRes 4444 can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -715,6 +774,13 @@ pub struct Settings {
     /// How blocks start scaling their pictures up, every open one too as
     /// it changes; Video → Upscaling changes one.
     pub upscaling: Upscaling,
+    /// Whether blocks start deinterlacing video marked interlaced, a
+    /// frame each field, every open one too as it changes; Video →
+    /// Deinterlace changes one.
+    pub deinterlace: bool,
+    /// How blocks start deblocking video, every open one too as it
+    /// changes; Video → Deblocking changes one.
+    pub deblocking: Deblocking,
     pub max_resolution: MaxResolution,
     /// Decode video on the GPU when the hardware supports it.
     pub hardware_decoding: bool,
@@ -799,6 +865,8 @@ impl Default for Settings {
             chapter_marks: true,
             video_fit: VideoFit::Fit,
             upscaling: Upscaling::Smooth,
+            deinterlace: false,
+            deblocking: Deblocking::Off,
             max_resolution: MaxResolution::P1080,
             hardware_decoding: true,
             languages: Languages::default(),
@@ -1005,6 +1073,15 @@ impl Settings {
     /// Volume new players start at, full at most whatever the file says.
     pub fn default_volume(&self) -> f32 {
         self.default_volume.clamp(0.0, 1.0)
+    }
+
+    /// How blocks start filtering their video's frames as they're
+    /// decoded.
+    pub fn filters(&self) -> filters::Filters {
+        filters::Filters {
+            deinterlace: self.deinterlace,
+            deblock: self.deblocking.filtered(),
+        }
     }
 
     /// Gamma for SDR and HDR video, within `GAMMA_RANGE` whatever the file

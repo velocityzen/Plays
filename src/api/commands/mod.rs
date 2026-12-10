@@ -44,13 +44,14 @@ pub const ALL: [&[Spec]; 12] = [
 ];
 
 /// The events of each namespace that has any, in the order of `ALL`.
-pub const EVENTS: [(&str, &[EventKind]); 9] = [
+pub const EVENTS: [(&str, &[EventKind]); 10] = [
     ("app", app::EVENTS),
     ("window", window::EVENTS),
     ("block", block::EVENTS),
     ("block.playback", playback::EVENTS),
     ("block.audio", audio::EVENTS),
     ("block.subtitles", subtitles::EVENTS),
+    ("block.video", video::EVENTS),
     ("cast", cast::EVENTS),
     ("output", output::EVENTS),
     ("app.settings", settings::EVENTS),

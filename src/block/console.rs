@@ -3,6 +3,7 @@
 //! shows and hides it on the block in front; ⌥~ shows it in a window of
 //! its own (`console_window`).
 
+use filters::{Deblock, Filters};
 use gpui::Context;
 
 use super::Block;
@@ -78,6 +79,7 @@ impl Block {
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed(),
+            filters: self.filters(),
             buffering: player.is_buffering(),
             network: player.is_network(),
         })
@@ -98,6 +100,8 @@ pub(in crate::block) struct Facts<'a> {
     pub(in crate::block) subtitle_delay: f64,
     /// What the subtitles' times are multiplied by before their delay.
     pub(in crate::block) subtitle_speed: Speed,
+    /// How frames are deinterlaced and deblocked as they're decoded.
+    pub(in crate::block) filters: Filters,
     pub(in crate::block) buffering: bool,
     pub(in crate::block) network: bool,
 }
@@ -195,6 +199,9 @@ fn video_rows(facts: &Facts, info: &MediaInfo, video: &VideoDetails) -> Vec<Row>
     if let Some(developed) = &video.developed {
         rows.push(("Developed", developed_row(developed)));
     }
+    if let Some(filtered) = filters_row(facts.filters) {
+        rows.push(("Filters", filtered));
+    }
     let decoder = info.hardware.unwrap_or("software").to_owned();
     rows.push((
         "Decoder",
@@ -220,6 +227,23 @@ fn video_rows(facts: &Facts, info: &MediaInfo, video: &VideoDetails) -> Vec<Row>
         },
     ));
     rows
+}
+
+/// What frames are filtered by as they're decoded, as the console says
+/// it; none where they aren't.
+fn filters_row(filters: Filters) -> Option<String> {
+    let deblocked = match filters.deblock {
+        Deblock::Off => None,
+        Deblock::Light => Some("deblocked lightly"),
+        Deblock::Strong => Some("deblocked strongly"),
+    };
+    let row = joined(
+        [filters.deinterlace.then_some("deinterlaced"), deblocked]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned),
+    );
+    (!row.is_empty()).then_some(row)
 }
 
 /// How pictures code light and color, as the console says it: their

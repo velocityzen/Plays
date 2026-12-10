@@ -474,7 +474,6 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
         }
         Some(
             video @ VideoPlan::Encode {
-                stream,
                 width,
                 height,
                 bit_rate,
@@ -483,7 +482,8 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
         ) => {
             encoded += bit_rate * 2;
             resolution = Some((*width, *height));
-            frame_rate = info.video(*stream).and_then(|video| video.frame_rate);
+            // A frame each field, where it's deinterlaced.
+            frame_rate = plan.frame_rate(info);
             match encoded_video(video, frame_rate) {
                 Some(codec) => codecs.push(codec),
                 None => known = false,

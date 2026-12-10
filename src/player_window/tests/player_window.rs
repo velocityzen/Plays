@@ -8,7 +8,7 @@ use gpui::{Bounds, Entity, TestAppContext, VisualTestContext, point, px};
 use super::open;
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
-use crate::settings::{Save, Settings, Upscaling, VideoFit};
+use crate::settings::{Deblocking, Save, Settings, Upscaling, VideoFit};
 use crate::testing::{self, find};
 use crate::ui::theme::controls;
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -64,6 +64,61 @@ fn blocks_fit_again_as_settings_say_once_that_changes(cx: &mut TestAppContext) {
     one[0].update(&mut cx, |view, cx| view.set_fit(Fit, cx));
     change(&mut cx, another);
     assert_eq!(fits(&one, &cx), [Fit], "its own");
+}
+
+/// How each block filters its frames: whether it deinterlaces, and how
+/// it deblocks.
+fn filtering(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<(bool, Deblocking)> {
+    blocks
+        .iter()
+        .map(|block| block.read_with(cx, |view, _| (view.deinterlaces(), view.deblocking())))
+        .collect()
+}
+
+#[gpui::test]
+fn blocks_filter_again_as_settings_say_once_that_changes(cx: &mut TestAppContext) {
+    use Deblocking::{Light, Off, Strong};
+
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
+    let both = blocks(window, &cx);
+    assert_eq!(
+        filtering(&both, &cx),
+        [(false, Off), (false, Off)],
+        "as Settings start them"
+    );
+    both[0].update(&mut cx, |view, cx| view.turn_deinterlace(|_| true, cx));
+    both[0].update(&mut cx, |view, cx| view.set_deblocking(Strong, cx));
+    change(&mut cx, another);
+    assert_eq!(
+        filtering(&both, &cx),
+        [(true, Strong), (false, Off)],
+        "each its own"
+    );
+
+    change(&mut cx, |s| s.deblocking = Light);
+    assert_eq!(filtering(&both, &cx), [(true, Light), (false, Light)]);
+    change(&mut cx, |s| s.deinterlace = true);
+    assert_eq!(filtering(&both, &cx), [(true, Light), (true, Light)]);
+    let reels = both[1].read_with(&cx, |view, _| view.reels());
+    assert!(!reels, "quietly");
+    both[1].update(&mut cx, |view, cx| view.turn_deinterlace(|_| false, cx));
+    change(&mut cx, another);
+    assert_eq!(
+        filtering(&both, &cx),
+        [(true, Light), (false, Light)],
+        "each its own again"
+    );
+
+    // A window opened since starts from Settings as they are.
+    let later =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    open(later, &mut cx, &["clip.mp4"], false);
+    let one = blocks(later, &cx);
+    assert_eq!(filtering(&one, &cx), [(true, Light)]);
+    one[0].update(&mut cx, |view, cx| view.set_deblocking(Off, cx));
+    change(&mut cx, another);
+    assert_eq!(filtering(&one, &cx), [(true, Off)], "its own");
 }
 
 fn upscalings(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<Upscaling> {

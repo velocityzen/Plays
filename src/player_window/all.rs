@@ -194,6 +194,17 @@ impl Players {
         });
     }
 
+    /// Deinterlace the video of them all, or of none, as `turn` has it,
+    /// given whether each showing video deinterlaces it.
+    pub fn turn_deinterlace(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let on = turn(self.all(cx, |view| !view.player().has_video() || view.deinterlaces()));
+        self.each(cx, |view, cx| {
+            if view.player().has_video() {
+                view.turn_deinterlace(|_| on, cx);
+            }
+        });
+    }
+
     /// Mute them all, or unmute them all, as `turn` has it, given whether
     /// all are muted.
     pub fn turn_mute(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {

@@ -369,3 +369,165 @@ fn shows_sped_up_subtitles_sent_long_before_the_picture_they_show_over() {
     assert!(later - at > 50.0);
     assert_eq!(subtitles_at(&mut player, later, &line), line);
 }
+
+/// The times of the frames a paused player queues of a video, its frames
+/// filtered as it asks: opened, sought to 2 s, and scrubbed to 0.5 s; and
+/// the last it shows, played from 5.5 s to its end.
+struct Queued {
+    opened: Vec<f64>,
+    sought: Vec<f64>,
+    scrubbed: Vec<f64>,
+    last: f64,
+}
+
+/// A paused player of `path`, its frames filtered as `filters` say,
+/// decoded on the GPU where `hardware`, and the frames it's queued once
+/// it's opened.
+fn opened_filtering(
+    path: &std::path::Path,
+    filters: filters::Filters,
+    hardware: bool,
+) -> (Player, Vec<f64>) {
+    let shared = super::filtering::SharedFilters::default();
+    shared.set(filters);
+    let mut player = Player::open(
+        Source::File(path.to_path_buf()),
+        None,
+        PlayerOptions {
+            hardware_decoding: hardware,
+            filters: shared,
+            ..options(false, false)
+        },
+    );
+    assert!(wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.frame_pts().is_some() && player.queued().len() >= 8
+    }));
+    let opened = player.queued();
+    (player, opened)
+}
+
+/// What a player of `path` queues, its frames filtered as `filters` say,
+/// decoded on the GPU where `hardware`.
+fn filtered_times(path: &std::path::Path, filters: filters::Filters, hardware: bool) -> Queued {
+    let (mut player, opened) = opened_filtering(path, filters, hardware);
+    // What's queued once something is, and nothing more comes in as long
+    // again as that took.
+    let queued = |player: &mut Player| {
+        let start = std::time::Instant::now();
+        let some = wait_until(Duration::from_secs(10), || !player.queued().is_empty());
+        assert!(some, "{path:?} filtered as {filters:?} queued nothing");
+        std::thread::sleep(start.elapsed().max(Duration::from_millis(300)));
+        player.queued()
+    };
+    // The decoder holds the frame after those queued, for the one after it.
+    player.seek(2.0);
+    let sought = queued(&mut player);
+    player.scrub(0.5);
+    let scrubbed = queued(&mut player);
+    player.seek(5.5);
+    player.play();
+    let mut last = 0.0;
+    let ended = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        last = player.frame_pts().unwrap_or(last);
+        !player.is_playing()
+    });
+    assert!(ended, "{path:?} filtered as {filters:?} played to its end");
+    Queued {
+        opened,
+        sought,
+        scrubbed,
+        last,
+    }
+}
+
+/// Broadcast video, interlaced, deinterlaced shows a frame each field,
+/// the second halfway to the next frame, from where it's sought to on,
+/// the last frame's two fields too; a scrub shows its frame's first field
+/// alone. Deblocked alone it shows a frame each frame, as it does
+/// unfiltered; as does progressive video deinterlaced.
+#[test]
+fn interlaced_video_deinterlaced_shows_a_frame_each_field() {
+    use filters::{Deblock, Filters};
+
+    // MPEG-2 at 29.97 frames a second, top field first.
+    let Some(path) = crate::testing::ignored("subtitles/scte20.ts") else {
+        return;
+    };
+    let frame = 1001.0 / 30_000.0;
+    let steps = |times: &[f64]| {
+        let steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        steps.iter().map(|step| step / frame).collect::<Vec<_>>()
+    };
+    let near = |steps: Vec<f64>, of: f64| steps.iter().all(|step| (step - of).abs() < 0.01);
+    let last = |times: &[f64]| times[times.len() - 1];
+    for hardware in [false, true] {
+        let plain = filtered_times(&path, Filters::default(), hardware);
+        assert!(
+            near(steps(&plain.opened), 1.0),
+            "a frame each frame: {:?}",
+            plain.opened
+        );
+        assert_eq!(plain.scrubbed.len(), 1, "a scrub's frame alone");
+        let deinterlaced = Filters {
+            deinterlace: true,
+            deblock: Deblock::Off,
+        };
+        let fields = filtered_times(&path, deinterlaced, hardware);
+        for times in [&fields.opened, &fields.sought] {
+            assert!(near(steps(times), 0.5), "a frame each field: {times:?}");
+        }
+        let firsts = plain
+            .opened
+            .iter()
+            .take_while(|&&time| time <= last(&fields.opened));
+        assert!(
+            firsts.clone().count() >= 3
+                && firsts.into_iter().all(|time| fields.opened.contains(time)),
+            "each first field at its frame's time: {:?}, {:?}",
+            fields.opened,
+            plain.opened
+        );
+        assert_eq!(
+            fields.scrubbed, plain.scrubbed,
+            "its first field alone, at its time"
+        );
+        // None held from before the seek.
+        assert!(
+            fields.sought[0] > 1.5 && fields.sought[0] == plain.sought[0],
+            "{:?}, {:?}",
+            fields.sought,
+            plain.sought
+        );
+        let to_end = fields.last - plain.last;
+        assert!(
+            (to_end - frame / 2.0).abs() < 1e-3,
+            "the last frame's second field: {to_end}"
+        );
+        let deblocked = Filters {
+            deinterlace: false,
+            deblock: Deblock::Strong,
+        };
+        let blocks = filtered_times(&path, deblocked, hardware);
+        assert_eq!(blocks.opened[..8], plain.opened[..8], "a frame each frame");
+        assert_eq!(blocks.last, plain.last);
+    }
+    let progressive = crate::testing::fixture("clip.mp4");
+    let deinterlaced = Filters {
+        deinterlace: true,
+        deblock: Deblock::Light,
+    };
+    for hardware in [false, true] {
+        let (plain, as_is) = opened_filtering(&progressive, Filters::default(), hardware);
+        let (player, filtered) = opened_filtering(&progressive, deinterlaced, hardware);
+        assert_eq!(filtered[..8], as_is[..8], "progressive frames as they come");
+        // Deblocked where they're decoded, on the GPU or not.
+        let kind = |player: &Player| match player.frame() {
+            Some(Picture::Frame(_)) => "frame",
+            Some(Picture::Image(_)) => "image",
+            None => "none",
+        };
+        assert_eq!(kind(&player), kind(&plain), "hardware {hardware}");
+    }
+}

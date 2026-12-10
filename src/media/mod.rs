@@ -10,6 +10,7 @@ pub mod details;
 pub mod dovi;
 pub mod enhancement;
 mod external;
+pub mod filtering;
 pub mod fitting;
 pub mod framing;
 pub mod hdr;

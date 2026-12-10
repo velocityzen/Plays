@@ -875,3 +875,82 @@ fn sized(width: u32, height: u32) -> MediaInfo {
     }
     media
 }
+
+/// Video re-encoded is deinterlaced where it's interlaced and asked to
+/// be, a frame each field, at twice the frame rate and bit rate, and
+/// deblocked where asked; progressive video only deblocked; nothing done
+/// where nothing's asked. Re-encoded later, for keyframes too far apart,
+/// it's filtered then.
+#[test]
+fn filters_video_it_re_encodes_as_asked() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let media = |interlaced| {
+        let mut media = with_pictures(VideoCodec::Mpeg2);
+        if let StreamKind::Video(video) = &mut media.streams[0].kind {
+            video.interlaced = interlaced;
+        }
+        media
+    };
+    let request = |filters| CastRequest {
+        filters,
+        ..CastRequest::new(Source::File("film.mkv".into()), Profile::default())
+    };
+    let bit_rate = |plan: &Plan| match plan.video {
+        Some(VideoPlan::Encode { bit_rate, .. }) => bit_rate,
+        ref other => panic!("{other:?}"),
+    };
+    let both = Filters {
+        deinterlace: true,
+        deblock: Deblock::Light,
+    };
+    let interlaced = media(true);
+    let plain = plan(&interlaced, &request(Filters::default())).unwrap();
+    assert_eq!(plain.filters, Filters::default());
+    assert_eq!(plain.frame_rate(&interlaced), Some(24.0));
+    assert_eq!(plain.describe(), "re-encoded to H.264");
+
+    let fields = plan(&interlaced, &request(both)).unwrap();
+    assert_eq!(fields.filters, both);
+    assert_eq!(fields.frame_rate(&interlaced), Some(48.0));
+    assert_eq!(bit_rate(&fields), bit_rate(&plain) * 2);
+    assert_eq!(
+        fields.describe(),
+        "re-encoded to H.264, deinterlaced, deblocked"
+    );
+    let unfiltered = |plan: &Plan| match plan.video.clone() {
+        Some(VideoPlan::Encode { .. }) => Plan {
+            video: plain.video.clone(),
+            filters: Filters::default(),
+            ..plan.clone()
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(unfiltered(&fields), plain, "otherwise as it was");
+
+    let progressive = media(false);
+    let frames = plan(&progressive, &request(both)).unwrap();
+    let deblocked = Filters {
+        deinterlace: false,
+        ..both
+    };
+    assert_eq!(frames.filters, deblocked);
+    assert_eq!(frames.frame_rate(&progressive), Some(24.0));
+    assert_eq!(bit_rate(&frames), bit_rate(&plain));
+    assert_eq!(frames.describe(), "re-encoded to H.264, deblocked");
+
+    // Copied at first, then re-encoded.
+    let h264 = {
+        let mut media = with_pictures(VideoCodec::H264);
+        if let StreamKind::Video(video) = &mut media.streams[0].kind {
+            video.interlaced = true;
+        }
+        media
+    };
+    let mut plan = plan(&h264, &request(both)).unwrap();
+    assert_eq!(plan.filters, Filters::default());
+    re_encode_video(&mut plan, &h264, &request(both)).unwrap();
+    assert_eq!(plan.filters, both);
+    assert_eq!(plan.frame_rate(&h264), Some(48.0));
+}

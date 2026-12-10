@@ -4,6 +4,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use super::Playback;
+use crate::media::filtering::SharedFilters;
 use crate::media::picking::Wanted;
 use crate::media::picture::SharedTone;
 use crate::media::{Mixer, PlayerOptions, Source};
@@ -27,6 +28,7 @@ fn opened(name: &str) -> Playback {
             live_recording: Settings::default().live_recording(),
             wanted: Wanted::default(),
             tone: SharedTone::default(),
+            filters: SharedFilters::default(),
         },
     )
 }

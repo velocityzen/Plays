@@ -24,6 +24,9 @@ skipped = { workspace = true, optional = true }
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
 ffmpeg-next = { workspace = true }
 ffmpeg-safe = { workspace = true }
+# Frames deinterlaced and deblocked on the GPU as the player has them,
+# before they're scaled for the encoder.
+filters = { workspace = true }
 # The text system text subtitles are laid out and drawn into video with:
 # the app's, so they're as it shows them.
 gpui = { workspace = true }

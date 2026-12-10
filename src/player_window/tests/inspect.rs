@@ -298,6 +298,8 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         ("block.video.set_crop", json!({"crop": "16:9"})),
         ("block.fit", json!({"fit": "fill"})),
         ("block.video.set_upscaling", json!({"upscaling": "nearest"})),
+        ("block.video.deinterlace.on", Value::Null),
+        ("block.video.set_deblocking", json!({"deblocking": "light"})),
         ("block.video.set_tone_mapping", json!({"curve": "reinhard"})),
     ] {
         on_block(&mut cx, command, args, &subs);
@@ -311,9 +313,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
             "title": null,
             "codec": codec,
             "format": format,
-            "default": true,
-            "forced": false,
-            "hearing_impaired": false,
+            "default": true, "forced": false, "hearing_impaired": false,
             "file": null,
         })
     };
@@ -344,9 +344,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
                 "title": "English",
                 "codec": "subrip",
                 "format": null,
-                "default": false,
-                "forced": false,
-                "hearing_impaired": false,
+                "default": false, "forced": false, "hearing_impaired": false,
                 "file": null,
             }],
         },
@@ -356,7 +354,8 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "subtitle_speed": null,
         "picture": {
             "turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9", "fit": "fill",
-            "upscaling": "nearest", "tone_mapping": "reinhard",
+            "upscaling": "nearest", "deinterlace": true, "deblocking": "light",
+            "tone_mapping": "reinhard",
         },
         "chapter": null, "chapters": [], "skip": null, "stays": false,
         "casting": null, "output": null,

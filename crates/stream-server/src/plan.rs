@@ -15,6 +15,7 @@
 //! delay has the media sent other than as it is, where it can be.
 
 use ::hdr::ToneMapping;
+use filters::{Deblock, Filters};
 
 use crate::Error;
 use crate::adjust::Adjustments;
@@ -119,6 +120,10 @@ pub struct Plan {
     /// by the video's own curves only where PQ is so fitted; as by default
     /// where nothing is.
     pub tone: ToneMapping,
+    /// What's done to the video's frames as it's re-encoded, as the request
+    /// asks: deinterlaced, each field a frame, where they're interlaced;
+    /// deblocked. Nothing where it isn't re-encoded.
+    pub filters: Filters,
 }
 
 impl Plan {
@@ -130,6 +135,12 @@ impl Plan {
             return "as is".into();
         }
         let mut said = self.what_is_done();
+        if self.filters.deinterlace {
+            said.push_str(", deinterlaced");
+        }
+        if self.filters.deblock != Deblock::Off {
+            said.push_str(", deblocked");
+        }
         if let Some(VideoPlan::Encode {
             fitted: Some(_), ..
         }) = self.video
@@ -157,6 +168,17 @@ impl Plan {
             }
             _ => "repackaged".into(),
         }
+    }
+
+    /// The frames a second of the video sent: its own, twice that where
+    /// it's deinterlaced, a field each.
+    pub(crate) fn frame_rate(&self, media: &MediaInfo) -> Option<f64> {
+        let rate = media.video(self.video_stream()?)?.frame_rate?;
+        Some(if self.filters.deinterlace {
+            rate * 2.0
+        } else {
+            rate
+        })
     }
 
     pub(crate) fn video_stream(&self) -> Option<usize> {
@@ -346,11 +368,17 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
         .and_then(|stream| media.video(stream))
         .and_then(|info| adjustments_for(info, request.adjustments));
     let video = video
-        .map(|stream| match media.video(stream) {
-            Some(info) if asked.draw => {
-                encoded_video(info, stream, profile, segments, adjustments.as_ref())
+        .map(|stream| {
+            let encoding = Encoding {
+                stream,
+                segments,
+                adjustments: adjustments.as_ref(),
+                filters: request.filters,
+            };
+            match media.video(stream) {
+                Some(info) if asked.draw => encoded_video(info, profile, encoding),
+                _ => plan_video(media, profile, encoding),
             }
-            _ => plan_video(media, stream, profile, segments, adjustments.as_ref()),
         })
         .transpose()?;
     Ok(Plan {
@@ -362,6 +390,7 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
         audio_delay: if delayed { request.audio_delay } else { 0.0 },
         adjustments: adjusted(video.as_ref(), adjustments),
         tone: fitted_tone(media, video.as_ref(), request.tone),
+        filters: filtered(media, video.as_ref(), request.filters),
         video,
     })
 }
@@ -423,6 +452,7 @@ fn as_it_is(
         audio_delay: 0.0,
         adjustments: None,
         tone: ToneMapping::default(),
+        filters: Filters::default(),
     })
 }
 
@@ -473,6 +503,26 @@ fn fitted_tone(media: &MediaInfo, video: Option<&VideoPlan>, asked: ToneMapping)
     ToneMapping {
         own: asked.own && (info.ipt || info.base_hdr == Some(Hdr::Hdr10)),
         curve: asked.curve,
+    }
+}
+
+/// Whether `info`'s frames are made a frame each field, as `asked`: where
+/// they're interlaced.
+fn by_field(info: &VideoInfo, asked: Filters) -> bool {
+    asked.deinterlace && info.interlaced
+}
+
+/// What's done to `video`'s frames as `asked`, where it's re-encoded:
+/// deinterlaced where they're interlaced, deblocked; else nothing.
+fn filtered(media: &MediaInfo, video: Option<&VideoPlan>, asked: Filters) -> Filters {
+    let Some(VideoPlan::Encode { stream, .. }) = video else {
+        return Filters::default();
+    };
+    Filters {
+        deinterlace: media
+            .video(*stream)
+            .is_some_and(|info| by_field(info, asked)),
+        deblock: asked.deblock,
     }
 }
 
@@ -706,13 +756,24 @@ fn shows_profile(video: &VideoInfo, profile: &Profile) -> bool {
         })
 }
 
+/// The video stream a plan has re-encoded where it is, and what for.
+#[derive(Clone, Copy)]
+struct Encoding<'a> {
+    stream: usize,
+    segments: Segments,
+    adjustments: Option<&'a Adjustments>,
+    /// What's asked of its frames, which may make more of them.
+    filters: Filters,
+}
+
 fn plan_video(
     media: &MediaInfo,
-    stream: usize,
     profile: &Profile,
-    segments: Segments,
-    adjustments: Option<&Adjustments>,
+    encoding: Encoding<'_>,
 ) -> Result<VideoPlan, Error> {
+    let Encoding {
+        stream, segments, ..
+    } = encoding;
     let info = media
         .video(stream)
         .ok_or_else(|| Error::Unsupported(format!("stream {stream} isn't a video")))?;
@@ -730,11 +791,11 @@ fn plan_video(
         };
         // Re-encoded to show as its file says, where it can be.
         if copy_misshapes(info, segments) {
-            return Ok(encoded_video(info, stream, profile, segments, adjustments).unwrap_or(copy));
+            return Ok(encoded_video(info, profile, encoding).unwrap_or(copy));
         }
         return Ok(copy);
     }
-    encoded_video(info, stream, profile, segments, adjustments)
+    encoded_video(info, profile, encoding)
 }
 
 /// Re-encode the video `plan` copies, with the subtitles and adjustments
@@ -752,28 +813,40 @@ pub(crate) fn re_encode_video(
         .video(stream)
         .ok_or_else(|| Error::Unsupported(format!("stream {stream} isn't a video")))?;
     let adjustments = adjustments_for(info, request.adjustments);
-    let segments = plan.segments();
-    plan.video = Some(encoded_video(
-        info,
+    let encoding = Encoding {
         stream,
-        &request.profile,
-        segments,
-        adjustments.as_ref(),
-    )?);
+        segments: plan.segments(),
+        adjustments: adjustments.as_ref(),
+        filters: request.filters,
+    };
+    plan.video = Some(encoded_video(info, &request.profile, encoding)?);
     plan.subtitles = drawn(media, plan.video.as_ref(), request);
     plan.adjustments = adjusted(plan.video.as_ref(), adjustments);
+    plan.filters = filtered(media, plan.video.as_ref(), request.filters);
     Ok(())
 }
 
-/// The video re-encoded at the size it shows at, `adjustments` done,
-/// fitted to the screen of a device that stretches it to fill that.
+/// The video re-encoded at the size it shows at, its adjustments done,
+/// fitted to the screen of a device that stretches it to fill that, at
+/// a bit rate for the frames it's sent as.
 fn encoded_video(
     info: &VideoInfo,
-    stream: usize,
     profile: &Profile,
-    segments: Segments,
-    adjustments: Option<&Adjustments>,
+    encoding: Encoding<'_>,
 ) -> Result<VideoPlan, Error> {
+    let Encoding {
+        stream,
+        segments,
+        adjustments,
+        filters,
+    } = encoding;
+    let frame_rate = info.frame_rate.map(|rate| {
+        if by_field(info, filters) {
+            rate * 2.0
+        } else {
+            rate
+        }
+    });
     let (shown_width, shown_height) = shown(info, adjustments);
     let padded = profile
         .fills
@@ -819,7 +892,7 @@ fn encoded_video(
                 height,
                 ten_bit,
                 hdr,
-                bit_rate: video_bit_rate(width, height, info.frame_rate, to),
+                bit_rate: video_bit_rate(width, height, frame_rate, to),
                 fitted,
             });
         }

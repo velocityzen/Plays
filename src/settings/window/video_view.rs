@@ -1,5 +1,6 @@
 //! Video: how the picture fills its block, its gamma and tone mapping,
-//! what shows where it's see-through, and decoding.
+//! what shows where it's see-through, and decoding, deinterlacing and
+//! deblocking.
 
 use gpui::{AnyElement, Context, Window};
 
@@ -110,6 +111,18 @@ impl Pane for VideoPane {
                         ),
                         Switch::new("hardware", s.hardware_decoding)
                             .on_toggle(|&on, _, cx| set(&setting::HARDWARE_DECODING, on, cx)),
+                    ),
+                    row_for(
+                        &setting::DEINTERLACE,
+                        Some("Video made for TV shown a frame each field, as it moves, without combed lines".into()),
+                        Switch::new("deinterlace", s.deinterlace)
+                            .on_toggle(|&on, _, cx| set(&setting::DEINTERLACE, on, cx)),
+                    ),
+                    row_for(
+                        &setting::DEBLOCKING,
+                        Some("Smooths the edges of the blocks older video shows at low bitrates".into()),
+                        Segmented::new("deblocking", &fields::DEBLOCKINGS, s.deblocking)
+                            .on_select(|&v, _, cx| set(&setting::DEBLOCKING, v, cx)),
                     ),
                 ],
             ),

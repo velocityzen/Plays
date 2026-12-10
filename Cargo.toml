@@ -48,6 +48,7 @@ url = "2.5.9"
 # The crates beside Plays that others use.
 ffmpeg-link = { path = "crates/ffmpeg-link" }
 ffmpeg-safe = { path = "crates/ffmpeg-safe" }
+filters = { path = "crates/filters" }
 hdr = { path = "crates/hdr" }
 keychain = { path = "crates/keychain" }
 network = { path = "crates/network" }
@@ -81,6 +82,9 @@ ffmpeg-next = { workspace = true }
 file-types = { path = "crates/file-types", default-features = false }
 # Sound reads of what ffmpeg-next reads unsoundly.
 ffmpeg-safe = { workspace = true }
+# Video deinterlaced and deblocked on the GPU, shared with the stream
+# server.
+filters = { workspace = true }
 # Reads a Lua script for `plays do --check`, without running it.
 full_moon = { version = "3.1", default-features = false, features = ["lua54"] }
 # HDR's light and Dolby Vision's reshaping, shared with the stream server.

@@ -424,6 +424,15 @@ impl Playback {
         }
     }
 
+    /// Decode the picture here again if it is paused, as its frames are now
+    /// filtered differently. A device's picture is filtered where it's
+    /// re-encoded for it.
+    pub fn refilter_picture(&mut self) {
+        if !self.player.is_playing() && self.player.frame().is_some() {
+            self.player.refresh();
+        }
+    }
+
     /// Play the sound here into `mixer` from now on.
     pub fn set_mixer(&mut self, mixer: Option<Arc<Mixer>>) {
         self.player.set_mixer(mixer);

@@ -2293,6 +2293,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "filters"
+version = "0.1.0"
+dependencies = [
+ "blade-graphics",
+ "blade-macros",
+ "bytemuck",
+ "core-foundation 0.10.0",
+ "core-video",
+ "ffmpeg-link",
+ "ffmpeg-next",
+ "ffmpeg-safe",
+ "hegeltest",
+ "log",
+ "metal",
+ "skipped",
+]
+
+[[package]]
 name = "filtra"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5041,6 +5059,7 @@ dependencies = [
  "ffmpeg-next",
  "ffmpeg-safe",
  "file-types",
+ "filters",
  "full_moon",
  "futures",
  "gpui",
@@ -6587,6 +6606,7 @@ dependencies = [
  "ffmpeg-link",
  "ffmpeg-next",
  "ffmpeg-safe",
+ "filters",
  "gpui",
  "hdr",
  "hegeltest",

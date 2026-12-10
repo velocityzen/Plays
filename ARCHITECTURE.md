@@ -167,6 +167,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `stream-server` | Serves media to devices over HTTP: as is, repackaged or re-encoded |
 | `subtitles` | Subtitles read and timed; drawn, with its `gpui` feature |
 | `hdr` | PQ, HLG, tone mapping, Dolby Vision's reshaping |
+| `filters` | Video deinterlaced and deblocked on the GPU |
 | `ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all |
 | `ffmpeg-link` | Links the static FFmpeg |
 | `file-types` | The formats Plays opens |

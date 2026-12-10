@@ -315,6 +315,79 @@ fn the_video_menu_sizes_the_window_for_its_videos() {
 }
 
 #[test]
+fn the_video_menu_picks_the_deblocking_checking_the_block_in_fronts() {
+    let deblocking = |menu: &Menu| {
+        menu.items.iter().find_map(|item| match item {
+            MenuItem::Submenu(menu) if menu.name == "Deblocking" => Some(menu.clone()),
+            _ => None,
+        })
+    };
+    let mut state = MenuState::default();
+    for (key, name) in [("off", "Off"), ("light", "Light"), ("strong", "Strong")] {
+        state
+            .states
+            .insert("block.video.set_deblocking", json!(key));
+        let menu = deblocking(&video_menu(&state)).expect("a Deblocking menu");
+        assert_eq!(checked(&menu), [name], "{key}");
+        let picks = menu.items.iter().any(|item| match item {
+            MenuItem::Action {
+                name: named,
+                action,
+                ..
+            } => {
+                named == name
+                    && action.partial_eq(&Run::with(
+                        "block.video.set_deblocking",
+                        json!({ "deblocking": key }),
+                    ))
+            }
+            _ => false,
+        });
+        assert!(picks, "{name} picks it");
+        let names: Vec<String> = listed(&menu).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            [
+                "Off",
+                "Light",
+                "Strong",
+                "Next Deblocking",
+                "Previous Deblocking"
+            ]
+        );
+    }
+    // No block in front, or one with a way Plays has none of: none checked.
+    for state in [json!(null), json!("medium")] {
+        let mut menu_state = MenuState::default();
+        menu_state
+            .states
+            .insert("block.video.set_deblocking", state);
+        let menu = deblocking(&video_menu(&menu_state)).unwrap();
+        assert_eq!(checked(&menu), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn the_video_menu_checks_deinterlace_where_the_block_in_front_deinterlaces() {
+    let deinterlace = |state: Value| {
+        let mut menu_state = MenuState::default();
+        menu_state
+            .states
+            .insert("block.video.deinterlace.toggle", state);
+        let listed = listed(&video_menu(&menu_state));
+        let found: Vec<_> = listed
+            .into_iter()
+            .filter(|(name, _)| name == "Deinterlace")
+            .collect();
+        assert_eq!(found.len(), 1, "one Deinterlace item");
+        found[0].1
+    };
+    assert!(deinterlace(json!(true)));
+    assert!(!deinterlace(json!(false)));
+    assert!(!deinterlace(Value::Null), "no block in front");
+}
+
+#[test]
 fn the_video_menu_picks_the_upscaling_checking_the_block_in_fronts() {
     let upscaling = |menu: &Menu| {
         menu.items.iter().find_map(|item| match item {

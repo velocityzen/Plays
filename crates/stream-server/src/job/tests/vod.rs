@@ -108,6 +108,7 @@ fn unindexed() -> (Media, Timeline) {
         audio_delay: 0.0,
         adjustments: None,
         tone: ::hdr::ToneMapping::default(),
+        filters: filters::Filters::default(),
     };
     let cuts = crate::segments::cuts(&mut input, &info, &plan, 2.0, &source);
     let mut known = cuts.known();

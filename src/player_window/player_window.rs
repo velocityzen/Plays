@@ -58,7 +58,7 @@ use crate::media::picture::Tone;
 use crate::palette::Listing;
 use crate::progress;
 use crate::screens;
-use crate::settings::{OverVideo, Settings, Upscaling, VideoFit};
+use crate::settings::{Deblocking, OverVideo, Settings, Upscaling, VideoFit};
 use crate::ui::APP_ID;
 use crate::ui::theme;
 use crate::ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
@@ -122,6 +122,10 @@ pub struct PlayerWindow {
     /// How Settings start blocks scaling their pictures up, as last
     /// applied to them.
     upscaling: Upscaling,
+    /// Whether Settings deinterlace blocks, as last applied.
+    deinterlace: bool,
+    /// How Settings deblock blocks, as last applied.
+    deblocking: Deblocking,
     maximized: Option<EntityId>,
     /// The block the mouse was last over, or clicked, or the keys went to,
     /// which shortcuts go to.
@@ -235,14 +239,16 @@ impl PlayerWindow {
     }
 
     /// Settings changed: how it goes full screen, the volume, and its
-    /// blocks' pictures for the gamma, their tone mapping, how they fit
-    /// and how they're scaled up.
+    /// blocks' pictures for the gamma, their tone mapping, how they fit,
+    /// how they're scaled up, and whether they're deinterlaced and how
+    /// deblocked.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         window.set_fullscreen_style(settings.full_screen.style());
         let (volume, gamma) = (settings.master_volume(), settings.gamma());
         let (tone, fit) = (settings.tone_mapping, settings.video_fit);
         let upscaling = settings.upscaling;
+        let (deinterlace, deblocking) = (settings.deinterlace, settings.deblocking);
         AudioEngine::set_master_volume(volume, cx);
         if gamma != self.gamma {
             self.gamma = gamma;
@@ -268,6 +274,20 @@ impl PlayerWindow {
             self.upscaling = upscaling;
             for block in &self.blocks {
                 block.update(cx, |block, cx| block.set_upscaling_quietly(upscaling, cx));
+            }
+        }
+        if deinterlace != self.deinterlace {
+            self.deinterlace = deinterlace;
+            for block in &self.blocks {
+                block.update(cx, |block, cx| {
+                    block.set_deinterlace_quietly(deinterlace, cx)
+                });
+            }
+        }
+        if deblocking != self.deblocking {
+            self.deblocking = deblocking;
+            for block in &self.blocks {
+                block.update(cx, |block, cx| block.set_deblocking_quietly(deblocking, cx));
             }
         }
         cx.notify();
@@ -331,6 +351,8 @@ impl PlayerWindow {
             tone: cx.global::<Settings>().tone_mapping,
             fit: cx.global::<Settings>().video_fit,
             upscaling: cx.global::<Settings>().upscaling,
+            deinterlace: cx.global::<Settings>().deinterlace,
+            deblocking: cx.global::<Settings>().deblocking,
             _settings_subscription: settings_subscription,
             _casting_subscription: casting_subscription,
             _activation_subscription: activation_subscription,

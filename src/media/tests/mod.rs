@@ -40,6 +40,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         live_recording: crate::settings::Settings::default().live_recording(),
         wanted: Wanted::default(),
         tone: crate::media::picture::SharedTone::default(),
+        filters: crate::media::filtering::SharedFilters::default(),
     }
 }
 

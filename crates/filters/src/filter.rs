@@ -1,0 +1,309 @@
+//! Frames filtered as they come: each deblocked as it comes, and, where
+//! deinterlaced, held till the one after it has come, as a field is made
+//! from the fields either side of it in time, then given back as two
+//! frames, a field each. Frames marked progressive pass between them as
+//! they are, or deblocked; a frame that can't be filtered passes as it is,
+//! said once.
+
+use ffmpeg_next::frame;
+
+#[cfg(target_os = "macos")]
+#[path = "filter+macos.rs"]
+mod os;
+
+#[cfg(target_os = "linux")]
+#[path = "filter+linux.rs"]
+mod os;
+
+use crate::layout;
+use crate::{Deblock, Filters};
+use os::{Gpu, Planes};
+
+/// A frame filtered, and when it shows.
+pub struct Filtered {
+    pub frame: frame::Video,
+    /// In the times frames were given with.
+    pub time: f64,
+    /// Whether it's the second field of the frame given, shown halfway to
+    /// the frame after it.
+    pub second: bool,
+}
+
+/// A frame given, held to be filtered or as the one before that.
+struct Held {
+    frame: frame::Video,
+    time: f64,
+    /// Whether it's interlaced, top field first.
+    fields: Option<bool>,
+    /// On the GPU, deblocked as asked, once it's had to be.
+    planes: Option<Planes>,
+}
+
+/// Filters a stream of frames, in order.
+pub struct Filter {
+    filters: Filters,
+    /// How long a frame shows, in the times frames are given with, where
+    /// the frame after it doesn't say.
+    duration: f64,
+    /// Made once there's something to do; `Err` once that failed.
+    gpu: Option<Result<Gpu, ()>>,
+    /// The frame before the one held.
+    before: Option<Held>,
+    /// The last frame given, waiting for the one after it.
+    held: Option<Held>,
+    /// Whether a frame couldn't be filtered, said once.
+    warned: bool,
+}
+
+impl Filter {
+    /// Filtering frames as `filters` says, a frame showing `duration` where
+    /// the frame after it doesn't say.
+    pub fn new(filters: Filters, duration: f64) -> Self {
+        Self {
+            filters,
+            duration,
+            gpu: None,
+            before: None,
+            held: None,
+            warned: false,
+        }
+    }
+
+    pub fn filters(&self) -> Filters {
+        self.filters
+    }
+
+    /// Filter frames as `filters` says from now on, those held let go of,
+    /// as after a seek.
+    pub fn set(&mut self, filters: Filters) {
+        if filters != self.filters {
+            self.filters = filters;
+            self.reset();
+        }
+    }
+
+    /// Let go of the frames held, as after a seek.
+    pub fn reset(&mut self) {
+        self.before = None;
+        self.held = None;
+    }
+
+    /// Filter `frame`, which shows at `time`: what's ready, in order. Where
+    /// frames are deinterlaced, that's the frame before it, as fields, or
+    /// as it was if it's progressive, and nothing for the first.
+    pub fn push(&mut self, frame: &frame::Video, time: f64) -> Vec<Filtered> {
+        let Some(frame) = self.reachable(frame) else {
+            return Vec::new();
+        };
+        if !self.filters.any() {
+            return vec![as_is(frame, time)];
+        }
+        if !self.filters.deinterlace {
+            return vec![self.deblocked(frame, time)];
+        }
+        let mut next = Held {
+            fields: layout::fields(&frame),
+            frame,
+            time,
+            planes: None,
+        };
+        if self.filters.deblock != Deblock::Off {
+            self.make_planes(&mut next);
+        }
+        let ready = match self.held.take() {
+            Some(held) => self.release(held, Some(&mut next)),
+            None => Vec::new(),
+        };
+        self.held = Some(next);
+        ready
+    }
+
+    /// The frames left once the last has been given.
+    pub fn finish(&mut self) -> Vec<Filtered> {
+        let ready = match self.held.take() {
+            Some(held) => self.release(held, None),
+            None => Vec::new(),
+        };
+        self.before = None;
+        ready
+    }
+
+    /// `frame` where the GPU can read it: on a hardware surface the GPU
+    /// takes, as it is; on another, copied into memory.
+    fn reachable(&mut self, frame: &frame::Video) -> Option<frame::Video> {
+        let reached = if layout::on_hardware(frame) && !os::takes(frame) && self.filters.any() {
+            layout::in_memory(frame)
+        } else {
+            layout::reference(frame)
+        };
+        if reached.is_none() {
+            self.warn("a frame couldn't be read");
+        }
+        reached
+    }
+
+    /// The GPU, made the first time; None if it can't be.
+    fn gpu(gpu: &mut Option<Result<Gpu, ()>>) -> Option<&mut Gpu> {
+        gpu.get_or_insert_with(|| {
+            Gpu::new().map_err(|err| log::warn!("{err}; video isn't filtered"))
+        })
+        .as_mut()
+        .ok()
+    }
+
+    /// Say once that frames go as they are, for `why`.
+    fn warn(&mut self, why: &str) {
+        if !std::mem::replace(&mut self.warned, true) {
+            log::warn!("{why}; frames are shown as they are");
+        }
+    }
+
+    /// `frame`, which shows at `time`, deblocked.
+    fn deblocked(&mut self, frame: frame::Video, time: f64) -> Filtered {
+        let deblock = self.filters.deblock;
+        let made = Self::gpu(&mut self.gpu).map(|gpu| {
+            let planes = gpu.planes(&frame, deblock)?;
+            gpu.frame(&planes, &frame)
+        });
+        match made {
+            Some(Ok(made)) => progressive(made, time, false),
+            Some(Err(err)) => {
+                self.warn(&err);
+                as_is(frame, time)
+            }
+            None => as_is(frame, time),
+        }
+    }
+
+    /// Put `held`'s planes on the GPU, deblocked as asked, where they
+    /// aren't yet: whether they are.
+    fn make_planes(&mut self, held: &mut Held) -> bool {
+        if held.planes.is_some() {
+            return true;
+        }
+        let deblock = self.filters.deblock;
+        let made = Self::gpu(&mut self.gpu).map(|gpu| gpu.planes(&held.frame, deblock));
+        match made {
+            Some(Ok(planes)) => held.planes = Some(planes),
+            Some(Err(err)) => self.warn(&err),
+            None => {}
+        }
+        held.planes.is_some()
+    }
+
+    /// Filter `held` now `next`, the frame after it, has come, if any has:
+    /// its fields, deinterlaced, or itself, deblocked where asked. It's
+    /// kept as the frame before the next.
+    fn release(&mut self, mut held: Held, next: Option<&mut Held>) -> Vec<Filtered> {
+        let ready = match held.fields {
+            Some(top_first) => self.deinterlaced(&mut held, next, top_first),
+            None => vec![self.progressive(&held)],
+        };
+        self.before = Some(held);
+        ready
+    }
+
+    /// `held` as it is, a progressive frame: deblocked, if it was.
+    fn progressive(&mut self, held: &Held) -> Filtered {
+        let made = match (&held.planes, Self::gpu(&mut self.gpu)) {
+            (Some(planes), Some(gpu)) => Some(gpu.frame(planes, &held.frame)),
+            _ => None,
+        };
+        match made {
+            Some(Ok(made)) => progressive(made, held.time, false),
+            Some(Err(err)) => {
+                self.warn(&err);
+                held_as_is(held)
+            }
+            None => held_as_is(held),
+        }
+    }
+
+    /// `held`'s two fields, each made a frame, from it and the frames
+    /// either side of it, `next` the one after.
+    fn deinterlaced(
+        &mut self,
+        held: &mut Held,
+        mut next: Option<&mut Held>,
+        top_first: bool,
+    ) -> Vec<Filtered> {
+        if !self.make_planes(held) {
+            return vec![held_as_is(held)];
+        }
+        let mut before = self.before.take();
+        for neighbour in [before.as_mut(), next.as_deref_mut()].into_iter().flatten() {
+            self.make_planes(neighbour);
+        }
+        self.before = before;
+        let step = next
+            .as_ref()
+            .map(|next| next.time - held.time)
+            .filter(|step| *step > 0.0 && *step <= 4.0 * self.duration)
+            .unwrap_or(self.duration);
+        let Some(planes) = &held.planes else {
+            return vec![held_as_is(held)];
+        };
+        let around = [
+            neighbour(self.before.as_ref(), planes),
+            planes,
+            neighbour(next.as_deref(), planes),
+        ];
+        let made = Self::gpu(&mut self.gpu).map(|gpu| {
+            let fields = gpu.fields(around, top_first)?;
+            let [first, second] = fields;
+            Ok::<_, String>([
+                gpu.frame(&first, &held.frame)?,
+                gpu.frame(&second, &held.frame)?,
+            ])
+        });
+        match made {
+            Some(Ok([first, second])) => vec![
+                progressive(first, held.time, false),
+                progressive(second, held.time + step / 2.0, true),
+            ],
+            Some(Err(err)) => {
+                self.warn(&err);
+                vec![held_as_is(held)]
+            }
+            None => vec![held_as_is(held)],
+        }
+    }
+}
+
+/// The planes of `other`, a frame beside one of `planes`, if it's one of
+/// the same size and format, as where a stream changes it isn't: else
+/// `planes` stand in for them.
+fn neighbour<'a>(other: Option<&'a Held>, planes: &'a Planes) -> &'a Planes {
+    other
+        .and_then(|other| other.planes.as_ref())
+        .filter(|other| other.layout() == planes.layout())
+        .unwrap_or(planes)
+}
+
+/// `frame`, a field or a frame made progressive, showing at `time`.
+fn progressive(mut frame: frame::Video, time: f64, second: bool) -> Filtered {
+    layout::progressive(&mut frame);
+    Filtered {
+        frame,
+        time,
+        second,
+    }
+}
+
+fn as_is(frame: frame::Video, time: f64) -> Filtered {
+    Filtered {
+        frame,
+        time,
+        second: false,
+    }
+}
+
+/// The frame held, given back as it is.
+fn held_as_is(held: &Held) -> Filtered {
+    let frame = layout::reference(&held.frame).unwrap_or_else(frame::Video::empty);
+    as_is(frame, held.time)
+}
+
+#[cfg(test)]
+#[path = "tests/filter.rs"]
+mod tests;

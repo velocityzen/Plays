@@ -1988,6 +1988,61 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: none.
 
+#### Deinterlace
+
+`block.video.deinterlace.toggle`: Show video made for TV a frame each field, as it moves, without combed lines; or each frame as it is.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.on`](#blockvideodeinterlaceon), [`block.video.deinterlace.off`](#blockvideodeinterlaceoff).
+
+#### Start Deinterlacing
+
+`block.video.deinterlace.on`: Show video made for TV a frame each field, unless it shows so already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.on`](#blockvideodeinterlaceon).
+
+#### Stop Deinterlacing
+
+`block.video.deinterlace.off`: Show each frame of the video as it is, unless it shows so already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.off`](#blockvideodeinterlaceoff).
+
+#### Next Deblocking
+
+`block.video.next_deblocking`: Smooth the edges of the video's blocks the next way: off, light, then strong, off again after.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Deblocking
+
+`block.video.previous_deblocking`: Smooth the edges of the video's blocks the way before: strong, light, then off, strong again after.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Deblocking
+
+`block.video.set_deblocking`: Smooth the edges of the blocks older video shows at low bitrates, lightly or strongly, or not at all.
+
+- Acts on a block.
+- Arguments:
+  - `deblocking` (one of off, light, strong): `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+- Returns: nothing.
+- Events: none.
+
 ### Video in a window
 
 #### Next Video Track in Window
@@ -2181,6 +2236,61 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Acts on every block in a window.
 - Arguments:
   - `upscaling` (one of smooth, sharp, nearest): `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+- Returns: nothing.
+- Events: none.
+
+#### Deinterlace in Window
+
+`window.video.deinterlace.toggle`: Show the video of every file in the window a frame each field, unless all do already; else each frame as it is.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.on`](#blockvideodeinterlaceon), [`block.video.deinterlace.off`](#blockvideodeinterlaceoff).
+
+#### Start Deinterlacing in Window
+
+`window.video.deinterlace.on`: Show the video of every file in the window a frame each field.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.on`](#blockvideodeinterlaceon).
+
+#### Stop Deinterlacing in Window
+
+`window.video.deinterlace.off`: Show each frame of the video of every file in the window as it is.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.off`](#blockvideodeinterlaceoff).
+
+#### Next Deblocking in Window
+
+`window.video.next_deblocking`: Smooth the edges of the blocks of every file's video in the window its next way.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Deblocking in Window
+
+`window.video.previous_deblocking`: Smooth the edges of the blocks of every file's video in the window its way before.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Deblocking in Window
+
+`window.video.set_deblocking`: Smooth the edges of the blocks of every file's video in the window, lightly or strongly, or not at all.
+
+- Acts on every block in a window.
+- Arguments:
+  - `deblocking` (one of off, light, strong): `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
 - Returns: nothing.
 - Events: none.
 
@@ -2380,6 +2490,61 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: none.
 
+#### Deinterlace in Every Window
+
+`app.video.deinterlace.toggle`: Show the video of every file in every window a frame each field, unless all do already; else each frame as it is.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.on`](#blockvideodeinterlaceon), [`block.video.deinterlace.off`](#blockvideodeinterlaceoff).
+
+#### Start Deinterlacing in Every Window
+
+`app.video.deinterlace.on`: Show the video of every file in every window a frame each field.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.on`](#blockvideodeinterlaceon).
+
+#### Stop Deinterlacing in Every Window
+
+`app.video.deinterlace.off`: Show each frame of the video of every file in every window as it is.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.video.deinterlace.off`](#blockvideodeinterlaceoff).
+
+#### Next Deblocking in Every Window
+
+`app.video.next_deblocking`: Smooth the edges of the blocks of every file's video in every window its next way.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Deblocking in Every Window
+
+`app.video.previous_deblocking`: Smooth the edges of the blocks of every file's video in every window its way before.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Deblocking in Every Window
+
+`app.video.set_deblocking`: Smooth the edges of the blocks of every file's video in every window, lightly or strongly, or not at all.
+
+- Acts on every block in every window.
+- Arguments:
+  - `deblocking` (one of off, light, strong): `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+- Returns: nothing.
+- Events: none.
+
 ### Video events
 
 #### block.picture_in_picture.on
@@ -2435,6 +2600,24 @@ A block's console window closed, while the block stays.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
 - Caused by: [`window.close`](#close-window), [`block.console.window.toggle`](#showhide-console-window), [`block.console.window.off`](#blockconsolewindowoff), or the window's own close button.
+
+#### block.video.deinterlace.on
+
+A block is set to show its video a frame each field.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.on`](#blockvideodeinterlaceon), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.on`](#start-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.on`](#start-deinterlacing-in-every-window).
+
+#### block.video.deinterlace.off
+
+A block is set to show each frame of its video as it is.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.off`](#blockvideodeinterlaceoff), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.off`](#stop-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.off`](#stop-deinterlacing-in-every-window).
 
 ## Interface
 

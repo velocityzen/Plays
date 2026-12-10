@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use filters::{Deblock, Filters};
 use parking_lot::Mutex;
 use stream_server::{
     Adjustments, Cast, CastRequest, Delivery, Pick, Server, Source, SubtitleSource, TextDrawing,
@@ -65,6 +66,9 @@ pub struct Changes {
     /// own curves, where it gives them and this says (Dolby Vision's for
     /// each shot, else HDR10+'s for each scene), else by one of Plays'.
     pub tone: ToneMapping,
+    /// What's done to the video's frames first, where it's re-encoded for
+    /// something else: deinterlaced, deblocked.
+    pub filters: Filters,
 }
 
 impl Default for Changes {
@@ -76,6 +80,7 @@ impl Default for Changes {
             subtitle_speed: 1.0,
             adjustments: None,
             tone: ToneMapping::default(),
+            filters: Filters::default(),
         }
     }
 }
@@ -89,6 +94,7 @@ impl Changes {
             subtitle_speed: self.subtitle_speed,
             adjustments: self.adjustments,
             tone: self.tone,
+            filters: self.filters,
             ..request
         }
     }
@@ -118,6 +124,8 @@ pub enum Phase {
         draws_subtitles: bool,
         /// Whether the picture is adjusted as it is here.
         adjusts_picture: bool,
+        /// Whether the picture is deblocked, as it may be here.
+        deblocks: bool,
         /// Whether the sound is delayed as it is here.
         delays_sound: bool,
     },
@@ -737,6 +745,7 @@ impl Worker {
                 plan.audio_delay == served.audio_delay
                     && plan.adjustments == served.adjustments
                     && plan.tone == served.tone
+                    && plan.filters == served.filters
             })
     }
 
@@ -781,6 +790,7 @@ fn on(cast: &Cast) -> Phase {
         serves: plan.describe(),
         draws_subtitles: plan.subtitles.is_some(),
         adjusts_picture: plan.adjustments.is_some(),
+        deblocks: plan.filters.deblock != Deblock::Off,
         delays_sound: plan.audio_delay != 0.0,
     }
 }

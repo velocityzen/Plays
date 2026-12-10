@@ -22,6 +22,7 @@ use crate::audio::OutputLease;
 use crate::id::Id;
 use crate::media::added::Added;
 use crate::media::decoder::MediaInfo;
+use crate::media::filtering::SharedFilters;
 use crate::media::fitting::Speed;
 use crate::media::framing::{Adjustments, Framing};
 use crate::media::picking::{Carried, Picked, Wanted};
@@ -139,6 +140,10 @@ pub struct Block {
     /// How HDR is tone mapped, from one file to the next, shared with the
     /// players that convert its pictures.
     tone: SharedTone,
+    /// How its frames are deinterlaced and deblocked as they're decoded,
+    /// from one file to the next, shared with its players' decoder
+    /// threads.
+    filters: SharedFilters,
     /// How the picture fits it, whole or filling it, from one file to the
     /// next.
     fit: VideoFit,
@@ -280,6 +285,8 @@ impl Block {
         // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::default();
         tone.set(settings.tone_mapping);
+        let filters = SharedFilters::default();
+        filters.set(settings.filters());
         let playback = Playback::open(
             source,
             mixer,
@@ -292,6 +299,7 @@ impl Block {
                 live_recording: settings.live_recording(),
                 wanted,
                 tone: tone.clone(),
+                filters: filters.clone(),
             },
         );
         Self {
@@ -316,6 +324,7 @@ impl Block {
             carried: Carried::default(),
             adjustments: Adjustments::default(),
             tone,
+            filters,
             fit: settings.video_fit,
             upscaling: settings.upscaling,
             console: None,
@@ -576,6 +585,7 @@ impl Block {
             live_recording: settings.live_recording(),
             wanted,
             tone: self.tone.clone(),
+            filters: self.filters.clone(),
         };
         let muted = player.is_muted();
         // What showed as its cover shows on till the new file's is known.

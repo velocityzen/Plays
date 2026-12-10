@@ -491,6 +491,41 @@ fn a_device_that_takes_only_files_keeps_the_delay_and_adjustments_here(cx: &mut 
     assert_eq!(loads(&fake, &tv).len(), 1, "the file goes as it is");
 }
 
+const DEBLOCKING_STAYS: &str = "Deblocking stays on this computer";
+
+/// Deblocking goes only where the video's re-encoded for something else:
+/// a file going as it is, the block says it stays here, and nothing's
+/// served again for it. Deinterlacing's left to the device, unsaid.
+#[gpui::test]
+fn deblocking_stays_here_where_the_video_goes_as_it_is(cx: &mut TestAppContext) {
+    use crate::settings::Deblocking;
+
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+    fake.screen(&tv).lock().profile = stream_server::Profile {
+        hls: None,
+        ..stream_server::Profile::default()
+    };
+    let view = block(window, &cx);
+    cast(window, &mut cx, &fake, &tv);
+    view.update(&mut cx, |view, cx| view.turn_deinterlace(|_| true, cx));
+    view.update(&mut cx, |view, cx| {
+        view.set_deblocking(Deblocking::Light, cx)
+    });
+    wait(&mut cx, "the block to say it stays", |cx| {
+        stays_here(window, cx) == [DEBLOCKING_STAYS]
+    });
+    view.update(&mut cx, |view, cx| view.rotate(1, cx));
+    wait(&mut cx, "the block to say they stay", |cx| {
+        stays_here(window, cx) == [ADJUSTMENTS_STAY, DEBLOCKING_STAYS]
+    });
+    view.update(&mut cx, |view, cx| view.set_deblocking(Deblocking::Off, cx));
+    wait(&mut cx, "the block to say only they stay", |cx| {
+        stays_here(window, cx) == [ADJUSTMENTS_STAY]
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(loads(&fake, &tv).len(), 1, "the file goes as it is");
+}
+
 /// What a Picture in Picture window's button asks of `view`.
 fn pip_button(
     cx: &mut VisualTestContext,

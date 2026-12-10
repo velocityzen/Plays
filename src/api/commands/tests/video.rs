@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::api::{self, Error, Invocation};
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
-use crate::settings::{Upscaling, VideoFit};
+use crate::settings::{Deblocking, Upscaling, VideoFit};
 use crate::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -224,4 +224,119 @@ fn control_backslash_fits_or_fills_the_block_and_with_shift_the_window(cx: &mut 
     let mut fits = fits(&blocks, &cx);
     fits.sort_by_key(|fit| *fit == Fill);
     assert_eq!(fits, [Fit, Fill], "the block in front");
+}
+
+/// Whether each block deinterlaces, and how it deblocks.
+fn filtering(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<(bool, Deblocking)> {
+    blocks
+        .iter()
+        .map(|block| block.read_with(cx, |view, _| (view.deinterlaces(), view.deblocking())))
+        .collect()
+}
+
+#[gpui::test]
+fn deinterlacing_and_deblocking_are_asked_of_a_block_or_each_in_a_window_or_in_every_window(
+    cx: &mut TestAppContext,
+) {
+    use Deblocking::{Light, Off, Strong};
+
+    let (first, mut cx) = testing::start(cx);
+    let two = opened(first, &["clip.mp4", "clip-subs.mkv"], &mut cx);
+    let second =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    let one = opened(second, &["clip.mp4"], &mut cx);
+    let all = |cx: &VisualTestContext| (filtering(&two, cx), filtering(&one, cx));
+    let block = two[1].read_with(&cx, |view, _| view.id().to_string());
+    let window = first
+        .read_with(&cx, |player_window, _| player_window.id().to_string())
+        .unwrap();
+    // `command` on the block, in the window or everywhere, as its first
+    // word says, given `deblocking` if any.
+    let ask = |command: &str, deblocking: Option<Value>| {
+        let invocation = Invocation::new(command)
+            .with_args(deblocking.map_or(Value::Null, |way| json!({ "deblocking": way })));
+        match command.split('.').next() {
+            Some("block") => invocation.on_block(block.clone()),
+            Some("window") => invocation.in_window(window.clone()),
+            _ => invocation,
+        }
+    };
+    let state = |command: &str, cx: &VisualTestContext| {
+        let target = ask(command, None).target;
+        TestAppContext::update(cx, |cx| api::state(command, &target, cx)).unwrap()
+    };
+    let way = |word: &str| Some(json!(word));
+    let none = (false, Off);
+
+    run(&mut cx, ask("block.video.deinterlace.toggle", None)).unwrap();
+    assert_eq!(all(&cx), (vec![none, (true, Off)], vec![none]), "the block");
+    assert_eq!(state("block.video.deinterlace.toggle", &cx), json!(true));
+    run(&mut cx, ask("block.video.deinterlace.on", None)).unwrap();
+    assert_eq!(all(&cx).0, [none, (true, Off)], "on already");
+    run(&mut cx, ask("block.video.deinterlace.off", None)).unwrap();
+    run(&mut cx, ask("block.video.deinterlace.off", None)).unwrap();
+    assert_eq!(all(&cx).0, [none, none], "off, and off already");
+    assert_eq!(state("block.video.deinterlace.toggle", &cx), json!(false));
+    run(&mut cx, ask("block.video.deinterlace.toggle", None)).unwrap();
+
+    run(&mut cx, ask("block.video.set_deblocking", way("strong"))).unwrap();
+    assert_eq!(all(&cx).0, [none, (true, Strong)]);
+    assert_eq!(
+        state("block.video.set_deblocking", &cx),
+        json!("strong"),
+        "as it says it"
+    );
+    run(&mut cx, ask("block.video.next_deblocking", None)).unwrap();
+    assert_eq!(all(&cx).0, [none, (true, Off)], "round to the first");
+    run(&mut cx, ask("block.video.previous_deblocking", None)).unwrap();
+    assert_eq!(all(&cx).0, [none, (true, Strong)], "back round to the last");
+    run(&mut cx, ask("block.video.set_deblocking", way("light"))).unwrap();
+    assert_eq!(all(&cx).0, [none, (true, Light)], "as it's asked each time");
+
+    // Not all deinterlace, so all do; then all do, so none does.
+    run(&mut cx, ask("window.video.deinterlace.toggle", None)).unwrap();
+    assert_eq!(
+        all(&cx),
+        (vec![(true, Off), (true, Light)], vec![none]),
+        "the window"
+    );
+    run(&mut cx, ask("window.video.deinterlace.toggle", None)).unwrap();
+    assert_eq!(all(&cx), (vec![none, (false, Light)], vec![none]));
+    run(&mut cx, ask("window.video.deinterlace.on", None)).unwrap();
+    run(&mut cx, ask("window.video.set_deblocking", way("strong"))).unwrap();
+    assert_eq!(all(&cx), (vec![(true, Strong), (true, Strong)], vec![none]));
+    run(&mut cx, ask("window.video.next_deblocking", None)).unwrap();
+    assert_eq!(all(&cx), (vec![(true, Off), (true, Off)], vec![none]));
+    run(&mut cx, ask("window.video.previous_deblocking", None)).unwrap();
+    run(&mut cx, ask("window.video.deinterlace.off", None)).unwrap();
+    assert_eq!(
+        all(&cx),
+        (vec![(false, Strong), (false, Strong)], vec![none])
+    );
+
+    run(&mut cx, ask("app.video.deinterlace.on", None)).unwrap();
+    run(&mut cx, ask("app.video.set_deblocking", way("light"))).unwrap();
+    let everywhere = (vec![(true, Light), (true, Light)], vec![(true, Light)]);
+    assert_eq!(all(&cx), everywhere, "every window");
+    run(&mut cx, ask("app.video.next_deblocking", None)).unwrap();
+    run(&mut cx, ask("app.video.deinterlace.toggle", None)).unwrap();
+    let strong = (false, Strong);
+    assert_eq!(all(&cx), (vec![strong, strong], vec![strong]));
+    run(&mut cx, ask("app.video.previous_deblocking", None)).unwrap();
+    run(&mut cx, ask("app.video.deinterlace.off", None)).unwrap();
+    run(&mut cx, ask("app.video.deinterlace.toggle", None)).unwrap();
+    assert_eq!(all(&cx), everywhere);
+
+    let commands = [
+        "block.video.set_deblocking",
+        "window.video.set_deblocking",
+        "app.video.set_deblocking",
+    ];
+    for wrong in [way("medium"), way(""), Some(json!(2)), None] {
+        for command in commands {
+            let refused = run(&mut cx, ask(command, wrong.clone())).is_err();
+            assert!(refused, "{command} {wrong:?}");
+        }
+    }
+    assert_eq!(all(&cx), everywhere, "left as they were");
 }

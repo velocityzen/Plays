@@ -37,6 +37,7 @@ fn facts(info: &MediaInfo) -> Facts<'_> {
         audio_delay: 0.0,
         subtitle_delay: 0.0,
         subtitle_speed: Speed::AsTimed,
+        filters: Filters::default(),
         buffering: false,
         network: false,
     }
@@ -186,6 +187,51 @@ fn prores_raw_says_how_its_stored_and_what_it_develops_into() {
             "Developed: 4096×2160 · yuv420p10le · HDR PQ · bt2020 · bt2020nc · video range · \
              MaxCLL 2384 nits",
         ]
+    );
+}
+
+/// The video says how its frames are deinterlaced and deblocked, after
+/// what they are and before how they're decoded; nothing where they
+/// aren't.
+#[test]
+fn says_how_frames_are_filtered_where_they_are() {
+    let info = MediaInfo {
+        has_video: true,
+        video_codec: Some("mpeg2video".to_owned()),
+        video_details: Some(VideoDetails {
+            coded_size: (720, 480),
+            ..VideoDetails::default()
+        }),
+        ..MediaInfo::default()
+    };
+    let rows = |deinterlace, deblock| {
+        let facts = Facts {
+            filters: Filters {
+                deinterlace,
+                deblock,
+            },
+            ..facts(&info)
+        };
+        let (_, rows) = sections(&facts)
+            .into_iter()
+            .find(|&(topic, _)| topic == Topic::Video)
+            .unwrap();
+        rows.into_iter()
+            .map(|(label, value)| format!("{label}: {value}"))
+            .take(2)
+            .collect::<Vec<_>>()
+    };
+    let video = "Video: mpeg2video · 720×480";
+    let decoder = "Decoder: software → 1280×720 GPU surface";
+    assert_eq!(rows(false, Deblock::Off), [video, decoder]);
+    assert_eq!(rows(true, Deblock::Off), [video, "Filters: deinterlaced"]);
+    assert_eq!(
+        rows(false, Deblock::Light),
+        [video, "Filters: deblocked lightly"]
+    );
+    assert_eq!(
+        rows(true, Deblock::Strong),
+        [video, "Filters: deinterlaced · deblocked strongly"]
     );
 }
 

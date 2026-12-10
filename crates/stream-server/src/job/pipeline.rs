@@ -3,6 +3,7 @@
 
 mod work;
 
+use std::mem;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
@@ -13,6 +14,7 @@ use std::time::Duration;
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, ffi, frame};
 use ffmpeg_next as ffmpeg;
+use filters::Filtered;
 #[cfg(test)]
 use network::lock;
 
@@ -342,11 +344,11 @@ impl Pipeline {
 type Made = (Option<f64>, bool, Option<i64>, Packet);
 
 /// Decode a packet of `video`'s track (or, with `None`, the end of it),
-/// its time in `time_base`, and encode each frame from where it's
-/// re-encoded from again into `made`: adjusted and fitted, its subtitles
-/// drawn in at their times multiplied by `speed`, then `delay` late, a
-/// keyframe where it's the first or one is due, each frame's pts after the
-/// last's.
+/// its time in `time_base`, filter the frames as it asks, and encode each
+/// from where it's re-encoded from again into `made`: adjusted and fitted,
+/// its subtitles drawn in at their times multiplied by `speed`, then
+/// `delay` late, a keyframe where it's the first or one is due, each
+/// frame's pts after the last's.
 fn reencode_video(
     video: &mut VideoWork,
     packet: Option<Packet>,
@@ -356,6 +358,8 @@ fn reencode_video(
 ) -> Result<(), Error> {
     let VideoWork {
         decoder,
+        filter,
+        by_field,
         encoder,
         keys,
         from,
@@ -368,22 +372,37 @@ fn reencode_video(
     } = video;
     let end = packet.is_none();
     send(decoder, packet.as_ref(), "video");
+    // Each frame to encode, and when it shows in ticks of `time_base`.
+    let mut frames = Vec::new();
     let mut decoded = frame::Video::empty();
     while decoder.receive_frame(&mut decoded).is_ok() {
         let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
             continue;
         };
-        let time = ts as f64 * time_base;
+        match filter {
+            // Frames before `from` too, a field made from those either side.
+            Some(filter) => frames.extend(filtered(filter.push(&decoded, ts as f64))),
+            None => frames.push((mem::replace(&mut decoded, frame::Video::empty()), ts as f64)),
+        }
+    }
+    if end && let Some(filter) = filter {
+        frames.extend(filtered(filter.finish()));
+    }
+    // A field's time is half a tick of the stream's, a tick of the encoder's.
+    let ticks = if *by_field { 2.0 } else { 1.0 };
+    for (mut frame, at) in frames {
+        let time = at * time_base;
         if time < *from - EPSILON {
             continue;
         }
         let due = keys.due(time);
+        let ts = (at * ticks).round() as i64;
         let pts = match *last {
             Some(last) if ts <= last => last + 1,
             _ => ts,
         };
         *last = Some(pts);
-        let frame = prepared(encoder, &mut decoded, adjustments.as_ref(), *fitted)?;
+        let frame = prepared(encoder, &mut frame, adjustments.as_ref(), *fitted)?;
         // Where the subtitles are on their own timeline.
         let cue_time = (time - delay) / speed;
         if let Some(overlay) = overlay {
@@ -401,6 +420,12 @@ fn reencode_video(
         drain_video(encoder, made);
     }
     Ok(())
+}
+
+/// The frames `made` by a filter, each with when it shows.
+fn filtered(made: Vec<Filtered>) -> impl Iterator<Item = (frame::Video, f64)> {
+    made.into_iter()
+        .map(|filtered| (filtered.frame, filtered.time))
 }
 
 /// A copied video packet to pass on, from a keyframe on: the one at `from`,

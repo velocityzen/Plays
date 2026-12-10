@@ -37,7 +37,7 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::screens::{self, Screen};
-use crate::settings::fields::{FITS, UPSCALINGS};
+use crate::settings::fields::{DEBLOCKINGS, FITS, UPSCALINGS};
 use crate::settings::{AudioDevice, Settings};
 
 /// Whether the system shows a menu bar: macOS's does. Linux's gpui keeps
@@ -319,6 +319,11 @@ fn video_menu(state: &MenuState) -> Menu {
     menu.extend(items(&["", "block.video.reset_picture", ""], state));
     menu.push(MenuItem::submenu(upscaling_menu(
         state.state("block.video.set_upscaling"),
+        state,
+    )));
+    menu.extend(items(&["block.video.deinterlace.toggle"], state));
+    menu.push(MenuItem::submenu(deblocking_menu(
+        state.state("block.video.set_deblocking"),
         state,
     )));
     menu.push(MenuItem::submenu(tone_menu(
@@ -896,6 +901,29 @@ fn upscaling_menu(upscaling: &Value, state: &MenuState) -> Menu {
                     "",
                     "block.video.next_upscaling",
                     "block.video.previous_upscaling",
+                ],
+                state,
+            ))
+            .collect(),
+    }
+}
+
+/// The ways to deblock, the block in front's, `deblocking` (by key),
+/// checked; then Next and Previous Deblocking.
+fn deblocking_menu(deblocking: &Value, state: &MenuState) -> Menu {
+    Menu {
+        name: title("block.video.set_deblocking").into(),
+        items: DEBLOCKINGS
+            .into_iter()
+            .map(|(each, name)| {
+                MenuItem::action(name, video::set_deblocking(each))
+                    .checked(deblocking.as_str() == Some(each.key()))
+            })
+            .chain(items(
+                &[
+                    "",
+                    "block.video.next_deblocking",
+                    "block.video.previous_deblocking",
                 ],
                 state,
             ))

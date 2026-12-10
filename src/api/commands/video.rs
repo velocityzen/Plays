@@ -1,13 +1,15 @@
 //! `video`: a block's picture: its track, how it's turned, shaped,
-//! cropped and fitted in the block, and a screenshot of it; and every
-//! block's in a window, or in every window.
+//! cropped and fitted in the block, scaled up, deinterlaced, deblocked and
+//! tone mapped, and a screenshot of it; and every block's in a window, or
+//! in every window.
 
 use gpui::App;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{done, select_track, select_tracks};
+use super::{Switch, done, select_track, select_tracks};
 use crate::api::args::{Arg, Kind};
+use crate::api::events::EventKind;
 use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
@@ -16,7 +18,7 @@ use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::picture::Tone;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
-use crate::settings::{Upscaling, VideoFit};
+use crate::settings::{Deblocking, Upscaling, VideoFit};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -219,6 +221,61 @@ pub const COMMANDS: &[Spec] = &[
     .state(|target, cx| {
         target::read_block(target, cx, |player, _| json!(player.upscaling().key()))
     }),
+    Spec::block(
+        "block.video.deinterlace.toggle",
+        "Deinterlace",
+        "Show video made for TV a frame each field, as it moves, without combed lines; or each frame as it is.",
+        |player, _, cx| player.turn_deinterlace(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&["block.video.deinterlace.on", "block.video.deinterlace.off"])
+    .keywords(DEINTERLACING)
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.deinterlaces()))
+    }),
+    Spec::block(
+        "block.video.deinterlace.on",
+        "Start Deinterlacing",
+        "Show video made for TV a frame each field, unless it shows so already.",
+        |player, _, cx| player.turn_deinterlace(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.video.deinterlace.on"])
+    .keywords(DEINTERLACING),
+    Spec::block(
+        "block.video.deinterlace.off",
+        "Stop Deinterlacing",
+        "Show each frame of the video as it is, unless it shows so already.",
+        |player, _, cx| player.turn_deinterlace(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.video.deinterlace.off"])
+    .keywords(DEINTERLACING),
+    Spec::block(
+        "block.video.next_deblocking",
+        "Next Deblocking",
+        "Smooth the edges of the video's blocks the next way: off, light, then strong, off again after.",
+        |player, _, cx| player.next_deblocking(cx),
+    )
+    .keywords(DEBLOCKING),
+    Spec::block(
+        "block.video.previous_deblocking",
+        "Previous Deblocking",
+        "Smooth the edges of the video's blocks the way before: strong, light, then off, strong again after.",
+        |player, _, cx| player.previous_deblocking(cx),
+    )
+    .keywords(DEBLOCKING),
+    Spec::block_with(
+        "block.video.set_deblocking",
+        "Deblocking",
+        "Smooth the edges of the blocks older video shows at low bitrates, lightly or strongly, or not at all.",
+        DEBLOCK,
+        |args, player, _, cx| {
+            player.set_deblocking(deblocking(args)?, cx);
+            done()
+        },
+    )
+    .keywords(DEBLOCKING)
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.deblocking().key()))
+    }),
     Spec::blocks(
         "window.video.next_track",
         "Next Video Track in Window",
@@ -374,6 +431,114 @@ pub const COMMANDS: &[Spec] = &[
         set_upscaling_of_each,
     )
     .keywords(EVERY_UPSCALING),
+    Spec::blocks(
+        "window.video.deinterlace.toggle",
+        "Deinterlace in Window",
+        "Show the video of every file in the window a frame each field, unless all do already; else each frame as it is.",
+        |players, cx| players.turn_deinterlace(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&["block.video.deinterlace.on", "block.video.deinterlace.off"])
+    .keywords(EVERY_DEINTERLACING),
+    Spec::blocks(
+        "window.video.deinterlace.on",
+        "Start Deinterlacing in Window",
+        "Show the video of every file in the window a frame each field.",
+        |players, cx| players.turn_deinterlace(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.video.deinterlace.on"])
+    .keywords(EVERY_DEINTERLACING),
+    Spec::blocks(
+        "window.video.deinterlace.off",
+        "Stop Deinterlacing in Window",
+        "Show each frame of the video of every file in the window as it is.",
+        |players, cx| players.turn_deinterlace(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.video.deinterlace.off"])
+    .keywords(EVERY_DEINTERLACING),
+    Spec::blocks(
+        "window.video.next_deblocking",
+        "Next Deblocking in Window",
+        "Smooth the edges of the blocks of every file's video in the window its next way.",
+        |players, cx| players.each(cx, Block::next_deblocking),
+    )
+    .keywords(EVERY_DEBLOCKING),
+    Spec::blocks(
+        "window.video.previous_deblocking",
+        "Previous Deblocking in Window",
+        "Smooth the edges of the blocks of every file's video in the window its way before.",
+        |players, cx| players.each(cx, Block::previous_deblocking),
+    )
+    .keywords(EVERY_DEBLOCKING),
+    Spec::blocks_with(
+        "window.video.set_deblocking",
+        "Deblocking in Window",
+        "Smooth the edges of the blocks of every file's video in the window, lightly or strongly, or not at all.",
+        DEBLOCK,
+        set_deblocking_of_each,
+    )
+    .keywords(EVERY_DEBLOCKING),
+];
+
+/// How blocks show their video: their events about it.
+pub const EVENTS: &[EventKind] = &[
+    EventKind::block(
+        "block.video.deinterlace.on",
+        "A block is set to show its video a frame each field.",
+        &[],
+    ),
+    EventKind::block(
+        "block.video.deinterlace.off",
+        "A block is set to show each frame of its video as it is.",
+        &[],
+    ),
+];
+
+const DEINTERLACING: &[&str] = &[
+    "interlaced",
+    "interlacing",
+    "fields",
+    "combing",
+    "tv",
+    "broadcast",
+    "dvd",
+    "yadif",
+    "filter",
+];
+
+const EVERY_DEINTERLACING: &[&str] = &[
+    "every",
+    "all",
+    "interlaced",
+    "interlacing",
+    "fields",
+    "combing",
+    "tv",
+    "broadcast",
+    "dvd",
+    "yadif",
+    "filter",
+];
+
+const DEBLOCKING: &[&str] = &[
+    "blocks",
+    "blocky",
+    "artifacts",
+    "compression",
+    "macroblocks",
+    "smoothing",
+    "filter",
+];
+
+const EVERY_DEBLOCKING: &[&str] = &[
+    "every",
+    "all",
+    "blocks",
+    "blocky",
+    "artifacts",
+    "compression",
+    "macroblocks",
+    "smoothing",
+    "filter",
 ];
 
 const UPSCALING: &[&str] = &[
@@ -525,6 +690,13 @@ const UPSCALE: &[Arg] = &[Arg::required(
     "`smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.",
 )];
 
+/// How to deblock.
+const DEBLOCK: &[Arg] = &[Arg::required(
+    "deblocking",
+    Kind::Choice(|| Deblocking::ALL.map(Deblocking::key).to_vec()),
+    "`off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.",
+)];
+
 /// How to tone map HDR.
 const TONE: &[Arg] = &[Arg::required(
     "curve",
@@ -555,6 +727,11 @@ struct ToneArgs {
 #[derive(Deserialize)]
 struct UpscalingArgs {
     upscaling: String,
+}
+
+#[derive(Deserialize)]
+struct DeblockingArgs {
+    deblocking: String,
 }
 
 /// The aspect ratio `args` name; none for the file's own.
@@ -609,6 +786,19 @@ fn set_upscaling_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome
     done()
 }
 
+/// How `args` say to deblock, checked already to be a way.
+fn deblocking(args: Args) -> Result<Deblocking, Error> {
+    let DeblockingArgs { deblocking } = args.read()?;
+    Ok(Deblocking::from_key(&deblocking).unwrap_or(Deblocking::Off))
+}
+
+/// Deblock each as `args` say.
+fn set_deblocking_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+    let deblocking = deblocking(args)?;
+    players.each(cx, |player, cx| player.set_deblocking(deblocking, cx));
+    done()
+}
+
 /// How `args` say to tone map, checked already to be a way.
 fn tone(args: Args) -> Result<Tone, Error> {
     let ToneArgs { curve } = args.read()?;
@@ -658,6 +848,14 @@ pub fn set_upscaling(upscaling: Upscaling) -> Run {
     Run::with(
         "block.video.set_upscaling",
         json!({"upscaling": upscaling.key()}),
+    )
+}
+
+/// Deblock the block in front's video as `deblocking` says.
+pub fn set_deblocking(deblocking: Deblocking) -> Run {
+    Run::with(
+        "block.video.set_deblocking",
+        json!({"deblocking": deblocking.key()}),
     )
 }
 

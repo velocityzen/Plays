@@ -1,0 +1,40 @@
+[package]
+name = "filters"
+version = "0.1.0"
+edition = "2024"
+description = "Video deinterlaced and deblocked on the GPU, for a player and a stream server alike"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
+ffmpeg-next = { workspace = true }
+ffmpeg-safe = { workspace = true }
+log = { workspace = true }
+# Plain numbers, with no padding, handed to the GPU as their bytes.
+bytemuck = { version = "1", features = ["derive"] }
+
+# Frames in IOSurface pixel buffers, as VideoToolbox decodes into them, and
+# the Metal they're filtered with.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = { workspace = true }
+core-video = { workspace = true }
+metal = { workspace = true }
+
+# The Vulkan frames are filtered with, through Blade, as gpui draws.
+[target.'cfg(target_os = "linux")'.dependencies]
+blade-graphics = "0.7"
+blade-macros = "0.3"
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }
+
+[dev-dependencies]
+# The property tests.
+hegeltest = { workspace = true }
+# Tests that can't run here said, listed and, where required, failed: the
+# samples in `ignore/` they read where they've been put, and a GPU.
+skipped = { workspace = true }

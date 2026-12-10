@@ -11,6 +11,7 @@ use ffmpeg::format::Pixel;
 use ffmpeg::{Discard, Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::Colors;
+use filters::{Filter, Filtered, Filters};
 use gpui::RenderImage;
 
 use super::base_layer::BaseLayer;
@@ -19,10 +20,10 @@ use super::demux::packet_time;
 use super::layers::{Found, Layers};
 use super::{Session, StreamInfo, VideoFrame, codec_name};
 use crate::media::enhancement::Composing;
-use crate::media::hwaccel;
 use crate::media::orientation::Orientation;
 use crate::media::picture::Picture;
 use crate::media::raw::{Developed, Developer, ForGpu};
+use crate::media::{filtering, hwaccel};
 
 #[cfg(target_os = "macos")]
 #[path = "video+macos.rs"]
@@ -85,6 +86,9 @@ pub(super) struct VideoDecoder {
     layers: Option<Layers>,
     /// Frames to show once their enhancement layer is decoded, in order.
     waiting: VecDeque<Waiting>,
+    /// Deinterlaces and deblocks frames as their block asks, a frame
+    /// behind where it deinterlaces.
+    filter: Filter,
     errors: u32,
     next_pts: f64,
     /// The time of the frame out of the decoder last since it was flushed.
@@ -309,6 +313,7 @@ impl VideoDecoder {
             sized: false,
             layers: None,
             waiting: VecDeque::new(),
+            filter: Filter::new(Filters::default(), frame_duration),
             errors: 0,
             next_pts: 0.0,
             position: None,
@@ -370,6 +375,7 @@ impl VideoDecoder {
             layers.reset();
         }
         self.waiting.clear();
+        self.filter.reset();
         self.ending = false;
         self.finished = false;
         self.position = None;
@@ -493,6 +499,8 @@ impl VideoDecoder {
         if !self.drain(session) {
             return;
         }
+        let rest = self.filter.finish();
+        self.show_filtered(rest, session);
         if let Some(layers) = &mut self.layers {
             layers.finish();
         }
@@ -667,10 +675,10 @@ impl VideoDecoder {
                 Some(raw) => Ok(Some(raw.developed)),
                 None => self.developer.develop(&mut self.decoded),
             };
-            let on_gpu = match developed {
+            let (on_gpu, raw) = match developed {
                 Ok(developed) => {
                     self.report_developed(developed, session);
-                    on_gpu && developed.is_none()
+                    (on_gpu && developed.is_none(), developed.is_some())
                 }
                 Err(err) => {
                     if !std::mem::replace(&mut self.undeveloped, true) {
@@ -683,7 +691,14 @@ impl VideoDecoder {
                 raw.size
             });
             self.report_size(size, session);
-            if self.layers.is_some()
+            // ProRes RAW, and Dolby Vision's two layers, are shown as they
+            // are.
+            let filters = filtering::asked();
+            self.filter.set(filters);
+            if filters.any() && !raw && self.layers.is_none() {
+                let made = self.filtered(pts, session.scrub);
+                self.show_filtered(made, session);
+            } else if self.layers.is_some()
                 && let Some(frame) = reference(&self.decoded)
             {
                 self.waiting.push_back(Waiting {
@@ -697,6 +712,38 @@ impl VideoDecoder {
                 session.shared.push_frame(VideoFrame {
                     pts,
                     timestamp,
+                    serial: session.serial,
+                    picture,
+                });
+            }
+        }
+    }
+
+    /// The frames made of the frame decoded, at `pts`, filtered as its
+    /// block asks, and of those before it held for it: its fields' frames,
+    /// where it's deinterlaced, the frame before's once it's come. A
+    /// scrub's frame alone shows, at once: its first field's.
+    fn filtered(&mut self, pts: f64, scrub: bool) -> Vec<Filtered> {
+        if !scrub {
+            return self.filter.push(&self.decoded, pts);
+        }
+        self.filter.reset();
+        let mut made = self.filter.push(&self.decoded, pts);
+        made.extend(self.filter.finish());
+        made.truncate(1);
+        made
+    }
+
+    /// Show the frames `made` by filtering, each at its own time, a
+    /// field's halfway to the frame after it's from.
+    fn show_filtered(&mut self, made: Vec<Filtered>, session: &Session) {
+        for filtered in made {
+            let frame = &filtered.frame;
+            let on_gpu = hwaccel::is_hardware_frame(frame);
+            if let Some(picture) = self.pictures.picture(frame, on_gpu, session) {
+                session.shared.push_frame(VideoFrame {
+                    pts: filtered.time,
+                    timestamp: frame.timestamp(),
                     serial: session.serial,
                     picture,
                 });

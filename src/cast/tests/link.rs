@@ -368,6 +368,10 @@ fn leaves_media_it_cant_change_as_it_is() {
             ..Adjustments::default()
         }),
         tone: ToneMapping::default(),
+        filters: filters::Filters {
+            deinterlace: true,
+            deblock: filters::Deblock::Light,
+        },
     };
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
@@ -381,6 +385,8 @@ fn leaves_media_it_cant_change_as_it_is() {
     ));
     assert_eq!(worker.request.audio_delay, 0.5);
     assert_eq!(worker.request.adjustments, asked.adjustments);
+    assert_eq!(worker.request.filters, asked.filters);
+    assert_eq!(worker.cast.plan().filters, filters::Filters::default());
 }
 
 /// Media with no HDR fitted to SDR has nothing to tone map: asked to by

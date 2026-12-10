@@ -13,6 +13,7 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, Weak};
 
 use ::hdr::ToneMapping;
+use filters::Filters;
 use network::lock;
 
 use crate::adjust::Adjustments;
@@ -63,6 +64,11 @@ pub struct CastRequest {
     /// shot, with its trims, else HDR10+'s for each scene), else by one of
     /// Plays' curves.
     pub tone: ToneMapping,
+    /// What's done to the video's frames before anything else, where it's
+    /// re-encoded: deinterlaced where its stream says they're interlaced,
+    /// each field a frame of its own; deblocked. It never has the video
+    /// re-encoded.
+    pub filters: Filters,
     /// How text subtitles are drawn into the video, where they are: where
     /// it's re-encoded, and re-encoding it for them where the device can't
     /// show them as here, or always, if it says so. Without it, they're
@@ -85,6 +91,7 @@ impl CastRequest {
             subtitle_speed: 1.0,
             adjustments: None,
             tone: ToneMapping::default(),
+            filters: Filters::default(),
             text: None,
         }
     }

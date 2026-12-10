@@ -26,7 +26,7 @@ use crate::media::decoder::MediaInfo;
 use crate::media::details::VideoDetails;
 use crate::media::framing::Adjustments;
 use crate::media::tracks::TrackKind;
-use crate::settings::Settings;
+use crate::settings::{Deblocking, Settings};
 use crate::ui::theme::UiFont;
 
 /// How often a casting block looks at what its device last said, which
@@ -232,6 +232,7 @@ impl Block {
             adjustments: info
                 .and_then(|info| picture_adjustments(&self.adjustments, info, settings)),
             tone: self.tone_mapping(),
+            filters: self.filters(),
         }
     }
 
@@ -323,6 +324,7 @@ impl Block {
         let Phase::On {
             draws_subtitles: drawn,
             adjusts_picture: adjusted,
+            deblocks: deblocked,
             delays_sound: delayed,
             ..
         } = *phase
@@ -340,10 +342,12 @@ impl Block {
                         .any(|track| track.index == index && !track.is_text())
                 })
             });
+        let deblocks = self.deblocking() != Deblocking::Off && self.playback.local().has_video();
         let delays = self.playback.local().audio_delay() != 0.0;
         [
             (adjusts && !adjusted)
                 .then_some("Gamma, crop, rotation, flips and aspect ratio stay on this computer"),
+            (deblocks && !deblocked).then_some("Deblocking stays on this computer"),
             bitmap_subtitles.then_some("Bitmap subtitles stay on this computer"),
             (delays && !delayed).then_some("The audio delay stays on this computer"),
         ]

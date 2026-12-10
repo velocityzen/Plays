@@ -184,6 +184,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.subtitles.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.off?, string?
 ---@overload fun(event: "block.subtitles.forced.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.forced.on?, string?
 ---@overload fun(event: "block.subtitles.forced.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.forced.off?, string?
+---@overload fun(event: "block.video.deinterlace.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.video.deinterlace.on?, string?
+---@overload fun(event: "block.video.deinterlace.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.video.deinterlace.off?, string?
 ---@overload fun(event: "cast.devices_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.devices_changed?, string?
 ---@overload fun(event: "cast.started", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.started?, string?
 ---@overload fun(event: "cast.ended", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.ended?, string?
@@ -279,6 +281,8 @@ function plays.mark() end
 ---@overload fun(event: "block.subtitles.off", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.off))
 ---@overload fun(event: "block.subtitles.forced.on", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.forced.on))
 ---@overload fun(event: "block.subtitles.forced.off", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.forced.off))
+---@overload fun(event: "block.video.deinterlace.on", handler: fun(ctx: plays.Context, event: plays.Event.block.video.deinterlace.on))
+---@overload fun(event: "block.video.deinterlace.off", handler: fun(ctx: plays.Context, event: plays.Event.block.video.deinterlace.off))
 ---@overload fun(event: "cast.devices_changed", handler: fun(ctx: plays.Context, event: plays.Event.cast.devices_changed))
 ---@overload fun(event: "cast.started", handler: fun(ctx: plays.Context, event: plays.Event.cast.started))
 ---@overload fun(event: "cast.ended", handler: fun(ctx: plays.Context, event: plays.Event.cast.ended))
@@ -657,6 +661,12 @@ function plays.exec.start(argv, options) end
 ---| "block.video.next_upscaling" # Next Upscaling
 ---| "block.video.previous_upscaling" # Previous Upscaling
 ---| "block.video.set_upscaling" # Upscaling
+---| "block.video.deinterlace.toggle" # Deinterlace
+---| "block.video.deinterlace.on" # Start Deinterlacing
+---| "block.video.deinterlace.off" # Stop Deinterlacing
+---| "block.video.next_deblocking" # Next Deblocking
+---| "block.video.previous_deblocking" # Previous Deblocking
+---| "block.video.set_deblocking" # Deblocking
 ---| "window.video.next_track" # Next Video Track in Window
 ---| "window.video.previous_track" # Previous Video Track in Window
 ---| "window.video.select_track" # Pick Video Track in Window
@@ -678,6 +688,12 @@ function plays.exec.start(argv, options) end
 ---| "window.video.next_upscaling" # Next Upscaling in Window
 ---| "window.video.previous_upscaling" # Previous Upscaling in Window
 ---| "window.video.set_upscaling" # Upscaling in Window
+---| "window.video.deinterlace.toggle" # Deinterlace in Window
+---| "window.video.deinterlace.on" # Start Deinterlacing in Window
+---| "window.video.deinterlace.off" # Stop Deinterlacing in Window
+---| "window.video.next_deblocking" # Next Deblocking in Window
+---| "window.video.previous_deblocking" # Previous Deblocking in Window
+---| "window.video.set_deblocking" # Deblocking in Window
 ---| "app.video.next_track" # Next Video Track in Every Window
 ---| "app.video.previous_track" # Previous Video Track in Every Window
 ---| "app.video.select_track" # Pick Video Track in Every Window
@@ -699,6 +715,12 @@ function plays.exec.start(argv, options) end
 ---| "app.video.next_upscaling" # Next Upscaling in Every Window
 ---| "app.video.previous_upscaling" # Previous Upscaling in Every Window
 ---| "app.video.set_upscaling" # Upscaling in Every Window
+---| "app.video.deinterlace.toggle" # Deinterlace in Every Window
+---| "app.video.deinterlace.on" # Start Deinterlacing in Every Window
+---| "app.video.deinterlace.off" # Stop Deinterlacing in Every Window
+---| "app.video.next_deblocking" # Next Deblocking in Every Window
+---| "app.video.previous_deblocking" # Previous Deblocking in Every Window
+---| "app.video.set_deblocking" # Deblocking in Every Window
 ---| "cast.ls" # List Devices
 ---| "cast.to" # Play On
 ---| "cast.stop" # Play Here
@@ -796,6 +818,8 @@ function plays.exec.start(argv, options) end
 ---| "block.subtitles.off" # A block's subtitles hid: no subtitle track is picked now.
 ---| "block.subtitles.forced.on" # A block's bitmap subtitles show their forced events alone.
 ---| "block.subtitles.forced.off" # A block's subtitles show all their events, where they showed their forced ones alone.
+---| "block.video.deinterlace.on" # A block is set to show its video a frame each field.
+---| "block.video.deinterlace.off" # A block is set to show each frame of its video as it is.
 ---| "cast.devices_changed" # TVs or speakers to cast to were found on the network, or went.
 ---| "cast.started" # A block began playing on a TV or speaker.
 ---| "cast.ended" # A block stopped playing on a TV or speaker.
@@ -1521,6 +1545,7 @@ end
 
 do
   ---@class plays.app.video
+  ---@field deinterlace plays.app.video.deinterlace
   local node = {}
 
   ---**Next Video Track in Every Window**
@@ -1674,6 +1699,54 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_upscaling(args) end
+
+  ---**Next Deblocking in Every Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in every window its next way.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_deblocking() end
+
+  ---**Previous Deblocking in Every Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in every window its way before.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_deblocking() end
+
+  ---**Deblocking in Every Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in every window, lightly or strongly, or not at all.
+  ---@param args plays.app.video.set_deblocking.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_deblocking(args) end
+end
+
+do
+  ---@class plays.app.video.deinterlace
+  local node = {}
+
+  ---**Deinterlace in Every Window**
+  ---
+  ---Show the video of every file in every window a frame each field, unless all do already; else each frame as it is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Deinterlacing in Every Window**
+  ---
+  ---Show the video of every file in every window a frame each field.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Deinterlacing in Every Window**
+  ---
+  ---Show each frame of the video of every file in every window as it is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do
@@ -2663,6 +2736,7 @@ end
 
 do
   ---@class plays.block.video
+  ---@field deinterlace plays.block.video.deinterlace
   local node = {}
 
   ---**Next Video Track**
@@ -2832,6 +2906,59 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_upscaling(args) end
+
+  ---**Next Deblocking**
+  ---
+  ---Smooth the edges of the video's blocks the next way: off, light, then strong, off again after.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_deblocking(args) end
+
+  ---**Previous Deblocking**
+  ---
+  ---Smooth the edges of the video's blocks the way before: strong, light, then off, strong again after.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_deblocking(args) end
+
+  ---**Deblocking**
+  ---
+  ---Smooth the edges of the blocks older video shows at low bitrates, lightly or strongly, or not at all.
+  ---@param args plays.block.video.set_deblocking.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_deblocking(args) end
+end
+
+do
+  ---@class plays.block.video.deinterlace
+  local node = {}
+
+  ---**Deinterlace**
+  ---
+  ---Show video made for TV a frame each field, as it moves, without combed lines; or each frame as it is.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Start Deinterlacing**
+  ---
+  ---Show video made for TV a frame each field, unless it shows so already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Stop Deinterlacing**
+  ---
+  ---Show each frame of the video as it is, unless it shows so already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
 end
 
 do
@@ -3760,6 +3887,7 @@ end
 
 do
   ---@class plays.window.video
+  ---@field deinterlace plays.window.video.deinterlace
   local node = {}
 
   ---**Next Video Track in Window**
@@ -3929,6 +4057,59 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_upscaling(args) end
+
+  ---**Next Deblocking in Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in the window its next way.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_deblocking(args) end
+
+  ---**Previous Deblocking in Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in the window its way before.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_deblocking(args) end
+
+  ---**Deblocking in Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in the window, lightly or strongly, or not at all.
+  ---@param args plays.window.video.set_deblocking.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_deblocking(args) end
+end
+
+do
+  ---@class plays.window.video.deinterlace
+  local node = {}
+
+  ---**Deinterlace in Window**
+  ---
+  ---Show the video of every file in the window a frame each field, unless all do already; else each frame as it is.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Start Deinterlacing in Window**
+  ---
+  ---Show the video of every file in the window a frame each field.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Stop Deinterlacing in Window**
+  ---
+  ---Show each frame of the video of every file in the window as it is.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
 end
 
 do
@@ -4669,6 +4850,7 @@ end
 
 do
   ---@class plays.Block.video
+  ---@field deinterlace plays.Block.video.deinterlace
   local node = {}
 
   ---**Next Video Track**
@@ -4822,6 +5004,54 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_upscaling(args) end
+
+  ---**Next Deblocking**
+  ---
+  ---Smooth the edges of the video's blocks the next way: off, light, then strong, off again after.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_deblocking() end
+
+  ---**Previous Deblocking**
+  ---
+  ---Smooth the edges of the video's blocks the way before: strong, light, then off, strong again after.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_deblocking() end
+
+  ---**Deblocking**
+  ---
+  ---Smooth the edges of the blocks older video shows at low bitrates, lightly or strongly, or not at all.
+  ---@param args plays.Block.video.set_deblocking.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_deblocking(args) end
+end
+
+do
+  ---@class plays.Block.video.deinterlace
+  local node = {}
+
+  ---**Deinterlace**
+  ---
+  ---Show video made for TV a frame each field, as it moves, without combed lines; or each frame as it is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Deinterlacing**
+  ---
+  ---Show video made for TV a frame each field, unless it shows so already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Deinterlacing**
+  ---
+  ---Show each frame of the video as it is, unless it shows so already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do
@@ -4892,6 +5122,8 @@ do
   ---@overload fun(event: "subtitles.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.off?, string?
   ---@overload fun(event: "subtitles.forced.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.forced.on?, string?
   ---@overload fun(event: "subtitles.forced.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.forced.off?, string?
+  ---@overload fun(event: "video.deinterlace.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.video.deinterlace.on?, string?
+  ---@overload fun(event: "video.deinterlace.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.video.deinterlace.off?, string?
   function node.wait(event, filter, timeout, mark) end
 
   ---**Inspect Block**
@@ -5041,6 +5273,8 @@ end
 ---| "subtitles.off"
 ---| "subtitles.forced.on"
 ---| "subtitles.forced.off"
+---| "video.deinterlace.on"
+---| "video.deinterlace.off"
 ---| plays.EventType
 
 do
@@ -5737,6 +5971,7 @@ end
 
 do
   ---@class plays.Window.video
+  ---@field deinterlace plays.Window.video.deinterlace
   local node = {}
 
   ---**Next Video Track in Window**
@@ -5890,6 +6125,54 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_upscaling(args) end
+
+  ---**Next Deblocking in Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in the window its next way.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_deblocking() end
+
+  ---**Previous Deblocking in Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in the window its way before.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_deblocking() end
+
+  ---**Deblocking in Window**
+  ---
+  ---Smooth the edges of the blocks of every file's video in the window, lightly or strongly, or not at all.
+  ---@param args plays.Window.video.set_deblocking.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_deblocking(args) end
+end
+
+do
+  ---@class plays.Window.video.deinterlace
+  local node = {}
+
+  ---**Deinterlace in Window**
+  ---
+  ---Show the video of every file in the window a frame each field, unless all do already; else each frame as it is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Deinterlacing in Window**
+  ---
+  ---Show the video of every file in the window a frame each field.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Deinterlacing in Window**
+  ---
+  ---Show each frame of the video of every file in the window as it is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do
@@ -6485,6 +6768,11 @@ end
 
 ---@class plays.block.video.set_upscaling.Args: plays.Block.video.set_upscaling.Args, plays.OnBlock
 
+---@class plays.Block.video.set_deblocking.Args
+---@field deblocking "off"|"light"|"strong" `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+
+---@class plays.block.video.set_deblocking.Args: plays.Block.video.set_deblocking.Args, plays.OnBlock
+
 ---@class plays.Window.video.select_track.Args
 ---@field number integer Which, from 1, as the tracks menu lists them. At least 1.
 
@@ -6510,6 +6798,11 @@ end
 
 ---@class plays.window.video.set_upscaling.Args: plays.Window.video.set_upscaling.Args, plays.OnWindow
 
+---@class plays.Window.video.set_deblocking.Args
+---@field deblocking "off"|"light"|"strong" `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+
+---@class plays.window.video.set_deblocking.Args: plays.Window.video.set_deblocking.Args, plays.OnWindow
+
 ---@class plays.app.video.select_track.Args
 ---@field number integer Which, from 1, as the tracks menu lists them. At least 1.
 
@@ -6524,6 +6817,9 @@ end
 
 ---@class plays.app.video.set_upscaling.Args
 ---@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+
+---@class plays.app.video.set_deblocking.Args
+---@field deblocking "off"|"light"|"strong" `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
 
 ---@class plays.Block.cast.to.Args
 ---@field device string The device's id.
@@ -7030,6 +7326,20 @@ end
 
 ---A block's subtitles show all their events, where they showed their forced ones alone.
 ---@class plays.Event.block.subtitles.forced.off
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block is set to show its video a frame each field.
+---@class plays.Event.block.video.deinterlace.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block is set to show each frame of its video as it is.
+---@class plays.Event.block.video.deinterlace.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.

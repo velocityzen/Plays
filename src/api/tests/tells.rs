@@ -510,6 +510,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.video.set_upscaling" | "window.video.set_upscaling" | "app.video.set_upscaling" => {
             Plan::twice(plan.with(json!({"upscaling": "nearest"})))
         }
+        "block.video.set_deblocking"
+        | "window.video.set_deblocking"
+        | "app.video.set_deblocking" => Plan::twice(plan.with(json!({"deblocking": "strong"}))),
         "cast.to" | "cast.pair" => Plan::twice(plan.with(device())),
         "cast.stop" => vec![way(
             vec![command("cast.to").with_args(device())],

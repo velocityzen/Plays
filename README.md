@@ -66,6 +66,8 @@ GPU-accelerated UI framework.
 - Fit or fill
 - Upscaling smooth, sharp or nearest neighbor, for pixel art, each block
   its own
+- Deinterlacing, a frame each field, and deblocking, light or strong, on
+  the GPU, each block its own, in casts re-encoded too
 - Video with alpha (ProRes 4444, say) over a checkerboard, a color, or
   what's behind the window
 - ProRes RAW developed as its camera set it, as HDR

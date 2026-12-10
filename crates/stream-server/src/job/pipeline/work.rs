@@ -7,6 +7,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg::{Rational, codec};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::Tags;
+use filters::Filter;
 use subtitles::YCbCr;
 
 use crate::Error;
@@ -43,6 +44,12 @@ pub(super) enum Work {
 /// Video decoded and encoded again, with what's drawn into it.
 pub(super) struct VideoWork {
     pub(super) decoder: ffmpeg::decoder::Video,
+    /// What's done to its frames first, where anything is: their times
+    /// given in the stream's time base.
+    pub(super) filter: Option<Box<Filter>>,
+    /// Whether it's encoded a frame each field, its encoder's time base
+    /// half the stream's for the fields between its frames.
+    pub(super) by_field: bool,
     pub(super) encoder: Box<VideoEncoder>,
     pub(super) keys: Keys,
     pub(super) from: f64,
@@ -104,6 +111,20 @@ pub(super) fn video_work(
             ..
         } => {
             let decoder = open_video_decoder(&parameters, time_base)?;
+            let filters = media.plan.filters;
+            let by_field = filters.deinterlace;
+            let filter = filters
+                .any()
+                .then(|| Box::new(Filter::new(filters, frame_ticks(frame_rate, time_base))));
+            // Fields between frames: twice as many frames, half as far apart.
+            let (time_base, frame_rate) = if by_field {
+                (
+                    Rational::new(time_base.numerator(), time_base.denominator() * 2),
+                    frame_rate.map(|rate| Rational::new(rate.numerator() * 2, rate.denominator())),
+                )
+            } else {
+                (time_base, frame_rate)
+            };
             let info = media.info.video(*stream);
             let reshapes = info.is_some_and(|video| video.ipt);
             let colors = kept_colors(Colors::of(&parameters), *ten_bit, *hdr, reshapes);
@@ -137,6 +158,8 @@ pub(super) fn video_work(
             (
                 Work::Video(VideoWork {
                     decoder,
+                    filter,
+                    by_field,
                     encoder: Box::new(encoder),
                     keys,
                     from: from_time,
@@ -250,6 +273,13 @@ pub(super) fn audio_work(
         }
     };
     Ok((stream_index, time_base, work, out))
+}
+
+/// How long a frame of `frame_rate` shows, in ticks of `time_base`: a
+/// 25th of a second where the rate isn't known.
+fn frame_ticks(frame_rate: Option<Rational>, time_base: Rational) -> f64 {
+    let seconds = frame_rate.map_or(1.0 / 25.0, |rate| 1.0 / f64::from(rate));
+    seconds / f64::from(time_base)
 }
 
 /// The video stream's index, parameters, time base and frame rate.

@@ -1,7 +1,8 @@
 //! What the picture shortcuts and menu items do to a block: turning and
 //! flipping it, another aspect ratio, a crop, and back to as the file is;
-//! filling the block with it or fitting it whole; how it's scaled up; and
-//! how its HDR is tone mapped. Aspect ratios, crops, upscalings and tone
+//! filling the block with it or fitting it whole; how it's scaled up;
+//! whether it's deinterlaced and how it's deblocked; and how its HDR is
+//! tone mapped. Aspect ratios, crops, upscalings, deblockings and tone
 //! mappings roll a reel of them.
 
 use gpui::Context;
@@ -11,8 +12,8 @@ use super::osd::{Reel, ReelRow, Roll};
 use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use crate::media::hdr::ToneMapping;
 use crate::media::picture::{Offered, Tone};
-use crate::settings::fields::UPSCALINGS;
-use crate::settings::{Settings, Upscaling, VideoFit};
+use crate::settings::fields::{DEBLOCKINGS, UPSCALINGS};
+use crate::settings::{Deblocking, Settings, Upscaling, VideoFit};
 
 impl Block {
     /// A quarter turn clockwise (`1`) or the other way (`-1`).
@@ -175,6 +176,107 @@ impl Block {
         self.roll_reel(upscaling_reel(upscaling, roll), cx);
     }
 
+    /// How its frames are deinterlaced and deblocked, as picked: kept from
+    /// file to file.
+    pub fn filters(&self) -> filters::Filters {
+        self.filters.get()
+    }
+
+    /// Whether it deinterlaces video marked interlaced.
+    pub fn deinterlaces(&self) -> bool {
+        self.filters().deinterlace
+    }
+
+    /// Deinterlace its video, or not, as `turn` has it, given whether it
+    /// does, saying which, if it shows a video.
+    pub fn turn_deinterlace(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
+        if !self.playback.local().has_video() {
+            self.note("No video", cx);
+            return;
+        }
+        let on = turn(self.deinterlaces());
+        self.set_deinterlace_quietly(on, cx);
+        self.note_change(
+            if on {
+                "Deinterlace on"
+            } else {
+                "Deinterlace off"
+            },
+            cx,
+        );
+    }
+
+    /// Deinterlace its video, or not, as Settings now start blocks,
+    /// without a note.
+    pub fn set_deinterlace_quietly(&mut self, deinterlace: bool, cx: &mut Context<Self>) {
+        self.refilter(
+            filters::Filters {
+                deinterlace,
+                ..self.filters()
+            },
+            cx,
+        );
+    }
+
+    /// How hard its video's blocks are smoothed.
+    pub fn deblocking(&self) -> Deblocking {
+        Deblocking::of(self.filters().deblock)
+    }
+
+    /// Deblock its video as `deblocking` says, and show the reel at it, if
+    /// it shows a video.
+    pub fn set_deblocking(&mut self, deblocking: Deblocking, cx: &mut Context<Self>) {
+        self.deblock_rolling(deblocking, Roll::Still, cx);
+    }
+
+    /// Deblock its video the next way (`back`, the one before), the first
+    /// after the last, rolling the reel, if it shows a video.
+    pub fn step_deblocking(&mut self, back: bool, cx: &mut Context<Self>) {
+        let deblocking = self.deblocking().step(back);
+        self.deblock_rolling(deblocking, Roll::going(back), cx);
+    }
+
+    pub fn next_deblocking(&mut self, cx: &mut Context<Self>) {
+        self.step_deblocking(false, cx);
+    }
+
+    pub fn previous_deblocking(&mut self, cx: &mut Context<Self>) {
+        self.step_deblocking(true, cx);
+    }
+
+    /// Deblock its video as Settings now start blocks, without a reel.
+    pub fn set_deblocking_quietly(&mut self, deblocking: Deblocking, cx: &mut Context<Self>) {
+        self.refilter(
+            filters::Filters {
+                deblock: deblocking.filtered(),
+                ..self.filters()
+            },
+            cx,
+        );
+    }
+
+    fn deblock_rolling(&mut self, deblocking: Deblocking, roll: Roll, cx: &mut Context<Self>) {
+        if !self.playback.local().has_video() {
+            self.note("No video", cx);
+            return;
+        }
+        self.set_deblocking_quietly(deblocking, cx);
+        self.roll_reel(deblocking_reel(deblocking, roll), cx);
+    }
+
+    /// Filter its frames as `filters` say from now on: the picture on
+    /// screen too, where it's paused, and a device's where it's re-encoded
+    /// for it.
+    fn refilter(&mut self, filters: filters::Filters, cx: &mut Context<Self>) {
+        if filters == self.filters() {
+            return;
+        }
+        self.filters.set(filters);
+        self.playback.refilter_picture();
+        self.send_cast_changes(cx);
+        cx.notify();
+    }
+
     /// Change the adjustments and say how, if the block shows a video.
     fn adjust_noting(
         &mut self,
@@ -259,6 +361,19 @@ fn upscaling_reel(upscaling: Upscaling, roll: Roll) -> Reel {
     let rows = UPSCALINGS
         .iter()
         .map(|(_, name)| ReelRow::named(format!("{name} upscaling")))
+        .collect();
+    Reel::round(rows, at, roll)
+}
+
+/// The reel of the ways to deblock, at `deblocking`, rolling `roll`.
+fn deblocking_reel(deblocking: Deblocking, roll: Roll) -> Reel {
+    let at = DEBLOCKINGS
+        .iter()
+        .position(|(each, _)| *each == deblocking)
+        .unwrap_or(0);
+    let rows = DEBLOCKINGS
+        .iter()
+        .map(|(_, name)| ReelRow::named(format!("Deblocking {}", name.to_lowercase())))
         .collect();
     Reel::round(rows, at, roll)
 }

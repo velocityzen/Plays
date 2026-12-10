@@ -64,6 +64,7 @@ pub(super) use video::open_video;
 
 use super::chapters::Chapter;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
+use super::filtering::SharedFilters;
 use super::orientation::Orientation;
 use super::picking::Wanted;
 use super::picture::SharedTone;
@@ -222,15 +223,15 @@ pub struct DecodeOptions {
     pub live_recording: u64,
 }
 
-/// Decode `source` on a thread of its own, converting its pictures as its
-/// block's `tone` says.
+/// Decode `source` on a thread of its own, filtering its frames as its
+/// block's `filters` say and converting its pictures as its `tone` says.
 pub fn spawn(
     source: Source,
     shared: Arc<Shared>,
     options: DecodeOptions,
     wanted: Wanted,
     commands: Receiver<Command>,
-    tone: SharedTone,
+    (tone, filters): (SharedTone, SharedFilters),
 ) {
     let name = source.name();
     let told = shared.clone();
@@ -238,6 +239,7 @@ pub fn spawn(
         .name(format!("decode {name}"))
         .spawn(move || {
             tone.follow();
+            filters.follow();
             guarded(&shared, &source, || {
                 run(&source, &shared, options, &wanted, &commands)
             });

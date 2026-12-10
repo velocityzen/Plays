@@ -61,6 +61,7 @@ pub(super) fn with_pictures(codec: VideoCodec) -> MediaInfo {
         layer_only: false,
         own: Adjustments::default(),
         container_aspect: false,
+        interlaced: false,
     };
     let audio = crate::media::AudioInfo {
         codec: AudioCodec::Aac,
@@ -131,6 +132,39 @@ fn delays_the_sound_where_the_media_isnt_sent_as_it_is() {
     };
     let picture = plan(&mp4, &silent).unwrap();
     assert_eq!(picture.audio_delay, 0.0);
+}
+
+/// Deinterlacing and deblocking are done only where the video's
+/// re-encoded for something else: asked of video copied, or of a file a
+/// device plays itself, it goes as it is, a frame each frame.
+#[test]
+fn filters_never_have_video_re_encoded() {
+    let mut media = with_pictures(VideoCodec::H264);
+    if let StreamKind::Video(video) = &mut media.streams[0].kind {
+        video.interlaced = true;
+    }
+    let filters = Filters {
+        deinterlace: true,
+        deblock: Deblock::Strong,
+    };
+    let request = |profile: Profile| CastRequest {
+        filters,
+        ..CastRequest::new(Source::File("film.mkv".into()), profile)
+    };
+    let copied = plan(&media, &request(Profile::default())).unwrap();
+    assert_eq!(copied.delivery, Delivery::Hls(Segments::Ts));
+    assert!(matches!(copied.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(copied.filters, Filters::default());
+    assert_eq!(copied.frame_rate(&media), Some(24.0));
+    assert!(!copied.describe().contains("deinterlaced"));
+    let mkv = Profile {
+        files: vec![Container::Matroska],
+        ..Profile::default()
+    };
+    let as_is = plan(&media, &request(mkv)).unwrap();
+    assert_eq!(as_is.delivery, Delivery::File);
+    assert_eq!(as_is.filters, Filters::default());
+    assert_eq!(as_is.describe(), "as is");
 }
 
 /// `codec` in 10 bits, its HDR `hdr` and, without Dolby Vision, `base_hdr`;

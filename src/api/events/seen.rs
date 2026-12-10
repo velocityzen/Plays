@@ -101,6 +101,8 @@ pub struct BlockSeen {
     pub picture_in_picture: bool,
     /// It plays its file again from the start at its end.
     pub looping: bool,
+    /// It deinterlaces its video, a frame each field.
+    pub deinterlace: bool,
     /// It shows what its file is and how it plays, over its picture.
     pub console: bool,
     /// Its console window is open.
@@ -415,6 +417,7 @@ fn block_changes(
         let console = ["block.console.on", "block.console.off"];
         let console_window = ["block.console.window.on", "block.console.window.off"];
         let looping = ["block.playback.loop.on", "block.playback.loop.off"];
+        let deinterlace = ["block.video.deinterlace.on", "block.video.deinterlace.off"];
         let switches = panels_switched(old.over_video, block.over_video, &BLOCK_PANELS)
             .into_iter()
             .chain(switched(old.console, block.console, console))
@@ -423,7 +426,8 @@ fn block_changes(
                 block.console_window,
                 console_window,
             ))
-            .chain(switched(old.looping, block.looping, looping));
+            .chain(switched(old.looping, block.looping, looping))
+            .chain(switched(old.deinterlace, block.deinterlace, deinterlace));
         for kind in switches {
             tell(kind, json!({}));
         }

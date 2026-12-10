@@ -673,6 +673,86 @@ fn upscaling_steps_round_each_way_from_smooth_through_sharp_to_nearest() {
 }
 
 #[test]
+fn deinterlacing_and_deblocking_start_off_and_are_kept_as_the_commands_say_them() {
+    let settings = Settings::default();
+    assert_eq!(
+        (settings.deinterlace, settings.deblocking),
+        (false, Deblocking::Off)
+    );
+    assert_eq!(settings.filters(), filters::Filters::default());
+    let written = |deblocking| {
+        let settings = Settings {
+            deinterlace: true,
+            deblocking,
+            ..Settings::default()
+        };
+        let value = serde_json::to_value(settings).unwrap();
+        (value["deinterlace"].clone(), value["deblocking"].clone())
+    };
+    assert_eq!(
+        Deblocking::ALL.map(|deblocking| written(deblocking).1),
+        ["off", "light", "strong"].map(Value::from)
+    );
+    for deblocking in Deblocking::ALL {
+        assert_eq!(
+            written(deblocking),
+            (Value::from(true), Value::from(deblocking.key()))
+        );
+        assert_eq!(Deblocking::from_key(deblocking.key()), Some(deblocking));
+        assert_eq!(Deblocking::of(deblocking.filtered()), deblocking);
+        let text = format!(
+            r#"{{ "deinterlace": true, "deblocking": "{}" }}"#,
+            deblocking.key()
+        );
+        let read = serde_json::from_str::<Settings>(&text).unwrap();
+        assert_eq!(
+            read.filters(),
+            filters::Filters {
+                deinterlace: true,
+                deblock: deblocking.filtered(),
+            }
+        );
+    }
+    // Ways Plays has none of: only those settings are lost, back to off.
+    assert_eq!(Deblocking::from_key("medium"), None);
+    let path = file(
+        "unknown-deblocking",
+        r#"{ "master_volume": 0.5, "deinterlace": "yadif", "deblocking": "medium" }"#,
+    );
+    let settings = Settings::load_from(&path);
+    assert_eq!(
+        (
+            settings.master_volume,
+            settings.deinterlace,
+            settings.deblocking
+        ),
+        (0.5, false, Deblocking::Off)
+    );
+}
+
+#[test]
+fn deblocking_steps_round_each_way_from_off_through_light_to_strong() {
+    use Deblocking::{Light, Off, Strong};
+
+    assert_eq!(
+        [Off, Light, Strong].map(|d| d.step(false)),
+        [Light, Strong, Off]
+    );
+    assert_eq!(
+        [Off, Light, Strong].map(|d| d.step(true)),
+        [Strong, Off, Light]
+    );
+    assert_eq!(
+        [Off, Light, Strong].map(Deblocking::filtered),
+        [
+            filters::Deblock::Off,
+            filters::Deblock::Light,
+            filters::Deblock::Strong
+        ]
+    );
+}
+
+#[test]
 fn the_icon_starts_pink_and_is_kept_by_its_color() {
     assert_eq!(Settings::default().icon_color, IconColor::Pink);
     let written = |icon_color| {
