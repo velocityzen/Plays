@@ -1399,17 +1399,33 @@ fn boxed_low(text: &str, rect: [f32; 4], marquee: Option<Marquee>) -> Text {
     text
 }
 
+/// `laid_out_over`'s marks, the subtitles' height at `position`.
+fn laid_out_at(position: f32, controls_top: Option<f32>, texts: &[Text]) -> Vec<TextMark> {
+    let style = SubtitleStyle {
+        position,
+        ..plain()
+    };
+    let picture = ((0.0, 0.0), (640.0, 360.0));
+    marks_on(FONT, picture, texts, &style, (false, controls_top))
+}
+
 #[test]
-fn timed_text_rises_above_the_controls_as_far_as_it_must() {
+fn timed_text_rises_to_the_height_setting_and_above_the_controls_as_far_as_it_must() {
     // The bottom sixth of the picture, as a strip of timed text is.
     let rect = [0.0, 5.0 / 6.0, 1.0, 1.0];
-    let (row, _) = rows();
+    let (row, offset) = rows();
     let font = (360.0 * FONT_SIZE).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE) * plain().size;
     let above = |controls_top: f32| controls_top - font * ABOVE_CONTROLS;
     let still = |controls_top, text: &str| {
         line_areas(&laid_out_over(controls_top, &[boxed_low(text, rect, None)]))
     };
-    near(&still(None, "HH"), &[0.0, 360.0 - row, 640.0, row]);
+    // Where text at the bottom goes: the setting's height above the
+    // bottom, as much of the picture's; at none, a little above it.
+    let lowest = 360.0 - offset;
+    near(&still(None, "HH"), &[0.0, lowest - row, 640.0, row]);
+    let at = |position| line_areas(&laid_out_at(position, None, &[boxed_low("HH", rect, None)]));
+    near(&at(0.25), &[0.0, 270.0 - row, 640.0, row]);
+    near(&at(0.0), &[0.0, 360.0 - MIN_BOTTOM - row, 640.0, row]);
     near(
         &still(Some(300.0), "HH"),
         &[0.0, above(300.0) - row, 640.0, row],
@@ -1420,16 +1436,29 @@ fn timed_text_rises_above_the_controls_as_far_as_it_must() {
         &[three[1], three[9]],
         &[above(300.0) - 3.0 * row, above(300.0) - row],
     );
-    // Controls below it leave it where it is; ten higher, it rises ten.
-    let low = 360.0 + font * ABOVE_CONTROLS;
-    near(&still(Some(low), "HH"), &[0.0, 360.0 - row, 640.0, row]);
+    // Controls below the setting's height leave it there; ten higher, it
+    // rises ten.
+    let low = lowest + font * ABOVE_CONTROLS;
+    near(&still(Some(low), "HH"), &[0.0, lowest - row, 640.0, row]);
     near(
         &still(Some(low - 10.0), "HH"),
-        &[0.0, 350.0 - row, 640.0, row],
+        &[0.0, lowest - 10.0 - row, 640.0, row],
     );
     near(
         &still(Some(low + 20.0), "HH"),
-        &[0.0, 360.0 - row, 640.0, row],
+        &[0.0, lowest - row, 640.0, row],
+    );
+
+    // A box higher up stays where its file puts it, however high the
+    // setting and the controls: a third of the way down, its bottom.
+    let high = [0.0, 0.1, 1.0, 1.0 / 3.0];
+    near(
+        &line_areas(&laid_out_at(
+            0.4,
+            Some(200.0),
+            &[boxed_low("HH", high, None)],
+        )),
+        &[0.0, 120.0 - row, 640.0, row],
     );
 
     // Scrolling, held still, clipped to its box, which rises with it.
@@ -1449,12 +1478,44 @@ fn timed_text_rises_above_the_controls_as_far_as_it_must() {
         .remove(0)
     };
     let (bounds, rows) = scrolling(None);
-    near(&bounds, &[0.0, 300.0, 640.0, 60.0]);
-    near(&rows, &[0.0, 360.0 - row, 640.0, row]);
+    near(&bounds, &[0.0, 300.0 - offset, 640.0, 60.0]);
+    near(&rows, &[0.0, lowest - row, 640.0, row]);
     let (bounds, rows) = scrolling(Some(300.0));
     let lift = 360.0 - above(300.0);
     near(&bounds, &[0.0, 300.0 - lift, 640.0, 60.0]);
     near(&rows, &[0.0, 360.0 - row - lift, 640.0, row]);
+}
+
+#[test]
+fn a_region_at_the_bottom_rises_to_the_height_setting_and_above_the_controls() {
+    let header = "WEBVTT\n\n\
+                  REGION\nid:foot lines:1 regionanchor:0%,100% viewportanchor:0%,100%\n\n\
+                  REGION\nid:low lines:1 regionanchor:0%,100% viewportanchor:0%,80%\n";
+    let regions = Header::read(header.as_bytes()).regions;
+    let cue = |text: &str, settings: &str| Text {
+        cue_box: CueBox::of_in(settings, &regions),
+        ..vtt(text, "")
+    };
+    let (row, offset) = rows();
+    let font = (360.0 * FONT_SIZE).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE) * plain().size;
+    let foot = |position, controls_top| {
+        clipped(&laid_out_at(
+            position,
+            controls_top,
+            &[cue("A", "region:foot")],
+        ))
+        .remove(0)
+    };
+    let (bounds, rows) = foot(0.04, None);
+    near(&bounds, &[0.0, 360.0 - offset - row, 640.0, row]);
+    near(&rows, &[0.0, 360.0 - offset - row, 640.0, row]);
+    near(&foot(0.25, None).0, &[0.0, 270.0 - row, 640.0, row]);
+    let above = 300.0 - font * ABOVE_CONTROLS;
+    near(&foot(0.04, Some(300.0)).0, &[0.0, above - row, 640.0, row]);
+
+    // One above both stays where its file puts it.
+    let (bounds, _) = clipped(&laid_out_at(0.04, Some(300.0), &[cue("B", "region:low")])).remove(0);
+    near(&bounds, &[0.0, 288.0 - row, 640.0, row]);
 }
 
 #[test]

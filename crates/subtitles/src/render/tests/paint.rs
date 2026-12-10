@@ -6,6 +6,9 @@ use super::*;
 use crate::ass::{self, Dialogue, Script};
 use crate::cue::CueContent;
 use crate::render::testing::{Turned, Upright};
+use crate::render::theme::{
+    ABOVE_CONTROLS, FONT_SIZE, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, TEXT_HEIGHT,
+};
 use crate::text::parse_plain;
 
 #[cfg(target_os = "macos")]
@@ -169,6 +172,122 @@ fn bitmaps_show_in_the_letterbox_but_not_where_the_picture_is_cropped() {
             "{kept:?}"
         );
     }
+}
+
+/// Where bitmaps at `rects` (shares of the picture) show on a 640 × 360
+/// block, all picture, the subtitles' height at `position`, the controls
+/// showing from `controls_top` down: each one's left, top, right and
+/// bottom.
+fn bitmaps_shown(rects: &[[f32; 4]], position: f32, controls_top: Option<f32>) -> Vec<[f32; 4]> {
+    let block = bounds(0.0, 0.0, 640.0, 360.0);
+    let cue = CueContent {
+        texts: Vec::new(),
+        bitmaps: rects.iter().map(|&rect| bitmap(rect, None)).collect(),
+    };
+    let cues: Showing = Arc::new([Arc::new(cue)]);
+    let place = TextPlace {
+        picture: block,
+        framing: None,
+        visible: block,
+        area: block,
+        controls_top: controls_top.map(px),
+        as_shapes: false,
+    };
+    let style = SubtitleStyle {
+        position,
+        ..SubtitleStyle::default()
+    };
+    bitmaps_placed(&cues, &style, &place)
+        .into_iter()
+        .map(|(_, rect, _)| [rect.left(), rect.top(), rect.right(), rect.bottom()].map(f32::from))
+        .collect()
+}
+
+#[track_caller]
+fn near_sides(seen: &[[f32; 4]], expected: &[[f32; 4]]) {
+    assert!(
+        seen.len() == expected.len()
+            && (seen.iter().flatten())
+                .zip(expected.iter().flatten())
+                .all(|(seen, expected)| (seen - expected).abs() < 0.01),
+        "{seen:?}, not {expected:?}"
+    );
+}
+
+#[test]
+fn bitmaps_at_the_bottom_rise_together_to_the_height_setting_and_above_the_controls() {
+    // Two lines across the middle half, the lower at the very bottom.
+    let lines = [[0.25, 0.8, 0.5, 0.1], [0.25, 0.9, 0.5, 0.1]];
+    let risen = |rise: f32| {
+        [
+            [160.0, 288.0 - rise, 480.0, 324.0 - rise],
+            [160.0, 324.0 - rise, 480.0, 360.0 - rise],
+        ]
+    };
+    // Where text at the bottom goes: the setting's height above the
+    // bottom, a share of the picture's.
+    near_sides(&bitmaps_shown(&lines, 0.04, None), &risen(360.0 * 0.04));
+    near_sides(&bitmaps_shown(&lines, 0.25, None), &risen(90.0));
+    near_sides(&bitmaps_shown(&lines, 0.0, None), &risen(MIN_BOTTOM));
+    // As high as the setting goes, however high it's said to be.
+    near_sides(&bitmaps_shown(&lines, 5.0, None), &risen(360.0 * 0.4));
+    // Above the controls, by a quarter of the text's size, where they
+    // show higher; the setting's height where they're lower.
+    let font = (360.0 * FONT_SIZE).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+    let above = 300.0 - font * ABOVE_CONTROLS;
+    near_sides(
+        &bitmaps_shown(&lines, 0.04, Some(300.0)),
+        &risen(360.0 - above),
+    );
+    near_sides(
+        &bitmaps_shown(&lines, 0.04, Some(355.0)),
+        &risen(360.0 * 0.04),
+    );
+
+    // Those the stream places higher stay where it puts them: at the top,
+    // however high the setting and the controls, and low but above both.
+    let sign = [0.25, 0.05, 0.5, 0.1];
+    near_sides(
+        &bitmaps_shown(&[sign], 0.4, Some(60.0)),
+        &[[160.0, 18.0, 480.0, 54.0]],
+    );
+    let high = [0.25, 0.6, 0.5, 0.1];
+    near_sides(
+        &bitmaps_shown(&[high], 0.04, Some(300.0)),
+        &[[160.0, 216.0, 480.0, 252.0]],
+    );
+    // A sign at the top with a line at the bottom: the line alone rises.
+    near_sides(
+        &bitmaps_shown(&[sign, lines[1]], 0.04, None),
+        &[[160.0, 18.0, 480.0, 54.0], risen(360.0 * 0.04)[1]],
+    );
+    assert!(bitmaps_shown(&[], 0.4, Some(60.0)).is_empty());
+}
+
+#[test]
+fn bitmaps_drawn_into_a_picture_alone_rise_as_on_a_block_with_no_controls() {
+    let style = |position| SubtitleStyle {
+        position,
+        ..SubtitleStyle::default()
+    };
+    // A line at the very bottom, across the middle half: its top a tenth
+    // up, then as high as the setting has its bottom.
+    let low = [0.25, 0.9, 0.5, 0.1];
+    let top_of = |position| risen_alone(&[low], &style(position))[0];
+    near_sides(&[top_of(0.04)], &[[0.25, 0.86, 0.5, 0.1]]);
+    near_sides(&[top_of(0.25)], &[[0.25, 0.65, 0.5, 0.1]]);
+    near_sides(
+        &[top_of(0.0)],
+        &[[0.25, 0.9 - MIN_BOTTOM / TEXT_HEIGHT, 0.5, 0.1]],
+    );
+    // As high as the setting goes, however high it's said to be.
+    near_sides(&[top_of(5.0)], &[[0.25, 0.5, 0.5, 0.1]]);
+
+    // A sign at the top, and a line low but above the setting's height,
+    // stay where they're put.
+    let (sign, high) = ([0.25, 0.05, 0.5, 0.1], [0.25, 0.7, 0.5, 0.1]);
+    near_sides(&risen_alone(&[sign, high], &style(0.04)), &[sign, high]);
+    assert!(risen_alone(&[], &style(0.4)).is_empty());
 }
 
 fn cues(words: &str) -> Showing {

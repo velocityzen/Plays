@@ -98,8 +98,9 @@ pub struct SubtitleStyle {
     /// 0 for no background.
     pub background_opacity: f32,
     pub area: SubtitleArea,
-    /// How far above the bottom of the area text sits, as a fraction of
-    /// the area's height.
+    /// How far above the bottom of the area text at the bottom sits, as a
+    /// fraction of the area's height: the lowest any subtitles go, but ASS
+    /// and SSA in their files' styles.
     pub position: f32,
 }
 

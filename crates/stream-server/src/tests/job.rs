@@ -36,6 +36,7 @@ pub(super) fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
         subtitle_speed: 1.0,
         hvcc: None,
         text: None,
+        subtitle_style: SubtitleStyle::default(),
     };
     (media, timeline)
 }
@@ -75,6 +76,7 @@ pub(super) fn copied_in(name: &str, segment: f64) -> Media {
         subtitle_speed: 1.0,
         hvcc: None,
         text: None,
+        subtitle_style: SubtitleStyle::default(),
     }
 }
 

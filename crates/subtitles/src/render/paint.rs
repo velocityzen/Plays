@@ -4,7 +4,8 @@
 //! [`styled`](crate::render::styled)), and lifted above the controls while they
 //! show; bitmaps go where the stream places them on the picture, a PGS
 //! canvas fitted to its height, past its sides where the canvas is the
-//! wider, and turn and crop with it. A clipped line shows only within its
+//! wider, and turn and crop with it, those at the bottom rising to where
+//! text at the bottom goes, as far as the lowest must. A clipped line shows only within its
 //! rectangle, or only outside it, in bands around it; within its drawing,
 //! or outside it, as much as gpui's shaders find it covers each pixel. A
 //! turned line is drawn through its projections, the edges of its boxes,
@@ -22,7 +23,9 @@ use gpui::{
 };
 
 use crate::cue::{Bitmap, CueContent, Showing};
-use crate::render::layout::{Framing, TextMark, TextPlace, family, text_marks};
+use crate::render::layout::{
+    Framing, TextMark, TextPlace, family, font_size, lift, lowest, text_marks,
+};
 use crate::render::styled::Places;
 use crate::render::theme::TEXT_HEIGHT;
 use crate::style::{SubtitleArea, SubtitleStyle};
@@ -58,23 +61,6 @@ pub fn overlay(cues: Showing, layout: Layout) -> impl IntoElement {
 fn paint(cues: &Showing, layout: &Layout, bounds: Bounds<Pixels>, window: &mut Window) {
     let framing = layout.framing.as_deref();
     let picture = framing.map_or(bounds, |framing| framing.fit(bounds, layout.cover));
-    let shown = bitmap_bounds(picture, bounds, framing);
-    window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
-        for bitmap in cues.iter().flat_map(|cue| &cue.bitmaps) {
-            let (rect, content) = bitmap_place(bitmap, picture, framing);
-            let image = bitmap.image.render_image();
-            let _ = window.paint_image_with_content(
-                rect,
-                Corners::default(),
-                0.,
-                image,
-                0,
-                false,
-                content,
-            );
-        }
-    });
-
     // Text is sized by the part of the picture that is in the block, and
     // goes on it or anywhere in the block.
     let visible = picture.intersect(&bounds);
@@ -92,6 +78,25 @@ fn paint(cues: &Showing, layout: &Layout, bounds: Bounds<Pixels>, window: &mut W
         controls_top: controls_showing.then(|| bounds.bottom() - layout.controls_height),
         as_shapes: window.draws_shapes(),
     };
+
+    let bitmaps = bitmaps_placed(cues, &layout.style, &place);
+    if !bitmaps.is_empty() {
+        let shown = bitmap_bounds(picture, bounds, framing);
+        window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
+            for (bitmap, rect, content) in bitmaps {
+                let image = bitmap.image.render_image();
+                let _ = window.paint_image_with_content(
+                    rect,
+                    Corners::default(),
+                    0.,
+                    image,
+                    0,
+                    false,
+                    content,
+                );
+            }
+        });
+    }
     let window_bounds = Bounds {
         origin: point(px(0.), px(0.)),
         size: window.viewport_size(),
@@ -473,6 +478,85 @@ pub(crate) fn bitmap_place(
         size: size(picture.size.width * width, picture.size.height * height),
     };
     (rect, content)
+}
+
+/// The bitmaps of `cues` and where each shows in `place`: where the stream
+/// places it on the picture, those at the bottom risen to come down no
+/// lower than text at the bottom does, as `style` has it (`risen`).
+pub(crate) fn bitmaps_placed<'a>(
+    cues: &'a Showing,
+    style: &SubtitleStyle,
+    place: &TextPlace,
+) -> Vec<(&'a Bitmap, Bounds<Pixels>, ContentTransform)> {
+    let bitmaps: Vec<&Bitmap> = cues.iter().flat_map(|cue| &cue.bitmaps).collect();
+    if bitmaps.is_empty() {
+        return Vec::new();
+    }
+    let placed: Vec<_> = (bitmaps.iter())
+        .map(|bitmap| bitmap_place(bitmap, place.picture, place.framing))
+        .collect();
+    let style = style.clamped();
+    let lowest = lowest(place, &style, font_size(place, &style));
+    let rects = risen(
+        placed.iter().map(|(rect, _)| *rect).collect(),
+        place.visible,
+        lowest,
+    );
+    (bitmaps.into_iter().zip(rects).zip(placed))
+        .map(|((bitmap, rect), (_, content))| (bitmap, rect, content))
+        .collect()
+}
+
+/// Bitmaps at `rects` (each one's left, top, width and height, as shares
+/// of a picture) drawn into the picture alone, as casts draw them: those
+/// at the bottom risen as they are on a block (`risen`), with no controls,
+/// to where `style` has text at the bottom go.
+pub fn risen_alone(rects: &[[f32; 4]], style: &SubtitleStyle) -> Vec<[f32; 4]> {
+    let tall = TEXT_HEIGHT;
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(tall), px(tall)),
+    };
+    let place = TextPlace {
+        picture,
+        framing: None,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+        as_shapes: false,
+    };
+    let style = style.clamped();
+    let lowest = lowest(&place, &style, font_size(&place, &style));
+    let shown = (rects.iter())
+        .map(|&[x, y, width, height]| Bounds {
+            origin: point(px(x * tall), px(y * tall)),
+            size: size(px(width * tall), px(height * tall)),
+        })
+        .collect();
+    (risen(shown, picture, lowest).into_iter().zip(rects))
+        .map(|(rect, &[x, _, width, height])| [x, f32::from(rect.top()) / tall, width, height])
+        .collect()
+}
+
+/// Bitmaps showing at `rects`, those at the bottom risen: those whose
+/// middle is below the middle of `visible`, the picture that shows, all
+/// as far as the lowest of them must to come down no lower than `lowest`,
+/// so they stay as they were to each other; the rest where they are.
+pub(crate) fn risen(
+    mut rects: Vec<Bounds<Pixels>>,
+    visible: Bounds<Pixels>,
+    lowest: f32,
+) -> Vec<Bounds<Pixels>> {
+    let middle = visible.center().y;
+    let at_bottom = |rect: &Bounds<Pixels>| rect.center().y > middle;
+    let rise = (rects.iter())
+        .filter(|rect| at_bottom(rect))
+        .map(|rect| lift(f32::from(rect.bottom()), lowest))
+        .fold(0.0, f32::max);
+    for rect in rects.iter_mut().filter(|rect| at_bottom(rect)) {
+        rect.origin.y -= px(rise);
+    }
+    rects
 }
 
 /// Where bitmaps show: anywhere in the block, into the letterbox where a

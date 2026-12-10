@@ -251,9 +251,7 @@ fn plain_marks(
     let area = place.area;
     let (left, top) = (f32::from(area.left()), f32::from(area.top()));
     let (width, height) = (f32::from(area.size.width), f32::from(area.size.height));
-    let font_size = (f32::from(place.visible.size.height) * FONT_SIZE)
-        .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
-        * style.size;
+    let font_size = font_size(place, style);
     let metrics = Metrics {
         font_size,
         line_height: font_size * LINE_HEIGHT,
@@ -271,16 +269,12 @@ fn plain_marks(
     let drawn = (style, place.as_shapes);
 
     let offset = (height * style.position).max(MIN_BOTTOM);
-    let above_controls = place
-        .controls_top
-        .map(|controls_top| f32::from(controls_top - px(font_size * ABOVE_CONTROLS)));
-    let bottom = above_controls.map_or(top + height - offset, |above| {
-        (top + height - offset).min(above)
-    });
+    let bottom = lowest(place, style, font_size);
 
     let mut taken = stack(&blocks, (top, height), (offset, bottom), drawn, &mut marks);
     let area = [left, top, width, height];
-    stack_regions(&blocks, metrics.line_height, area, drawn, &mut marks);
+    let rows = (metrics.line_height, bottom);
+    stack_regions(&blocks, rows, area, drawn, &mut marks);
     let between = (top + offset, bottom);
     for block in &blocks {
         let (Some(line), None) = (block.line, block.text_box) else {
@@ -292,10 +286,44 @@ fn plain_marks(
         draw(block, (0.0, y), drawn, &mut marks);
     }
     for block in &blocks {
-        let lines = (metrics.line_height, between, above_controls);
-        in_text_box(block, lines, area, drawn, &mut marks);
+        in_text_box(
+            block,
+            (metrics.line_height, between),
+            area,
+            drawn,
+            &mut marks,
+        );
     }
     marks
+}
+
+/// The size of text in `place`, as `style` has it: a share of the height
+/// of the picture that shows, within bounds, times the style's size.
+pub(crate) fn font_size(place: &TextPlace, style: &SubtitleStyle) -> f32 {
+    (f32::from(place.visible.size.height) * FONT_SIZE).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+        * style.size
+}
+
+/// The lowest subtitles at the bottom go in `place`, as `style` has it,
+/// for text `font_size` big: the style's height above the bottom of the
+/// area, as much of the area's height, `MIN_BOTTOM` at the least; and
+/// above the controls while they show, by a quarter of the text's size,
+/// where that's higher. Every kind comes down no lower: text stacked
+/// there; and text in a box, a region's, and bitmaps, wherever their
+/// files put them, rising to it (`lift`).
+pub(crate) fn lowest(place: &TextPlace, style: &SubtitleStyle, font_size: f32) -> f32 {
+    let area = place.area;
+    let above =
+        f32::from(area.bottom()) - (f32::from(area.size.height) * style.position).max(MIN_BOTTOM);
+    place.controls_top.map_or(above, |controls| {
+        above.min(f32::from(controls) - font_size * ABOVE_CONTROLS)
+    })
+}
+
+/// How far what reaches down to `bottom` rises to come down no lower
+/// than `lowest`.
+pub(crate) fn lift(bottom: f32, lowest: f32) -> f32 {
+    (bottom - lowest).max(0.0)
 }
 
 /// `blocks` placed at the top, middle or bottom of the area from `top`,
@@ -345,10 +373,11 @@ fn stack(
 /// Each region's blocks of `blocks`, the first of it found, on `area`
 /// (its left, top, width and height), in rows `line_height` tall: stacked
 /// up from its bottom, those past its top cut off, their marks drawn into
-/// `marks` as `drawn` says.
+/// `marks` as `drawn` says; the region risen as far as it must to come
+/// down no lower than `lowest`.
 fn stack_regions(
     blocks: &[Block],
-    line_height: f32,
+    (line_height, lowest): (f32, f32),
     [left, top, width, height]: [f32; 4],
     drawn: (&SubtitleStyle, bool),
     marks: &mut Vec<TextMark>,
@@ -366,8 +395,9 @@ fn stack_regions(
         }
         let (across, wide) = region.across();
         let (down, high) = region.down(line_height / height);
+        let rise = lift(top + (down + high) * height, lowest);
         let bounds = Bounds {
-            origin: point(px(left + across * width), px(top + down * height)),
+            origin: point(px(left + across * width), px(top + down * height - rise)),
             size: size(px(wide * width), px(high * height)),
         };
         let inside = || blocks.iter().filter(|block| block.region == Some(region));
@@ -388,12 +418,12 @@ fn stack_regions(
 /// `block` in its text box on `area` (its left, top, width and height),
 /// if it has one, into `marks`: still, where the box puts it, its rows
 /// past the box shown too; scrolling, as far as it's scrolled through the
-/// box, clipped to it. Either rises as far as it must to be above
-/// `above_controls`, where the controls show, as `lines` has it with the
+/// box, clipped to it. Either rises as far as it must to come down no
+/// lower than where text stacks to (`lowest`), as `lines` has it with the
 /// rows' height and where they go between.
 fn in_text_box(
     block: &Block,
-    (line_height, between, above_controls): (f32, (f32, f32), Option<f32>),
+    (line_height, between): (f32, (f32, f32)),
     [left, top, width, height]: [f32; 4],
     drawn: (&SubtitleStyle, bool),
     marks: &mut Vec<TextMark>,
@@ -402,7 +432,7 @@ fn in_text_box(
         return;
     };
     let (y, _) = wanted(line, block, line_height, (top, height), between);
-    let lifted = |bottom: f32| above_controls.map_or(0.0, |above| (bottom - above).max(0.0));
+    let lifted = |bottom: f32| lift(bottom, between.1);
     let Some(marquee) = text_box.marquee else {
         let lift = lifted(y + block.height);
         draw(block, (0.0, y - lift), drawn, marks);

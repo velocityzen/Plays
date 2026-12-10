@@ -6,7 +6,9 @@
 //! (`layer`) as a set starts showing, and blended in.
 //!
 //! A display set shows until the next one, or its own end where it has
-//! one; a set with no images clears what showed.
+//! one; a set with no images clears what showed. Its images at the
+//! bottom rise as they do on screen (`subtitles::render::risen_alone`),
+//! to where the style has text at the bottom go.
 //!
 //! A file's (a `.sup`, a VobSub index) is read as the video plays, a
 //! packet ahead, timed from the media's start.
@@ -19,7 +21,9 @@ use ffmpeg::codec::subtitle::{Bitmap, Rect};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, codec, ffi};
 use ffmpeg_next as ffmpeg;
+use subtitles::SubtitleStyle;
 use subtitles::bitmap::{fit, pgs, vobsub};
+use subtitles::render::risen_alone;
 
 use crate::Error;
 use crate::encode::Colors;
@@ -231,6 +235,8 @@ pub(crate) struct Overlay {
     sets: Sets,
     /// The file the subtitles are in, where they aren't the media's.
     file: Option<OwnFile>,
+    /// How subtitles go, which those at the bottom rise to.
+    style: SubtitleStyle,
 }
 
 /// Subtitles in a file of their own, read as the video plays.
@@ -323,7 +329,22 @@ impl Overlay {
             coding,
             sets: Sets::default(),
             file: None,
+            style: SubtitleStyle::default(),
         })
+    }
+
+    /// How subtitles go, which its images at the bottom rise to.
+    #[cfg(test)]
+    pub(crate) fn style(&self) -> &SubtitleStyle {
+        &self.style
+    }
+
+    /// As it is, its images at the bottom rising to where `style` has
+    /// text at the bottom go.
+    #[must_use]
+    pub fn going_as(mut self, style: &SubtitleStyle) -> Self {
+        self.style = style.clone();
+        self
     }
 
     /// As it is, its forced events drawn `alone`, if so, as well as where
@@ -427,6 +448,7 @@ impl Overlay {
                 _ => None,
             })
             .collect();
+        let images = risen(images, canvas, &self.style);
         self.sets.add(start, end, images, canvas);
     }
 
@@ -444,6 +466,26 @@ impl Overlay {
         let across = across(set.canvas, self.fitted.then_some(self.canvas), layer.size());
         layer.draw_images(drawn, &set.images, (set.canvas, across), &self.coding);
     }
+}
+
+/// `images` on a `canvas` of their own, those at the bottom risen to
+/// where `style` has text at the bottom go, to the canvas's pixel.
+fn risen(mut images: Vec<Image>, (width, height): (u32, u32), style: &SubtitleStyle) -> Vec<Image> {
+    let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    let rects: Vec<[f32; 4]> = (images.iter())
+        .map(|image| {
+            [
+                image.x as f32 / width,
+                image.y as f32 / height,
+                image.width as f32 / width,
+                image.height as f32 / height,
+            ]
+        })
+        .collect();
+    for (image, [_, top, _, _]) in images.iter_mut().zip(risen_alone(&rects, style)) {
+        image.y = (top * height).round() as i32;
+    }
+    images
 }
 
 /// Seek `input` to its packets of `stream` from at or before `time`, in

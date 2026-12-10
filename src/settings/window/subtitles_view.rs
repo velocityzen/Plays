@@ -212,7 +212,12 @@ fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> Group {
             ),
             row_for(
                 &setting::SUBTITLES_POSITION,
-                Some("Above the bottom. Subtitles move up while the controls show.".into()),
+                Some(
+                    "Above the bottom. Subtitles placed lower, and bitmaps, rise to it, and \
+                     all move up while the controls show. ASS and SSA in their own styles go \
+                     where their files say."
+                        .into(),
+                ),
                 range_slider(
                     view,
                     "subtitle-position",

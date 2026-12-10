@@ -209,6 +209,7 @@ fn drawn_in(
                 .map(|overlay| overlay.forced_alone(*forced)),
             SubtitleSource::File { .. } | SubtitleSource::Captions(..) => return None,
         };
+        let opened = opened.map(|overlay| overlay.going_as(&media.subtitle_style));
         opened.inspect_err(|err| unread(err.to_string())).ok()
     });
     (overlay, None)

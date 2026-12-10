@@ -13,6 +13,7 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, Weak};
 
 use ::hdr::ToneMapping;
+use ::subtitles::SubtitleStyle;
 use filters::Filters;
 use network::lock;
 
@@ -235,6 +236,7 @@ impl Server {
             )));
         }
         let text = drawn_text(&info, &plan, &request, &stop);
+        let subtitle_style = subtitle_style(&request);
         let media = Arc::new(Media {
             source: request.source.clone(),
             kind: plan.segments(),
@@ -245,6 +247,7 @@ impl Server {
             subtitle_speed: request.subtitle_speed,
             hvcc,
             text,
+            subtitle_style,
         });
         let output = match (media.plan.delivery, cuts) {
             (Delivery::Direct, _) => Output::Direct,
@@ -967,6 +970,12 @@ fn file_name(source: &Source) -> String {
         },
         Source::Stream { .. } => "media".into(),
     }
+}
+
+/// How `request` has subtitles drawn in go: as its text is drawn, else as
+/// they go by default.
+fn subtitle_style(request: &CastRequest) -> SubtitleStyle {
+    (request.text.as_ref()).map_or_else(SubtitleStyle::default, |drawing| drawing.style.clone())
 }
 
 /// The text subtitles `plan` draws into the video, read from now, as

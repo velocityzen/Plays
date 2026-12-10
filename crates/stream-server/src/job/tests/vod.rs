@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
+use ::subtitles::SubtitleStyle;
+
 use super::*;
 use crate::job::tests::{copied_in, tone_in, video_in};
 use crate::media::{self, MediaInfo, Source};
@@ -124,6 +126,7 @@ fn unindexed() -> (Media, Timeline) {
         subtitle_speed: 1.0,
         hvcc: None,
         text: None,
+        subtitle_style: SubtitleStyle::default(),
     };
     (media, known.timeline)
 }

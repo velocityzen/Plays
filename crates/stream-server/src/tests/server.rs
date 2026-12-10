@@ -418,6 +418,7 @@ fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
         subtitle_speed: media.subtitle_speed,
         hvcc: media.hvcc.clone(),
         text: None,
+        subtitle_style: SubtitleStyle::default(),
     })
 }
 
@@ -713,6 +714,7 @@ fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
         subtitle_speed: 1.0,
         hvcc: None,
         text: None,
+        subtitle_style: SubtitleStyle::default(),
     });
     let delayed = cast_as(&state, media, Output::File(PathBuf::new()));
     let subtitles = lock(&state.subtitles).clone();
@@ -809,4 +811,22 @@ fn names_segments() {
     assert_eq!(segment_number("3.m4s", Segments::Fmp4), Some(3));
     assert_eq!(segment_number("3.ts", Segments::Fmp4), None);
     assert_eq!(segment_number("x.ts", Segments::Ts), None);
+}
+
+#[test]
+fn subtitles_drawn_in_go_as_the_apps_text_does_else_as_by_default() {
+    let mut request = CastRequest::new(Source::File(fixture()), Profile::default());
+    assert_eq!(subtitle_style(&request), SubtitleStyle::default());
+    let cx = gpui::TestAppContext::with_native_text();
+    let high = SubtitleStyle {
+        position: 0.3,
+        ..SubtitleStyle::default()
+    };
+    request.text = Some(TextDrawing {
+        text_system: cx.update(|cx| cx.text_system().clone()),
+        style: high.clone(),
+        font: "Helvetica".into(),
+        always: false,
+    });
+    assert_eq!(subtitle_style(&request), high);
 }

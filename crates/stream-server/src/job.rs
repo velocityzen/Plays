@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use ffmpeg::Packet;
 use ffmpeg_next as ffmpeg;
+use subtitles::SubtitleStyle;
 
 pub(crate) use live::{Live, LiveWindow};
 #[cfg(test)]
@@ -64,6 +65,9 @@ pub(crate) struct Media {
     pub hvcc: Option<Vec<u8>>,
     /// The text subtitles drawn in, where the plan's are text.
     pub text: Option<DrawnText>,
+    /// How subtitles drawn in go, as the app has them: bitmaps at the
+    /// bottom rise to where its text at the bottom goes.
+    pub subtitle_style: SubtitleStyle,
 }
 
 /// Wait for `changed` to be rung, until `deadline` at the most; past it,

@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use ffmpeg::ffi;
 
+use ::subtitles::SubtitleStyle;
+
 use super::*;
 use crate::media::Source;
 
@@ -37,4 +39,50 @@ fn encodes_video_at_its_plausible_frame_rate() {
     assert_eq!(rate((25, 1), (50, 1)), Some(25.0));
     assert_eq!(rate((0, 0), (30, 1)), Some(30.0));
     assert_eq!(rate((0, 0), (90_000, 1)), None);
+}
+
+/// Bitmap subtitles drawn in go as the media's style has them, whichever
+/// way they're read; text ones are drawn as their own drawing says.
+#[test]
+fn bitmaps_drawn_in_go_as_the_medias_style_has_them() {
+    crate::init();
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip-dvdsub.mkv");
+    let source = Source::File(path.clone());
+    let input = crate::media::open(&source, Arc::default()).unwrap();
+    let index = input
+        .streams()
+        .best(ffmpeg::media::Type::Subtitle)
+        .unwrap()
+        .index();
+    let high = SubtitleStyle {
+        position: 0.3,
+        ..SubtitleStyle::default()
+    };
+    let coding = Coding::of(None, 480);
+    let ycbcr = YCbCr {
+        matrix: ::subtitles::Matrix::Bt709,
+        full_range: false,
+    };
+    for subtitles in [
+        SubtitleSource::Track(index),
+        SubtitleSource::Forced(index),
+        SubtitleSource::Bitmaps {
+            path: path.clone(),
+            stream: index,
+            forced: false,
+        },
+    ] {
+        let mut media = crate::job::tests::copied_in("clip-dvdsub.mkv", 1.0);
+        media.plan.subtitles = Some(subtitles.clone());
+        media.subtitle_style = high.clone();
+        let (overlay, text) = drawn_in(&media, &input, ((720, 480), ycbcr), coding, 0.0);
+        assert!(text.is_none(), "{subtitles:?}");
+        assert_eq!(overlay.expect("drawn in").style(), &high, "{subtitles:?}");
+    }
+    // None drawn in for a file of text, nor where there are none.
+    let mut media = crate::job::tests::copied_in("clip-dvdsub.mkv", 1.0);
+    media.subtitle_style = high;
+    let (overlay, text) = drawn_in(&media, &input, ((720, 480), ycbcr), coding, 0.0);
+    assert!(overlay.is_none() && text.is_none());
 }

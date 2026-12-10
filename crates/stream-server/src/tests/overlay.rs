@@ -442,3 +442,47 @@ fn takes_the_frames_colors() {
     // the source was.
     assert_eq!(Coding::of(None, 480), SDR);
 }
+
+/// Where the images of `sup`'s sets go on their 720 × 480 canvas, drawn
+/// as `style` has subtitles go: each one's top.
+fn tops_going(sup: &[u8], style: &subtitles::SubtitleStyle) -> Vec<i32> {
+    let path = written("going.sup", sup);
+    let mut input = ffmpeg_safe::input_file(&path).unwrap();
+    let source = Source::File(path.clone());
+    let mut overlay = Overlay::open(&input, 0, (720, 480), SDR, &source)
+        .unwrap()
+        .going_as(style);
+    for (_, packet) in input.packets() {
+        overlay.take(&packet);
+    }
+    let images = overlay.sets.sets.iter().flat_map(|set| &set.images);
+    images.map(|image| image.y).collect()
+}
+
+#[test]
+fn bitmaps_at_the_bottom_rise_to_where_the_style_has_text_at_the_bottom_go() {
+    // A box 200 × 20 at the very bottom of 720 × 480, then one at its top,
+    // then one low but above where text goes.
+    let boxes = [((100, 460), 1.0), ((100, 20), 3.0), ((100, 400), 5.0)]
+        .map(|(at, shown)| {
+            subtitles::testing::pgs_shown((720, 480), (at, (200, 20)), false, (shown, shown + 1.0))
+        })
+        .concat();
+    let style = |position| subtitles::SubtitleStyle {
+        position,
+        ..subtitles::SubtitleStyle::default()
+    };
+    // Its bottom as high as the style's height: 4% of the canvas up, then
+    // a quarter. The others stay where they're put, till the style's
+    // height is above them too.
+    assert_eq!(tops_going(&boxes, &style(0.04)), [441, 20, 400]);
+    assert_eq!(tops_going(&boxes, &style(0.25)), [340, 20, 340]);
+    // Opened with no style given, as the default one has them go.
+    assert_eq!(
+        images(&taken(&written("going.sup", &boxes), (720, 480)))
+            .iter()
+            .map(|(_, (_, y), _)| *y)
+            .collect::<Vec<_>>(),
+        [441, 20, 400]
+    );
+}
