@@ -1,5 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSImage;
@@ -101,6 +104,45 @@ fn as_plays_starts_the_bundle_gets_one_back_only_where_it_has_none() {
     // Pink, with one given by hand: left be.
     assert_eq!(keep(&bundle, None, Moment::Launch), Ok(false));
     assert!(has_own(&bundle));
+}
+
+#[test]
+fn bundles_given_icons_from_threads_at_once_each_get_theirs() {
+    let gone = files::test_folder("icon-at-once-gone").join("Plays.app");
+    let bundles = (0..8).map(|each| Some(app(&format!("icon-at-once-{each}"))));
+    let (send, giving) = mpsc::channel();
+    for (each, bundle) in bundles.chain([None]).enumerate() {
+        let (send, gone) = (send.clone(), gone.clone());
+        thread::spawn(move || {
+            let bundle = bundle.unwrap_or(gone);
+            let picture = picture();
+            let changes: Vec<_> = (0..40)
+                .map(|time| {
+                    let image = (time % 2 == 0).then_some(&*picture);
+                    keep(&bundle, image, Moment::Picked)
+                })
+                .collect();
+            send.send((each, changes, has_own(&bundle))).unwrap();
+        });
+    }
+    // Left to themselves, they'd as soon wait on each other for ever.
+    let by = Instant::now() + Duration::from_secs(60);
+    let mut given: Vec<_> = (0..9)
+        .map(|_| (giving.recv_timeout(by - Instant::now())).expect("all given in time"))
+        .collect();
+    given.sort_by_key(|(each, ..)| *each);
+    let (_, said, made) = given.pop().unwrap();
+    for (each, changes, own) in given {
+        assert!(
+            changes.iter().all(|it| *it == Ok(true)),
+            "{each}: {changes:?}"
+        );
+        assert!(!own, "{each}: Pink last, its own taken off");
+    }
+    // One that isn't there is said so each time, as the others get theirs.
+    assert!(said.iter().step_by(2).all(Result::is_err), "{said:?}");
+    assert!(said.iter().skip(1).step_by(2).all(|it| *it == Ok(false)));
+    assert!(!made && !gone.exists(), "nothing made");
 }
 
 #[test]

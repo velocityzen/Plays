@@ -1,6 +1,7 @@
 //! macOS: the Dock's icon while Plays runs, and the app bundle's own.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
@@ -13,6 +14,11 @@ use crate::settings::fields::ICON_COLORS;
 /// The file Finder keeps a folder's own icon in, as pasting one in Get
 /// Info makes it.
 const OWN_ICON: &str = "Icon\r";
+
+/// Whose turn it is to give a bundle its icon: macOS keeps it in the
+/// bundle's resources, by a part of it that two threads at once break,
+/// failing, throwing or crashing.
+static GIVING: Mutex<()> = Mutex::new(());
 
 /// Show `color`'s icon in the Dock and keep it on the app bundle Plays
 /// runs from; nowhere when it runs from elsewhere, a build, or off the
@@ -70,8 +76,9 @@ pub fn has_own(bundle: &Path) -> bool {
 /// Give the app `bundle` `image` as its own icon, as Get Info does, or
 /// none, taking its own off. As Plays starts, one is only given where it
 /// has none, as an update leaves it, and one given by hand is left be.
-/// Whether it changed.
+/// Whether it changed. From any thread, one at a time.
 pub fn keep(bundle: &Path, image: Option<&NSImage>, moment: Moment) -> Result<bool, String> {
+    let _turn = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
     let own = has_own(bundle);
     let change = match (moment, image) {
         (Moment::Launch, Some(_)) => !own,
