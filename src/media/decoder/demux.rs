@@ -42,6 +42,15 @@ const MOST_DELAYED_BYTES: usize = 1024 * 1024 * 1024;
 const EXACT_SKIP: f64 = 1.0;
 /// Packets read after a seek to find the video's first, at most.
 const PEEK_PACKETS: usize = 512;
+/// How far before its target a seek goes again, at first, where the
+/// picture's keyframe after where it landed is past the target, in
+/// seconds: twice as far each time after.
+const SEEK_BACK: f64 = 1.0;
+/// The most times a seek goes further back: some 4 minutes back in all.
+const MOST_SEEKS_BACK: u32 = 8;
+/// How far past a seek's target a keyframe can be and still be at it,
+/// for times rounded on the way, in seconds.
+const AT_TARGET: f64 = 0.001;
 /// How long a network read that has nothing yet waits to try again.
 pub(super) const READ_AGAIN_WAIT: Duration = Duration::from_millis(4);
 /// The most reads in a row that find what can't be read, as a damaged
@@ -618,10 +627,11 @@ pub(super) struct Landing {
     pub(super) error: Option<ffmpeg::Error>,
 }
 
-/// Seek `feed` to the keyframe before the target. A skip whose target is
-/// far past it lands on that keyframe instead when going back, or on the
-/// one after the target when going forward, so it shows at once; one
-/// that can't go back as far lands where it can. Past
+/// Seek `feed` to the picture's keyframe before the target, read to
+/// (`keyframe_before`). A skip whose target is far past it lands on that
+/// keyframe instead when going back, or on the one after the target when
+/// going forward, so it shows at once; one that can't go back as far
+/// lands where it can. Past
 /// where the `video` stream says it ends, the seek goes by the `sound`
 /// stream (index, time base): Matroska seeks by the picture's cues, and
 /// the cluster of its last one can come after most of the sound. A seek
@@ -642,10 +652,15 @@ fn land(
         log::warn!("{name}: seek to {seconds:.2}s failed, going on from where it is: {err}");
         return carry_on(feed, seconds, video.or(sound));
     }
-    let (SeekMode::Skip { forward }, Some(video)) = (seek.mode, video) else {
+    let Some(video) = video else {
         return Landing::default();
     };
-    let mut landing = read_to(|| feed.read(), video, false);
+    let mut landing = keyframe_before(feed, target, by, video);
+    let SeekMode::Skip { forward } = seek.mode else {
+        // Decoded on from the keyframe to the target.
+        landing.keyframe = None;
+        return landing;
+    };
     // As near as it goes: a live stream's server keeps only so much.
     if landing.keyframe.is_some_and(|k| k > seconds) {
         return landing;
@@ -659,7 +674,7 @@ fn land(
         return landing;
     }
     if feed.seek_after(target).is_ok() {
-        let mut after = read_to(|| feed.read(), video, false);
+        let mut after = read_to(|| feed.read(), video, true);
         if after.keyframe.is_some_and(|k| k >= seconds) {
             return after;
         }
@@ -674,7 +689,62 @@ fn land(
         landing.keyframe = None;
         return landing;
     }
-    Landing::default()
+    let mut landing = keyframe_before(feed, target, None, video);
+    landing.keyframe = None;
+    landing
+}
+
+/// Read on from where `feed` was sought to for `target`, in
+/// `AV_TIME_BASE` units, to the first keyframe of `video` (index, time
+/// base): the picture decodes from there. FFmpeg seeks some files, as
+/// MPEG-TS, by their packets' times alone, landing on one before the
+/// target that needn't be a keyframe, and the first after it can be past
+/// the target, or, near the end, there's none. Then it seeks further back,
+/// by `SEEK_BACK` and twice as far each time after, by stream `by` as
+/// before, until the keyframe read isn't past the target, or going back
+/// lands where it did, at the start of what can be read, or can't go back.
+fn keyframe_before(
+    feed: &mut impl Feed,
+    target: i64,
+    by: Option<usize>,
+    video: (usize, f64),
+) -> Landing {
+    let seconds = target as f64 / AV_TIME_BASE;
+    let mut landing = read_to(|| feed.read(), video, true);
+    let mut back = SEEK_BACK;
+    // Past the target, or none between the picture's packets and the end.
+    let late = |landing: &Landing| {
+        let found = (landing.packets.last())
+            .is_some_and(|packet| packet.stream() == video.0 && packet.is_key());
+        if found {
+            landing.keyframe.is_some_and(|k| k > seconds + AT_TARGET)
+        } else {
+            landing.error.is_some() && landing.keyframe.is_some()
+        }
+    };
+    for _ in 0..MOST_SEEKS_BACK {
+        if !late(&landing) {
+            break;
+        }
+        let earlier = target.saturating_sub((back * AV_TIME_BASE) as i64);
+        // Not gone back, the reading is just past what was read.
+        if feed.seek_before(earlier, by).is_err() {
+            break;
+        }
+        let again = read_to(|| feed.read(), video, true);
+        let pinned = first_read(&again) == first_read(&landing);
+        landing = again;
+        if pinned {
+            break;
+        }
+        back *= 2.0;
+    }
+    landing
+}
+
+/// The first packet `landing` read: its stream and times.
+fn first_read(landing: &Landing) -> Option<(usize, Option<i64>, Option<i64>)> {
+    (landing.packets.first()).map(|packet| (packet.stream(), packet.dts(), packet.pts()))
 }
 
 /// Where a seek to `seconds` that failed lands: the reading goes on from

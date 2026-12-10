@@ -128,6 +128,47 @@ fn broadcast_cast(server: &Server, filters: Filters, profile: Profile) -> Option
 /// A frame of the broadcast sample, in seconds.
 const BROADCAST_FRAME: f64 = 1001.0 / 30_000.0;
 
+/// How many segments `cast`'s video playlist lists.
+fn segments_of(cast: &crate::Cast) -> usize {
+    let playlist = get(&sibling(&cast.url(), "video.m3u8")).text();
+    (playlist.lines())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .count()
+}
+
+/// When the frames of `cast`'s segment `number` show, in turn.
+fn frames_in(cast: &crate::Cast, number: usize) -> Vec<f64> {
+    let (video, _) = fetch(&cast.url(), Segments::Ts, number);
+    let mut times = video.times;
+    times.sort_by(f64::total_cmp);
+    times
+}
+
+/// A device asking for the broadcast sample's last segments first, from
+/// the last back, gets the frames it gets asking in turn. A job from one
+/// seeks into the MPEG-TS, which FFmpeg does by its packets' times alone,
+/// and decodes from the picture's keyframe before the segment.
+#[test]
+fn broadcast_video_asked_for_from_its_last_segment_back_holds_the_frames_it_does_in_turn() {
+    let server = server();
+    let Some(in_turn) = broadcast_cast(&server, Filters::default(), hls(Segments::Ts)) else {
+        return;
+    };
+    let segments = segments_of(&in_turn);
+    assert!(segments >= 6, "{segments} segments");
+    let wanted: Vec<_> = (0..segments).map(|n| frames_in(&in_turn, n)).collect();
+    let backward = broadcast_cast(&server, Filters::default(), hls(Segments::Ts)).unwrap();
+    for number in (segments - 3..segments).rev() {
+        let got = frames_in(&backward, number);
+        let wanted = &wanted[number];
+        assert!(
+            got.len() == wanted.len()
+                && (got.iter().zip(wanted)).all(|(got, wanted)| (got - wanted).abs() < 0.001),
+            "segment {number}: {got:?}, not {wanted:?}"
+        );
+    }
+}
+
 /// How many frames apart the frames of `cast`'s first segment are.
 fn frame_steps(cast: &crate::Cast) -> Vec<f64> {
     let (video, _) = fetch(&cast.url(), Segments::Ts, 0);

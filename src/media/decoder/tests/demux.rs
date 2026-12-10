@@ -50,9 +50,9 @@ impl<F: Feed> Feed for Seeks<F> {
         self.feed.read()
     }
 
-    fn seek_before(&mut self, _: i64, _: Option<usize>) -> Result<(), ffmpeg::Error> {
+    fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
         if self.ok.pop_front().unwrap_or(false) {
-            Ok(())
+            self.feed.seek_before(target, by)
         } else {
             Err(ffmpeg::Error::Other {
                 errno: ffmpeg::util::error::ENOSYS,
@@ -61,7 +61,13 @@ impl<F: Feed> Feed for Seeks<F> {
     }
 
     fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
-        self.seek_before(target, None)
+        if self.ok.pop_front().unwrap_or(false) {
+            self.feed.seek_after(target)
+        } else {
+            Err(ffmpeg::Error::Other {
+                errno: ffmpeg::util::error::ENOSYS,
+            })
+        }
     }
 
     fn ends_before(&self, index: usize, seconds: f64) -> bool {
@@ -477,11 +483,224 @@ fn a_skip_that_cant_go_back_after_looking_past_its_target_decodes_on_from_the_ke
         landed_in(reads(), &[true, false, false], 10.0, forward, true),
         (None, vec![(0, 2000)], None)
     );
-    // Gone back, it reads from there again.
+    // Gone back, it reads from there again, to the picture's keyframe:
+    // here, to the end, for none.
     assert_eq!(
         landed_in(reads(), &[true, false, true], 10.0, forward, true),
-        (None, Vec::new(), None)
+        (None, vec![(1, 2000), (0, 2040)], Some(ffmpeg::Error::Eof))
     );
+}
+
+/// A file of `packets`, in their order, with times in milliseconds, that
+/// seeks as FFmpeg seeks MPEG-TS, `keyed` false: to the picture's (stream
+/// 0) last packet at or before the time asked for, a keyframe or not; or,
+/// `keyed`, as it seeks MP4, to its last keyframe by then. Either way, to
+/// the file's first packet for a time before them all. Its targets, in
+/// milliseconds, are noted in `seeks`.
+struct File {
+    packets: Vec<Packet>,
+    keyed: bool,
+    at: usize,
+    seeks: Vec<i64>,
+}
+
+impl Feed for File {
+    fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
+        let packet = self.packets.get(self.at).cloned();
+        self.at += 1;
+        packet.ok_or(ffmpeg::Error::Eof)
+    }
+
+    fn seek_before(&mut self, target: i64, _: Option<usize>) -> Result<(), ffmpeg::Error> {
+        self.seeks.push(target / 1000);
+        let keyed = self.keyed;
+        self.at = (self.packets.iter())
+            .rposition(|packet| {
+                packet.stream() == 0
+                    && packet.dts().unwrap() * 1000 <= target
+                    && (!keyed || packet.is_key())
+            })
+            .unwrap_or(0);
+        Ok(())
+    }
+
+    fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
+        self.seeks.push(target / 1000);
+        let at = (self.packets.iter())
+            .position(|packet| packet.stream() == 0 && packet.dts().unwrap() * 1000 >= target);
+        self.at = at.ok_or(ffmpeg::Error::Eof)?;
+        Ok(())
+    }
+
+    fn ends_before(&self, _: usize, _: f64) -> bool {
+        false
+    }
+
+    fn go_live(&mut self, _: Option<(usize, f64)>, _: &str) -> Landing {
+        Landing::default()
+    }
+}
+
+/// A picture of 40 ms frames from `from` to before `to` ms, a keyframe
+/// every `apart` ms from `from` on, with sound after each keyframe.
+fn picture(from: i64, to: i64, apart: i64) -> Vec<Packet> {
+    (from..to)
+        .step_by(40)
+        .flat_map(|time| match (time - from) % apart {
+            0 => vec![key(packet(0, time, 40)), key(packet(1, time, 40))],
+            _ => vec![packet(0, time, 40)],
+        })
+        .collect()
+}
+
+/// What's read of a `picture` from `start` with keyframes `apart`, as
+/// (stream, time), from its frame at `from` ms to its frame at `to`.
+fn read_from(from: i64, to: i64, start: i64, apart: i64) -> Vec<(usize, i64)> {
+    let mut read: Vec<_> = (from..=to)
+        .step_by(40)
+        .flat_map(|time| match (time - start) % apart {
+            0 => vec![(0, time), (1, time)],
+            _ => vec![(0, time)],
+        })
+        .collect();
+    read.pop_if(|&mut (stream, _)| stream == 1);
+    read
+}
+
+/// Where a seek to `seconds`, as `mode` asks, lands in a `File` of
+/// `packets`, `keyed` or not, its seeks going as `ok` says: the keyframe it
+/// says, the packets read, as (stream, time), and the targets of the seeks
+/// that went, in milliseconds.
+fn landed_on(
+    packets: Vec<Packet>,
+    keyed: bool,
+    ok: &[bool],
+    seconds: f64,
+    mode: SeekMode,
+) -> (Option<f64>, Vec<(usize, i64)>, Vec<i64>) {
+    let mut feed = Seeks {
+        feed: File {
+            packets,
+            keyed,
+            at: 0,
+            seeks: Vec::new(),
+        },
+        ok: ok.iter().copied().collect(),
+    };
+    let seek = Seek {
+        target: (seconds * AV_TIME_BASE) as i64,
+        serial: 1,
+        mode,
+    };
+    let landing = land(&mut feed, seek, Some((0, 0.001)), Some((1, 0.001)), "test");
+    let packets = (landing.packets.iter())
+        .map(|packet| (packet.stream(), packet.pts().unwrap()))
+        .collect();
+    (landing.keyframe, packets, feed.feed.seeks)
+}
+
+/// Seeks that go, as many as it might make.
+const GO: [bool; 16] = [true; 16];
+
+/// A seek that lands where the picture has no keyframe, as in MPEG-TS,
+/// goes back a second, then two, and so on, until the keyframe after
+/// where it lands isn't past its target, to decode from there; one that
+/// lands on a keyframe, as in MP4, reads just that.
+#[test]
+fn a_seek_landing_between_keyframes_goes_back_till_the_one_after_isnt_past_its_target() {
+    let exact = SeekMode::Exact;
+    let file = || picture(0, 6000, 1000);
+    assert_eq!(
+        landed_on(file(), true, &GO, 2.5, exact),
+        (None, vec![(0, 2000)], vec![2500])
+    );
+    assert_eq!(
+        landed_on(file(), false, &GO, 2.5, exact),
+        (None, read_from(1480, 2000, 0, 1000), vec![2500, 1500])
+    );
+    // A scrub too.
+    assert_eq!(
+        landed_on(file(), false, &GO, 2.5, SeekMode::Scrub),
+        (None, read_from(1480, 2000, 0, 1000), vec![2500, 1500])
+    );
+    // A keyframe as good as at the target, for times rounded, is at it.
+    assert_eq!(landed_on(file(), false, &GO, 1.9995, exact).2, [1999]);
+    // Keyframes two seconds apart, just before one, it goes back further.
+    let (keyframe, read, seeks) = landed_on(picture(0, 8000, 2000), false, &GO, 3.99, exact);
+    assert_eq!(keyframe, None);
+    assert_eq!(read, read_from(1960, 2000, 0, 2000));
+    assert_eq!(seeks, [3990, 2990, 1990]);
+}
+
+/// Near the end, past the last keyframe, the reading finds none before
+/// the end, sound or not after the picture: it goes back to the one
+/// before its target. Past where the picture ends, reading only sound to
+/// the end, it doesn't go back for it.
+#[test]
+fn a_seek_past_the_last_keyframe_goes_back_to_it() {
+    let mut file = picture(0, 4960, 1000);
+    file.push(key(packet(1, 4920, 40)));
+    assert_eq!(
+        landed_on(file, false, &GO, 4.9, SeekMode::Exact),
+        (None, read_from(3880, 4000, 0, 1000), vec![4900, 3900])
+    );
+    let sound = vec![key(packet(1, 4000, 40)), key(packet(1, 4040, 40))];
+    assert_eq!(
+        landed_in(sound, &[true; 9], 4.0, SeekMode::Exact, true),
+        (None, vec![(1, 4000), (1, 4040)], Some(ffmpeg::Error::Eof))
+    );
+}
+
+/// Skips find their keyframes so too: going back far, the one before the
+/// target is said; going forward, the one after it, not the frame the
+/// seek after it lands on.
+#[test]
+fn a_skip_lands_on_a_keyframe_either_way_where_seeks_land_between_them() {
+    let file = || picture(0, 8000, 2000);
+    let back = SeekMode::Skip { forward: false };
+    let (keyframe, read, seeks) = landed_on(file(), false, &GO, 3.5, back);
+    assert_eq!(keyframe, Some(2.0));
+    assert_eq!(read, read_from(1480, 2000, 0, 2000));
+    assert_eq!(seeks, [3500, 2500, 1500]);
+    let forward = SeekMode::Skip { forward: true };
+    assert_eq!(
+        landed_on(file(), false, &GO, 3.5, forward),
+        (
+            Some(4.0),
+            read_from(3520, 4000, 0, 2000),
+            vec![3500, 2500, 1500, 3500]
+        )
+    );
+}
+
+/// A target before the picture's first keyframe goes back until it lands
+/// on the same packet, the file's first, and decodes from there; one that
+/// can't go back decodes on from what it read; and a picture with no
+/// keyframes said goes back only so far, its reading ending each time.
+#[test]
+fn a_seek_goes_back_only_as_far_as_it_can() {
+    let exact = SeekMode::Exact;
+    let mut file = vec![packet(0, 0, 40), packet(0, 40, 40)];
+    file.extend(picture(200, 4000, 1000));
+    assert_eq!(
+        landed_on(file.clone(), false, &GO, 0.1, exact),
+        (
+            None,
+            vec![(0, 0), (0, 40), (0, 200)],
+            vec![100, -900, -1900]
+        )
+    );
+    assert_eq!(
+        landed_on(file, false, &[true, false], 2.5, exact),
+        (None, read_from(2480, 3200, 200, 1000), vec![2500])
+    );
+    let unkeyed: Vec<Packet> = (0..600)
+        .map(|second| packet(0, second * 1000, 40))
+        .collect();
+    let (_, read, seeks) = landed_on(unkeyed, false, &GO, 599.5, exact);
+    let back = [1, 2, 4, 8, 16, 32, 64, 128].map(|back| 599_500 - back * 1000);
+    assert_eq!(seeks, [&[599_500][..], &back].concat());
+    assert_eq!((read[0], read.last()), ((0, 471_000), Some(&(0, 599_000))));
 }
 
 /// What `player` shows once its picture is where its clock says and
@@ -550,4 +769,32 @@ fn a_player_whose_seeks_fail_shows_where_it_is_and_plays_on() {
         player.position()
     );
     assert!(player.position() > clock);
+}
+
+/// The frame of a 29.97 fps video at `seconds`: the last to start by then.
+fn frame_at(seconds: f64) -> impl Fn(f64) -> bool {
+    let frame = 1001.0 / 30000.0;
+    move |pts| pts <= seconds + 0.001 && pts > seconds - frame
+}
+
+/// A paused player sought between the keyframes of FFmpeg's MPEG-TS
+/// sample, which FFmpeg seeks by its packets' times alone, landing on
+/// any packet before the time asked for, shows the frame at each time,
+/// near its end too, its clock saying so.
+#[test]
+fn a_player_sought_between_an_mpeg_ts_files_keyframes_shows_the_frame_at_each_time() {
+    let Some(path) = crate::testing::sample("scte20.ts") else {
+        return;
+    };
+    let mut player = Player::open(Source::File(path), None, options(false, false));
+    assert_eq!(showing(&mut player, |pts| pts == 0.0).0, 0.0);
+    // Its keyframes are 1.5015 s apart.
+    for seconds in [1.0, 2.0, 3.0, 4.0, 5.0, 1.49, 6.0, 6.5, 2.9] {
+        player.seek(seconds);
+        let (picture, clock) = showing(&mut player, frame_at(seconds));
+        assert!(
+            frame_at(seconds)(picture) && (clock - seconds).abs() < 0.05,
+            "sought to {seconds} s: {picture} s shown at {clock} s"
+        );
+    }
 }
