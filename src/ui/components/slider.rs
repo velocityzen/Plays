@@ -14,6 +14,7 @@ use crate::ui::theme::controls::{
     METER_HEIGHT, SLIDER_HEIGHT, SLIDER_KNOB, SLIDER_KNOB_DRAGGED, SLIDER_MIN_WIDTH, SLIDER_NOTCH,
     SLIDER_TIP_GAP,
 };
+use crate::ui::theme::text::TextStyle;
 use crate::ui::theme::{Theme, menu, overlay};
 
 /// Where a drag is.
@@ -246,7 +247,8 @@ fn arrows(
 }
 
 /// The tip over the point `at` along the track, from 0 to 1: a note
-/// centered over it, over everything else, kept inside the window.
+/// centered over it, over everything else, kept inside the window. Its
+/// digits are as wide as each other, so it doesn't shift as they change.
 fn render_tip(text: SharedString, at: f32, selector: String) -> impl IntoElement {
     // As wide as nothing, so what's in it is centered over the point.
     div()
@@ -263,6 +265,7 @@ fn render_tip(text: SharedString, at: f32, selector: String) -> impl IntoElement
                 .child(
                     div()
                         .debug_selector(move || selector)
+                        .text_figures_even()
                         .child(Panel::note(text).with_size(ComponentSize::Small)),
                 ),
         ))

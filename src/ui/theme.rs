@@ -385,7 +385,9 @@ pub mod backdrop {
 /// Text styles, by what the text is: its size and weight. Its color is up
 /// to where it is.
 pub mod text {
-    use gpui::{FontWeight, Styled};
+    use std::sync::Arc;
+
+    use gpui::{FontFeatures, FontWeight, Styled};
 
     pub trait TextStyle: Styled + Sized {
         /// The one big line of a screen, such as the empty window's.
@@ -406,6 +408,16 @@ pub mod text {
         /// Small and heavy: a menu column's heading, a badge's word.
         fn text_label(self) -> Self {
             self.text_xs().font_weight(FontWeight::SEMIBOLD)
+        }
+
+        /// Its digits all as wide as each other, for numbers that change
+        /// in place, such as a time counting frames: the text doesn't
+        /// shift from one to the next. Letters keep their own widths.
+        fn text_figures_even(mut self) -> Self {
+            self.text_style()
+                .get_or_insert_with(Default::default)
+                .font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+            self
         }
     }
 

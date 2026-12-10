@@ -19,6 +19,7 @@ use crate::settings::{Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::time::{self, Seconds};
 use crate::ui::components::{Badge, MenuRow, Panel, Popover};
 use crate::ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
+use crate::ui::theme::text::TextStyle;
 use crate::ui::theme::{Theme, menu, overlay};
 
 /// Where a file is, for the time under its seek bar.
@@ -192,6 +193,7 @@ fn render_time(badge: Option<impl IntoElement>, time_label: String) -> Div {
                 .min_w_0()
                 .truncate()
                 .text_xs()
+                .text_figures_even()
                 .text_color(overlay::text())
                 .child(time_label),
         )

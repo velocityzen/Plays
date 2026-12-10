@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseExitEvent, Pixels, TestAppContext, VisualTestContext, point, px};
 
 use super::{Place, behind_label, time_label, time_text};
 use crate::media::chapters::Chapter;
@@ -188,6 +188,82 @@ fn drawn_in(cx: &mut VisualTestContext, selector: &'static str) -> String {
 fn drawn_time(cx: &mut VisualTestContext) -> String {
     testing::hover(cx, "block-0");
     drawn_in(cx, "time")
+}
+
+/// Over `file` opened in a window whose text the machine's fonts draw,
+/// paused, its time shown as precisely as `precision` says: the time
+/// under its seek bar as it's drawn, how wide, sought to each of `times`.
+fn times_drawn(file: &str, precision: TimePrecision, times: &[f64]) -> Vec<(String, Pixels)> {
+    let mut app = TestAppContext::with_native_text();
+    let (window, mut cx) = testing::start(&mut app);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture(file)], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "{file} opens");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, _| block.pause());
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.time.precision = precision));
+    (times.iter())
+        .map(|&time| {
+            block.update(&mut cx, |block, cx| block.seek_to(time, cx));
+            cx.run_until_parked();
+            testing::hover(&mut cx, "block-0");
+            let room = testing::find(&mut cx, "time");
+            (testing::painted(&mut cx).into_iter())
+                .find(|(_, at)| room.contains(&at.origin))
+                .map(|(text, at)| (text.to_string(), at.size.width))
+                .expect("the time drawn")
+        })
+        .collect()
+}
+
+/// That each of `drawn` is as wide as the first.
+fn as_wide(drawn: &[(String, Pixels)]) {
+    let wide = drawn[0].1;
+    assert!(wide > px(0.), "drawn: {drawn:?}");
+    for (text, width) in drawn {
+        assert!(
+            (*width - wide).abs() < px(0.01),
+            "{text}: {width:?}, not {wide:?}"
+        );
+    }
+}
+
+#[test]
+fn the_time_stays_put_from_frame_to_frame_its_digits_as_wide_as_each_other() {
+    let drawn = times_drawn(
+        "clip-one-key.mp4",
+        TimePrecision::Frames,
+        &[0.0, 1.44, 4.0, 5.56],
+    );
+    let said: Vec<_> = drawn.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "0:00:00:00 / 0:00:06:00",
+            "0:00:01:11 / 0:00:06:00",
+            "0:00:04:00 / 0:00:06:00",
+            "0:00:05:14 / 0:00:06:00",
+        ]
+    );
+    as_wide(&drawn);
+}
+
+#[test]
+fn sound_with_no_frames_to_count_stays_put_in_milliseconds() {
+    // Frames asked for, sound has none: milliseconds, as even.
+    let times = [0.0, 0.111, 0.444];
+    let drawn = times_drawn("tone.m4a", TimePrecision::Frames, &times);
+    for ((text, _), at) in drawn.iter().zip(times) {
+        let said = time_text(at, TimePrecision::Milliseconds, None);
+        assert!(text.starts_with(&format!("{said} / ")), "{text} at {at}");
+    }
+    as_wide(&drawn);
 }
 
 /// How the time shows, as Settings have it.

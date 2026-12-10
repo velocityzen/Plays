@@ -10,9 +10,10 @@ use gpui::{
     VisualTestContext, Window, div, point, px,
 };
 
-use super::{Slide, Slider};
+use super::{ComponentSize, Slide, Slider};
 use crate::app;
 use crate::testing::{find, open_tabbed, painted, press, ringed, shows};
+use crate::ui::theme::controls::SLIDER_KNOB;
 use crate::ui::theme::menu;
 
 /// A slider across the window, whose tip says where along it the mouse
@@ -107,6 +108,88 @@ fn its_tip_shows_while_the_mouse_is_over_it_or_drags_it(cx: &mut TestAppContext)
     cx.simulate_mouse_up(above(x), MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     assert!(!shows(cx, "bar-tip"), "let go off it");
+}
+
+/// A slider across the window, whose tip says what `said` makes of
+/// where along it the mouse is.
+struct Saying(fn(f32) -> String, Rc<Cell<bool>>);
+
+impl Render for Saying {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let said = self.0;
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .child(Slider::new("bar", 0.5, self.1.clone()).tip(move |at| Some(said(at).into())))
+    }
+}
+
+/// Over a slider whose tip says what `said` makes of where the mouse is,
+/// in text the machine's fonts draw, what it says at each of `points`
+/// along it, from 0 to 1, how wide that's drawn, and where it's centered
+/// from the mouse.
+fn tips_saying(said: fn(f32) -> String, points: &[f32]) -> Vec<(String, Pixels, Pixels)> {
+    let mut app = TestAppContext::with_native_text();
+    app.update(app::set_up_for_tests);
+    let (_, cx) = app.add_window_view(|_, _| Saying(said, Rc::default()));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let bar = find(cx, "bar");
+    let inset = ComponentSize::Medium.pick(SLIDER_KNOB) / 2.;
+    (points.iter())
+        .map(|&at| {
+            let x = bar.left() + inset + (bar.size.width - inset * 2.) * at;
+            move_to(cx, point(x, bar.center().y), None);
+            let tip = find(cx, "bar-tip");
+            let (text, line) = (painted(cx).into_iter())
+                .find(|(_, line)| tip.contains(&line.center()))
+                .expect("a line in the tip");
+            (text.to_string(), line.size.width, tip.center().x - x)
+        })
+        .collect()
+}
+
+/// The digit a tenth of the way along `at` is in, four times.
+fn tenths(at: f32) -> String {
+    ((at * 10.).floor() as u32).to_string().repeat(4)
+}
+
+#[test]
+fn its_tip_s_digits_are_as_wide_as_each_other_so_it_stays_put_as_they_change() {
+    let tips = tips_saying(tenths, &[0.05, 0.15, 0.45, 0.85, 0.5, 0.75]);
+    let said: Vec<_> = tips.iter().map(|(text, ..)| text.as_str()).collect();
+    assert_eq!(said, ["0000", "1111", "4444", "8888", "5555", "7777"]);
+    let (_, wide, _) = tips[0];
+    assert!(wide > px(0.), "drawn");
+    for (text, width, off) in &tips {
+        assert!(
+            (*width - wide).abs() < px(0.01),
+            "{text}: {width:?}, not {wide:?}"
+        );
+        assert!(
+            off.abs() <= px(1.),
+            "{text}: centered over the mouse, not {off:?} off"
+        );
+    }
+}
+
+#[test]
+fn its_tip_s_letters_keep_their_own_widths_and_by_the_window_s_edge_its_digits_theirs() {
+    // Only digits are even: what it says in words is in the UI's font as
+    // it's drawn everywhere else.
+    let words = tips_saying(
+        |at| (if at < 0.5 { "iiii" } else { "MMMM" }).into(),
+        &[0.25, 0.75],
+    );
+    assert!(words[0].1 < words[1].1 * 0.5, "{words:?}");
+    // Kept inside the window at its ends, they're still as wide.
+    let ends = tips_saying(tenths, &[0.0, 0.15, 0.95, 0.99]);
+    for (text, width, _) in &ends {
+        assert!((*width - ends[0].1).abs() < px(0.01), "{text}: {ends:?}");
+    }
+    assert_eq!(ends[0].0, "0000");
+    assert_eq!(ends[3].0, "9999");
 }
 
 /// A slider across the window that stays where it's moved to, noting each
