@@ -1,6 +1,10 @@
-use gpui::{Decorations, TestAppContext, Tiling};
+use gpui::{
+    Decorations, TestAppContext, Tiling, VisualTestContext, linear_color_stop, linear_gradient,
+    rgb, size,
+};
 
 use super::*;
+use crate::settings::{IconColor, Save, Settings, ThemeMode};
 use crate::testing::{self, click, find, open_about, shows};
 use crate::ui::theme::layout::TOOLBAR_HEIGHT;
 
@@ -29,4 +33,36 @@ fn where_the_app_draws_the_decorations_about_has_close_alone_across_its_top(
         .into_iter()
         .any(|window| window.downcast::<AboutView>().is_some());
     assert!(!open, "closed");
+}
+
+/// Whether About draws its icon in `color`'s gradient. (Its glyph, an
+/// SVG, isn't drawn in tests, which have no assets.)
+fn drawn_in(about: &mut VisualTestContext, color: IconColor) -> bool {
+    let (top, bottom) = color.gradient();
+    let gradient = linear_gradient(
+        180.,
+        linear_color_stop(rgb(top.0), 0.),
+        linear_color_stop(rgb(bottom.0), ICON_GRADIENT),
+    );
+    about
+        .update(|window, _| window.painted_quads())
+        .iter()
+        .any(|(bounds, background)| bounds.size == size(ICON, ICON) && *background == gradient)
+}
+
+#[gpui::test]
+fn without_the_bundles_icon_about_draws_it_in_the_color_picked(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut about = open_about(&mut cx);
+    assert!(drawn_in(&mut about, IconColor::Pink));
+
+    for color in [IconColor::White, IconColor::Blue] {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.icon_color = color));
+        about.run_until_parked();
+        assert!(drawn_in(&mut about, color), "{color:?}");
+        assert!(!drawn_in(&mut about, IconColor::Pink), "{color:?}");
+    }
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.theme = ThemeMode::Dark));
+    about.run_until_parked();
+    assert!(drawn_in(&mut about, IconColor::Blue), "another setting");
 }

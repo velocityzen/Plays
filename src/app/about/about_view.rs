@@ -8,17 +8,18 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Global, Image, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions, div, img, linear_color_stop, linear_gradient, rgb, svg, white,
+    WindowOptions, div, img, linear_color_stop, linear_gradient, rgb, svg,
 };
 
 use super::about::{REPOSITORY, copyright, release_date, version};
 use crate::player_window::float_with_players;
 use crate::screens;
+use crate::settings::{IconColor, Settings};
 use crate::ui::APP_ID;
 use crate::ui::components::{Button, Sizable};
 use crate::ui::frame::{framed, title_bar};
 use crate::ui::theme::Theme;
-use crate::ui::theme::about::{ICON, ICON_BOTTOM, ICON_GLYPH, ICON_RADIUS, ICON_TOP, WINDOW_SIZE};
+use crate::ui::theme::about::{ICON, ICON_GLYPH, ICON_GRADIENT, ICON_RADIUS, WINDOW_SIZE};
 use crate::ui::theme::layout::TRAFFIC_LIGHTS;
 use crate::ui::theme::text::TextStyle;
 
@@ -44,6 +45,8 @@ pub fn repository_link(id: &'static str) -> Button {
 pub struct AboutView {
     /// The icon the app bundle has, when it runs from one.
     icon: Option<Arc<Image>>,
+    /// The icon's color, as Settings have it.
+    color: IconColor,
 }
 
 /// The About window, once it has been opened.
@@ -83,8 +86,13 @@ impl AboutView {
                 ..Default::default()
             },
             |_, cx| {
-                cx.new(|_| Self {
-                    icon: os::bundle_icon(),
+                cx.new(|cx| {
+                    cx.observe_global::<Settings>(Self::settings_changed)
+                        .detach();
+                    Self {
+                        icon: os::bundle_icon(),
+                        color: cx.global::<Settings>().icon_color,
+                    }
                 })
             },
         );
@@ -98,12 +106,24 @@ impl AboutView {
     }
 }
 
+impl AboutView {
+    /// The icon in the color just picked, if it changed.
+    fn settings_changed(&mut self, cx: &mut Context<Self>) {
+        let color = cx.global::<Settings>().icon_color;
+        if color != self.color {
+            self.color = color;
+            self.icon = os::bundle_icon();
+            cx.notify();
+        }
+    }
+}
+
 impl Render for AboutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
         let icon = match &self.icon {
             Some(icon) => img(icon.clone()).size(ICON).into_any_element(),
-            None => drawn_icon().into_any_element(),
+            None => drawn_icon(self.color).into_any_element(),
         };
         let bar =
             title_bar(None, false, window).map(|bar| bar.absolute().top_0().left_0().right_0());
@@ -144,9 +164,10 @@ impl Render for AboutView {
     }
 }
 
-/// The app icon as Icon Composer draws it: its glyph on a gradient, in a
-/// rounded square.
-fn drawn_icon() -> impl IntoElement {
+/// The app icon as Icon Composer draws it, in `color`: its glyph on a
+/// gradient, in a rounded square.
+fn drawn_icon(color: IconColor) -> impl IntoElement {
+    let (top, bottom) = color.gradient();
     div()
         .size(ICON)
         .flex()
@@ -155,14 +176,14 @@ fn drawn_icon() -> impl IntoElement {
         .superellipse(ICON_RADIUS)
         .bg(linear_gradient(
             180.,
-            linear_color_stop(rgb(ICON_TOP), 0.),
-            linear_color_stop(rgb(ICON_BOTTOM), 1.),
+            linear_color_stop(rgb(top.0), 0.),
+            linear_color_stop(rgb(bottom.0), ICON_GRADIENT),
         ))
         .child(
             svg()
                 .path("icons/app-glyph.svg")
                 .size(ICON * ICON_GLYPH)
-                .text_color(white()),
+                .text_color(rgb(color.glyph().0)),
         )
 }
 

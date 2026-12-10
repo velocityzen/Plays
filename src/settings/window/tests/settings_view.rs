@@ -280,6 +280,7 @@ fn picking_how_panels_show_the_video_sets_it(cx: &mut TestAppContext) {
     let mut settings = open_settings(&mut cx);
     let panels = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().panels);
     click(&mut settings, "pane-Appearance");
+    testing::scroll_to(&mut settings, "panels");
     assert_eq!(panels(&mut settings), PanelLook::Frosted, "the default");
 
     for (choice, look) in [

@@ -780,8 +780,9 @@ pub mod about {
     /// glyph on a gradient, in a rounded square.
     pub const ICON_RADIUS: Pixels = px(29.);
     pub const ICON_GLYPH: f32 = 0.86;
-    pub const ICON_TOP: u32 = 0xfc0a6e;
-    pub const ICON_BOTTOM: u32 = 0xf50060;
+    /// How far down the gradient goes from its top color to its bottom
+    /// one, which is the same below.
+    pub const ICON_GRADIENT: f32 = 0.67;
 }
 
 /// The component gallery, in debug builds only.
@@ -825,7 +826,7 @@ pub mod settings {
     pub const HOTKEYS_COLOR: u32 = light::INDIGO;
     pub const APPEARANCE_COLOR: u32 = light::GRAY;
     /// As Plays' own icon is.
-    pub const DEFAULT_PLAYER_COLOR: u32 = super::about::ICON_TOP;
+    pub const DEFAULT_PLAYER_COLOR: u32 = 0xfc0a6e;
     /// Dark, as a terminal is.
     pub const COMMAND_LINE_COLOR: u32 = dark::GRAY3;
     pub const ABOUT_COLOR: u32 = light::TEAL;

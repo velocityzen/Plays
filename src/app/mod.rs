@@ -6,6 +6,7 @@ pub mod about;
 mod awake;
 pub mod default_player;
 mod history;
+mod icon;
 mod keymap;
 mod menus;
 #[cfg(feature = "smoke")]
@@ -59,6 +60,7 @@ pub fn run(
     cx.set_global(Folder::app());
     set_up(cx, settings, AudioEngine::start, cast::protocols);
     awake::watch(cx);
+    icon::follow(cx);
     updates::start(cx);
     blackout::watch(cx);
     screens::watch(cx);

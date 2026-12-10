@@ -67,7 +67,8 @@ it first to run your build. Tests and smoke runs take no socket, unless
 
 - `script/bundle-macos` makes `target/release/Plays.app`, with its own
   FFmpeg; its icon is orange-yellow unless `--release`. Xcode 26 or later
-  compiles the icon.
+  compiles the icon, and the icon in each color of
+  `resources/macos/icon-colors.tsv`.
 - `script/sign-macos APP|DMG` signs with the Developer ID and notarizes,
   through the notarytool profile `NOTARY_PROFILE` names.
 - `script/install-linux [--uninstall]` installs into `~/.local`, or where
@@ -226,7 +227,9 @@ new ones down.
   (needs a Fira font).
 - After FFmpeg, dav1d, gpui or Lua changes: `script/attributions`.
 - The Linux app icon, `resources/linux/icons/hicolor/scalable/apps/plays.svg`,
-  is `assets/AppIcon.icon` drawn by hand: change them together.
+  is `assets/AppIcon.icon` drawn by hand: change them together. Each icon
+  color's gradient (`IconColor::gradient`) is its fill in
+  `resources/macos/icon-colors.tsv` as macOS draws it.
 - Example Lua scripts in `lua/` start with a comment naming them and saying
   what they do.
 - Debug builds have a Developer menu: look over its Component Gallery after

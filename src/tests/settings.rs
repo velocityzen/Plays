@@ -672,6 +672,41 @@ fn upscaling_steps_round_each_way_from_smooth_through_sharp_to_nearest() {
     );
 }
 
+#[test]
+fn the_icon_starts_pink_and_is_kept_by_its_color() {
+    assert_eq!(Settings::default().icon_color, IconColor::Pink);
+    let written = |icon_color| {
+        let settings = Settings {
+            icon_color,
+            ..Settings::default()
+        };
+        serde_json::to_value(settings).unwrap()["icon_color"].clone()
+    };
+    let every = fields::ICON_COLORS.map(|(color, _)| color);
+    assert_eq!(
+        every.map(written),
+        [
+            "pink", "red", "orange", "yellow", "green", "blue", "purple", "grey", "black", "white"
+        ]
+        .map(Value::from)
+    );
+    for color in every {
+        let text = format!(r#"{{ "icon_color": {} }}"#, written(color));
+        let read = serde_json::from_str::<Settings>(&text).unwrap();
+        assert_eq!(read.icon_color, color);
+    }
+    // A color Plays has none of: only the setting is lost, back to Pink.
+    let path = file(
+        "unknown-icon-color",
+        r#"{ "master_volume": 0.5, "icon_color": "teal" }"#,
+    );
+    let settings = Settings::load_from(&path);
+    assert_eq!(
+        (settings.master_volume, settings.icon_color),
+        (0.5, IconColor::Pink)
+    );
+}
+
 /// What `read` gives, and how many times it read something whole.
 fn reads<R>(read: impl FnOnce() -> R) -> (R, usize) {
     let before = READS.with(std::cell::Cell::get);

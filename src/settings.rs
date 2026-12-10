@@ -118,6 +118,53 @@ impl Upscaling {
     }
 }
 
+/// The color of Plays' icon (`app::icon`): in the Dock and Finder on
+/// macOS, in the desktop's launchers on Linux.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconColor {
+    /// The app's own, as it's built.
+    #[default]
+    Pink,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+    Grey,
+    Black,
+    White,
+}
+
+impl IconColor {
+    /// The square's color at its top and two thirds of the way down, as
+    /// macOS draws the icon, it the same below.
+    pub fn gradient(self) -> (Rgb, Rgb) {
+        let (top, bottom) = match self {
+            Self::Pink => (0xff008a, 0xff005e),
+            Self::Red => (0xff605b, 0xff0a19),
+            Self::Orange => (0xffac00, 0xff8400),
+            Self::Yellow => (0xffca00, 0xffbe00),
+            Self::Green => (0x00e47c, 0x00ca48),
+            Self::Blue => (0x00a6ff, 0x007cff),
+            Self::Purple => (0xe078ff, 0xbe4ae5),
+            Self::Grey => (0xb5b5ba, 0x8f8f95),
+            Self::Black => (0x505052, 0x1c1c1f),
+            Self::White => (0xfafafa, 0xe9e8e9),
+        };
+        (Rgb(top), Rgb(bottom))
+    }
+
+    /// The glyph's color: white, but dark on White.
+    pub fn glyph(self) -> Rgb {
+        match self {
+            Self::White => Rgb(0x1c1c1e),
+            _ => Rgb(0xffffff),
+        }
+    }
+}
+
 /// What shows where video is see-through, as ProRes 4444 can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -624,6 +671,8 @@ pub enum ScreenSpeakers {
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeMode,
+    /// Plays' icon's color, as `app::icon` shows it.
+    pub icon_color: IconColor,
     /// Volume applied on top of every player's own volume.
     pub master_volume: f32,
     pub audio_output: AudioOutputSettings,
@@ -730,6 +779,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::System,
+            icon_color: IconColor::Pink,
             master_volume: 1.0,
             audio_output: AudioOutputSettings::default(),
             sound_follows_screen: true,

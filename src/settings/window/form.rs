@@ -182,36 +182,52 @@ pub(super) fn swatches(
     colors: &'static [(Rgb, &'static str)],
     selected: Rgb,
 ) -> AnyElement {
+    swatches_of(id, field, colors, selected, |color| color)
+}
+
+/// A row of swatches to pick one of `choices` from, each painted as
+/// `paint` has it, `selected` ringed, for `field`. Tests find each by
+/// `id` and its name: `icon-color-Blue`.
+pub(super) fn swatches_of<T: Copy + PartialEq + Serialize + 'static>(
+    id: &'static str,
+    field: &'static Field,
+    choices: &'static [(T, &'static str)],
+    selected: T,
+    paint: fn(T) -> Rgb,
+) -> AnyElement {
     Swatches {
         id,
         field,
-        colors,
+        choices,
         selected,
+        paint,
     }
     .into_any_element()
 }
 
 #[derive(IntoElement)]
-struct Swatches {
+struct Swatches<T: Copy + PartialEq + Serialize + 'static> {
     id: &'static str,
     field: &'static Field,
-    colors: &'static [(Rgb, &'static str)],
-    selected: Rgb,
+    choices: &'static [(T, &'static str)],
+    selected: T,
+    paint: fn(T) -> Rgb,
 }
 
-impl RenderOnce for Swatches {
+impl<T: Copy + PartialEq + Serialize + 'static> RenderOnce for Swatches<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             id,
             field,
-            colors,
+            choices,
             selected,
+            paint,
         } = self;
         let theme = Theme::get(window, cx);
         // A tab stop as a whole, ← and → picking the color before or after
         // the one picked.
         let stop = focus::stop(id, window, cx);
-        let at = colors.iter().position(|&(color, _)| color == selected);
+        let at = choices.iter().position(|&(choice, _)| choice == selected);
         let arrows = move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
             let by: isize = match event.keystroke.key.as_str() {
                 _ if event.keystroke.modifiers.modified() => return,
@@ -221,8 +237,8 @@ impl RenderOnce for Swatches {
             };
             cx.stop_propagation();
             let next = at.map_or(0, |at| at.saturating_add_signed(by));
-            if let Some(&(color, _)) = colors.get(next).filter(|_| Some(next) != at) {
-                set(field, color, cx);
+            if let Some(&(choice, _)) = choices.get(next).filter(|_| Some(next) != at) {
+                set(field, choice, cx);
             }
         };
         div()
@@ -233,15 +249,16 @@ impl RenderOnce for Swatches {
             .flex_none()
             .gap_1()
             .on_key_down(arrows)
-            .children(colors.iter().enumerate().map(|(index, &(color, _))| {
+            .children(choices.iter().enumerate().map(|(index, &(choice, name))| {
                 div()
                     .id((id, index))
+                    .debug_selector(move || format!("{id}-{name}"))
                     .flex_none()
                     .size(SWATCH)
                     .p(controls::INNER_PADDING)
                     .rounded_full()
                     .border_2()
-                    .border_color(if color == selected {
+                    .border_color(if choice == selected {
                         theme.accent
                     } else {
                         transparent_black()
@@ -253,9 +270,9 @@ impl RenderOnce for Swatches {
                             .rounded_full()
                             .border_1()
                             .border_color(theme.border)
-                            .bg(rgb(color.0)),
+                            .bg(rgb(paint(choice).0)),
                     )
-                    .on_click(move |_, _, cx| set(field, color, cx))
+                    .on_click(move |_, _, cx| set(field, choice, cx))
             }))
             .key_focus(stop.as_ref(), Some(SWATCH / 2.), window, cx)
     }

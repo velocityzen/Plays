@@ -1,0 +1,14 @@
+# The icon colors Settings → Appearance offers but Pink, which is
+# assets/AppIcon.icon as it is: script/bundle-macos compiles each into the
+# app as AppIcon<name>, for Plays to show (settings::IconColor). Each
+# line: the name, the fill Icon Composer draws it with, and the glyph's
+# color, tab-separated.
+Red	display-p3:1.00000,0.23000,0.19000,1.00000	#ffffff
+Orange	display-p3:1.00000,0.55000,0.00000,1.00000	#ffffff
+Yellow	display-p3:1.00000,0.80000,0.00000,1.00000	#ffffff
+Green	display-p3:0.20000,0.78000,0.35000,1.00000	#ffffff
+Blue	display-p3:0.00000,0.48000,1.00000,1.00000	#ffffff
+Purple	display-p3:0.69000,0.32000,0.87000,1.00000	#ffffff
+Grey	display-p3:0.56000,0.56000,0.58000,1.00000	#ffffff
+Black	display-p3:0.11000,0.11000,0.12000,1.00000	#ffffff
+White	display-p3:0.97000,0.97000,0.97000,1.00000	#1c1c1e

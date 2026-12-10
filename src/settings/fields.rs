@@ -16,7 +16,7 @@ use crate::media::picture::Tone;
 use crate::media::tracks;
 
 use super::{
-    BlockFocus, ControlsVisibility, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE,
+    BlockFocus, ControlsVisibility, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE, IconColor,
     JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE,
     SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles,
     SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeDuration,
@@ -27,6 +27,20 @@ pub const THEMES: [(ThemeMode, &str); 3] = [
     (ThemeMode::System, "System"),
     (ThemeMode::Dark, "Dark"),
     (ThemeMode::Light, "Light"),
+];
+
+/// Each by its name.
+pub const ICON_COLORS: [(IconColor, &str); 10] = [
+    (IconColor::Pink, "Pink"),
+    (IconColor::Red, "Red"),
+    (IconColor::Orange, "Orange"),
+    (IconColor::Yellow, "Yellow"),
+    (IconColor::Green, "Green"),
+    (IconColor::Blue, "Blue"),
+    (IconColor::Purple, "Purple"),
+    (IconColor::Grey, "Grey"),
+    (IconColor::Black, "Black"),
+    (IconColor::White, "White"),
 ];
 
 /// None for as many as fit.
@@ -440,6 +454,12 @@ settings! {
     ),
     HOTKEYS = ("hotkeys", "Shortcuts", "Hotkeys", Kind::Keys),
     THEME = ("theme", "Theme", "Appearance", Kind::Choice(|| choices(&THEMES))),
+    ICON_COLOR = (
+        "icon_color",
+        "Icon color",
+        "Appearance",
+        Kind::Choice(|| choices(&ICON_COLORS)),
+    ),
     COLUMNS = ("columns", "Columns", "Appearance", Kind::Choice(|| choices(&super::COLUMNS))),
     BLOCK_FOCUS = (
         "block_focus",

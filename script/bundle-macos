@@ -6,7 +6,9 @@
 # Composer; without it the app gets the generic icon. Compiling it takes
 # Xcode 26 or later. A release's (--release, as the release workflow
 # builds it) is as it is; any other build's is orange-yellow, to tell it
-# apart. The document icons come from resources/file-types.
+# apart. The same icon in each color Settings → Appearance offers but
+# Pink, from resources/macos/icon-colors.tsv, is compiled beside it, for
+# Plays to show. The document icons come from resources/file-types.
 #
 # FFmpeg is built into the app (script/build-ffmpeg, which this runs the
 # first time), so it runs on any Mac, with nothing else installed.
@@ -36,6 +38,8 @@ script/attributions
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 icon=assets/AppIcon.icon
+# The release's icon, each color's is made from.
+release_icon=$icon
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -65,10 +69,25 @@ if [ -d "$icon" ] && [ "$release" = false ]; then
     icon=$work/AppIcon.icon
 fi
 if [ -d "$icon" ]; then
-    # Assets.car holds the layered icon macOS 26 and later draw, AppIcon.icns
-    # a flat one for older versions. actool also says which Info.plist keys
-    # point at them.
-    if ! xcrun actool "$icon" \
+    # The icon in each color but Pink, named AppIcon<name>: its fill and
+    # its glyph's lines that color's.
+    alternates=()
+    names=()
+    while IFS=$'\t' read -r name fill glyph; do
+        case "$name" in "" | "#"*) continue ;; esac
+        alternate="$work/AppIcon$name.icon"
+        cp -R "$release_icon" "$alternate"
+        sed -E "s/(\"automatic-gradient\": *\")[^\"]*/\1$fill/" "$release_icon/icon.json" \
+            >"$alternate/icon.json"
+        sed "s/stroke=\"#FFFFFF\"/stroke=\"$glyph\"/g" "$release_icon/Assets/icon.svg" \
+            >"$alternate/Assets/icon.svg"
+        alternates+=("$alternate" --alternate-app-icon "AppIcon$name")
+        names+=("AppIcon$name")
+    done <resources/macos/icon-colors.tsv
+    # Assets.car holds the layered icon macOS 26 and later draw, and each
+    # color's, AppIcon.icns a flat one for older versions. actool also
+    # says which Info.plist keys point at them.
+    if ! xcrun actool "$icon" ${alternates[@]+"${alternates[@]}"} \
         --compile "$app/Contents/Resources" \
         --output-partial-info-plist "$work/icon.plist" \
         --app-icon AppIcon \
@@ -88,6 +107,13 @@ if [ -d "$icon" ]; then
         echo "actool made no icon from $icon" >&2
         exit 1
     fi
+    catalog=$(xcrun assetutil --info "$app/Contents/Resources/Assets.car")
+    for name in ${names[@]+"${names[@]}"}; do
+        if ! grep -qF "\"Name\" : \"$name\"" <<<"$catalog"; then
+            echo "actool left $name out" >&2
+            exit 1
+        fi
+    done
     /usr/libexec/PlistBuddy -c "Merge $work/icon.plist" "$plist" >/dev/null
 else
     echo "No $icon, so the app gets the generic icon."

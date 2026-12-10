@@ -109,6 +109,7 @@ GPU-accelerated UI framework.
 - Settings in a JSON file you can export, import and reset, and the
   Settings window by keyboard alone
 - Plays as the default player
+- Its icon in one of ten colors
 - Updates itself
 
 ## Getting Plays

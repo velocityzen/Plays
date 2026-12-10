@@ -1,10 +1,10 @@
-//! Appearance: the theme, how windows lay out their blocks, how the time
-//! under the seek bar shows, which panels show over the video, and the
-//! empty window's screensaver.
+//! Appearance: the theme, the icon's color, how windows lay out their
+//! blocks, how the time under the seek bar shows, which panels show over
+//! the video, and the empty window's screensaver.
 
 use gpui::{Context, Window};
 
-use super::form::{Group, Row, group, row, row_for, set};
+use super::form::{Group, Row, group, row, row_for, set, swatches_of};
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
@@ -13,6 +13,13 @@ use crate::ui::theme::Theme;
 use crate::ui::theme::settings::APPEARANCE_COLOR;
 
 pub(super) struct AppearancePane;
+
+/// Where Plays' icon shows in the color picked (`app::icon`).
+const ICON_SHOWN: &str = if cfg!(target_os = "macos") {
+    "In the Dock and Finder"
+} else {
+    "In the desktop's launchers and docks"
+};
 
 impl Pane for AppearancePane {
     fn name(&self) -> &'static str {
@@ -38,12 +45,25 @@ impl Pane for AppearancePane {
         vec![
             group(
                 None,
-                vec![row_for(
-                    &setting::THEME,
-                    None,
-                    Segmented::new("theme", &fields::THEMES, s.theme)
-                        .on_select(|&v, _, cx| set(&setting::THEME, v, cx)),
-                )],
+                vec![
+                    row_for(
+                        &setting::THEME,
+                        None,
+                        Segmented::new("theme", &fields::THEMES, s.theme)
+                            .on_select(|&v, _, cx| set(&setting::THEME, v, cx)),
+                    ),
+                    row_for(
+                        &setting::ICON_COLOR,
+                        Some(ICON_SHOWN.into()),
+                        swatches_of(
+                            "icon-color",
+                            &setting::ICON_COLOR,
+                            &fields::ICON_COLORS,
+                            s.icon_color,
+                            |color| color.gradient().1,
+                        ),
+                    ),
+                ],
             ),
             group(
                 Some("Windows"),

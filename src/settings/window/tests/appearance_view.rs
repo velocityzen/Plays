@@ -1,7 +1,7 @@
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Background, TestAppContext, VisualTestContext, rgb};
 
 use super::*;
-use crate::settings::{BlockFocus, FileNames, TimeDuration, TimePrecision, TimeShown};
+use crate::settings::{BlockFocus, FileNames, IconColor, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
@@ -34,6 +34,49 @@ fn how_much_of_a_files_name_shows_and_its_details_are_picked(cx: &mut TestAppCon
     click(&mut settings, "file-names-Full File Name");
     click(&mut settings, "file-details");
     assert_eq!(shown(&mut settings), (FileNames::Full, true));
+}
+
+#[gpui::test]
+fn the_icons_color_is_picked_from_its_swatches(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let color = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().icon_color);
+    click(&mut settings, "pane-Appearance");
+    let titled = testing::painted(&mut settings)
+        .iter()
+        .any(|(text, _)| text == "Icon color");
+    assert!(titled, "the row titled Icon color");
+    assert_eq!(color(&mut settings), IconColor::Pink, "as it was");
+    let first = testing::find(&mut settings, "icon-color-Pink");
+    let last = testing::find(&mut settings, "icon-color-White");
+    assert!(first.right() <= last.left(), "Pink first, White last");
+    let width = settings.update(|window, _| window.viewport_size().width);
+    assert!(last.right() <= width, "{last:?} in {width:?}");
+    let quads = settings.update(|window, _| window.painted_quads());
+    for (color, selector) in [
+        (IconColor::Pink, "icon-color-Pink"),
+        (IconColor::Blue, "icon-color-Blue"),
+        (IconColor::White, "icon-color-White"),
+    ] {
+        let swatch = testing::find(&mut settings, selector);
+        let painted: Background = rgb(color.gradient().1.0).into();
+        let shown = quads.iter().any(|(bounds, background)| {
+            swatch.contains(&bounds.center()) && *background == painted
+        });
+        assert!(shown, "{color:?}, its icon's color below its gradient");
+    }
+
+    click(&mut settings, "icon-color-Blue");
+    assert_eq!(color(&mut settings), IconColor::Blue);
+    click(&mut settings, "icon-color-White");
+    assert_eq!(color(&mut settings), IconColor::White);
+    testing::tab_to(&mut settings, "icon-color");
+    testing::press(&mut settings, "right");
+    assert_eq!(color(&mut settings), IconColor::White, "the last stays");
+    testing::press(&mut settings, "left");
+    assert_eq!(color(&mut settings), IconColor::Black);
+    click(&mut settings, "icon-color-Pink");
+    assert_eq!(color(&mut settings), IconColor::Pink);
 }
 
 #[gpui::test]

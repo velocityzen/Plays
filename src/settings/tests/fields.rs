@@ -4,8 +4,8 @@ use serde_json::json;
 
 use super::*;
 use crate::settings::{
-    AudioDevice, Rgb, ScreenSpeakers, SeveralFiles, TimeDuration, TimePrecision, TimeShown,
-    Visualizer,
+    AudioDevice, IconColor, Rgb, ScreenSpeakers, SeveralFiles, TimeDuration, TimePrecision,
+    TimeShown, Visualizer,
 };
 
 /// The keys of the values in `value` at `at`, going into each object
@@ -127,6 +127,10 @@ fn takes_what_the_window_offers() {
     };
     assert!(!set("autoplay", json!(false)).autoplay);
     assert_eq!(set("theme", json!("dark")).theme, ThemeMode::Dark);
+    assert_eq!(
+        set("icon_color", json!("purple")).icon_color,
+        IconColor::Purple
+    );
     assert_eq!(set("columns", json!(3)).columns, 3);
     assert_eq!(set("seek_step_seconds", json!(30)).seek_step_seconds, 30);
     let recording = set("live_recording_megabytes", json!(0));
@@ -229,6 +233,10 @@ fn turns_the_rest_away_saying_what_it_takes() {
     assert_eq!(
         set("theme", json!("purple")),
         r#"theme is one of "system", "dark", "light""#
+    );
+    assert_eq!(
+        set("icon_color", json!("teal")),
+        r#"icon_color is one of "pink", "red", "orange", "yellow", "green", "blue", "purple", "grey", "black", "white""#
     );
     assert_eq!(set("columns", json!(7)), "columns is one of 0, 1, 2, 3, 4");
     assert_eq!(
