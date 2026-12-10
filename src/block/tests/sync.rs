@@ -77,11 +77,17 @@ fn play(block: &Entity<Block>, file: &str, cx: &mut VisualTestContext) {
     assert!(known, "{file} opens");
 }
 
-/// Show `block`'s subtitles numbered `number`, once they show.
+/// Show `block`'s subtitles numbered `number`: at once where they're
+/// listed, else once they are. Captions in a video's packets are once
+/// it's read them, as it plays.
 fn show(block: &Entity<Block>, number: usize, cx: &mut VisualTestContext) {
-    block.update(cx, |view, cx| {
-        assert!(view.select_track_number(TrackKind::Subtitle, Some(number), cx));
-    });
+    let pick = |cx: &mut TestAppContext| {
+        block.update(cx, |view, cx| {
+            view.select_track_number(TrackKind::Subtitle, Some(number), cx)
+        })
+    };
+    let shown = pick(cx) || testing::wait_until(cx, pick);
+    assert!(shown, "subtitles {number} listed");
 }
 
 /// Sync the subtitles of the block in front, before `meanwhile`: what it
