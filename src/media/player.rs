@@ -643,15 +643,18 @@ impl Player {
 
     /// Decode the frame on screen again, for a paused player whose frames
     /// are now converted differently (a new gamma). It stays on screen
-    /// until the new one is ready.
+    /// until the new one is ready. While a seek is on its way, the one on
+    /// screen is from before it: the frame decoded again is the one the
+    /// seek goes to, or the step waiting for it.
     pub fn refresh(&mut self) {
         // A live stream's picture comes again soon enough, and it'd leave
         // the live edge.
         if self.is_live() {
             return;
         }
-        if let Some(pts) = self.current.as_ref().map(|frame| frame.pts) {
-            self.seek(pts);
+        let shown = || self.current.as_ref().map(|frame| frame.pts);
+        if let Some(time) = self.seeking_to().or_else(shown) {
+            self.seek(time);
         }
     }
 

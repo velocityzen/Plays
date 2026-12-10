@@ -1135,6 +1135,46 @@ fn a_seek_is_on_its_way_till_its_frame_shows_and_a_stall_is_none() {
     assert!(!player.is_seeking());
 }
 
+/// A paused picture decoded again, as it's filtered differently, is the
+/// frame on screen; while a seek is on its way, the frame it goes to, or
+/// the step waiting for it, the one on screen being from before it.
+#[test]
+fn a_picture_decoded_again_is_the_one_on_screen_or_the_one_on_its_way() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    // Nothing on screen yet: nothing to decode again.
+    let serial = player.shared.serial();
+    player.refresh();
+    assert_eq!(player.shared.serial(), serial, "nothing sought");
+    let land = |player: &mut Player| {
+        let landed = wait_until(Duration::from_secs(10), || {
+            player.tick();
+            player.frame_pts().is_some() && !player.is_seeking()
+        });
+        assert!(landed, "its frame shows");
+        let frame = |time: f64| (time * 25.0).round() as i64;
+        (frame(player.position()), player.frame_pts().map(frame))
+    };
+    land(&mut player);
+
+    player.seek(0.52);
+    assert_eq!(land(&mut player), (13, Some(13)));
+    player.refresh();
+    assert!(player.is_seeking(), "decoded again");
+    assert_eq!(land(&mut player), (13, Some(13)), "where it was");
+
+    // A seek on its way, its frame still to come.
+    player.seek(1.0);
+    player.refresh();
+    assert_eq!(land(&mut player), (25, Some(25)), "where it went");
+
+    // A step waiting for one.
+    player.seek(0.52);
+    player.step_to(1.2);
+    player.refresh();
+    assert_eq!(land(&mut player), (30, Some(30)), "where it stepped");
+}
+
 /// The frames `player` shows, by number at 25 a second, each once, as it's
 /// ticked till it has what it waits for.
 #[track_caller]
