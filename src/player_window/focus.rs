@@ -81,6 +81,7 @@ impl PlayerWindow {
         }
         self.active = Some(id);
         self.keyboard_focus = true;
+        self.opened = None;
         self.note_front_block(id);
         self.blocks_changed(cx);
     }
@@ -90,6 +91,7 @@ impl PlayerWindow {
     pub(in crate::player_window) fn activate(&mut self, id: EntityId, cx: &mut Context<Self>) {
         self.active = Some(id);
         self.keyboard_focus = false;
+        self.opened = None;
         self.blocks_changed(cx);
     }
 

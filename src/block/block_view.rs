@@ -11,8 +11,8 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
-    EventEmitter, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    Stateful, Subscription, Window, black, canvas, div,
+    EntityId, EventEmitter, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, Stateful, Subscription, Window, black, canvas, div,
 };
 use subtitles::{CueContent, Showing};
 
@@ -63,6 +63,8 @@ pub struct BlockLayout {
     /// It was put in front from the keyboard, among other blocks, and the
     /// mouse hasn't moved since: a ring shows which it is.
     pub focus_ring: bool,
+    /// The block put in front as it opened, until another is.
+    pub opened: Option<EntityId>,
     /// It fills the grid, the other blocks hidden.
     pub maximized: bool,
     /// The only block in its window: there is nowhere to expand it to, and
@@ -108,6 +110,9 @@ pub struct BlockView {
     /// The mouse is over the block, as last drawn: the header and controls
     /// show while it is (`watch_hover`).
     pub(super) hovered: bool,
+    /// The mouse was over it as another block opened in front, and hasn't
+    /// left it since: moving over it leaves that one in front.
+    stays_behind: bool,
     /// How far in the header and controls are, fading as they show and
     /// hide.
     bars: Fade,
@@ -168,6 +173,7 @@ impl BlockView {
             layout: BlockLayout {
                 active: false,
                 focus_ring: false,
+                opened: None,
                 maximized: false,
                 alone: true,
                 top_left: false,
@@ -179,6 +185,7 @@ impl BlockView {
             header: BlockHeaderView::default(),
             controls: BlockControlsView::default(),
             hovered: false,
+            stays_behind: false,
             bars: Fade::default(),
             overlays: Fade::new(true),
             window_press: None,
@@ -248,6 +255,9 @@ impl BlockView {
     /// Take where the block is in its window, and where the mouse is, as
     /// the window says; it redraws if that changed.
     pub fn set_layout(&mut self, layout: BlockLayout, cx: &mut Context<Self>) {
+        if self.layout.opened != layout.opened {
+            self.stays_behind = layout.opened.is_some() && self.hovered;
+        }
         if self.layout != layout {
             self.layout = layout;
             cx.notify();
@@ -514,10 +524,13 @@ impl BlockView {
             }))
             // Shortcuts go to the block the mouse is over, as its controls
             // show there, unless Settings have them go to the one clicked;
-            // not while it drags something of another block's.
+            // not while it drags something of another block's, nor where
+            // another opened in front as the mouse rested on it, till it's
+            // left it and come back.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let follows = cx.global::<Settings>().block_focus == BlockFocus::UnderMouse;
-                if follows && !this.layout.active && event.pressed_button.is_none() {
+                let brings = !this.layout.active && !this.stays_behind;
+                if follows && brings && event.pressed_button.is_none() {
                     cx.emit(BlockViewEvent::Activate);
                 }
             }))
@@ -770,6 +783,7 @@ fn watch_hover(hovered: bool, cx: &Context<BlockView>) -> impl IntoElement {
         view.update(cx, |view, cx| {
             if view.hovered != now {
                 view.hovered = now;
+                view.stays_behind &= now;
                 cx.notify();
             }
         })

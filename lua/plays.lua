@@ -861,7 +861,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one.
+  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one. The first opened in a window is in front there, keys going to it.
   ---@param args plays.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
   ---@return string? why Why not, if it failed.
@@ -5283,7 +5283,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one.
+  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one. The first opened in a window is in front there, keys going to it.
   ---@param args plays.Window.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
   ---@return string? why Why not, if it failed.

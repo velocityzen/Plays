@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gpui::{Bounds, Pixels, TestAppContext, px, size};
+use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 
 use super::*;
@@ -9,9 +9,10 @@ use crate::api::{self, Invocation};
 use crate::files::test_folder;
 use crate::player_window::TOOLBAR_SPACE;
 use crate::player_window::fit::FIT_POLL;
+use crate::player_window::tests::in_front;
 use crate::player_window::tests::playlist::{at, open_in_turn, playing, plays, step};
 use crate::settings::Save;
-use crate::testing::{self, fixture};
+use crate::testing::{self, find, fixture};
 use crate::ui::theme::layout::WINDOW_MIN_SIZE;
 
 fn file(name: &str) -> Source {
@@ -240,4 +241,216 @@ fn several_files_open_in_a_window_each_as_settings_say(cx: &mut TestAppContext) 
     let playing = playing_in_windows(&mut cx, 5);
     assert_eq!(playing.len(), 4, "{playing:?}");
     assert!(playing.contains(&vec!["clip.mp4".to_owned(), "clip.mp4".to_owned()]));
+}
+
+/// Open `files` into `window` beside the blocks there, and wait until it
+/// has `count` blocks, each known.
+fn open_beside(
+    window: PlayerWindowHandle,
+    cx: &mut VisualTestContext,
+    files: &[&str],
+    count: usize,
+) {
+    let paths = files.iter().map(|file| fixture(file)).collect();
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
+        .unwrap();
+    let known = testing::wait_until(cx, |cx| {
+        window
+            .read_with(cx, |player_window, cx| {
+                player_window.blocks.len() == count
+                    && (player_window.blocks.iter()).all(|block| block.read(cx).player().is_known())
+            })
+            .unwrap()
+    });
+    assert!(known, "{files:?} didn't open beside the rest");
+}
+
+/// Whether each of the window's blocks plays.
+fn playing_blocks(window: PlayerWindowHandle, cx: &TestAppContext) -> Vec<bool> {
+    window
+        .read_with(cx, |player_window, cx| {
+            (player_window.blocks.iter())
+                .map(|block| block.read(cx).player().is_playing())
+                .collect()
+        })
+        .unwrap()
+}
+
+#[gpui::test]
+fn what_opens_comes_in_front_of_the_blocks_there_for_the_keys_to_go_to(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
+    crate::player_window::tests::open(window, &mut cx, &["clip.mp4"], false);
+    assert_eq!(in_front(window, &cx), Some(0));
+    open_beside(window, &mut cx, &["clip-ip.mkv", "tone.m4a"], 3);
+    assert_eq!(in_front(window, &cx), Some(1), "the first of those opened");
+    testing::press(&mut cx, "space");
+    let playing = testing::wait_until(&mut cx, |cx| {
+        playing_blocks(window, cx) == [false, true, false]
+    });
+    assert!(playing, "{:?}", playing_blocks(window, &cx));
+    // As if it were clicked: back is the one in front before.
+    window
+        .update(&mut cx, |player_window, _, cx| player_window.back_block(cx))
+        .unwrap();
+    assert_eq!(in_front(window, &cx), Some(0));
+}
+
+#[gpui::test]
+fn opening_nothing_here_leaves_the_block_in_front_as_it_was(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    crate::player_window::tests::open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
+    testing::hover(&mut cx, "block-1");
+    assert_eq!(in_front(window, &cx), Some(1));
+
+    // A folder with no media in it.
+    let empty = test_folder("opening-nothing");
+    fs::create_dir_all(&empty).unwrap();
+    fs::write(empty.join("notes.txt"), "not media").unwrap();
+    let mut made = window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_as(vec![Source::File(empty.clone())], Opening::default(), cx)
+        })
+        .unwrap();
+    let done = testing::wait_until(&mut cx, |_| matches!(made.try_recv(), Ok(Some(_))));
+    assert!(done, "the folder was looked in");
+    assert_eq!(in_front(window, &cx), Some(1), "nothing opened");
+
+    // A window each: those open in windows of their own, in front there.
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.several_files = SeveralFiles::Windows);
+    });
+    let files = ["tone.m4a"].map(fixture).to_vec();
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(files, cx)
+        })
+        .unwrap();
+    let alone = playing_in_windows(&mut cx, 3);
+    assert!(alone.contains(&vec!["tone.m4a".to_owned()]), "{alone:?}");
+    assert_eq!(in_front(window, &cx), Some(1), "none opened here");
+    for (handle, _, files) in windows_playing(&mut cx) {
+        if handle != window {
+            assert_eq!(
+                in_front(handle, &cx),
+                Some(0),
+                "{files:?} in front in its own"
+            );
+        }
+    }
+}
+
+/// Move the mouse to `to`, as the system does.
+fn move_to(cx: &mut VisualTestContext, to: Point<Pixels>) {
+    cx.simulate_mouse_move(to, None, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// A place near the top left of the element tagged `selector`, a block,
+/// which it keeps as other blocks open beside it.
+fn near_top_left(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+    let bounds = find(cx, selector);
+    point(bounds.left() + px(24.), bounds.top() + px(60.))
+}
+
+#[gpui::test]
+fn what_opens_stays_in_front_till_the_mouse_goes_over_another_block(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    crate::player_window::tests::open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
+    // The mouse resting on the first block as another opens.
+    let rest = near_top_left(&mut cx, "block-0");
+    move_to(&mut cx, rest);
+    assert_eq!(in_front(window, &cx), Some(0));
+    open_beside(window, &mut cx, &["clip-subs.mkv"], 3);
+    assert!(
+        find(&mut cx, "block-0").contains(&rest),
+        "still over the first"
+    );
+    assert_eq!(in_front(window, &cx), Some(2));
+    move_to(&mut cx, rest + point(px(6.), px(4.)));
+    assert_eq!(
+        in_front(window, &cx),
+        Some(2),
+        "moving over the one it rested on"
+    );
+    testing::hover(&mut cx, "block-2");
+    assert_eq!(in_front(window, &cx), Some(2), "over the one that opened");
+    move_to(&mut cx, rest);
+    assert_eq!(in_front(window, &cx), Some(0), "back over the first");
+
+    open_beside(window, &mut cx, &["tone.m4a"], 4);
+    assert_eq!(in_front(window, &cx), Some(3));
+    testing::hover(&mut cx, "block-1");
+    assert_eq!(in_front(window, &cx), Some(1), "over another");
+
+    // Clicked, the one it rests on comes in front all the same.
+    let rest = near_top_left(&mut cx, "block-0");
+    move_to(&mut cx, rest);
+    open_beside(window, &mut cx, &["clip-chapters.mkv"], 5);
+    assert_eq!(in_front(window, &cx), Some(4));
+    assert!(find(&mut cx, "block-0").contains(&rest));
+    cx.simulate_click(rest, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(in_front(window, &cx), Some(0), "clicked");
+}
+
+#[gpui::test]
+fn once_what_opened_closes_the_mouse_brings_the_block_it_rests_on_again(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    crate::player_window::tests::open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
+    let rest = near_top_left(&mut cx, "block-1");
+    move_to(&mut cx, rest);
+    assert_eq!(in_front(window, &cx), Some(1));
+    open_beside(window, &mut cx, &["clip-subs.mkv"], 3);
+    assert!(
+        find(&mut cx, "block-1").contains(&rest),
+        "still over the second"
+    );
+    assert_eq!(in_front(window, &cx), Some(2));
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            let opened = player_window.blocks[2].entity_id();
+            player_window.close(opened, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        in_front(window, &cx),
+        Some(0),
+        "the first, with none in front"
+    );
+    move_to(&mut cx, rest + point(px(6.), px(4.)));
+    assert_eq!(in_front(window, &cx), Some(1), "the one it rests on");
+}
+
+#[gpui::test]
+fn a_block_put_in_front_from_the_keys_after_still_gives_way_to_the_mouse(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    crate::player_window::tests::open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
+    let rest = near_top_left(&mut cx, "block-0");
+    move_to(&mut cx, rest);
+    open_beside(window, &mut cx, &["clip-subs.mkv"], 3);
+    assert_eq!(in_front(window, &cx), Some(2));
+    testing::press(&mut cx, "secondary-[");
+    assert_eq!(
+        in_front(window, &cx),
+        Some(1),
+        "the one before, from the keys"
+    );
+    move_to(&mut cx, rest + point(px(6.), px(4.)));
+    assert_eq!(
+        in_front(window, &cx),
+        Some(0),
+        "the mouse moved over the first"
+    );
+
+    // As if clicked: no ring round what opens, nor round the one before.
+    testing::press(&mut cx, "secondary-]");
+    assert!(testing::shows(&mut cx, "focus-ring"));
+    open_beside(window, &mut cx, &["tone.m4a"], 4);
+    assert_eq!(in_front(window, &cx), Some(3));
+    assert!(!testing::shows(&mut cx, "focus-ring"));
 }

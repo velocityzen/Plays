@@ -269,7 +269,10 @@ impl Render for PlayerWindowView {
                     .group(CONTENT_GROUP)
                     .flex_1()
                     .min_h_0()
-                    .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    // What's dropped is in front, and its window (gpui brings
+                    // Plays), for the keys to go to it.
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                        window.activate_window();
                         let paths = paths.paths().to_vec();
                         this.player_window
                             .update(cx, |player_window, cx| player_window.open_paths(paths, cx));

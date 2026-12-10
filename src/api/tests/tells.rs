@@ -307,6 +307,7 @@ fn window_ways(plan: &Plan) -> Option<Vec<Way>> {
 
 fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
     let third = || command("block.focus").on_block("3");
+    let first = || command("block.focus").on_block("1");
     Some(match plan.id {
         "block.focus" => vec![
             way(Vec::new(), vec![plan.on("2")]),
@@ -321,7 +322,10 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
             vec![plan.it()],
         )],
         "block.focus.up" | "block.move.up" => vec![way(vec![four(), third()], vec![plan.it()])],
-        "block.focus.down" | "block.move.down" => vec![way(vec![four()], vec![plan.it()])],
+        // From the first block, as what opens comes in front.
+        "block.focus.down" | "block.move.down" => {
+            vec![way(vec![four(), first()], vec![plan.it()])]
+        }
         "block.zoom" => vec![
             way(Vec::new(), vec![plan.it(), plan.it()]),
             // A window's only block fills the screen.

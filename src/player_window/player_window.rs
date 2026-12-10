@@ -133,6 +133,10 @@ pub struct PlayerWindow {
     /// It was put in front from the keyboard, and the mouse hasn't moved
     /// since: it shows a ring.
     keyboard_focus: bool,
+    /// The block put in front as it opened, until another is: the mouse
+    /// resting on another then brings that one in front only once it's
+    /// left it and come back.
+    opened: Option<EntityId>,
     /// When each block was last clicked or put in front from the keyboard.
     block_history: FocusHistory<EntityId>,
     /// Floating above other apps' windows, as last set.
@@ -337,6 +341,7 @@ impl PlayerWindow {
             maximized: None,
             active: None,
             keyboard_focus: false,
+            opened: None,
             block_history: FocusHistory::default(),
             over_video: cx.global::<Settings>().over_video,
             video_only: false,
@@ -390,6 +395,12 @@ impl PlayerWindow {
     /// since: it shows a ring.
     pub(super) fn keyboard_focus(&self) -> bool {
         self.keyboard_focus
+    }
+
+    /// The block put in front as it opened, until another is, while it's
+    /// here.
+    pub(super) fn opened(&self) -> Option<EntityId> {
+        self.opened.filter(|&id| self.place_of(id).is_some())
     }
 
     /// What takes the keys while no sheet over it does.

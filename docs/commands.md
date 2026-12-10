@@ -4370,7 +4370,7 @@ The keys that run commands changed.
 
 #### Open Paths or URLs
 
-`app.open`: Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one.
+`app.open`: Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one. The first opened in a window is in front there, keys going to it.
 
 - Acts on a player window.
 - Arguments:

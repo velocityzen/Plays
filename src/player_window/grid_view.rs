@@ -84,6 +84,7 @@ impl PlayerWindowView {
         let maximized = player_window.maximized();
         let active = player_window.active_block().map(|block| block.entity_id());
         let keyboard_focus = player_window.keyboard_focus();
+        let opened = player_window.opened();
         let video_only = player_window.video_only();
         let mut old = std::mem::take(&mut self.grid.slots);
         for block in blocks {
@@ -106,6 +107,7 @@ impl PlayerWindowView {
             let layout = BlockLayout {
                 active: active == id,
                 focus_ring: ring && active == id,
+                opened,
                 maximized: maximized == id,
                 alone,
                 top_left: top_left == id,

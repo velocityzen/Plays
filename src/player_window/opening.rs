@@ -73,8 +73,9 @@ impl PlayerWindow {
     /// another, or a window for each, as Settings → Playback say, unless
     /// `opening` says else; a playlist file's in one block either way. A
     /// window each, the first opens here if nothing is open here yet, and
-    /// each other in a window of its own beside the one before. Hands back
-    /// their ids.
+    /// each other in a window of its own beside the one before. The first
+    /// opened here is in front, kept there though the mouse rests on
+    /// another. Hands back their ids.
     fn add_players(
         &mut self,
         listed: Vec<Listed>,
@@ -133,8 +134,14 @@ impl PlayerWindow {
         if opened.is_empty() {
             return ids;
         }
-        // What's opened shows, with the blocks there already.
+        // What's opened shows, with the blocks there already, the first of
+        // it in front.
         self.maximized = None;
+        let first = opened[0];
+        self.active = Some(first);
+        self.keyboard_focus = false;
+        self.opened = Some(first);
+        self.note_front_block(first);
         self.blocks_changed(cx);
         self.fit_when_known(opened, cx);
         ids

@@ -100,6 +100,16 @@ pub(super) fn open(
     assert!(ready, "{files:?} didn't open (and play) in {OPEN_WAIT:?}");
 }
 
+/// Where the block in front is in the window's order.
+pub(super) fn in_front(window: PlayerWindowHandle, cx: &VisualTestContext) -> Option<usize> {
+    window
+        .read_with(cx, |player_window, _| {
+            let front = player_window.active_block().map(|block| block.entity_id());
+            (player_window.blocks().iter()).position(|block| Some(block.entity_id()) == front)
+        })
+        .unwrap()
+}
+
 /// Maximize `block`, or put it back, as its maximize button does
 /// (`block.zoom`).
 fn zoom(block: &Entity<Block>, cx: &mut VisualTestContext) {

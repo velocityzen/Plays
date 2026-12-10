@@ -2,8 +2,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
 use super::Toward::*;
 use super::*;
-use crate::player_window::PlayerWindowHandle;
-use crate::player_window::tests::open;
+use crate::player_window::tests::{in_front, open};
 use crate::settings::Save;
 use crate::testing::{self, find, hover, press, shows};
 
@@ -54,16 +53,6 @@ fn one_block_or_one_row_goes_nowhere_it_has_none() {
     assert_eq!(from_each(2, 4, Down), [None, None]);
     assert_eq!(from_each(2, 4, Right), [Some(1), None]);
     assert_eq!(neighbor(0, 0, 2, Next), None);
-}
-
-/// Where the block in front is in the window's order.
-fn in_front(window: PlayerWindowHandle, cx: &VisualTestContext) -> Option<usize> {
-    window
-        .read_with(cx, |player_window, _| {
-            let front = player_window.active_block().map(|block| block.entity_id());
-            (player_window.blocks.iter()).position(|block| Some(block.entity_id()) == front)
-        })
-        .unwrap()
 }
 
 /// Which block the ring is round, if one is.
