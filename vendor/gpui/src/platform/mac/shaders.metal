@@ -855,6 +855,31 @@ struct PolychromeSpriteFragmentInput {
   uint sprite_id [[flat]];
 };
 
+// Plays: where a picture's texture, `texels` big, is sampled through a
+// linear filter to scale it up as `upscaling` says (gpui's `Upscaling`):
+// at `position` itself, mixing the texels around it smoothly (0); at the
+// middle of the texel it falls in, for nearest (2); there too for sharp
+// (1), but over the screen pixel about a texel's edge, mixing the texels
+// either side of it. `moved` is how far `position` moves from one screen
+// pixel to the next. Along a side drawn no bigger than the texture, it's
+// mixed smoothly however it's scaled up.
+float2 upscaled_position(float2 position, float2 texels, float2 moved,
+                         uint upscaling) {
+  float2 texel = position * texels;
+  float2 per_pixel = max(moved * texels, float2(1e-6));
+  float2 nearest = (floor(texel) + 0.5) / texels;
+  float2 edge = floor(texel + 0.5);
+  float2 sharp = (edge + clamp((texel - edge) / per_pixel, -0.5, 0.5)) / texels;
+  float2 upscaled = upscaling == 2 ? nearest : upscaling == 1 ? sharp : position;
+  return select(position, upscaled, per_pixel < 1.0);
+}
+
+// Plays: `upscaled_position` for a fragment at `position` in `texture`.
+float2 upscaled_in(texture2d<float> texture, float2 position, uint upscaling) {
+  float2 texels = float2(texture.get_width(), texture.get_height());
+  return upscaled_position(position, texels, fwidth(position), upscaling);
+}
+
 // Plays: where a point of a sprite, in fractions of its size, samples its
 // texture (see `ContentTransform`).
 float2 content_position(float2 unit_vertex, ContentTransform content) {
@@ -903,8 +928,10 @@ float4 polychrome_sprite_color(PolychromeSpriteFragmentInput input,
   PolychromeSprite sprite = sprites[input.sprite_id];
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
-  float4 sample =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+  // Plays: scaled up as the sprite says.
+  float2 tile_position =
+      upscaled_in(atlas_texture, input.tile_position, sprite.upscaling);
+  float4 sample = atlas_texture.sample(atlas_texture_sampler, tile_position);
   // Plays: one drawn through a projection is its tile's shape, unrounded.
   float distance = sprite.projection != 0
       ? -1.0
@@ -1111,16 +1138,20 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
                                  texture2d<float> cb_cr_texture
                                  [[texture(SurfaceInputIndex_CbCrTexture)]],
                                  constant float &gamma
-                                 [[buffer(SurfaceInputIndex_Gamma)]]) {
+                                 [[buffer(SurfaceInputIndex_Gamma)]],
+                                 constant uint &upscaling
+                                 [[buffer(SurfaceInputIndex_Upscaling)]]) {
   constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
   const float4x4 ycbcrToRGBTransform =
       float4x4(float4(+1.0000f, +1.0000f, +1.0000f, +0.0000f),
                float4(+0.0000f, -0.3441f, +1.7720f, +0.0000f),
                float4(+1.4020f, -0.7141f, +0.0000f, +0.0000f),
                float4(-0.7010f, +0.5291f, -0.8860f, +1.0000f));
+  // Plays: scaled up as Plays says, chroma at luma's texel.
+  float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
   float4 ycbcr = float4(
-      y_texture.sample(texture_sampler, input.texture_position).r,
-      cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
+      y_texture.sample(texture_sampler, position).r,
+      cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
 
   float4 rgb = ycbcrToRGBTransform * ycbcr;
   return float4(apply_gamma(rgb.rgb, gamma), rgb.a);
@@ -1366,11 +1397,13 @@ fragment float4 surface_hdr_fragment(
     texture2d<float> y_texture [[texture(SurfaceInputIndex_YTexture)]],
     texture2d<float> cb_cr_texture [[texture(SurfaceInputIndex_CbCrTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
-    constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]]) {
+    constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
+    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
   constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
+  float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
   float4 ycbcr = float4(
-      y_texture.sample(texture_sampler, input.texture_position).r,
-      cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
+      y_texture.sample(texture_sampler, position).r,
+      cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
   float3 signal = saturate((params->ycbcr_to_rgb * ycbcr).rgb);
 
   // Linear light, relative to SDR white.
@@ -1445,12 +1478,14 @@ fragment float4 surface_dovi_fragment(
     texture2d<float> cb_cr_texture [[texture(SurfaceInputIndex_CbCrTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant DoviParams *dovi [[buffer(SurfaceInputIndex_DoviParams)]],
-    constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]]) {
+    constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
+    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
   constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
+  float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
   // Each sample's code over 2^bit depth: the codes are the samples' top bits.
   float3 samples = float3(
-      y_texture.sample(texture_sampler, input.texture_position).r,
-      cb_cr_texture.sample(texture_sampler, input.texture_position).rg) *
+      y_texture.sample(texture_sampler, position).r,
+      cb_cr_texture.sample(texture_sampler, position).rg) *
       (65535.0 / 65536.0);
   constant DoviCurve *curves = dovi->curves;
   float3 sig = clamp(samples,
@@ -1610,9 +1645,11 @@ fragment float4 surface_raw_fragment(
     SurfaceFragmentInput input [[stage_in]],
     texture2d<float> developed [[texture(SurfaceInputIndex_YTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
-    constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]]) {
+    constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
+    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
   constexpr sampler linear_clamp(filter::linear, address::clamp_to_edge);
-  return hdr_output(developed.sample(linear_clamp, input.texture_position).rgb, params, gamma);
+  float2 position = upscaled_in(developed, input.texture_position, upscaling);
+  return hdr_output(developed.sample(linear_clamp, position).rgb, params, gamma);
 }
 
 float4 hsla_to_rgba(Hsla hsla) {

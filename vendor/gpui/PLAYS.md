@@ -135,6 +135,28 @@ the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
   puts its vectors on 8-byte boundaries, so asserts in `scene.rs` keep
   `PolychromeSprite`'s `content` on one and its size a multiple of 8.
 
+Upscaling (`src/scene.rs`, `src/window.rs`, `src/painter.rs`, both
+renderers and their sprite and surface fragment shaders; Windows draws
+none):
+
+- `Upscaling` says how a picture drawn bigger than its texture fills the
+  screen pixels between texels: `Smooth`, as gpui draws it; `Sharp`, each
+  texel a block, mixed with the next over a screen pixel at its edge; or
+  `Nearest`, each screen pixel its texel's. Drawn smaller, all mix
+  smoothly.
+- `PolychromeSprite` carries it as a number, in what was padding after
+  `corner_smoothing`; `PaintSurface` carries it too.
+  `Window::paint_image_upscaled`, `ScenePainter::paint_image_upscaled`,
+  `Window::paint_surface_with_content` and `Window::paint_yuv_frame` take
+  it, and everything else paints `Smooth`.
+- Each fragment shader moves where it samples through the linear filter
+  (`upscaled_position`): to the texel's middle, or that blended over the
+  screen pixel at an edge, along each side drawn bigger. Chroma is sampled
+  where luma is. WGSL takes `fwidth` before a fragment's clip returns.
+- For tests: `Window::painted_upscalings`,
+  `OffscreenSurfaces::draw_upscaled` (Metal) and
+  `render_offscreen_frames_upscaled` (Blade).
+
 Backdrops (`src/scene.rs`, `src/style.rs`, `src/styled.rs`,
 `src/window.rs`, `build.rs`, both renderers and their shaders; Windows
 draws none):

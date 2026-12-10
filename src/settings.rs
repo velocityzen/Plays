@@ -64,6 +64,60 @@ impl VideoFit {
     }
 }
 
+/// How a picture drawn bigger than the video is scaled up: softly, or in
+/// blocks, as pixel art wants. One drawn smaller is mixed smoothly
+/// whichever it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Upscaling {
+    /// Each screen pixel mixed from the video's pixels around it.
+    Smooth,
+    /// Each of the video's pixels a block, its edges mixed over a screen
+    /// pixel, so blocks look as wide as each other at any size.
+    Sharp,
+    /// Each of the video's pixels a block with hard edges, some a screen
+    /// pixel wider than others where the size isn't a whole multiple.
+    Nearest,
+}
+
+impl Upscaling {
+    pub const ALL: [Self; 3] = [Self::Smooth, Self::Sharp, Self::Nearest];
+
+    /// What commands and the settings file call it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Smooth => "smooth",
+            Self::Sharp => "sharp",
+            Self::Nearest => "nearest",
+        }
+    }
+
+    /// The one commands call `key`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|upscaling| upscaling.key() == key)
+    }
+
+    /// The next of `ALL` (`back`, the one before), the first after the
+    /// last.
+    pub fn step(self, back: bool) -> Self {
+        let at = Self::ALL.iter().position(|each| *each == self).unwrap_or(0);
+        let count = Self::ALL.len();
+        let next = if back { at + count - 1 } else { at + 1 };
+        Self::ALL[next % count]
+    }
+
+    /// As gpui draws it.
+    pub fn drawn(self) -> gpui::Upscaling {
+        match self {
+            Self::Smooth => gpui::Upscaling::Smooth,
+            Self::Sharp => gpui::Upscaling::Sharp,
+            Self::Nearest => gpui::Upscaling::Nearest,
+        }
+    }
+}
+
 /// What shows where video is see-through, as ProRes 4444 can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -609,6 +663,9 @@ pub struct Settings {
     pub chapter_marks: bool,
     /// How blocks start fitting their pictures; Video → Fill changes one.
     pub video_fit: VideoFit,
+    /// How blocks start scaling their pictures up, every open one too as
+    /// it changes; Video → Upscaling changes one.
+    pub upscaling: Upscaling,
     pub max_resolution: MaxResolution,
     /// Decode video on the GPU when the hardware supports it.
     pub hardware_decoding: bool,
@@ -691,6 +748,7 @@ impl Default for Settings {
             live_recording_megabytes: 2048,
             chapter_marks: true,
             video_fit: VideoFit::Fit,
+            upscaling: Upscaling::Smooth,
             max_resolution: MaxResolution::P1080,
             hardware_decoding: true,
             languages: Languages::default(),

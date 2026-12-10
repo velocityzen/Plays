@@ -34,7 +34,9 @@ pub(super) struct YuvParams {
     chroma_siting: [f32; 4],
     /// 0 when it isn't known.
     peak_nits: f32,
-    _padding: [f32; 3],
+    /// How it's scaled up, as `Upscaling` numbers it.
+    upscaling: u32,
+    _padding: [f32; 2],
     /// HDR10+'s curve for the scene fitted under SDR white, its degree 0
     /// without one (`SceneCurve::shader_params`).
     scene_curve: [[f32; 4]; SCENE_CURVE_FLOATS / 4],
@@ -75,7 +77,8 @@ impl YuvParams {
             wide: frame.is_wide() as u32,
             chroma_siting: [color.chroma_siting[0], color.chroma_siting[1], 0., 0.],
             peak_nits: color.peak_nits.unwrap_or(0.),
-            _padding: [0.; 3],
+            upscaling: surface.upscaling as u32,
+            _padding: [0.; 2],
             scene_curve: bytemuck::cast(surface.scene_curve.map_or(
                 [0.; SCENE_CURVE_FLOATS],
                 |curve| {

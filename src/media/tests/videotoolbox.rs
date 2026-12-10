@@ -527,3 +527,203 @@ fn the_gpu_develops_the_prores_raw_sample_as_the_cpu_does() {
     let gpu = drawn(&mosaic, (4096, 2160));
     assert_alike(&gpu, &on_the_cpu(&frame), 4096, "the sample");
 }
+
+/// `surface` drawn alone at `size`, as a window draws it, scaled up as
+/// `upscaling` says, on a screen with room for its every highlight, by
+/// Reinhard's curve: its pixels as drawn, row by row.
+fn upscaled(
+    surface: &Surface,
+    (width, height): (u32, u32),
+    upscaling: gpui::Upscaling,
+) -> Vec<[f32; 4]> {
+    use gpui::{Bounds, point, px, size};
+
+    let buffer = surface.for_drawing(hdr::ToneMapping {
+        own: false,
+        curve: hdr::ToneCurve::Reinhard,
+    });
+    let bounds = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(width as f32), px(height as f32)),
+    );
+    drawing((width, height)).draw_upscaled(&[(bounds, buffer)], upscaling)
+}
+
+/// How far, at most, a color of a pixel of `big` is from that of the pixel
+/// of `own` (`width` a row) it's in a block of, `times` as wide and high.
+fn furthest_from_blocks(own: &[[f32; 4]], big: &[[f32; 4]], width: usize, times: usize) -> f32 {
+    big.iter()
+        .enumerate()
+        .map(|(at, pixel)| {
+            let (x, y) = (at % (width * times), at / (width * times));
+            let block = own[y / times * width + x / times];
+            (0..3)
+                .map(|c| (pixel[c] - block[c]).abs())
+                .fold(0., f32::max)
+        })
+        .fold(0., f32::max)
+}
+
+/// How far, at most, a color of a pixel of `own` (`width` a row) is from
+/// that of the one after it in its row.
+fn furthest_between_neighbors(own: &[[f32; 4]], width: usize) -> f32 {
+    own.chunks(width)
+        .flat_map(|row| row.windows(2))
+        .map(|pair| {
+            (0..3)
+                .map(|c| (pair[0][c] - pair[1][c]).abs())
+                .fold(0., f32::max)
+        })
+        .fold(0., f32::max)
+}
+
+/// A 10-bit Dolby Vision profile 5 frame whose samples differ pixel by
+/// pixel: luma numbered, its chroma as `rpu_frame` has it.
+fn numbered_dolby_vision((width, height): (u32, u32)) -> frame::Video {
+    let mut frame = rpu_frame((width, height), [512, 300, 700], 3079);
+    let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, 0).unwrap();
+    for (row, samples) in data.chunks_mut(stride).enumerate() {
+        for (x, sample) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let code = (100 + row * 61 + x * 37) % 1024;
+            *sample = ((code as u16) << 6).to_le_bytes();
+        }
+    }
+    frame
+}
+
+/// Each kind of surface, three times as big, sharp and nearest as blocks
+/// of its pixels as drawn at its size, each the same in each of its
+/// pixels; smooth, its pixels mixed with those beside them between their
+/// middles.
+#[test]
+fn a_surface_scaled_up_sharp_or_nearest_shows_its_pixels_as_blocks_where_smooth_mixes_them() {
+    use crate::media::raw::tests::developing;
+    use gpui::Upscaling::{Nearest, Sharp, Smooth};
+
+    let uploaded = |frame: &frame::Video| {
+        let (width, height) = (frame.width(), frame.height());
+        Converter::new()
+            .unwrap()
+            .upload(frame, width, height)
+            .unwrap()
+    };
+    let surfaces = [
+        ("SDR", uploaded(&planar_8_bit(16, 8))),
+        ("HDR", uploaded(&planar_frame(16, 8))),
+        ("Dolby Vision", uploaded(&numbered_dolby_vision((16, 8)))),
+        ("ProRes RAW", on_the_gpu(&developing().remove(0).1)),
+    ];
+    for (what, surface) in &surfaces {
+        let (width, height) = surface.size();
+        let own = upscaled(surface, (width, height), Smooth);
+        let neighbors = furthest_between_neighbors(&own, width as usize);
+        assert!(neighbors > 0.002, "{what}: its pixels differ ({neighbors})");
+        let big = |upscaling| upscaled(surface, (3 * width, 3 * height), upscaling);
+        for upscaling in [Sharp, Nearest] {
+            let off = furthest_from_blocks(&own, &big(upscaling), width as usize, 3);
+            assert!(
+                off < neighbors / 20.,
+                "{what}, {upscaling:?}: {off} from its pixels, which differ by {neighbors}"
+            );
+        }
+        let off = furthest_from_blocks(&own, &big(Smooth), width as usize, 3);
+        assert!(
+            off > neighbors / 5.,
+            "{what}: {off} from its pixels, smooth"
+        );
+    }
+}
+
+/// An 8 x 4 SDR frame of two dark columns, then six light ones: the edge
+/// between them where its chroma's columns meet too.
+fn dark_then_light() -> frame::Video {
+    let mut frame = frame::Video::new(Pixel::YUV420P, 8, 4);
+    for plane in 0..3 {
+        let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, plane).unwrap();
+        for row in data.chunks_mut(stride) {
+            for (x, sample) in row.iter_mut().enumerate() {
+                *sample = match (plane, x) {
+                    (0, 0..2) => 40,
+                    (0, _) => 200,
+                    _ => 128,
+                };
+            }
+        }
+    }
+    frame
+}
+
+/// How far each pixel of the first row of `drawn`, `width` a row, is from
+/// its first's red to its last's, a part of the way.
+fn parts_along(drawn: &[[f32; 4]], width: usize) -> Vec<f32> {
+    let (first, last) = (drawn[0][0], drawn[width - 1][0]);
+    drawn[..width]
+        .iter()
+        .map(|pixel| (pixel[0] - first) / (last - first))
+        .collect()
+}
+
+/// How many of `parts`, as `parts_along` says, are the dark's, then
+/// between, then the light's, in that order, or none if they're not.
+fn dark_between_light(parts: &[f32]) -> Option<(usize, usize, usize)> {
+    let dark = parts.iter().take_while(|part| part.abs() < 0.02).count();
+    let light = parts
+        .iter()
+        .rev()
+        .take_while(|part| (*part - 1.).abs() < 0.02)
+        .count();
+    let between = parts.len().checked_sub(dark + light)?;
+    let middle = &parts[dark..dark + between];
+    middle
+        .iter()
+        .all(|part| (0.02..0.98).contains(part))
+        .then_some((dark, between, light))
+}
+
+/// Eight columns 25 pixels wide, 3.125 each, the edge between the dark and
+/// the light a quarter of the way into the seventh pixel: nearest, dark to
+/// there, light from there, the dark block a pixel narrower than the
+/// first light one; sharp, that pixel between, mixed, blocks as wide as
+/// each other; smooth, the three pixels about the edge between.
+#[test]
+fn sharp_mixes_the_pixel_an_edge_falls_in_where_nearest_mixes_none_and_smooth_more() {
+    use gpui::Upscaling::{Nearest, Sharp, Smooth};
+
+    let surface = Converter::new()
+        .unwrap()
+        .upload(&dark_then_light(), 8, 4)
+        .unwrap();
+    let parts = |upscaling| parts_along(&upscaled(&surface, (25, 4), upscaling), 25);
+    for (upscaling, expected) in [
+        (Nearest, (6, 0, 19)),
+        (Sharp, (6, 1, 18)),
+        (Smooth, (5, 3, 17)),
+    ] {
+        let parts = parts(upscaling);
+        assert_eq!(
+            dark_between_light(&parts),
+            Some(expected),
+            "{upscaling:?}: {parts:?}"
+        );
+    }
+}
+
+/// Drawn smaller than it is, a picture is mixed smoothly whichever way
+/// it'd be scaled up.
+#[test]
+fn a_surface_drawn_smaller_is_the_same_scaled_up_any_way() {
+    use gpui::Upscaling::{Nearest, Sharp, Smooth};
+
+    let surface = Converter::new()
+        .unwrap()
+        .upload(&planar_8_bit(16, 8), 16, 8)
+        .unwrap();
+    let smooth = upscaled(&surface, (6, 3), Smooth);
+    for upscaling in [Sharp, Nearest] {
+        assert_eq!(
+            upscaled(&surface, (6, 3), upscaling),
+            smooth,
+            "{upscaling:?}"
+        );
+    }
+}

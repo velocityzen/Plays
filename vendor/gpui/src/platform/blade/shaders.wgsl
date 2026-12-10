@@ -167,6 +167,30 @@ fn to_tile_position(unit_vertex: vec2<f32>, tile: AtlasTile) -> vec2<f32> {
   return (vec2<f32>(tile.bounds.origin) + unit_vertex * vec2<f32>(tile.bounds.size)) / atlas_size;
 }
 
+// Plays: where a picture's texture, `texels` big, is sampled through a
+// linear filter to scale it up as `upscaling` says (gpui's `Upscaling`):
+// at `position` itself, mixing the texels around it smoothly (0); at the
+// middle of the texel it falls in, for nearest (2); there too for sharp
+// (1), but over the screen pixel about a texel's edge, mixing the texels
+// either side of it. `moved` is how far `position` moves from one screen
+// pixel to the next (`fwidth`, taken where the fragment's flow is still
+// uniform). Along a side drawn no bigger than the texture, it's mixed
+// smoothly however it's scaled up. The same as shaders.metal's.
+fn upscaled_position(position: vec2<f32>, texels: vec2<f32>, moved: vec2<f32>, upscaling: u32) -> vec2<f32> {
+    let texel = position * texels;
+    let per_pixel = max(moved * texels, vec2<f32>(1e-6));
+    let nearest = (floor(texel) + 0.5) / texels;
+    let edge = floor(texel + 0.5);
+    let sharp = (edge + clamp((texel - edge) / per_pixel, vec2<f32>(-0.5), vec2<f32>(0.5))) / texels;
+    var upscaled = position;
+    if (upscaling == 2u) {
+        upscaled = nearest;
+    } else if (upscaling == 1u) {
+        upscaled = sharp;
+    }
+    return select(position, upscaled, per_pixel < vec2<f32>(1.0));
+}
+
 fn distance_from_clip_rect_impl(position: vec2<f32>, clip_bounds: Bounds) -> vec4<f32> {
     let tl = position - clip_bounds.origin;
     let br = clip_bounds.origin + clip_bounds.size - position;
@@ -1406,7 +1430,8 @@ struct PolychromeSprite {
     tile: AtlasTile,
     // Plays: see `PolychromeSprite::corner_smoothing`.
     corner_smoothing: f32,
-    smoothing_pad: u32,
+    // Plays: see `PolychromeSprite::upscaling`.
+    upscaling: u32,
     // Plays: see `PolychromeSprite::content`.
     content: ContentTransform,
     // Plays: see `Projection`.
@@ -1455,13 +1480,17 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position);
+    let sprite = b_poly_sprites[input.sprite_id];
+    // Plays: scaled up as the sprite says.
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let tile_position = upscaled_position(input.tile_position, atlas_size,
+        fwidth(input.tile_position), sprite.upscaling);
+    let sample = textureSample(t_sprite, s_sprite, tile_position);
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
-    let sprite = b_poly_sprites[input.sprite_id];
     // Plays: one drawn through a projection is its tile's shape, unrounded.
     var distance = -1.0;
     if (sprite.projection == 0u) {
@@ -1554,6 +1583,8 @@ struct YuvParams {
     chroma_siting: vec4<f32>,
     // The brightest the video gets, in nits; 0 when it isn't known.
     peak_nits: f32,
+    // How it's scaled up, as `upscaled_position` numbers it.
+    upscaling: u32,
     // HDR10+'s curve for the scene fitted under SDR white, as gpui's
     // SceneCurve::shader_params: its degree, 0 without one; the scene's
     // peak relative to SDR white; its knee's x and y; then its control
@@ -1847,10 +1878,14 @@ fn yuv_srgb_encode(linear: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
+    // Plays: scaled up as Plays says, chroma at luma's texel; derivatives
+    // before the clip.
+    let moved = fwidth(input.texture_position);
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
-    let position = input.texture_position;
+    let position = upscaled_position(input.texture_position,
+        vec2<f32>(textureDimensions(t_yuv_y, 0)), moved, yuv_params.upscaling);
     let y = yuv_sample(t_yuv_y, position).x;
     let chroma = yuv_chroma_position(position, t_yuv_cb);
     var cb_cr: vec2<f32>;
@@ -2034,10 +2069,13 @@ fn fs_raw_develop(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
 // video.
 @fragment
 fn fs_yuv_raw(input: YuvVarying) -> @location(0) vec4<f32> {
+    let moved = fwidth(input.texture_position);
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
-    let light = textureSampleLevel(t_yuv_cb, s_yuv, input.texture_position, 0.0).rgb;
+    let position = upscaled_position(input.texture_position,
+        vec2<f32>(textureDimensions(t_yuv_cb, 0)), moved, yuv_params.upscaling);
+    let light = textureSampleLevel(t_yuv_cb, s_yuv, position, 0.0).rgb;
     let encoded = yuv_hdr_encoded(light);
     return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0),
         window_shown(input.position.xy));

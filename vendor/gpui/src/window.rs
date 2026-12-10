@@ -14,10 +14,10 @@ use crate::{
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels,
     Scene, Shadow, SharedString, Size, StrikethroughStyle, Style, SubscriberSet, Subscription,
     SystemWindowTab, SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle,
-    TextStyleRefinement, TransformationMatrix, UnderlineStyle, Visualizer, VisualizerShader,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
-    WindowOptions, WindowParams, WindowTextSystem, point, prelude::*, px, rems, size,
-    transparent_black,
+    TextStyleRefinement, TransformationMatrix, UnderlineStyle, Upscaling, Visualizer,
+    VisualizerShader, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls,
+    WindowDecorations, WindowOptions, WindowParams, WindowTextSystem, point, prelude::*, px, rems,
+    size, transparent_black,
 };
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
@@ -3257,6 +3257,31 @@ impl Window {
             .collect()
     }
 
+    /// Plays: how the window last scaled up the video frames it drew, and
+    /// then the images, for tests, each as it drew them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_upscalings(&self) -> (Vec<Upscaling>, Vec<Upscaling>) {
+        let scene = &self.rendered_frame.scene;
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
+        let surfaces = scene
+            .surfaces
+            .iter()
+            .map(|surface| surface.upscaling)
+            .collect();
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "freebsd")))]
+        let surfaces = Vec::new();
+        let images = scene
+            .polychrome_sprites
+            .iter()
+            .map(|sprite| match sprite.upscaling {
+                1 => Upscaling::Sharp,
+                2 => Upscaling::Nearest,
+                _ => Upscaling::Smooth,
+            })
+            .collect();
+        (surfaces, images)
+    }
+
     /// Plays: the visualizers the window drew last, for tests: each one's
     /// bounds, shader and color, its opacity the element's times the
     /// color's.
@@ -3908,6 +3933,32 @@ impl Window {
         grayscale: bool,
         content: ContentTransform,
     ) -> Result<()> {
+        self.paint_image_upscaled(
+            bounds,
+            corner_radii,
+            corner_smoothing,
+            data,
+            frame_index,
+            grayscale,
+            content,
+            Upscaling::Smooth,
+        )
+    }
+
+    /// Plays: like `paint_image_with_content`, scaled up as `upscaling`
+    /// says where `bounds` are bigger than the image.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_image_upscaled(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        corner_smoothing: f32,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        grayscale: bool,
+        content: ContentTransform,
+        upscaling: Upscaling,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
         self.brush().image(
             bounds,
@@ -3917,6 +3968,7 @@ impl Window {
             frame_index,
             grayscale,
             content,
+            upscaling,
         )
     }
 
@@ -3943,17 +3995,24 @@ impl Window {
     /// This method should only be called as part of the paint phase of element drawing.
     #[cfg(target_os = "macos")]
     pub fn paint_surface(&mut self, bounds: Bounds<Pixels>, image_buffer: CVPixelBuffer) {
-        self.paint_surface_with_content(bounds, image_buffer, ContentTransform::IDENTITY);
+        self.paint_surface_with_content(
+            bounds,
+            image_buffer,
+            ContentTransform::IDENTITY,
+            Upscaling::Smooth,
+        );
     }
 
     /// Plays: like `paint_surface`, showing the part of the surface
-    /// `content` picks, turned or mirrored as it says, in `bounds`.
+    /// `content` picks, turned or mirrored as it says, in `bounds`, scaled
+    /// up as `upscaling` says where they're bigger than it.
     #[cfg(target_os = "macos")]
     pub fn paint_surface_with_content(
         &mut self,
         bounds: Bounds<Pixels>,
         image_buffer: CVPixelBuffer,
         content: ContentTransform,
+        upscaling: Upscaling,
     ) {
         use crate::PaintSurface;
 
@@ -3968,6 +4027,7 @@ impl Window {
             content_mask,
             image_buffer,
             content,
+            upscaling,
         });
     }
 
@@ -3975,7 +4035,8 @@ impl Window {
     /// as they are drawn (see PLAYS.md), HDR tone mapped by Dolby Vision's
     /// `shot_curve` if given, else by HDR10+'s `scene_curve` if given, else
     /// by Plays' `tone_curve`, showing the part of it `content` picks,
-    /// turned or mirrored as it says, in `bounds`.
+    /// turned or mirrored as it says, in `bounds`, scaled up as `upscaling`
+    /// says where they're bigger than it.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     #[allow(clippy::too_many_arguments)]
     pub fn paint_yuv_frame(
@@ -3987,6 +4048,7 @@ impl Window {
         shot_curve: Option<crate::ShotCurve>,
         tone_curve: crate::ToneCurve,
         content: ContentTransform,
+        upscaling: Upscaling,
     ) {
         use crate::PaintSurface;
 
@@ -4005,6 +4067,7 @@ impl Window {
             shot_curve,
             tone_curve,
             content,
+            upscaling,
         });
     }
 

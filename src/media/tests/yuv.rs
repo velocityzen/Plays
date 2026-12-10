@@ -315,3 +315,162 @@ fn the_gpu_develops_prores_raw_as_the_cpu_does() {
         }
     }
 }
+
+/// `picture` drawn alone at `size`, as Blade draws it off screen, scaled
+/// up as `upscaling` says, by Reinhard's curve: its pixels row by row, or
+/// none, skipping, with no GPU here.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn upscaled(
+    picture: &YuvPicture,
+    (width, height): (u32, u32),
+    upscaling: gpui::Upscaling,
+) -> Option<Vec<[f32; 4]>> {
+    use gpui::{Bounds, DevicePixels, point, px, size};
+
+    use crate::media::hdr::{ToneCurve, gpui_tone_curve};
+
+    let bounds = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(width as f32), px(height as f32)),
+    );
+    let at = size(DevicePixels(width as i32), DevicePixels(height as i32));
+    let frames = [(bounds, picture.frame.clone())];
+    let curve = gpui_tone_curve(ToneCurve::Reinhard);
+    let gamma = picture::gamma(true);
+    match gpui::render_offscreen_frames_upscaled(at, &frames, gamma, curve, upscaling) {
+        Ok(drawn) => Some(drawn),
+        Err(err) => {
+            skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+            None
+        }
+    }
+}
+
+/// A 4:2:0 frame whose samples differ pixel by pixel, more than drawing
+/// rounds off.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn varied(width: u32, height: u32) -> frame::Video {
+    let mut frame = frame::Video::new(Pixel::YUV420P, width, height);
+    for plane in 0..frame.planes() {
+        let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, plane).unwrap();
+        for (y, row) in data.chunks_mut(stride).enumerate() {
+            for (x, sample) in row.iter_mut().enumerate() {
+                *sample = (40 + (plane * 53 + y * 61 + x * 37) % 180) as u8;
+            }
+        }
+    }
+    frame
+}
+
+/// How far, at most, a color of a pixel of `big` is from that of the pixel
+/// of `own` (`width` a row) it's in a block of, `times` as wide and high.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn furthest_from_blocks(own: &[[f32; 4]], big: &[[f32; 4]], width: usize, times: usize) -> f32 {
+    big.iter()
+        .enumerate()
+        .map(|(at, pixel)| {
+            let (x, y) = (at % (width * times), at / (width * times));
+            let block = own[y / times * width + x / times];
+            (0..3)
+                .map(|c| (pixel[c] - block[c]).abs())
+                .fold(0., f32::max)
+        })
+        .fold(0., f32::max)
+}
+
+/// An SDR picture and a ProRes RAW one, three times as big, sharp and
+/// nearest as blocks of their pixels as drawn at their size; smooth, their
+/// pixels mixed with those beside them.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[test]
+fn a_picture_scaled_up_sharp_or_nearest_shows_its_pixels_as_blocks_where_smooth_mixes_them() {
+    use gpui::Upscaling::{Nearest, Sharp, Smooth};
+
+    use crate::media::raw::tests::developing;
+
+    let sdr = YuvConverter::default()
+        .convert(&varied(16, 8), None)
+        .unwrap()
+        .unwrap();
+    let raw = developing().remove(0).1;
+    let raw = mosaic(&raw, &ForGpu::of(&raw).unwrap()).unwrap();
+    for (what, picture) in [("SDR", sdr), ("ProRes RAW", raw)] {
+        let (width, height) = picture.size();
+        let Some(own) = upscaled(&picture, (width, height), Smooth) else {
+            return;
+        };
+        let big = |upscaling| upscaled(&picture, (3 * width, 3 * height), upscaling).unwrap();
+        for upscaling in [Sharp, Nearest] {
+            let off = furthest_from_blocks(&own, &big(upscaling), width as usize, 3);
+            assert!(off < 0.01, "{what}, {upscaling:?}: {off} from its pixels");
+        }
+        let off = furthest_from_blocks(&own, &big(Smooth), width as usize, 3);
+        assert!(off > 0.05, "{what}: {off} from its pixels, smooth");
+    }
+}
+
+/// An 8 x 4 SDR frame of two dark columns, then six light ones.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn dark_then_light() -> frame::Video {
+    let mut frame = frame::Video::new(Pixel::YUV420P, 8, 4);
+    for plane in 0..frame.planes() {
+        let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, plane).unwrap();
+        for row in data.chunks_mut(stride) {
+            for (x, sample) in row.iter_mut().enumerate() {
+                *sample = match (plane, x) {
+                    (0, 0..2) => 40,
+                    (0, _) => 200,
+                    _ => 128,
+                };
+            }
+        }
+    }
+    frame
+}
+
+/// Eight columns 25 pixels wide, the edge between the dark and the light
+/// a quarter of the way into the seventh pixel: nearest mixes no pixel,
+/// sharp that one, smooth the three about it. Drawn smaller, each the
+/// same.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[test]
+fn sharp_mixes_the_pixel_an_edge_falls_in_where_nearest_mixes_none_and_smooth_more() {
+    use gpui::Upscaling::{Nearest, Sharp, Smooth};
+
+    let picture = YuvConverter::default()
+        .convert(&dark_then_light(), None)
+        .unwrap()
+        .unwrap();
+    // How many of the first row's pixels are the dark's, then between,
+    // then the light's.
+    let counted = |drawn: Vec<[f32; 4]>| {
+        let parts: Vec<f32> = drawn[..25]
+            .iter()
+            .map(|pixel| (pixel[0] - drawn[0][0]) / (drawn[24][0] - drawn[0][0]))
+            .collect();
+        let dark = parts.iter().take_while(|part| part.abs() < 0.02).count();
+        let light = parts
+            .iter()
+            .rev()
+            .take_while(|part| (*part - 1.).abs() < 0.02)
+            .count();
+        (dark, 25 - dark - light, light)
+    };
+    let Some(drawn) = upscaled(&picture, (25, 4), Nearest) else {
+        return;
+    };
+    assert_eq!(counted(drawn), (6, 0, 19), "nearest");
+    let drawn = upscaled(&picture, (25, 4), Sharp).unwrap();
+    assert_eq!(counted(drawn), (6, 1, 18), "sharp");
+    let drawn = upscaled(&picture, (25, 4), Smooth).unwrap();
+    assert_eq!(counted(drawn), (5, 3, 17), "smooth");
+
+    let smaller = upscaled(&picture, (5, 2), Smooth).unwrap();
+    for upscaling in [Sharp, Nearest] {
+        assert_eq!(
+            upscaled(&picture, (5, 2), upscaling).unwrap(),
+            smaller,
+            "{upscaling:?}"
+        );
+    }
+}

@@ -1,6 +1,7 @@
 //! A block's notes on what a shortcut did: a line of text, or a reel of
-//! what it goes through, tracks, speeds, shapes or tone mappings, rolling
-//! to the one picked, as its view shows them for a moment (`osd_view`).
+//! what it goes through, tracks, speeds, shapes, upscalings or tone
+//! mappings, rolling to the one picked, as its view shows them for a
+//! moment (`osd_view`).
 
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 pub(in crate::block) enum Osd {
     Text(SharedString),
     /// One of several picked with a shortcut: a track, a speed, an aspect
-    /// ratio, a crop or a tone mapping.
+    /// ratio, a crop, an upscaling or a tone mapping.
     Reel(Reel),
 }
 

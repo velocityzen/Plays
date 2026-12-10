@@ -497,6 +497,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.video.set_tone_mapping"
         | "window.video.set_tone_mapping"
         | "app.video.set_tone_mapping" => Plan::twice(plan.with(json!({"curve": "reinhard"}))),
+        "block.video.set_upscaling" | "window.video.set_upscaling" | "app.video.set_upscaling" => {
+            Plan::twice(plan.with(json!({"upscaling": "nearest"})))
+        }
         "cast.to" | "cast.pair" => Plan::twice(plan.with(device())),
         "cast.stop" => vec![way(
             vec![command("cast.to").with_args(device())],

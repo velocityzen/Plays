@@ -58,7 +58,7 @@ use crate::media::picture::Tone;
 use crate::palette::Listing;
 use crate::progress;
 use crate::screens;
-use crate::settings::{OverVideo, Settings, VideoFit};
+use crate::settings::{OverVideo, Settings, Upscaling, VideoFit};
 use crate::ui::APP_ID;
 use crate::ui::theme;
 use crate::ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
@@ -119,6 +119,9 @@ pub struct PlayerWindow {
     /// How Settings start blocks fitting their pictures, as last applied
     /// to them.
     fit: VideoFit,
+    /// How Settings start blocks scaling their pictures up, as last
+    /// applied to them.
+    upscaling: Upscaling,
     maximized: Option<EntityId>,
     /// The block the mouse was last over, or clicked, or the keys went to,
     /// which shortcuts go to.
@@ -232,13 +235,14 @@ impl PlayerWindow {
     }
 
     /// Settings changed: how it goes full screen, the volume, and its
-    /// blocks' pictures for the gamma, their tone mapping and how they
-    /// fit.
+    /// blocks' pictures for the gamma, their tone mapping, how they fit
+    /// and how they're scaled up.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         window.set_fullscreen_style(settings.full_screen.style());
         let (volume, gamma) = (settings.master_volume(), settings.gamma());
         let (tone, fit) = (settings.tone_mapping, settings.video_fit);
+        let upscaling = settings.upscaling;
         AudioEngine::set_master_volume(volume, cx);
         if gamma != self.gamma {
             self.gamma = gamma;
@@ -258,6 +262,12 @@ impl PlayerWindow {
             self.fit = fit;
             for block in &self.blocks {
                 block.update(cx, |block, cx| block.set_fit_quietly(fit, cx));
+            }
+        }
+        if upscaling != self.upscaling {
+            self.upscaling = upscaling;
+            for block in &self.blocks {
+                block.update(cx, |block, cx| block.set_upscaling_quietly(upscaling, cx));
             }
         }
         cx.notify();
@@ -320,6 +330,7 @@ impl PlayerWindow {
             gamma: cx.global::<Settings>().gamma(),
             tone: cx.global::<Settings>().tone_mapping,
             fit: cx.global::<Settings>().video_fit,
+            upscaling: cx.global::<Settings>().upscaling,
             _settings_subscription: settings_subscription,
             _casting_subscription: casting_subscription,
             _activation_subscription: activation_subscription,

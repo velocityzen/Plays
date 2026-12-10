@@ -20,7 +20,7 @@ use super::{
     JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE,
     SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles,
     SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeDuration,
-    TimePrecision, Transparency, VideoFit, Visualizer,
+    TimePrecision, Transparency, Upscaling, VideoFit, Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -105,6 +105,12 @@ pub const LIVE_RECORDINGS: [(u32, &str); 6] = [
 ];
 
 pub const FITS: [(VideoFit, &str); 2] = [(VideoFit::Fit, "Fit"), (VideoFit::Fill, "Fill")];
+
+pub const UPSCALINGS: [(Upscaling, &str); 3] = [
+    (Upscaling::Smooth, "Smooth"),
+    (Upscaling::Sharp, "Sharp"),
+    (Upscaling::Nearest, "Nearest"),
+];
 
 pub const TRANSPARENCIES: [(Transparency, &str); 3] = [
     (Transparency::Checkerboard, "Checkerboard"),
@@ -324,6 +330,12 @@ settings! {
     ),
     MUSIC_MODE_SHOW_QUALITY = ("music_mode.show_quality", "Show quality", "Music", Kind::Toggle),
     VIDEO_FIT = ("video_fit", "Scaling", "Video", Kind::Choice(|| choices(&FITS))),
+    UPSCALING = (
+        "upscaling",
+        "Upscaling",
+        "Video",
+        Kind::Choice(|| choices(&UPSCALINGS)),
+    ),
     SDR_GAMMA = ("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
     HDR_GAMMA = ("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),
     TONE_MAPPING = (

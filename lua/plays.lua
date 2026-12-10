@@ -646,6 +646,9 @@ function plays.exec.start(argv, options) end
 ---| "block.video.next_tone_mapping" # Next Tone Mapping
 ---| "block.video.previous_tone_mapping" # Previous Tone Mapping
 ---| "block.video.set_tone_mapping" # Tone Mapping
+---| "block.video.next_upscaling" # Next Upscaling
+---| "block.video.previous_upscaling" # Previous Upscaling
+---| "block.video.set_upscaling" # Upscaling
 ---| "window.video.next_track" # Next Video Track in Window
 ---| "window.video.previous_track" # Previous Video Track in Window
 ---| "window.video.select_track" # Pick Video Track in Window
@@ -664,6 +667,9 @@ function plays.exec.start(argv, options) end
 ---| "window.video.next_tone_mapping" # Next Tone Mapping in Window
 ---| "window.video.previous_tone_mapping" # Previous Tone Mapping in Window
 ---| "window.video.set_tone_mapping" # Tone Mapping in Window
+---| "window.video.next_upscaling" # Next Upscaling in Window
+---| "window.video.previous_upscaling" # Previous Upscaling in Window
+---| "window.video.set_upscaling" # Upscaling in Window
 ---| "app.video.next_track" # Next Video Track in Every Window
 ---| "app.video.previous_track" # Previous Video Track in Every Window
 ---| "app.video.select_track" # Pick Video Track in Every Window
@@ -682,6 +688,9 @@ function plays.exec.start(argv, options) end
 ---| "app.video.next_tone_mapping" # Next Tone Mapping in Every Window
 ---| "app.video.previous_tone_mapping" # Previous Tone Mapping in Every Window
 ---| "app.video.set_tone_mapping" # Tone Mapping in Every Window
+---| "app.video.next_upscaling" # Next Upscaling in Every Window
+---| "app.video.previous_upscaling" # Previous Upscaling in Every Window
+---| "app.video.set_upscaling" # Upscaling in Every Window
 ---| "cast.ls" # List Devices
 ---| "cast.to" # Play On
 ---| "cast.stop" # Play Here
@@ -1633,6 +1642,28 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_tone_mapping(args) end
+
+  ---**Next Upscaling in Every Window**
+  ---
+  ---Scale the picture of every file in every window up its next way.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_upscaling() end
+
+  ---**Previous Upscaling in Every Window**
+  ---
+  ---Scale the picture of every file in every window up its way before.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_upscaling() end
+
+  ---**Upscaling in Every Window**
+  ---
+  ---Scale the picture of every file in every window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+  ---@param args plays.app.video.set_upscaling.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_upscaling(args) end
 end
 
 do
@@ -1666,7 +1697,7 @@ do
   ---
   ---Say all about the block: what it plays, where it is, and how it's set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -2729,6 +2760,30 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_tone_mapping(args) end
+
+  ---**Next Upscaling**
+  ---
+  ---Scale the picture up the next way where it's drawn bigger than the video: smooth, sharp, then nearest, smooth again after.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_upscaling(args) end
+
+  ---**Previous Upscaling**
+  ---
+  ---Scale the picture up the way before where it's drawn bigger than the video: nearest, sharp, then smooth, nearest again after.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_upscaling(args) end
+
+  ---**Upscaling**
+  ---
+  ---Scale the picture up where it's drawn bigger than the video: smoothly, or each of its pixels a block, as pixel art wants.
+  ---@param args plays.block.video.set_upscaling.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_upscaling(args) end
 end
 
 do
@@ -3802,6 +3857,30 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_tone_mapping(args) end
+
+  ---**Next Upscaling in Window**
+  ---
+  ---Scale the picture of every file in the window up its next way.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_upscaling(args) end
+
+  ---**Previous Upscaling in Window**
+  ---
+  ---Scale the picture of every file in the window up its way before.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_upscaling(args) end
+
+  ---**Upscaling in Window**
+  ---
+  ---Scale the picture of every file in the window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+  ---@param args plays.window.video.set_upscaling.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_upscaling(args) end
 end
 
 do
@@ -4639,6 +4718,28 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_tone_mapping(args) end
+
+  ---**Next Upscaling**
+  ---
+  ---Scale the picture up the next way where it's drawn bigger than the video: smooth, sharp, then nearest, smooth again after.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_upscaling() end
+
+  ---**Previous Upscaling**
+  ---
+  ---Scale the picture up the way before where it's drawn bigger than the video: nearest, sharp, then smooth, nearest again after.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_upscaling() end
+
+  ---**Upscaling**
+  ---
+  ---Scale the picture up where it's drawn bigger than the video: smoothly, or each of its pixels a block, as pixel art wants.
+  ---@param args plays.Block.video.set_upscaling.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_upscaling(args) end
 end
 
 do
@@ -4712,7 +4813,7 @@ do
   ---**Inspect Block**
   ---
   ---Say all about the block: what it plays, where it is, and how it's set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -5681,6 +5782,28 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_tone_mapping(args) end
+
+  ---**Next Upscaling in Window**
+  ---
+  ---Scale the picture of every file in the window up its next way.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_upscaling() end
+
+  ---**Previous Upscaling in Window**
+  ---
+  ---Scale the picture of every file in the window up its way before.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_upscaling() end
+
+  ---**Upscaling in Window**
+  ---
+  ---Scale the picture of every file in the window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+  ---@param args plays.Window.video.set_upscaling.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_upscaling(args) end
 end
 
 do
@@ -5966,6 +6089,7 @@ end
 ---@field aspect_ratio any
 ---@field crop any
 ---@field fit any
+---@field upscaling any
 ---@field tone_mapping any
 
 ---@class plays.block.inspect.Result.chapters
@@ -6257,6 +6381,11 @@ end
 
 ---@class plays.block.video.set_tone_mapping.Args: plays.Block.video.set_tone_mapping.Args, plays.OnBlock
 
+---@class plays.Block.video.set_upscaling.Args
+---@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+
+---@class plays.block.video.set_upscaling.Args: plays.Block.video.set_upscaling.Args, plays.OnBlock
+
 ---@class plays.Window.video.select_track.Args
 ---@field number integer Which, from 1, as the tracks menu lists them. At least 1.
 
@@ -6277,6 +6406,11 @@ end
 
 ---@class plays.window.video.set_tone_mapping.Args: plays.Window.video.set_tone_mapping.Args, plays.OnWindow
 
+---@class plays.Window.video.set_upscaling.Args
+---@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+
+---@class plays.window.video.set_upscaling.Args: plays.Window.video.set_upscaling.Args, plays.OnWindow
+
 ---@class plays.app.video.select_track.Args
 ---@field number integer Which, from 1, as the tracks menu lists them. At least 1.
 
@@ -6288,6 +6422,9 @@ end
 
 ---@class plays.app.video.set_tone_mapping.Args
 ---@field curve "video"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+
+---@class plays.app.video.set_upscaling.Args
+---@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
 
 ---@class plays.Block.cast.to.Args
 ---@field device string The device's id.

@@ -616,6 +616,62 @@ fn scaling_is_kept_as_fit_or_fill_as_the_commands_say_and_not_as_it_was() {
     assert!(kept_aside(&path).is_some(), "the file kept");
 }
 
+#[test]
+fn upscaling_starts_smooth_and_is_kept_as_the_commands_say_it() {
+    assert_eq!(Settings::default().upscaling, Upscaling::Smooth);
+    let written = |upscaling| {
+        let settings = Settings {
+            upscaling,
+            ..Settings::default()
+        };
+        serde_json::to_value(settings).unwrap()["upscaling"].clone()
+    };
+    assert_eq!(
+        Upscaling::ALL.map(written),
+        ["smooth", "sharp", "nearest"].map(Value::from)
+    );
+    for upscaling in Upscaling::ALL {
+        assert_eq!(written(upscaling), upscaling.key());
+        assert_eq!(Upscaling::from_key(upscaling.key()), Some(upscaling));
+        let text = format!(r#"{{ "upscaling": "{}" }}"#, upscaling.key());
+        let read = serde_json::from_str::<Settings>(&text).unwrap();
+        assert_eq!(read.upscaling, upscaling);
+    }
+    // A way Plays has none of: only the setting is lost, back to Smooth.
+    assert_eq!(Upscaling::from_key("bicubic"), None);
+    let path = file(
+        "unknown-upscaling",
+        r#"{ "master_volume": 0.5, "upscaling": "bicubic" }"#,
+    );
+    let settings = Settings::load_from(&path);
+    assert_eq!(
+        (settings.master_volume, settings.upscaling),
+        (0.5, Upscaling::Smooth)
+    );
+}
+
+#[test]
+fn upscaling_steps_round_each_way_from_smooth_through_sharp_to_nearest() {
+    use Upscaling::{Nearest, Sharp, Smooth};
+
+    assert_eq!(
+        [Smooth, Sharp, Nearest].map(|u| u.step(false)),
+        [Sharp, Nearest, Smooth]
+    );
+    assert_eq!(
+        [Smooth, Sharp, Nearest].map(|u| u.step(true)),
+        [Nearest, Smooth, Sharp]
+    );
+    assert_eq!(
+        [Smooth, Sharp, Nearest].map(Upscaling::drawn),
+        [
+            gpui::Upscaling::Smooth,
+            gpui::Upscaling::Sharp,
+            gpui::Upscaling::Nearest
+        ]
+    );
+}
+
 /// What `read` gives, and how many times it read something whole.
 fn reads<R>(read: impl FnOnce() -> R) -> (R, usize) {
     let before = READS.with(std::cell::Cell::get);

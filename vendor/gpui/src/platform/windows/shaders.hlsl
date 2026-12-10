@@ -1171,10 +1171,10 @@ struct PolychromeSprite {
     Bounds content_mask;
     Corners corner_radii;
     AtlasTile tile;
-    // Plays: superellipse corners aren't drawn on Windows; these keep the
-    // struct the same size as gpui's `PolychromeSprite`.
+    // Plays: superellipse corners and upscaling aren't drawn on Windows;
+    // these keep the struct the same size as gpui's `PolychromeSprite`.
     float corner_smoothing;
-    uint smoothing_pad;
+    uint upscaling;
     // Plays: see `PolychromeSprite::content`.
     ContentTransform content;
     // Plays: projections aren't drawn on Windows; these keep the struct the

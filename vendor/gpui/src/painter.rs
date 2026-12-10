@@ -324,6 +324,35 @@ impl Painter for ScenePainter {
         grayscale: bool,
         content: ContentTransform,
     ) -> Result<()> {
+        self.paint_image_upscaled(
+            bounds,
+            corner_radii,
+            corner_smoothing,
+            data,
+            frame_index,
+            grayscale,
+            content,
+            crate::Upscaling::Smooth,
+        )
+    }
+}
+
+impl ScenePainter {
+    /// Plays: like `paint_image_with_content`, scaled up as `upscaling`
+    /// says where `bounds` are bigger than the image, as a window paints
+    /// it with `Window::paint_image_upscaled`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_image_upscaled(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        corner_smoothing: f32,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        grayscale: bool,
+        content: ContentTransform,
+        upscaling: crate::Upscaling,
+    ) -> Result<()> {
         self.brush().image(
             bounds,
             corner_radii,
@@ -332,11 +361,10 @@ impl Painter for ScenePainter {
             frame_index,
             grayscale,
             content,
+            upscaling,
         )
     }
-}
 
-impl ScenePainter {
     /// `with_blur`, or `with_shape` if it's `grown`.
     fn with_effect<R>(
         &mut self,
@@ -556,7 +584,7 @@ impl Brush<'_> {
             tile,
             opacity: self.opacity,
             corner_smoothing: 0.,
-            smoothing_pad: 0,
+            upscaling: crate::Upscaling::Smooth as u32,
             content: ContentTransform::IDENTITY,
             projection,
             projection_pad: 0,
@@ -574,6 +602,7 @@ impl Brush<'_> {
         frame_index: usize,
         grayscale: bool,
         content: ContentTransform,
+        upscaling: crate::Upscaling,
     ) -> Result<()> {
         let scale_factor = self.scale_factor;
         let bounds = bounds.scale(scale_factor);
@@ -605,7 +634,7 @@ impl Brush<'_> {
             tile,
             opacity: self.opacity,
             corner_smoothing: corner_smoothing.clamp(0., 1.),
-            smoothing_pad: 0,
+            upscaling: upscaling as u32,
             content,
             projection: self.projection.0,
             projection_pad: 0,

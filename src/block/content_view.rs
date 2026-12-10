@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ContentTransform, Corners, ObjectFit, Pixels, SharedString, canvas,
-    checkerboard, div, fill, img, relative, rgb,
+    AnyElement, App, Bounds, ContentTransform, Corners, ObjectFit, Pixels, SharedString, Upscaling,
+    canvas, checkerboard, div, fill, img, relative, rgb,
 };
 
 use super::block::Block;
@@ -81,6 +81,7 @@ impl BlockView {
         }
         if let Some(frame) = player.frame() {
             let tone = block.tone_mapping();
+            let upscaling = block.upscaling().drawn();
             let under = player
                 .info()
                 .is_some_and(|info| info.alpha)
@@ -89,7 +90,7 @@ impl BlockView {
                 frame,
                 framing,
                 cover,
-                tone,
+                Drawn { tone, upscaling },
                 under,
                 self.picture_bounds.clone(),
             );
@@ -263,14 +264,21 @@ impl Under {
     }
 }
 
+/// How a block draws its frame: HDR tone mapped, and scaled up.
+#[derive(Clone, Copy)]
+struct Drawn {
+    tone: ToneMapping,
+    upscaling: Upscaling,
+}
+
 /// The frame, framed as `framing` says (as it is without), fitted in the
-/// block or covering it, HDR tone mapped as `tone` says, over what `under`
-/// says if it has alpha. Where it goes is kept in `drawn_at`.
+/// block or covering it, tone mapped and scaled up as `how` says, over
+/// what `under` says if it has alpha. Where it goes is kept in `drawn_at`.
 fn picture(
     frame: Picture,
     framing: Option<Framing>,
     cover: bool,
-    tone: ToneMapping,
+    how: Drawn,
     under: Option<Under>,
     drawn_at: Rc<Cell<Option<Bounds<Pixels>>>>,
 ) -> AnyElement {
@@ -295,10 +303,20 @@ fn picture(
             match frame {
                 Picture::Image(image) => {
                     let corners = Corners::default();
-                    let _ = window
-                        .paint_image_with_content(shown, corners, 0., image, 0, false, content);
+                    let _ = window.paint_image_upscaled(
+                        shown,
+                        corners,
+                        0.,
+                        image,
+                        0,
+                        false,
+                        content,
+                        how.upscaling,
+                    );
                 }
-                Picture::Frame(frame) => os::paint(window, shown, frame, tone, content),
+                Picture::Frame(frame) => {
+                    os::paint(window, shown, frame, how.tone, content, how.upscaling)
+                }
             }
         },
     )

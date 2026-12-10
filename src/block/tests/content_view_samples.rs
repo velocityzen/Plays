@@ -18,6 +18,51 @@ fn black_fills(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
         .collect()
 }
 
+#[gpui::test]
+fn video_with_alpha_is_drawn_scaled_up_as_the_block_says(cx: &mut TestAppContext) {
+    use crate::settings::Upscaling;
+
+    let Some(path) = testing::ignored("prores/prores4444_with_transparency.mov") else {
+        return;
+    };
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_sources(vec![Source::File(path)], cx)
+        })
+        .unwrap();
+    let players = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| player_window.players())
+            .unwrap()
+    };
+    assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 1));
+    let block = players(&cx).remove(0);
+    assert!(testing::wait_until(&mut cx, |cx| {
+        testing::all_started(window, 1, cx)
+            && block.read_with(cx, |view, _| view.player().frame().is_some())
+    }));
+    // Its frames are images, which keep their alpha, not surfaces.
+    let images = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let (surfaces, images) = cx.update(|window, _| window.painted_upscalings());
+        assert_eq!(surfaces, [], "no surface");
+        images
+    };
+    assert!(
+        images(&mut cx)
+            .iter()
+            .all(|each| *each == gpui::Upscaling::Smooth)
+    );
+    for (picked, drawn) in [
+        (Upscaling::Nearest, gpui::Upscaling::Nearest),
+        (Upscaling::Sharp, gpui::Upscaling::Sharp),
+    ] {
+        block.update(&mut cx, |view, cx| view.set_upscaling(picked, cx));
+        assert!(images(&mut cx).contains(&drawn), "{picked:?}");
+    }
+}
+
 /// Draw the window as it is now, and again for what drawing it told it.
 fn draw(cx: &mut VisualTestContext) {
     for _ in 0..2 {

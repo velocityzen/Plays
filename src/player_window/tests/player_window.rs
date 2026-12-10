@@ -8,7 +8,7 @@ use gpui::{Bounds, Entity, TestAppContext, VisualTestContext, point, px};
 use super::open;
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
-use crate::settings::{Save, Settings, VideoFit};
+use crate::settings::{Save, Settings, Upscaling, VideoFit};
 use crate::testing::{self, find};
 use crate::ui::theme::controls;
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -64,6 +64,52 @@ fn blocks_fit_again_as_settings_say_once_that_changes(cx: &mut TestAppContext) {
     one[0].update(&mut cx, |view, cx| view.set_fit(Fit, cx));
     change(&mut cx, another);
     assert_eq!(fits(&one, &cx), [Fit], "its own");
+}
+
+fn upscalings(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<Upscaling> {
+    blocks
+        .iter()
+        .map(|block| block.read_with(cx, |view, _| view.upscaling()))
+        .collect()
+}
+
+#[gpui::test]
+fn blocks_scale_up_again_as_settings_say_once_that_changes(cx: &mut TestAppContext) {
+    use Upscaling::{Nearest, Sharp, Smooth};
+
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
+    let both = blocks(window, &cx);
+    assert_eq!(
+        upscalings(&both, &cx),
+        [Smooth, Smooth],
+        "as Settings start them"
+    );
+    both[0].update(&mut cx, |view, cx| view.set_upscaling(Nearest, cx));
+    change(&mut cx, another);
+    assert_eq!(upscalings(&both, &cx), [Nearest, Smooth], "each its own");
+
+    change(&mut cx, |s| s.upscaling = Sharp);
+    assert_eq!(upscalings(&both, &cx), [Sharp, Sharp]);
+    let reels = both[1].read_with(&cx, |view, _| view.reels());
+    assert!(!reels, "quietly");
+    both[1].update(&mut cx, |view, cx| view.set_upscaling(Smooth, cx));
+    change(&mut cx, another);
+    assert_eq!(
+        upscalings(&both, &cx),
+        [Sharp, Smooth],
+        "each its own again"
+    );
+
+    // A window opened since starts from Settings as they are.
+    let later =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    open(later, &mut cx, &["clip.mp4"], false);
+    let one = blocks(later, &cx);
+    assert_eq!(upscalings(&one, &cx), [Sharp]);
+    one[0].update(&mut cx, |view, cx| view.set_upscaling(Nearest, cx));
+    change(&mut cx, another);
+    assert_eq!(upscalings(&one, &cx), [Nearest], "its own");
 }
 
 #[gpui::test]

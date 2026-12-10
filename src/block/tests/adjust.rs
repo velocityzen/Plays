@@ -74,6 +74,20 @@ fn the_shape_reels_list_none_then_each_shape() {
     assert_eq!((reel.at, reel.roll), (0, Roll::Back));
 }
 
+/// The reel the upscaling shortcuts roll lists each way, at the one
+/// picked, rolling the way it went.
+#[test]
+fn the_upscaling_reel_lists_smooth_then_sharp_then_nearest() {
+    let reel = upscaling_reel(Upscaling::Nearest, Roll::Forward);
+    assert_eq!(
+        labels(&reel),
+        ["Smooth upscaling", "Sharp upscaling", "Nearest upscaling"]
+    );
+    assert_eq!((reel.at, reel.roll, reel.ends), (2, Roll::Forward, false));
+    let reel = upscaling_reel(Upscaling::Smooth, Roll::Back);
+    assert_eq!((reel.at, reel.roll), (0, Roll::Back));
+}
+
 /// The blocks of a window with `files` open in it, in order, once each
 /// has opened.
 fn opened(
@@ -138,6 +152,71 @@ fn a_block_fits_or_fills_as_picked_saying_so_if_it_shows_video(cx: &mut gpui::Te
         (VideoFit::Fit, Some("No video".into())),
         "nothing to fill with"
     );
+}
+
+/// How `block` scales its picture up, and what shows over it: the row of
+/// the reel at it, or a note.
+fn upscaling(
+    block: &gpui::Entity<Block>,
+    cx: &gpui::VisualTestContext,
+) -> (Upscaling, Option<String>) {
+    use crate::block::osd::Osd;
+
+    block.read_with(cx, |view, _| {
+        let shown = view.osd().map(|(osd, _)| match osd {
+            Osd::Reel(reel) => reel.rows[reel.at].label.clone(),
+            Osd::Text(text) => text.to_string(),
+        });
+        (view.upscaling(), shown)
+    })
+}
+
+#[gpui::test]
+fn a_block_scales_its_picture_up_as_picked_rolling_the_reel_if_it_shows_video(
+    cx: &mut gpui::TestAppContext,
+) {
+    use Upscaling::{Nearest, Sharp, Smooth};
+
+    let (blocks, mut cx) = opened(&["clip.mp4", "tone.m4a"], cx);
+    let [video, sound] = &blocks[..] else {
+        panic!("two blocks");
+    };
+    assert_eq!(upscaling(video, &cx), (Smooth, None), "as Settings say");
+    let shown = |label: &str| Some(label.to_owned());
+    let rolled = |cx: &gpui::VisualTestContext| {
+        video.read_with(cx, |view, _| match view.osd() {
+            Some((crate::block::osd::Osd::Reel(reel), _)) => Some(reel.roll),
+            _ => None,
+        })
+    };
+
+    video.update(&mut cx, |view, cx| view.set_upscaling(Nearest, cx));
+    assert_eq!(upscaling(video, &cx), (Nearest, shown("Nearest upscaling")));
+    assert_eq!(rolled(&cx), Some(Roll::Still), "picked, not stepped to");
+    video.update(&mut cx, |view, cx| view.next_upscaling(cx));
+    assert_eq!(
+        upscaling(video, &cx),
+        (Smooth, shown("Smooth upscaling")),
+        "round"
+    );
+    assert_eq!(rolled(&cx), Some(Roll::Forward));
+    video.update(&mut cx, |view, cx| view.next_upscaling(cx));
+    assert_eq!(upscaling(video, &cx), (Sharp, shown("Sharp upscaling")));
+    video.update(&mut cx, |view, cx| view.previous_upscaling(cx));
+    assert_eq!(upscaling(video, &cx), (Smooth, shown("Smooth upscaling")));
+    video.update(&mut cx, |view, cx| view.previous_upscaling(cx));
+    assert_eq!(
+        upscaling(video, &cx),
+        (Nearest, shown("Nearest upscaling")),
+        "back round"
+    );
+    assert_eq!(rolled(&cx), Some(Roll::Back));
+
+    // Nothing to scale up.
+    sound.update(&mut cx, |view, cx| view.set_upscaling(Nearest, cx));
+    assert_eq!(upscaling(sound, &cx), (Smooth, shown("No video")));
+    sound.update(&mut cx, |view, cx| view.next_upscaling(cx));
+    assert_eq!(upscaling(sound, &cx), (Smooth, shown("No video")));
 }
 
 #[gpui::test]

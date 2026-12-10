@@ -28,7 +28,7 @@ use crate::media::player::Tick;
 use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
 use crate::recents;
-use crate::settings::{AudioDevice, OverVideo, Settings, VideoFit};
+use crate::settings::{AudioDevice, OverVideo, Settings, Upscaling, VideoFit};
 use crate::time::Seconds;
 
 // The model's own files, which alone reach its fields besides this one:
@@ -136,6 +136,8 @@ pub struct Block {
     /// How the picture fits it, whole or filling it, from one file to the
     /// next.
     fit: VideoFit,
+    /// How the picture is scaled up, from one file to the next.
+    upscaling: Upscaling,
     /// The console, while it shows: what keeps it up to date.
     console: Option<Task<()>>,
     /// Picture in Picture, as the view drawing it says.
@@ -306,6 +308,7 @@ impl Block {
             adjustments: Adjustments::default(),
             tone,
             fit: settings.video_fit,
+            upscaling: settings.upscaling,
             console: None,
             picture_in_picture: PictureInPicture::Closed,
             sound: None,

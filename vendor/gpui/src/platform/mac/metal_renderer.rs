@@ -1802,6 +1802,13 @@ impl MetalRenderer {
                 mem::size_of_val(&gamma) as u64,
                 &gamma as *const f32 as *const _,
             );
+            // Plays: how it's scaled up, as `upscaled_position` numbers it.
+            let upscaling = surface.upscaling as u32;
+            command_encoder.set_fragment_bytes(
+                SurfaceInputIndex::Upscaling as u64,
+                mem::size_of_val(&upscaling) as u64,
+                &upscaling as *const u32 as *const _,
+            );
 
             // Plays: the mosaic's picture is drawn as it was developed.
             let buffer = &surface.image_buffer;
@@ -2859,6 +2866,7 @@ enum SurfaceInputIndex {
     HdrParams = 6,
     DoviParams = 7,
     Gamma = 8,
+    Upscaling = 9,
 }
 
 /// Plays: whether a surface is HDR video, which comes as 10-bit YCbCr, or
@@ -3313,7 +3321,7 @@ pub fn render_offscreen(
                 corner_radii: Default::default(),
                 tile,
                 corner_smoothing: 0.,
-                smoothing_pad: 0,
+                upscaling: crate::Upscaling::Smooth as u32,
                 content: ContentTransform::IDENTITY,
                 projection: projected,
                 projection_pad: 0,
@@ -3390,6 +3398,15 @@ impl OffscreenSurfaces {
     /// `surfaces` (each its bounds and pixel buffer) drawn, the pixels read
     /// back.
     pub fn draw(&mut self, surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer)]) -> Vec<[f32; 4]> {
+        self.draw_upscaled(surfaces, crate::Upscaling::Smooth)
+    }
+
+    /// `draw`, each surface scaled up as `upscaling` says.
+    pub fn draw_upscaled(
+        &mut self,
+        surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer)],
+        upscaling: crate::Upscaling,
+    ) -> Vec<[f32; 4]> {
         let viewport = Bounds::new(
             point(crate::px(0.), crate::px(0.)),
             self.size.map(|v| crate::px(v.0 as f32)),
@@ -3403,6 +3420,7 @@ impl OffscreenSurfaces {
                 content_mask: content_mask.scale(1.),
                 image_buffer: image_buffer.clone(),
                 content: ContentTransform::IDENTITY,
+                upscaling,
             });
         }
         scene.finish();

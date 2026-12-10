@@ -1923,6 +1923,34 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: none.
 
+#### Next Upscaling
+
+`block.video.next_upscaling`: Scale the picture up the next way where it's drawn bigger than the video: smooth, sharp, then nearest, smooth again after.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Upscaling
+
+`block.video.previous_upscaling`: Scale the picture up the way before where it's drawn bigger than the video: nearest, sharp, then smooth, nearest again after.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Upscaling
+
+`block.video.set_upscaling`: Scale the picture up where it's drawn bigger than the video: smoothly, or each of its pixels a block, as pixel art wants.
+
+- Acts on a block.
+- Arguments:
+  - `upscaling` (one of smooth, sharp, nearest): `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+- Returns: nothing.
+- Events: none.
+
 ### Video in a window
 
 #### Next Video Track in Window
@@ -2091,6 +2119,34 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: none.
 
+#### Next Upscaling in Window
+
+`window.video.next_upscaling`: Scale the picture of every file in the window up its next way.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Upscaling in Window
+
+`window.video.previous_upscaling`: Scale the picture of every file in the window up its way before.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Upscaling in Window
+
+`window.video.set_upscaling`: Scale the picture of every file in the window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+
+- Acts on every block in a window.
+- Arguments:
+  - `upscaling` (one of smooth, sharp, nearest): `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+- Returns: nothing.
+- Events: none.
+
 ### Video in every window
 
 #### Next Video Track in Every Window
@@ -2256,6 +2312,34 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Acts on every block in every window.
 - Arguments:
   - `curve` (one of video, bt2390, dolby-static, dolby-static-203, reinhard): `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+- Returns: nothing.
+- Events: none.
+
+#### Next Upscaling in Every Window
+
+`app.video.next_upscaling`: Scale the picture of every file in every window up its next way.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Upscaling in Every Window
+
+`app.video.previous_upscaling`: Scale the picture of every file in every window up its way before.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Upscaling in Every Window
+
+`app.video.set_upscaling`: Scale the picture of every file in every window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+
+- Acts on every block in every window.
+- Arguments:
+  - `upscaling` (one of smooth, sharp, nearest): `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
 - Returns: nothing.
 - Events: none.
 
@@ -2991,7 +3075,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
 - Events: none.
 
 #### Go to Block

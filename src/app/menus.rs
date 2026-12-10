@@ -37,7 +37,7 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::screens::{self, Screen};
-use crate::settings::fields::FITS;
+use crate::settings::fields::{FITS, UPSCALINGS};
 use crate::settings::{AudioDevice, Settings};
 
 /// Whether the system shows a menu bar: macOS's does. Linux's gpui keeps
@@ -317,6 +317,10 @@ fn video_menu(state: &MenuState) -> Menu {
     ]);
     menu.extend(fit_items(state.state("block.fit")));
     menu.extend(items(&["", "block.video.reset_picture", ""], state));
+    menu.push(MenuItem::submenu(upscaling_menu(
+        state.state("block.video.set_upscaling"),
+        state,
+    )));
     menu.push(MenuItem::submenu(tone_menu(
         state.state("block.video.set_tone_mapping"),
         state,
@@ -867,6 +871,29 @@ fn aspect_menu(aspect: &Value, state: &MenuState) -> Menu {
                     "",
                     "block.video.next_aspect_ratio",
                     "block.video.previous_aspect_ratio",
+                ],
+                state,
+            ))
+            .collect(),
+    }
+}
+
+/// The ways to scale the picture up, the block in front's, `upscaling` (by
+/// key), checked; then Next and Previous Upscaling.
+fn upscaling_menu(upscaling: &Value, state: &MenuState) -> Menu {
+    Menu {
+        name: title("block.video.set_upscaling").into(),
+        items: UPSCALINGS
+            .into_iter()
+            .map(|(each, name)| {
+                MenuItem::action(name, video::set_upscaling(each))
+                    .checked(upscaling.as_str() == Some(each.key()))
+            })
+            .chain(items(
+                &[
+                    "",
+                    "block.video.next_upscaling",
+                    "block.video.previous_upscaling",
                 ],
                 state,
             ))

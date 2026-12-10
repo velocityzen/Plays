@@ -43,14 +43,15 @@ pub const COMMANDS: &[Spec] = &[
          buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, \
          language, title, codec, format, default, forced, hearing_impaired, file}]}, \
          picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
-         picture: {turns, mirrored, aspect_ratio, crop, fit, tone_mapping}, chapter, chapters: [{number, name, start, end}], \
+         picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], \
          casting: {id, kind, name} or null, output: {id, name} or null, visible, \
          skip: {label, to} or {label, countdown} or null, stays}: its window's id and \
          title, times in seconds (duration null for a live stream), frames \
          a second (null for sound alone), whether it waits for data to play from (just \
          opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters \
          numbered from 1, the tracks picked and the chapter by number or null, whether the \
-         subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the tone mapping as \
+         subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as \
+         block.video.set_upscaling takes it, the tone mapping as \
          block.video.set_tone_mapping takes its curve, the output it plays through of its own, \
          the panels over its video it shows, of controls, top_bar, track_switcher and \
          notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro \

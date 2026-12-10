@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::api::{self, Error, Invocation};
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
-use crate::settings::VideoFit;
+use crate::settings::{Upscaling, VideoFit};
 use crate::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -92,6 +92,85 @@ fn fit_or_fill_a_block_each_in_a_window_or_each_in_every_window(cx: &mut TestApp
     let neither = Invocation::new("app.fit").with_args(fit("zoom"));
     assert!(run(&mut cx, neither).is_err(), "fit or fill");
     assert_eq!(all(&cx), (vec![Fit, Fit], vec![Fit]));
+}
+
+fn upscalings(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<Upscaling> {
+    blocks
+        .iter()
+        .map(|block| block.read_with(cx, |view, _| view.upscaling()))
+        .collect()
+}
+
+#[gpui::test]
+fn upscaling_is_picked_or_stepped_for_a_block_or_each_in_a_window_or_in_every_window(
+    cx: &mut TestAppContext,
+) {
+    use Upscaling::{Nearest, Sharp, Smooth};
+
+    let (first, mut cx) = testing::start(cx);
+    let two = opened(first, &["clip.mp4", "clip-subs.mkv"], &mut cx);
+    let second =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    let one = opened(second, &["clip.mp4"], &mut cx);
+    let all = |cx: &VisualTestContext| (upscalings(&two, cx), upscalings(&one, cx));
+    let block = two[1].read_with(&cx, |view, _| view.id().to_string());
+    let window = first
+        .read_with(&cx, |player_window, _| player_window.id().to_string())
+        .unwrap();
+    // `command` on the block, in the window or everywhere, as its first
+    // word says, given `upscaling` if any.
+    let ask = |command: &str, upscaling: Option<Value>| {
+        let invocation = Invocation::new(command)
+            .with_args(upscaling.map_or(Value::Null, |way| json!({ "upscaling": way })));
+        match command.split('.').next() {
+            Some("block") => invocation.on_block(block.clone()),
+            Some("window") => invocation.in_window(window.clone()),
+            _ => invocation,
+        }
+    };
+    let way = |word: &str| Some(json!(word));
+
+    run(&mut cx, ask("block.video.set_upscaling", way("nearest"))).unwrap();
+    assert_eq!(all(&cx), (vec![Smooth, Nearest], vec![Smooth]), "the block");
+    let target = ask("block.video.set_upscaling", None).target;
+    let state = TestAppContext::update(&cx, |cx| {
+        api::state("block.video.set_upscaling", &target, cx)
+    });
+    assert_eq!(state.unwrap(), json!("nearest"), "as it says it");
+    run(&mut cx, ask("block.video.next_upscaling", None)).unwrap();
+    assert_eq!(all(&cx).0, [Smooth, Smooth], "round to the first");
+    run(&mut cx, ask("block.video.previous_upscaling", None)).unwrap();
+    assert_eq!(all(&cx).0, [Smooth, Nearest], "back round to the last");
+    run(&mut cx, ask("block.video.set_upscaling", way("sharp"))).unwrap();
+    assert_eq!(all(&cx).0, [Smooth, Sharp], "as it's asked each time");
+
+    run(&mut cx, ask("window.video.set_upscaling", way("sharp"))).unwrap();
+    assert_eq!(all(&cx), (vec![Sharp, Sharp], vec![Smooth]), "the window");
+    run(&mut cx, ask("window.video.next_upscaling", None)).unwrap();
+    assert_eq!(all(&cx), (vec![Nearest, Nearest], vec![Smooth]));
+    run(&mut cx, ask("window.video.previous_upscaling", None)).unwrap();
+    assert_eq!(all(&cx), (vec![Sharp, Sharp], vec![Smooth]));
+
+    run(&mut cx, ask("app.video.set_upscaling", way("nearest"))).unwrap();
+    let everywhere = (vec![Nearest, Nearest], vec![Nearest]);
+    assert_eq!(all(&cx), everywhere, "every window");
+    run(&mut cx, ask("app.video.next_upscaling", None)).unwrap();
+    assert_eq!(all(&cx), (vec![Smooth, Smooth], vec![Smooth]));
+    run(&mut cx, ask("app.video.previous_upscaling", None)).unwrap();
+    assert_eq!(all(&cx), everywhere);
+
+    let commands = [
+        "block.video.set_upscaling",
+        "window.video.set_upscaling",
+        "app.video.set_upscaling",
+    ];
+    for wrong in [way("bicubic"), way(""), Some(json!(2)), None] {
+        for command in commands {
+            let refused = run(&mut cx, ask(command, wrong.clone())).is_err();
+            assert!(refused, "{command} {wrong:?}");
+        }
+    }
+    assert_eq!(all(&cx), everywhere, "left as they were");
 }
 
 #[gpui::test]

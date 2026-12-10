@@ -315,6 +315,59 @@ fn the_video_menu_sizes_the_window_for_its_videos() {
 }
 
 #[test]
+fn the_video_menu_picks_the_upscaling_checking_the_block_in_fronts() {
+    let upscaling = |menu: &Menu| {
+        menu.items.iter().find_map(|item| match item {
+            MenuItem::Submenu(menu) if menu.name == "Upscaling" => Some(menu.clone()),
+            _ => None,
+        })
+    };
+    let mut state = MenuState::default();
+    for (key, name) in [
+        ("smooth", "Smooth"),
+        ("sharp", "Sharp"),
+        ("nearest", "Nearest"),
+    ] {
+        state.states.insert("block.video.set_upscaling", json!(key));
+        let menu = upscaling(&video_menu(&state)).expect("an Upscaling menu");
+        assert_eq!(checked(&menu), [name], "{key}");
+        let picks = menu.items.iter().any(|item| match item {
+            MenuItem::Action {
+                name: named,
+                action,
+                ..
+            } => {
+                named == name
+                    && action.partial_eq(&Run::with(
+                        "block.video.set_upscaling",
+                        json!({ "upscaling": key }),
+                    ))
+            }
+            _ => false,
+        });
+        assert!(picks, "{name} picks it");
+        let names: Vec<String> = listed(&menu).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            [
+                "Smooth",
+                "Sharp",
+                "Nearest",
+                "Next Upscaling",
+                "Previous Upscaling"
+            ]
+        );
+    }
+    // No block in front, or one with a way Plays has none of: none checked.
+    for state in [json!(null), json!("bicubic")] {
+        let mut menu_state = MenuState::default();
+        menu_state.states.insert("block.video.set_upscaling", state);
+        let menu = upscaling(&video_menu(&menu_state)).unwrap();
+        assert_eq!(checked(&menu), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn the_interface_menu_shows_video_only_or_each_panel_in_the_block_its_window_and_every_window() {
     let mut state = MenuState::default();
     for (command, on) in [

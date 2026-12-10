@@ -46,6 +46,12 @@ impl Pane for VideoPane {
                             .on_select(|&v, _, cx| set(&setting::VIDEO_FIT, v, cx)),
                     ),
                     row_for(
+                        &setting::UPSCALING,
+                        Some("How video drawn bigger than it is fills the pixels between its own: Sharp and Nearest keep pixel art in blocks.".into()),
+                        Segmented::new("upscaling", &fields::UPSCALINGS, s.upscaling)
+                            .on_select(|&v, _, cx| set(&setting::UPSCALING, v, cx)),
+                    ),
+                    row_for(
                         &setting::SDR_GAMMA,
                         None,
                         gamma_slider(view, "sdr-gamma", &setting::SDR_GAMMA, sdr_gamma),

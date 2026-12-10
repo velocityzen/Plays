@@ -16,7 +16,7 @@ use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::picture::Tone;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
-use crate::settings::VideoFit;
+use crate::settings::{Upscaling, VideoFit};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -191,6 +191,34 @@ pub const COMMANDS: &[Spec] = &[
     .state(|target, cx| {
         target::read_block(target, cx, |player, _| json!(player.tone().key()))
     }),
+    Spec::block(
+        "block.video.next_upscaling",
+        "Next Upscaling",
+        "Scale the picture up the next way where it's drawn bigger than the video: smooth, sharp, then nearest, smooth again after.",
+        |player, _, cx| player.next_upscaling(cx),
+    )
+    .keywords(UPSCALING),
+    Spec::block(
+        "block.video.previous_upscaling",
+        "Previous Upscaling",
+        "Scale the picture up the way before where it's drawn bigger than the video: nearest, sharp, then smooth, nearest again after.",
+        |player, _, cx| player.previous_upscaling(cx),
+    )
+    .keywords(UPSCALING),
+    Spec::block_with(
+        "block.video.set_upscaling",
+        "Upscaling",
+        "Scale the picture up where it's drawn bigger than the video: smoothly, or each of its pixels a block, as pixel art wants.",
+        UPSCALE,
+        |args, player, _, cx| {
+            player.set_upscaling(upscaling(args)?, cx);
+            done()
+        },
+    )
+    .keywords(UPSCALING)
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.upscaling().key()))
+    }),
     Spec::blocks(
         "window.video.next_track",
         "Next Video Track in Window",
@@ -324,6 +352,54 @@ pub const COMMANDS: &[Spec] = &[
         set_tone_of_each,
     )
     .keywords(EVERY_TONE_MAPPING),
+    Spec::blocks(
+        "window.video.next_upscaling",
+        "Next Upscaling in Window",
+        "Scale the picture of every file in the window up its next way.",
+        |players, cx| players.each(cx, Block::next_upscaling),
+    )
+    .keywords(EVERY_UPSCALING),
+    Spec::blocks(
+        "window.video.previous_upscaling",
+        "Previous Upscaling in Window",
+        "Scale the picture of every file in the window up its way before.",
+        |players, cx| players.each(cx, Block::previous_upscaling),
+    )
+    .keywords(EVERY_UPSCALING),
+    Spec::blocks_with(
+        "window.video.set_upscaling",
+        "Upscaling in Window",
+        "Scale the picture of every file in the window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.",
+        UPSCALE,
+        set_upscaling_of_each,
+    )
+    .keywords(EVERY_UPSCALING),
+];
+
+const UPSCALING: &[&str] = &[
+    "scaling",
+    "pixel art",
+    "pixelated",
+    "nearest neighbor",
+    "sharp",
+    "smooth",
+    "blocky",
+    "interpolation",
+    "filter",
+];
+
+const EVERY_UPSCALING: &[&str] = &[
+    "every",
+    "all",
+    "scaling",
+    "pixel art",
+    "pixelated",
+    "nearest neighbor",
+    "sharp",
+    "smooth",
+    "blocky",
+    "interpolation",
+    "filter",
 ];
 
 const TONE_MAPPING: &[&str] = &[
@@ -442,6 +518,13 @@ const FIT: &[Arg] = &[Arg::required(
     "`fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.",
 )];
 
+/// How to scale the picture up.
+const UPSCALE: &[Arg] = &[Arg::required(
+    "upscaling",
+    Kind::Choice(|| Upscaling::ALL.map(Upscaling::key).to_vec()),
+    "`smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.",
+)];
+
 /// How to tone map HDR.
 const TONE: &[Arg] = &[Arg::required(
     "curve",
@@ -467,6 +550,11 @@ struct Fit {
 #[derive(Deserialize)]
 struct ToneArgs {
     curve: String,
+}
+
+#[derive(Deserialize)]
+struct UpscalingArgs {
+    upscaling: String,
 }
 
 /// The aspect ratio `args` name; none for the file's own.
@@ -505,6 +593,19 @@ fn fit(args: Args) -> Result<VideoFit, Error> {
 fn set_fit_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
     let fit = fit(args)?;
     players.each(cx, |player, cx| player.set_fit(fit, cx));
+    done()
+}
+
+/// How `args` say to scale up, checked already to be a way.
+fn upscaling(args: Args) -> Result<Upscaling, Error> {
+    let UpscalingArgs { upscaling } = args.read()?;
+    Ok(Upscaling::from_key(&upscaling).unwrap_or(Upscaling::Smooth))
+}
+
+/// Scale each up as `args` say.
+fn set_upscaling_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+    let upscaling = upscaling(args)?;
+    players.each(cx, |player, cx| player.set_upscaling(upscaling, cx));
     done()
 }
 
@@ -550,6 +651,14 @@ pub fn set_crop(crop: Option<Ratio>) -> Run {
 /// Fit the block in front's picture as `fit` says.
 pub fn set_fit(fit: VideoFit) -> Run {
     Run::with("block.fit", json!({"fit": fit.key()}))
+}
+
+/// Scale the block in front's picture up as `upscaling` says.
+pub fn set_upscaling(upscaling: Upscaling) -> Run {
+    Run::with(
+        "block.video.set_upscaling",
+        json!({"upscaling": upscaling.key()}),
+    )
 }
 
 /// Tone map the block in front as `tone` says.

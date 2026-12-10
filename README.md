@@ -64,6 +64,8 @@ GPU-accelerated UI framework.
 - Rotate, flip, aspect ratio and crop
 - Gamma for SDR and for HDR
 - Fit or fill
+- Upscaling smooth, sharp or nearest neighbor, for pixel art, each block
+  its own
 - Video with alpha (ProRes 4444, say) over a checkerboard, a color, or
   what's behind the window
 - ProRes RAW developed as its camera set it, as HDR

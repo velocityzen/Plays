@@ -2086,8 +2086,9 @@ pub(crate) struct PolychromeSprite {
     pub tile: AtlasTile,
     /// Plays: how far rounded corners are superellipses, as for `Quad`.
     pub corner_smoothing: f32,
-    /// Plays: keeps the size a multiple of 8, as WGSL lays the struct out.
-    pub smoothing_pad: u32,
+    /// Plays: how the image is scaled up, as `Upscaling` numbers it; it
+    /// also keeps the size a multiple of 8, as WGSL lays the struct out.
+    pub upscaling: u32,
     /// Plays: the part of the image shown, and turned or mirrored how.
     pub content: ContentTransform,
     /// Plays: the `Projection` it's drawn through, numbered from 1, or 0
@@ -2132,6 +2133,23 @@ impl Default for ContentTransform {
     }
 }
 
+/// Plays: how a picture drawn bigger than its texture fills the screen
+/// pixels between its texels. One drawn smaller is mixed smoothly, however
+/// it's scaled up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum Upscaling {
+    /// Mixed from the texels around each screen pixel, softly.
+    #[default]
+    Smooth = 0,
+    /// Each texel a block of its own, edges mixed over a screen pixel, so
+    /// blocks look as wide as each other at any scale.
+    Sharp = 1,
+    /// Each screen pixel the texel it falls in: blocks with hard edges,
+    /// some a screen pixel wider than others where the scale isn't whole.
+    Nearest = 2,
+}
+
 impl From<PolychromeSprite> for Primitive {
     fn from(sprite: PolychromeSprite) -> Self {
         Primitive::PolychromeSprite(sprite)
@@ -2165,6 +2183,9 @@ pub(crate) struct PaintSurface {
     /// Plays: the part of the surface shown, and turned or mirrored how.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     pub content: ContentTransform,
+    /// Plays: how it's scaled up.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
+    pub upscaling: Upscaling,
 }
 
 impl From<PaintSurface> for Primitive {

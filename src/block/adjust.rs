@@ -1,7 +1,8 @@
 //! What the picture shortcuts and menu items do to a block: turning and
 //! flipping it, another aspect ratio, a crop, and back to as the file is;
-//! filling the block with it or fitting it whole; and how its HDR is tone
-//! mapped. Aspect ratios, crops and tone mappings roll a reel of them.
+//! filling the block with it or fitting it whole; how it's scaled up; and
+//! how its HDR is tone mapped. Aspect ratios, crops, upscalings and tone
+//! mappings roll a reel of them.
 
 use gpui::Context;
 
@@ -10,7 +11,8 @@ use super::osd::{Reel, ReelRow, Roll};
 use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use crate::media::hdr::ToneMapping;
 use crate::media::picture::{Offered, Tone};
-use crate::settings::{Settings, VideoFit};
+use crate::settings::fields::UPSCALINGS;
+use crate::settings::{Settings, Upscaling, VideoFit};
 
 impl Block {
     /// A quarter turn clockwise (`1`) or the other way (`-1`).
@@ -131,6 +133,48 @@ impl Block {
         cx.notify();
     }
 
+    /// How its picture is scaled up, as picked: kept from file to file.
+    pub fn upscaling(&self) -> Upscaling {
+        self.upscaling
+    }
+
+    /// Scale its picture up as `upscaling` says, and show the reel at it,
+    /// if it shows a video.
+    pub fn set_upscaling(&mut self, upscaling: Upscaling, cx: &mut Context<Self>) {
+        self.upscale_rolling(upscaling, Roll::Still, cx);
+    }
+
+    /// Scale its picture up the next way (`back`, the one before), the
+    /// first after the last, rolling the reel, if it shows a video.
+    pub fn step_upscaling(&mut self, back: bool, cx: &mut Context<Self>) {
+        let upscaling = self.upscaling.step(back);
+        self.upscale_rolling(upscaling, Roll::going(back), cx);
+    }
+
+    pub fn next_upscaling(&mut self, cx: &mut Context<Self>) {
+        self.step_upscaling(false, cx);
+    }
+
+    pub fn previous_upscaling(&mut self, cx: &mut Context<Self>) {
+        self.step_upscaling(true, cx);
+    }
+
+    /// Scale its picture up as Settings now start blocks, without a reel;
+    /// the menus check it once the command that set them has run.
+    pub fn set_upscaling_quietly(&mut self, upscaling: Upscaling, cx: &mut Context<Self>) {
+        self.upscaling = upscaling;
+        cx.notify();
+    }
+
+    fn upscale_rolling(&mut self, upscaling: Upscaling, roll: Roll, cx: &mut Context<Self>) {
+        if !self.playback.local().has_video() {
+            self.note("No video", cx);
+            return;
+        }
+        self.set_upscaling_quietly(upscaling, cx);
+        self.roll_reel(upscaling_reel(upscaling, roll), cx);
+    }
+
     /// Change the adjustments and say how, if the block shows a video.
     fn adjust_noting(
         &mut self,
@@ -204,6 +248,19 @@ impl Block {
             self.roll_reel(reel, cx);
         }
     }
+}
+
+/// The reel of the ways to scale up, at `upscaling`, rolling `roll`.
+fn upscaling_reel(upscaling: Upscaling, roll: Roll) -> Reel {
+    let at = UPSCALINGS
+        .iter()
+        .position(|(each, _)| *each == upscaling)
+        .unwrap_or(0);
+    let rows = UPSCALINGS
+        .iter()
+        .map(|(_, name)| ReelRow::named(format!("{name} upscaling")))
+        .collect();
+    Reel::round(rows, at, roll)
 }
 
 /// The reel of what H goes through for pictures `offered` as they are, at
