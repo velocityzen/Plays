@@ -105,6 +105,8 @@ serde_json = { workspace = true }
 stream-server = { path = "crates/stream-server" }
 # Subtitles' cues, ASS scripts, layout and drawing.
 subtitles = { workspace = true, features = ["gpui"] }
+# Where people speak in a sound, which subtitles are fitted to.
+earshot = "2"
 unicode-segmentation = "1"
 url = { workspace = true }
 encoding_rs = { workspace = true }

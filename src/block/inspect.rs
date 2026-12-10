@@ -10,6 +10,7 @@ use crate::api::events::{BlockSeen, TRACKS};
 use crate::cast::Device;
 use crate::files;
 use crate::media::Source;
+use crate::media::fitting::Speed;
 use crate::media::tracks::{Track, TrackKind};
 
 /// The kinds of track, as `block.inspect` names them.
@@ -110,6 +111,10 @@ impl Block {
             "delays": {
                 "audio": milliseconds(player.audio_delay()),
                 "subtitles": milliseconds(player.subtitle_delay()),
+            },
+            "subtitle_speed": match player.subtitle_speed() {
+                Speed::AsTimed => Value::Null,
+                Speed::Rates { from, to, .. } => json!({"from": from, "to": to}),
             },
             "picture": {
                 "turns": adjustments.orientation.clockwise_turns(),

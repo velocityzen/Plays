@@ -16,6 +16,7 @@ use stream_server::Pick;
 use super::Block;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
 use crate::cast::{Changes, Device, Phase};
+use crate::media::fitting::Speed;
 use crate::media::player::Tick;
 use crate::media::tracks::{Track, TrackKind};
 use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
@@ -393,6 +394,10 @@ impl Playback {
     /// picture.
     pub fn set_subtitle_delay(&mut self, delay: f64) {
         self.player.set_subtitle_delay(delay);
+    }
+
+    pub fn set_subtitle_speed(&mut self, speed: Speed) {
+        self.player.set_subtitle_speed(speed);
     }
 
     /// Have a device playing the picture do `changes`: the media is served

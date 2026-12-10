@@ -9,6 +9,7 @@ use subtitles::Showing;
 
 use super::audio::Mixer;
 use super::decoder::{self, Command, DecodeOptions, MediaInfo, SeekMode, Shared, VideoFrame};
+use super::fitting::Speed;
 use super::picking::Wanted;
 use super::picture::{Picture, SharedTone};
 use super::source::Source;
@@ -97,6 +98,8 @@ pub struct Player {
     volume: f32,
     /// How fast it plays: 1 at its own speed.
     speed: f64,
+    /// What the subtitles' times are multiplied by to show.
+    subtitle_speed: Speed,
     stats: Stats,
     recent: Recent,
 }
@@ -307,6 +310,7 @@ impl Player {
             muted: false,
             volume,
             speed: 1.0,
+            subtitle_speed: Speed::AsTimed,
         }
     }
 
@@ -821,6 +825,28 @@ impl Player {
     /// up to `MAX_SUBTITLE_DELAY` either way.
     pub fn set_subtitle_delay(&mut self, delay: f64) {
         self.shared.subtitles().delay = delay.clamp(-MAX_SUBTITLE_DELAY, MAX_SUBTITLE_DELAY);
+    }
+
+    /// What the subtitles' times are multiplied by to show: as they're
+    /// timed, or from the frame rate they were timed for to the video's.
+    pub fn subtitle_speed(&self) -> Speed {
+        self.subtitle_speed
+    }
+
+    /// Show subtitles at their times multiplied by `speed`'s ratio, then
+    /// their delay. The video's own, sped, are read whole, as a file's
+    /// are, as they show sooner or later than their packets come.
+    pub fn set_subtitle_speed(&mut self, speed: Speed) {
+        let whole = |speed: Speed| speed != Speed::AsTimed;
+        let was = std::mem::replace(&mut self.subtitle_speed, speed);
+        self.shared.subtitles().set_speed(speed.ratio());
+        if whole(was) != whole(speed) {
+            let pick = self.shared.select_whole();
+            self.send(Command::Whole {
+                whole: whole(speed),
+                pick,
+            });
+        }
     }
 
     /// How fast it plays: 1 at its own speed, 2 twice as fast.

@@ -59,6 +59,11 @@ const ONLY: &[(&str, &str)] = &[
         "a file is added to the one block it's picked for, as it plays with its file alone",
     ),
     (
+        "block.subtitles.sync",
+        "it hears all of one file's sound, which takes a while, and answers with where that \
+         file's subtitles show",
+    ),
+    (
         "block.subtitles.bigger",
         "how subtitles look is a setting every file's follow: it acts on every window",
     ),

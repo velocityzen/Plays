@@ -49,12 +49,16 @@ pub struct Request {
 
 /// What a block does to what it plays, done to the media on its way to a
 /// device where it can be.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Changes {
     /// Seconds the sound plays after the picture (negative: before it).
     pub audio_delay: f64,
-    /// Seconds subtitles show after their times (negative: before them).
+    /// Seconds subtitles show after their times (negative: before them),
+    /// once `subtitle_speed` has moved them.
     pub subtitle_delay: f64,
+    /// What subtitles' times are multiplied by to show: 1 as they're
+    /// timed.
+    pub subtitle_speed: f64,
     /// What is done to the picture, where the video can be re-encoded.
     pub adjustments: Option<Adjustments>,
     /// How HDR is fitted to SDR, where it's re-encoded so: by the video's
@@ -63,12 +67,26 @@ pub struct Changes {
     pub tone: ToneMapping,
 }
 
+impl Default for Changes {
+    /// None.
+    fn default() -> Self {
+        Self {
+            audio_delay: 0.0,
+            subtitle_delay: 0.0,
+            subtitle_speed: 1.0,
+            adjustments: None,
+            tone: ToneMapping::default(),
+        }
+    }
+}
+
 impl Changes {
     /// `request`, asking for these.
     fn asked_in(self, request: CastRequest) -> CastRequest {
         CastRequest {
             audio_delay: self.audio_delay,
             subtitle_delay: self.subtitle_delay,
+            subtitle_speed: self.subtitle_speed,
             adjustments: self.adjustments,
             tone: self.tone,
             ..request
@@ -708,11 +726,13 @@ impl Worker {
     }
 
     /// Whether the media goes as `request` would have it already: its
-    /// subtitles delayed as they are, and its sound and picture as they
-    /// would be planned.
+    /// subtitles delayed and sped as they are, and its sound and picture
+    /// as they would be planned.
     fn serves_as(&self, request: &CastRequest) -> bool {
         let served = self.cast.plan();
-        request.subtitle_delay == self.cast.request().subtitle_delay
+        let asked = self.cast.request();
+        request.subtitle_delay == asked.subtitle_delay
+            && request.subtitle_speed == asked.subtitle_speed
             && self.cast.planned(request).is_some_and(|plan| {
                 plan.audio_delay == served.audio_delay
                     && plan.adjustments == served.adjustments

@@ -1,16 +1,19 @@
 //! `subtitles`: a block's subtitles, and how every file's look; and every
 //! block's in a window, or in every window.
 
-use gpui::Context;
-
-use serde_json::json;
+use gpui::{AppContext as _, Context};
+use serde_json::{Value, json};
 
 use super::{ADD_FILE, Switch, add_file, select_track, select_tracks};
+use crate::api;
+use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::events::EventKind;
+use crate::api::registry::Outcome;
 use crate::api::registry::Spec;
 use crate::api::target;
 use crate::block::Block;
+use crate::media::fitting::Speed;
 use crate::media::tracks::TrackKind;
 use crate::settings::{
     SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Save, Settings, SubtitleStyle,
@@ -192,11 +195,29 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.reset_delay",
         "Reset Subtitle Delay",
-        "Show the block's subtitles at their own times again.",
-        |player, _, cx| player.set_subtitle_delay(0.0, cx),
+        "Show the block's subtitles at their own times again, as they're timed and with no \
+         delay.",
+        |player, _, cx| player.reset_subtitle_sync(cx),
     )
-    .keywords(&["captions", "sync", "offset"])
+    .keywords(&["captions", "sync", "offset", "speed"])
     .keys(&["shift-backspace"]),
+    Spec::block_with(
+        "block.subtitles.sync",
+        "Sync Subtitles to Sound",
+        "Fit the block's subtitles showing to where people speak in its sound: sped up or \
+         slowed down where they were timed for a video of another frame rate, then as much \
+         later or earlier as they're off, as their delay. It hears all of the sound, which \
+         takes a while. A file's subtitles, not a stream's, and not captions. Reset \
+         Subtitle Delay puts them back.",
+        &[],
+        |_, player, _, cx| sync(player, cx),
+    )
+    .returns(
+        "{speed: {from, to} or null, delay}: where it shows them, once it's done: the frame \
+         rates they were timed for and the video's, or null as they're timed, and the delay \
+         in seconds.",
+    )
+    .keywords(&["captions", "delay", "offset", "speed", "frame rate", "drift", "automatic"]),
     Spec::blocks(
         "window.subtitles.next_track",
         "Next Subtitles in Window",
@@ -314,9 +335,9 @@ pub const COMMANDS: &[Spec] = &[
         "window.subtitles.reset_delay",
         "Reset Subtitle Delay in Window",
         "Show the subtitles of every file in the window at their own times again.",
-        |players, cx| players.each(cx, |player, cx| player.set_subtitle_delay(0.0, cx)),
+        |players, cx| players.each(cx, |player, cx| player.reset_subtitle_sync(cx)),
     )
-    .keywords(&["every", "all", "captions", "sync", "offset"]),
+    .keywords(&["every", "all", "captions", "sync", "offset", "speed"]),
 ];
 
 /// Subtitles to show, or none.
@@ -363,6 +384,22 @@ fn change_style(
         settings.subtitles = style;
     });
     player.note_change(note, cx);
+}
+
+/// Fit `player`'s subtitles to its sound, answering once it has.
+fn sync(player: &mut Block, cx: &mut Context<Block>) -> Outcome {
+    let fitting = player.sync_subtitles(cx).map_err(Error::failed)?;
+    let answer = cx.background_spawn(async move {
+        let fit = fitting.await.map_err(Error::failed)?;
+        let speed = match fit.speed {
+            Speed::AsTimed => Value::Null,
+            Speed::Rates { from, to, .. } => json!({"from": from, "to": to}),
+        };
+        let delay = (fit.offset * 1000.0).round() / 1000.0;
+        Ok(json!({"speed": speed, "delay": delay}))
+    });
+    api::answer_later(answer, cx);
+    Ok(Value::Null)
 }
 
 fn change_size(player: &mut Block, delta: f32, cx: &mut Context<Block>) {

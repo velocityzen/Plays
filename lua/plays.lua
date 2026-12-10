@@ -611,6 +611,7 @@ function plays.exec.start(argv, options) end
 ---| "block.subtitles.earlier" # Subtitles Earlier
 ---| "block.subtitles.later" # Subtitles Later
 ---| "block.subtitles.reset_delay" # Reset Subtitle Delay
+---| "block.subtitles.sync" # Sync Subtitles to Sound
 ---| "window.subtitles.next_track" # Next Subtitles in Window
 ---| "window.subtitles.previous_track" # Previous Subtitles in Window
 ---| "window.subtitles.select_track" # Pick Subtitles in Window
@@ -1706,7 +1707,7 @@ do
   ---
   ---Say all about the block: what it plays, where it is, and how it's set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, the subtitles' speed by the frame rates they were timed for and the video's, null as they're timed, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -2529,11 +2530,19 @@ do
 
   ---**Reset Subtitle Delay**
   ---
-  ---Show the block's subtitles at their own times again.
+  ---Show the block's subtitles at their own times again, as they're timed and with no delay.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_delay(args) end
+
+  ---**Sync Subtitles to Sound**
+  ---
+  ---Fit the block's subtitles showing to where people speak in its sound: sped up or slowed down where they were timed for a video of another frame rate, then as much later or earlier as they're off, as their delay. It hears all of the sound, which takes a while. A file's subtitles, not a stream's, and not captions. Reset Subtitle Delay puts them back.
+  ---@param args? plays.OnBlock
+  ---@return plays.block.subtitles.sync.Result? result {speed: {from, to} or null, delay}: where it shows them, once it's done: the frame rates they were timed for and the video's, or null as they're timed, and the delay in seconds.
+  ---@return string? why Why not, if it failed.
+  function node.sync(args) end
 end
 
 do
@@ -4541,10 +4550,17 @@ do
 
   ---**Reset Subtitle Delay**
   ---
-  ---Show the block's subtitles at their own times again.
+  ---Show the block's subtitles at their own times again, as they're timed and with no delay.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_delay() end
+
+  ---**Sync Subtitles to Sound**
+  ---
+  ---Fit the block's subtitles showing to where people speak in its sound: sped up or slowed down where they were timed for a video of another frame rate, then as much later or earlier as they're off, as their delay. It hears all of the sound, which takes a while. A file's subtitles, not a stream's, and not captions. Reset Subtitle Delay puts them back.
+  ---@return plays.block.subtitles.sync.Result? result {speed: {from, to} or null, delay}: where it shows them, once it's done: the frame rates they were timed for and the video's, or null as they're timed, and the delay in seconds.
+  ---@return string? why Why not, if it failed.
+  function node.sync() end
 end
 
 do
@@ -4881,7 +4897,7 @@ do
   ---**Inspect Block**
   ---
   ---Say all about the block: what it plays, where it is, and how it's set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, the subtitles' speed by the frame rates they were timed for and the video's, null as they're timed, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -6153,6 +6169,10 @@ end
 ---@field audio any
 ---@field subtitles any
 
+---@class plays.block.inspect.Result.subtitle_speed
+---@field from any
+---@field to any
+
 ---@class plays.block.inspect.Result.picture
 ---@field turns any
 ---@field mirrored any
@@ -6197,6 +6217,7 @@ end
 ---@field picked plays.block.inspect.Result.picked
 ---@field forced_subtitles any
 ---@field delays plays.block.inspect.Result.delays
+---@field subtitle_speed? plays.block.inspect.Result.subtitle_speed
 ---@field picture plays.block.inspect.Result.picture
 ---@field chapter any
 ---@field chapters plays.block.inspect.Result.chapters[]
@@ -6208,6 +6229,14 @@ end
 
 ---@class plays.block.move_to_new_window.Result
 ---@field window any
+
+---@class plays.block.subtitles.sync.Result.speed
+---@field from any
+---@field to any
+
+---@class plays.block.subtitles.sync.Result
+---@field speed? plays.block.subtitles.sync.Result.speed
+---@field delay any
 
 ---@class plays.cast.ls.Result.Chromecast
 ---@field id any

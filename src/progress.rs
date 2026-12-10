@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::{self, Folder};
 use crate::media::added::Added;
+use crate::media::fitting::Speed;
 use crate::media::framing::Adjustments;
 use crate::media::picking::Picked;
 use crate::settings::Settings;
@@ -47,6 +48,9 @@ pub struct Kept {
     pub audio_delay: f64,
     #[serde(skip_serializing_if = "is_zero")]
     pub subtitle_delay: f64,
+    /// What its subtitles' times are multiplied by before their delay.
+    #[serde(with = "speed", skip_serializing_if = "speed::is_as_timed")]
+    pub subtitle_speed: Speed,
     /// The files added to it, in turn, for their sound or subtitles.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<Added>,
@@ -114,6 +118,48 @@ mod picture {
             aspect: named(saved.aspect_ratio, &ASPECT_RATIOS),
             crop: named(saved.crop, &CROPS),
         })
+    }
+}
+
+/// Subtitles' speed as it's saved: the frame rate they were timed for and
+/// the video's, by the names the speeds tried give them (`speeds`); as
+/// they're timed where those give none.
+mod speed {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::media::fitting::{Speed, speeds};
+
+    #[derive(Serialize, Deserialize)]
+    struct Saved {
+        from: String,
+        to: String,
+    }
+
+    pub fn is_as_timed(speed: &Speed) -> bool {
+        *speed == Speed::AsTimed
+    }
+
+    pub fn serialize<S: Serializer>(speed: &Speed, to: S) -> Result<S::Ok, S::Error> {
+        let (from, to_rate) = match *speed {
+            Speed::Rates { from, to, .. } => (from, to),
+            Speed::AsTimed => ("", ""),
+        };
+        Saved {
+            from: from.to_owned(),
+            to: to_rate.to_owned(),
+        }
+        .serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Speed, D::Error> {
+        let saved = Saved::deserialize(from)?;
+        Ok(speeds()
+            .into_iter()
+            .find(|speed| {
+                matches!(speed, Speed::Rates { from, to, .. }
+                    if *from == saved.from && *to == saved.to)
+            })
+            .unwrap_or_default())
     }
 }
 

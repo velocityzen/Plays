@@ -332,3 +332,32 @@ fn lists_tracks_only_where_theres_a_choice(cx: &mut TestAppContext) {
     }
     assert!(drawn(&mut console, "Subtitles tracks"));
 }
+
+#[gpui::test]
+fn resets_subtitles_sped_up_or_slowed_down_with_no_delay(cx: &mut TestAppContext) {
+    use crate::media::fitting::{Fit, Speed, speeds};
+
+    let (_, block, mut console) = console_of(cx, "clip-languages.mkv");
+    scroll_to(&mut console, "subtitles-track-1");
+    click(&mut console, "subtitles-track-1");
+    let shown = testing::wait_until(&mut console, |cx| {
+        block.read_with(cx, |block, _| block.picked(TrackKind::Subtitle)) == Some(1)
+    });
+    assert!(shown);
+    let speed = speeds()
+        .into_iter()
+        .find(|speed| matches!(speed, Speed::Rates { from: "25", .. }))
+        .unwrap();
+    block.update(&mut console, |block, cx| {
+        block.sync_to(Fit { speed, offset: 0.0 }, cx);
+    });
+    refreshed(&mut console);
+    let speed_of = |console: &mut VisualTestContext| {
+        block.read_with(console, |block, _| block.player().subtitle_speed())
+    };
+    assert_eq!(speed_of(&mut console), speed);
+    scroll_to(&mut console, "subtitles-reset-delay");
+    click(&mut console, "subtitles-reset-delay");
+    console.run_until_parked();
+    assert_eq!(speed_of(&mut console), Speed::AsTimed, "reset");
+}

@@ -790,3 +790,43 @@ fn a_webvtt_file_is_read_whole_its_blocks_ending_at_arrows_too() {
     assert!(first.cue_box.is_some());
     assert_eq!((cues[1].start, cues[1].end), (1.0, Some(3.0)));
 }
+
+/// Each line's start and end, to the millisecond.
+fn lines_of(path: &Path, stream: usize, start: f64) -> Result<Vec<(i64, i64)>> {
+    let stop = AtomicBool::new(false);
+    let ms = |seconds: f64| (seconds * 1000.0).round() as i64;
+    let read = lines((path, stream), &Video::default(), start, &stop)?;
+    Ok(read
+        .into_iter()
+        .map(|(from, to)| (ms(from), ms(to)))
+        .collect())
+}
+
+#[test]
+fn reads_a_tracks_lines_whole_from_where_the_media_starts() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let both = [(200, 1000), (1200, 1900)];
+    assert_eq!(lines_of(&fixtures.join("clip.srt"), 0, 0.0).unwrap(), both);
+    let video = fixtures.join("clip-subs.mkv");
+    assert_eq!(lines_of(&video, 2, 0.0).unwrap(), both);
+    // Its media half a second into it.
+    assert_eq!(
+        lines_of(&video, 2, 0.5).unwrap(),
+        [(-300, 500), (700, 1400)]
+    );
+    // Pictures that show till the next, the last as long as it says.
+    let pictures = lines_of(&fixtures.join("clip-dvdsub.mkv"), 2, 0.0).unwrap();
+    assert_eq!(pictures.first().map(|line| line.0), Some(200));
+    assert_eq!(pictures.len(), 2, "{pictures:?}");
+}
+
+#[test]
+fn turns_down_lines_it_cant_read_or_that_are_no_longer_wanted() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let video = fixtures.join("clip-subs.mkv");
+    for (path, stream) in [(&video, 1), (&video, 7), (&fixtures.join("none.srt"), 0)] {
+        assert!(lines_of(path, stream, 0.0).is_err(), "{path:?} {stream}");
+    }
+    let stop = AtomicBool::new(true);
+    assert!(lines((&video, 2), &Video::default(), 0.0, &stop).is_err());
+}

@@ -70,6 +70,13 @@ pub(super) struct Decoders {
     pub(super) forced_alone: bool,
     /// The CEA-608 captions the video's packets may carry.
     pub(super) captions: Option<VideoCaptions>,
+    /// Whether the video's own subtitles play read whole, as a file's are,
+    /// rather than as the demuxer reads them: to show sooner than their
+    /// packets come, as those timed for another frame rate are.
+    whole: bool,
+    /// Where the media starts in the file, in its timestamps: what the
+    /// video's subtitles, read whole, are timed from.
+    pub(super) start: f64,
 }
 
 impl Decoders {
@@ -101,6 +108,8 @@ impl Decoders {
             subtitle_pick: 0,
             forced_alone: false,
             captions: None,
+            whole: false,
+            start: 0.0,
         }
     }
 
@@ -166,8 +175,10 @@ impl Decoders {
     /// thread of its own, as a file can be large and far away: they play
     /// once it is read (`take_read`). Says whether they do.
     pub(super) fn read_subtitles(&mut self, index: usize, shared: &Arc<Shared>) -> Result<bool> {
-        let Some(file) = self.file(index, TrackKind::Subtitle) else {
-            return Ok(false);
+        let (file, start) = match (self.file(index, TrackKind::Subtitle), &self.file) {
+            (Some(file), _) => ((file.path.clone(), file.stream, file.class.clone()), 0.0),
+            (None, Some(path)) if self.whole => ((path.clone(), index, None), self.start),
+            _ => return Ok(false),
         };
         let shared = shared.clone();
         let video = external::Video {
@@ -175,8 +186,7 @@ impl Decoders {
             frame_rate: self.frame_rate,
             fonts: self.fonts.clone(),
         };
-        let file = (file.path.clone(), file.stream, file.class.clone());
-        let reading = Reading::start(file, index, video, move || {
+        let reading = Reading::start(file, index, (video, start), move || {
             shared.ring();
         })?;
         self.reading = Some(reading);
@@ -260,6 +270,40 @@ impl Decoders {
             && self.forced_alone != alone
         {
             self.forced_alone = alone;
+            self.subtitle = None;
+            self.subtitle_file = None;
+            self.reading = None;
+            if let Err(err) = self.try_switch(TrackKind::Subtitle, Some(index), 0, demuxer, shared)
+            {
+                log::warn!("{name}: can't play those subtitles: {err:#}");
+            }
+        }
+        self.subtitle_pick = pick;
+        self.say_subtitles(shared);
+    }
+
+    /// Play the video's own subtitles read whole, as a file's are, or as
+    /// the demuxer reads them, as `whole` has it: those playing now opened
+    /// again so, as pick number `pick` asks.
+    pub(super) fn read_whole(
+        &mut self,
+        whole: bool,
+        pick: u64,
+        demuxer: &Demuxer,
+        shared: &Arc<Shared>,
+        name: &str,
+    ) {
+        if self.whole == whole {
+            return;
+        }
+        self.whole = whole;
+        if let Some(index) = self.selected(TrackKind::Subtitle)
+            && self.file(index, TrackKind::Subtitle).is_none()
+            && self
+                .captions
+                .as_ref()
+                .is_none_or(|c| c.kind(index).is_none())
+        {
             self.subtitle = None;
             self.subtitle_file = None;
             self.reading = None;

@@ -1,10 +1,79 @@
 //! What the sync shortcuts and menu items do to a block: moving its sound
 //! and its subtitles earlier or later against the picture, for files that
-//! are out of step.
+//! are out of step; and fitting its subtitles to where people speak in its
+//! sound, sped up or slowed down where they were timed for a video of
+//! another frame rate.
 
-use gpui::Context;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures::channel::oneshot;
+use gpui::{AppContext as _, Context, Task};
 
 use super::Block;
+use crate::media::Source;
+use crate::media::decoder::MediaInfo;
+use crate::media::fitting::{self, Fit, Speed, Unfit};
+
+/// Why a sync came to nothing, its block closed meanwhile.
+const CLOSED: &str = "its block has closed";
+
+/// Subtitles being fitted to the sound, off the main thread: stopped once
+/// it's let go, as its block plays another file or closes.
+pub struct Syncing(Arc<AtomicBool>);
+
+impl Drop for Syncing {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What's fitted: the subtitle track, by its index among the tracks; the
+/// sound's stream and the subtitles', each a file's stream and where the
+/// media starts in it, in its timestamps; and the video's frames a second.
+struct Job {
+    index: usize,
+    sound: (PathBuf, usize, f64),
+    subtitles: (PathBuf, usize, f64),
+    frame_rate: Option<f64>,
+}
+
+impl Job {
+    /// Fitting the subtitles playing in `info`, opened from `path`, to its
+    /// sound playing; or why they can't be.
+    fn of(path: &Path, info: &MediaInfo) -> Result<Self, &'static str> {
+        let stream = |index| {
+            let track = info.tracks.iter().find(|track| track.index == index)?;
+            if track.captions.is_some() {
+                return None;
+            }
+            Some(match &track.file {
+                Some(file) => (file.path.clone(), file.stream, 0.0),
+                None => (path.to_path_buf(), index, info.start),
+            })
+        };
+        let index = info.subtitle_track.ok_or("No subtitles showing")?;
+        Ok(Self {
+            index,
+            subtitles: stream(index).ok_or("Can't sync captions")?,
+            sound: info.audio_track.and_then(stream).ok_or("No audio")?,
+            frame_rate: info.frame_rate,
+        })
+    }
+
+    fn run(&self, stop: &AtomicBool) -> Result<Fit, String> {
+        let (path, stream, start) = &self.subtitles;
+        let subtitles = (path.as_path(), *stream, *start);
+        let (path, stream, start) = &self.sound;
+        let sound = (path.as_path(), *stream, *start);
+        match fitting::sync(sound, subtitles, self.frame_rate, stop) {
+            Ok(Ok(fit)) => Ok(fit),
+            Ok(Err(unfit)) => Err(unfit_text(unfit).to_owned()),
+            Err(err) => Err(format!("{err:#}")),
+        }
+    }
+}
 
 impl Block {
     /// Hear the sound `step` seconds later (negative: earlier).
@@ -32,6 +101,113 @@ impl Block {
         self.set_subtitle_delay(self.playback.local().subtitle_delay() + step, cx);
     }
 
+    /// Fit the subtitles showing to where people speak in the sound
+    /// playing, off the main thread, as it hears all of it: show them
+    /// sped up or slowed down, if they were timed for a video of another
+    /// frame rate, then as much later or earlier as they're off. Notes say
+    /// it's begun, and what it found; or why it can't, which it hands back
+    /// too. What it found once it's done, or why it found nothing; nothing
+    /// is changed where the block plays another file or other subtitles by
+    /// then, or syncs again. It syncs whether that's waited for or not.
+    pub fn sync_subtitles(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<Task<Result<Fit, String>>, &'static str> {
+        let job = match self.sync_job() {
+            Ok(job) => job,
+            Err(why) => {
+                self.note(why, cx);
+                return Err(why);
+            }
+        };
+        let begun = Arc::new(AtomicBool::new(false));
+        self.syncing = Some(Syncing(begun.clone()));
+        let subtitles = job.index;
+        let stop = begun.clone();
+        let found = cx.background_spawn(async move { job.run(&stop) });
+        self.note_change("Syncing subtitles to the sound…", cx);
+        let (tell, told) = oneshot::channel();
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let done = this
+                .update(cx, |block, cx| {
+                    // Unless it's let go of what it began meanwhile.
+                    let syncing = block.syncing.as_ref();
+                    if !syncing.is_some_and(|syncing| Arc::ptr_eq(&syncing.0, &begun)) {
+                        return Err("it plays something else now".to_owned());
+                    }
+                    block.syncing = None;
+                    block.synced(found, subtitles, cx)
+                })
+                .unwrap_or_else(|_| Err(CLOSED.to_owned()));
+            // No one may be waiting.
+            let _ = tell.send(done);
+        })
+        .detach();
+        Ok(cx
+            .background_spawn(async move { told.await.unwrap_or_else(|_| Err(CLOSED.to_owned())) }))
+    }
+
+    /// What `sync_subtitles` fits, or why it can't.
+    fn sync_job(&self) -> Result<Job, &'static str> {
+        let player = self.playback.local();
+        let Source::File(path) = player.source() else {
+            return Err("Can't sync a stream's subtitles");
+        };
+        if self.syncing.is_some() {
+            return Err("Already syncing subtitles");
+        }
+        let info = player.info().ok_or("Not open yet")?;
+        Job::of(path, &info)
+    }
+
+    /// Show subtitle track `index` as `found` fits it, if it still shows;
+    /// a note says what it found, or why not.
+    fn synced(
+        &mut self,
+        found: Result<Fit, String>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<Fit, String> {
+        let showing = self
+            .playback
+            .local()
+            .info()
+            .and_then(|info| info.subtitle_track);
+        if showing != Some(index) {
+            return Err("other subtitles show now".to_owned());
+        }
+        let fit = match found {
+            Ok(fit) => fit,
+            Err(why) => {
+                self.note(format!("Can't sync subtitles: {why}"), cx);
+                return Err(why);
+            }
+        };
+        self.sync_to(fit, cx);
+        Ok(fit)
+    }
+
+    /// Show subtitles where `fit` puts them: at its speed, then its offset
+    /// as their delay.
+    pub fn sync_to(&mut self, fit: Fit, cx: &mut Context<Self>) {
+        self.playback.set_subtitle_speed(fit.speed);
+        self.playback
+            .set_subtitle_delay(to_milliseconds(fit.offset));
+        self.send_cast_changes(cx);
+        let note = format!("Subtitles synced: {}", sync_text(fit.speed, fit.offset));
+        self.note_change(note, cx);
+    }
+
+    /// Show subtitles at their own times again: as they're timed, and with
+    /// no delay.
+    pub fn reset_subtitle_sync(&mut self, cx: &mut Context<Self>) {
+        if self.has_subtitles() {
+            self.playback.set_subtitle_speed(Speed::AsTimed);
+        }
+        self.set_subtitle_delay(0.0, cx);
+    }
+
     /// Show subtitles `delay` seconds after their times (negative: before).
     pub fn set_subtitle_delay(&mut self, delay: f64, cx: &mut Context<Self>) {
         if !self.has_subtitles() {
@@ -45,6 +221,25 @@ impl Block {
             delay_text(self.playback.local().subtitle_delay())
         );
         self.note_change(note, cx);
+    }
+}
+
+/// Why subtitles weren't fitted, as a note says it.
+fn unfit_text(unfit: Unfit) -> &'static str {
+    match unfit {
+        Unfit::FewLines => "too few lines to tell",
+        Unfit::NoSpeech => "too little speech to fit them to",
+        Unfit::NoMatch => "they don't match the speech",
+    }
+}
+
+/// Subtitles' speed and delay, as a note and the console say them:
+/// `+1.2 s`, or `25 → 23.976 fps, −300 ms`.
+pub(super) fn sync_text(speed: Speed, delay: f64) -> String {
+    let delay = delay_text(delay);
+    match speed.text() {
+        Some(speed) => format!("{speed}, {delay}"),
+        None => delay,
     }
 }
 
@@ -73,3 +268,7 @@ fn delay_text(seconds: f64) -> String {
 #[cfg(test)]
 #[path = "tests/sync.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/sync_samples.rs"]
+mod samples;

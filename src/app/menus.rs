@@ -431,6 +431,7 @@ fn subtitles_menu(state: &MenuState) -> Menu {
             "block.subtitles.earlier",
             "block.subtitles.later",
             "block.subtitles.reset_delay",
+            "block.subtitles.sync",
         ],
         state,
     ));

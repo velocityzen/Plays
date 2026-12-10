@@ -80,6 +80,8 @@ GPU-accelerated UI framework.
 - Subtitle and sound files added from anywhere, kept with the video
 - Preferred audio and subtitle languages
 - Audio and subtitle delay, carried on to the next file
+- Subtitles synced to the speech in the sound, also those timed for
+  another frame rate
 
 ### Screens and sound
 

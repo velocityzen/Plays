@@ -429,8 +429,8 @@ fn first_frames(cast: &crate::Cast) -> Vec<(f64, Vec<Vec<u8>>)> {
         .collect()
 }
 
-/// Drawn in later than their times, bitmap subtitles show that much
-/// later: past the clip's end, not at all.
+/// Drawn in later than their times, or slower, bitmap subtitles show that
+/// much later: past the clip's end, not at all.
 #[test]
 fn draws_bitmap_subtitles_later_than_their_times() {
     let profile = Profile {
@@ -441,12 +441,21 @@ fn draws_bitmap_subtitles_later_than_their_times() {
     let mut request = CastRequest::new(Source::File(fixture("clip-dvdsub.mkv")), profile.clone());
     request.subtitles = Some(SubtitleSource::Track(2));
     request.subtitle_delay = 5.0;
-    let late = server.add(request, LOCALHOST).unwrap();
+    let late = server.add(request.clone(), LOCALHOST).unwrap();
     assert_eq!(late.plan().subtitles, Some(SubtitleSource::Track(2)));
+    // Their times multiplied by 20 instead.
+    request.subtitle_delay = 0.0;
+    request.subtitle_speed = 20.0;
+    let slow = server.add(request, LOCALHOST).unwrap();
     let plain = dvd_cast(&server, profile, false);
-    let (late, plain) = (first_frames(&late), first_frames(&plain));
+    let (late, slow, plain) = (
+        first_frames(&late),
+        first_frames(&slow),
+        first_frames(&plain),
+    );
     assert_eq!(late.len(), plain.len());
-    for ((time, with), (_, without)) in late.iter().zip(&plain) {
+    assert_eq!(slow.len(), plain.len());
+    for ((time, with), (_, without)) in late.iter().chain(&slow).zip(plain.iter().cycle()) {
         let apart = with[0]
             .iter()
             .zip(&without[0])
@@ -687,9 +696,9 @@ fn draws_text_subtitles_into_video_it_would_copy_if_always() {
     cx.quit();
 }
 
-/// Drawn in, text subtitles show as late as they're delayed, from the
-/// media's start however late it starts, and where a script places them;
-/// bitmaps are drawn as bitmaps.
+/// Drawn in, text subtitles show as late as they're delayed and slowed,
+/// from the media's start however late it starts, and where a script
+/// places them; bitmaps are drawn as bitmaps.
 #[test]
 fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
     let cx = gpui::TestAppContext::with_native_text();
@@ -709,6 +718,13 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
     // Later than their times: past the clip's end, not at all.
     let late = cast(clip.clone(), Some(&track), 5.0);
     assert!(first_frames(&late) == plain, "past the end");
+    // Their times multiplied by 20, past the clip's end too.
+    let mut request = CastRequest::new(Source::File(clip.clone()), too_small());
+    request.subtitles = Some(track.clone());
+    request.text = Some(text_drawing(&cx, false));
+    request.subtitle_speed = 20.0;
+    let slow = server.add(request, LOCALHOST).unwrap();
+    assert!(first_frames(&slow) == plain, "slowed past the end");
     let bitmaps = cast(fixture("clip-dvdsub.mkv"), Some(&track), 0.0);
     assert!(
         first_frames(&bitmaps) == first_frames(&dvd_cast(&server, too_small(), true)),

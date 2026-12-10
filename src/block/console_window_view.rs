@@ -21,6 +21,7 @@ use crate::api::Run;
 use crate::api::commands::video;
 use crate::id::Id;
 use crate::media::decoder::MediaInfo;
+use crate::media::fitting::Speed;
 use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::tracks::TrackKind;
 use crate::player_window::float_with_players;
@@ -296,7 +297,7 @@ impl ConsoleWindowView {
                     "block.subtitles.later",
                     "block.subtitles.reset_delay",
                 ],
-                state.subtitle_delay != 0.0,
+                state.subtitle_delay != 0.0 || state.subtitle_speed != Speed::AsTimed,
             ),
         };
         let [earlier, shown, later, reset] = ids;
@@ -440,6 +441,7 @@ impl ConsoleWindowView {
 struct State {
     audio_delay: f64,
     subtitle_delay: f64,
+    subtitle_speed: Speed,
     fit: VideoFit,
     aspect: Option<Ratio>,
     crop: Option<Ratio>,
@@ -452,6 +454,7 @@ impl State {
         Self {
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
+            subtitle_speed: player.subtitle_speed(),
             fit: block.fit(),
             aspect: adjustments.aspect,
             crop: adjustments.crop,

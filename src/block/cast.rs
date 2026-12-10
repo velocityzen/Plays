@@ -228,6 +228,7 @@ impl Block {
         Changes {
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
+            subtitle_speed: player.subtitle_speed().ratio(),
             adjustments: info
                 .and_then(|info| picture_adjustments(&self.adjustments, info, settings)),
             tone: self.tone_mapping(),

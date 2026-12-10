@@ -291,6 +291,7 @@ pub(super) fn media_info(
         video_details: video.map(|v| VideoDetails::of(&v.decoder)),
         audio_details: audio.map(|a| AudioDetails::of(&a.decoder)),
         chapters,
+        start: offset,
     }
 }
 

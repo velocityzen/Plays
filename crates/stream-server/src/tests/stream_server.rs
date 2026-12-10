@@ -1276,6 +1276,23 @@ fn serves_subtitles_later_or_earlier_than_their_times() {
         get(&delayed(-1.5).srt_url().unwrap()).text(),
         "1\n00:00:00,000 --> 00:00:00,400\nSecond\n\n"
     );
+
+    // At a speed, then delayed.
+    let mut request = CastRequest::new(Source::File(fixture("clip.mp4")), Profile::default());
+    request.subtitles = Some(SubtitleSource::File {
+        path: fixture("clip.srt"),
+        stream: 0,
+        encoding: None,
+        class: None,
+    });
+    request.subtitle_speed = 1.5;
+    request.subtitle_delay = -0.1;
+    let sped = server.add(request, LOCALHOST).unwrap();
+    assert_eq!(
+        get(&sped.srt_url().unwrap()).text(),
+        "1\n00:00:00,200 --> 00:00:01,400\nFirst\n\n\
+         2\n00:00:01,700 --> 00:00:02,750\nSecond\n\n"
+    );
 }
 
 /// A cast of `name` with its sound `delay` seconds after its picture.

@@ -8,6 +8,7 @@ use gpui::Context;
 use super::Block;
 use crate::media::decoder::MediaInfo;
 use crate::media::details::{AudioDetails, VideoDetails};
+use crate::media::fitting::Speed;
 use crate::media::picture::Frame;
 use crate::media::player::PlaybackStats;
 use crate::media::raw::Developed;
@@ -76,6 +77,7 @@ impl Block {
             output_rate: player.mixer().map(|mixer| mixer.sample_rate()),
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
+            subtitle_speed: player.subtitle_speed(),
             buffering: player.is_buffering(),
             network: player.is_network(),
         })
@@ -94,6 +96,8 @@ pub(in crate::block) struct Facts<'a> {
     pub(in crate::block) output_rate: Option<u32>,
     pub(in crate::block) audio_delay: f64,
     pub(in crate::block) subtitle_delay: f64,
+    /// What the subtitles' times are multiplied by before their delay.
+    pub(in crate::block) subtitle_speed: Speed,
     pub(in crate::block) buffering: bool,
     pub(in crate::block) network: bool,
 }
@@ -291,7 +295,8 @@ fn audio_rows(facts: &Facts, info: &MediaInfo, audio: &AudioDetails) -> Vec<Row>
     rows
 }
 
-/// The subtitles showing, and their delay.
+/// The subtitles showing, and their delay; and their speed, where they're
+/// sped up or slowed down.
 fn subtitle_rows(facts: &Facts, info: &MediaInfo) -> Option<Vec<Row>> {
     let subtitles = info
         .subtitle_track
@@ -302,10 +307,14 @@ fn subtitle_rows(facts: &Facts, info: &MediaInfo) -> Option<Vec<Row>> {
             .tracks(TrackKind::Subtitle)
             .position(|t| t.index == track.index)
             .map_or(1, |at| at + 1);
-        vec![
+        let speed = facts.subtitle_speed.text().map(|speed| ("Speed", speed));
+        [
             ("Subtitles", joined([track.label(number), track.detail()])),
             (DELAY, seconds(facts.subtitle_delay, 1)),
         ]
+        .into_iter()
+        .chain(speed)
+        .collect()
     })
 }
 

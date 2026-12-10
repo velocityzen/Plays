@@ -434,6 +434,28 @@ fn delays_reach_the_device_and_stay_with_the_block(cx: &mut TestAppContext) {
     });
     assert!((audio - 0.05).abs() < 1e-6 && (subtitles - 0.1).abs() < 1e-6);
     assert!(stays_here(window, &mut cx).is_empty());
+
+    // Synced to a speed too.
+    use crate::media::fitting::{Fit, Speed, speeds};
+    let speed = speeds()
+        .into_iter()
+        .find(|speed| {
+            matches!(
+                speed,
+                Speed::Rates {
+                    from: "25",
+                    to: "23.976",
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    view.update(&mut cx, |view, cx| {
+        view.sync_to(Fit { speed, offset: 0.1 }, cx);
+    });
+    wait(&mut cx, "it to load again", |_| {
+        loads(&fake, &tv).len() == 4
+    });
 }
 
 /// Set before the block casts, a delay goes with it from the first: the

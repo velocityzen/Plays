@@ -271,3 +271,36 @@ fn timed_text_a_remux_moved_to_the_top_shows_at_the_bottom() {
         assert!(rect[1] > 0.8 && rect[3] == 1.0, "{:?}: {rect:?}", text.text);
     }
 }
+
+/// Lines read whole from pictures: one with no end ending as the next
+/// starts, those that only clear the screen left out, those whose
+/// packets come out of time order in order, and a last one with nothing
+/// after it to end it left out.
+#[test]
+fn reads_the_lines_of_pictures_that_show() {
+    let stop = AtomicBool::new(false);
+    let read = |name, stream| {
+        sample(name).map(|path| lines((&path, stream), &Video::default(), 0.0, &stop).unwrap())
+    };
+    // A picture, then one clearing it.
+    if let Some(read) = read("supsample.mkv", 1) {
+        assert_eq!(read, [(1.001, 9.009)]);
+    }
+    // 36 pages of pictures, each 15 seconds long, and 10 that clear them.
+    if let Some(read) = read("dvbsubtest_filter.ts", 2) {
+        assert_eq!(read.len(), 36);
+        assert!(
+            read.iter()
+                .all(|(start, end)| (end - start - 15.0).abs() < 1e-6),
+            "{read:?}"
+        );
+    }
+    if let Some(read) = read("vobsub.idx", 0) {
+        assert_eq!(read.len(), 43);
+        assert!(read.is_sorted_by(|a, b| a.0 <= b.0), "{read:?}");
+        assert_eq!(read[..2], [(132.499, 137.459), (147.355, 152.088)]);
+    }
+    if let Some(read) = read("pgs_sub.sup", 0) {
+        assert_eq!(read, []);
+    }
+}

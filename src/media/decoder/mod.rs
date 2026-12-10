@@ -115,6 +115,14 @@ pub enum Command {
         /// Its number, as `Shared::select_forced` gave it.
         pick: u64,
     },
+    /// Play the video's own subtitles read whole, as a file's are, or as
+    /// the demuxer reads them: to show sooner than their packets come, as
+    /// those timed for another frame rate do.
+    Whole {
+        whole: bool,
+        /// Its number, as `Shared::select_whole` gave it.
+        pick: u64,
+    },
     Stop,
 }
 
@@ -161,6 +169,9 @@ pub struct MediaInfo {
     pub audio_details: Option<AudioDetails>,
     /// The file's parts, in order, as its chapters say.
     pub chapters: Vec<Chapter>,
+    /// Where the media starts in the file, in its timestamps: what its
+    /// tracks' times are taken from.
+    pub start: f64,
 }
 
 impl MediaInfo {
@@ -515,6 +526,7 @@ fn decode_until_stopped(
         let Some(Received { seek, selects }) = receive(commands) else {
             return;
         };
+        decoders.start = session.start_offset();
         for select in selects {
             match select {
                 Select::Track(kind, index, pick) => {
@@ -522,6 +534,9 @@ fn decode_until_stopped(
                 }
                 Select::Forced(alone, pick) => {
                     decoders.show_forced(alone, pick, demuxer, shared, name);
+                }
+                Select::Whole(whole, pick) => {
+                    decoders.read_whole(whole, pick, demuxer, shared, name);
                 }
                 Select::Add(tracks) => decoders.add(&tracks),
             }
@@ -584,6 +599,7 @@ struct Received {
 enum Select {
     Track(TrackKind, Option<usize>, u64),
     Forced(bool, u64),
+    Whole(bool, u64),
     Add(Vec<Track>),
 }
 
@@ -606,6 +622,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
                     selects.push(Select::Track(kind, index, pick));
                 }
                 Command::Forced { alone, pick } => selects.push(Select::Forced(alone, pick)),
+                Command::Whole { whole, pick } => selects.push(Select::Whole(whole, pick)),
                 Command::Add { tracks } => selects.push(Select::Add(tracks)),
             }
             command = match commands.try_recv() {
@@ -854,10 +871,12 @@ fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxe
             Some(file) => {
                 let now = shared.clock().now();
                 let until = shared.subtitles().cue_time(now) + SUBTITLE_FILE_AHEAD;
+                // A file's times start with the video's; the video's own,
+                // read whole, where the media starts in it.
+                let start = file.start();
                 while let Some(due) = file.next(until) {
                     progressed = true;
-                    // Its times start with the video's.
-                    due.cues(s, 0.0, |cue| decoded.push(cue));
+                    due.cues(s, start, |cue| decoded.push(cue));
                 }
             }
             None => {

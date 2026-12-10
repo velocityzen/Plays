@@ -329,6 +329,22 @@ fn serves_the_media_again_for_other_delays() {
         .unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0, 1.0]);
     assert_eq!(worker.cast.request().subtitle_delay, -2.0);
+
+    // Subtitles sped up are served again so.
+    let sped = Changes {
+        subtitle_delay: -2.0,
+        subtitle_speed: 25.0 / (24000.0 / 1001.0),
+        ..delayed
+    };
+    worker.apply(changes(sped)).unwrap();
+    assert_eq!(loaded_from(&fake, &device), [0.0, 1.0, 1.0, 1.0]);
+    assert_eq!(worker.cast.request().subtitle_speed, sped.subtitle_speed);
+    worker.apply(changes(sped)).unwrap();
+    assert_eq!(
+        loaded_from(&fake, &device),
+        [0.0, 1.0, 1.0, 1.0],
+        "sped already"
+    );
 }
 
 /// A device that takes only files gets the media as it is: asked to
@@ -346,6 +362,7 @@ fn leaves_media_it_cant_change_as_it_is() {
     let asked = Changes {
         audio_delay: 0.5,
         subtitle_delay: 0.0,
+        subtitle_speed: 1.0,
         adjustments: Some(Adjustments {
             turns: 1,
             ..Adjustments::default()

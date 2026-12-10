@@ -22,6 +22,7 @@ use crate::audio::OutputLease;
 use crate::id::Id;
 use crate::media::added::Added;
 use crate::media::decoder::MediaInfo;
+use crate::media::fitting::Speed;
 use crate::media::framing::{Adjustments, Framing};
 use crate::media::picking::{Carried, Picked, Wanted};
 use crate::media::picture::SharedTone;
@@ -122,6 +123,8 @@ pub struct Block {
     osd: Option<(Osd, Instant)>,
     /// The subtitles hidden with a shortcut, to show again.
     hidden_subtitles: Option<usize>,
+    /// Its subtitles being fitted to its sound, stopped as it's let go.
+    pub(super) syncing: Option<sync::Syncing>,
     /// The tracks picked in its file, since it opened or before, as
     /// `progress` keeps them for it.
     picked: Picked,
@@ -307,6 +310,7 @@ impl Block {
             over_video: settings.over_video,
             osd: None,
             hidden_subtitles: None,
+            syncing: None,
             picked,
             added,
             carried: Carried::default(),
@@ -554,7 +558,10 @@ impl Block {
             .as_deref()
             .map_or(&[][..], |info| info.tracks.as_slice());
         self.carried = std::mem::take(&mut self.carried).on(self.picked, tracks);
-        let delays = (player.audio_delay(), player.subtitle_delay());
+        let delays = (
+            player.audio_delay(),
+            (player.subtitle_delay(), player.subtitle_speed()),
+        );
         let wanted = wanted(&source, cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
@@ -595,6 +602,7 @@ impl Block {
         self.playback.set_muted(muted);
         self.scrub = None;
         self.hidden_subtitles = None;
+        self.syncing = None;
         self.osd = None;
         self.stays = false;
         if let Some(device) = casting {
@@ -604,16 +612,21 @@ impl Block {
         cx.notify();
     }
 
-    /// Hear and show its file `delays` (audio's, subtitles') late, as the
-    /// one it played before was, where this one has none of its own.
-    fn carry_delays(&mut self, (audio, subtitles): (f64, f64)) {
+    /// Hear and show its file `delays` (audio's, subtitles' with their
+    /// speed) late, as the one it played before was, where this one has
+    /// none of its own.
+    fn carry_delays(&mut self, (audio, (subtitles, speed)): (f64, (f64, Speed))) {
         let player = self.playback.local();
-        let own = (player.audio_delay(), player.subtitle_delay());
+        let own = (
+            player.audio_delay(),
+            (player.subtitle_delay(), player.subtitle_speed()),
+        );
         if own.0 == 0.0 {
             self.playback.set_audio_delay(audio);
         }
-        if own.1 == 0.0 {
+        if own.1 == (0.0, Speed::AsTimed) {
             self.playback.set_subtitle_delay(subtitles);
+            self.playback.set_subtitle_speed(speed);
         }
     }
 
@@ -687,6 +700,7 @@ impl Block {
                 picture: self.adjustments,
                 audio_delay: player.audio_delay(),
                 subtitle_delay: player.subtitle_delay(),
+                subtitle_speed: player.subtitle_speed(),
                 added: self.added.clone(),
             },
         })
@@ -703,6 +717,7 @@ impl Block {
         self.adjustments = kept.picture;
         self.playback.set_audio_delay(kept.audio_delay);
         self.playback.set_subtitle_delay(kept.subtitle_delay);
+        self.playback.set_subtitle_speed(kept.subtitle_speed);
         let Some(position) = position else {
             return;
         };

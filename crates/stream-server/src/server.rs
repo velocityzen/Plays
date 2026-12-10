@@ -49,8 +49,12 @@ pub struct CastRequest {
     /// Seconds the sound plays after the picture (negative: before it),
     /// where the media isn't sent as it is.
     pub audio_delay: f64,
-    /// Seconds subtitles show after their times (negative: before them).
+    /// Seconds subtitles show after their times (negative: before them),
+    /// once `subtitle_speed` has moved them.
     pub subtitle_delay: f64,
+    /// What subtitles' times are multiplied by to show: 1 as they're
+    /// timed, another for those timed for a video of another frame rate.
+    pub subtitle_speed: f64,
     /// What's done to the picture, where the video can be re-encoded for
     /// it.
     pub adjustments: Option<Adjustments>,
@@ -78,6 +82,7 @@ impl CastRequest {
             subtitles: None,
             audio_delay: 0.0,
             subtitle_delay: 0.0,
+            subtitle_speed: 1.0,
             adjustments: None,
             tone: ToneMapping::default(),
             text: None,
@@ -230,6 +235,7 @@ impl Server {
             plan,
             segment,
             subtitle_delay: request.subtitle_delay,
+            subtitle_speed: request.subtitle_speed,
             hvcc,
             text,
         });
@@ -500,28 +506,29 @@ struct Delayed {
     /// The cues they were delayed from, held weakly: while they're read,
     /// more are added to them in place where nothing else holds them.
     from: Weak<Vec<Cue>>,
-    by: f64,
+    /// The delay and speed.
+    by: (f64, f64),
     cues: Arc<Vec<Cue>>,
 }
 
 impl Subtitles {
-    /// `cues` delayed `delay` seconds: as they were last, if they're the
-    /// cues delayed then, by as much.
-    fn delayed(&self, cues: Arc<Vec<Cue>>, delay: f64) -> Arc<Vec<Cue>> {
-        if delay == 0.0 {
+    /// `cues` at `speed`, then delayed `delay` seconds: as they were last,
+    /// if they're the cues delayed then, by as much.
+    fn delayed(&self, cues: Arc<Vec<Cue>>, delay: f64, speed: f64) -> Arc<Vec<Cue>> {
+        if (delay, speed) == (0.0, 1.0) {
             return cues;
         }
         let mut kept = lock(&self.delayed);
         if let Some(kept) = &*kept
             && std::ptr::eq(kept.from.as_ptr(), Arc::as_ptr(&cues))
-            && kept.by == delay
+            && kept.by == (delay, speed)
         {
             return Arc::clone(&kept.cues);
         }
-        let delayed = Arc::new(subtitles::delayed(&cues, delay));
+        let delayed = Arc::new(subtitles::delayed(&cues, delay, speed));
         *kept = Some(Delayed {
             from: Arc::downgrade(&cues),
-            by: delay,
+            by: (delay, speed),
             cues: Arc::clone(&delayed),
         });
         delayed
@@ -819,9 +826,9 @@ impl CastState {
                 None => Response::status(404),
             });
         }
-        let delay = self.media.subtitle_delay;
+        let (delay, speed) = (self.media.subtitle_delay, self.media.subtitle_speed);
         let delayed = |cues: Result<Arc<Vec<Cue>>, String>| match cues {
-            Ok(cues) => Ok(subtitles.delayed(cues, delay)),
+            Ok(cues) => Ok(subtitles.delayed(cues, delay, speed)),
             Err(err) => {
                 log::warn!("can't serve subtitles: {err}");
                 Err(Response::status(500))

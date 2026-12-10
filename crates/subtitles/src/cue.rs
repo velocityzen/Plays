@@ -948,11 +948,13 @@ fn forget(orders: &mut HashMap<i32, usize>, cue: &Cue) {
 
 /// Cues decoded around the playhead, for the subtitle track playing. Seeks
 /// keep them.
-#[derive(Default)]
 pub struct CueQueue {
     /// How much later than their times cues show, in seconds (negative:
-    /// earlier).
+    /// earlier), once `speed` has moved them.
     pub delay: f64,
+    /// What cues' times are multiplied by to show: other than 1 for those
+    /// timed for a video of another frame rate. More than 0.
+    speed: f64,
     /// In start order.
     cues: Vec<Cue>,
     /// How many of them wait for an end, none starting before `open_from`:
@@ -969,7 +971,37 @@ pub struct CueQueue {
     gathered: Vec<Arc<CueContent>>,
 }
 
+impl Default for CueQueue {
+    fn default() -> Self {
+        Self {
+            delay: 0.0,
+            speed: 1.0,
+            cues: Vec::new(),
+            open: 0,
+            open_from: 0.0,
+            orders: HashMap::new(),
+            shown: Showing::default(),
+            gathered: Vec::new(),
+        }
+    }
+}
+
 impl CueQueue {
+    /// What cues' times are multiplied by to show.
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Multiply cues' times by `speed` to show them, one that isn't more
+    /// than 0, or isn't a number, taken as 1.
+    pub fn set_speed(&mut self, speed: f64) {
+        self.speed = if speed > 0.0 && speed.is_finite() {
+            speed
+        } else {
+            1.0
+        };
+    }
+
     /// Forget every cue, for another track.
     pub fn clear(&mut self) {
         self.cues.clear();
@@ -1089,7 +1121,7 @@ impl CueQueue {
 
     /// The time on the cues' own timeline when the playhead is at `time`.
     pub fn cue_time(&self, time: f64) -> f64 {
-        time - self.delay
+        (time - self.delay) / self.speed
     }
 
     /// Forget cues that have been over for a while with the playhead at

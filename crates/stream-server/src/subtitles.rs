@@ -845,14 +845,16 @@ fn cast(text: Option<Text>) -> Option<Text> {
     Some(text)
 }
 
-/// `cues`, each shown `delay` seconds after its time (negative: before);
-/// those that would be over before the start go.
-pub(crate) fn delayed(cues: &[Cue], delay: f64) -> Vec<Cue> {
+/// `cues`, each at its time multiplied by `speed`, then `delay` seconds
+/// after that (negative: before); those that would be over before the
+/// start go.
+pub(crate) fn delayed(cues: &[Cue], delay: f64, speed: f64) -> Vec<Cue> {
+    let time = |time: f64| time * speed + delay;
     cues.iter()
-        .filter(|cue| cue.end + delay > 0.0)
+        .filter(|cue| time(cue.end) > 0.0)
         .map(|cue| Cue {
-            start: (cue.start + delay).max(0.0),
-            end: cue.end + delay,
+            start: time(cue.start).max(0.0),
+            end: time(cue.end),
             ..cue.clone()
         })
         .collect()

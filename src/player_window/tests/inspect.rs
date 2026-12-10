@@ -353,6 +353,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "picked": {"video": 1, "audio": 1, "subtitles": 1},
         "forced_subtitles": false,
         "delays": {"audio": 0.05, "subtitles": -0.1},
+        "subtitle_speed": null,
         "picture": {
             "turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9", "fit": "fill",
             "upscaling": "nearest", "tone_mapping": "reinhard",

@@ -53,8 +53,11 @@ pub(crate) struct Media {
     pub kind: Segments,
     /// How long segments are, about, in seconds.
     pub segment: f64,
-    /// Seconds subtitles drawn in show after their times.
+    /// Seconds subtitles drawn in show after their times, once
+    /// `subtitle_speed` has moved them.
     pub subtitle_delay: f64,
+    /// What subtitles' times are multiplied by to show.
+    pub subtitle_speed: f64,
     /// The copied video's HEVC record with the parameter sets its first
     /// keyframe carries, where its own lacks them: fragmented MP4's `hvc1`
     /// and `dvh1` say it has them.

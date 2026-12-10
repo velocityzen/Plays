@@ -50,8 +50,9 @@ pub(super) struct Pipeline {
     lengths: Lengths,
     /// Each output stream's latest time, for packets that have none.
     times: Vec<f64>,
-    /// Seconds bitmap subtitles drawn in show after their times.
-    subtitle_delay: f64,
+    /// Seconds subtitles drawn in show after their times, and what their
+    /// times are multiplied by first.
+    subtitles: (f64, f64),
     /// Packets read before reads fail, from `BREAKS`.
     #[cfg(test)]
     reads_left: Option<usize>,
@@ -189,7 +190,7 @@ impl Pipeline {
             tracks,
             lengths: Lengths::new(count),
             times: vec![0.0; count],
-            subtitle_delay: media.subtitle_delay,
+            subtitles: (media.subtitle_delay, media.subtitle_speed),
             #[cfg(test)]
             reads_left: {
                 let location = media.source.location();
@@ -282,7 +283,7 @@ impl Pipeline {
             ..
         } = &mut self.tracks[track];
         let (output, time_base, shift) = (*output, *time_base, *shift);
-        let subtitle_delay = self.subtitle_delay;
+        let subtitles = self.subtitles;
         match work {
             Work::CopyVideo {
                 started,
@@ -293,7 +294,7 @@ impl Pipeline {
                 made.extend(copy_audio(packet, started, *from, time_base, shift));
             }
             Work::Video(video) => {
-                reencode_video(video, packet, time_base, subtitle_delay, &mut made)?;
+                reencode_video(video, packet, time_base, subtitles, &mut made)?;
             }
             Work::Audio {
                 decoder,
@@ -343,13 +344,14 @@ type Made = (Option<f64>, bool, Option<i64>, Packet);
 /// Decode a packet of `video`'s track (or, with `None`, the end of it),
 /// its time in `time_base`, and encode each frame from where it's
 /// re-encoded from again into `made`: adjusted and fitted, its subtitles
-/// drawn in `subtitle_delay` late, a keyframe where it's the first or one
-/// is due, each frame's pts after the last's.
+/// drawn in at their times multiplied by `speed`, then `delay` late, a
+/// keyframe where it's the first or one is due, each frame's pts after the
+/// last's.
 fn reencode_video(
     video: &mut VideoWork,
     packet: Option<Packet>,
     time_base: f64,
-    subtitle_delay: f64,
+    (delay, speed): (f64, f64),
     made: &mut Vec<Made>,
 ) -> Result<(), Error> {
     let VideoWork {
@@ -382,11 +384,13 @@ fn reencode_video(
         };
         *last = Some(pts);
         let frame = prepared(encoder, &mut decoded, adjustments.as_ref(), *fitted)?;
+        // Where the subtitles are on their own timeline.
+        let cue_time = (time - delay) / speed;
         if let Some(overlay) = overlay {
-            overlay.draw(encoder.layer(), time - subtitle_delay);
+            overlay.draw(encoder.layer(), cue_time);
         }
         if let Some(text) = text {
-            text.draw(encoder.layer(), time - subtitle_delay);
+            text.draw(encoder.layer(), cue_time);
         }
         encoder.encode(frame, pts, *first || due)?;
         *first = false;

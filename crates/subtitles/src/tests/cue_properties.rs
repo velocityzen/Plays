@@ -138,6 +138,7 @@ enum Step {
     Push(f64, Option<f64>, Option<char>),
     Seek(f64, f64),
     Delay(f64),
+    Speed(f64),
     Show(f64),
 }
 
@@ -171,7 +172,18 @@ fn step(tc: &TestCase) -> Step {
                 _ => Step::Seek(from, tc.draw(quarters(480))),
             }
         }
-        5 => Step::Delay(tc.draw(quarters(40)) - 5.0),
+        5 => match tc.draw(gs::booleans()) {
+            true => Step::Delay(tc.draw(quarters(40)) - 5.0),
+            // 25 frames a second to 23.976, and back; one as it's timed;
+            // and none or less, which is taken as one.
+            false => Step::Speed(tc.draw(gs::sampled_from(vec![
+                25.0 / (24000.0 / 1001.0),
+                24000.0 / 1001.0 / 25.0,
+                1.0,
+                0.0,
+                -2.0,
+            ]))),
+        },
         _ => {
             // Often where the cues that start together show.
             let most = if tc.draw(gs::booleans()) { 16 } else { 480 };
@@ -181,13 +193,18 @@ fn step(tc: &TestCase) -> Step {
 }
 
 /// A queue as a list: each cue's start, end and letter, in start order.
-#[derive(Default)]
 struct Model {
     delay: f64,
+    speed: f64,
     cues: Vec<(f64, Option<f64>, char)>,
 }
 
 impl Model {
+    /// The cues' time with the playhead at `time`.
+    fn time(&self, time: f64) -> f64 {
+        (time - self.delay) / self.speed
+    }
+
     fn push(&mut self, start: f64, end: Option<f64>, letter: Option<char>) {
         for cue in &mut self.cues {
             if cue.1.is_none() && cue.0 < start {
@@ -211,7 +228,7 @@ impl Model {
     }
 
     fn seek(&mut self, from: f64, to: f64) {
-        let (from, to) = (from - self.delay, to - self.delay);
+        let (from, to) = (self.time(from), self.time(to));
         for cue in &mut self.cues {
             let known = cue.0.max(from);
             if cue.1.is_none() && to > known {
@@ -221,7 +238,7 @@ impl Model {
     }
 
     fn show(&mut self, time: f64) -> String {
-        let time = time - self.delay;
+        let time = self.time(time);
         self.cues.retain(|&(start, end, _)| {
             end.is_none_or(|end| end > time - KEEP) && start < time + KEEP
         });
@@ -236,7 +253,11 @@ impl Model {
 #[hegel::test]
 fn the_cues_showing_are_those_whose_time_it_is(tc: TestCase) {
     let mut queue = CueQueue::default();
-    let mut model = Model::default();
+    let mut model = Model {
+        delay: 0.0,
+        speed: 1.0,
+        cues: Vec::new(),
+    };
     for step in tc.draw(gs::vecs(step()).min_size(4).max_size(32)) {
         match step {
             Step::Push(start, end, letter) => {
@@ -256,6 +277,11 @@ fn the_cues_showing_are_those_whose_time_it_is(tc: TestCase) {
             Step::Delay(delay) => {
                 queue.delay = delay;
                 model.delay = delay;
+            }
+            Step::Speed(speed) => {
+                queue.set_speed(speed);
+                model.speed = if speed > 0.0 { speed } else { 1.0 };
+                assert_eq!(queue.speed(), model.speed);
             }
             Step::Show(time) => {
                 let shown: String = queue

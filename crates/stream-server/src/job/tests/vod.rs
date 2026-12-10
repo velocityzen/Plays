@@ -120,6 +120,7 @@ fn unindexed() -> (Media, Timeline) {
         plan,
         segment: 2.0,
         subtitle_delay: 0.0,
+        subtitle_speed: 1.0,
         hvcc: None,
         text: None,
     };

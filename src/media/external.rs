@@ -433,6 +433,8 @@ pub struct Video {
 pub struct SubtitleFile {
     held: Held,
     next: usize,
+    /// Where its times start, in its own timestamps.
+    start: f64,
 }
 
 /// What a subtitle file holds, read.
@@ -542,6 +544,7 @@ impl SubtitleFile {
             Self {
                 held: Held::Packets(packets),
                 next: 0,
+                start: 0.0,
             },
         ))
     }
@@ -564,6 +567,7 @@ impl SubtitleFile {
         Ok(Self {
             held: Held::Cues(cues),
             next: 0,
+            start: 0.0,
         })
     }
 
@@ -590,7 +594,29 @@ impl SubtitleFile {
         Ok(Self {
             held: Held::Cues(cues),
             next: 0,
+            start: 0.0,
         })
+    }
+
+    /// Its times taken from `start` on, a time in its own timestamps: a
+    /// video's subtitles, read whole, from where the video starts.
+    pub fn starting_at(mut self, start: f64) -> Self {
+        let shift = start - self.start;
+        match &mut self.held {
+            Held::Packets(packets) => packets.iter_mut().for_each(|(due, _)| *due -= shift),
+            Held::Cues(cues) => cues.iter_mut().for_each(|(start, end, _)| {
+                *start -= shift;
+                *end = end.map(|end| end - shift);
+            }),
+        }
+        self.start = start;
+        self
+    }
+
+    /// Where its times start, in its own timestamps: what its packets'
+    /// are decoded from.
+    pub fn start(&self) -> f64 {
+        self.start
     }
 
     /// When what's at `at` is due, in seconds.
@@ -627,6 +653,41 @@ impl SubtitleFile {
     }
 }
 
+/// The lines of stream `stream` of the file at `path`, read whole, each
+/// its start and end on the media's timeline, its times from `start` on,
+/// in its timestamps: what shows, not what only clears the screen, one
+/// with no end ending as the next starts. Fails once `stop` is set.
+pub fn lines(
+    (path, stream): (&Path, usize),
+    video: &Video,
+    start: f64,
+    stop: &AtomicBool,
+) -> Result<Vec<(f64, f64)>> {
+    let (mut decoder, file) = SubtitleFile::open((path, stream), 0, video, stop)?;
+    let mut file = file.starting_at(start);
+    let mut cues = Vec::new();
+    while let Some(due) = file.next(f64::INFINITY) {
+        if stop.load(Ordering::Relaxed) {
+            bail!("no longer wanted");
+        }
+        due.cues(&mut decoder, start, |cue| {
+            cues.push((cue.start, cue.end, cue.content.is_some()))
+        });
+    }
+    cues.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let ends = cues
+        .iter()
+        .skip(1)
+        .map(|&(next, _, _)| Some(next))
+        .chain([None]);
+    Ok(cues
+        .iter()
+        .zip(ends)
+        .filter(|((_, _, shows), _)| *shows)
+        .filter_map(|(&(start, end, _), next)| Some((start, end.or(next)?)))
+        .collect())
+}
+
 /// When `packet` is sent, in seconds of `time_base`.
 fn sent(packet: &Packet, time_base: f64) -> f64 {
     packet
@@ -649,12 +710,13 @@ pub struct Reading {
 
 impl Reading {
     /// Read stream `stream` of the file at `path` as track `index`
-    /// (`SubtitleFile::open`), showing a SAMI file's paragraphs of `class`
-    /// alone if it's given one, calling `done` once it has.
+    /// (`SubtitleFile::open`), its times from `start` on, showing a SAMI
+    /// file's paragraphs of `class` alone if it's given one, calling
+    /// `done` once it has.
     pub fn start(
         (path, stream, class): (PathBuf, usize, Option<String>),
         index: usize,
-        video: Video,
+        (video, start): (Video, f64),
         done: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let (sender, read) = mpsc::sync_channel(1);
@@ -664,7 +726,7 @@ impl Reading {
             .name("subtitle file".into())
             .spawn(move || {
                 let file = SubtitleFile::open((&path, stream), index, &video, &stopped)
-                    .map(|(decoder, file)| (decoder.showing(class), file))
+                    .map(|(decoder, file)| (decoder.showing(class), file.starting_at(start)))
                     .with_context(|| format!("reading {}", path.display()));
                 if sender.send(file).is_ok() {
                     done();

@@ -236,6 +236,14 @@ impl Shared {
         Some(self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1)
     }
 
+    /// The number of a pick of how the subtitles playing are read, which
+    /// changes nothing said of them, to send the decode thread with (see
+    /// `played_subtitles`).
+    pub fn select_whole(&self) -> u64 {
+        let slot = pick_slot(TrackKind::Subtitle);
+        self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     /// Say track `index` plays for `kind`, as the decode thread finds once
     /// it has done pick number `pick`, unless a later one is to come: that
     /// shows till then. Said of an earlier pick, it would hide the later,

@@ -312,3 +312,60 @@ fn prores_in_matroska_decodes_where_prores_in_quicktime_does() {
     };
     assert_eq!(decoded_on(mkv), decoded_on(mov));
 }
+
+/// Subtitles sped up are read whole, as what shows over a picture was sent
+/// with one up to a minute sooner or later.
+#[test]
+fn shows_sped_up_subtitles_sent_long_before_the_picture_they_show_over() {
+    use std::sync::atomic::AtomicBool;
+
+    use super::external;
+    use super::fitting::{Speed, speeds};
+    use super::tests::{subtitle_text, subtitles_at};
+    use super::tracks::TrackKind;
+
+    let Some(path) = crate::testing::ignored("Neon Genesis Evangelion 01.mkv") else {
+        return;
+    };
+    // Its English subtitles: a line over a second long, 20 minutes in.
+    let video = external::Video::default();
+    let lines = external::lines((&path, 14), &video, 0.0, &AtomicBool::new(false)).unwrap();
+    let &(start, _) = lines
+        .iter()
+        .find(|&&(start, end)| start > 1200.0 && end - start > 1.2)
+        .unwrap();
+    let mut player = Player::open(Source::File(path), None, options(false, false));
+    assert!(wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.frame_pts().is_some()
+    }));
+    player.select_track(TrackKind::Subtitle, Some(14));
+    let at = (start * 25.0).round() / 25.0 + 0.6;
+    player.seek(at);
+    let shows = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        !subtitle_text(&player).is_empty()
+    });
+    assert!(shows, "nothing at {at}");
+    let line = subtitle_text(&player);
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
+
+    // Timed for 25 frames a second, it shows 50 seconds later.
+    let speed = speeds()
+        .into_iter()
+        .find(|speed| {
+            matches!(
+                speed,
+                Speed::Rates {
+                    from: "25",
+                    to: "23.976",
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    player.set_subtitle_speed(speed);
+    let later = at * speed.ratio();
+    assert!(later - at > 50.0);
+    assert_eq!(subtitles_at(&mut player, later, &line), line);
+}

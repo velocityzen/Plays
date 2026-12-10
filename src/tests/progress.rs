@@ -424,3 +424,49 @@ fn no_places_are_kept_when_settings_say_not_to(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!folder.file(FILE).unwrap().exists());
 }
+
+#[test]
+fn subtitles_speed_is_saved_by_its_frame_rates_names_and_read_back() {
+    use crate::media::fitting::speeds;
+
+    let pal = speeds()
+        .into_iter()
+        .find(|speed| {
+            matches!(
+                speed,
+                Speed::Rates {
+                    from: "25",
+                    to: "23.976",
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let spot = Spot {
+        position: None,
+        played: 5,
+        kept: Kept {
+            subtitle_delay: -1.5,
+            subtitle_speed: pal,
+            ..Kept::default()
+        },
+    };
+    let saved = serde_json::to_string(&spot).unwrap();
+    assert_eq!(
+        saved,
+        r#"{"played":5,"subtitle_delay":-1.5,"subtitle_speed":{"from":"25","to":"23.976"}}"#
+    );
+    assert_eq!(serde_json::from_str::<Spot>(&saved).unwrap(), spot);
+
+    // As they're timed where the names aren't of a speed tried, and where
+    // they're not names.
+    for saved in [
+        r#"{"played":5,"subtitle_speed":{"from":"25","to":"25"}}"#,
+        r#"{"played":5,"subtitle_speed":{"from":"48","to":"23.976"}}"#,
+        r#"{"played":5,"subtitle_speed":{"from":"","to":""}}"#,
+    ] {
+        let read: Spot = serde_json::from_str(saved).unwrap();
+        assert_eq!(read.kept.subtitle_speed, Speed::AsTimed, "{saved}");
+    }
+    assert!(serde_json::from_str::<Spot>(r#"{"played":5,"subtitle_speed":1.04}"#).is_err());
+}

@@ -415,6 +415,7 @@ fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
         kind,
         segment: media.segment,
         subtitle_delay: media.subtitle_delay,
+        subtitle_speed: media.subtitle_speed,
         hvcc: media.hvcc.clone(),
         text: None,
     })
@@ -667,22 +668,26 @@ fn delayed_cues_are_delayed_again_only_once_others_are_read() {
         texts: Vec::new(),
     };
     let mut read = Arc::new(vec![cue(1.0, 2.0)]);
-    let once = subtitles.delayed(Arc::clone(&read), 0.5);
+    let once = subtitles.delayed(Arc::clone(&read), 0.5, 1.0);
     assert_eq!((once[0].start, once[0].end), (1.5, 2.5));
-    let again = subtitles.delayed(Arc::clone(&read), 0.5);
+    let again = subtitles.delayed(Arc::clone(&read), 0.5, 1.0);
     assert!(Arc::ptr_eq(&again, &once), "kept");
     assert_eq!(Arc::strong_count(&read), 1, "what they're from not held");
 
     Arc::make_mut(&mut read).push(cue(3.0, 4.0));
-    let more = subtitles.delayed(Arc::clone(&read), 0.5);
+    let more = subtitles.delayed(Arc::clone(&read), 0.5, 1.0);
     assert_eq!(more.len(), 2, "more read");
-    let earlier = subtitles.delayed(Arc::clone(&read), -1.5);
+    let earlier = subtitles.delayed(Arc::clone(&read), -1.5, 1.0);
     assert_eq!(
         (earlier[0].start, earlier[0].end),
         (0.0, 0.5),
         "another delay"
     );
-    let none = subtitles.delayed(Arc::clone(&read), 0.0);
+    let sped = subtitles.delayed(Arc::clone(&read), -1.5, 2.0);
+    assert_eq!((sped[0].start, sped[0].end), (0.5, 2.5), "another speed");
+    let sped = subtitles.delayed(Arc::clone(&read), 0.0, 2.0);
+    assert_eq!((sped[0].start, sped[0].end), (2.0, 4.0), "a speed alone");
+    let none = subtitles.delayed(Arc::clone(&read), 0.0, 1.0);
     assert!(Arc::ptr_eq(&none, &read), "none");
     subtitles.stop.store(true, Ordering::Relaxed);
 }
@@ -705,6 +710,7 @@ fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
         kind: state.media.kind,
         segment: state.media.segment,
         subtitle_delay: 0.5,
+        subtitle_speed: 1.0,
         hvcc: None,
         text: None,
     });

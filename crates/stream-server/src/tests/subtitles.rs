@@ -802,7 +802,7 @@ fn delays_cues_keeping_them_from_before_the_start() {
     };
     let cues = [cue(1.0, 3.0), cue(5.0, 6.0)];
     let times = |delay| -> Vec<(f64, f64)> {
-        delayed(&cues, delay)
+        delayed(&cues, delay, 1.0)
             .iter()
             .map(|cue| (cue.start, cue.end))
             .collect()
@@ -812,6 +812,26 @@ fn delays_cues_keeping_them_from_before_the_start() {
     // one that would end by then is gone.
     assert_eq!(times(-2.0), [(0.0, 1.0), (3.0, 4.0)]);
     assert_eq!(times(-3.0), [(2.0, 3.0)]);
+}
+
+#[test]
+fn times_cues_at_their_speed_then_their_delay() {
+    let cue = |start, end| Cue {
+        start,
+        end,
+        texts: Vec::new(),
+    };
+    let cues = [cue(1.0, 3.0), cue(5.0, 6.0)];
+    let times = |delay, speed| -> Vec<(f64, f64)> {
+        delayed(&cues, delay, speed)
+            .iter()
+            .map(|cue| (cue.start, cue.end))
+            .collect()
+    };
+    assert_eq!(times(0.0, 1.25), [(1.25, 3.75), (6.25, 7.5)]);
+    assert_eq!(times(-1.0, 0.5), [(0.0, 0.5), (1.5, 2.0)]);
+    // Sped up to before the start, it's gone.
+    assert_eq!(times(-3.75, 1.25), [(2.5, 3.75)]);
 }
 
 #[test]

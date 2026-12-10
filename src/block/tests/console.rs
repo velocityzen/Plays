@@ -36,6 +36,7 @@ fn facts(info: &MediaInfo) -> Facts<'_> {
         output_rate: Some(48_000),
         audio_delay: 0.0,
         subtitle_delay: 0.0,
+        subtitle_speed: Speed::AsTimed,
         buffering: false,
         network: false,
     }
@@ -186,4 +187,51 @@ fn prores_raw_says_how_its_stored_and_what_it_develops_into() {
              MaxCLL 2384 nits",
         ]
     );
+}
+
+#[test]
+fn says_the_subtitles_speed_where_theyre_sped_up_or_slowed_down() {
+    use crate::media::fitting::speeds;
+    use crate::media::tracks::Track;
+
+    let info = MediaInfo {
+        tracks: vec![Track {
+            index: 2,
+            kind: TrackKind::Subtitle,
+            language: Some("eng".to_owned()),
+            title: None,
+            codec: "subrip".to_owned(),
+            format: None,
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            file: None,
+            class: None,
+            captions: None,
+        }],
+        subtitle_track: Some(2),
+        ..MediaInfo::default()
+    };
+    let subtitles = |speed| {
+        let facts = Facts {
+            subtitle_delay: -0.5,
+            subtitle_speed: speed,
+            ..facts(&info)
+        };
+        let sections = sections(&facts);
+        let (_, rows) = sections
+            .into_iter()
+            .find(|&(topic, _)| topic == Topic::Subtitles)
+            .unwrap();
+        rows.into_iter()
+            .skip(1)
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(subtitles(Speed::AsTimed), ["Delay: -0.5 s"]);
+    let pal = speeds()
+        .into_iter()
+        .find(|speed| matches!(speed, Speed::Rates { from: "25", .. }))
+        .unwrap();
+    assert_eq!(subtitles(pal), ["Delay: -0.5 s", "Speed: 25 → 23.976 fps"]);
 }

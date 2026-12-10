@@ -33,6 +33,7 @@ pub(super) fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
         plan,
         segment: 0.1,
         subtitle_delay: 0.0,
+        subtitle_speed: 1.0,
         hvcc: None,
         text: None,
     };
@@ -70,6 +71,7 @@ pub(super) fn copied_in(name: &str, segment: f64) -> Media {
         plan,
         segment,
         subtitle_delay: 0.0,
+        subtitle_speed: 1.0,
         hvcc: None,
         text: None,
     }

@@ -73,6 +73,30 @@ fn shows_cues_later_or_earlier_by_the_delay() {
 }
 
 #[test]
+fn shows_cues_timed_for_another_frame_rate_at_its_speed_then_the_delay() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(100.0, Some(102.0)));
+    // Timed for 25 frames a second, played at 23.976: later, and longer.
+    queue.set_speed(25.0 / (24000.0 / 1001.0));
+    assert_eq!(queue.showing(104.0).len(), 0);
+    assert_eq!(queue.showing(104.4).len(), 1);
+    assert_eq!(queue.showing(106.3).len(), 1);
+    assert_eq!(queue.showing(106.4).len(), 0);
+    queue.delay = -4.0;
+    assert_eq!(queue.showing(100.2).len(), 0);
+    assert_eq!(queue.showing(100.3).len(), 1);
+    // As timed again, and none or less, or no number, taken as that.
+    for speed in [1.0, 0.0, -1.0, f64::NAN, f64::INFINITY] {
+        queue.set_speed(speed);
+        assert_eq!(queue.speed(), 1.0, "{speed}");
+    }
+    queue.clear();
+    queue.set_speed(0.5);
+    queue.clear();
+    assert_eq!(queue.speed(), 0.5, "clearing for another track keeps it");
+}
+
+#[test]
 fn open_cues_end_at_the_next_one() {
     let mut queue = CueQueue::default();
     queue.push(cue(1.0, None));

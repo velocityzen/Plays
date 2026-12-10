@@ -2714,6 +2714,106 @@ fn delays_subtitles_against_the_picture() {
     assert_eq!(subtitles_at(&mut player, 1.5, &[]), none);
 }
 
+/// Subtitles timed for a video of another frame rate show at their speed,
+/// the video's own read whole, as they show sooner or later than their
+/// packets come; then at their delay; and as they're timed again.
+#[test]
+fn shows_subtitles_at_their_speed_then_their_delay() {
+    use super::fitting::{Speed, speeds};
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut player = Player::open(
+        Source::File(fixtures.join("clip-subs.mkv")),
+        None,
+        options(false, false),
+    );
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.frame_pts().is_some()
+    }));
+    player.select_track(TrackKind::Subtitle, Some(2));
+    let (first, second) = (["First"], ["Second"]);
+    let none = Vec::<String>::new();
+    assert_eq!(subtitles_at(&mut player, 1.1, &[]), none);
+    // Timed for 30 frames a second, played at 23.976: later, and longer.
+    let speed = speeds()
+        .into_iter()
+        .find(|speed| {
+            matches!(
+                speed,
+                Speed::Rates {
+                    from: "30",
+                    to: "23.976",
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    player.set_subtitle_speed(speed);
+    assert_eq!(player.subtitle_speed(), speed);
+    assert_eq!(subtitles_at(&mut player, 1.1, &first), first);
+    assert_eq!(subtitles_at(&mut player, 1.3, &[]), none);
+    assert_eq!(subtitles_at(&mut player, 1.6, &second), second);
+    player.set_subtitle_delay(-0.3);
+    assert_eq!(subtitles_at(&mut player, 1.3, &second), second);
+    // Read whole, they're said to show as they were.
+    assert_eq!(player.info().unwrap().subtitle_track, Some(2));
+
+    player.set_subtitle_speed(Speed::AsTimed);
+    player.set_subtitle_delay(0.0);
+    assert_eq!(subtitles_at(&mut player, 0.5, &first), first);
+    assert_eq!(subtitles_at(&mut player, 1.1, &[]), none);
+    assert_eq!(subtitles_at(&mut player, 1.5, &second), second);
+    assert_eq!(player.info().unwrap().subtitle_track, Some(2));
+}
+
+/// Subtitles read whole, as sped ones are, are timed from where the media
+/// starts in its file, as those read as it plays are.
+#[test]
+fn shows_sped_subtitles_from_where_the_media_starts_in_its_file() {
+    use super::fitting::{Speed, speeds};
+    let clip = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip-subs.mkv");
+    let clip = clip.to_str().expect("a path in UTF-8");
+    let later = media(
+        "later/clip-subs.mkv",
+        &[
+            "-i",
+            clip,
+            "-map",
+            "0",
+            "-c",
+            "copy",
+            "-output_ts_offset",
+            "10",
+        ],
+    );
+    let mut player = Player::open(Source::File(later), None, options(false, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.frame_pts().is_some()
+    }));
+    // About 10 s in, as each FFmpeg muxes it.
+    let start = player.info().unwrap().start;
+    assert!((start - 10.0).abs() < 0.1, "{start}");
+    player.select_track(TrackKind::Subtitle, Some(2));
+    let speed = speeds()
+        .into_iter()
+        .find(|speed| {
+            matches!(
+                speed,
+                Speed::Rates {
+                    from: "24",
+                    to: "23.976",
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    player.set_subtitle_speed(speed);
+    let (first, second) = (["First"], ["Second"]);
+    assert_eq!(subtitles_at(&mut player, 0.5, &first), first);
+    assert_eq!(subtitles_at(&mut player, 1.5, &second), second);
+}
+
 /// With the window hidden, frames are only consumed a few times a second,
 /// and more are due between than the queue holds, so the decoder must skip
 /// frames that are already late instead of falling further and further
