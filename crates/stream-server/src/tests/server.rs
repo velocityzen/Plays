@@ -52,6 +52,38 @@ fn srt() -> SubtitleSource {
     }
 }
 
+/// Whether `cast` is served at `at`: not where nothing listens, nor
+/// where another server does, as another test's may.
+fn serves_at(at: SocketAddr, cast: &Cast) -> bool {
+    let Ok(mut open) = TcpStream::connect(at) else {
+        return false;
+    };
+    let url = cast.url();
+    let path = url.split_once("://").unwrap().1;
+    let path = &path[path.find('/').unwrap()..];
+    write!(open, "HEAD {path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+    open.set_read_timeout(Some(http::IDLE * 5)).unwrap();
+    let mut status = [0; 12];
+    open.read_exact(&mut status).is_ok() && status == *b"HTTP/1.1 200"
+}
+
+/// Another server listening at `at`, if it's free, with nothing for
+/// what it's asked: another test's has another cast.
+fn another_at(at: SocketAddr) {
+    if let Ok(other) = TcpListener::bind(at) {
+        thread::spawn(move || {
+            let (mut open, _) = other.accept()?;
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                open.read_exact(&mut byte)?;
+                asked.push(byte[0]);
+            }
+            open.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+        });
+    }
+}
+
 /// A connection to `port` at `at` that asked for what's at `url`, kept
 /// open for the next request, and when it was answered.
 fn kept_open(at: IpAddr, port: u16, url: &str) -> (TcpStream, Instant) {
@@ -219,9 +251,27 @@ fn listens_where_each_device_reaches_it_alone() {
     assert_eq!(at_ipv6.ip(), IpAddr::from(Ipv6Addr::LOCALHOST));
     assert!(ipv4.url().contains(&format!("/{at_ipv4}/")), "{ipv4:?}");
     assert!(ipv6.url().contains(&format!("/{at_ipv6}/")), "{ipv6:?}");
+    assert!(serves_at(at_ipv4, &ipv4) && serves_at(at_ipv6, &ipv6));
+    // Not at the other address at that port, where another server may
+    // be, if each port isn't the other's.
+    let elsewhere = [
+        (
+            SocketAddr::from((Ipv6Addr::LOCALHOST, at_ipv4.port())),
+            &ipv6,
+        ),
+        (
+            SocketAddr::from((Ipv4Addr::LOCALHOST, at_ipv6.port())),
+            &ipv4,
+        ),
+    ];
+    if at_ipv4.port() != at_ipv6.port() {
+        for (at, cast) in elsewhere {
+            assert!(!serves_at(at, cast), "{at}");
+            another_at(at);
+            assert!(!serves_at(at, cast), "{at}, another server there");
+        }
+    }
     let refused = |at: SocketAddr| TcpStream::connect(at).is_err();
-    assert!(refused((Ipv6Addr::LOCALHOST, at_ipv4.port()).into()));
-    assert!(refused((Ipv4Addr::LOCALHOST, at_ipv6.port()).into()));
 
     let open = kept_open(at_ipv6.ip(), at_ipv6.port(), &ipv6.url());
     server.remove(&ipv6);
