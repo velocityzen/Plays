@@ -64,13 +64,39 @@ fn faster_or_slower_it_takes_less_or_more_time_at_the_same_pitch() {
 }
 
 #[test]
-fn at_its_own_speed_it_s_heard_as_it_is_past_the_first_half_window() {
+fn at_its_own_speed_it_s_heard_as_it_is_from_the_first_frame() {
     let sound = tone(1000.0, 0.5);
     let mut stretch = Stretch::new(RATE);
     let (heard, _) = play(&mut stretch, &sound, 1.0);
     let hop = stretch.hop * SOURCE_CHANNELS;
     assert!(heard.len() > hop * 10);
-    for (at, (x, y)) in heard.iter().zip(&sound).enumerate().skip(hop) {
+    for (at, (x, y)) in heard.iter().zip(&sound).enumerate() {
+        assert!((x - y).abs() < 1e-5, "at {at}: {x} for {y}");
+    }
+}
+
+#[test]
+fn faster_or_slower_its_first_half_window_is_heard_as_it_is_not_faded_in() {
+    let sound = tone(1000.0, 0.5);
+    for speed in [0.5, 2.0, 4.0] {
+        let mut stretch = Stretch::new(RATE);
+        let (heard, _) = play(&mut stretch, &sound, speed);
+        let hop = stretch.hop * SOURCE_CHANNELS;
+        for (at, (x, y)) in heard.iter().zip(&sound).take(hop).enumerate() {
+            assert!((x - y).abs() < 1e-5, "at {speed}, at {at}: {x} for {y}");
+        }
+    }
+}
+
+#[test]
+fn reset_its_first_half_window_is_heard_as_it_is_again() {
+    let sound = tone(700.0, 0.5);
+    let mut stretch = Stretch::new(RATE);
+    play(&mut stretch, &sound[..sound.len() / 2], 2.0);
+    stretch.reset();
+    let (heard, _) = play(&mut stretch, &sound, 2.0);
+    let hop = stretch.hop * SOURCE_CHANNELS;
+    for (at, (x, y)) in heard.iter().zip(&sound).take(hop).enumerate() {
         assert!((x - y).abs() < 1e-5, "at {at}: {x} for {y}");
     }
 }

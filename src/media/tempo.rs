@@ -250,10 +250,14 @@ impl Stretch {
             Some(after) => self.best(after, nominal),
             None => nominal,
         };
+        // The first window has none before it to fade out of: its first
+        // half is heard as it is, not faded in from silence.
+        let first = self.after.is_none();
         let window = &self.input[from * SOURCE_CHANNELS..(from + self.window) * SOURCE_CHANNELS];
         let (frames, _) = window.as_chunks::<SOURCE_CHANNELS>();
         let (sums, _) = self.sum.as_chunks_mut::<SOURCE_CHANNELS>();
-        for ((sum, frame), fade) in sums.iter_mut().zip(frames).zip(&self.fade) {
+        for (at, ((sum, frame), fade)) in sums.iter_mut().zip(frames).zip(&self.fade).enumerate() {
+            let fade = if first && at < self.hop { 1.0 } else { *fade };
             for (s, x) in sum.iter_mut().zip(frame) {
                 *s += x * fade;
             }
@@ -349,3 +353,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/tempo_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/tempo_samples.rs"]
+mod samples;
