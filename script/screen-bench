@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Plays timed as a person sees it (see crates/screen-bench): clicks on the
+# seek bar, drags along it, . held and → held, on the 4K clips in
+# ignore/bench/, with Max Resolution at 1080p, then at Original; each run
+# three times. Prints each run's numbers, then their medians as
+# BENCHMARKS.md has them. → seeks 1 s, landing on the next keyframe, so
+# held for 4 s it stays inside the long clip.
+#
+#   script/screen-bench               all of it
+#   script/screen-bench click drag    just these scenarios
+#
+# Needs Accessibility and Screen Recording for the app it's run from
+# (System Settings → Privacy & Security) and room on the main display for
+# a 1600×900 window. A clip that isn't there is skipped, saying so; → is
+# held only on a clip long enough to hold it on. A run another app's
+# window was over the seek bar in is done again. It takes the mouse and
+# keys for a while: leave them be.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+clips=()
+for clip in "ignore/bench/Test Jellyfin 4K AVC 40M.mp4" \
+    "ignore/bench/Test Jellyfin 4K HEVC 8bit 40M.mp4" \
+    ignore/bench/bbb_sunflower_2160p_30fps_normal.mp4; do
+    if [ -f "$clip" ]; then clips+=("$clip"); else echo "$clip isn't there: skipped"; fi
+done
+if [ ${#clips[@]} -eq 0 ]; then
+    echo "no clips in ignore/bench/: nothing run"
+    exit 0
+fi
+scenarios=()
+for scenario in "$@"; do scenarios+=(--scenario "$scenario"); done
+
+cargo build --release --bin plays && cargo build --release -p screen-bench || exit 1
+
+out=target/screen-bench
+mkdir -p "$out"
+results="$out/results-$(date +%Y%m%d-%H%M%S).jsonl"
+failed=0
+for resolution in p1080 original; do
+    # Settings of its own, so nothing set or resumed here changes a run.
+    home="$out/home-$resolution"
+    rm -rf "$home"
+    mkdir -p "$home/Library/Application Support/plays"
+    printf '{"max_resolution":"%s","resume_files":false,"seek_step_seconds":1}\n' "$resolution" \
+        >"$home/Library/Application Support/plays/settings.json"
+    if [ $resolution = p1080 ]; then label="Plays 1080p"; else label="Plays Original"; fi
+    target/release/screen-bench --player target/release/plays \
+        --env "HOME=$home" --env "PLAYS_SOCKET=$home/plays.sock" \
+        --bar 22,22,56 --seek-step 1 --label "$label" --out "$results" \
+        ${scenarios[@]+"${scenarios[@]}"} "${clips[@]}" || failed=1
+done
+[ -s "$results" ] && target/release/screen-bench --report "$results"
+echo "each run's numbers: $results"
+exit $failed

@@ -175,6 +175,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `keychain` | Secrets kept in macOS's keychain or the Secret Service |
 | `completions` | Shell completion scripts |
 | `skipped` | Tests skipped for what a machine lacks |
+| `screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:
 

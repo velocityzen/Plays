@@ -1,0 +1,99 @@
+[package]
+name = "screen-bench"
+version = "0.1.0"
+edition = "2024"
+description = "A video player timed by what its window shows: real input posted, the window captured, each picture matched to the clip's frame it is (macOS)"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+# The clip's own frames, decoded to match what the window shows against.
+ffmpeg-next = { workspace = true }
+ffmpeg-safe = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# The player launched, its window placed and captured, and input posted to
+# it as a person's is.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+libc = { workspace = true }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "NSRunningApplication",
+    "NSWorkspace",
+] }
+objc2-application-services = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "HIServices",
+    "AXError",
+    "AXUIElement",
+    "AXValue",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFCGTypes",
+    "CFNumber",
+    "CFString",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+    "CGWindow",
+    "CGWindowLevel",
+] }
+objc2-core-media = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-video",
+    "CMBase",
+    "CMSampleBuffer",
+    "CMSync",
+    "CMTime",
+] }
+objc2-core-video = { version = "0.3", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVReturn",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+    "NSError",
+    "NSObject",
+    "NSString",
+] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "dispatch2",
+    "libc",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-media",
+    "SCShareableContent",
+    "SCStream",
+] }
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }
+
+[dev-dependencies]
+# The clips in `ignore/bench/` the reference is decoded from, where they've
+# been put.
+skipped = { workspace = true }
