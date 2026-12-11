@@ -6,6 +6,7 @@ use super::{
     window::{NSFloatingWindowLevel, NSNormalWindowLevel},
 };
 // Plays
+use super::editing_keys;
 use super::menu_actions::{MenuActions, MenuKind, Tags};
 use crate::{
     Action, AnyWindowHandle, BackgroundExecutor, ClipboardEntry, ClipboardItem, ClipboardString,
@@ -88,6 +89,11 @@ unsafe fn build_classes() {
         APP_CLASS = {
             let mut decl = ClassDecl::new("GPUIApplication", class!(NSApplication)).unwrap();
             decl.add_ivar::<*mut c_void>(MAC_PLATFORM_IVAR);
+            // Plays: the editing keys in macOS's own text fields.
+            decl.add_method(
+                sel!(nextEventMatchingMask:untilDate:inMode:dequeue:),
+                next_event as extern "C" fn(&mut Object, Sel, u64, id, id, BOOL) -> id,
+            );
             decl.register()
         }
     };
@@ -1693,6 +1699,32 @@ extern "C" fn validate_menu_item(this: &mut Object, _: Sel, item: id) -> bool {
             slot.get_or_insert(callback);
         }
         result
+    }
+}
+
+/// Plays: the next event, as the app takes it off the queue: an editing
+/// key for one of macOS's own text fields is done there in its place, and
+/// the one after it taken (`editing_keys`). Menus take theirs this way too,
+/// while they're open.
+extern "C" fn next_event(
+    this: &mut Object,
+    _: Sel,
+    mask: u64,
+    until: id,
+    mode: id,
+    dequeue: BOOL,
+) -> id {
+    unsafe {
+        loop {
+            let event: id = msg_send![super(this, class!(NSApplication)),
+                nextEventMatchingMask: mask
+                untilDate: until
+                inMode: mode
+                dequeue: dequeue];
+            if dequeue == NO || !editing_keys::done(event, || editing_keys::responder(event)) {
+                return event;
+            }
+        }
     }
 }
 

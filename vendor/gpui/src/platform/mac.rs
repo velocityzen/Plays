@@ -30,6 +30,7 @@ mod open_type;
 mod text_system;
 
 // Plays
+mod editing_keys;
 mod menu_actions;
 mod platform;
 mod window;

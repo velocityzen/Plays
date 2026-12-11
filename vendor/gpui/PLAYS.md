@@ -544,6 +544,16 @@ actions of the menu bar's items and the Dock menu's are kept apart, each
 let go of as its menu is set again (`MenuActions::anew`), where one list
 took every menu bar ever set. The Dock menu's items are tagged from -1 down.
 
+`src/platform/mac/editing_keys.rs` and `src/platform/mac/platform.rs`:
+⌘A, ⌘C, ⌘V and ⌘X select all, copy, paste and cut in macOS's own text
+fields in the app, as the Help menu's search. With no Edit menu nothing
+gave them those keys, and while a menu is open a key goes straight to its
+field, no menu's key equivalents looked at. `GPUIApplication` takes each
+event off the queue (`nextEventMatchingMask:untilDate:inMode:dequeue:`)
+and, for one of those keys typed in a window whose first responder is an
+`NSTextView`, never a gpui window's view, sends its command there in its
+place.
+
 `src/app.rs` and `src/platform/app_menu.rs`: `App::set_menus` doesn't set
 menus the same as the ones set last, or to be set as the menu bar closes,
 under the same keymap, whose keys they show: setting a menu bar the size

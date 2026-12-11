@@ -99,10 +99,13 @@ pub enum Scenario {
     /// The Help menu, which macOS puts its own search of the menus' items
     /// in; macOS only.
     HelpMenu,
+    /// ⌘A selecting all that's typed in a text field of macOS's own, as the
+    /// Help menu's search is, which no Edit menu gives it; macOS only.
+    EditingKeys,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -117,6 +120,7 @@ impl Scenario {
         Self::Cli,
         Self::NextEpisode,
         Self::HelpMenu,
+        Self::EditingKeys,
     ];
 
     pub fn name(self) -> &'static str {
@@ -135,6 +139,7 @@ impl Scenario {
             Self::Cli => "cli",
             Self::NextEpisode => "next-episode",
             Self::HelpMenu => "help-menu",
+            Self::EditingKeys => "editing-keys",
         }
     }
 
@@ -208,8 +213,9 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
         );
         std::process::exit(0);
     }
-    if scenario == Scenario::HelpMenu && !cfg!(target_os = "macos") {
-        println!("smoke help-menu: skipped, macOS only");
+    if matches!(scenario, Scenario::HelpMenu | Scenario::EditingKeys) && !cfg!(target_os = "macos")
+    {
+        println!("smoke {}: skipped, macOS only", scenario.name());
         std::process::exit(0);
     }
     if scenario == Scenario::Cli {
@@ -328,8 +334,10 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::NextEpisode => next_episode(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::HelpMenu => help_menu(cx).await,
+            #[cfg(target_os = "macos")]
+            Scenario::EditingKeys => editing_keys(cx).await,
             #[cfg(not(target_os = "macos"))]
-            Scenario::HelpMenu => Ok(()),
+            Scenario::HelpMenu | Scenario::EditingKeys => Ok(()),
         };
         finish(scenario, started, result)
     })
@@ -656,6 +664,44 @@ async fn help_menu(cx: &mut AsyncApp) -> Result<(), String> {
         system::help_menu().as_deref() == Some("Help")
     })
     .await
+}
+
+/// ⌘A, typed in a text field of macOS's own, selects all of it, as Plays
+/// does it there itself; ⇧⌘A and ⌘B leave the cursor where it was.
+#[cfg(target_os = "macos")]
+async fn editing_keys(cx: &mut AsyncApp) -> Result<(), String> {
+    use objc2_app_kit::NSEventModifierFlags as Held;
+
+    // AppKit, on the main thread this runs on, not in an update: its window
+    // shown, gpui's draw meanwhile.
+    let field = system::TextField::open("Plays").ok_or("no text field to type in")?;
+    if field.selected() != Some((5, 0)) {
+        return Err(format!("the cursor at {:?}, not its end", field.selected()));
+    }
+    field.press("a", Held::Command | Held::Shift);
+    field.press("b", Held::Command);
+    sleep(cx, SETTLED).await;
+    if field.selected() != Some((5, 0)) {
+        return Err(format!(
+            "⇧⌘A and ⌘B moved the cursor: {:?}",
+            field.selected()
+        ));
+    }
+    field.press("a", Held::Command);
+    let deadline = Instant::now() + WAIT;
+    let all = loop {
+        if field.selected() == Some((0, 5)) {
+            break Ok(());
+        }
+        if Instant::now() > deadline {
+            break Err(format!(
+                "waited {WAIT:?} for ⌘A to select all the field holds"
+            ));
+        }
+        sleep(cx, POLL).await;
+    };
+    field.close();
+    all
 }
 
 async fn windows(cx: &mut AsyncApp) -> Result<(), String> {

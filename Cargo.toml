@@ -216,6 +216,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSGeometry",
     "NSObject",
     "NSProcessInfo",
+    "NSRange",
     "NSString",
     "NSURL",
     "NSValue",
