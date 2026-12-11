@@ -24,13 +24,14 @@ mod tells;
 
 /// The namespaces command ids start with: what they act on, but for the
 /// devices and screens Plays reaches, and the command line (ARCHITECTURE.md).
-const NAMESPACES: [&str; 20] = [
+const NAMESPACES: [&str; 21] = [
     "app",
     "window",
     "block",
     "block.playback",
     "window.playback",
     "app.playback",
+    "block.playlist",
     "block.audio",
     "window.audio",
     "app.audio",
@@ -110,6 +111,7 @@ fn queries_say_what_they_hand_back_and_take_no_keys() {
             "window.inspect",
             "block.ls",
             "block.inspect",
+            "block.playlist.ls",
             "cast.ls",
             "output.ls",
             "screen.ls",

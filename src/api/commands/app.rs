@@ -710,7 +710,7 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
 
 /// What `url` opens: a file or folder by its full path or file:// URL, or
 /// a stream; or why it's neither.
-fn source(url: &str) -> Result<Source, String> {
+pub(super) fn source(url: &str) -> Result<Source, String> {
     if Path::new(url).is_absolute() {
         return Ok(Source::File(url.into()));
     }

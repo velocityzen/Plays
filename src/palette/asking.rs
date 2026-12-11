@@ -201,6 +201,11 @@ fn choices(
         ("block.playback.go_to_chapter", "number") => ("Chapter", chapters(on)),
         ("block.playback.set_speed", "speed") => ("Speed", speeds(spec, on)),
         ("block.playback.play_file", "path") => ("File", folder_files(on)),
+        ("block.playlist.play" | "block.playlist.remove", "number") => {
+            ("File", playlist_files("number", on))
+        }
+        ("block.playlist.move", "from") => ("Move", playlist_files("from", on)),
+        ("block.playlist.move", "to") => ("To", playlist_places(on)),
         ("window.move", "position") => ("Where", window_places(on)),
         ("window.show_on_screen", "screen") => ("Screen", screens(on)),
         ("block.move", "position") => ("Where", block_places(on)),
@@ -262,6 +267,48 @@ fn folder_files(on: &mut On) -> Vec<Choice> {
             let current = playing.as_ref() == Some(&file);
             let path = files::address(&file);
             Choice::new(files::name(&file), json!({ "path": path })).current(current)
+        })
+        .collect()
+}
+
+/// The files in the front block's playlist, by name, each as `arg`, its
+/// place, the one it plays picked.
+fn playlist_files(arg: &str, on: &mut On) -> Vec<Choice> {
+    playlist_items(on)
+        .into_iter()
+        .map(|(number, name, playing)| {
+            Choice::new(name, json!({ arg: number }))
+                .detail(Some(number.to_string()))
+                .current(playing)
+        })
+        .collect()
+}
+
+/// The places in the front block's playlist, by the file there now.
+fn playlist_places(on: &mut On) -> Vec<Choice> {
+    playlist_items(on)
+        .into_iter()
+        .map(|(number, name, playing)| {
+            Choice::new(number.to_string(), json!({ "to": number }))
+                .detail(Some(name))
+                .current(playing)
+        })
+        .collect()
+}
+
+/// The front block's playlist: each file's place, name, and whether it's
+/// the one it plays.
+fn playlist_items(on: &mut On) -> Vec<(u64, String, bool)> {
+    let playlist = on.query("block.playlist.ls");
+    let playing = playlist["playing"].as_u64();
+    playlist["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let number = item["number"].as_u64()?;
+            let name = text(&item["title"]).map_or_else(|| format!("File {number}"), str::to_owned);
+            Some((number, name, playing == Some(number)))
         })
         .collect()
 }

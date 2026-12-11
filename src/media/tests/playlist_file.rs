@@ -108,7 +108,13 @@ fn entries_name_files_from_the_playlist_s_folder() {
     assert_eq!(resolve("a.mp3", &folder), Some(file("/music/lists/a.mp3")));
     assert_eq!(
         resolve("../albums/b.flac", &folder),
-        Some(file("/music/lists/../albums/b.flac"))
+        Some(file("/music/albums/b.flac")),
+        "as the file it is"
+    );
+    assert_eq!(
+        resolve("./c/../../../../d.flac", &folder),
+        Some(file("/d.flac")),
+        "no higher than the root"
     );
     assert_eq!(resolve("/else/c.mp3", &folder), Some(file("/else/c.mp3")));
     assert_eq!(
@@ -227,4 +233,72 @@ fn a_playlist_over_http_lists_its_streams_from_where_it_came_from() {
         ]
     );
     assert_eq!(fetch(&format!("http://{addr}/missing.pls")), None);
+}
+
+/// Files of `names` made in `folder`, as the sources they are.
+fn made(folder: &Path, names: &[&str]) -> Vec<Source> {
+    names
+        .iter()
+        .map(|name| {
+            let path = folder.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"").unwrap();
+            Source::File(path)
+        })
+        .collect()
+}
+
+/// `text` saved as a playlist in `folder`, and read back.
+fn saved_and_read(folder: &Path, text: &str) -> Vec<Source> {
+    let list = folder.join("saved.m3u8");
+    fs::write(&list, text).unwrap();
+    read(&list).unwrap()
+}
+
+#[test]
+fn written_names_files_from_its_folder_and_streams_by_their_urls() {
+    let dir = test_folder("playlist-written");
+    let lists = dir.join("lists");
+    let mut sources = made(&lists, &["here.mp3", "in/1.mp3"]);
+    sources.extend(made(&dir, &["album/2 two.flac"]));
+    sources.push(stream("https://radio.example/live?id=1"));
+    let text = written(&sources, &lists);
+    assert_eq!(
+        text,
+        "#EXTM3U\nhere.mp3\nin/1.mp3\n../album/2 two.flac\nhttps://radio.example/live?id=1\n"
+    );
+    assert_eq!(
+        saved_and_read(&lists, &text),
+        sources,
+        "read back as they were"
+    );
+}
+
+#[test]
+fn written_names_files_on_another_disk_or_gone_in_full() {
+    let dir = test_folder("playlist-written-far");
+    // The devices' folder is a file system of its own.
+    let far = Source::File(PathBuf::from("/dev/null"));
+    let gone = dir.join("gone.mp3");
+    let text = written(&[far, Source::File(gone.clone())], &dir);
+    assert_eq!(text, format!("#EXTM3U\n/dev/null\n{}\n", gone.display()));
+}
+
+#[test]
+fn written_names_a_file_read_back_as_another_by_its_url() {
+    let dir = test_folder("playlist-written-odd");
+    let names = [
+        "#1.mp3",
+        " lead.mp3",
+        "trail.mp3 ",
+        "back\\slash.mp3",
+        "line\nbreak.mp3",
+        "C:drive.mp3",
+    ];
+    let sources = made(&dir, &names);
+    let text = written(&sources, &dir);
+    for line in text.lines().skip(1) {
+        assert!(line.starts_with("file:///"), "{line:?}");
+    }
+    assert_eq!(saved_and_read(&dir, &text), sources);
 }

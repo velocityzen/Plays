@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use hegel::TestCase;
 use hegel::generators::{self as gs, Generator};
@@ -86,4 +86,69 @@ fn any_entry_names_a_source_or_nothing_from_anywhere(tc: TestCase) {
         Some(Source::File(path)) => panic!("{path:?}"),
         None => {}
     }
+}
+
+/// A file's name: any text but a folder's separator or NUL, `.` or `..`,
+/// and no playlist's, which would be read in turn.
+#[hegel::composite]
+fn file_name(tc: &TestCase) -> String {
+    tc.draw(gs::text().min_size(1).max_size(40).filter(|name: &String| {
+        !name.contains(['/', '\0'])
+            && name != "."
+            && name != ".."
+            && !is_playlist_file(Path::new(name))
+    }))
+}
+
+/// Files anywhere near the folder a playlist's saved in, whatever they're
+/// called, and streams, written and read back, are the files and streams
+/// they were.
+#[hegel::test(test_cases = 60)]
+fn what_s_written_is_read_back_as_it_was(tc: TestCase) {
+    let dir = crate::files::test_folder("playlist-round-trip");
+    let lists = dir.join("lists");
+    // In its folder, one in it, and one beside it.
+    let folders = [lists.clone(), lists.join("in"), dir.join("beside")];
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(5));
+    let mut sources = Vec::new();
+    for _ in 0..count {
+        if tc.draw(gs::booleans()) {
+            let host = tc.draw(gs::from_regex("[a-z]{1,8}"));
+            let rest = tc.draw(gs::from_regex("[ -~]{0,20}"));
+            if let Ok(stream) = Source::parse_url(&format!("https://{host}.example/{rest}")) {
+                sources.push(stream);
+            }
+            continue;
+        }
+        let folder = &folders[tc.draw(gs::integers::<usize>().max_value(2))];
+        let path = folder.join(tc.draw(file_name()));
+        if path == folders[1] || std::fs::create_dir_all(folder).is_err() {
+            continue;
+        }
+        if std::fs::write(&path, b"").is_ok() {
+            sources.push(Source::File(path));
+        }
+    }
+    std::fs::create_dir_all(&lists).unwrap();
+    let list = lists.join("saved.m3u8");
+    std::fs::write(&list, written(&sources, &lists)).unwrap();
+    assert_eq!(read(&list).unwrap(), sources);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Any path made whole has no `.` in it, nor `..` after a folder, and is
+/// whole already.
+#[hegel::test]
+fn a_path_made_whole_is_whole(tc: TestCase) {
+    let parts = tc.draw(gs::vecs(gs::sampled_from(vec![".", "..", "a", "b c", ""])).max_size(8));
+    let path = PathBuf::from(format!("/{}", parts.join("/")));
+    let whole = lexical(&path);
+    assert!(whole.is_absolute(), "{whole:?}");
+    assert!(
+        whole
+            .components()
+            .all(|part| !matches!(part, Component::CurDir | Component::ParentDir)),
+        "{whole:?}"
+    );
+    assert_eq!(lexical(&whole), whole);
 }

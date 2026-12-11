@@ -937,6 +937,8 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
         [
             "window.rename",
             "block.rename",
+            "block.playlist.add",
+            "block.playlist.save",
             "block.audio.add_file",
             "block.subtitles.add_file"
         ],

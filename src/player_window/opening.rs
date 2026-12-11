@@ -273,6 +273,14 @@ fn expand(sources: Vec<Source>, kind: Option<file_types::Kind>) -> Vec<Listed> {
     listed
 }
 
+/// `sources` as they'd play one after another in a block: folders as the
+/// media files directly inside them, and playlist files as what they
+/// list, as opening them has them. Looks at the disk and the network, so
+/// not for the UI thread.
+pub fn expanded(sources: Vec<Source>) -> Vec<Source> {
+    to_blocks_as_playlist(expand(sources, None)).map_or_else(Vec::new, |open| open.playlist)
+}
+
 /// A block to open: what it plays first, the playlist it plays in turn (if
 /// more than that), and the playlist file that listed them.
 #[derive(Debug, PartialEq, Eq)]

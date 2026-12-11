@@ -110,6 +110,10 @@
 <rect class="cap playback" x="684" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="690" y="187">P</text>
 <text class="label" x="690" y="200">Play/Pause</text>
+<text class="label shifted" x="690" y="210.5">⇧ Show/</text>
+<text class="label shifted" x="690" y="221">Hide</text>
+<text class="label shifted" x="690" y="231.5">Playlist</text>
+<text class="label shifted" x="690" y="242">Window</text>
 <rect class="cap playback" x="748" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="754" y="187">[</text>
 <text class="label" x="754" y="200">Slower</text>

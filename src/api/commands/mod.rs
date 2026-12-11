@@ -7,6 +7,7 @@ pub mod cast;
 mod cli;
 pub mod output;
 pub mod playback;
+pub mod playlist;
 mod screen;
 pub mod settings;
 mod subtitles;
@@ -28,11 +29,12 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
 
 /// Every namespace's commands.
-pub const ALL: [&[Spec]; 12] = [
+pub const ALL: [&[Spec]; 13] = [
     app::COMMANDS,
     window::COMMANDS,
     block::COMMANDS,
     playback::COMMANDS,
+    playlist::COMMANDS,
     audio::COMMANDS,
     subtitles::COMMANDS,
     video::COMMANDS,
@@ -44,11 +46,12 @@ pub const ALL: [&[Spec]; 12] = [
 ];
 
 /// The events of each namespace that has any, in the order of `ALL`.
-pub const EVENTS: [(&str, &[EventKind]); 10] = [
+pub const EVENTS: [(&str, &[EventKind]); 11] = [
     ("app", app::EVENTS),
     ("window", window::EVENTS),
     ("block", block::EVENTS),
     ("block.playback", playback::EVENTS),
+    ("block.playlist", playlist::EVENTS),
     ("block.audio", audio::EVENTS),
     ("block.subtitles", subtitles::EVENTS),
     ("block.video", video::EVENTS),
@@ -63,10 +66,11 @@ const DROPPED: &str =
 
 /// The namespaces, in the order Settings → Hotkeys lists their commands,
 /// each with its title there.
-pub const NAMESPACES: [(&str, &str); 19] = [
+pub const NAMESPACES: [(&str, &str); 20] = [
     ("block.playback", "Playback"),
     ("window.playback", "Playback in a window"),
     ("app.playback", "Playback in every window"),
+    ("block.playlist", "Playlist"),
     ("block.audio", "Audio"),
     ("window.audio", "Audio in a window"),
     ("app.audio", "Audio in every window"),

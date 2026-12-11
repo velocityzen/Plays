@@ -283,6 +283,41 @@ fn every_argument_given_or_asked_is_all_it_takes() {
 /// names, the one playing picked, each given whole: one whose name isn't
 /// UTF-8 by its file:// URL, any other by itself.
 #[test]
+fn a_file_in_its_playlist_is_picked_by_name_and_a_place_by_number() {
+    let playlist = json!({
+        "items": [
+            {"number": 1, "title": "one.mkv"},
+            {"number": 2, "title": ""},
+            {"number": 3, "title": "three.mkv"}
+        ],
+        "playing": 3,
+        "next": null
+    });
+    let mut told = Told::default().query("block.playlist.ls", Some("w1"), playlist);
+    for command in ["block.playlist.play", "block.playlist.remove"] {
+        let question = first(command, Value::Null, &mut told).unwrap();
+        assert_eq!(question.prompt, "File");
+        let files = chosen(question);
+        assert_eq!(labels(&files), ["one.mkv", "File 2", "three.mkv"]);
+        assert_eq!(current(&files), ["three.mkv"]);
+        assert_eq!(files[1].args["number"], json!(2));
+    }
+    let question = first("block.playlist.move", Value::Null, &mut told).unwrap();
+    assert_eq!(question.prompt, "Move");
+    assert_eq!(chosen(question)[0].args["from"], json!(1));
+    let to = first("block.playlist.move", json!({"from": 1}), &mut told).unwrap();
+    let places = chosen(to);
+    assert_eq!(labels(&places), ["1", "2", "3"]);
+    assert_eq!(places[2].detail.as_deref(), Some("three.mkv"));
+    assert_eq!(places[2].args["to"], json!(3));
+
+    // None to pick from, with no block to ask.
+    let mut none = Told::default();
+    let files = chosen(first("block.playlist.play", Value::Null, &mut none).unwrap());
+    assert!(files.is_empty());
+}
+
+#[test]
 fn a_file_to_play_instead_is_picked_from_the_folder_and_given_whole() {
     let odd = PathBuf::from(OsStr::from_bytes(b"/m\xff/a\xfe.mkv"));
     let plain = PathBuf::from("/m/b.mkv");

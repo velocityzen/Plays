@@ -20,6 +20,7 @@ mod header_view;
 mod osd_view;
 mod pip;
 mod playlist;
+mod playlist_window_view;
 mod skip_view;
 mod sound;
 mod time_view;
@@ -29,7 +30,7 @@ mod visualizer;
 
 pub use block::Block;
 pub use block::screenshot;
-use block::{cast, console, console_window, osd, skip};
+use block::{cast, console, console_window, osd, playlist_editing, playlist_window, skip};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 #[cfg(test)]
 pub(crate) use cast::CAST_POLL;
@@ -40,3 +41,5 @@ pub use console_window::turn_console_window;
 pub use drag_view::{DraggedBlock, move_window_once_dragged};
 pub use graveyard::Graveyard;
 pub use osd_view::update_note;
+pub use playlist_editing::PlaylistRow;
+pub use playlist_window::turn_playlist_window;

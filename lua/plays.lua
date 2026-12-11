@@ -177,6 +177,9 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.playback.speed_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.speed_changed?, string?
 ---@overload fun(event: "block.playback.chapter_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.chapter_changed?, string?
 ---@overload fun(event: "block.playback.track_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.track_changed?, string?
+---@overload fun(event: "block.playlist.changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playlist.changed?, string?
+---@overload fun(event: "block.playlist.window.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playlist.window.on?, string?
+---@overload fun(event: "block.playlist.window.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playlist.window.off?, string?
 ---@overload fun(event: "block.audio.volume_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.volume_changed?, string?
 ---@overload fun(event: "block.audio.mute.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.mute.on?, string?
 ---@overload fun(event: "block.audio.mute.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.mute.off?, string?
@@ -274,6 +277,9 @@ function plays.mark() end
 ---@overload fun(event: "block.playback.speed_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.speed_changed))
 ---@overload fun(event: "block.playback.chapter_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.chapter_changed))
 ---@overload fun(event: "block.playback.track_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.track_changed))
+---@overload fun(event: "block.playlist.changed", handler: fun(ctx: plays.Context, event: plays.Event.block.playlist.changed))
+---@overload fun(event: "block.playlist.window.on", handler: fun(ctx: plays.Context, event: plays.Event.block.playlist.window.on))
+---@overload fun(event: "block.playlist.window.off", handler: fun(ctx: plays.Context, event: plays.Event.block.playlist.window.off))
 ---@overload fun(event: "block.audio.volume_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.volume_changed))
 ---@overload fun(event: "block.audio.mute.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.mute.on))
 ---@overload fun(event: "block.audio.mute.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.mute.off))
@@ -561,6 +567,15 @@ function plays.exec.start(argv, options) end
 ---| "app.playback.slower" # Slower in Every Window
 ---| "app.playback.normal_speed" # Normal Speed in Every Window
 ---| "app.playback.set_speed" # Speed in Every Window
+---| "block.playlist.ls" # List Playlist
+---| "block.playlist.window.toggle" # Show/Hide Playlist Window
+---| "block.playlist.window.on" # Show Playlist Window
+---| "block.playlist.window.off" # Close Playlist Window
+---| "block.playlist.play" # Play from Playlist
+---| "block.playlist.move" # Move in Playlist
+---| "block.playlist.add" # Add to Playlist…
+---| "block.playlist.remove" # Take Out of Playlist
+---| "block.playlist.save" # Save Playlist…
 ---| "block.audio.volume_up" # Volume Up
 ---| "block.audio.volume_down" # Volume Down
 ---| "block.audio.set_volume" # Set Volume
@@ -811,6 +826,9 @@ function plays.exec.start(argv, options) end
 ---| "block.playback.speed_changed" # A block's file plays faster or slower.
 ---| "block.playback.chapter_changed" # A file is in another chapter.
 ---| "block.playback.track_changed" # Another of a file's tracks plays, or none of its kind.
+---| "block.playlist.changed" # A block's playlist changed: a file in it played, or one moved, added or taken out.
+---| "block.playlist.window.on" # A block's playlist window opened.
+---| "block.playlist.window.off" # A block's playlist window closed, while the block stays.
 ---| "block.audio.volume_changed" # A block's volume changed.
 ---| "block.audio.mute.on" # A block was muted.
 ---| "block.audio.mute.off" # A block was unmuted.
@@ -1760,6 +1778,7 @@ do
   ---@field notes plays.block.notes
   ---@field picture_in_picture plays.block.picture_in_picture
   ---@field playback plays.block.playback
+  ---@field playlist plays.block.playlist
   ---@field subtitles plays.block.subtitles
   ---@field top_bar plays.block.top_bar
   ---@field track_switcher plays.block.track_switcher
@@ -2486,6 +2505,89 @@ do
   ---**Stop Looping**
   ---
   ---Stop the file at its end, unless it does already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
+end
+
+do
+  ---@class plays.block.playlist
+  ---@field window plays.block.playlist.window
+  local node = {}
+
+  ---**List Playlist**
+  ---
+  ---List the files the block plays one after another: its playlist, or the one it plays.
+  ---@param args? plays.OnBlock
+  ---@return plays.block.playlist.ls.Result? result {items: [{number, title, file, url}], playing, next}: the files in order, each by its place from 1, its name, and its path or its stream's URL (without a user, password or query; the other null); the place of the one it plays, null if it was taken out of it as it played; and the place of the one it plays next, null at its end. Without a playlist, the one it plays.
+  ---@return string? why Why not, if it failed.
+  function node.ls(args) end
+
+  ---**Play from Playlist**
+  ---
+  ---Play the file at a place in the block's playlist instead, playing if this one is: in the languages picked in this one, and with its delays, unless it has its own. Nothing, if it plays it already.
+  ---@param args plays.block.playlist.play.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.play(args) end
+
+  ---**Move in Playlist**
+  ---
+  ---Move a file in the block's playlist to another place.
+  ---@param args plays.block.playlist.move.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.move(args) end
+
+  ---**Add to Playlist…**
+  ---
+  ---Add files to the block's playlist, the media files in folders and what playlist files list, and streams; a block playing one file alone plays them after it. With none, it asks for them.
+  ---@param args? plays.block.playlist.add.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add(args) end
+
+  ---**Take Out of Playlist**
+  ---
+  ---Take a file out of the block's playlist. The one it plays plays on, out of it, and the playlist goes on from where it was once it ends.
+  ---@param args plays.block.playlist.remove.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.remove(args) end
+
+  ---**Save Playlist…**
+  ---
+  ---Save the block's playlist, or the one it plays, as an M3U playlist file, to open later: each file by its path from the playlist's folder, where it's on the same disk, each stream by its URL. With no path, it asks where.
+  ---@param args? plays.block.playlist.save.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.save(args) end
+end
+
+do
+  ---@class plays.block.playlist.window
+  local node = {}
+
+  ---**Show/Hide Playlist Window**
+  ---
+  ---Show the files the block plays one after another in a window of its own, beside the one it's in, to play one, move them, add files, take them out and save them; or close it.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Show Playlist Window**
+  ---
+  ---Show the files the block plays one after another in a window of its own, beside the one it's in; one open comes to the front.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Close Playlist Window**
+  ---
+  ---Close the block's playlist window, unless it's closed already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4632,6 +4734,85 @@ do
 end
 
 do
+  ---@class plays.Block.playlist
+  ---@field window plays.Block.playlist.window
+  local node = {}
+
+  ---**List Playlist**
+  ---
+  ---List the files the block plays one after another: its playlist, or the one it plays.
+  ---@return plays.block.playlist.ls.Result? result {items: [{number, title, file, url}], playing, next}: the files in order, each by its place from 1, its name, and its path or its stream's URL (without a user, password or query; the other null); the place of the one it plays, null if it was taken out of it as it played; and the place of the one it plays next, null at its end. Without a playlist, the one it plays.
+  ---@return string? why Why not, if it failed.
+  function node.ls() end
+
+  ---**Play from Playlist**
+  ---
+  ---Play the file at a place in the block's playlist instead, playing if this one is: in the languages picked in this one, and with its delays, unless it has its own. Nothing, if it plays it already.
+  ---@param args plays.Block.playlist.play.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.play(args) end
+
+  ---**Move in Playlist**
+  ---
+  ---Move a file in the block's playlist to another place.
+  ---@param args plays.Block.playlist.move.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.move(args) end
+
+  ---**Add to Playlist…**
+  ---
+  ---Add files to the block's playlist, the media files in folders and what playlist files list, and streams; a block playing one file alone plays them after it. With none, it asks for them.
+  ---@param args? plays.Block.playlist.add.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add(args) end
+
+  ---**Take Out of Playlist**
+  ---
+  ---Take a file out of the block's playlist. The one it plays plays on, out of it, and the playlist goes on from where it was once it ends.
+  ---@param args plays.Block.playlist.remove.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.remove(args) end
+
+  ---**Save Playlist…**
+  ---
+  ---Save the block's playlist, or the one it plays, as an M3U playlist file, to open later: each file by its path from the playlist's folder, where it's on the same disk, each stream by its URL. With no path, it asks where.
+  ---@param args? plays.Block.playlist.save.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.save(args) end
+end
+
+do
+  ---@class plays.Block.playlist.window
+  local node = {}
+
+  ---**Show/Hide Playlist Window**
+  ---
+  ---Show the files the block plays one after another in a window of its own, beside the one it's in, to play one, move them, add files, take them out and save them; or close it.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Show Playlist Window**
+  ---
+  ---Show the files the block plays one after another in a window of its own, beside the one it's in; one open comes to the front.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Close Playlist Window**
+  ---
+  ---Close the block's playlist window, unless it's closed already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+end
+
+do
   ---@class plays.Block.subtitles
   ---@field forced plays.Block.subtitles.forced
   local node = {}
@@ -5067,6 +5248,7 @@ do
   ---@field output plays.Block.output
   ---@field picture_in_picture plays.Block.picture_in_picture
   ---@field playback plays.Block.playback
+  ---@field playlist plays.Block.playlist
   ---@field subtitles plays.Block.subtitles
   ---@field top_bar plays.Block.top_bar
   ---@field track_switcher plays.Block.track_switcher
@@ -5115,6 +5297,9 @@ do
   ---@overload fun(event: "playback.speed_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.speed_changed?, string?
   ---@overload fun(event: "playback.chapter_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.chapter_changed?, string?
   ---@overload fun(event: "playback.track_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.track_changed?, string?
+  ---@overload fun(event: "playlist.changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playlist.changed?, string?
+  ---@overload fun(event: "playlist.window.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playlist.window.on?, string?
+  ---@overload fun(event: "playlist.window.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playlist.window.off?, string?
   ---@overload fun(event: "audio.volume_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.volume_changed?, string?
   ---@overload fun(event: "audio.mute.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.mute.on?, string?
   ---@overload fun(event: "audio.mute.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.mute.off?, string?
@@ -5266,6 +5451,9 @@ end
 ---| "playback.speed_changed"
 ---| "playback.chapter_changed"
 ---| "playback.track_changed"
+---| "playlist.changed"
+---| "playlist.window.on"
+---| "playlist.window.off"
 ---| "audio.volume_changed"
 ---| "audio.mute.on"
 ---| "audio.mute.off"
@@ -6513,6 +6701,17 @@ end
 ---@class plays.block.move_to_new_window.Result
 ---@field window any
 
+---@class plays.block.playlist.ls.Result.items
+---@field number any
+---@field title any
+---@field file any
+---@field url any
+
+---@class plays.block.playlist.ls.Result
+---@field items plays.block.playlist.ls.Result.items[]
+---@field playing any
+---@field next any
+
 ---@class plays.block.subtitles.sync.Result.speed
 ---@field from any
 ---@field to any
@@ -6693,6 +6892,33 @@ end
 
 ---@class plays.app.playback.set_speed.Args
 ---@field speed number How fast: 1 at its own speed, 2 twice as fast, 0.5 half. From 0.25 to 4.
+
+---@class plays.Block.playlist.play.Args
+---@field number integer Its place, from 1. At least 1.
+
+---@class plays.block.playlist.play.Args: plays.Block.playlist.play.Args, plays.OnBlock
+
+---@class plays.Block.playlist.move.Args
+---@field from integer Its place, from 1. At least 1.
+---@field to integer The place it's to be in, from 1, once moved. At least 1.
+
+---@class plays.block.playlist.move.Args: plays.Block.playlist.move.Args, plays.OnBlock
+
+---@class plays.Block.playlist.add.Args
+---@field paths? string[] Each a file's or folder's path, a file:// URL, or a stream's URL; none, to pick them in a dialog. From where the script runs, or from `~`.
+---@field at? integer The place the first is to be in, from 1: after the rest if not given. At least 1.
+
+---@class plays.block.playlist.add.Args: plays.Block.playlist.add.Args, plays.OnBlock
+
+---@class plays.Block.playlist.remove.Args
+---@field number integer Its place, from 1. At least 1.
+
+---@class plays.block.playlist.remove.Args: plays.Block.playlist.remove.Args, plays.OnBlock
+
+---@class plays.Block.playlist.save.Args
+---@field path? string Where to save it, a `.m3u8` file's path; none, to pick it in a dialog. From where the script runs, or from `~`.
+
+---@class plays.block.playlist.save.Args: plays.Block.playlist.save.Args, plays.OnBlock
 
 ---@class plays.Block.audio.set_volume.Args
 ---@field volume number How loud, from 0 to 100. From 0 to 100.
@@ -7280,6 +7506,30 @@ end
 ---@field block_title string Its block's title, as its header shows it.
 ---@field kind any The track's: video, audio or subtitles.
 ---@field track any The one playing, from 1 among its kind's, as the tracks menu lists them; none for none.
+
+---A block's playlist changed: a file in it played, or one moved, added or taken out.
+---@class plays.Event.block.playlist.changed
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+---@field items any Its files, as block.playlist.ls lists them.
+---@field playing any The place of the one it plays, from 1, or null.
+---@field next any The place of the one it plays next, or null.
+
+---A block's playlist window opened.
+---@class plays.Event.block.playlist.window.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block's playlist window closed, while the block stays.
+---@class plays.Event.block.playlist.window.off
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
 
 ---A block's volume changed.
 ---@class plays.Event.block.audio.volume_changed

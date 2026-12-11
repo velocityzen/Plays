@@ -247,6 +247,7 @@ fn ways(spec: &Spec, world: &World) -> Vec<Way> {
         "app" | "window" => window_ways(&plan),
         "block" => block_ways(&plan),
         "block.playback" | "window.playback" | "app.playback" => playback_ways(&plan),
+        "block.playlist" => playlist_ways(&plan),
         _ => other_ways(&plan),
     }
     .unwrap_or_else(|| Plan::twice(plan.it()))
@@ -471,6 +472,35 @@ fn hide_notes() -> serde_json::Value {
     json!({"key": "over_video.notes", "value": false})
 }
 
+/// From the block keys go to playing clip.mp4 and tone.m4a after its
+/// own file, where there's one to play, move or take out.
+fn playlist_ways(plan: &Plan) -> Option<Vec<Way>> {
+    let added = || {
+        command("block.playlist.add")
+            .with_args(json!({"paths": [path("clip.mp4"), path("tone.m4a")]}))
+    };
+    Some(match plan.id {
+        "block.playlist.play" => vec![way(
+            vec![added()],
+            vec![
+                plan.with(json!({"number": 2})),
+                plan.with(json!({"number": 2})),
+            ],
+        )],
+        "block.playlist.move" => vec![way(
+            vec![added()],
+            vec![plan.with(json!({"from": 3, "to": 1}))],
+        )],
+        "block.playlist.remove" => vec![way(vec![added()], vec![plan.with(json!({"number": 2}))])],
+        "block.playlist.add" => Plan::twice(plan.with(json!({"paths": [path("clip.mp4")]}))),
+        "block.playlist.save" => {
+            let saved = files::test_folder("tells-playlist").join("saved.m3u8");
+            Plan::twice(plan.with(json!({"path": saved.display().to_string()})))
+        }
+        _ => return None,
+    })
+}
+
 fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
     let device = || json!({"device": plan.world.device});
     Some(match plan.id {
@@ -580,7 +610,9 @@ fn new_window(files: &[&str], cx: &mut TestAppContext) -> PlayerWindowHandle {
 /// A world of its own, every window there was closed, `settings` as they
 /// were set out.
 fn world(settings: &Settings, device: &str, cx: &mut TestAppContext) -> World {
-    for window in cx.windows() {
+    // One at a time, as each is still open: a block's console and playlist
+    // windows close as the block does.
+    while let Some(window) = cx.windows().into_iter().next() {
         let mut visual = VisualTestContext::from_window(window, cx);
         visual.update(|window, _| window.remove_window());
         visual.run_until_parked();
@@ -806,6 +838,7 @@ namespaces! {
     block_playback_commands_tell_what_they_say: "block.playback",
     window_playback_commands_tell_what_they_say: "window.playback",
     app_playback_commands_tell_what_they_say: "app.playback",
+    block_playlist_commands_tell_what_they_say: "block.playlist",
     block_audio_commands_tell_what_they_say: "block.audio",
     window_audio_commands_tell_what_they_say: "window.audio",
     app_audio_commands_tell_what_they_say: "app.audio",

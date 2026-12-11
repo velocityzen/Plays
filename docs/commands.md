@@ -751,7 +751,7 @@ A file opened in a block, paused at its start.
   - `file`: Its path; none for a stream.
   - `url`: The stream's URL; none for a file.
   - `duration`: How long it plays, in seconds; none for a live stream.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), files dropped on a window or picked when `window.open_files` or `window.open_url` asks, or a playlist going on to its next file, or a folder to its next episode, once one plays to its end.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), [`block.playlist.play`](#play-from-playlist), files dropped on a window or picked when `window.open_files` or `window.open_url` asks, or a playlist going on to its next file, or a folder to its next episode, once one plays to its end.
 
 #### block.playback.open_failed
 
@@ -3591,6 +3591,95 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 - Returns: nothing.
 - Events: none.
 
+#### List Playlist
+
+`block.playlist.ls`: List the files the block plays one after another: its playlist, or the one it plays.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: {items: [{number, title, file, url}], playing, next}: the files in order, each by its place from 1, its name, and its path or its stream's URL (without a user, password or query; the other null); the place of the one it plays, null if it was taken out of it as it played; and the place of the one it plays next, null at its end. Without a playlist, the one it plays.
+- Events: none.
+
+#### Show/Hide Playlist Window
+
+`block.playlist.window.toggle`: Show the files the block plays one after another in a window of its own, beside the one it's in, to play one, move them, add files, take them out and save them; or close it.
+
+- Acts on a block.
+- Keys: ⇧P
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playlist.window.on`](#blockplaylistwindowon), [`block.playlist.window.off`](#blockplaylistwindowoff).
+
+#### Show Playlist Window
+
+`block.playlist.window.on`: Show the files the block plays one after another in a window of its own, beside the one it's in; one open comes to the front.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playlist.window.on`](#blockplaylistwindowon).
+
+#### Close Playlist Window
+
+`block.playlist.window.off`: Close the block's playlist window, unless it's closed already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playlist.window.off`](#blockplaylistwindowoff).
+
+#### Play from Playlist
+
+`block.playlist.play`: Play the file at a place in the block's playlist instead, playing if this one is: in the languages picked in this one, and with its delays, unless it has its own. Nothing, if it plays it already.
+
+- Acts on a block.
+- Arguments:
+  - `number` (a whole number, at least 1): Its place, from 1.
+- Returns: nothing.
+- Events: [`block.playback.opened`](#blockplaybackopened), [`block.playlist.changed`](#blockplaylistchanged).
+
+#### Move in Playlist
+
+`block.playlist.move`: Move a file in the block's playlist to another place.
+
+- Acts on a block.
+- Arguments:
+  - `from` (a whole number, at least 1): Its place, from 1.
+  - `to` (a whole number, at least 1): The place it's to be in, from 1, once moved.
+- Returns: nothing.
+- Events: [`block.playlist.changed`](#blockplaylistchanged).
+
+#### Add to Playlist…
+
+`block.playlist.add`: Add files to the block's playlist, the media files in folders and what playlist files list, and streams; a block playing one file alone plays them after it. With none, it asks for them.
+
+- Acts on a block.
+- Arguments:
+  - `paths` (a list of text, optional): Each a file's or folder's path, a file:// URL, or a stream's URL; none, to pick them in a dialog.
+  - `at` (a whole number, at least 1, optional): The place the first is to be in, from 1: after the rest if not given.
+- Returns: nothing.
+- Events: [`block.playlist.changed`](#blockplaylistchanged).
+
+#### Take Out of Playlist
+
+`block.playlist.remove`: Take a file out of the block's playlist. The one it plays plays on, out of it, and the playlist goes on from where it was once it ends.
+
+- Acts on a block.
+- Arguments:
+  - `number` (a whole number, at least 1): Its place, from 1.
+- Returns: nothing.
+- Events: [`block.playlist.changed`](#blockplaylistchanged).
+
+#### Save Playlist…
+
+`block.playlist.save`: Save the block's playlist, or the one it plays, as an M3U playlist file, to open later: each file by its path from the playlist's folder, where it's on the same disk, each stream by its URL. With no path, it asks where.
+
+- Acts on a block.
+- Arguments:
+  - `path` (text, optional): Where to save it, a `.m3u8` file's path; none, to pick it in a dialog.
+- Returns: nothing.
+- Events: none.
+
 ### Block events
 
 #### block.created
@@ -3643,6 +3732,36 @@ Keys go to another block in a window, or to none.
   - `block_id`: The block's id; none if keys go to none.
   - `block_title`: Its title, as its header shows it; none without a block.
 - Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block or the mouse going to one.
+
+#### block.playlist.changed
+
+A block's playlist changed: a file in it played, or one moved, added or taken out.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `items`: Its files, as block.playlist.ls lists them.
+  - `playing`: The place of the one it plays, from 1, or null.
+  - `next`: The place of the one it plays next, or null.
+- Caused by: [`block.playlist.play`](#play-from-playlist), [`block.playlist.move`](#move-in-playlist), [`block.playlist.add`](#add-to-playlist), [`block.playlist.remove`](#take-out-of-playlist), a file in it playing on from the one before, or picked in its window, or a file playing as Previous File or Next File, or Play File Instead.
+
+#### block.playlist.window.on
+
+A block's playlist window opened.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`block.playlist.window.toggle`](#showhide-playlist-window), or [`block.playlist.window.on`](#show-playlist-window).
+
+#### block.playlist.window.off
+
+A block's playlist window closed, while the block stays.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`block.playlist.window.toggle`](#showhide-playlist-window), [`block.playlist.window.off`](#close-playlist-window), or the window's own close button.
 
 ## Windows
 

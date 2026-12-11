@@ -195,6 +195,9 @@ impl Block {
             deinterlace: self.deinterlaces(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),
+            playlist: crate::api::commands::playlist::listed(self),
+            in_playlist: self.has_playlist(),
+            playlist_window: self.shows_playlist_window(),
             over_video: self.over_video(),
         }
     }

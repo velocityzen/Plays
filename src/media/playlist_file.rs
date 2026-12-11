@@ -4,7 +4,7 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use url::Url;
 
@@ -200,17 +200,102 @@ pub(crate) fn resolve(entry: &str, base: &Base) -> Option<Source> {
     match base {
         Base::Folder(folder) => {
             let path = local_path(entry)?;
-            Some(Source::File(if path.is_absolute() {
-                path
-            } else {
-                folder.join(path)
-            }))
+            Some(Source::File(lexical(&folder.join(path))))
         }
         Base::Url(base) => {
             let joined = base.join(&entry.replace('\\', "/")).ok()?;
             Source::parse_url(joined.as_str()).ok()
         }
     }
+}
+
+/// `path` with each `..` taking the folder before it with it, as written,
+/// its `.` left out as its components leave it out: so `/music/lists/../a.flac` is `/music/a.flac`,
+/// the file it's kept as and resumed from, as `written` names it.
+fn lexical(path: &Path) -> PathBuf {
+    let mut parts: Vec<Component> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => match parts.last() {
+                Some(Component::Normal(_)) => {
+                    parts.pop();
+                }
+                // Above the root is the root.
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => parts.push(part),
+            },
+            _ => parts.push(part),
+        }
+    }
+    parts.iter().collect()
+}
+
+/// The text of a playlist of `sources`, to be saved in `folder`: an M3U,
+/// in UTF-8. A file is named by its path from `folder` where it's on the
+/// same disk, else in full; or by its `file://` URL where its path
+/// wouldn't be read back as it, with a line break in its name, say. A
+/// stream is named by its URL.
+///
+/// Reads the disk, so not for the UI thread.
+pub fn written(sources: &[Source], folder: &Path) -> String {
+    let disk = disk_of(folder);
+    let mut text = String::from("#EXTM3U\n");
+    for source in sources {
+        text.push_str(&written_entry(source, folder, disk));
+        text.push('\n');
+    }
+    text
+}
+
+/// How `written` names `source`, from `folder`, on `disk`.
+fn written_entry(source: &Source, folder: &Path, disk: Option<u64>) -> String {
+    let path = match source {
+        Source::File(path) => path,
+        Source::Url(url) => return url.clone(),
+    };
+    let near = disk.is_some() && disk_of(path) == disk;
+    let plain = near
+        .then(|| relative(path, folder))
+        .flatten()
+        .unwrap_or_else(|| path.clone());
+    match plain.to_str() {
+        Some(line) if reads_back(line, path, folder) => line.to_owned(),
+        _ => Url::from_file_path(path)
+            .map(String::from)
+            .unwrap_or_else(|()| path.display().to_string()),
+    }
+}
+
+/// Whether `line`, in a playlist in `folder`, is read back as `path`.
+fn reads_back(line: &str, path: &Path, folder: &Path) -> bool {
+    !line.is_empty()
+        && !line.starts_with('#')
+        && !line.contains(['\n', '\r'])
+        && resolve(line, &Base::Folder(folder)) == Some(Source::File(path.to_owned()))
+}
+
+/// `path` from `folder`, both in full: `../a.flac` from the folder beside
+/// it, say.
+fn relative(path: &Path, folder: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() || !folder.is_absolute() {
+        return None;
+    }
+    let (path, folder) = (lexical(path), lexical(folder));
+    let shared = (path.components())
+        .zip(folder.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = folder.components().count() - shared;
+    let relative: PathBuf = std::iter::repeat_n(Component::ParentDir, up)
+        .chain(path.components().skip(shared))
+        .collect();
+    (relative != Path::new("")).then_some(relative)
+}
+
+/// The disk `path` is on, if it's there.
+fn disk_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|metadata| metadata.dev())
 }
 
 /// `entry` as a path here. A playlist made on Windows separates folders

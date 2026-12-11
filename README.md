@@ -28,6 +28,8 @@ GPU-accelerated UI framework.
 - It plays files and folders, side by side in a grid, or one after
   another as a playlist
 - Playlist files (`.m3u`, `.m3u8`, `.pls`), on disk or over HTTP
+- A playlist window (⇧P) to play any file in it, drag them into
+  order, add and take them out, and save it as an `.m3u8`
 - Gapless: sound files in a playlist run straight into each other
 - Streams: HTTP(S), HLS, DASH, RTMP, RTSP; live ones paused and sought
   back

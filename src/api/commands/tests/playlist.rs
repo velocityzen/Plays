@@ -1,0 +1,184 @@
+use std::fs;
+
+use gpui::{TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+use crate::api::{self, Error, Invocation};
+use crate::files::test_folder;
+use crate::media::{Source, playlist_file};
+use crate::settings::{Save, Settings, SeveralFiles};
+use crate::testing::{self, fixture};
+
+/// A window's block playing `files` one after another, waiting, once its
+/// first has opened.
+fn playing(cx: &mut TestAppContext, files: &[&str]) -> VisualTestContext {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |settings| {
+            settings.autoplay = false;
+            settings.several_files = SeveralFiles::Playlist;
+        });
+    });
+    let paths = files.iter().map(|file| fixture(file)).collect();
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
+        .unwrap();
+    let opened = testing::wait_until(&mut cx, |cx| {
+        let block = window
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
+            .unwrap();
+        block.is_some_and(|block| block.read_with(cx, |block, _| block.player().is_known()))
+    });
+    assert!(opened, "it opens");
+    cx
+}
+
+/// Run `command` on the block in front, given `args`, once it's settled.
+fn run(cx: &mut VisualTestContext, command: &str, args: Value) -> Result<Value, Error> {
+    let done = TestAppContext::update(cx, |cx| {
+        api::run(Invocation::new(command).with_args(args), cx)
+    });
+    cx.run_until_parked();
+    done
+}
+
+/// The block in front's playlist, as `block.playlist.ls` lists it: each
+/// file's place and name, the place of the one playing, and of the next.
+fn listed(cx: &mut VisualTestContext) -> (Vec<(u64, String)>, Value, Value) {
+    let ls = run(cx, "block.playlist.ls", Value::Null).unwrap();
+    let items = (ls["items"].as_array().unwrap().iter())
+        .map(|item| {
+            let number = item["number"].as_u64().unwrap();
+            (number, item["title"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    (items, ls["playing"].clone(), ls["next"].clone())
+}
+
+fn items(names: &[&str]) -> Vec<(u64, String)> {
+    (1..)
+        .zip(names.iter().map(|name| (*name).to_owned()))
+        .collect()
+}
+
+#[gpui::test]
+fn lists_its_files_the_one_playing_and_the_next(cx: &mut TestAppContext) {
+    let mut cx = playing(cx, &["clip.mp4", "clip-subs.mkv", "tone.m4a"]);
+    let ls = run(&mut cx, "block.playlist.ls", Value::Null).unwrap();
+    assert_eq!(
+        ls["items"][0],
+        json!({
+            "number": 1,
+            "title": "clip.mp4",
+            "file": fixture("clip.mp4").display().to_string(),
+            "url": null,
+        })
+    );
+    assert_eq!(
+        listed(&mut cx),
+        (
+            items(&["clip.mp4", "clip-subs.mkv", "tone.m4a"]),
+            json!(1),
+            json!(2)
+        )
+    );
+
+    // A stream, by its URL, without its query.
+    let stream = "https://radio.example/live?id=1";
+    run(&mut cx, "block.playlist.add", json!({"paths": [stream]})).unwrap();
+    let ls = run(&mut cx, "block.playlist.ls", Value::Null).unwrap();
+    assert_eq!(
+        ls["items"][3],
+        json!({
+            "number": 4,
+            "title": "radio.example/live",
+            "file": null,
+            "url": "https://radio.example/live",
+        })
+    );
+
+    // The one playing taken out of it: none in it plays.
+    run(&mut cx, "block.playlist.remove", json!({"number": 1})).unwrap();
+    let (listed, playing, next) = listed(&mut cx);
+    assert_eq!(listed.len(), 3);
+    assert_eq!((playing, next), (Value::Null, json!(1)));
+}
+
+#[gpui::test]
+fn lists_a_file_alone_as_the_one_playing_with_none_next(cx: &mut TestAppContext) {
+    let mut cx = playing(cx, &["clip.mp4"]);
+    assert_eq!(
+        listed(&mut cx),
+        (items(&["clip.mp4"]), json!(1), Value::Null)
+    );
+}
+
+#[gpui::test]
+fn plays_moves_and_takes_out_only_what_is_in_it(cx: &mut TestAppContext) {
+    let mut cx = playing(cx, &["clip.mp4", "clip-subs.mkv"]);
+    run(&mut cx, "block.playlist.move", json!({"from": 2, "to": 1})).unwrap();
+    assert_eq!(
+        listed(&mut cx),
+        (items(&["clip-subs.mkv", "clip.mp4"]), json!(2), Value::Null)
+    );
+
+    let not_found = |result: Result<Value, Error>| {
+        let error = result.expect_err("turned down");
+        assert!(matches!(error, Error::NotFound { .. }), "{error:?}");
+    };
+    not_found(run(&mut cx, "block.playlist.play", json!({"number": 3})));
+    not_found(run(&mut cx, "block.playlist.remove", json!({"number": 3})));
+    not_found(run(
+        &mut cx,
+        "block.playlist.move",
+        json!({"from": 1, "to": 3}),
+    ));
+    not_found(run(
+        &mut cx,
+        "block.playlist.move",
+        json!({"from": 3, "to": 1}),
+    ));
+    let bad = run(&mut cx, "block.playlist.play", json!({"number": 0}));
+    assert!(matches!(bad, Err(Error::BadArgs { .. })), "{bad:?}");
+    assert_eq!(
+        listed(&mut cx),
+        (items(&["clip-subs.mkv", "clip.mp4"]), json!(2), Value::Null),
+        "left as it was"
+    );
+}
+
+#[gpui::test]
+fn adds_and_saves_by_whole_paths_and_urls_only(cx: &mut TestAppContext) {
+    let mut cx = playing(cx, &["clip.mp4"]);
+    for paths in [json!(["clip-subs.mkv"]), json!(["radio.example/live"])] {
+        let added = run(&mut cx, "block.playlist.add", json!({"paths": paths}));
+        assert!(matches!(added, Err(Error::BadArgs { .. })), "{added:?}");
+    }
+    let saved = run(&mut cx, "block.playlist.save", json!({"path": "list.m3u8"}));
+    assert!(matches!(saved, Err(Error::BadArgs { .. })), "{saved:?}");
+    assert_eq!(listed(&mut cx).0, items(&["clip.mp4"]));
+
+    let tone = fixture("tone.m4a").display().to_string();
+    run(
+        &mut cx,
+        "block.playlist.add",
+        json!({"paths": [tone], "at": 1}),
+    )
+    .unwrap();
+    let folder = test_folder("playlist-command-saved");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("list.m3u8");
+    let saved = json!({"path": path.display().to_string()});
+    run(&mut cx, "block.playlist.save", saved).unwrap();
+    assert_eq!(
+        playlist_file::read(&path).unwrap(),
+        [
+            Source::File(fixture("tone.m4a")),
+            Source::File(fixture("clip.mp4"))
+        ]
+    );
+}

@@ -250,6 +250,10 @@ fn playback_menu(state: &MenuState) -> Menu {
             "block.playback.seek_backward",
             "block.playback.previous_file",
             "block.playback.next_file",
+            "",
+            "block.playlist.window.toggle",
+            "block.playlist.add",
+            "block.playlist.save",
         ],
         state,
     ));

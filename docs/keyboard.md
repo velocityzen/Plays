@@ -23,6 +23,7 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 | E | [Audio Later](commands.md#audio-later) |
 | R | [Move Subtitles Up](commands.md#move-subtitles-up) |
 | P | [Play/Pause](commands.md#playpause) |
+| ⇧P | [Show/Hide Playlist Window](commands.md#showhide-playlist-window) |
 | [ | [Slower](commands.md#slower) |
 | ] | [Faster](commands.md#faster) |
 | \\ | [Full Screen](commands.md#full-screen) |

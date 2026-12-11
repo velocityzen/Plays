@@ -107,6 +107,12 @@ pub struct BlockSeen {
     pub console: bool,
     /// Its console window is open.
     pub console_window: bool,
+    /// What it plays one after another, as `block.playlist.ls` lists it.
+    pub playlist: Value,
+    /// It has a playlist, not just the one it plays.
+    pub in_playlist: bool,
+    /// Its playlist window is open.
+    pub playlist_window: bool,
     /// The panels it shows over its video.
     pub over_video: OverVideo,
 }
@@ -416,6 +422,7 @@ fn block_changes(
     if let Some(old) = old {
         let console = ["block.console.on", "block.console.off"];
         let console_window = ["block.console.window.on", "block.console.window.off"];
+        let playlist_window = ["block.playlist.window.on", "block.playlist.window.off"];
         let looping = ["block.playback.loop.on", "block.playback.loop.off"];
         let deinterlace = ["block.video.deinterlace.on", "block.video.deinterlace.off"];
         let switches = panels_switched(old.over_video, block.over_video, &BLOCK_PANELS)
@@ -426,10 +433,19 @@ fn block_changes(
                 block.console_window,
                 console_window,
             ))
+            .chain(switched(
+                old.playlist_window,
+                block.playlist_window,
+                playlist_window,
+            ))
             .chain(switched(old.looping, block.looping, looping))
             .chain(switched(old.deinterlace, block.deinterlace, deinterlace));
         for kind in switches {
             tell(kind, json!({}));
+        }
+        // A block's own file alone is no playlist to tell of.
+        if (old.in_playlist || block.in_playlist) && old.playlist != block.playlist {
+            tell("block.playlist.changed", block.playlist.clone());
         }
     }
     // A cast goes on from one file to the next.

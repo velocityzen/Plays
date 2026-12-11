@@ -1,0 +1,244 @@
+//! A block's playlist as its playlist window shows it and the
+//! `block.playlist` commands change it: what it lists, the file playing
+//! among them, one picked to play, moved, added or taken out, and the
+//! whole saved as a playlist file. Without a playlist, a block lists the
+//! file it plays, and files added to it make one.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context as _;
+use gpui::{AppContext as _, Context, PathPromptOptions, Task};
+
+use super::Block;
+use crate::block::playlist::{Place, Playlist};
+use crate::media::{Source, playlist_file};
+use crate::player_window::expanded;
+use crate::recents;
+
+/// A row of a block's playlist, as its window lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistRow {
+    /// Its place in the playlist, from 1; none for the one playing once
+    /// it's taken out of it.
+    pub number: Option<usize>,
+    pub source: Source,
+    /// It's the one the block plays.
+    pub current: bool,
+}
+
+impl Block {
+    /// What its playlist window lists, in order: each file in its playlist
+    /// by its place, and the one playing, taken out of it, where it was;
+    /// without a playlist, the one it plays.
+    pub fn playlist_rows(&self) -> Vec<PlaylistRow> {
+        let current = self.playback.local().source();
+        let Some(playlist) = &self.playlist else {
+            return vec![PlaylistRow {
+                number: Some(1),
+                source: current.clone(),
+                current: true,
+            }];
+        };
+        let place = playlist.place();
+        let mut rows: Vec<PlaylistRow> = (playlist.sources().iter().enumerate())
+            .map(|(at, source)| PlaylistRow {
+                number: Some(at + 1),
+                source: source.clone(),
+                current: place == Place::In(at),
+            })
+            .collect();
+        if let Place::After(before) = place {
+            let row = PlaylistRow {
+                number: None,
+                source: current.clone(),
+                current: true,
+            };
+            rows.insert(before, row);
+        }
+        rows
+    }
+
+    /// Whether it has a playlist, not just the one it plays.
+    pub fn has_playlist(&self) -> bool {
+        self.playlist.is_some()
+    }
+
+    /// What its playlist window's rows change with: each edit of its
+    /// playlist, where the one playing is in it, and which that is.
+    pub(in crate::block) fn playlist_state(&self) -> (u64, Option<Place>, Source) {
+        let place = self.playlist.as_ref().map(Playlist::place);
+        let current = self.playback.local().source().clone();
+        (self.playlist_edits, place, current)
+    }
+
+    /// What it would save as a playlist: its playlist, or the one it
+    /// plays.
+    fn playlist_sources(&self) -> Vec<Source> {
+        match &self.playlist {
+            Some(playlist) => playlist.sources().to_vec(),
+            None => vec![self.playback.local().source().clone()],
+        }
+    }
+
+    /// Change its playlist by `edit`, a list of the one it plays where it
+    /// has none, and keep it only while it says more than that; what
+    /// `edit` hands back. What's opened ahead to run into is looked at
+    /// again, as the next may be another now.
+    fn edit_playlist<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Playlist) -> T,
+        cx: &mut Context<Self>,
+    ) -> T {
+        let mut playlist = self
+            .playlist
+            .take()
+            .unwrap_or_else(|| Playlist::playing(vec![self.playback.local().source().clone()], 0));
+        let edited = edit(&mut playlist);
+        self.playlist = (!playlist.says_nothing()).then_some(playlist);
+        self.playlist_edits += 1;
+        self.open_next(cx);
+        cx.notify();
+        edited
+    }
+
+    /// Play the one at `number`, from 1, in its playlist instead, playing
+    /// if this one is: nothing if it plays it already. Whether there's one
+    /// there.
+    pub fn play_in_playlist(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
+        let Some(at) = number.checked_sub(1) else {
+            return false;
+        };
+        let picked = self.edit_playlist(
+            |playlist| match playlist.place() {
+                Place::In(playing) if playing == at => Some(None),
+                _ => playlist.play(at).map(Some),
+            },
+            cx,
+        );
+        if let Some(Some(source)) = &picked {
+            let playing = self.is_playing();
+            self.switch_to(source.clone(), playing, cx);
+        }
+        picked.is_some()
+    }
+
+    /// Move the one at `from`, from 1, in its playlist to `to`, where it
+    /// is once moved. Whether both are in it.
+    pub fn move_in_playlist(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
+        let (Some(from), Some(to)) = (from.checked_sub(1), to.checked_sub(1)) else {
+            return false;
+        };
+        self.edit_playlist(|playlist| playlist.move_to(from, to), cx)
+    }
+
+    /// Take the one at `number`, from 1, out of its playlist: the one
+    /// playing plays on, out of it, and the playlist goes on from where it
+    /// was once it ends. Whether there was one there.
+    pub fn remove_from_playlist(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
+        let Some(at) = number.checked_sub(1) else {
+            return false;
+        };
+        self.edit_playlist(|playlist| playlist.remove(at), cx)
+    }
+
+    /// Add `sources` to its playlist at `at`, from 1, or after the rest:
+    /// folders as the media files in them and playlist files as what they
+    /// list, found in the background, as they may be on a network drive.
+    pub fn add_to_playlist(
+        &mut self,
+        sources: Vec<Source>,
+        at: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let listing = cx.background_spawn(async move { expanded(sources) });
+        cx.spawn(async move |this, cx| {
+            let sources = listing.await;
+            this.update(cx, |block, cx| block.insert_in_playlist(at, sources, cx))
+                .ok();
+        })
+    }
+
+    /// Put `sources` in its playlist at `at`, from 1, or after the rest.
+    fn insert_in_playlist(
+        &mut self,
+        at: Option<usize>,
+        sources: Vec<Source>,
+        cx: &mut Context<Self>,
+    ) {
+        if sources.is_empty() {
+            self.note("Nothing to add to its playlist", cx);
+            return;
+        }
+        let at = at.map_or(usize::MAX, |number| number.saturating_sub(1));
+        self.edit_playlist(|playlist| playlist.insert(at, sources), cx);
+    }
+
+    /// Ask for files and folders to add to its playlist, after the rest.
+    pub fn ask_to_add_to_playlist(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                let sources = paths.into_iter().map(Source::File).collect();
+                this.update(cx, |block, cx| block.add_to_playlist(sources, None, cx))?
+                    .await;
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
+    /// Save its playlist, or the one it plays, as a playlist file at
+    /// `path` (`playlist_file::written`), in the background: noted among
+    /// the recent files once it is, and a note saying why not, if not.
+    pub fn save_playlist(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<()> {
+        let sources = self.playlist_sources();
+        let saving = path.clone();
+        let saved = cx.background_spawn(async move {
+            let folder = saving.parent().unwrap_or(Path::new("/"));
+            let text = playlist_file::written(&sources, folder);
+            std::fs::write(&saving, text).with_context(|| format!("{}", saving.display()))
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = saved.await;
+            this.update(cx, |block, cx| match saved {
+                Ok(()) => {
+                    recents::note_file(&path, cx);
+                    block.note("Saved its playlist", cx);
+                }
+                Err(err) => {
+                    log::warn!("could not save the playlist: {err:#}");
+                    block.note(format!("Can't save its playlist: {err:#}"), cx);
+                }
+            })
+            .ok();
+        })
+    }
+
+    /// Ask where to save its playlist, as `save_playlist` does: beside the
+    /// file it plays, if it plays one.
+    pub fn ask_to_save_playlist(&mut self, cx: &mut Context<Self>) {
+        let folder = match self.playback.local().source() {
+            Source::File(path) => path.parent().map(Path::to_owned),
+            Source::Url(_) => None,
+        };
+        let folder = folder.or_else(dirs::home_dir).unwrap_or_else(|| "/".into());
+        let path = cx.prompt_for_new_path(&folder, Some("Playlist.m3u8"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = path.await {
+                this.update(cx, |block, cx| block.save_playlist(path, cx))?
+                    .await;
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/playlist_editing.rs"]
+mod tests;

@@ -784,6 +784,17 @@ pub mod console {
     pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(360.), px(240.));
 }
 
+/// A block's playlist window.
+pub mod playlist {
+    use gpui::{Pixels, Size, px, size};
+
+    /// Its window, as it opens, and the smallest it goes.
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(360.), px(480.));
+    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(280.), px(200.));
+    /// Each file's row.
+    pub const ROW_HEIGHT: Pixels = px(28.);
+}
+
 /// The About window.
 pub mod about {
     use gpui::{Pixels, Size, px, size};

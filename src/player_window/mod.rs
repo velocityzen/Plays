@@ -27,7 +27,7 @@ pub use focus::Toward;
 pub use naming::block_label_taken;
 pub use on_top::float_with_players;
 pub use open_url_view::bind_keys;
-pub use opening::Opening;
+pub use opening::{Opening, expanded};
 pub use over_video::follow_settings as follow_over_video_settings;
 pub use place::{Place, save_place_on_quit};
 pub use player_window::all;

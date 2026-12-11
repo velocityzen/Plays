@@ -31,6 +31,9 @@ fn block(id: Id) -> BlockSeen {
         deinterlace: false,
         console: false,
         console_window: false,
+        playlist: json!({"items": [], "playing": null, "next": null}),
+        in_playlist: false,
+        playlist_window: false,
         over_video: OverVideo::default(),
     }
 }
@@ -848,6 +851,7 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         deinterlace: true,
         console: true,
         console_window: true,
+        playlist_window: true,
         ..here.clone()
     };
     assert_eq!(
@@ -855,6 +859,7 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         [
             "block.console.on",
             "block.console.window.on",
+            "block.playlist.window.on",
             "block.playback.loop.on",
             "block.video.deinterlace.on"
         ]
@@ -864,10 +869,60 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         [
             "block.console.off",
             "block.console.window.off",
+            "block.playlist.window.off",
             "block.playback.loop.off",
             "block.video.deinterlace.off"
         ]
     );
+}
+
+#[test]
+fn a_playlist_changing_is_told_and_a_file_alone_changing_is_not() {
+    let here = opened(block(Id::next()));
+    let list = |playing: Value, next: Value| {
+        let items = json!([{"number": 1, "title": "a.mp4"}, {"number": 2, "title": "b.mp4"}]);
+        json!({"items": items, "playing": playing, "next": next})
+    };
+    let first = BlockSeen {
+        playlist: list(json!(1), json!(2)),
+        in_playlist: true,
+        ..here.clone()
+    };
+    let second = BlockSeen {
+        playlist: list(json!(2), Value::Null),
+        ..first.clone()
+    };
+    assert_eq!(
+        said(&block_changes(&first, &second)),
+        [("block.playlist.changed", list(json!(2), Value::Null))]
+    );
+    assert!(block_changes(&first, &first).is_empty(), "as it was");
+
+    // Edited to the one playing alone, and back: no playlist, then one.
+    let alone = |title: &str| {
+        let items = json!([{"number": 1, "title": title}]);
+        json!({"items": items, "playing": 1, "next": null})
+    };
+    let left = BlockSeen {
+        playlist: alone("a.mp4"),
+        in_playlist: false,
+        ..first.clone()
+    };
+    assert_eq!(
+        kinds(&block_changes(&first, &left)),
+        ["block.playlist.changed"]
+    );
+    assert_eq!(
+        kinds(&block_changes(&left, &first)),
+        ["block.playlist.changed"]
+    );
+
+    // A file alone playing on to another in its folder, none.
+    let other = BlockSeen {
+        playlist: alone("c.mp4"),
+        ..left.clone()
+    };
+    assert!(block_changes(&left, &other).is_empty());
 }
 
 #[test]

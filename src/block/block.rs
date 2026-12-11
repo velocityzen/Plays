@@ -16,6 +16,7 @@ use self::osd::Osd;
 use self::playback::Playback;
 use super::console_window_view::ConsoleWindowView;
 use super::playlist::Playlist;
+use super::playlist_window_view::PlaylistWindowView;
 use crate::api::events::cues;
 use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
@@ -56,6 +57,10 @@ pub(super) mod inspect;
 pub(super) mod osd;
 #[path = "playback.rs"]
 pub(super) mod playback;
+#[path = "playlist_editing.rs"]
+pub(super) mod playlist_editing;
+#[path = "playlist_window.rs"]
+pub(super) mod playlist_window;
 #[path = "screenshot.rs"]
 pub mod screenshot;
 #[path = "skip.rs"]
@@ -113,6 +118,8 @@ pub struct Block {
     /// Settings → Playback can have them; for the previous and next
     /// buttons in place of its folder's.
     playlist: Option<Playlist>,
+    /// Counts the changes to its playlist, for its window to see them.
+    playlist_edits: u64,
     /// Going on to the next file at the end of this one is called off, as
     /// its countdown's cross does (`stay`).
     stays: bool,
@@ -153,6 +160,8 @@ pub struct Block {
     console: Option<Task<()>>,
     /// The console's window of its own, while it's open.
     console_window: Option<WindowHandle<ConsoleWindowView>>,
+    /// Its playlist's window, while it's open.
+    playlist_window: Option<WindowHandle<PlaylistWindowView>>,
     /// Picture in Picture, as the view drawing it says.
     picture_in_picture: PictureInPicture,
     /// The output it plays through of its own, picked for it, instead of
@@ -326,6 +335,7 @@ impl Block {
             neighbors: None,
             finding_neighbors: Task::ready(()),
             playlist,
+            playlist_edits: 0,
             stays: false,
             scrub: None,
             over_video: settings.over_video,
@@ -342,6 +352,7 @@ impl Block {
             upscaling: settings.upscaling,
             console: None,
             console_window: None,
+            playlist_window: None,
             picture_in_picture: PictureInPicture::Closed,
             sound: None,
             screen_sound: None,
@@ -399,6 +410,7 @@ impl Block {
     /// none for fewer than two.
     pub fn set_playlist(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
         self.playlist = Playlist::new(sources);
+        self.playlist_edits += 1;
         cx.notify();
     }
 
