@@ -109,10 +109,13 @@ pub enum Scenario {
     /// A video playing on while the main thread is held up, as a menu
     /// opening holds it; macOS only.
     HeldUp,
+    /// A video playing on while each dialog that adds to a block opens and
+    /// closes, which holds the main thread up; macOS only.
+    AddDialogs,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -129,6 +132,7 @@ impl Scenario {
         Self::HelpMenu,
         Self::EditingKeys,
         Self::HeldUp,
+        Self::AddDialogs,
     ];
 
     pub fn name(self) -> &'static str {
@@ -149,6 +153,7 @@ impl Scenario {
             Self::HelpMenu => "help-menu",
             Self::EditingKeys => "editing-keys",
             Self::HeldUp => "held-up",
+            Self::AddDialogs => "add-dialogs",
         }
     }
 
@@ -224,7 +229,7 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
     }
     if matches!(
         scenario,
-        Scenario::HelpMenu | Scenario::EditingKeys | Scenario::HeldUp
+        Scenario::HelpMenu | Scenario::EditingKeys | Scenario::HeldUp | Scenario::AddDialogs
     ) && !cfg!(target_os = "macos")
     {
         println!("smoke {}: skipped, macOS only", scenario.name());
@@ -350,8 +355,13 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::EditingKeys => editing_keys(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::HeldUp => held_up(cx).await,
+            #[cfg(target_os = "macos")]
+            Scenario::AddDialogs => add_dialogs(cx).await,
             #[cfg(not(target_os = "macos"))]
-            Scenario::HelpMenu | Scenario::EditingKeys | Scenario::HeldUp => Ok(()),
+            Scenario::HelpMenu
+            | Scenario::EditingKeys
+            | Scenario::HeldUp
+            | Scenario::AddDialogs => Ok(()),
         };
         finish(scenario, started, result)
     })
@@ -707,6 +717,61 @@ async fn held_up(cx: &mut AsyncApp) -> Result<(), String> {
         ));
     }
     check_playing(cx).await
+}
+
+/// Each dialog that adds to a block, a file of tracks or files to its
+/// playlist, opens and closes with its video playing on, no frame passed
+/// over, though AppKit holds the main thread up as it opens one.
+#[cfg(target_os = "macos")]
+async fn add_dialogs(cx: &mut AsyncApp) -> Result<(), String> {
+    open(cx, &["clip.mp4"]).await?;
+    settle(cx).await?;
+    check_playing(cx).await?;
+    for command in [
+        "block.audio.add_file",
+        "block.subtitles.add_file",
+        "block.playlist.add",
+    ] {
+        let before = passed_over(cx)?;
+        let asked = Instant::now();
+        cx.update(|cx| api::run(api::Invocation::new(command), cx))
+            .map_err(|_| "the app went away".to_owned())?
+            .map_err(|err| format!("{command}: {err}"))?;
+        wait_for(cx, &format!("{command}'s dialog to open"), |_| {
+            system::dialog_up()
+        })
+        .await?;
+        let opened = asked.elapsed();
+        // AppKit, on the main thread this runs on, not in an update.
+        system::cancel_dialog();
+        wait_for(cx, &format!("{command}'s dialog to close"), |_| {
+            !system::dialog_up()
+        })
+        .await?;
+        // Those shown between ticks are counted at the next.
+        sleep(cx, Duration::from_millis(200)).await;
+        let passed = passed_over(cx)? - before;
+        if passed > 0 {
+            return Err(format!(
+                "{passed} frames passed over as {command}'s dialog opened, in {opened:?}, \
+                 and closed"
+            ));
+        }
+    }
+    check_playing(cx).await
+}
+
+/// How many frames the first block's player has passed over, not shown.
+#[cfg(target_os = "macos")]
+fn passed_over(cx: &mut AsyncApp) -> Result<u64, String> {
+    cx.update(|cx| {
+        let player = players(cx)
+            .first()
+            .map(|view| view.read(cx).player().stats());
+        player.map(|stats| stats.dropped)
+    })
+    .map_err(|_| "the app went away")?
+    .ok_or_else(|| "no block".into())
 }
 
 /// ⌘A, typed in a text field of macOS's own, selects all of it, as Plays
