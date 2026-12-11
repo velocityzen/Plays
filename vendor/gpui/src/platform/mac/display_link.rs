@@ -1,9 +1,10 @@
 use crate::{
     dispatch_get_main_queue,
     dispatch_sys::{
-        _dispatch_source_type_data_add, dispatch_resume, dispatch_set_context,
+        _dispatch_source_type_data_add, dispatch_queue_t, dispatch_resume, dispatch_set_context,
         dispatch_source_cancel, dispatch_source_create, dispatch_source_merge_data,
-        dispatch_source_set_event_handler_f, dispatch_source_t, dispatch_suspend,
+        dispatch_source_set_cancel_handler_f, dispatch_source_set_event_handler_f,
+        dispatch_source_t, dispatch_suspend,
     },
 };
 use anyhow::Result;
@@ -14,6 +15,8 @@ use util::ResultExt;
 pub struct DisplayLink {
     display_link: Option<sys::DisplayLink>,
     frame_requests: dispatch_source_t,
+    /// Plays: started, its source resumed.
+    running: bool,
 }
 
 impl DisplayLink {
@@ -21,6 +24,19 @@ impl DisplayLink {
         display_id: CGDirectDisplayID,
         data: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void),
+    ) -> Result<DisplayLink> {
+        unsafe { Self::on_queue(display_id, data, callback, dispatch_get_main_queue(), None) }
+    }
+
+    /// Plays: one calling `callback` with `data` on `queue`, never twice
+    /// at once, as each screen refresh comes; and `cancelled` with it once
+    /// it's dropped and won't again.
+    pub unsafe fn on_queue(
+        display_id: CGDirectDisplayID,
+        data: *mut c_void,
+        callback: unsafe extern "C" fn(*mut c_void),
+        queue: dispatch_queue_t,
+        cancelled: Option<unsafe extern "C" fn(*mut c_void)>,
     ) -> Result<DisplayLink> {
         unsafe extern "C" fn display_link_callback(
             _display_link_out: *mut sys::CVDisplayLink,
@@ -38,12 +54,8 @@ impl DisplayLink {
         }
 
         unsafe {
-            let frame_requests = dispatch_source_create(
-                &_dispatch_source_type_data_add,
-                0,
-                0,
-                dispatch_get_main_queue(),
-            );
+            let frame_requests =
+                dispatch_source_create(&_dispatch_source_type_data_add, 0, 0, queue);
             dispatch_set_context(
                 crate::dispatch_sys::dispatch_object_t {
                     _ds: frame_requests,
@@ -51,6 +63,7 @@ impl DisplayLink {
                 data,
             );
             dispatch_source_set_event_handler_f(frame_requests, Some(callback));
+            dispatch_source_set_cancel_handler_f(frame_requests, cancelled);
 
             let display_link = sys::DisplayLink::new(
                 display_id,
@@ -61,25 +74,34 @@ impl DisplayLink {
             Ok(Self {
                 display_link: Some(display_link),
                 frame_requests,
+                running: false,
             })
         }
     }
 
     pub fn start(&mut self) -> Result<()> {
+        if self.running {
+            return Ok(());
+        }
         unsafe {
             dispatch_resume(crate::dispatch_sys::dispatch_object_t {
                 _ds: self.frame_requests,
             });
+            self.running = true;
             self.display_link.as_mut().unwrap().start()?;
         }
         Ok(())
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        if !self.running {
+            return Ok(());
+        }
         unsafe {
             dispatch_suspend(crate::dispatch_sys::dispatch_object_t {
                 _ds: self.frame_requests,
             });
+            self.running = false;
             self.display_link.as_mut().unwrap().stop()?;
         }
         Ok(())
@@ -99,6 +121,10 @@ impl Drop for DisplayLink {
         std::mem::forget(self.display_link.take());
         unsafe {
             dispatch_source_cancel(self.frame_requests);
+            // Plays: resumed, cancelled, so its cancel handler runs.
+            dispatch_resume(crate::dispatch_sys::dispatch_object_t {
+                _ds: self.frame_requests,
+            });
         }
     }
 }
@@ -281,3 +307,7 @@ mod sys {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/display_link.rs"]
+mod tests;

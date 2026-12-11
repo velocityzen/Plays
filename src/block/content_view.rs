@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ContentTransform, Corners, ObjectFit, Pixels, SharedString, Upscaling,
-    canvas, checkerboard, div, fill, img, relative, rgb,
+    AnyElement, App, Background, Bounds, ContentTransform, Corners, ObjectFit, Pixels,
+    SharedString, Upscaling, canvas, checkerboard, div, fill, img, relative, rgb,
 };
 
 use super::block::Block;
@@ -92,6 +92,7 @@ impl BlockView {
                 cover,
                 Drawn { tone, upscaling },
                 under,
+                os::feed(player),
                 self.picture_bounds.clone(),
             );
         }
@@ -262,6 +263,18 @@ impl Under {
             Transparency::SeeThrough => Self::Nothing,
         }
     }
+
+    /// What's painted under the picture: none for nothing.
+    pub(super) fn background(self) -> Option<Background> {
+        match self {
+            Self::Checkerboard => {
+                let [first, second] = CHECKER_GREYS.map(rgb);
+                Some(checkerboard(first, second, CHECKER_SQUARE))
+            }
+            Self::Color(color) => Some(rgb(color.0).into()),
+            Self::Nothing => None,
+        }
+    }
 }
 
 /// How a block draws its frame: HDR tone mapped, and scaled up.
@@ -273,13 +286,16 @@ struct Drawn {
 
 /// The frame, framed as `framing` says (as it is without), fitted in the
 /// block or covering it, tone mapped and scaled up as `how` says, over
-/// what `under` says if it has alpha. Where it goes is kept in `drawn_at`.
+/// what `under` says if it has alpha; its frames from `feed` from then on,
+/// where they're drawn off the main thread. Where it goes is kept in
+/// `drawn_at`.
 fn picture(
     frame: Picture,
     framing: Option<Framing>,
     cover: bool,
     how: Drawn,
     under: Option<Under>,
+    feed: os::Feed,
     drawn_at: Rc<Cell<Option<Bounds<Pixels>>>>,
 ) -> AnyElement {
     canvas(
@@ -291,14 +307,11 @@ fn picture(
             };
             let drawn = bounds.intersect(&shown);
             drawn_at.set(Some(drawn));
-            match under {
-                Some(Under::Checkerboard) => {
-                    let [first, second] = CHECKER_GREYS.map(rgb);
-                    window.paint_quad(fill(drawn, checkerboard(first, second, CHECKER_SQUARE)));
-                }
-                Some(Under::Color(color)) => window.paint_quad(fill(drawn, rgb(color.0))),
-                Some(Under::Nothing) => window.paint_hole(drawn, Corners::default()),
-                None => {}
+            let background = under.and_then(Under::background);
+            match (under, background) {
+                (_, Some(background)) => window.paint_quad(fill(drawn, background)),
+                (Some(Under::Nothing), None) => window.paint_hole(drawn, Corners::default()),
+                _ => {}
             }
             match frame {
                 Picture::Image(image) => {
@@ -314,9 +327,16 @@ fn picture(
                         how.upscaling,
                     );
                 }
-                Picture::Frame(frame) => {
-                    os::paint(window, shown, frame, how.tone, content, how.upscaling)
-                }
+                Picture::Frame(frame) => os::paint(
+                    window,
+                    shown,
+                    frame,
+                    how.tone,
+                    content,
+                    how.upscaling,
+                    background,
+                    &feed,
+                ),
             }
         },
     )

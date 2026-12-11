@@ -15,6 +15,20 @@ fn video_with_alpha_shows_over_what_settings_say() {
     assert_eq!(Under::of(&settings), Under::Nothing);
 }
 
+#[test]
+fn what_video_with_alpha_shows_over_is_painted_under_it_but_for_nothing() {
+    let [first, second] = CHECKER_GREYS.map(rgb);
+    assert_eq!(
+        Under::Checkerboard.background(),
+        Some(checkerboard(first, second, CHECKER_SQUARE))
+    );
+    assert_eq!(
+        Under::Color(Rgb(0x00b140)).background(),
+        Some(Background::from(rgb(0x00b140)))
+    );
+    assert_eq!(Under::Nothing.background(), None, "what's behind shows");
+}
+
 /// How the window drew its video frames scaled up, as it last drew itself,
 /// drawn as it is now and again for what drawing it told it.
 fn painted_upscalings(cx: &mut gpui::VisualTestContext) -> Vec<Upscaling> {
@@ -169,4 +183,70 @@ fn an_image_scaled_up_shows_its_texels_as_blocks_sharp_or_nearest_and_mixed_smoo
             "{upscaling:?}: {parts:?}"
         );
     }
+}
+
+/// A block's frame is painted as a video its player's feed draws, off the
+/// main thread where the window can, with alpha over what it shows over;
+/// a sound's block paints none.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_blocks_frame_is_painted_as_a_video_its_players_feed_draws(cx: &mut gpui::TestAppContext) {
+    use std::sync::Arc;
+
+    use gpui::px;
+
+    let (window, mut cx) = crate::testing::start(cx);
+    let paths = ["clip.mp4", "tone.m4a"]
+        .map(crate::testing::fixture)
+        .to_vec();
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
+        .unwrap();
+    let blocks = |cx: &gpui::TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| player_window.players())
+            .unwrap()
+    };
+    let framed = crate::testing::wait_until(&mut cx, |cx| {
+        crate::testing::all_started(window, 2, cx)
+            && blocks(cx)
+                .first()
+                .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
+    });
+    assert!(framed, "a frame to draw");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let videos = cx.update(|window, _| window.painted_videos());
+    let [(bounds, key, under)] = &videos[..] else {
+        panic!("one video, the sound's block none: {videos:?}");
+    };
+    let feed = blocks(&cx)[0].read_with(&cx, |view, _| view.player().feed());
+    assert_eq!(
+        *key,
+        Arc::as_ptr(&feed) as *const () as usize,
+        "its player's feed"
+    );
+    assert_eq!(*under, None, "it has no alpha: nothing under it");
+    assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+
+    blocks(&cx)[0].read_with(&cx, |view, _| view.player().set_alpha());
+    // The checkerboard, as settings have it by default, in the window's
+    // pixels, as its layer draws it.
+    let scale = cx.update(|window, _| window.scale_factor());
+    let [first, second] = CHECKER_GREYS.map(rgb);
+    let shows_over = Some(checkerboard(first, second, CHECKER_SQUARE * scale));
+    let unders = |cx: &mut gpui::TestAppContext| {
+        window.update(cx, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+        let videos = window.update(cx, |_, window, _| window.painted_videos());
+        let videos = videos.unwrap().into_iter();
+        videos.map(|(_, _, under)| under).collect::<Vec<_>>()
+    };
+    let drawn_over = crate::testing::wait_until(&mut cx, |cx| unders(cx) == [shows_over]);
+    assert!(
+        drawn_over,
+        "with alpha, its layer draws it over what it shows over"
+    );
 }

@@ -205,6 +205,13 @@ pub(crate) struct MetalRenderer {
     /// copy of the frame they read sharp, made for the viewport size it
     /// holds when a frame first has backdrops.
     backdrop_levels: Option<(Size<DevicePixels>, Vec<metal::Texture>)>,
+    /// Plays: the videos drawn in layers of their own (`video_layers`),
+    /// by their keys, which it leaves holes for.
+    layered_videos: Vec<usize>,
+    /// Plays: what backdrops over those videos see, the videos under what
+    /// was drawn, made for the viewport size it holds when a frame first
+    /// has them under backdrops.
+    seen: Option<(Size<DevicePixels>, metal::Texture)>,
     /// How bright the screen can go now, relative to SDR white; read each frame.
     edr_headroom: f32,
     /// Frames since one had an HDR surface, while EDR is on.
@@ -227,7 +234,7 @@ pub(crate) struct MetalRenderer {
 /// until it takes one: up to a second for a window just gone under
 /// another, before macOS says it's covered and gpui stops drawing it.
 /// Asked on the main thread, that held up all else the app does there.
-struct DrawableAsker<D = metal::MetalDrawable> {
+pub(crate) struct DrawableAsker<D = metal::MetalDrawable> {
     ask: Arc<dyn Fn() -> Option<D> + Send + Sync>,
     asks: mpsc::Sender<()>,
     answers: mpsc::Receiver<Option<D>>,
@@ -236,10 +243,10 @@ struct DrawableAsker<D = metal::MetalDrawable> {
 }
 
 /// Plays: no drawable came in time for the frame.
-struct Late;
+pub(crate) struct Late;
 
 impl DrawableAsker {
-    fn for_layer(layer: metal::MetalLayer) -> Self {
+    pub(crate) fn for_layer(layer: metal::MetalLayer) -> Self {
         Self::new(move || {
             objc::rc::autoreleasepool(|| layer.next_drawable().map(ToOwned::to_owned))
         })
@@ -277,7 +284,7 @@ impl<D: Send + 'static> DrawableAsker<D> {
     /// A drawable for this frame, or none, the layer failing to make one;
     /// or `Late`, the screen letting none go in `DRAWABLE_WAIT`, or since
     /// an earlier frame asked.
-    fn next(&mut self) -> Result<Option<D>, Late> {
+    pub(crate) fn next(&mut self) -> Result<Option<D>, Late> {
         if self.asked {
             // That frame's answer is let go: it may be for another size.
             match self.answers.try_recv() {
@@ -515,6 +522,8 @@ impl MetalRenderer {
             blending: Blending::Over,
             blur_textures: None,
             backdrop_levels: None,
+            layered_videos: Vec::new(),
+            seen: None,
             edr_headroom: 1.0,
             frames_without_hdr: None,
             unit_vertices,
@@ -544,6 +553,52 @@ impl MetalRenderer {
 
     pub fn sprite_atlas(&self) -> &Arc<MetalAtlas> {
         &self.sprite_atlas
+    }
+
+    /// Plays: leave holes for the videos with `keys`, which layers of
+    /// their own draw (`video_layers`), from the next frame on.
+    pub(crate) fn set_layered_videos(&mut self, keys: Vec<usize>) {
+        self.layered_videos = keys;
+    }
+
+    /// Plays: whether `surface` is a frame of a video a layer of its own
+    /// draws.
+    fn layered(&self, surface: &PaintSurface) -> bool {
+        (surface.video.as_ref()).is_some_and(|video| self.layered_videos.contains(&video.key()))
+    }
+
+    /// Plays: how bright the screen can go now, relative to SDR white, as
+    /// last read.
+    pub(crate) fn edr_headroom(&self) -> f32 {
+        self.edr_headroom
+    }
+
+    /// Plays: one drawing videos into their own layers' drawables
+    /// (`video_layers`), with `device`.
+    pub(crate) fn for_videos(device: metal::Device) -> Self {
+        Self::with_device(
+            Arc::new(Mutex::new(InstanceBufferPool::default())),
+            device,
+            None,
+        )
+    }
+
+    /// Plays: the device it draws with.
+    pub(crate) fn device(&self) -> &metal::Device {
+        &self.device
+    }
+
+    /// Plays: draw HDR surfaces for a screen that can go `headroom` times
+    /// as bright as SDR white, where it draws into a layer that isn't its
+    /// own, whose screen it can't read.
+    pub(crate) fn set_edr_headroom(&mut self, headroom: f32) {
+        self.edr_headroom = headroom;
+    }
+
+    /// Plays: whether it presents in step with Core Animation's
+    /// transaction, as while the window is resized.
+    pub(crate) fn presents_with_transaction(&self) -> bool {
+        self.presents_with_transaction
     }
 
     pub fn set_presents_with_transaction(&mut self, presents_with_transaction: bool) {
@@ -790,6 +845,9 @@ impl MetalRenderer {
         // the one it's in once it's grown.
         let mut blurring: Option<[metal::Texture; 2]> = None;
         let mut grown: Option<usize> = None;
+        // Plays: the frames of videos layers of their own draw, under what
+        // follows them, in holes left for them.
+        let mut layered: Vec<&PaintSurface> = Vec::new();
         self.blending = Blending::Over;
         for batch in scene.batches() {
             let drawing_into =
@@ -895,20 +953,63 @@ impl MetalRenderer {
                     viewport_size,
                     command_encoder,
                 ),
-                PrimitiveBatch::Surfaces(surfaces) => self.draw_surfaces(
-                    surfaces,
-                    instance_buffer,
-                    &mut instance_offset,
-                    viewport_size,
-                    command_encoder,
-                ),
+                // Plays: a video a layer of its own draws leaves a hole.
+                PrimitiveBatch::Surfaces(surfaces) => {
+                    let mut ok = true;
+                    let mut start = 0;
+                    while start < surfaces.len() {
+                        let holed = self.layered(&surfaces[start]);
+                        let end = (start..surfaces.len())
+                            .find(|&at| self.layered(&surfaces[at]) != holed)
+                            .unwrap_or(surfaces.len());
+                        let run = &surfaces[start..end];
+                        start = end;
+                        ok &= if holed {
+                            layered.extend(run);
+                            let holes: Vec<Quad> = run.iter().map(video_hole).collect();
+                            let blending = mem::replace(&mut self.blending, Blending::Cut);
+                            let ok = self.draw_quads(
+                                &holes,
+                                clip_shapes,
+                                instance_buffer,
+                                &mut instance_offset,
+                                viewport_size,
+                                command_encoder,
+                            );
+                            self.blending = blending;
+                            ok
+                        } else {
+                            self.draw_surfaces(
+                                run,
+                                instance_buffer,
+                                &mut instance_offset,
+                                viewport_size,
+                                command_encoder,
+                            )
+                        };
+                    }
+                    ok
+                }
                 // Plays: what's drawn so far is read and halved, then the
-                // backdrops drawn from it.
+                // backdrops drawn from it, over the videos in holes under it.
                 PrimitiveBatch::Backdrops(backdrops) => {
                     command_encoder.end_encoding();
+                    let seen = if layered.is_empty() {
+                        None
+                    } else {
+                        self.see_videos_under(
+                            &layered,
+                            drawing_into,
+                            clip_shapes,
+                            instance_buffer,
+                            &mut instance_offset,
+                            viewport_size,
+                            command_buffer,
+                        )
+                    };
                     let levels = self.halve_under_backdrops(
                         backdrops,
-                        drawing_into,
+                        seen.as_deref().unwrap_or(drawing_into),
                         viewport_size,
                         command_buffer,
                     );
@@ -1649,7 +1750,13 @@ impl MetalRenderer {
             developed.drawn = false;
         }
         let mut developing: Vec<(u64, (u32, u32), CFData, &CVPixelBuffer)> = Vec::new();
+        // Plays: a video a layer of its own draws is drawn here only under
+        // backdrops.
+        let backdrops = !scene.backdrops.is_empty();
         for surface in &scene.surfaces {
+            if self.layered(surface) && !backdrops {
+                continue;
+            }
             let Some(raw) = raw_params(&surface.image_buffer) else {
                 continue;
             };
@@ -2125,6 +2232,128 @@ impl MetalRenderer {
         true
     }
 
+    /// Plays: what backdrops see over `videos`, which layers of their own
+    /// draw in holes in `target`: each one's frame, over what it's drawn
+    /// over, under what `target` has drawn, in a texture of the viewport's
+    /// size; none where there's no room for one.
+    #[allow(clippy::too_many_arguments)]
+    fn see_videos_under(
+        &mut self,
+        videos: &[&PaintSurface],
+        target: &metal::TextureRef,
+        clip_shapes: ClipShapesAt,
+        instance_buffer: &mut InstanceBuffer,
+        instance_offset: &mut usize,
+        viewport_size: Size<DevicePixels>,
+        command_buffer: &metal::CommandBufferRef,
+    ) -> Option<metal::Texture> {
+        if viewport_size.width.0 <= 0 || viewport_size.height.0 <= 0 {
+            return None;
+        }
+        let seen = match &self.seen {
+            Some((made_for, seen)) if *made_for == viewport_size => seen.clone(),
+            _ => {
+                let descriptor = metal::TextureDescriptor::new();
+                descriptor.set_width(viewport_size.width.0 as u64);
+                descriptor.set_height(viewport_size.height.0 as u64);
+                descriptor.set_pixel_format(DRAWABLE_FORMAT);
+                descriptor.set_storage_mode(metal::MTLStorageMode::Private);
+                descriptor.set_usage(
+                    metal::MTLTextureUsage::RenderTarget | metal::MTLTextureUsage::ShaderRead,
+                );
+                let seen = self.device.new_texture(&descriptor);
+                self.seen = Some((viewport_size, seen.clone()));
+                seen
+            }
+        };
+        let encoder = new_command_encoder(command_buffer, &seen, viewport_size, |attachment| {
+            attachment.set_load_action(metal::MTLLoadAction::Clear);
+            attachment.set_clear_color(metal::MTLClearColor::new(0., 0., 0., 0.));
+        });
+        let unders: Vec<Quad> = videos
+            .iter()
+            .filter_map(|video| video_under(video))
+            .collect();
+        let blending = mem::replace(&mut self.blending, Blending::Over);
+        let surfaces: Vec<PaintSurface> = videos.iter().map(|&video| video.clone()).collect();
+        let drawn = self.draw_quads(
+            &unders,
+            clip_shapes,
+            instance_buffer,
+            instance_offset,
+            viewport_size,
+            encoder,
+        ) && self.draw_surfaces(
+            &surfaces,
+            instance_buffer,
+            instance_offset,
+            viewport_size,
+            encoder,
+        );
+        self.blending = blending;
+        let viewport = Bounds::new(
+            point(ScaledPixels(0.), ScaledPixels(0.)),
+            size(
+                ScaledPixels(viewport_size.width.0 as f32),
+                ScaledPixels(viewport_size.height.0 as f32),
+            ),
+        );
+        let all = BlurLayer {
+            order: 0,
+            blur: Default::default(),
+            grown: None,
+            bounds: viewport,
+            content_mask: ContentMask { bounds: viewport },
+            clip_shape: 0,
+        };
+        let laid = self.lay_blurred(
+            &all,
+            target,
+            clip_shapes,
+            instance_buffer,
+            viewport_size,
+            encoder,
+        );
+        encoder.end_encoding();
+        (drawn && laid).then_some(seen)
+    }
+
+    /// Plays: draw `scene` into `target`, `size` big, cleared first, in a
+    /// command buffer handed back uncommitted; its instance buffer goes
+    /// back to the pool once the GPU is done with it.
+    pub(crate) fn draw_into(
+        &mut self,
+        scene: &Scene,
+        target: &metal::TextureRef,
+        size: Size<DevicePixels>,
+    ) -> Result<metal::CommandBuffer> {
+        loop {
+            let pool = self.instance_buffer_pool.clone();
+            let mut instance_buffer = pool.lock().acquire(&self.device);
+            match self.draw_primitives(scene, &mut instance_buffer, target, size) {
+                Ok(command_buffer) => {
+                    let instance_buffer = Cell::new(Some(instance_buffer));
+                    let block = ConcreteBlock::new(move |_| {
+                        if let Some(instance_buffer) = instance_buffer.take() {
+                            pool.lock().release(instance_buffer);
+                        }
+                    });
+                    command_buffer.add_completed_handler(&block.copy());
+                    return Ok(command_buffer);
+                }
+                Err(err) => {
+                    let mut pool = pool.lock();
+                    let buffer_size = pool.buffer_size;
+                    anyhow::ensure!(
+                        buffer_size < 256 * 1024 * 1024,
+                        "instance buffer size grew too large: {buffer_size} ({err})"
+                    );
+                    pool.reset(buffer_size * 2);
+                }
+            }
+        }
+    }
+
     /// Plays: the levels of what's under backdrops, then the frame's copy,
     /// made for the viewport.
     fn backdrop_levels(
@@ -2337,6 +2566,32 @@ impl MetalRenderer {
     }
 }
 
+/// Plays: the hole a video a layer of its own draws leaves where it shows.
+fn video_hole(surface: &PaintSurface) -> Quad {
+    Quad {
+        order: surface.order,
+        bounds: surface.bounds,
+        content_mask: surface.content_mask.clone(),
+        background: crate::black().into(),
+        border_color: crate::Hsla::transparent_black(),
+        corner_radii: Default::default(),
+        border_widths: Default::default(),
+        border_style: Default::default(),
+        corner_smoothing: 0.,
+        clip_shape: 0,
+    }
+}
+
+/// Plays: what a video a layer of its own draws is drawn over where it
+/// shows, if anything.
+fn video_under(surface: &PaintSurface) -> Option<Quad> {
+    let under = surface.video.as_ref()?.under?;
+    Some(Quad {
+        background: under,
+        ..video_hole(surface)
+    })
+}
+
 fn new_command_encoder<'a>(
     command_buffer: &'a metal::CommandBufferRef,
     target: &metal::TextureRef,
@@ -2374,7 +2629,7 @@ fn default_device() -> Option<metal::Device> {
 }
 
 /// Plays: a layer for a window to show what's drawn with `device`.
-fn window_layer(device: &metal::DeviceRef) -> metal::MetalLayer {
+pub(crate) fn window_layer(device: &metal::DeviceRef) -> metal::MetalLayer {
     let layer = metal::MetalLayer::new();
     layer.set_device(device);
     layer.set_pixel_format(DRAWABLE_FORMAT);
@@ -2871,7 +3126,7 @@ enum SurfaceInputIndex {
 
 /// Plays: whether a surface is HDR video, which comes as 10-bit YCbCr, or
 /// as ProRes RAW's mosaic.
-fn is_hdr(buffer: &CVPixelBuffer) -> bool {
+pub(crate) fn is_hdr(buffer: &CVPixelBuffer) -> bool {
     let format = buffer.get_pixel_format();
     format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
         || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
@@ -3421,6 +3676,7 @@ impl OffscreenSurfaces {
                 image_buffer: image_buffer.clone(),
                 content: ContentTransform::IDENTITY,
                 upscaling,
+                video: None,
             });
         }
         scene.finish();
@@ -3446,7 +3702,7 @@ pub fn render_offscreen_surfaces(
 /// Plays: `scene` drawn by `renderer` off screen, its `size` pixels read
 /// back row by row as the drawable has them, unmultiplied.
 #[cfg(any(test, feature = "test-support"))]
-fn read_back(
+pub(crate) fn read_back(
     renderer: &mut MetalRenderer,
     scene: &Scene,
     size: Size<DevicePixels>,

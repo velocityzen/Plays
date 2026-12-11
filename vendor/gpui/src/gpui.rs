@@ -56,6 +56,9 @@ mod scene_curve;
 mod shot_curve;
 // Plays: Plays' own tone curves, which HDR video's shaders follow.
 mod tone_curve;
+// Plays: videos drawn in layers of their own, off the main thread.
+#[cfg(target_os = "macos")]
+mod video;
 
 #[cfg(doc)]
 pub mod _ownership_and_data_flow;
@@ -122,6 +125,8 @@ pub use text_system::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use util::smol_timeout;
 pub use util::{FutureExt, Timeout, arc_cow::ArcCow};
+#[cfg(target_os = "macos")]
+pub use video::*;
 pub use view::*;
 pub use window::*;
 pub use yuv_frame::*;

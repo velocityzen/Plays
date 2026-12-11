@@ -67,6 +67,12 @@ impl Doorbell {
     fn waits(&self) -> u64 {
         self.waits.load(Ordering::Relaxed)
     }
+
+    /// Whether it rang since this, or a wait, last looked.
+    #[cfg(test)]
+    fn rang(&self) -> bool {
+        std::mem::take(&mut *self.rung.lock())
+    }
 }
 
 /// Everything the UI thread and the decoder threads share for one player.
@@ -507,10 +513,46 @@ impl Shared {
         self.wake.waits()
     }
 
+    /// Whether the decode thread was woken since this, or its wait, last
+    /// looked: for tests.
+    #[cfg(test)]
+    pub fn rang(&self) -> bool {
+        self.wake.rang()
+    }
+
+    /// Queue `frames` for the seek it's at, after those queued for it, as
+    /// the decode thread does: for tests.
+    #[cfg(test)]
+    pub fn queue(&self, frames: impl IntoIterator<Item = VideoFrame>) {
+        let serial = self.serial();
+        let mut queue = self.video.lock();
+        if queue.serial != serial {
+            queue.serial = serial;
+            queue.frames.clear();
+        }
+        queue.frames.extend(
+            frames
+                .into_iter()
+                .map(|frame| VideoFrame { serial, ..frame }),
+        );
+    }
+
+    /// Say the seek it's at, a skip, landed at `time`: for tests.
+    #[cfg(test)]
+    pub fn land(&self, time: f64) {
+        self.set_landed(self.serial(), time);
+    }
+
     /// Give the file `chapters` in place of its own, once it's known.
     #[cfg(test)]
     pub fn set_chapters(&self, chapters: Vec<crate::media::chapters::Chapter>) {
         self.update_info(|info| info.chapters = chapters);
+    }
+
+    /// Have its video shown as having alpha, once its info's known.
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn set_alpha(&self) {
+        self.update_info(|info| info.alpha = true);
     }
 }
 

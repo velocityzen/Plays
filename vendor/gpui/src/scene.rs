@@ -2186,6 +2186,11 @@ pub(crate) struct PaintSurface {
     /// Plays: how it's scaled up.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     pub upscaling: Upscaling,
+    /// Plays: the video it's a frame of, drawn in a layer of its own where
+    /// the window has one for it, and here where it hasn't; none for a
+    /// surface drawn here.
+    #[cfg(target_os = "macos")]
+    pub video: Option<crate::Video>,
 }
 
 impl From<PaintSurface> for Primitive {

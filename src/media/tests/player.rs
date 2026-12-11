@@ -1100,6 +1100,220 @@ fn frames_passed_over_are_handed_back_to_be_freed_with_the_queue_let_go_of() {
     assert_eq!(taking(false, false, None), (None, 0, vec![], 4));
 }
 
+/// A player's queue of frames at `times`, its clock held at the first, and
+/// what's on screen of it, moving on as frames come due.
+fn on_screen_of(times: &[f64]) -> (Shared, OnScreen) {
+    let shared = Shared::new(None, 1.0);
+    shared.queue(times.iter().map(|&pts| frame_at(pts)));
+    shared.clock().set(times[0]);
+    let on_screen = OnScreen {
+        running: true,
+        ..OnScreen::default()
+    };
+    (shared, on_screen)
+}
+
+/// The time of the frame on screen.
+fn on_screen_at(on_screen: &OnScreen) -> Option<f64> {
+    on_screen.current().map(|frame| frame.pts)
+}
+
+/// Move on between ticks, as a video's layer does, at `time`.
+fn moved_between_ticks(shared: &Shared, on_screen: &mut OnScreen, time: f64, at: Instant) {
+    shared.clock().set(time);
+    let mut passed = Vec::new();
+    let moved = on_screen.move_on(shared, &mut passed);
+    on_screen.note_between_ticks(moved, at);
+}
+
+#[test]
+fn frames_put_on_screen_between_ticks_go_back_to_the_next_tick_the_one_it_drew_retired() {
+    let (shared, mut on_screen) = on_screen_of(&[0.0, 0.04, 0.08, 0.12, 0.16]);
+    let start = Instant::now();
+    let ticked = on_screen.tick(&shared, &mut Vec::new(), start);
+    assert_eq!(on_screen_at(&on_screen), Some(0.0), "the first right away");
+    assert!(ticked.retired.is_none(), "nothing was on screen");
+    let drawn = on_screen.current().unwrap().picture.id();
+
+    moved_between_ticks(&shared, &mut on_screen, 0.05, start);
+    moved_between_ticks(&shared, &mut on_screen, 0.09, start);
+    assert_eq!(
+        on_screen_at(&on_screen),
+        Some(0.08),
+        "moved on as each came due"
+    );
+
+    shared.clock().set(0.13);
+    let ticked = on_screen.tick(&shared, &mut Vec::new(), start);
+    assert_eq!(on_screen_at(&on_screen), Some(0.12));
+    assert_eq!(
+        ticked.retired.map(|picture| picture.id()),
+        Some(drawn),
+        "the frame the last tick left on screen, which the window drew"
+    );
+    let lateness: Vec<f64> = ticked.shown.iter().map(|&(_, late, _)| late).collect();
+    assert_eq!(lateness.len(), 3, "each frame shown since, for the console");
+    assert!(
+        lateness.iter().all(|late| (0.0..0.02).contains(late)),
+        "{lateness:?}"
+    );
+    assert!(
+        ticked.gone.is_empty(),
+        "those taken off between are held a while"
+    );
+    let gone = on_screen.let_go_of_gone(start + GONE_FOR);
+    let gone: Vec<_> = gone.iter().map(Picture::id).collect();
+    assert_eq!(gone.len(), 2, "the two the window never drew, let go of");
+    assert!(!gone.contains(&drawn));
+    assert_eq!(shared.frames().unwrap().len(), 1, "the last, still to come");
+}
+
+#[test]
+fn moving_on_between_ticks_wakes_the_decoder_for_the_room_it_makes_and_none_waiting_doesnt() {
+    let (shared, mut on_screen) = on_screen_of(&[0.0, 0.04, 0.08]);
+    let start = Instant::now();
+    on_screen.tick(&shared, &mut Vec::new(), start);
+    shared.rang();
+    moved_between_ticks(&shared, &mut on_screen, 0.02, start);
+    assert!(!shared.rang(), "nothing came due, so no room made");
+    moved_between_ticks(&shared, &mut on_screen, 0.05, start);
+    assert!(
+        shared.rang(),
+        "a frame taken off the queue, room for another"
+    );
+}
+
+#[test]
+fn nothing_moves_on_between_ticks_paused_or_for_a_seek_not_yet_queued() {
+    let (shared, mut on_screen) = on_screen_of(&[0.0, 0.04, 0.08]);
+    on_screen.tick(&shared, &mut Vec::new(), Instant::now());
+    on_screen.running = false;
+    moved_between_ticks(&shared, &mut on_screen, 0.09, Instant::now());
+    assert_eq!(on_screen_at(&on_screen), Some(0.0), "paused, nothing's due");
+    assert!(on_screen.retired.is_none() && on_screen.shown.is_empty());
+
+    on_screen.scrubbing = true;
+    moved_between_ticks(&shared, &mut on_screen, 0.0, Instant::now());
+    assert_eq!(
+        on_screen_at(&on_screen),
+        Some(0.08),
+        "a scrub shows its latest"
+    );
+    assert!(on_screen.shown.is_empty(), "not shown as it came due");
+
+    // A seek whose queue isn't started yet: the frame from before it stays.
+    on_screen.scrubbing = false;
+    on_screen.running = true;
+    shared.new_serial();
+    let mut passed = Vec::new();
+    let moved = on_screen.move_on(&shared, &mut passed);
+    assert!(moved.off.is_none() && moved.queued.is_none() && passed.is_empty());
+    assert_eq!(on_screen_at(&on_screen), Some(0.08));
+}
+
+#[test]
+fn a_skip_landing_short_of_where_it_was_asked_plays_from_where_it_landed_between_ticks() {
+    let (shared, mut on_screen) = on_screen_of(&[1.0, 1.04, 1.08, 1.12]);
+    // Asked for 1.1, it landed on the keyframe at 1.0.
+    shared.clock().set(1.1);
+    shared.land(1.0);
+    let mut passed = Vec::new();
+    let moved = on_screen.move_on(&shared, &mut passed);
+    assert_eq!(on_screen_at(&on_screen), Some(1.0), "from where it landed");
+    assert!(
+        passed.is_empty(),
+        "none passed over for being due by where it was asked"
+    );
+    assert!(moved.off.is_none());
+    assert!((shared.clock().now() - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn frames_shown_between_ticks_are_noted_so_far_only_however_long_the_ticks_are_held_up() {
+    let (shared, mut on_screen) = on_screen_of(&[0.0]);
+    let start = Instant::now();
+    for n in 0..SHOWN_NOTED + 100 {
+        let moved = Moved {
+            off: Some(frame_at(n as f64).picture),
+            shown: Some((0.0, 0)),
+            queued: Some(0),
+        };
+        on_screen.note_between_ticks(moved, start);
+    }
+    assert_eq!(on_screen.shown.len(), SHOWN_NOTED);
+    assert!(on_screen.retired.is_some());
+    assert_eq!(
+        on_screen.gone.len(),
+        SHOWN_NOTED + 99,
+        "all held till let go of"
+    );
+    let early = on_screen.let_go_of_gone(start + GONE_FOR / 2);
+    assert!(early.is_empty(), "the GPU may draw them still");
+    let ticked = on_screen.tick(&shared, &mut Vec::new(), start + GONE_FOR);
+    assert_eq!(ticked.gone.len(), SHOWN_NOTED + 99);
+    assert_eq!(ticked.shown.len(), SHOWN_NOTED);
+    assert!(ticked.retired.is_some() && on_screen.shown.is_empty());
+}
+
+#[test]
+fn frames_move_on_between_ticks_from_the_tick_playback_starts_in_till_the_one_it_stops_in() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(true, false));
+    let running = |player: &Player| player.on_screen.lock().running;
+    assert!(!running(&player), "still opening");
+    let started = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        !player.is_buffering()
+    });
+    assert!(started);
+    assert!(
+        running(&player),
+        "playing from the tick it stopped waiting in"
+    );
+    player.pause();
+    player.tick();
+    assert!(!running(&player), "paused");
+    player.play();
+    player.tick();
+    assert!(running(&player));
+}
+
+#[test]
+fn between_ticks_a_scrub_shows_what_it_has_decoded_from_when_its_asked_and_a_seek_whats_due() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    let scrubbing = |player: &Player| player.on_screen.lock().scrubbing;
+    assert!(!scrubbing(&player));
+    player.scrub(0.5);
+    assert!(scrubbing(&player), "no tick yet");
+    player.seek(0.5);
+    assert!(!scrubbing(&player));
+}
+
+#[test]
+fn a_player_hands_over_the_frame_taken_off_screen_between_ticks_to_let_go_of_with_its_own() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(true, false));
+    let playing = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        !player.is_buffering() && player.frame().is_some()
+    });
+    assert!(playing);
+    let moved_off = wait_until(Duration::from_secs(10), || {
+        let mut on_screen = player.on_screen.lock();
+        let moved = on_screen.move_on(&player.shared, &mut Vec::new());
+        on_screen.note_between_ticks(moved, Instant::now());
+        on_screen.retired.is_some()
+    });
+    assert!(moved_off, "the window's frame taken off between ticks");
+    assert_eq!(
+        player.take_pictures().len(),
+        2,
+        "the one on screen and the one taken off it"
+    );
+    assert!(player.take_pictures().is_empty(), "each handed over once");
+}
+
 #[test]
 fn a_seek_is_on_its_way_till_its_frame_shows_and_a_stall_is_none() {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");

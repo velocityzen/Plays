@@ -438,6 +438,10 @@ struct MacWindowState {
     // Plays: the renderer left the last frame out, no drawable coming in
     // time: the next step presents it again.
     frame_left_out: bool,
+    // Plays: the videos it draws in layers of their own, off the main
+    // thread.
+    #[cfg(not(feature = "macos-blade"))]
+    video_layers: super::video_layers::VideoLayers,
     // Plays: a view under `native_view` for each region where what's
     // behind the window is blurred (`set_behind_regions`), held by the
     // content view.
@@ -523,10 +527,27 @@ impl MacWindowState {
             display_link.start().log_err();
             self.display_link = Some(display_link);
         }
+        #[cfg(not(feature = "macos-blade"))]
+        self.video_layers.follow(Some(display_id));
     }
 
     fn stop_display_link(&mut self) {
         self.display_link = None;
+        #[cfg(not(feature = "macos-blade"))]
+        self.video_layers.follow(None);
+    }
+
+    /// Plays: the display it shows on, while it shows.
+    #[cfg(not(feature = "macos-blade"))]
+    fn showing_on(&self) -> Option<CGDirectDisplayID> {
+        unsafe {
+            let visible = self
+                .native_window
+                .occlusionState()
+                .contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible);
+            let screen = self.native_window.screen();
+            (visible && !screen.is_null()).then(|| display_id_for_screen(screen))
+        }
     }
 
     fn is_maximized(&self) -> bool {
@@ -762,6 +783,8 @@ impl MacWindow {
                 covering: None,
                 leaving_fullscreen: false,
                 frame_left_out: false,
+                #[cfg(not(feature = "macos-blade"))]
+                video_layers: super::video_layers::VideoLayers::new(),
                 blur_views: Vec::new(),
                 glass_views: Vec::new(),
                 move_tab_to_new_window_callback: None,
@@ -1584,9 +1607,31 @@ impl PlatformWindow for MacWindow {
 
     fn draw(&self, scene: &crate::Scene) {
         let mut this = self.0.lock();
-        // Plays: one left out is presented again on the next step.
+        // Plays: videos are put in layers of their own first, the window
+        // leaving holes for those that show; one left out is presented
+        // again on the next step.
         #[cfg(not(feature = "macos-blade"))]
         {
+            let this = &mut *this;
+            let layer = this.renderer.layer();
+            let drawable_size = layer.drawable_size();
+            let viewport = size(
+                crate::DevicePixels(drawable_size.width.ceil() as i32),
+                crate::DevicePixels(drawable_size.height.ceil() as i32),
+            );
+            let display = this.showing_on();
+            let shown = this.video_layers.place(
+                scene,
+                unsafe { this.native_window.contentView() },
+                this.blurred_view,
+                viewport,
+                this.scale_factor(),
+                this.renderer.edr_headroom(),
+                this.renderer.presents_with_transaction(),
+                &this.renderer.device().clone(),
+                display,
+            );
+            this.renderer.set_layered_videos(shown);
             this.frame_left_out = !this.renderer.draw(scene);
         }
         #[cfg(feature = "macos-blade")]

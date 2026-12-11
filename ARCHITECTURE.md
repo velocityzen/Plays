@@ -128,7 +128,7 @@ flowchart TB
     mixer -.->|"time being heard"| clock["Player clock"]
 
     subgraph render ["gpui render"]
-        pick["Each display frame:<br/>the newest frame with pts ≤ clock"]
+        pick["Each display frame:<br/>the newest frame with pts ≤ clock,<br/>on macOS in a layer of its own,<br/>off the main thread"]
     end
 
     vqueue --> pick

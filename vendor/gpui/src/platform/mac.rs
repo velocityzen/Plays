@@ -13,6 +13,9 @@ mod screen_capture;
 mod metal_atlas;
 #[cfg(not(feature = "macos-blade"))]
 pub mod metal_renderer;
+// Plays: videos drawn in layers of their own, off the main thread.
+#[cfg(not(feature = "macos-blade"))]
+mod video_layers;
 
 use core_video::image_buffer::CVImageBuffer;
 #[cfg(not(feature = "macos-blade"))]

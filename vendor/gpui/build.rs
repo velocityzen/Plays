@@ -92,6 +92,9 @@ mod macos {
             .allowlist_function("dispatch_source_merge_data")
             .allowlist_function("dispatch_source_create")
             .allowlist_function("dispatch_source_set_event_handler_f")
+            // Plays: video layers let go of what their display link's
+            // source is given once it's cancelled.
+            .allowlist_function("dispatch_source_set_cancel_handler_f")
             .allowlist_function("dispatch_resume")
             .allowlist_function("dispatch_suspend")
             .allowlist_function("dispatch_source_cancel")

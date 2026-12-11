@@ -51,6 +51,10 @@ const MIN_FPS: f64 = 15.0;
 const SAME_FRAME: f64 = 0.001;
 /// One frame of the fixtures.
 const FRAME: f64 = 1.0 / 25.0;
+/// How long the main thread is held up for, longer than a menu holds it
+/// up as it opens.
+#[cfg(target_os = "macos")]
+const HELD_UP: Duration = Duration::from_millis(600);
 
 /// Error records logged so far, from any crate.
 static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -102,10 +106,13 @@ pub enum Scenario {
     /// ⌘A selecting all that's typed in a text field of macOS's own, as the
     /// Help menu's search is, which no Edit menu gives it; macOS only.
     EditingKeys,
+    /// A video playing on while the main thread is held up, as a menu
+    /// opening holds it; macOS only.
+    HeldUp,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -121,6 +128,7 @@ impl Scenario {
         Self::NextEpisode,
         Self::HelpMenu,
         Self::EditingKeys,
+        Self::HeldUp,
     ];
 
     pub fn name(self) -> &'static str {
@@ -140,6 +148,7 @@ impl Scenario {
             Self::NextEpisode => "next-episode",
             Self::HelpMenu => "help-menu",
             Self::EditingKeys => "editing-keys",
+            Self::HeldUp => "held-up",
         }
     }
 
@@ -213,7 +222,10 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
         );
         std::process::exit(0);
     }
-    if matches!(scenario, Scenario::HelpMenu | Scenario::EditingKeys) && !cfg!(target_os = "macos")
+    if matches!(
+        scenario,
+        Scenario::HelpMenu | Scenario::EditingKeys | Scenario::HeldUp
+    ) && !cfg!(target_os = "macos")
     {
         println!("smoke {}: skipped, macOS only", scenario.name());
         std::process::exit(0);
@@ -336,8 +348,10 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::HelpMenu => help_menu(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::EditingKeys => editing_keys(cx).await,
+            #[cfg(target_os = "macos")]
+            Scenario::HeldUp => held_up(cx).await,
             #[cfg(not(target_os = "macos"))]
-            Scenario::HelpMenu | Scenario::EditingKeys => Ok(()),
+            Scenario::HelpMenu | Scenario::EditingKeys | Scenario::HeldUp => Ok(()),
         };
         finish(scenario, started, result)
     })
@@ -664,6 +678,35 @@ async fn help_menu(cx: &mut AsyncApp) -> Result<(), String> {
         system::help_menu().as_deref() == Some("Help")
     })
     .await
+}
+
+/// The picture moves on while the main thread is held up, as it is while
+/// a menu opens: drawn off it, as each frame comes due, about one in two
+/// at least; and plays on after.
+#[cfg(target_os = "macos")]
+async fn held_up(cx: &mut AsyncApp) -> Result<(), String> {
+    open(cx, &["clip.mp4"]).await?;
+    settle(cx).await?;
+    check_playing(cx).await?;
+    let moved_on = cx
+        .update(|cx| {
+            let feed = players(cx)
+                .first()
+                .map(|view| view.read(cx).player().feed());
+            let feed = feed.ok_or("no block")?;
+            let before = feed.moved_on();
+            std::thread::sleep(HELD_UP);
+            Ok::<_, String>(feed.moved_on() - before)
+        })
+        .map_err(|_| "the app went away")??;
+    let due = HELD_UP.as_secs_f64() / FRAME;
+    if (moved_on as f64) < due / 2.0 {
+        return Err(format!(
+            "the picture moved on {moved_on} frames while the main thread was held up \
+             for {HELD_UP:?}, of {due:.0} due"
+        ));
+    }
+    check_playing(cx).await
 }
 
 /// ⌘A, typed in a text field of macOS's own, selects all of it, as Plays

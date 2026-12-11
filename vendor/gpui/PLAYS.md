@@ -2,7 +2,8 @@
 
 This is gpui 0.2.2 from crates.io, without its examples, with HDR video on
 macOS, video frames converted on the GPU on Linux, turned and cropped
-pictures, backdrops, visualizers, holes, and a few small fixes. Plays uses it through `[patch.crates-io]` in its
+pictures, backdrops, visualizers, holes, videos drawn off the main thread
+on macOS, and a few small fixes. Plays uses it through `[patch.crates-io]` in its
 Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 `script/gpui-fork diff` shows it all, as a patch to crates.io's.
 
@@ -254,6 +255,36 @@ quad shaders; Windows draws no holes):
 - Test support: `Window::painted_holes` lists the holes the last frame
   drew, `painted_scene` has them, and `gpui::render_offscreen_holed`
   draws quads, then holes, then sprites.
+
+Videos in layers of their own (`src/video.rs`, `src/scene.rs`,
+`src/window.rs`, `src/platform/mac/video_layers.rs`, `metal_renderer.rs`,
+`display_link.rs`, `window.rs`, `build.rs`; macOS, not Blade):
+
+- `Window::paint_video(bounds, image_buffer, content, upscaling, video)`
+  paints a surface as `paint_surface_with_content` does, carrying a
+  `Video`: its `VideoFeed`, which hands over the frame due now off the main
+  thread (`VideoFrame`: an id and the buffer), and the `Background` it's
+  drawn over. A video is its feed's `Arc`, frame after frame.
+- Each frame the window draws, before it draws, `VideoLayers::place` puts
+  each video in a `CAMetalLayer` of its own, in a view over the window's
+  own blur, under all else, over the whole pixels it shows in, in a Core
+  Animation transaction without animations. A layer moved, or painted
+  otherwise, is drawn there and then; while the window is resized, each
+  frame is, presented with the transaction. Layers of videos no longer
+  painted are taken away.
+- The renderer leaves a hole (`Blending::Cut`) where a video with a layer
+  that's drawn shows, and draws the others as surfaces. Before a batch of
+  backdrops, it draws those videos, over what they're drawn over, under
+  what it drew so far (`see_videos_under`), and halves that.
+- A display link on a queue of its own (`DisplayLink::on_queue`, its
+  source's cancel handler letting go of what it's given) asks each feed
+  for its frame as the screen refreshes, and draws a new one into its
+  layer with a renderer of its own (`MetalRenderer::for_videos`,
+  `draw_into`), under a lock the main thread shares. It runs while the
+  window shows and has videos. `DisplayLink::start` and `stop` do nothing
+  twice.
+- Test support: `Window::painted_videos` lists the videos the last frame
+  painted, their bounds, keys and what they're drawn over.
 
 `over()` in the quad shaders (Metal, WGSL and HLSL) returns clear when both
 colors are clear. It divided by their combined alpha, so the corners of a
