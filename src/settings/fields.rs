@@ -310,6 +310,7 @@ settings! {
         "Playback",
         Kind::Toggle,
     ),
+    GAPLESS = ("gapless", "Play sound files without gaps", "Playback", Kind::Toggle),
     LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
     RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
     RESUME_IN_PLAYLISTS = (

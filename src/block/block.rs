@@ -256,6 +256,11 @@ fn names(source: &Source) -> (SharedString, Option<SharedString>) {
     )
 }
 
+/// How long before a sound file's end the file that plays on after it is
+/// opened ahead, for its sound to run straight into: in time for it to be
+/// ready, a stream's too.
+pub const AHEAD: f64 = 10.;
+
 /// The tracks to play as `source` opens: those picked in it before, with
 /// the files added to it, if Settings say to resume it, in a playlist or
 /// not (`in_playlist`), else in the languages Settings prefer.
@@ -584,17 +589,7 @@ impl Block {
         self.picked = wanted.picked;
         self.added.clone_from(&wanted.added);
         let wanted = wanted.carrying(&self.carried);
-        let options = PlayerOptions {
-            autoplay: autoplay && casting.is_none(),
-            looping: player.is_looping(),
-            volume: player.volume(),
-            max_short_side: settings.max_resolution.short_side(),
-            hardware_decoding: settings.hardware_decoding,
-            live_recording: settings.live_recording(),
-            wanted,
-            tone: self.tone.clone(),
-            filters: self.filters.clone(),
-        };
+        let options = self.options(wanted, autoplay && casting.is_none(), cx);
         let muted = player.is_muted();
         // What showed as its cover shows on till the new file's is known.
         let (known, failed) = (player.cover_known(), player.error().is_some());
@@ -628,6 +623,79 @@ impl Block {
         }
         cx.emit(BlockEvent::Reopened(pictures));
         cx.notify();
+    }
+
+    /// How a file opens in place of this one: with `wanted`'s tracks,
+    /// playing from the moment it opens if `autoplay`, as loud and looping
+    /// as this one, as Settings say.
+    fn options(&self, wanted: Wanted, autoplay: bool, cx: &App) -> PlayerOptions {
+        let settings = cx.global::<Settings>();
+        let player = self.playback.local();
+        PlayerOptions {
+            autoplay,
+            looping: player.is_looping(),
+            volume: player.volume(),
+            max_short_side: settings.max_resolution.short_side(),
+            hardware_decoding: settings.hardware_decoding,
+            live_recording: settings.live_recording(),
+            wanted,
+            tone: self.tone.clone(),
+            filters: self.filters.clone(),
+        }
+    }
+
+    /// The file whose sound this one's runs straight into, as Settings say
+    /// (`gapless`): the one it plays on to, over its last `AHEAD` seconds.
+    /// Only sound runs into sound: not while it's a video, casts, loops or
+    /// stays on this file, nor into a file that resumes partway.
+    fn runs_on_to(&self, cx: &App) -> Option<Source> {
+        let player = self.playback.local();
+        let sound = player.info().is_some_and(|info| !info.has_video);
+        if !cx.global::<Settings>().gapless
+            || !sound
+            || self.casting().is_some()
+            || player.is_looping()
+            || !self.skip_state(cx).plays_on()
+            || self.duration()? - self.position() > AHEAD
+        {
+            return None;
+        }
+        let next = match &self.playlist {
+            Some(playlist) => playlist.beside(1)?.clone(),
+            None => Source::File(self.next_episode()?.to_owned()),
+        };
+        let in_playlist = self.playlist.is_some();
+        let resumes = matches!(&next, Source::File(path)
+            if progress::recall(path, in_playlist, cx).is_some());
+        (!resumes).then_some(next)
+    }
+
+    /// Open the file this one's sound runs straight into ahead, waiting,
+    /// as it would open in its place, and run into it once it's ready; or
+    /// let go of one opened that it doesn't run into now.
+    fn open_next(&mut self, cx: &App) {
+        let Some(next) = self.runs_on_to(cx) else {
+            self.playback.let_go_of_next();
+            return;
+        };
+        if !self.playback.opened_next(&next) {
+            let info = self.playback.local().info();
+            let tracks = info
+                .as_deref()
+                .map_or(&[][..], |info| info.tracks.as_slice());
+            let carried = self.carried.clone().on(self.picked, tracks);
+            let wanted = wanted(&next, self.playlist.is_some(), cx).carrying(&carried);
+            let options = self.options(wanted, false, cx);
+            self.playback.open_next(&next, options);
+        }
+        self.playback.run_on();
+    }
+
+    /// The file opened ahead, for its sound to run straight into: its
+    /// player, and whether it's set to.
+    #[cfg(test)]
+    pub fn opened_ahead(&self) -> Option<(&Source, &crate::media::Player, bool)> {
+        self.playback.next()
     }
 
     /// Hear and show its file `delays` (audio's, subtitles' with their
@@ -696,6 +764,7 @@ impl Block {
         if tick.retired.is_some() || was_playing != self.playback.local().is_playing() {
             cx.notify();
         }
+        self.open_next(cx);
         self.play_on(cx);
         tick.retired
     }
@@ -841,3 +910,7 @@ impl Block {
 #[cfg(test)]
 #[path = "tests/block.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/block_samples.rs"]
+mod samples;

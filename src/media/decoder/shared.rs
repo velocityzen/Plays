@@ -431,6 +431,15 @@ impl Shared {
         }
     }
 
+    /// Say every sample of the file for the seek `serial` has been queued:
+    /// its sound is over, and what it runs into is heard straight after.
+    pub(super) fn set_audio_finished(&self, serial: u64) {
+        self.set_audio_ended(serial);
+        if let Some(audio) = &self.audio {
+            audio.finish(serial);
+        }
+    }
+
     /// Seconds of packets read ahead, infinite once the demuxer reached
     /// the end. Network streams wait for some before playing.
     pub fn read_ahead(&self) -> f64 {

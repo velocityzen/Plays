@@ -11,7 +11,7 @@ use crate::settings::Save;
 use crate::testing::{self, fixture};
 
 /// The block `window` has, once it has one and its file has opened.
-fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {
+pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
@@ -649,4 +649,209 @@ fn a_block_starts_fitting_as_settings_say_and_keeps_its_own_from_file_to_file(
     });
     opened(window, &mut cx);
     assert_eq!(fit(&cx), VideoFit::Fit, "kept for the next file");
+}
+
+/// Tick `block` as its window does, until `done`: whether it was, in time.
+fn ticked_until(
+    block: &Entity<Block>,
+    cx: &mut VisualTestContext,
+    mut done: impl FnMut(&Block) -> bool,
+) -> bool {
+    testing::wait_until(cx, |cx| {
+        block.update(cx, |view, cx| view.background_tick(cx));
+        block.read_with(cx, |view, _| done(view))
+    })
+}
+
+/// Tick `block` till it has the file it plays on to opened ahead and set to
+/// run into.
+fn cued(block: &Entity<Block>, cx: &mut VisualTestContext) {
+    let cued = ticked_until(block, cx, |view| {
+        view.opened_ahead().is_some_and(|(_, _, cued)| cued)
+    });
+    assert!(cued, "set to run into");
+}
+
+/// The file `block` opened ahead, ticked once, and whether it's set to run
+/// into it.
+pub(super) fn ahead(block: &Entity<Block>, cx: &mut VisualTestContext) -> Option<(Source, bool)> {
+    block.update(cx, |view, cx| view.background_tick(cx));
+    block.read_with(cx, |view, _| {
+        let (source, _, cued) = view.opened_ahead()?;
+        Some((source.clone(), cued))
+    })
+}
+
+/// Play `block` till it plays `file`: whether its sound was run into.
+fn played_on_to(block: &Entity<Block>, file: &str, cx: &mut VisualTestContext) -> bool {
+    block.update(cx, |view, _| view.play());
+    let on = ticked_until(block, cx, |view| {
+        view.is_playing() && view.file() == Some(&fixture(file))
+    });
+    assert!(on, "it plays on to {file}");
+    block.read_with(cx, |view, _| view.player().run_into_from().is_some())
+}
+
+/// A window whose blocks play files opened at once as a playlist, each
+/// waiting as it opens.
+fn in_playlists(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.autoplay = false;
+            s.several_files = crate::settings::SeveralFiles::Playlist;
+        });
+    });
+    (window, cx)
+}
+
+/// Two sound files, to play as a playlist.
+const BOTH: [&str; 2] = ["tune.flac", "western-tags.wav"];
+
+#[gpui::test]
+fn a_sound_file_runs_straight_into_the_next_in_its_playlist(cx: &mut TestAppContext) {
+    let (window, mut cx) = in_playlists(cx);
+    let next = Source::File(fixture("western-tags.wav"));
+
+    // Opened ahead, set to run into once it's ready, and run into.
+    let block = open_in(window, &BOTH, &mut cx);
+    assert_eq!(
+        ahead(&block, &mut cx),
+        Some((next.clone(), false)),
+        "not till it's ready"
+    );
+    cued(&block, &mut cx);
+    assert_eq!(ahead(&block, &mut cx), Some((next.clone(), true)));
+    // As loud, muted and fast as the block, as it's set.
+    block.update(&mut cx, |view, cx| {
+        view.set_volume(0.3);
+        view.set_muted(true);
+        view.set_speed(1.5, cx);
+    });
+    let set = |block: &Entity<Block>, cx: &mut VisualTestContext| {
+        block.read_with(cx, |view, _| {
+            let (_, player, _) = view.opened_ahead().expect("opened ahead");
+            (player.volume(), player.is_muted(), player.speed())
+        })
+    };
+    assert_eq!(set(&block, &mut cx), (0.3, true, 1.5));
+    block.update(&mut cx, |view, cx| {
+        view.set_muted(false);
+        view.set_speed(1.0, cx);
+    });
+    assert_eq!(set(&block, &mut cx), (0.3, false, 1.0));
+    assert!(played_on_to(&block, "western-tags.wav", &mut cx), "no gap");
+    assert_eq!(block.read_with(&cx, |view, _| view.player().volume()), 0.3);
+    assert_eq!(ahead(&block, &mut cx), None, "the last runs into nothing");
+    close_front(&mut cx);
+}
+
+#[gpui::test]
+fn what_a_sound_file_runs_into_is_let_go_of_as_it_moves_away(cx: &mut TestAppContext) {
+    let (window, mut cx) = in_playlists(cx);
+    let next = Source::File(fixture("western-tags.wav"));
+
+    // Sought back once it ran on, what ran on stops, and it's opened
+    // ahead again, waiting.
+    let block = open_in(window, &BOTH, &mut cx);
+    cued(&block, &mut cx);
+    block.update(&mut cx, |view, _| view.play());
+    let ran_on = testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| {
+            (view.opened_ahead()).is_some_and(|(_, player, _)| player.run_into_from().is_some())
+        })
+    });
+    assert!(ran_on, "it ran on");
+    block.update(&mut cx, |view, _| view.seek(0.0));
+    block.update(&mut cx, |view, cx| view.background_tick(cx));
+    let ran_into = block.read_with(&cx, |view, _| {
+        (view.opened_ahead()).map(|(_, player, _)| player.run_into_from().is_some())
+    });
+    assert_ne!(ran_into, Some(true), "let go of");
+    assert_eq!(
+        ahead(&block, &mut cx).map(|(source, _)| source),
+        Some(next.clone())
+    );
+    // Into another output, it's let go of, and opened again there.
+    let mixer = Mixer::detached(48_000);
+    block.update(&mut cx, |view, _| {
+        view.play_into(Some(mixer.clone()), None, None)
+    });
+    let opened = block.read_with(&cx, |view, _| view.opened_ahead().is_some());
+    assert!(!opened, "let go of");
+    cued(&block, &mut cx);
+    let there = block.read_with(&cx, |view, _| {
+        let (_, player, _) = view.opened_ahead().expect("opened ahead");
+        player.mixer().is_some_and(|its| Arc::ptr_eq(&its, &mixer))
+    });
+    assert!(there);
+    // Another file played instead plays, not the one opened ahead.
+    block.update(&mut cx, |view, cx| {
+        view.play_instead(fixture("tone.m4a"), cx)
+    });
+    let playing = block.read_with(&cx, |view, _| view.player().source().clone());
+    assert_eq!(playing, Source::File(fixture("tone.m4a")));
+    close_front(&mut cx);
+}
+
+#[gpui::test]
+fn a_sound_file_runs_into_the_next_only_as_settings_and_the_block_say(cx: &mut TestAppContext) {
+    let (window, mut cx) = in_playlists(cx);
+    let gapless = |on, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.gapless = on));
+    };
+
+    // Stayed on, or looping, it isn't.
+    let block = open_in(window, &BOTH, &mut cx);
+    assert!(ahead(&block, &mut cx).is_some());
+    block.update(&mut cx, |view, cx| view.stay(cx));
+    assert_eq!(ahead(&block, &mut cx), None, "stays");
+    close_front(&mut cx);
+    let block = open_in(window, &BOTH, &mut cx);
+    assert!(ahead(&block, &mut cx).is_some());
+    block.update(&mut cx, |view, _| view.set_looping(true));
+    assert_eq!(ahead(&block, &mut cx), None, "loops");
+    close_front(&mut cx);
+
+    // Off, it opens as the first ends, as any file does.
+    gapless(false, &mut cx);
+    let block = open_in(window, &BOTH, &mut cx);
+    assert_eq!(ahead(&block, &mut cx), None);
+    assert!(!played_on_to(&block, "western-tags.wav", &mut cx));
+    close_front(&mut cx);
+    gapless(true, &mut cx);
+
+    // Nor into a video, let go of once it's seen to be one.
+    let block = open_in(window, &["tune.flac", "clip.mp4"], &mut cx);
+    let mut opened = false;
+    let let_go = ticked_until(&block, &mut cx, |view| {
+        opened |= view.opened_ahead().is_some();
+        opened && view.opened_ahead().is_none()
+    });
+    assert!(let_go, "opened ahead, then let go of");
+    assert!(!played_on_to(&block, "clip.mp4", &mut cx));
+    close_front(&mut cx);
+
+    // Nor from one.
+    let block = open_in(window, &["clip.mp4", "tune.flac"], &mut cx);
+    assert_eq!(ahead(&block, &mut cx), None, "a video");
+    close_front(&mut cx);
+
+    // Nor while it casts.
+    let fake = crate::cast::fake::FakeTarget::default();
+    let tv = fake.add("Living Room", crate::cast::Shows::Video);
+    cx.update(|_, cx| cx.set_global(crate::cast::Casting::local(vec![Arc::new(fake)])));
+    let block = open_in(window, &BOTH, &mut cx);
+    assert!(ahead(&block, &mut cx).is_some());
+    block.update(&mut cx, |view, cx| view.cast_to(Some(tv), cx));
+    assert_eq!(ahead(&block, &mut cx), None, "it casts");
+    close_front(&mut cx);
+
+    // Nor into a file that resumes partway.
+    let alone = open_in(window, &["western-tags.wav"], &mut cx);
+    alone.update(&mut cx, |view, _| view.seek(0.1));
+    close_front(&mut cx);
+    let block = open_in(window, &BOTH, &mut cx);
+    assert_eq!(ahead(&block, &mut cx), None, "it resumes");
+    assert!(!played_on_to(&block, "western-tags.wav", &mut cx));
 }

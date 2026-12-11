@@ -70,6 +70,7 @@ impl Pane for PlaybackPane {
                     Switch::new("countdown", s.next_episode_countdown)
                         .on_toggle(|&on, _, cx| set(&setting::NEXT_EPISODE_COUNTDOWN, on, cx)),
                 ),
+                gapless_row(s),
                 row_for(
                     &setting::LOOP_BY_DEFAULT,
                     None,
@@ -116,6 +117,19 @@ impl Pane for PlaybackPane {
             ],
         )]
     }
+}
+
+/// Whether sound files run straight into the next.
+fn gapless_row(s: &Settings) -> Row {
+    row_for(
+        &setting::GAPLESS,
+        Some(
+            "In a playlist, each runs straight into the next, as an album's tracks \
+             do"
+            .into(),
+        ),
+        Switch::new("gapless", s.gapless).on_toggle(|&on, _, cx| set(&setting::GAPLESS, on, cx)),
+    )
 }
 
 /// Whether files resume where they were left.

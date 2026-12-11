@@ -732,6 +732,38 @@ impl Player {
         self.shared.serial()
     }
 
+    /// Run its sound straight into `next`'s as its file's sound runs out:
+    /// `next`, waiting till then, is heard from that moment, with no gap,
+    /// and plays its sound from then on, till it's played itself. Or into
+    /// nothing.
+    pub fn run_into(&self, next: Option<&Player>) {
+        let Some(audio) = self.shared.audio() else {
+            return;
+        };
+        let then = next.and_then(|next| next.shared.audio().cloned());
+        let before = std::mem::replace(&mut *audio.then.lock(), then);
+        drop(before);
+    }
+
+    /// Whether it's ready to be run into: open and waiting for nothing,
+    /// its sound queued.
+    pub fn is_cued(&self) -> bool {
+        self.is_known()
+            && !self.phase.is_waiting()
+            && self.error().is_none()
+            && self.shared.queued_audio() > 0.0
+    }
+
+    /// Where the player before it ran into it, its sound playing though it
+    /// waits: that one's seek as it ran out (`serial`). None till it has.
+    pub fn run_into_from(&self) -> Option<u64> {
+        let audio = self.shared.audio()?;
+        audio
+            .run_into
+            .load(Ordering::Acquire)
+            .then(|| audio.run_into_from.load(Ordering::Relaxed))
+    }
+
     /// The times of the frames decoded for the last seek and not yet shown.
     #[cfg(test)]
     pub(super) fn queued(&self) -> Vec<f64> {

@@ -1,6 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
+use crate::api::Invocation;
 use crate::settings::SeveralFiles;
 use crate::testing::{self, click, open_settings};
 
@@ -55,6 +56,27 @@ fn several_files_open_together_in_turn_or_in_a_window_each_as_picked(cx: &mut Te
     assert_eq!(picked(&mut settings), SeveralFiles::Playlist);
     click(&mut settings, "several-files-Together");
     assert_eq!(picked(&mut settings), SeveralFiles::Together);
+}
+
+#[gpui::test]
+fn playing_sound_files_without_gaps_is_turned_off_and_on(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let on = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().gapless);
+    click(&mut settings, "pane-Playback");
+    testing::scroll_to(&mut settings, "gapless");
+    assert!(on(&mut settings), "on by default");
+    click(&mut settings, "gapless");
+    assert!(!on(&mut settings), "off");
+    click(&mut settings, "gapless");
+    assert!(on(&mut settings), "on again");
+
+    // Set to what isn't on or off, it's left as it was.
+    let set = Invocation::new("app.settings.set")
+        .with_args(serde_json::json!({"key": "gapless", "value": "always"}));
+    let done = TestAppContext::update(&settings, |cx| crate::api::run(set, cx));
+    assert!(done.is_err(), "refused: {done:?}");
+    assert!(on(&mut settings), "left on");
 }
 
 #[gpui::test]

@@ -1135,6 +1135,102 @@ fn a_seek_is_on_its_way_till_its_frame_shows_and_a_stall_is_none() {
     assert!(!player.is_seeking());
 }
 
+/// A sound file's player opened waiting into `mixer`, ticked till all its
+/// sound is queued, ready to be run into: one short enough for it all to be
+/// queued ahead.
+fn queued_whole(name: &str, mixer: &Arc<Mixer>) -> Player {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let mut player = Player::open(
+        Source::File(fixture),
+        Some(mixer.clone()),
+        options(false, false),
+    );
+    let queued = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.is_cued() && player.shared.audio_ended()
+    });
+    assert!(queued, "{name} queued");
+    player
+}
+
+/// All `player` has queued to be heard, as the mixer adds it in.
+fn queued_sound(player: &Player) -> Vec<f32> {
+    let queue = player.shared.audio().unwrap().queue.lock();
+    let chunks = queue.chunks.iter();
+    chunks
+        .flat_map(|chunk| chunk.samples[chunk.pos * 2..].to_vec())
+        .collect()
+}
+
+/// What `mixer` adds up, a buffer at a time, for as long as `frames`.
+fn mixed(mixer: &Mixer, frames: usize) -> Vec<f32> {
+    let mut heard = Vec::new();
+    let mut buffer = vec![0.0f32; 512 * 2];
+    while heard.len() < frames * 2 {
+        mixer.mix(&mut buffer, 0.0, Instant::now());
+        heard.extend_from_slice(&buffer);
+    }
+    heard
+}
+
+#[test]
+fn a_players_sound_runs_straight_into_the_next_players_with_no_gap() {
+    let mixer = Mixer::detached(48_000);
+    let first = queued_whole("tune.flac", &mixer);
+    let next = queued_whole("western-tags.wav", &mixer);
+    let both = [queued_sound(&first), queued_sound(&next)].concat();
+    let mut first = first;
+    first.run_into(Some(&next));
+    first.play();
+    let heard = mixed(&mixer, both.len() / 2 + 2048);
+    assert!(
+        heard[..both.len()] == both[..],
+        "both, straight after each other"
+    );
+    assert!(
+        heard[both.len()..].iter().all(|&s| s == 0.0),
+        "and then nothing"
+    );
+    assert_eq!(next.run_into_from(), Some(first.serial()));
+
+    // Not run into, it waits, unheard.
+    let mixer = Mixer::detached(48_000);
+    let mut first = queued_whole("tune.flac", &mixer);
+    let next = queued_whole("western-tags.wav", &mixer);
+    let sound = queued_sound(&first);
+    first.play();
+    let heard = mixed(&mixer, sound.len() / 2 + 2048);
+    assert!(heard[..sound.len()] == sound[..]);
+    assert!(heard[sound.len()..].iter().all(|&s| s == 0.0), "a gap");
+    assert_eq!(next.run_into_from(), None);
+    // Ready to be run into only once it's done waiting, as it's ticked.
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune.flac");
+    let mut waiting = Player::open(
+        Source::File(fixture),
+        Some(mixer.clone()),
+        options(false, false),
+    );
+    let queued = wait_until(Duration::from_secs(10), || {
+        waiting.shared.queued_audio() > 0.0
+    });
+    assert!(queued, "its sound queued");
+    assert!(!waiting.is_cued(), "still waiting");
+    waiting.tick();
+    assert!(waiting.is_cued());
+
+    // Nor once it was set to run into it and then into nothing.
+    let mixer = Mixer::detached(48_000);
+    let mut first = queued_whole("tune.flac", &mixer);
+    let next = queued_whole("western-tags.wav", &mixer);
+    first.run_into(Some(&next));
+    first.run_into(None);
+    first.play();
+    mixed(&mixer, sound.len() / 2 + 2048);
+    assert_eq!(next.run_into_from(), None);
+}
+
 /// A paused picture decoded again, as it's filtered differently, is the
 /// frame on screen; while a seek is on its way, the frame it goes to, or
 /// the step waiting for it, the one on screen being from before it.

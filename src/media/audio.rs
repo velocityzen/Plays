@@ -12,6 +12,10 @@
 //! A player playing faster or slower is heard through its queue's
 //! `Stretch`, at the same pitch, from the moment its speed changes.
 //!
+//! A player can run straight into another, its next file's (`then`): the
+//! moment its file's sound runs out, partway through a mix, the other's
+//! is heard from there on, with no gap, and plays from then on.
+//!
 //! The mixer runs on the output's real-time thread, so it neither allocates
 //! nor frees, and waits for no other thread: what other threads do holding
 //! the locks it takes is short, and a lock held longer than that it goes
@@ -128,6 +132,9 @@ pub struct AudioQueue {
     /// Nothing more is coming for the seek, for now or for good: what the
     /// stretch holds is heard to its end.
     ended: bool,
+    /// Nothing more is coming for good: its file's sound ends with what's
+    /// queued, and what it runs into is heard straight after.
+    finished: bool,
 }
 
 impl AudioQueue {
@@ -139,6 +146,7 @@ impl AudioQueue {
             rate,
             stretch: Stretch::new(rate),
             ended: false,
+            finished: false,
         }
     }
 
@@ -149,6 +157,7 @@ impl AudioQueue {
         self.serial = serial;
         self.stretch.reset();
         self.ended = false;
+        self.finished = false;
         std::mem::replace(&mut self.chunks, fresh)
     }
 
@@ -339,6 +348,18 @@ pub struct AudioSource {
     /// Its sound plays on a device a cast sends it to, which keeps the
     /// clock: what is queued here goes unheard as the clock passes it.
     pub elsewhere: AtomicBool,
+    /// What's heard straight after its file's sound runs out: the next
+    /// file's, waiting till then, and playing from then on. Set by its
+    /// player.
+    pub then: Mutex<Option<Arc<AudioSource>>>,
+    /// It was run into by the one before it, which ran out: its sound
+    /// plays, though its player waits.
+    pub run_into: AtomicBool,
+    /// The seek the one that ran into it was at as it ran out.
+    pub run_into_from: AtomicU64,
+    /// It was run into in this mix, after the one before it ran out, and
+    /// mixed from there: not again from the start.
+    run_into_now: AtomicBool,
 }
 
 impl AudioSource {
@@ -359,6 +380,10 @@ impl AudioSource {
             delay: AtomicF32::new(0.0),
             peak: AtomicF32::new(0.0),
             elsewhere: AtomicBool::new(false),
+            then: Mutex::new(None),
+            run_into: AtomicBool::new(false),
+            run_into_from: AtomicU64::new(0),
+            run_into_now: AtomicBool::new(false),
         }
     }
 
@@ -417,6 +442,17 @@ impl AudioSource {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
             queue.ended = true;
+            self.publish(&queue);
+        }
+    }
+
+    /// Every sample of its file for the seek `serial` is queued: what's
+    /// queued is heard to its end, and then what it runs into (`then`).
+    pub fn finish(&self, serial: u64) {
+        let mut queue = self.queue.lock();
+        if queue.serial == serial {
+            queue.ended = true;
+            queue.finished = true;
             self.publish(&queue);
         }
     }
@@ -536,6 +572,11 @@ impl Mixer {
             return;
         };
         for source in sources.iter() {
+            // Run into by the one before it, and mixed from where that ran
+            // out.
+            if source.run_into_now.load(Ordering::Relaxed) {
+                continue;
+            }
             if !source.playing.load(Ordering::Relaxed) {
                 source.peak.store(0.0);
                 continue;
@@ -565,25 +606,73 @@ impl Mixer {
                 // `delay` seconds later.
                 source.clock.sync(pts - latency * speed + delay, now);
             }
-
-            // The meter shows the player's own level, before the master volume.
-            let level_gain = if source.muted.load(Ordering::Relaxed) {
-                0.0
-            } else {
-                source.volume.load()
-            };
-            let gain = level_gain * master;
-            // Once a stretch has some, it plays on through it, at its own
-            // speed too, so what it holds is heard.
-            let (_, peak) = if speed != 1.0 || queue.stretch.is_active() {
-                queue.stretch_into(mix, gain, speed)
-            } else {
-                queue.play_into(mix, gain)
-            };
-            source.publish(queue);
-            source.peak.store(peak * level_gain);
+            let written = play(source, queue, mix, master);
+            // Its file's sound ran out partway through: what it runs into
+            // is heard from there.
+            if written < mix.len() / SOURCE_CHANNELS && queue.finished {
+                run_on(
+                    source,
+                    queue.serial,
+                    &mut mix[written * SOURCE_CHANNELS..],
+                    master,
+                );
+            }
+        }
+        for source in sources.iter() {
+            source.run_into_now.store(false, Ordering::Relaxed);
         }
     }
+}
+
+/// Add what `source` has queued (`queue`) into `mix` at its volume and the
+/// `master` one, at its speed: how many frames it added. The meter shows
+/// its own level, before the master volume.
+fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f32) -> usize {
+    let level_gain = if source.muted.load(Ordering::Relaxed) {
+        0.0
+    } else {
+        source.volume.load()
+    };
+    let gain = level_gain * master;
+    let speed = f64::from(source.speed.load());
+    // Once a stretch has some, it plays on through it, at its own speed
+    // too, so what it holds is heard.
+    let (written, peak) = if speed != 1.0 || queue.stretch.is_active() {
+        queue.stretch_into(mix, gain, speed)
+    } else {
+        queue.play_into(mix, gain)
+    };
+    source.publish(queue);
+    source.peak.store(peak * level_gain);
+    written
+}
+
+/// `source`'s file's sound ran out at the seek `serial`, as far into the
+/// mix as `rest` starts: what it runs into (`AudioSource::then`), waiting,
+/// is heard from there, and plays from then on. Not one that plays
+/// already, nor one with nothing queued yet.
+fn run_on(source: &AudioSource, serial: u64, rest: &mut [f32], master: f32) {
+    let Some(then) = within_reach(&source.then) else {
+        return;
+    };
+    let Some(next) = then.as_deref() else {
+        return;
+    };
+    if next.playing.load(Ordering::Relaxed) || next.elsewhere.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(mut queue) = within_reach(&next.queue) else {
+        return;
+    };
+    let queue = &mut *queue;
+    if queue.serial != next.serial.load(Ordering::Acquire) || queue.buffered_frames == 0 {
+        return;
+    }
+    next.run_into_from.store(serial, Ordering::Relaxed);
+    next.run_into.store(true, Ordering::Release);
+    next.run_into_now.store(true, Ordering::Relaxed);
+    next.playing.store(true, Ordering::Relaxed);
+    play(next, queue, rest, master);
 }
 
 #[cfg(test)]

@@ -6,6 +6,9 @@
 //! Where the player here is commanded while the block casts, it is on
 //! purpose, and its method says so: the picture following sound heard
 //! elsewhere, or the player taking over again once a cast ends.
+//!
+//! The file that plays on after a sound file can be opened here ahead,
+//! waiting, so the sound here runs straight into its sound (`Next`).
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -24,6 +27,17 @@ use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
 /// A picture that followed the sound on a device is taken to be where the
 /// device was when the cast ends, this near, in seconds.
 const END_FOLLOW_SEEK: f64 = 0.25;
+
+/// The file that plays on after the one here, opened ahead, waiting, its
+/// sound queued, for the sound here to run straight into it as it ends.
+struct Next {
+    source: Source,
+    /// None once it was seen to have a picture: only sound runs on into
+    /// sound, so it was let go of, and it opens as any file does.
+    player: Option<Player>,
+    /// The sound here is set to run into it.
+    cued: bool,
+}
 
 /// A block's playback, here or on the device it casts to.
 pub(in crate::block) struct Playback {
@@ -44,6 +58,8 @@ pub(in crate::block) struct Playback {
     seeks: u64,
     /// Where the last seek went.
     sought: f64,
+    /// The file that plays on after this one, opened ahead.
+    next: Option<Next>,
 }
 
 impl Playback {
@@ -56,20 +72,99 @@ impl Playback {
             openings: 0,
             seeks: 0,
             sought: 0.0,
+            next: None,
         }
     }
 
-    /// Open `source` here in place of what played, into the same mixer.
-    /// A device it cast to lets go; the block goes on casting the new file
-    /// once it's known (`Block::cast_once_known`).
+    /// Open `source` here in place of what played, into the same mixer:
+    /// the player opened ahead for it, if one was, which plays on from
+    /// where it is, the sound here run into it or not. A device it cast to
+    /// lets go; the block goes on casting the new file once it's known
+    /// (`Block::cast_once_known`).
     pub fn reopen(&mut self, source: Source, options: PlayerOptions) {
         self.cast = None;
         self.next_cast = None;
         let speed = self.player.speed();
-        self.player = Player::open(source, self.player.mixer(), options);
+        self.player.run_into(None);
+        let ahead = (self.next.take())
+            .filter(|next| next.source == source)
+            .and_then(|next| next.player);
+        self.player = match ahead {
+            Some(mut player) => {
+                player.set_looping(options.looping);
+                if options.autoplay {
+                    player.play();
+                } else {
+                    player.pause();
+                }
+                player
+            }
+            None => Player::open(source, self.player.mixer(), options),
+        };
         // As fast as the one before.
         self.player.set_speed(speed);
         self.openings += 1;
+    }
+
+    /// Open `source` ahead, waiting, into the same mixer, as the file that
+    /// plays on after this one, as `options` say, letting go of any opened
+    /// before.
+    pub fn open_next(&mut self, source: &Source, options: PlayerOptions) {
+        self.let_go_of_next();
+        let mut player = Player::open(source.clone(), self.player.mixer(), options);
+        player.set_speed(self.player.speed());
+        player.set_muted(self.player.is_muted());
+        self.next = Some(Next {
+            source: source.clone(),
+            player: Some(player),
+            cued: false,
+        });
+    }
+
+    /// Whether `source` was opened ahead to play on after this one, open
+    /// still or let go of for its picture.
+    pub fn opened_next(&self, source: &Source) -> bool {
+        self.next
+            .as_ref()
+            .is_some_and(|next| next.source == *source)
+    }
+
+    /// The file opened ahead to play on after this one, while it's open:
+    /// its player, and whether the sound here is set to run into it.
+    #[cfg(test)]
+    pub fn next(&self) -> Option<(&Source, &Player, bool)> {
+        let next = self.next.as_ref()?;
+        Some((&next.source, next.player.as_ref()?, next.cued))
+    }
+
+    /// Let go of the file opened ahead, if any: its sound stops, if the
+    /// sound here ran into it already.
+    pub fn let_go_of_next(&mut self) {
+        // Not run into as it goes.
+        self.player.run_into(None);
+        self.next = None;
+    }
+
+    /// Run the sound here straight into the file opened ahead, once that's
+    /// ready (`Player::is_cued`), or let go of it: once it's seen to have
+    /// a picture, and once the sound here ran into it but was sought since,
+    /// so it doesn't play on along with it.
+    pub fn run_on(&mut self) {
+        let Some(next) = &mut self.next else {
+            return;
+        };
+        let Some(player) = &next.player else {
+            return;
+        };
+        if (player.run_into_from()).is_some_and(|from| from != self.player.serial()) {
+            self.let_go_of_next();
+        } else if player.info().is_some_and(|info| info.has_video) {
+            self.player.run_into(None);
+            next.player = None;
+        } else if !next.cued && player.is_cued() {
+            self.player.run_into(Some(player));
+            next.cued = true;
+        }
     }
 
     /// Counts the files opened in place of the first: one opened since was
@@ -293,14 +388,26 @@ impl Playback {
         true
     }
 
+    /// The player opened ahead, to command as the one here is: as loud,
+    /// muted and as fast.
+    fn ahead(&mut self) -> Option<&mut Player> {
+        self.next.as_mut()?.player.as_mut()
+    }
+
     /// The block's volume, which a cast takes along.
     pub fn set_volume(&mut self, volume: f32) {
         self.player.set_volume(volume);
+        if let Some(player) = self.ahead() {
+            player.set_volume(volume);
+        }
         self.volume_changed();
     }
 
     pub fn set_muted(&mut self, muted: bool) {
         self.player.set_muted(muted);
+        if let Some(player) = self.ahead() {
+            player.set_muted(muted);
+        }
         self.volume_changed();
     }
 
@@ -386,6 +493,9 @@ impl Playback {
     pub fn set_speed(&mut self, speed: f64) {
         if self.casting().is_none() {
             self.player.set_speed(speed);
+            if let Some(player) = self.ahead() {
+                player.set_speed(speed);
+            }
         }
     }
 
@@ -412,6 +522,13 @@ impl Playback {
     /// does while the block casts too, as a picture following sound heard
     /// elsewhere plays here.
     pub fn tick(&mut self) -> Tick {
+        // The one opened ahead waits till it has its sound, once it's seen
+        // to have no picture to show.
+        if let Some(player) = self.ahead()
+            && player.info().is_some_and(|info| !info.has_video)
+        {
+            player.tick();
+        }
         self.player.tick()
     }
 
@@ -433,8 +550,10 @@ impl Playback {
         }
     }
 
-    /// Play the sound here into `mixer` from now on.
+    /// Play the sound here into `mixer` from now on. The file opened ahead
+    /// is let go of: it opens there again.
     pub fn set_mixer(&mut self, mixer: Option<Arc<Mixer>>) {
+        self.let_go_of_next();
         self.player.set_mixer(mixer);
     }
 

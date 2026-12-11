@@ -98,6 +98,132 @@ fn mixing_takes_and_lets_go_of_no_memory() {
     assert_eq!(source.queue.lock().chunks.len(), 2);
 }
 
+/// A player in `mixer`, `frames` queued, playing or waiting (`playing`).
+fn queued_in(mixer: &Mixer, frames: usize, playing: bool) -> Arc<AudioSource> {
+    let source = Arc::new(AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        mixer.sample_rate(),
+        1.0,
+    ));
+    mixer.add_source(source.clone());
+    source.playing.store(playing, Ordering::Relaxed);
+    source.push(ramp(frames, 0.0, 48_000));
+    source
+}
+
+/// What's heard at `frame` of `mix`, its left side.
+fn heard(mix: &[f32], frame: usize) -> f32 {
+    mix[frame * SOURCE_CHANNELS]
+}
+
+#[test]
+fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
+    // Whichever the mixer has first.
+    for next_first in [false, true] {
+        let mixer = Mixer::detached(48_000);
+        let (first, next) = if next_first {
+            let next = queued_in(&mixer, 2400, false);
+            (queued_in(&mixer, 1000, true), next)
+        } else {
+            let first = queued_in(&mixer, 1000, true);
+            (first, queued_in(&mixer, 2400, false))
+        };
+        first.finish(0);
+        *first.then.lock() = Some(next.clone());
+        let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
+        let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+        assert_eq!(seen, 0, "the mixer allocated or freed");
+        // The first's last frame, then the next's, straight after it.
+        assert_eq!(
+            [999, 1000, 1001, 1499].map(|frame| heard(&mix, frame)),
+            [999.0, 0.0, 1.0, 499.0]
+        );
+        assert!(
+            next.playing.load(Ordering::Relaxed),
+            "it plays from then on"
+        );
+        assert!(next.run_into.load(Ordering::Relaxed));
+        // On its own from where it was, once.
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        assert_eq!([0, 1499].map(|frame| heard(&mix, frame)), [500.0, 1999.0]);
+    }
+}
+
+#[test]
+fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
+    let mixer = Mixer::detached(48_000);
+    let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
+    let first = queued_in(&mixer, 1000, true);
+    let next = queued_in(&mixer, 2400, false);
+    *first.then.lock() = Some(next.clone());
+
+    // Run dry for now, more of its file still to come: none of the next.
+    first.end(0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!([999, 1001].map(|frame| heard(&mix, frame)), [999.0, 0.0]);
+    assert!(!next.playing.load(Ordering::Relaxed));
+
+    // Its file's end, the next with nothing queued yet.
+    next.clear(1);
+    next.serial.store(1, Ordering::Relaxed);
+    first.finish(0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 1), 0.0, "nothing to run into");
+    // Some, but for a seek before its latest.
+    next.push(ramp(2400, 0.0, 48_000));
+    next.serial.store(2, Ordering::Relaxed);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 1), 0.0, "none from before its seek");
+    assert!(!next.playing.load(Ordering::Relaxed));
+    // Some for its latest: heard from the start of the next mix.
+    next.clear(2);
+    next.push(ramp(2400, 0.0, 48_000));
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(
+        [0, 1, 1499].map(|frame| heard(&mix, frame)),
+        [0.0, 1.0, 1499.0]
+    );
+    assert_eq!(next.run_into_from.load(Ordering::Relaxed), 0);
+
+    // One playing already isn't run into, but plays on its own.
+    let mixer = Mixer::detached(48_000);
+    let first = queued_in(&mixer, 1000, true);
+    let next = queued_in(&mixer, 2400, true);
+    first.finish(0);
+    *first.then.lock() = Some(next.clone());
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(
+        [999, 1001].map(|frame| heard(&mix, frame)),
+        [1998.0, 1001.0]
+    );
+    assert!(!next.run_into.load(Ordering::Relaxed));
+
+    // Sought again after its file's end, it runs dry there for now: not
+    // into the next.
+    let mixer = Mixer::detached(48_000);
+    let first = queued_in(&mixer, 1000, true);
+    let next = queued_in(&mixer, 2400, false);
+    *first.then.lock() = Some(next.clone());
+    first.finish(0);
+    first.clear(1);
+    first.serial.store(1, Ordering::Relaxed);
+    first.push(ramp(1000, 0.0, 48_000));
+    first.end(1);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!([999, 1001].map(|frame| heard(&mix, frame)), [999.0, 0.0]);
+    assert!(!next.playing.load(Ordering::Relaxed));
+
+    // Nor does one set to run into nothing.
+    let mixer = Mixer::detached(48_000);
+    let alone = queued_in(&mixer, 1000, true);
+    let waiting = queued_in(&mixer, 2400, false);
+    alone.finish(0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!([999, 1001].map(|frame| heard(&mix, frame)), [999.0, 0.0]);
+    assert!(!waiting.playing.load(Ordering::Relaxed));
+}
+
 /// Mix once on another thread; how long it took.
 fn mix_elsewhere(mixer: &Arc<Mixer>) -> JoinHandle<Duration> {
     let mixer = mixer.clone();

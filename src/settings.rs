@@ -759,6 +759,9 @@ pub struct Settings {
     /// Episode shows them counting down; else it goes on without showing
     /// anything.
     pub next_episode_countdown: bool,
+    /// A sound file runs straight into the sound file that plays on after
+    /// it, with no gap between them (`Playback::run_on`).
+    pub gapless: bool,
     pub loop_by_default: bool,
     /// Start a file opened again where it was left, as it was set to play,
     /// within a while (`progress::KEEP_DAYS`).
@@ -861,6 +864,7 @@ impl Default for Settings {
             several_files: SeveralFiles::Together,
             play_next_episode: true,
             next_episode_countdown: true,
+            gapless: true,
             loop_by_default: false,
             resume_files: true,
             resume_in_playlists: true,
