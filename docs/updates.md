@@ -126,7 +126,9 @@ that the Release workflow built and attested each file on the release's
 commit, and puts the release first in the feed, pointing at the release. It signs the
 feed, checks it with the keys in `resources/updates.json`, lists the URL
 and SHA-256 of each file in a release signed anew, and pushes it to
-`gh-pages` once you say so.
+`gh-pages` once you say so. Once Pages serves it, the Site workflow calls
+the deploy hook in the `SITE_DEPLOY_HOOK` secret, so playsonplays.com
+builds again from the release.
 
 A fix for one OS is a release for that OS alone:
 

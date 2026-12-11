@@ -1,0 +1,53 @@
+# As the feed's pushed to gh-pages (script/feed add and sign), and once
+# GitHub Pages serves it, Cloudflare Pages builds playsonplays.com again:
+# the site takes its version, downloads, changelog and docs from the feed's
+# latest release. Its deploy hook, a URL, is the secret SITE_DEPLOY_HOOK;
+# without it, this does nothing.
+name: Site
+
+on:
+  page_build:
+  workflow_dispatch:
+
+permissions: {}
+
+# The newest push wins: the site's built from the feed as it is then.
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: playsonplays.com, built again
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: The feed pushed, served by Pages
+        if: github.event_name == 'page_build'
+        shell: bash
+        env:
+          COMMIT: ${{ github.event.build.commit }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # Each feed's first line, its header, says which it is.
+          want=$(curl -fsSL "https://raw.githubusercontent.com/$REPOSITORY/$COMMIT/feed.jsonl")
+          want=${want%%$'\n'*}
+          owner=$(printf '%s' "${REPOSITORY%/*}" | tr '[:upper:]' '[:lower:]')
+          feed="https://$owner.github.io/${REPOSITORY#*/}/feed.jsonl"
+          for _ in $(seq 60); do
+            got=$(curl -fsSL "$feed?$(date +%s)") || got=
+            if [ "${got%%$'\n'*}" = "$want" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "::warning::After 10 minutes Pages still serves an older feed; building anyway."
+
+      - name: Cloudflare Pages' deploy hook, called
+        shell: bash
+        env:
+          HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::notice::There's no SITE_DEPLOY_HOOK secret, so the site isn't built again."
+            exit 0
+          fi
+          curl --fail --silent --show-error --retry 3 --request POST "$HOOK" > /dev/null
