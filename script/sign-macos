@@ -11,8 +11,8 @@
 # set. notarytool's credentials are NOTARY_PROFILE, a profile `xcrun
 # notarytool store-credentials` saved in the keychain, or else an App Store
 # Connect API key: NOTARY_KEY (the .p8 file), NOTARY_KEY_ID and
-# NOTARY_ISSUER. The Sign macOS workflow (.github/workflows/sign-macos.yml)
-# runs it for a release.
+# NOTARY_ISSUER. A release is signed the same way by the Sign macOS
+# workflow (.github/workflows/sign-macos.yml), with velocityzen/actions.
 set -euo pipefail
 
 usage() {
