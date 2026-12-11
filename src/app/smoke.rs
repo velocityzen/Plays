@@ -640,8 +640,9 @@ async fn dialog_floats(cx: &mut AsyncApp) -> Result<(), String> {
     })
     .await?;
 
-    cx.update(|_| system::cancel_dialog())
-        .map_err(|_| "the app went away")?;
+    // AppKit, on the main thread this runs on, not in an update: the window
+    // it gives the keys back to drawn meanwhile.
+    system::cancel_dialog();
     wait_for(cx, "the Open dialog to close", |_| !system::dialog_up()).await?;
 
     let _saved = cx
@@ -651,8 +652,7 @@ async fn dialog_floats(cx: &mut AsyncApp) -> Result<(), String> {
         system::dialog_in_front(true)
     })
     .await?;
-    cx.update(|_| system::cancel_dialog())
-        .map_err(|_| "the app went away")?;
+    system::cancel_dialog();
     wait_for(cx, "the Save dialog to close", |_| !system::dialog_up()).await
 }
 

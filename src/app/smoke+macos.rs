@@ -32,10 +32,16 @@ pub fn dialog_in_front(floating: bool) -> bool {
     let Some((mtm, dialog)) = MainThreadMarker::new().zip(dialog()) else {
         return false;
     };
-    // The app's windows on screen, front to back.
+    // The app's windows on screen, front to back: its own, the menu bar
+    // left out, which macOS lists as the app's too, the window server's,
+    // in front of them all.
+    let app = NSApplication::sharedApplication(mtm);
     let front = NSWindow::windowNumbersWithOptions(NSWindowNumberListOptions(0), mtm)
-        .and_then(|numbers| numbers.firstObject());
-    let in_front = front.is_some_and(|number| number.integerValue() == dialog.windowNumber());
+        .into_iter()
+        .flatten()
+        .map(|number| number.integerValue())
+        .find(|&number| app.windowWithWindowNumber(number).is_some());
+    let in_front = front == Some(dialog.windowNumber());
     in_front && (dialog.level() > NSNormalWindowLevel) == floating
 }
 
