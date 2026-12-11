@@ -23,7 +23,7 @@ mod macos {
     use screen_bench::input::wait;
     use screen_bench::matching::Matcher;
     use screen_bench::metrics;
-    use screen_bench::plan::{self, Scenario};
+    use screen_bench::plan::{self, Scenario, Speed};
     use screen_bench::reference;
     use screen_bench::report::{self, Measured, Record};
     use screen_bench::run::{self, Bar, Keys, Outcome, Setup};
@@ -70,6 +70,17 @@ mod macos {
         /// The key that steps a frame forward: .'s.
         #[arg(long, default_value_t = 47)]
         step_key: u16,
+        /// The key that plays a step faster: ]'s.
+        #[arg(long, default_value_t = 30)]
+        faster_key: u16,
+        /// The key that plays at normal speed: ⌫'s.
+        #[arg(long, default_value_t = 51)]
+        normal_speed_key: u16,
+        /// A speed played at, as SPEED=PRESSES: how many presses of the
+        /// faster key take the player there from normal speed. Plays' are
+        /// the default.
+        #[arg(long = "speed", value_parser = plan::speed, default_values = ["1=0", "2=4", "4=6"])]
+        speeds: Vec<Speed>,
         /// What's run, as the tables name it.
         #[arg(long, required_unless_present = "report")]
         label: Option<String>,
@@ -133,7 +144,10 @@ mod macos {
                 pause: args.pause_key,
                 seek: args.seek_key,
                 step: args.step_key,
+                faster: args.faster_key,
+                normal_speed: args.normal_speed_key,
             },
+            speeds: args.speeds.clone(),
             log: args.frames.join("player.log"),
         };
         let mut records = Vec::new();
@@ -145,32 +159,12 @@ mod macos {
                 .file_stem()
                 .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
             for &scenario in &args.scenarios {
-                // Held from a little way in, the key mustn't seek past the end.
-                if scenario == Scenario::HoldSeek
-                    && clip
-                        .skipped_to(HOLD_FROM, args.seek_step, plan::held_presses())
-                        .is_none()
-                {
-                    eprintln!(
-                        "{}: {} skipped: held, the key would seek past its end",
-                        path.display(),
-                        scenario.name()
-                    );
+                if !runs_on(args, path, &clip, scenario) {
                     continue;
                 }
                 for repeat in 1..=args.repeats {
                     let ran = measured(&setup, path, &clip, &matcher, scenario)?;
-                    let measured = match scenario {
-                        Scenario::Click => Measured::Clicks(metrics::clicks(
-                            &ran.shown,
-                            &ran.posted,
-                            &clip.keyframes(),
-                        )),
-                        Scenario::Drag => Measured::Drag(metrics::drag(&ran.shown, &ran.posted)),
-                        Scenario::HoldSeek | Scenario::HoldStep => {
-                            Measured::Hold(metrics::hold(&ran.shown, &ran.posted, &clip.times()))
-                        }
-                    };
+                    let measured = measure(scenario, &ran, &clip);
                     let record = Record {
                         label: label.clone(),
                         clip: name.clone(),
@@ -181,7 +175,12 @@ mod macos {
                     if let Some(traces) = &args.traces {
                         let file = traces
                             .join(format!("{label}-{name}-{}-{repeat}.json", scenario.name()));
-                        let trace = serde_json::json!({ "shown": ran.shown, "posted": ran.posted });
+                        let trace = serde_json::json!({
+                            "shown": ran.shown,
+                            "posted": ran.posted,
+                            "samples": ran.samples,
+                            "refresh": ran.refresh,
+                        });
                         fs::create_dir_all(traces)
                             .and_then(|()| fs::write(&file, trace.to_string()))
                             .map_err(|err| format!("{}: {err}", file.display()))?;
@@ -196,6 +195,61 @@ mod macos {
             }
         }
         Ok(records)
+    }
+
+    /// Whether `scenario` can be run on the clip at `path`, saying why not
+    /// where it can't, or why it's run only in part.
+    fn runs_on(args: &Args, path: &Path, clip: &reference::Clip, scenario: Scenario) -> bool {
+        match scenario {
+            // Held from a little way in, the key mustn't seek past the end.
+            Scenario::HoldSeek
+                if clip
+                    .skipped_to(HOLD_FROM, args.seek_step, plan::held_presses())
+                    .is_none() =>
+            {
+                eprintln!(
+                    "{}: {} skipped: held, the key would seek past its end",
+                    path.display(),
+                    scenario.name()
+                );
+                false
+            }
+            Scenario::Play => {
+                let played = plan::stretches(&args.speeds, clip);
+                for speed in &args.speeds {
+                    if !played.iter().any(|played| played.speed == *speed) {
+                        eprintln!(
+                            "{}: {}× skipped: too short to play at it for {} s",
+                            path.display(),
+                            speed.speed,
+                            plan::PLAY_SHORTEST
+                        );
+                    }
+                }
+                !played.is_empty()
+            }
+            _ => true,
+        }
+    }
+
+    /// What `ran`, a run of `scenario` on `clip`, measured.
+    fn measure(scenario: Scenario, ran: &run::Ran, clip: &reference::Clip) -> Measured {
+        match scenario {
+            Scenario::Click => {
+                Measured::Clicks(metrics::clicks(&ran.shown, &ran.posted, &clip.keyframes()))
+            }
+            Scenario::Drag => Measured::Drag(metrics::drag(&ran.shown, &ran.posted)),
+            Scenario::HoldSeek | Scenario::HoldStep => {
+                Measured::Hold(metrics::hold(&ran.shown, &ran.posted, &clip.times()))
+            }
+            Scenario::Play => Measured::Play(metrics::playing(
+                &ran.shown,
+                &ran.samples,
+                clip.frame_rate().unwrap_or(0.0),
+                ran.refresh,
+            )),
+            Scenario::Memory => Measured::Memory(metrics::memory(&ran.samples)),
+        }
     }
 
     /// A run of `scenario`, done again while it has to be, up to `TRIES`

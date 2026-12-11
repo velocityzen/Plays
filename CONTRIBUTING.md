@@ -201,7 +201,7 @@ cargo bench -p hdr --features testing
 cargo bench -p stream-server --features testing
 cargo bench -p gpui --bench menus          # macOS, vendor/gpui a workspace member
 script/kernel-code                         # the pixel loops' code, aarch64 macOS
-script/screen-bench                        # seeking, timed by what the window shows, macOS
+script/screen-bench                        # seeking and playing, timed by what the window shows, macOS
 ```
 
 divan's, in `crates/*/benches/`, and the gpui fork's own, in

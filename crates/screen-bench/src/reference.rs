@@ -14,6 +14,7 @@ use ffmpeg_next::format::Pixel;
 use ffmpeg_next::software::scaling;
 use ffmpeg_next::{codec, frame, media};
 
+use crate::matching::looks_like;
 use crate::thumb::{CELLS, COLUMNS, ROWS, SAMPLES, Thumb};
 
 /// What a file of frames starts with, its layout's version in it.
@@ -55,6 +56,13 @@ impl Clip {
         }
     }
 
+    /// Frames a second, from its first frame to its last; none for a
+    /// clip of a frame or none.
+    pub fn frame_rate(&self) -> Option<f64> {
+        let duration = self.duration();
+        (self.frames.len() > 1 && duration > 0.0).then(|| (self.frames.len() - 1) as f64 / duration)
+    }
+
     /// Where `skips` seeks of `step` seconds each from `from` land, each
     /// on the keyframe at or after where it aims, as a player that seeks
     /// fast does; none where one would pass the last keyframe.
@@ -69,6 +77,43 @@ impl Clip {
             let aim = at + step;
             keys.get(keys.partition_point(|&key| key < aim)).copied()
         })
+    }
+
+    /// Where the `span` seconds that tell most frames from the one before
+    /// start, as a part of the way from its first frame to its last, from
+    /// `from` on and ending by `to`, parts too: the busiest stretch, where
+    /// a picture can be followed frame by frame. The first of those as
+    /// busy; `from` where none fits.
+    pub fn busiest(&self, span: f64, from: f64, to: f64) -> f64 {
+        let duration = self.duration();
+        let Some(first) = self.frames.first().map(|frame| frame.time) else {
+            return from;
+        };
+        if duration <= 0.0 || span <= 0.0 {
+            return from;
+        }
+        // How many frames tell from the one before, up to each.
+        let mut told = vec![0usize; self.frames.len() + 1];
+        for (index, frame) in self.frames.iter().enumerate() {
+            let new = index > 0 && !looks_like(&self.frames[index - 1].thumb, &frame.thumb);
+            told[index + 1] = told[index] + usize::from(new);
+        }
+        let index_at = |time: f64| self.frames.partition_point(|frame| frame.time < time);
+        let mut best = (0, from);
+        let mut start = index_at(first + duration * from);
+        while let Some(frame) = self.frames.get(start) {
+            let part = (frame.time - first) / duration;
+            if part + span / duration > to {
+                break;
+            }
+            let end = index_at(frame.time + span);
+            let busy = told[end] - told[start];
+            if busy > best.0 {
+                best = (busy, part);
+            }
+            start += 1;
+        }
+        best.1
     }
 
     /// The frame showing `part` of the way from its first frame to its

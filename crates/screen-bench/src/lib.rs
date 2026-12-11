@@ -2,7 +2,9 @@
 //! input posted to it, its window captured as the screen shows it, and
 //! each picture matched to the frame of the clip it is. How long a click
 //! on the seek bar takes to show the frame it lands on, how closely the
-//! picture follows a drag, how often it moves while a key is held.
+//! picture follows a drag, how often it moves while a key is held, how many
+//! frames due it shows playing at each speed and at what cost, and what it
+//! holds in memory.
 //!
 //! What a player is, where its seek bar lies and which keys it takes are
 //! told; nothing here knows one player from another. Running a player is
@@ -29,3 +31,6 @@ pub mod player;
 #[cfg(target_os = "macos")]
 #[path = "run+macos.rs"]
 pub mod run;
+#[cfg(target_os = "macos")]
+#[path = "usage+macos.rs"]
+pub mod usage;

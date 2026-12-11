@@ -149,7 +149,7 @@ fn pictures_followed_go_where_theyre_expected() {
         (1.0, shown[0].clone()),
         (2.0, shown[1].clone()),
     ];
-    let expected = |time: f64| (time >= 1.0).then_some(0);
+    let expected = |time: f64| (time >= 1.0).then_some(Expected::Frame(0));
     let frames: Vec<_> = follow(&taken, &matcher, expected)
         .iter()
         .map(|shown| shown.frame)
@@ -166,7 +166,7 @@ fn a_picture_unchanged_when_another_frame_is_expected_is_no_change() {
         (1.0, shown[0].clone()),
         (2.0, shown[1].clone()),
     ];
-    let expected = |time: f64| (time >= 0.5).then_some(4);
+    let expected = |time: f64| (time >= 0.5).then_some(Expected::Frame(4));
     let frames: Vec<_> = follow(&taken, &matcher, expected)
         .iter()
         .map(|shown| shown.frame)
@@ -188,4 +188,146 @@ fn a_picture_matching_nothing_leaves_the_last_to_follow_from() {
         .map(|shown| shown.frame)
         .collect();
     assert_eq!(frames, [Some(1), Some(2), None, Some(3)]);
+}
+
+/// Frames 0 to 5, 2 and 3 alike, as frames played in a still stretch are.
+fn still_stretch() -> (Vec<Thumb>, Matcher) {
+    let frames = frames();
+    let played = vec![
+        frames[0].clone(),
+        frames[1].clone(),
+        frames[2].clone(),
+        frames[2].clone(),
+        frames[3].clone(),
+        frames[4].clone(),
+    ];
+    let matcher = Matcher::new(&played);
+    (played, matcher)
+}
+
+#[test]
+fn playing_through_frames_alike_each_is_taken_as_it_comes() {
+    let (played, matcher) = still_stretch();
+    let taken: Vec<(f64, Thumb)> = played
+        .iter()
+        .enumerate()
+        .map(|(frame, thumb)| (frame as f64 * 0.1, thumb.clone()))
+        .collect();
+    let frames: Vec<_> = follow(&taken, &matcher, |_| Some(Expected::Moving(10.0)))
+        .iter()
+        .map(|shown| shown.frame)
+        .collect();
+    assert_eq!(
+        frames,
+        [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)]
+    );
+    // Taken for the last where it looks like it, the stretch would show
+    // one frame twice and pass the next over.
+    let frames: Vec<_> = follow(&taken, &matcher, |_| None)
+        .iter()
+        .map(|shown| shown.frame)
+        .collect();
+    assert_eq!(
+        frames,
+        [Some(0), Some(1), Some(2), Some(2), Some(4), Some(5)]
+    );
+}
+
+#[test]
+fn playing_a_picture_unlike_where_its_due_is_the_frame_it_is() {
+    let (played, matcher) = still_stretch();
+    // Stuck on frame 1 for half a second, then on to 4.
+    let taken = [
+        (0.0, played[1].clone()),
+        (0.1, played[1].clone()),
+        (0.5, played[1].clone()),
+        (0.6, played[4].clone()),
+    ];
+    let frames: Vec<_> = follow(&taken, &matcher, |_| Some(Expected::Moving(10.0)))
+        .iter()
+        .map(|shown| shown.frame)
+        .collect();
+    assert_eq!(frames, [Some(1), Some(1), Some(1), Some(4)]);
+}
+
+#[test]
+fn playing_from_nothing_matched_takes_the_best() {
+    let (played, matcher) = still_stretch();
+    let taken = [(0.0, thumb(|_, _| 0)), (0.1, played[3].clone())];
+    let frames: Vec<_> = follow(&taken, &matcher, |_| Some(Expected::Moving(10.0)))
+        .iter()
+        .map(|shown| shown.frame)
+        .collect();
+    assert_eq!(frames, [None, Some(2)]);
+}
+
+/// A still shot: the same picture but for one cell a little brighter in
+/// each frame, `brighter` than the rest.
+fn still(frame: usize, brighter: u8) -> Thumb {
+    thumb(|row, column| {
+        let cell = if column == 5 {
+            200
+        } else {
+            20 + 10 * row as u8
+        };
+        if row == 3 && column == 8 + frame {
+            cell + brighter
+        } else {
+            cell
+        }
+    })
+}
+
+#[test]
+fn playing_through_a_still_shot_the_frame_due_is_taken_though_another_correlates_better() {
+    let frames = frames();
+    let shot: Vec<Thumb> = (0..4).map(|frame| still(frame, 4)).collect();
+    let clip = [
+        &frames[1],
+        &shot[0],
+        &shot[1],
+        &shot[2],
+        &shot[3],
+        &frames[12],
+    ];
+    let matcher = Matcher::new(clip);
+    // A picture of the shot's last frame, as a player's scaling has it.
+    let picture = still(3, 120);
+    let best = matcher.best(&picture).unwrap();
+    assert_eq!(best.frame, 4);
+    let second = vector(&picture).map(|picture| dot(&picture, &matcher.vectors[2]));
+    assert!(
+        best.score - second.unwrap() > ALIKE,
+        "too alike to tell the shot's frames apart"
+    );
+    assert!(looks_like(&shot[1], &shot[3]));
+    // Playing, it's taken for the frame due among those like it.
+    assert_eq!(matcher.frame_moving(&picture, Some(2)), Some(2));
+    assert_eq!(matcher.frame_moving(&picture, Some(9)), Some(4));
+    assert_eq!(matcher.frame_moving(&picture, None), Some(4));
+    // Not playing, for the one it correlates with best.
+    assert_eq!(matcher.frame_near(&picture, None, Some(2)), Some(4));
+}
+
+#[test]
+fn playing_a_picture_like_no_frame_due_is_the_frame_it_is() {
+    let frames = frames();
+    let shot: Vec<Thumb> = (0..4).map(|frame| still(frame, 4)).collect();
+    let matcher = Matcher::new([&frames[1], &shot[0], &shot[1], &frames[12]]);
+    assert_eq!(matcher.frame_moving(&frames[12], Some(1)), Some(3));
+    assert_eq!(matcher.frame_moving(&frames[1], Some(2)), Some(0));
+    assert_eq!(matcher.frame_moving(&thumb(|_, _| 7), Some(2)), None);
+    let negative = thumb(|row, column| 255 - frames[12].0[row * COLUMNS + column]);
+    assert_eq!(matcher.frame_moving(&negative, Some(3)), None);
+}
+
+#[test]
+fn frames_look_alike_only_as_much_as_pictures_cant_be_told_apart() {
+    let frames = frames();
+    assert!(looks_like(&frames[3], &frames[3]));
+    assert!(looks_like(&still(0, 4), &still(2, 4)));
+    assert!(!looks_like(&still(0, 60), &still(2, 60)));
+    assert!(!looks_like(&frames[3], &frames[4]));
+    assert!(looks_like(&thumb(|_, _| 0), &thumb(|_, _| 90)));
+    assert!(!looks_like(&thumb(|_, _| 0), &frames[3]));
 }

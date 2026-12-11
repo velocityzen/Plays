@@ -212,3 +212,245 @@ fn a_frame_before_any_keyframe_counts_from_the_first() {
     assert_eq!(depth(&[true, false, true, false], 3), 1);
     assert_eq!(depth(&[true, false], 9), 9);
 }
+
+fn usage(time: f64, cpu_seconds: f64, energy_joules: f64, footprint: u64, wakeups: u64) -> Usage {
+    Usage {
+        time,
+        cpu_seconds,
+        performance_seconds: cpu_seconds / 4.0,
+        energy_joules,
+        footprint,
+        wakeups,
+        processes: 1,
+    }
+}
+
+fn read(read: Read, usage: Usage) -> Sample {
+    Sample { read, usage }
+}
+
+/// Frames shown from `first`, each `every` seconds apart and `step` frames
+/// on from the last, from `from` seconds to `to`.
+fn played(first: usize, step: usize, every: f64, from: f64, to: f64) -> Vec<(f64, Option<usize>)> {
+    let count = ((to - from) / every).round() as usize;
+    (0..=count)
+        .map(|index| (from + index as f64 * every, Some(first + index * step)))
+        .collect()
+}
+
+#[test]
+fn playing_each_frame_as_its_due_shows_them_all() {
+    // 60 frames a second on a 120 Hz display, 1×, for 2 s.
+    let shown = shown(&played(10, 1, 1.0 / 60.0, 0.0, 2.0));
+    let samples = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.0, 1.0, 10.0, 0, 0)),
+        read(Read::PlayEnd, usage(2.0, 1.5, 12.0, 0, 0)),
+    ];
+    let playing = playing(&shown, &samples, 60.0, 120.0);
+    assert_eq!(playing.len(), 1);
+    let played = &playing[0];
+    assert!(close(played.speed, 1.0));
+    assert!(close(played.seconds, 2.0));
+    assert!((played.shown_per_second - 60.0).abs() < 0.6, "{played:?}");
+    assert!(close(played.due_per_second, 60.0));
+    assert_eq!(played.skipped, 0);
+    assert!((played.moved_speed - 1.0).abs() < 0.01, "{played:?}");
+    assert!(close(played.jank_per_second, 0.0));
+    assert!(close(played.cpu_percent, 25.0));
+    assert!(close(played.performance_percent, 25.0));
+    assert!(close(played.cpu_watts, 1.0));
+}
+
+#[test]
+fn frames_passed_over_and_pictures_held_late_are_counted() {
+    // 60 frames a second, but frame 13 held for three refreshes and frames
+    // 14 and 15 passed over, then on as due.
+    let mut pictures = vec![
+        (0.0, Some(10)),
+        (1.0 / 60.0, Some(11)),
+        (2.0 / 60.0, Some(12)),
+        (3.0 / 60.0, Some(13)),
+    ];
+    pictures.push((3.0 / 60.0 + 3.0 / 120.0, Some(16)));
+    pictures.extend(played(17, 1, 1.0 / 60.0, 3.0 / 60.0 + 4.0 / 120.0, 1.0));
+    let shown = shown(&pictures);
+    let samples = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(1.0, 0.0, 0.0, 0, 0)),
+    ];
+    let played = &playing(&shown, &samples, 60.0, 120.0)[0];
+    assert_eq!(played.skipped, 2);
+    assert!(close(played.jank_per_second, 1.0), "{played:?}");
+}
+
+#[test]
+fn faster_than_the_display_shows_every_other_frame_and_skips_none() {
+    // 60 frames a second at 4× on a 120 Hz display: two frames a refresh.
+    let samples = [
+        read(Read::PlayStart { speed: 4.0 }, usage(0.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(1.0, 0.0, 0.0, 0, 0)),
+    ];
+    let two = shown(&played(0, 2, 1.0 / 120.0, 0.0, 0.99));
+    let played = &playing(&two, &samples, 60.0, 120.0)[0];
+    assert!(close(played.due_per_second, 120.0));
+    assert!((played.shown_per_second - 120.0).abs() < 1.1, "{played:?}");
+    assert_eq!(played.skipped, 0);
+    assert!((played.moved_speed - 4.0).abs() < 0.05, "{played:?}");
+    assert!(close(played.jank_per_second, 0.0));
+    // Three frames a refresh passes one over each time.
+    let three = shown(&played_three());
+    let played = &playing(&three, &samples, 60.0, 120.0)[0];
+    assert_eq!(played.skipped, 119);
+}
+
+fn played_three() -> Vec<(f64, Option<usize>)> {
+    played(0, 3, 1.0 / 120.0, 0.0, 0.99)
+}
+
+#[test]
+fn a_picture_that_never_moves_shows_nothing_due() {
+    let shown = shown(&[(0.0, Some(5)), (0.5, Some(5)), (1.0, None), (1.9, Some(5))]);
+    let samples = [
+        read(Read::PlayStart { speed: 2.0 }, usage(0.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(2.0, 0.0, 0.0, 0, 0)),
+    ];
+    let played = &playing(&shown, &samples, 30.0, 120.0)[0];
+    assert!(close(played.shown_per_second, 0.0));
+    assert!(close(played.due_per_second, 60.0));
+    assert_eq!(played.skipped, 0);
+}
+
+#[test]
+fn each_stretch_played_is_measured_on_its_own() {
+    let mut pictures = played(0, 1, 1.0 / 30.0, 0.0, 1.0);
+    pictures.extend(played(100, 1, 1.0 / 60.0, 2.0, 3.0));
+    let shown = shown(&pictures);
+    let samples = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(1.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayStart { speed: 2.0 }, usage(2.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(3.0, 0.0, 0.0, 0, 0)),
+    ];
+    let playing = playing(&shown, &samples, 30.0, 120.0);
+    let speeds: Vec<f64> = playing.iter().map(|played| played.speed).collect();
+    assert_eq!(speeds, [1.0, 2.0]);
+    // The jump from 30 to 100 between them counts in neither.
+    assert!(
+        playing.iter().all(|played| played.skipped == 0),
+        "{playing:?}"
+    );
+    assert!((playing[1].shown_per_second - 60.0).abs() < 1.1);
+}
+
+#[test]
+fn a_stretch_never_ended_or_of_no_time_measures_nothing() {
+    let shown = shown(&played(0, 1, 1.0 / 60.0, 0.0, 1.0));
+    let unended = [read(
+        Read::PlayStart { speed: 1.0 },
+        usage(0.0, 0.0, 0.0, 0, 0),
+    )];
+    assert!(playing(&shown, &unended, 60.0, 120.0).is_empty());
+    let instant = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.5, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(0.5, 1.0, 1.0, 0, 0)),
+    ];
+    let played = &playing(&shown, &instant, 60.0, 120.0)[0];
+    assert!(close(played.shown_per_second, 0.0) && close(played.cpu_percent, 0.0));
+    let unknown_rate = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(1.0, 1.0, 1.0, 0, 0)),
+    ];
+    let played = &playing(&shown, &unknown_rate, 0.0, 120.0)[0];
+    assert!(close(played.shown_per_second, 0.0) && close(played.cpu_watts, 0.0));
+    assert!(playing(&shown, &[], 60.0, 120.0).is_empty());
+}
+
+#[test]
+fn memory_is_each_footprint_read_and_paused_what_was_used_meanwhile() {
+    const MIB: u64 = 1024 * 1024;
+    let samples = [
+        read(Read::Opened, usage(1.5, 0.0, 0.0, 300 * MIB, 0)),
+        read(Read::Opened, usage(6.0, 0.0, 0.0, 400 * MIB, 0)),
+        read(Read::PauseStart, usage(10.0, 2.0, 0.0, 400 * MIB, 100)),
+        read(Read::PauseEnd, usage(20.0, 2.5, 0.0, 250 * MIB, 600)),
+        read(Read::Played, usage(21.5, 0.0, 0.0, 410 * MIB, 0)),
+        read(Read::Played, usage(26.0, 0.0, 0.0, 420 * MIB, 0)),
+        read(Read::Dragged, usage(30.0, 0.0, 0.0, 500 * MIB, 0)),
+        read(Read::Dragged, usage(34.5, 0.0, 0.0, 450 * MIB, 0)),
+    ];
+    let memory = memory(&samples);
+    assert_eq!(memory.opened_mib, [300.0, 400.0]);
+    assert_eq!(memory.played_mib, [410.0, 420.0]);
+    assert_eq!(memory.dragged_mib, [500.0, 450.0]);
+    assert_eq!(memory.paused_mib, Some(250.0));
+    assert!(close(memory.paused_cpu_percent.unwrap(), 5.0));
+    assert!(close(memory.paused_wakeups_per_second.unwrap(), 50.0));
+}
+
+#[test]
+fn memory_never_read_paused_has_nothing_for_it() {
+    let opened = memory(&[read(Read::Opened, usage(1.5, 0.0, 0.0, 1024 * 1024, 0))]);
+    assert_eq!(opened.opened_mib, [1.0]);
+    assert!(opened.played_mib.is_empty() && opened.dragged_mib.is_empty());
+    assert_eq!(opened.paused_mib, None);
+    assert_eq!(opened.paused_cpu_percent, None);
+    assert_eq!(opened.paused_wakeups_per_second, None);
+    // A pause read ending where it started measures no time.
+    let instant = [
+        read(Read::PauseStart, usage(1.0, 0.0, 0.0, 0, 0)),
+        read(Read::PauseEnd, usage(1.0, 1.0, 0.0, 0, 9)),
+    ];
+    assert_eq!(memory(&instant).paused_wakeups_per_second, None);
+    assert_eq!(memory(&[]), Memory::default());
+}
+
+#[test]
+fn a_picture_falling_behind_moves_slower_than_played() {
+    // 4× of 60 frames a second, but a frame a refresh: half the speed.
+    let shown = shown(&played(0, 1, 1.0 / 120.0, 0.0, 0.99));
+    let samples = [
+        read(Read::PlayStart { speed: 4.0 }, usage(0.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(1.0, 0.0, 0.0, 0, 0)),
+    ];
+    let played = &playing(&shown, &samples, 60.0, 120.0)[0];
+    assert!((played.moved_speed - 2.0).abs() < 0.05, "{played:?}");
+    assert_eq!(played.skipped, 0);
+}
+
+#[test]
+fn a_picture_taken_for_frames_like_it_earlier_in_a_loop_moves_on_still() {
+    // A clip that loops every 100 frames: frame 105 taken for 5.
+    let mut pictures = played(90, 1, 1.0 / 60.0, 0.0, 0.25);
+    pictures.extend(played(5, 1, 1.0 / 60.0, 0.25 + 1.0 / 60.0, 0.99));
+    let shown = shown(&pictures);
+    let samples = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.0, 0.0, 0.0, 0, 0)),
+        read(Read::PlayEnd, usage(1.0, 0.0, 0.0, 0, 0)),
+    ];
+    let played = &playing(&shown, &samples, 60.0, 120.0)[0];
+    assert_eq!(played.skipped, 0);
+    assert!((played.moved_speed - 1.0).abs() < 0.05, "{played:?}");
+}
+
+#[test]
+fn no_cpu_time_has_none_on_performance_cores() {
+    let shown = shown(&played(10, 1, 1.0 / 60.0, 0.0, 1.0));
+    let mut end = usage(1.0, 1.0, 3.0, 0, 0);
+    // A count read off by a little: never more than all of it.
+    end.performance_seconds = 9.0;
+    let samples = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.0, 1.0, 2.0, 0, 0)),
+        read(Read::PlayEnd, end),
+    ];
+    let played = &playing(&shown, &samples, 60.0, 120.0)[0];
+    assert!(close(played.cpu_percent, 0.0));
+    assert!(close(played.performance_percent, 0.0));
+    let mut end = usage(1.0, 2.0, 3.0, 0, 0);
+    end.performance_seconds = 9.0;
+    let samples = [
+        read(Read::PlayStart { speed: 1.0 }, usage(0.0, 1.0, 2.0, 0, 0)),
+        read(Read::PlayEnd, end),
+    ];
+    let played = &playing(&shown, &samples, 60.0, 120.0)[0];
+    assert!(close(played.performance_percent, 100.0), "{played:?}");
+}

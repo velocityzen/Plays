@@ -98,22 +98,91 @@ impl Matcher {
                 .max_by(|&a, &b| scores[a].total_cmp(&scores[b]).then(b.cmp(&a))),
         }
     }
+
+    /// The frame `thumb` is, playing on to `due`: of the frames that look
+    /// the same, those it correlates with as well as with the best and
+    /// those that look like the best, the one nearest `due`. Frames of a
+    /// still shot look like each other, but a picture of one correlates
+    /// better with some than others by chance: as the picture plays
+    /// through them, it's taken to.
+    pub fn frame_moving(&self, thumb: &Thumb, due: Option<usize>) -> Option<usize> {
+        let picture = vector(thumb)?;
+        let scores: Vec<f32> = self
+            .vectors
+            .iter()
+            .map(|vector| dot(&picture, vector))
+            .collect();
+        let best =
+            (0..scores.len()).max_by(|&a, &b| scores[a].total_cmp(&scores[b]).then(b.cmp(&a)))?;
+        if scores[best] < MATCHED {
+            return None;
+        }
+        let Some(due) = due else {
+            return Some(best);
+        };
+        let like = &self.vectors[best];
+        (0..scores.len())
+            .filter(|&frame| {
+                scores[frame] >= scores[best] - ALIKE
+                    || dot(&self.vectors[frame], like) >= 1.0 - ALIKE
+            })
+            .min_by_key(|frame| frame.abs_diff(due))
+    }
+}
+
+/// Whether frames `a` and `b` look alike, as compared: as like as frames
+/// whose pictures can't be told apart, or both flat.
+pub fn looks_like(a: &Thumb, b: &Thumb) -> bool {
+    match (vector(a), vector(b)) {
+        (Some(a), Some(b)) => dot(&a, &b) >= 1.0 - ALIKE,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn dot(a: &[f32; COMPARED_CELLS], b: &[f32; COMPARED_CELLS]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// What a picture is expected to show at a moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Expected {
+    /// This frame: where a click landed, say.
+    Frame(usize),
+    /// The picture moving on this many frames a second, playing: of frames
+    /// that look the same, the one it has got to is taken, rather than the
+    /// last, lest frames played that look like the one before be taken for
+    /// it showing still, and the next for one passed over.
+    Moving(f64),
 }
 
 /// What the window showed: each picture taken, and when, matched to a
-/// frame as [`Matcher::frame_near`] does, from the last matched and the
-/// frame `expected` at its time.
+/// frame as [`Matcher::frame_near`] does, from the last matched and what
+/// it's `expected` to show at its time; playing, as
+/// [`Matcher::frame_moving`] does.
 pub fn follow(
     taken: &[(f64, Thumb)],
     matcher: &Matcher,
-    expected: impl Fn(f64) -> Option<usize>,
+    expected: impl Fn(f64) -> Option<Expected>,
 ) -> Vec<Shown> {
-    let mut last = None;
+    let mut last: Option<(usize, f64)> = None;
     taken
         .iter()
         .map(|(time, thumb)| {
-            let frame = matcher.frame_near(thumb, last, expected(*time));
-            last = frame.or(last);
+            let frame = match expected(*time) {
+                Some(Expected::Moving(rate)) => {
+                    let due = last
+                        .map(|(frame, at)| frame + (rate * (time - at)).round().max(0.0) as usize);
+                    matcher.frame_moving(thumb, due)
+                }
+                Some(Expected::Frame(frame)) => {
+                    matcher.frame_near(thumb, last.map(|(frame, _)| frame), Some(frame))
+                }
+                None => matcher.frame_near(thumb, last.map(|(frame, _)| frame), None),
+            };
+            if let Some(frame) = frame {
+                last = Some((frame, *time));
+            }
             Shown { time: *time, frame }
         })
         .collect()

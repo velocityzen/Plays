@@ -97,6 +97,72 @@ fn a_clip_lasts_from_its_first_frame_to_its_last() {
 }
 
 #[test]
+fn a_clips_frame_rate_is_its_frames_over_how_long_it_lasts() {
+    assert!((made().frame_rate().unwrap() - 24.0).abs() < 1e-9);
+    let one = Clip {
+        aspect: 1.0,
+        frames: made().frames[..1].to_vec(),
+    };
+    assert_eq!(one.frame_rate(), None);
+    let empty = Clip {
+        aspect: 1.0,
+        frames: Vec::new(),
+    };
+    assert_eq!(empty.frame_rate(), None);
+}
+
+/// 40 frames, ten a second: the first 20 a still shot, the rest each
+/// unlike the one before.
+fn shot_then_busy() -> Clip {
+    let stripe = |column: usize| {
+        let mut cells = [20; CELLS];
+        for row in 0..ROWS {
+            cells[row * COLUMNS + column] = 200;
+            cells[row * COLUMNS + (column + 7) % COLUMNS] = 90 + 10 * row as u8;
+        }
+        Thumb(cells)
+    };
+    Clip {
+        aspect: 16.0 / 9.0,
+        frames: (0..40u32)
+            .map(|index| Frame {
+                time: f64::from(index) / 10.0,
+                keyframe: index % 10 == 0,
+                thumb: stripe(if index < 20 {
+                    0
+                } else {
+                    1 + index as usize % 15
+                }),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn the_busiest_stretch_starts_where_most_frames_tell_from_the_one_before() {
+    let clip = shot_then_busy();
+    let from = clip.busiest(1.0, 0.0, 1.0);
+    assert!((from - 2.0 / 3.9).abs() < 1e-9, "{from}");
+}
+
+#[test]
+fn the_busiest_stretch_keeps_within_where_its_asked() {
+    let clip = shot_then_busy();
+    // Ending by halfway, it can only be in the still shot: where it's
+    // asked from.
+    assert_eq!(clip.busiest(1.0, 0.1, 0.5), 0.1);
+    // From where none fits, nor does it.
+    assert_eq!(clip.busiest(1.0, 0.8, 1.0), 0.8);
+    assert_eq!(clip.busiest(10.0, 0.0, 1.0), 0.0);
+    assert_eq!(clip.busiest(0.0, 0.3, 1.0), 0.3);
+    let empty = Clip {
+        aspect: 1.0,
+        frames: Vec::new(),
+    };
+    assert_eq!(empty.busiest(1.0, 0.2, 1.0), 0.2);
+}
+
+#[test]
 fn frames_kept_read_back_the_same() {
     let folder = folder("kept");
     let file = folder.join("clip.frames");

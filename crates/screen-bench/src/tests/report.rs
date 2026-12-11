@@ -113,3 +113,113 @@ fn rows_keep_the_order_they_were_run_in() {
 fn no_runs_make_no_tables() {
     assert_eq!(tables(&[]), "");
 }
+
+fn played(speed: f64, shown_per_second: f64, skipped: usize, cpu_percent: f64) -> Playing {
+    Playing {
+        speed,
+        seconds: 10.0,
+        moved_speed: speed * 0.9,
+        shown_per_second,
+        due_per_second: 60.0 * speed,
+        skipped,
+        jank_per_second: 0.5,
+        cpu_percent,
+        performance_percent: 30.0,
+        cpu_watts: 1.25,
+    }
+}
+
+#[test]
+fn playing_is_a_row_a_speed_each_the_median_of_its_runs() {
+    let records = [
+        record(
+            "A",
+            Scenario::Play,
+            1,
+            Measured::Play(vec![
+                played(1.0, 59.0, 0, 40.0),
+                played(2.0, 100.0, 30, 80.0),
+            ]),
+        ),
+        record(
+            "A",
+            Scenario::Play,
+            2,
+            Measured::Play(vec![
+                played(1.0, 60.0, 2, 50.0),
+                played(2.0, 110.0, 10, 90.0),
+            ]),
+        ),
+    ];
+    let tables = tables(&records);
+    assert!(
+        tables.contains("| A | clip | 1× | 0.9× | 59.5 | 60 | 1 | 0.5 | 45 % | 30 % | 1.25 W |\n"),
+        "{tables}"
+    );
+    assert!(
+        tables
+            .contains("| A | clip | 2× | 1.8× | 105.0 | 120 | 20 | 0.5 | 85 % | 30 % | 1.25 W |\n"),
+        "{tables}"
+    );
+    assert!(tables.find("| 1× |").unwrap() < tables.find("| 2× |").unwrap());
+}
+
+#[test]
+fn a_speed_one_run_lacked_is_the_median_of_the_others() {
+    let records = [
+        record(
+            "A",
+            Scenario::Play,
+            1,
+            Measured::Play(vec![played(4.0, 120.0, 4, 100.0)]),
+        ),
+        record("A", Scenario::Play, 2, Measured::Play(Vec::new())),
+    ];
+    let tables = tables(&records);
+    assert!(
+        tables
+            .contains("| A | clip | 4× | 3.6× | 120.0 | 240 | 4 | 0.5 | 100 % | 30 % | 1.25 W |\n"),
+        "{tables}"
+    );
+}
+
+fn memory(paused_mib: Option<f64>) -> Measured {
+    Measured::Memory(Memory {
+        opened_mib: vec![900.0, 1000.0],
+        played_mib: vec![1010.0, 1020.0],
+        dragged_mib: vec![1100.0],
+        paused_mib,
+        paused_cpu_percent: paused_mib.map(|_| 2.0),
+        paused_wakeups_per_second: paused_mib.map(|_| 30.0),
+    })
+}
+
+#[test]
+fn memory_is_a_row_each_reading_the_median_of_its_runs() {
+    let records = [
+        record("A", Scenario::Memory, 1, memory(Some(500.0))),
+        record("A", Scenario::Memory, 2, memory(Some(700.0))),
+    ];
+    let tables = tables(&records);
+    assert!(
+        tables.contains(
+            "| Run | Clip | Opened 1.5 s | Opened 6 s | Played 1.5 s | Played 6 s | Dragged 1.5 s \
+             | Dragged 6 s | Paused 10 s | Paused CPU | Paused wakeups/s |\n\
+             |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|\n"
+        ),
+        "{tables}"
+    );
+    assert!(
+        tables.contains(
+            "| A | clip | 900 MiB | 1000 MiB | 1010 MiB | 1020 MiB | 1100 MiB | – | 600 MiB | 2 % \
+             | 30 |\n"
+        ),
+        "{tables}"
+    );
+}
+
+#[test]
+fn memory_never_read_paused_is_dashes() {
+    let tables = tables(&[record("A", Scenario::Memory, 1, memory(None))]);
+    assert!(tables.ends_with("| – | – | – |\n\n"), "{tables}");
+}

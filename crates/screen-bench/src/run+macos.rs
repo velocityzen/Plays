@@ -1,19 +1,24 @@
 //! One run: the player started with the clip, its window placed and brought
 //! to the front, paused, a scenario done to it while its window is
-//! captured, and what showed matched to the clip's frames.
+//! captured and what it uses read, and what showed matched to the clip's
+//! frames.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
 
 use crate::capture::{Capture, Screen, Window};
 use crate::input::{Input, Mouse, now, wait};
-use crate::matching::{self, Matcher};
-use crate::metrics::{self, Posted, Shown, Step};
-use crate::plan::{self, Scenario};
+use crate::matching::{self, Expected, Matcher};
+use crate::metrics::{self, Posted, Read, Sample, Shown, Step};
+use crate::plan::{self, Scenario, Speed, Stretch};
 use crate::player::{self, Started};
 use crate::reference::Clip;
 use crate::thumb::Rect;
+use crate::usage::{self, Watched};
 
 /// Where the window goes, in points from the top left of the main display.
 const AT: (f64, f64) = (40.0, 60.0);
@@ -23,8 +28,6 @@ const SHOW: f64 = 30.0;
 /// How long the picture may stand still once the clip shows, in seconds,
 /// before the player is taken to have opened paused.
 const STILL_START: f64 = 10.0;
-/// How far above and below the seek bar's middle it's kept clear, in points.
-const BAR_REACH: f64 = 12.0;
 /// The share of pictures that must match a frame for a run to count: below
 /// it, what showed can't be told.
 const MATCHED_SHARE: f64 = 0.5;
@@ -32,6 +35,11 @@ const MATCHED_SHARE: f64 = 0.5;
 const ENCODER: &str = "VTEncoderXPCService";
 /// The CPU share, in percent, an encoder over which is taken for encoding.
 const ENCODING: f64 = 5.0;
+/// Seconds between looks at whether the player's in front and uncovered.
+const LOOK_EVERY: f64 = 1.0;
+/// How far left of the window the pointer rests while it plays or waits
+/// paused, in points: off it, so its controls hide as they do unused.
+const AWAY: f64 = 20.0;
 
 /// The player and how it's driven.
 pub struct Setup {
@@ -42,6 +50,8 @@ pub struct Setup {
     pub window: (f64, f64),
     pub bar: Bar,
     pub keys: Keys,
+    /// The speeds played at.
+    pub speeds: Vec<Speed>,
     /// Where what the player writes goes.
     pub log: PathBuf,
 }
@@ -62,12 +72,18 @@ pub struct Keys {
     pub pause: u16,
     pub seek: u16,
     pub step: u16,
+    /// Plays faster, a step at a time; plays at normal speed.
+    pub faster: u16,
+    pub normal_speed: u16,
 }
 
-/// What a run saw, and what it did.
+/// What a run saw, what it did, and what the player used.
 pub struct Ran {
     pub shown: Vec<Shown>,
     pub posted: Vec<Posted>,
+    pub samples: Vec<Sample>,
+    /// How many times a second the display refreshed.
+    pub refresh: f64,
 }
 
 /// How a run went: measured, or to be done again, and why.
@@ -87,8 +103,10 @@ pub fn once(
     if let Some(busy) = encoding() {
         return Ok(Outcome::Redo(busy));
     }
+    let before = usage::decoders();
     let mut started = Started::new(&setup.program, &setup.args, &setup.env, path, &setup.log)?;
-    let outcome = drive(setup, &mut started, clip, matcher, scenario);
+    let watched = Watched::new(started.pid, before);
+    let outcome = drive(setup, &mut started, &watched, clip, matcher, scenario);
     started.quit();
     let ran = match outcome? {
         Outcome::Measured(ran) => ran,
@@ -123,25 +141,27 @@ pub fn once(
 }
 
 /// The player's window placed, found playing, paused, and the scenario
-/// done while it's captured: to be done again if another app's window is
-/// over its seek bar, before or after, as clicks there would go to it.
+/// done while it's captured: to be done again if, before or meanwhile,
+/// another app's window was over the player's or the player wasn't in
+/// front: clicks there and keys would go to the other, and macOS slows an
+/// app it hides or puts behind another.
 fn drive(
     setup: &Setup,
     started: &mut Started,
+    watched: &Watched,
     clip: &Clip,
     matcher: &Matcher,
     scenario: Scenario,
 ) -> Result<Outcome, String> {
     let (screen, window) = placed(started, setup)?;
+    let refresh = screen
+        .refresh_rate(&window)
+        .ok_or("the window isn't on a display")?;
     let bar = OnScreen::of(&window, setup.bar);
-    let over = || {
-        Screen::over(&window, bar.area()).map(|app| {
-            app.map(|app| Outcome::Redo(format!("{app}'s window is over the player's seek bar")))
-        })
-    };
-    if let Some(redo) = over()? {
-        return Ok(redo);
+    if let Some(why) = disturbed(started.pid) {
+        return Ok(Outcome::Redo(why));
     }
+    let guard = Guard::start(started.pid);
     let whole = Rect {
         x: 0.0,
         y: 0.0,
@@ -149,12 +169,19 @@ fn drive(
         height: window.frame.height,
     };
     let capture = Capture::start(&screen, &window, Rect::fitted(whole, clip.aspect))?;
-    let ran = paused(&capture, matcher, setup.keys.pause)
-        .and_then(|input| perform(input, &bar, setup.keys, scenario));
+    let ran = if scenario == Scenario::Memory {
+        memory(&capture, matcher, setup.keys, &bar, watched)
+    } else {
+        paused(&capture, matcher, setup.keys.pause).and_then(|input| {
+            let stretches = plan::stretches(&setup.speeds, clip);
+            perform(input, &bar, setup.keys, scenario, &stretches, watched)
+        })
+    };
     let taken = capture.stop();
-    let posted = ran?;
-    if let Some(redo) = over()? {
-        return Ok(redo);
+    let disturbed = guard.stop();
+    let (posted, samples) = ran?;
+    if let Some(why) = disturbed {
+        return Ok(Outcome::Redo(why));
     }
     // Each click is expected to show the frame where it landed.
     let clicked: Vec<(f64, usize)> = if scenario == Scenario::Click {
@@ -164,12 +191,93 @@ fn drive(
     } else {
         Vec::new()
     };
+    // Playing, measured, it's expected to move on at the clip's frame rate
+    // at the speed.
+    let frame_rate = clip.frame_rate().unwrap_or(0.0);
+    let playing: Vec<(f64, f64, f64)> = measured_stretches(&samples)
+        .map(|(speed, from, to)| (from, to, speed * frame_rate))
+        .collect();
     let expected = |time: f64| {
+        if let Some(&(_, _, rate)) = playing
+            .iter()
+            .find(|&&(from, to, _)| from <= time && time <= to)
+        {
+            return Some(Expected::Moving(rate));
+        }
         let last = clicked.iter().rev().find(|(at, _)| *at <= time);
-        last.map(|&(_, frame)| frame)
+        last.map(|&(_, frame)| Expected::Frame(frame))
     };
     let shown = matching::follow(&taken, matcher, expected);
-    Ok(Outcome::Measured(Ran { shown, posted }))
+    Ok(Outcome::Measured(Ran {
+        shown,
+        posted,
+        samples,
+        refresh,
+    }))
+}
+
+/// Each stretch `samples` says was measured playing: its speed, and from
+/// when to when.
+fn measured_stretches(samples: &[Sample]) -> impl Iterator<Item = (f64, f64, f64)> + '_ {
+    samples
+        .iter()
+        .scan(None, |start, sample| {
+            Some(match sample.read {
+                Read::PlayStart { speed } => {
+                    *start = Some((speed, sample.usage.time));
+                    None
+                }
+                Read::PlayEnd => start
+                    .take()
+                    .map(|(speed, from)| (speed, from, sample.usage.time)),
+                _ => None,
+            })
+        })
+        .flatten()
+}
+
+/// What's in the way of the player showing as it would to a person using
+/// it, if anything: it isn't in front, or another app's window is over
+/// its.
+fn disturbed(pid: i32) -> Option<String> {
+    if !player::is_in_front(pid) {
+        return Some("the player wasn't in front".to_owned());
+    }
+    let Some(window) = Screen::now().ok()?.window_of(pid, 200.0) else {
+        return Some("the player's window went".to_owned());
+    };
+    let app = Screen::over(&window, window.frame).ok()??;
+    Some(format!("{app}'s window was over the player's"))
+}
+
+/// A thread looking at whether the player's in front and uncovered while
+/// a run goes on, as `disturbed` does.
+struct Guard {
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<Option<String>>,
+}
+
+impl Guard {
+    fn start(pid: i32) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let thread = thread::spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                if let Some(why) = disturbed(pid) {
+                    return Some(why);
+                }
+                wait(LOOK_EVERY);
+            }
+            None
+        });
+        Self { stop, thread }
+    }
+
+    /// Stopped, and what was in the way, if anything was.
+    fn stop(self) -> Option<String> {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.join().ok().flatten()
+    }
 }
 
 /// The player's window put where and as big as asked, and in front, once
@@ -239,13 +347,18 @@ fn shown_window(started: &mut Started) -> Result<Window, String> {
 /// before it's paused, lest a still stretch of the clip be taken for a
 /// pause; one that doesn't move for a while is taken to have opened paused.
 fn paused(capture: &Capture, matcher: &Matcher, pause: u16) -> Result<Input, String> {
-    let shown = |last| {
-        capture
-            .latest()
-            .and_then(|thumb| matcher.frame_near(&thumb, last, None))
-    };
+    shown_first(capture, matcher)?;
+    let mut input = Input::new()?;
+    pause_if_playing(capture, matcher, &mut input, pause, STILL_START)?;
+    // What's done to it starts here.
+    input.posted.clear();
+    Ok(input)
+}
+
+/// When the window first shows a frame of the clip, on the host clock.
+fn shown_first(capture: &Capture, matcher: &Matcher) -> Result<f64, String> {
     let mut waited = 0.0;
-    while shown(None).is_none() {
+    while shown(capture, matcher, None).is_none() {
         if waited > SHOW {
             return Err(
                 "the window never showed a frame of the clip: is its video where it's taken to be?"
@@ -255,14 +368,34 @@ fn paused(capture: &Capture, matcher: &Matcher, pause: u16) -> Result<Input, Str
         wait(0.1);
         waited += 0.1;
     }
-    let input = Input::new()?;
-    if !moves_within(&shown, STILL_START) {
-        return Ok(input);
+    Ok(now())
+}
+
+/// The frame the window shows now, told from the `last`, if it shows one.
+fn shown(capture: &Capture, matcher: &Matcher, last: Option<usize>) -> Option<usize> {
+    capture
+        .latest()
+        .and_then(|thumb| matcher.frame_near(&thumb, last, None))
+}
+
+/// The player paused, where it's seen to play within `seconds`: the pause
+/// key tapped until the picture stops.
+fn pause_if_playing(
+    capture: &Capture,
+    matcher: &Matcher,
+    input: &mut Input,
+    pause: u16,
+    seconds: f64,
+) -> Result<(), String> {
+    let shown = |last| shown(capture, matcher, last);
+    if !moves_within(&shown, seconds) {
+        return Ok(());
     }
     for _ in 0..3 {
+        input.log(Step::Key);
         input.tap(pause);
         if !moves_within(&shown, 1.0) {
-            return Ok(input);
+            return Ok(());
         }
     }
     Err("the player couldn't be paused".to_owned())
@@ -284,11 +417,12 @@ fn moves_within(shown: &impl Fn(Option<usize>) -> Option<usize>, seconds: f64) -
     false
 }
 
-/// The seek bar, on the screen.
+/// The seek bar, on the screen, and where the pointer rests off the window.
 struct OnScreen {
     from: f64,
     to: f64,
     y: f64,
+    away: (f64, f64),
 }
 
 impl OnScreen {
@@ -298,6 +432,7 @@ impl OnScreen {
             from: frame.x + bar.left,
             to: frame.x + frame.width - bar.right,
             y: frame.y + frame.height - bar.above_bottom,
+            away: (frame.x - AWAY, frame.y + frame.height / 2.0),
         }
     }
 
@@ -305,37 +440,135 @@ impl OnScreen {
     fn at(&self, part: f64) -> (f64, f64) {
         (self.from + (self.to - self.from) * part, self.y)
     }
-
-    /// Where the pointer goes on it, a little either side of its middle.
-    fn area(&self) -> Rect {
-        Rect {
-            x: self.from,
-            y: self.y - BAR_REACH,
-            width: self.to - self.from,
-            height: 2.0 * BAR_REACH,
-        }
-    }
 }
 
-/// `scenario` done, and what was done when.
+/// `scenario` done, what was done when, and what the player used when:
+/// each of `stretches` played.
 fn perform(
     mut input: Input,
     bar: &OnScreen,
     keys: Keys,
     scenario: Scenario,
-) -> Result<Vec<Posted>, String> {
+    stretches: &[Stretch],
+    watched: &Watched,
+) -> Result<(Vec<Posted>, Vec<Sample>), String> {
     // The pointer over the bar shows the player's controls, as it would be
     // before using them.
     input.mouse(Mouse::Move, bar.at(0.5));
     wait(1.0);
+    let mut samples = Vec::new();
     match scenario {
         Scenario::Click => clicks(&mut input, bar),
         Scenario::Drag => drags(&mut input, bar),
         Scenario::HoldSeek => hold(&mut input, keys.seek),
         Scenario::HoldStep => hold(&mut input, keys.step),
+        Scenario::Play => samples = play(&mut input, bar, keys, stretches, watched),
+        Scenario::Memory => return Err("memory is measured from the clip opening".to_owned()),
     }
     input.log(Step::End);
-    Ok(std::mem::take(&mut input.posted))
+    Ok((std::mem::take(&mut input.posted), samples))
+}
+
+/// Each stretch played from where it starts at its speed, measured once
+/// under way, and paused.
+fn play(
+    input: &mut Input,
+    bar: &OnScreen,
+    keys: Keys,
+    stretches: &[Stretch],
+    watched: &Watched,
+) -> Vec<Sample> {
+    let mut samples = Vec::new();
+    for &Stretch {
+        speed,
+        seconds,
+        from,
+    } in stretches
+    {
+        let at = bar.at(from);
+        input.mouse(Mouse::Move, at);
+        wait(0.05);
+        input.log(Step::Click);
+        input.mouse(Mouse::Down, at);
+        wait(0.05);
+        input.mouse(Mouse::Up, at);
+        wait(0.5);
+        input.mouse(Mouse::Move, bar.away);
+        wait(0.5);
+        input.log(Step::Key);
+        input.tap(keys.normal_speed);
+        for _ in 0..speed.presses {
+            wait(0.1);
+            input.tap(keys.faster);
+        }
+        wait(0.3);
+        input.tap(keys.pause);
+        wait(plan::PLAY_SETTLE);
+        let from = sampled(
+            &mut samples,
+            Read::PlayStart { speed: speed.speed },
+            watched,
+        );
+        until(from + seconds);
+        sampled(&mut samples, Read::PlayEnd, watched);
+        input.log(Step::Key);
+        input.tap(keys.pause);
+        wait(1.0);
+    }
+    input.tap(keys.normal_speed);
+    samples
+}
+
+/// What the player uses read, as `read` says, and kept in `samples`; when.
+fn sampled(samples: &mut Vec<Sample>, read: Read, watched: &Watched) -> f64 {
+    let usage = watched.usage();
+    samples.push(Sample { read, usage });
+    usage.time
+}
+
+/// What the player holds in memory a while after the clip opens, playing;
+/// paused a while, and what it uses meanwhile; a while after play's
+/// pressed; and a while after a drag's let go of.
+fn memory(
+    capture: &Capture,
+    matcher: &Matcher,
+    keys: Keys,
+    bar: &OnScreen,
+    watched: &Watched,
+) -> Result<(Vec<Posted>, Vec<Sample>), String> {
+    let opened = shown_first(capture, matcher)?;
+    let mut input = Input::new()?;
+    let mut samples = Vec::new();
+    let after = |samples: &mut Vec<Sample>, from: f64, read: Read| {
+        for seconds in plan::MEMORY_AFTER {
+            until(from + seconds);
+            sampled(samples, read, watched);
+        }
+    };
+    input.mouse(Mouse::Move, bar.away);
+    after(&mut samples, opened, Read::Opened);
+    pause_if_playing(capture, matcher, &mut input, keys.pause, 2.0)?;
+    let paused = sampled(&mut samples, Read::PauseStart, watched);
+    until(paused + plan::PAUSED_SECONDS);
+    sampled(&mut samples, Read::PauseEnd, watched);
+    input.log(Step::Key);
+    input.tap(keys.pause);
+    let played = now();
+    after(&mut samples, played, Read::Played);
+    pause_if_playing(capture, matcher, &mut input, keys.pause, 2.0)?;
+    let (from, to, seconds) = plan::MEMORY_DRAG;
+    input.mouse(Mouse::Move, bar.at(from));
+    wait(0.1);
+    input.log(Step::Press);
+    input.mouse(Mouse::Down, bar.at(from));
+    sweep(&input, bar, from, to, seconds);
+    input.log(Step::Release);
+    input.mouse(Mouse::Up, bar.at(to));
+    let released = now();
+    input.mouse(Mouse::Move, bar.away);
+    after(&mut samples, released, Read::Dragged);
+    input.log(Step::End);
+    Ok((std::mem::take(&mut input.posted), samples))
 }
 
 /// Wait until the host clock reads `time`.

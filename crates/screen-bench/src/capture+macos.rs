@@ -15,7 +15,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
+use objc2_core_graphics::{
+    CGDisplayCopyDisplayMode, CGDisplayMode, CGWindowLevelForKey, CGWindowLevelKey,
+};
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_core_video::{
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
@@ -156,6 +158,16 @@ impl Screen {
             })
         });
         found.max_by(|a, b| a.frame.width.total_cmp(&b.frame.width))
+    }
+
+    /// How many times a second the display `window` is on refreshes: 60
+    /// for one that doesn't say, as Apple's built-in LCDs don't.
+    pub fn refresh_rate(&self, window: &Window) -> Option<f64> {
+        let display = self.display_of(window)?;
+        // SAFETY: reading the display's id.
+        let mode = CGDisplayCopyDisplayMode(unsafe { display.displayID() })?;
+        let rate = CGDisplayMode::refresh_rate(Some(&mode));
+        Some(if rate > 0.0 { rate } else { 60.0 })
     }
 
     /// The display the middle of `window` is on.

@@ -5,8 +5,9 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::metrics::{Clicks, Drag, Hold};
+use crate::metrics::{Clicks, Drag, Hold, Memory, Playing};
 use crate::plan::Scenario;
+use crate::plan::{MEMORY_AFTER, PAUSED_SECONDS};
 use crate::stats::{median, percentile};
 
 /// What one run measured.
@@ -27,12 +28,26 @@ pub enum Measured {
     Clicks(Clicks),
     Drag(Drag),
     Hold(Hold),
+    /// Each speed played at.
+    Play(Vec<Playing>),
+    Memory(Memory),
 }
 
 /// The tables of `records`: one for clicks, one for drags, one for keys
-/// held, each a row a label and clip, in the order they were first run.
+/// held, one for playing, a row a speed, and one for memory, each a row a
+/// label and clip, in the order they were first run.
 pub fn tables(records: &[Record]) -> String {
     let mut out = String::new();
+    clicks_table(records, &mut out);
+    drags_table(records, &mut out);
+    holds_table(records, &mut out);
+    plays_table(records, &mut out);
+    memory_table(records, &mut out);
+    out
+}
+
+/// The table of clicks.
+fn clicks_table(records: &[Record], out: &mut String) {
     let clicks = rows(records, |measured| match measured {
         Measured::Clicks(clicks) => Some(clicks),
         _ => None,
@@ -62,6 +77,10 @@ pub fn tables(records: &[Record]) -> String {
         }
         out.push('\n');
     }
+}
+
+/// The table of drags.
+fn drags_table(records: &[Record], out: &mut String) {
     let drags = rows(records, |measured| match measured {
         Measured::Drag(drag) => Some(drag),
         _ => None,
@@ -86,6 +105,10 @@ pub fn tables(records: &[Record]) -> String {
         }
         out.push('\n');
     }
+}
+
+/// The table of keys held.
+fn holds_table(records: &[Record], out: &mut String) {
     let holds = rows(records, |measured| match measured {
         Measured::Hold(hold) => Some(hold),
         _ => None,
@@ -116,7 +139,105 @@ pub fn tables(records: &[Record]) -> String {
         }
         out.push('\n');
     }
-    out
+}
+
+/// The table of playing, a row a speed.
+fn plays_table(records: &[Record], out: &mut String) {
+    let plays = rows(records, |measured| match measured {
+        Measured::Play(playing) => Some(playing),
+        _ => None,
+    });
+    if !plays.is_empty() {
+        out.push_str(
+            "| Run | Clip | Speed | Moved at | Shown/s | Due/s | Skipped | Jank/s | CPU | On P \
+             cores | CPU power |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|\n",
+        );
+        for (label, clip, _, runs) in &plays {
+            let mut speeds: Vec<f64> = Vec::new();
+            for played in runs.iter().flat_map(|run| run.iter()) {
+                if !speeds.contains(&played.speed) {
+                    speeds.push(played.speed);
+                }
+            }
+            for speed in speeds {
+                let each = |of: &dyn Fn(&Playing) -> f64| {
+                    let values: Vec<f64> = runs
+                        .iter()
+                        .flat_map(|run| run.iter())
+                        .filter(|played| played.speed == speed)
+                        .map(of)
+                        .collect();
+                    median(&values)
+                };
+                let _ = writeln!(
+                    out,
+                    "| {label} | {clip} | {speed}× | {} | {} | {} | {} | {} | {} | {} | {} |",
+                    times(each(&|played| played.moved_speed)),
+                    number(each(&|played| played.shown_per_second), 1),
+                    number(each(&|played| played.due_per_second), 0),
+                    number(each(&|played| played.skipped as f64), 0),
+                    number(each(&|played| played.jank_per_second), 1),
+                    percent(each(&|played| played.cpu_percent)),
+                    percent(each(&|played| played.performance_percent)),
+                    watts(each(&|played| played.cpu_watts)),
+                );
+            }
+        }
+        out.push('\n');
+    }
+}
+
+/// The table of memory.
+fn memory_table(records: &[Record], out: &mut String) {
+    let memories = rows(records, |measured| match measured {
+        Measured::Memory(memory) => Some(memory),
+        _ => None,
+    });
+    if !memories.is_empty() {
+        let after = |what: &str| {
+            MEMORY_AFTER
+                .iter()
+                .map(|seconds| format!(" {what} {seconds} s |"))
+                .collect::<String>()
+        };
+        let _ = writeln!(
+            out,
+            "| Run | Clip |{}{}{} Paused {PAUSED_SECONDS} s | Paused CPU | Paused wakeups/s |",
+            after("Opened"),
+            after("Played"),
+            after("Dragged"),
+        );
+        out.push_str("|---|---|");
+        out.push_str(&"--:|".repeat(3 * MEMORY_AFTER.len() + 3));
+        out.push('\n');
+        for (label, clip, _, runs) in &memories {
+            let each = |of: &dyn Fn(&Memory) -> Option<f64>| {
+                median(&runs.iter().filter_map(|run| of(run)).collect::<Vec<_>>())
+            };
+            let _ = write!(out, "| {label} | {clip} |");
+            for read in [
+                (|memory: &Memory| &memory.opened_mib) as fn(&Memory) -> &Vec<f64>,
+                |memory| &memory.played_mib,
+                |memory| &memory.dragged_mib,
+            ] {
+                for index in 0..MEMORY_AFTER.len() {
+                    let _ = write!(
+                        out,
+                        " {} |",
+                        mib(each(&|memory| read(memory).get(index).copied()))
+                    );
+                }
+            }
+            let _ = writeln!(
+                out,
+                " {} | {} | {} |",
+                mib(each(&|memory| memory.paused_mib)),
+                percent(each(&|memory| memory.paused_cpu_percent)),
+                number(each(&|memory| memory.paused_wakeups_per_second), 0),
+            );
+        }
+        out.push('\n');
+    }
 }
 
 /// `records` measured as `pick` takes, grouped by label, clip and
@@ -152,6 +273,22 @@ fn ms(value: Option<f64>) -> String {
 
 fn seconds(value: Option<f64>) -> String {
     value.map_or_else(|| "–".to_owned(), |value| format!("{value:.1} s"))
+}
+
+fn times(value: Option<f64>) -> String {
+    value.map_or_else(|| "–".to_owned(), |value| format!("{value:.1}×"))
+}
+
+fn percent(value: Option<f64>) -> String {
+    value.map_or_else(|| "–".to_owned(), |value| format!("{value:.0} %"))
+}
+
+fn watts(value: Option<f64>) -> String {
+    value.map_or_else(|| "–".to_owned(), |value| format!("{value:.2} W"))
+}
+
+fn mib(value: Option<f64>) -> String {
+    value.map_or_else(|| "–".to_owned(), |value| format!("{value:.0} MiB"))
 }
 
 fn number(value: Option<f64>, decimals: usize) -> String {
