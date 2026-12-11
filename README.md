@@ -220,7 +220,8 @@ mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu
 ## Limitations
 
 What Plays could do and doesn't yet. What platforms, devices and protocols
-don't allow is in [docs/failures.md](docs/failures.md).
+don't allow is in [docs/failures.md](docs/failures.md); what of AirPlay
+Plays does, in [docs/airplay.md](docs/airplay.md).
 
 - On Linux, HDR is tone mapped to SDR: Plays doesn't send HDR to an HDR
   screen there yet.
