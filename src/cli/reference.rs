@@ -116,8 +116,11 @@ pub(super) fn function(id: &str) -> &'static str {
 #[derive(Default)]
 struct Anchors {
     seen: HashMap<String, usize>,
-    /// Each command's, by id, and each event's, by type.
-    of: HashMap<&'static str, String>,
+    /// Each command's, by id.
+    commands: HashMap<&'static str, String>,
+    /// Each event's, by type: an event may have a command's id, as
+    /// `app.quit` has.
+    events: HashMap<&'static str, String>,
 }
 
 impl Anchors {
@@ -142,9 +145,14 @@ impl Anchors {
         anchor
     }
 
-    /// A link to the command `id`, or the event `id`, by its id.
-    fn link(&self, id: &str) -> String {
-        format!("[`{id}`](#{})", self.of[id])
+    /// A link to the command `id`, by its id.
+    fn command(&self, id: &str) -> String {
+        format!("[`{id}`](#{})", self.commands[id])
+    }
+
+    /// A link to the event `kind`, by its type.
+    fn event(&self, kind: &str) -> String {
+        format!("[`{kind}`](#{})", self.events[kind])
     }
 }
 
@@ -199,7 +207,7 @@ fn functions(anchors: &mut Anchors) -> Vec<Function> {
                 .collect();
             for spec in &commands {
                 let anchor = anchors.next(spec.title);
-                anchors.of.insert(spec.id, anchor);
+                anchors.commands.insert(spec.id, anchor);
             }
             parts.push(Part {
                 heading,
@@ -214,7 +222,7 @@ fn functions(anchors: &mut Anchors) -> Vec<Function> {
             let anchor = anchors.next(&heading);
             for kind in &events {
                 let anchor = anchors.next(kind.name);
-                anchors.of.insert(kind.name, anchor);
+                anchors.events.insert(kind.name, anchor);
             }
             parts.push(Part {
                 heading,
@@ -316,7 +324,7 @@ fn anchored() -> (Anchors, Vec<Function>) {
 
 /// The anchor of each command's heading in the reference, by id.
 pub(super) fn command_anchors() -> HashMap<&'static str, String> {
-    anchored().0.of
+    anchored().0.commands
 }
 
 /// The commands the reference has: those for working on Plays itself are
@@ -365,7 +373,7 @@ fn event(text: &mut String, kind: &EventKind, anchors: &Anchors) {
     }
     let mut causes: Vec<String> = commands()
         .filter(|spec| spec.tells.contains(&kind.name))
-        .map(|spec| anchors.link(spec.id))
+        .map(|spec| anchors.command(spec.id))
         .collect();
     causes.extend(kind.causes.iter().map(|&cause| cause.to_owned()));
     if let Some(last) = causes.len().checked_sub(1).filter(|&last| last > 0) {
@@ -409,7 +417,7 @@ fn command(text: &mut String, spec: &Spec, anchors: &Anchors) {
     if spec.tells.is_empty() {
         text.push_str("- Events: none.\n");
     } else {
-        let events: Vec<String> = spec.tells.iter().map(|kind| anchors.link(kind)).collect();
+        let events: Vec<String> = spec.tells.iter().map(|kind| anchors.event(kind)).collect();
         writeln!(text, "- Events: {}.", events.join(", ")).ok();
     }
 }
@@ -447,3 +455,7 @@ fn kind(arg: &Arg) -> String {
         format!("{kind}, optional")
     }
 }
+
+#[cfg(test)]
+#[path = "tests/reference.rs"]
+mod tests;

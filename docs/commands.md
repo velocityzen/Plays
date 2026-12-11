@@ -729,7 +729,7 @@ A block's file is set to play again from the start at its end.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.playback.loop.toggle`](#loop), [`block.playback.loop.on`](#blockplaybackloopon), [`window.playback.loop.toggle`](#loop-in-window), [`window.playback.loop.on`](#start-looping-in-window), [`app.playback.loop.toggle`](#loop-in-every-window), or [`app.playback.loop.on`](#start-looping-in-every-window).
+- Caused by: [`block.playback.loop.toggle`](#loop), [`block.playback.loop.on`](#start-looping), [`window.playback.loop.toggle`](#loop-in-window), [`window.playback.loop.on`](#start-looping-in-window), [`app.playback.loop.toggle`](#loop-in-every-window), or [`app.playback.loop.on`](#start-looping-in-every-window).
 
 #### block.playback.loop.off
 
@@ -738,7 +738,7 @@ A block's file is set to stop at its end.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.playback.loop.toggle`](#loop), [`block.playback.loop.off`](#blockplaybackloopoff), [`window.playback.loop.toggle`](#loop-in-window), [`window.playback.loop.off`](#stop-looping-in-window), [`app.playback.loop.toggle`](#loop-in-every-window), or [`app.playback.loop.off`](#stop-looping-in-every-window).
+- Caused by: [`block.playback.loop.toggle`](#loop), [`block.playback.loop.off`](#stop-looping), [`window.playback.loop.toggle`](#loop-in-window), [`window.playback.loop.off`](#stop-looping-in-window), [`app.playback.loop.toggle`](#loop-in-every-window), or [`app.playback.loop.off`](#stop-looping-in-every-window).
 
 #### block.playback.opened
 
@@ -863,7 +863,7 @@ Another of a file's tracks plays, or none of its kind.
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
   - `kind`: The track's: video, audio or subtitles.
   - `track`: The one playing, from 1 among its kind's, as the tracks menu lists them; none for none.
-- Caused by: [`block.audio.next_track`](#next-audio-track), [`block.audio.previous_track`](#previous-audio-track), [`block.audio.select_track`](#pick-audio-track), [`block.audio.add_file`](#add-audio-file), [`window.audio.next_track`](#next-audio-track-in-window), [`window.audio.previous_track`](#previous-audio-track-in-window), [`window.audio.select_track`](#pick-audio-track-in-window), [`app.audio.next_track`](#next-audio-track-in-every-window), [`app.audio.previous_track`](#previous-audio-track-in-every-window), [`app.audio.select_track`](#pick-audio-track-in-every-window), [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), [`app.subtitles.on`](#show-subtitles-in-every-window), [`app.subtitles.off`](#hide-subtitles-in-every-window), [`block.video.next_track`](#next-video-track), [`block.video.previous_track`](#previous-video-track), [`block.video.select_track`](#pick-video-track), [`window.video.next_track`](#next-video-track-in-window), [`window.video.previous_track`](#previous-video-track-in-window), [`window.video.select_track`](#pick-video-track-in-window), [`app.video.next_track`](#next-video-track-in-every-window), [`app.video.previous_track`](#previous-video-track-in-every-window), or [`app.video.select_track`](#pick-video-track-in-every-window).
+- Caused by: [`block.audio.next_track`](#next-audio-track), [`block.audio.previous_track`](#previous-audio-track), [`block.audio.select_track`](#pick-audio-track), [`block.audio.add_file`](#add-audio-file), [`window.audio.next_track`](#next-audio-track-in-window), [`window.audio.previous_track`](#previous-audio-track-in-window), [`window.audio.select_track`](#pick-audio-track-in-window), [`app.audio.next_track`](#next-audio-track-in-every-window), [`app.audio.previous_track`](#previous-audio-track-in-every-window), [`app.audio.select_track`](#pick-audio-track-in-every-window), [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#show-subtitles), [`block.subtitles.off`](#hide-subtitles), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), [`app.subtitles.on`](#show-subtitles-in-every-window), [`app.subtitles.off`](#hide-subtitles-in-every-window), [`block.video.next_track`](#next-video-track), [`block.video.previous_track`](#previous-video-track), [`block.video.select_track`](#pick-video-track), [`window.video.next_track`](#next-video-track-in-window), [`window.video.previous_track`](#previous-video-track-in-window), [`window.video.select_track`](#pick-video-track-in-window), [`app.video.next_track`](#next-video-track-in-every-window), [`app.video.previous_track`](#previous-video-track-in-every-window), or [`app.video.select_track`](#pick-video-track-in-every-window).
 
 ## Audio
 
@@ -1243,7 +1243,7 @@ A block was muted.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.on`](#blockaudiomuteon), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.on`](#mute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), or [`app.audio.mute.on`](#mute-in-every-window).
+- Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.on`](#mute), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.on`](#mute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), or [`app.audio.mute.on`](#mute-in-every-window).
 
 #### block.audio.mute.off
 
@@ -1252,7 +1252,7 @@ A block was unmuted.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.off`](#blockaudiomuteoff), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.off`](#unmute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), [`app.audio.mute.off`](#unmute-in-every-window), or its volume turned up.
+- Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.off`](#unmute), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.off`](#unmute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), [`app.audio.mute.off`](#unmute-in-every-window), or its volume turned up.
 
 ## Subtitles
 
@@ -1663,7 +1663,7 @@ A block's subtitles show: a subtitle track was picked where none was.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.on`](#show-subtitles-in-every-window).
+- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#show-subtitles), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.on`](#show-subtitles-in-every-window).
 
 #### block.subtitles.off
 
@@ -1672,7 +1672,7 @@ A block's subtitles hid: no subtitle track is picked now.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.off`](#hide-subtitles-in-every-window).
+- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.off`](#hide-subtitles), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.off`](#hide-subtitles-in-every-window).
 
 #### block.subtitles.forced.on
 
@@ -1681,7 +1681,7 @@ A block's bitmap subtitles show their forced events alone.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.on`](#blocksubtitlesforcedon), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.on`](#show-forced-subtitles-only-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.on`](#show-forced-subtitles-only-in-every-window).
+- Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.on`](#show-forced-subtitles-only), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.on`](#show-forced-subtitles-only-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.on`](#show-forced-subtitles-only-in-every-window).
 
 #### block.subtitles.forced.off
 
@@ -1690,7 +1690,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.off`](#blocksubtitlesforcedoff), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.off`](#show-all-subtitles-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.off`](#show-all-subtitles-in-every-window).
+- Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.off`](#show-all-subtitles), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.off`](#show-all-subtitles-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.off`](#show-all-subtitles-in-every-window).
 
 ## Video
 
@@ -2554,7 +2554,7 @@ A block began playing in a small window floating above every app's.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.picture_in_picture.toggle`](#picture-in-picture), or [`block.picture_in_picture.on`](#blockpicture_in_pictureon).
+- Caused by: [`block.picture_in_picture.toggle`](#picture-in-picture), or [`block.picture_in_picture.on`](#enter-picture-in-picture).
 
 #### block.picture_in_picture.off
 
@@ -2563,7 +2563,7 @@ A block plays in its block again, not in the small window.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.picture_in_picture.toggle`](#picture-in-picture), [`block.picture_in_picture.off`](#blockpicture_in_pictureoff), or the small window's own buttons.
+- Caused by: [`block.picture_in_picture.toggle`](#picture-in-picture), [`block.picture_in_picture.off`](#exit-picture-in-picture), or the small window's own buttons.
 
 #### block.console.on
 
@@ -2572,7 +2572,7 @@ What a block's file is and how it plays showed over its picture.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.console.toggle`](#showhide-console), or [`block.console.on`](#blockconsoleon).
+- Caused by: [`block.console.toggle`](#showhide-console), or [`block.console.on`](#show-console).
 
 #### block.console.off
 
@@ -2581,7 +2581,7 @@ What a block's file is and how it plays hid.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.console.toggle`](#showhide-console), or [`block.console.off`](#blockconsoleoff).
+- Caused by: [`block.console.toggle`](#showhide-console), or [`block.console.off`](#hide-console).
 
 #### block.console.window.on
 
@@ -2590,7 +2590,7 @@ A block's console window opened.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.console.window.toggle`](#showhide-console-window), or [`block.console.window.on`](#blockconsolewindowon).
+- Caused by: [`block.console.window.toggle`](#showhide-console-window), or [`block.console.window.on`](#show-console-window).
 
 #### block.console.window.off
 
@@ -2599,7 +2599,7 @@ A block's console window closed, while the block stays.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`window.close`](#close-window), [`block.console.window.toggle`](#showhide-console-window), [`block.console.window.off`](#blockconsolewindowoff), or the window's own close button.
+- Caused by: [`window.close`](#close-window), [`block.console.window.toggle`](#showhide-console-window), [`block.console.window.off`](#close-console-window), or the window's own close button.
 
 #### block.video.deinterlace.on
 
@@ -2608,7 +2608,7 @@ A block is set to show its video a frame each field.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.on`](#blockvideodeinterlaceon), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.on`](#start-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.on`](#start-deinterlacing-in-every-window).
+- Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.on`](#start-deinterlacing), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.on`](#start-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.on`](#start-deinterlacing-in-every-window).
 
 #### block.video.deinterlace.off
 
@@ -2617,7 +2617,7 @@ A block is set to show each frame of its video as it is.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.off`](#blockvideodeinterlaceoff), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.off`](#stop-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.off`](#stop-deinterlacing-in-every-window).
+- Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.off`](#stop-deinterlacing), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.off`](#stop-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.off`](#stop-deinterlacing-in-every-window).
 
 ## Interface
 
@@ -3040,7 +3040,7 @@ A panel showed over the video in every window, as Settings have them, where none
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.ui.off
 
@@ -3048,7 +3048,7 @@ Every panel over the video in every window, as Settings have them, hid.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.controls.on
 
@@ -3056,7 +3056,7 @@ The seek bar and buttons at the bottom of every block, as Settings have them, sh
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.controls.off
 
@@ -3064,7 +3064,7 @@ The seek bar and buttons at the bottom of every block, as Settings have them, hi
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#appcontrolsoff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.top_bar.on
 
@@ -3072,7 +3072,7 @@ The file's name and buttons at the top of every block, as Settings have them, sh
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.top_bar.off
 
@@ -3080,7 +3080,7 @@ The file's name and buttons at the top of every block, as Settings have them, hi
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#apptop_baroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.track_switcher.on
 
@@ -3088,7 +3088,7 @@ Every block, as Settings have it, shows the reel as a shortcut rolls to what it 
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.track_switcher.off
 
@@ -3096,7 +3096,7 @@ Every block, as Settings have it, picks without the reel.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.notes.on
 
@@ -3104,7 +3104,7 @@ Every block, as Settings have it, shows notes on what a shortcut changed.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.notes.off
 
@@ -3112,7 +3112,7 @@ Every block, as Settings have it, shows no notes on what a shortcut changed.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#appnotesoff), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.ui.on
 
@@ -3121,7 +3121,7 @@ A panel showed over the video in a window's blocks, and those opened in it, wher
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.ui.off
 
@@ -3130,7 +3130,7 @@ Every panel over the video in a window's blocks, and those opened in it, hid.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.controls.on
 
@@ -3139,7 +3139,7 @@ The seek bar and buttons at the bottom of a window's blocks, and those opened in
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#windowcontrolson), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#show-controls-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.controls.off
 
@@ -3148,7 +3148,7 @@ The seek bar and buttons at the bottom of a window's blocks, and those opened in
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#appcontrolsoff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#windowcontrolsoff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#hide-controls-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.top_bar.on
 
@@ -3157,7 +3157,7 @@ The file's name and buttons at the top of a window's blocks, and those opened in
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#windowtop_baron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#show-top-bar-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.top_bar.off
 
@@ -3166,7 +3166,7 @@ The file's name and buttons at the top of a window's blocks, and those opened in
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#apptop_baroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#windowtop_baroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#hide-top-bar-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.track_switcher.on
 
@@ -3175,7 +3175,7 @@ A window's blocks, and those opened in it, show the reel as a shortcut rolls to 
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#windowtrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#show-switcher-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.track_switcher.off
 
@@ -3184,7 +3184,7 @@ A window's blocks, and those opened in it, pick without the reel.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#windowtrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#hide-switcher-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.notes.on
 
@@ -3193,7 +3193,7 @@ A window's blocks, and those opened in it, show notes on what a shortcut changed
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#windownoteson), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#show-notes-in-window), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.notes.off
 
@@ -3202,7 +3202,7 @@ A window's blocks, and those opened in it, show no notes on what a shortcut chan
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#appnotesoff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#windownotesoff), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#hide-notes-in-window), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.ui.on
 
@@ -3211,7 +3211,7 @@ A panel showed over a block's video, where none did.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#blockuion), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.ui.off
 
@@ -3220,7 +3220,7 @@ Every panel over a block's video hid.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#blockuioff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.controls.on
 
@@ -3229,7 +3229,7 @@ The seek bar and buttons at the bottom of a block showed.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#windowcontrolson), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#blockuion), [`block.controls.toggle`](#showhide-controls), [`block.controls.on`](#blockcontrolson), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#show-controls-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.controls.toggle`](#showhide-controls), [`block.controls.on`](#show-controls), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.controls.off
 
@@ -3238,7 +3238,7 @@ The seek bar and buttons at the bottom of a block hid.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#appcontrolsoff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#windowcontrolsoff), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#blockuioff), [`block.set_ui`](#show-panels), [`block.controls.toggle`](#showhide-controls), [`block.controls.off`](#blockcontrolsoff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#hide-controls-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.controls.toggle`](#showhide-controls), [`block.controls.off`](#hide-controls), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.top_bar.on
 
@@ -3247,7 +3247,7 @@ The file's name and buttons at the top of a block showed.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#windowtop_baron), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#blockuion), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.on`](#blocktop_baron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#show-top-bar-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.on`](#show-top-bar), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.top_bar.off
 
@@ -3256,7 +3256,7 @@ The file's name and buttons at the top of a block hid.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#apptop_baroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#windowtop_baroff), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#blockuioff), [`block.set_ui`](#show-panels), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.off`](#blocktop_baroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#hide-top-bar-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.off`](#hide-top-bar), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.track_switcher.on
 
@@ -3265,7 +3265,7 @@ A block shows the reel as a shortcut rolls to what it picks.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#windowtrack_switcheron), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#blockuion), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.on`](#blocktrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#show-switcher-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.on`](#show-switcher), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.track_switcher.off
 
@@ -3274,7 +3274,7 @@ A block picks without the reel.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#windowtrack_switcheroff), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#blockuioff), [`block.set_ui`](#show-panels), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.off`](#blocktrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#hide-switcher-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.off`](#hide-switcher), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.notes.on
 
@@ -3283,7 +3283,7 @@ A block shows notes on what a shortcut changed.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#windownoteson), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#blockuion), [`block.notes.toggle`](#showhide-notes), [`block.notes.on`](#blocknoteson), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#show-notes-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.notes.toggle`](#showhide-notes), [`block.notes.on`](#show-notes), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.notes.off
 
@@ -3292,7 +3292,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#appnotesoff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#windownotesoff), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#blockuioff), [`block.notes.toggle`](#showhide-notes), [`block.notes.off`](#blocknotesoff), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#hide-notes-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.notes.toggle`](#showhide-notes), [`block.notes.off`](#hide-notes), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 ## Blocks
 
@@ -3621,7 +3621,7 @@ A block closed, and the file in it.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.quit`](#appquit), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), or Plays quitting.
+- Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), or Plays quitting.
 
 #### block.label_changed
 
@@ -4001,7 +4001,7 @@ A player window closed: told after each of its blocks is told closed.
 - Heard by those listening to the app's events, and to its window's.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.quit`](#appquit), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), or Plays quitting.
+- Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), or Plays quitting.
 
 #### window.label_changed
 
@@ -4020,7 +4020,7 @@ Another player window came to the front, or none is in front: its `window_id` an
 - Heard by those listening to the app's events, and to its window's.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#appquit), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), or a click on another window.
+- Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#quit-plays), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), or a click on another window.
 
 #### window.video_only.on
 
@@ -4029,7 +4029,7 @@ A window began to show its video only, no panel over it nor its own buttons.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.on`](#windowvideo_onlyon).
+- Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.on`](#show-video-only).
 
 #### window.video_only.off
 
@@ -4038,7 +4038,7 @@ A window showed its panels and its own buttons as they're set to again, after it
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.off`](#windowvideo_onlyoff).
+- Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.off`](#show-more-than-video).
 
 #### window.full_screen.on
 
@@ -4047,7 +4047,7 @@ A window went full screen.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.on`](#windowfull_screenon), [`window.show_on_screen`](#show-on-screen), [`block.zoom`](#maximize-block), or the window's own full screen button.
+- Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.on`](#enter-full-screen), [`window.show_on_screen`](#show-on-screen), [`block.zoom`](#maximize-block), or the window's own full screen button.
 
 #### window.full_screen.off
 
@@ -4056,7 +4056,7 @@ A window came back from full screen.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.off`](#windowfull_screenoff), or the window's own full screen button.
+- Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.off`](#exit-full-screen), or the window's own full screen button.
 
 #### window.float_on_top.on
 
@@ -4064,7 +4064,7 @@ Player windows began to float above other apps' windows.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
 
 #### window.float_on_top.off
 
@@ -4072,7 +4072,7 @@ Player windows stopped floating above other apps' windows.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.off`](#windowfloat_on_topoff), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.off`](#stop-floating-on-top), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
 
 #### window.float_on_top_while_playing.on
 
@@ -4080,7 +4080,7 @@ Player windows began to float above other apps' windows while a file in them pla
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
 
 #### window.float_on_top_while_playing.off
 
@@ -4088,7 +4088,7 @@ Player windows stopped floating above other apps' windows while a file in them p
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
 
 #### window.layout_changed
 
@@ -4335,7 +4335,7 @@ Settings changed.
 - Heard by those listening to the app's events.
 - Payload:
   - `keys`: The keys of those that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`app.controls.off`](#appcontrolsoff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`app.top_bar.off`](#apptop_baroff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.notes.off`](#appnotesoff), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), [`window.float_on_top.off`](#windowfloat_on_topoff), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 
@@ -4556,7 +4556,7 @@ Plays is quitting: told last, after each window still open is told closing.
 
 - Heard by every listener.
 - Payload: none.
-- Caused by: [`app.quit`](#appquit), or Plays quitting from the Dock or with the system.
+- Caused by: [`app.quit`](#quit-plays), or Plays quitting from the Dock or with the system.
 
 ## Command line
 

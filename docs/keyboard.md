@@ -8,7 +8,7 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 
 | Keys | Command |
 | --- | --- |
-| ⎋ | [Exit Full Screen](commands.md#windowfull_screenoff) |
+| ⎋ | [Exit Full Screen](commands.md#exit-full-screen) |
 | \` | [Show/Hide Console](commands.md#showhide-console) |
 | ~ | [Show/Hide Console](commands.md#showhide-console) |
 | - | [Smaller Subtitles](commands.md#smaller-subtitles) |
@@ -71,7 +71,7 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 | Keys | Command |
 | --- | --- |
 | ⌘0 | [Reset Picture](commands.md#reset-picture) |
-| ⌘Q | [Quit Plays](commands.md#appquit) |
+| ⌘Q | [Quit Plays](commands.md#quit-plays) |
 | ⌘W | [Close Block](commands.md#close-block) |
 | ⌘W | [Close Window](commands.md#close-window) |
 | ⇧⌘W | [Close All Files](commands.md#close-all-files) |

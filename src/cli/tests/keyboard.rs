@@ -44,6 +44,13 @@ fn a_letter_says_what_it_does_alone_and_with_shift() {
 }
 
 #[test]
+fn a_row_links_to_its_command_where_an_event_has_the_commands_id() {
+    let page = page();
+    assert!(page.contains(" | [Quit Plays](commands.md#quit-plays) |"));
+    assert!(page.contains(" | [Exit Full Screen](commands.md#exit-full-screen) |"));
+}
+
+#[test]
 fn a_backslash_is_escaped_in_its_row() {
     let page = page();
     assert!(page.contains("| \\\\ | [Full Screen](commands.md#full-screen) |"));
