@@ -254,6 +254,56 @@ fn a_mix_waits_for_no_other_thread() {
     assert!(mixing.join().unwrap() < hold / 4, "waited for the list");
 }
 
+/// Where what `source` has queued is heard from, and how much there is.
+fn queued_from(source: &AudioSource) -> (Option<f64>, usize) {
+    let queue = source.queue.lock();
+    (queue.read_pts(), queue.buffered_frames)
+}
+
+#[test]
+fn a_frame_step_passes_over_the_sound_before_it_queued_or_to_come() {
+    let mixer = Mixer::detached(48_000);
+    // An eighth of a second queued, paused.
+    let source = queued_in(&mixer, 6000, false);
+    source.pass_over(0.0625);
+    assert_eq!(queued_from(&source), (Some(0.0625), 3000), "half of it");
+
+    // Further than what's queued: what's decoded on is heard from there.
+    source.pass_over(0.3125);
+    assert_eq!(queued_from(&source), (None, 0));
+    source.push(ramp(6000, 0.125, 48_000));
+    assert_eq!(queued_from(&source), (None, 0), "all of it before then");
+    source.push(ramp(6000, 0.25, 48_000));
+    assert_eq!(queued_from(&source), (Some(0.3125), 3000));
+    source.playing.store(true, Ordering::Relaxed);
+    let mut mix = vec![0.0; 16 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 0), 3000.0, "heard from where it went");
+
+    // Heard later than the picture: passed over as much less far.
+    let delayed = queued_in(&mixer, 6000, false);
+    delayed.delay.store(0.0625);
+    delayed.pass_over(0.125);
+    assert_eq!(queued_from(&delayed), (Some(0.0625), 3000));
+}
+
+#[test]
+fn a_frame_step_passes_over_no_sound_of_another_seek() {
+    let mixer = Mixer::detached(48_000);
+    // A seek on its way: what's queued is from before it, let go of anyway.
+    let behind = queued_in(&mixer, 6000, false);
+    behind.serial.store(1, Ordering::Release);
+    behind.pass_over(0.0625);
+    assert_eq!(queued_from(&behind), (Some(0.0), 6000));
+
+    // A seek's sound is heard from where it went, nothing passed over.
+    let stepped = queued_in(&mixer, 6000, false);
+    stepped.pass_over(0.5);
+    stepped.clear(1);
+    stepped.push(ramp(6000, 0.25, 48_000));
+    assert_eq!(queued_from(&stepped), (Some(0.25), 6000));
+}
+
 /// `frames` of stereo, each frame's samples its index.
 fn ramp(frames: usize, pts: f64, rate: u32) -> AudioChunk {
     AudioChunk {

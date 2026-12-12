@@ -39,7 +39,15 @@ fn every_scenario_has_its_own_name() {
         .collect();
     assert_eq!(
         names,
-        ["click", "drag", "hold-seek", "hold-step", "play", "memory"]
+        [
+            "click",
+            "drag",
+            "hold-seek",
+            "hold-step",
+            "hold-back",
+            "play",
+            "memory"
+        ]
     );
     for scenario in Scenario::ALL {
         let value = scenario.to_possible_value().unwrap();

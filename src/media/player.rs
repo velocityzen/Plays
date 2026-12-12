@@ -33,6 +33,10 @@ const RECENT: Duration = Duration::from_secs(1);
 /// How long a frame taken off screen between ticks is held, the GPU still
 /// drawing it maybe, before it's let go of.
 const GONE_FOR: Duration = Duration::from_millis(250);
+/// How far ahead of the frame shown a frame step goes on to it, rather
+/// than seeking: some seconds of frames decoded on, at most what a seek
+/// decodes from a keyframe.
+const STEP_ON_MOST: f64 = 2.0;
 /// The most frames shown between ticks that are noted for the console.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const SHOWN_NOTED: usize = 600;
@@ -106,6 +110,9 @@ pub struct Player {
     /// Where a frame step goes once the seek on its way shows its frame
     /// (`step_to`).
     step: Option<f64>,
+    /// Where a frame step that went on without a seek goes, till its frame
+    /// shows (`step_on`).
+    stepping_to: Option<f64>,
     network: bool,
     /// Where a live stream plays against its live edge.
     live: Live,
@@ -323,6 +330,7 @@ impl Player {
             started: false,
             scrubbing: false,
             step: None,
+            stepping_to: None,
             live: Live::AtEdge {
                 edge: None,
                 paused: false,
@@ -547,6 +555,8 @@ impl Player {
     }
 
     pub fn play(&mut self) {
+        self.stepping_to = None;
+        self.on_screen.lock().stepping = false;
         if self.phase.has_ended() {
             self.seek(0.0);
         } else if matches!(self.live, Live::AtEdge { paused: true, .. }) {
@@ -584,22 +594,65 @@ impl Player {
         self.seek_to(time, SeekMode::Exact);
     }
 
-    /// Seek to exactly `time`, a frame step: while a seek is on its way,
-    /// once its frame shows. Steps pressed faster than seeks land each
-    /// show a frame then, where each let go of the seek before it and
-    /// none showed till they stopped. Another seek lets go of it.
+    /// Go to exactly `time`, a frame step: on from the frame shown where
+    /// it's a little ahead, without a seek (`step_on`); else a seek. While
+    /// a seek or another step is on its way, once its frame shows: steps
+    /// pressed faster than they land each show a frame then, where each
+    /// let go of the seek before it and none showed till they stopped.
+    /// Another seek lets go of it.
     pub fn step_to(&mut self, time: f64) {
-        if self.is_seeking() {
+        if self.is_seeking() || self.stepping_to.is_some() {
             self.step = Some(time);
-        } else {
+        } else if !self.step_on(time) {
             self.seek(time);
         }
     }
 
+    /// Step on to `time` without a seek, as a paused player that has what
+    /// it plays from, where it's ahead of the frame shown by no more than
+    /// `STEP_ON_MOST`. The clock is set to it, and the frames queued or
+    /// decoded on to it are passed over to the last by then, the one a
+    /// seek to it shows (`take_step`); the sound before it too, queued or
+    /// decoded on to. Whether it did.
+    fn step_on(&mut self, time: f64) -> bool {
+        let ahead = (self.on_screen.lock().current.as_ref())
+            .filter(|f| f.serial == self.shared.serial())
+            .is_some_and(|f| time > f.pts && time - f.pts <= STEP_ON_MOST);
+        if !ahead
+            || self.playing
+            || self.scrubbing
+            || self.is_live()
+            || !matches!(self.phase, Phase::Ready)
+        {
+            return false;
+        }
+        self.step = None;
+        self.stepping_to = Some(time);
+        self.shared.clock().set(time);
+        if let Some(audio) = self.shared.audio() {
+            audio.pass_over(time);
+        }
+        self.on_screen.lock().stepping = true;
+        // The sound passed over makes room to decode more.
+        self.shared.ring();
+        true
+    }
+
+    /// Whether the frame a step on to `time` goes to is on screen: the
+    /// next queued is past it, or none is coming.
+    fn stepped_to(&self, time: f64) -> bool {
+        let next = self
+            .shared
+            .frames()
+            .and_then(|frames| frames.front().map(|f| f.pts));
+        next.is_some_and(|pts| pts > time) || self.shared.video_ended()
+    }
+
     /// Where a seek on its way goes, while it is: the step waiting for it,
-    /// else its own time.
+    /// else its own time; or where a step goes on to, till its frame shows.
     pub fn seeking_to(&self) -> Option<f64> {
         self.step
+            .or(self.stepping_to)
             .or_else(|| self.is_seeking().then(|| self.position()))
     }
 
@@ -612,6 +665,8 @@ impl Player {
 
     fn seek_to(&mut self, time: f64, mode: SeekMode) {
         self.step = None;
+        self.stepping_to = None;
+        self.on_screen.lock().stepping = false;
         let (time, mode) = if self.is_live() {
             if !self.seeks_back() || mode == SeekMode::Scrub {
                 return;
@@ -1032,14 +1087,24 @@ impl Player {
             log::debug!("{}: stream ran dry, buffering", self.stats.name);
             self.start_buffering();
         }
-        if let Some(time) = self.step.filter(|_| !self.is_seeking()) {
-            self.seek(time);
+        if let Some(time) = self.stepping_to
+            && self.stepped_to(time)
+        {
+            self.stepping_to = None;
+        }
+        if let Some(time) = (self.step).filter(|_| !self.is_seeking() && self.stepping_to.is_none())
+        {
+            self.step = None;
+            if !self.step_on(time) {
+                self.seek(time);
+            }
         }
 
         self.note_started();
         // Moved on as it now plays, between ticks.
         self.on_screen.lock().running = self.playing && !self.phase.is_waiting();
-        tick.animate = self.playing || self.phase.is_waiting() || self.scrubbing;
+        tick.animate =
+            self.playing || self.phase.is_waiting() || self.scrubbing || self.stepping_to.is_some();
         tick
     }
 
@@ -1179,6 +1244,9 @@ pub(super) struct OnScreen {
     running: bool,
     /// The last seek is a scrub: whatever it has decoded shows.
     scrubbing: bool,
+    /// A frame step went on, paused: frames move on to the clock's time
+    /// all the same, to the last by then alone (`take_step`).
+    stepping: bool,
     /// The frame the last tick left on screen, taken off since, which the
     /// window may have drawn: for the next tick to retire.
     retired: Option<Picture>,
@@ -1216,10 +1284,19 @@ impl OnScreen {
             return Moved::default();
         };
         let now = self.running.then(|| shared.clock().now());
-        let (next, popped) = take(&mut frames, self.scrubbing, stale, now, passed);
+        let (next, popped) = if self.stepping && !self.running && !stale {
+            let ended = shared.video_ended();
+            take_step(&mut frames, shared.clock().now(), ended, passed)
+        } else {
+            take(&mut frames, self.scrubbing, stale, now, passed)
+        };
         let queued = Some(frames.len());
         drop(frames);
         let Some(next) = next else {
+            if popped > 0 {
+                // Room for another.
+                shared.ring();
+            }
             return Moved {
                 queued,
                 ..Moved::default()
@@ -1344,6 +1421,25 @@ fn take(
         }
     }
     (next, popped)
+}
+
+/// The frame a step on to `time` shows, once it's known to be the last by
+/// then: the one after it is queued, or none is coming (`ended`); and how
+/// many it took off the queue. Those before it are passed over unseen.
+fn take_step(
+    frames: &mut VecDeque<VideoFrame>,
+    time: f64,
+    ended: bool,
+    passed: &mut Vec<VideoFrame>,
+) -> (Option<VideoFrame>, u32) {
+    let mut popped = 0;
+    while frames.get(1).is_some_and(|f| f.pts <= time) {
+        passed.extend(frames.pop_front());
+        popped += 1;
+    }
+    let last = frames.front().is_some_and(|f| f.pts <= time) && (frames.len() > 1 || ended);
+    let next = if last { frames.pop_front() } else { None };
+    (next, popped + u32::from(last))
 }
 
 /// `seconds` as a wait: none for a time gone by, and the longest there is

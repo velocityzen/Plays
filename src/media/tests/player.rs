@@ -1100,6 +1100,138 @@ fn frames_passed_over_are_handed_back_to_be_freed_with_the_queue_let_go_of() {
     assert_eq!(taking(false, false, None), (None, 0, vec![], 4));
 }
 
+#[test]
+fn a_step_takes_the_last_frame_by_its_time_once_the_one_after_is_queued() {
+    let times = |frames: &[VideoFrame]| frames.iter().map(|f| f.pts).collect::<Vec<_>>();
+    let stepping = |queued: &[f64], time, ended| {
+        let mut frames: VecDeque<_> = queued.iter().map(|&pts| frame_at(pts)).collect();
+        let mut passed = Vec::new();
+        let (next, popped) = take_step(&mut frames, time, ended, &mut passed);
+        (next.map(|f| f.pts), popped, times(&passed), frames.len())
+    };
+    assert_eq!(
+        stepping(&[1.0, 2.0, 3.0, 4.0], 2.5, false),
+        (Some(2.0), 2, vec![1.0], 2),
+        "the last by then, those before it passed over unseen"
+    );
+    assert_eq!(
+        stepping(&[2.5, 3.0], 2.5, false),
+        (Some(2.5), 1, vec![], 1),
+        "one starting then"
+    );
+    assert_eq!(
+        stepping(&[1.0, 2.0], 2.5, false),
+        (None, 1, vec![1.0], 1),
+        "the next may be by then too: none yet"
+    );
+    assert_eq!(
+        stepping(&[1.0, 2.0], 2.5, true),
+        (Some(2.0), 2, vec![1.0], 0),
+        "none is coming"
+    );
+    assert_eq!(
+        stepping(&[3.0, 4.0], 2.5, true),
+        (None, 0, vec![], 2),
+        "the one on screen is it"
+    );
+    assert_eq!(stepping(&[], 2.5, true), (None, 0, vec![], 0));
+}
+
+/// A step from the frame on screen to frame `to` of a 25 a second file, as
+/// a block steps: to its middle.
+fn step_to_frame(player: &mut Player, to: i64) -> f64 {
+    let time = (to as f64 + 0.5) / 25.0;
+    player.step_to(time);
+    time
+}
+
+#[test]
+fn a_step_ahead_goes_on_to_the_frame_an_exact_seek_shows_without_a_seek() {
+    // Two GOPs, the second from 1 s, with B-frames.
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mut stepped = Player::open(Source::File(fixture.clone()), None, options(false, false));
+    let mut sought = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut stepped), [0]);
+    assert_eq!(shown_till_landed(&mut sought), [0]);
+    let serial = stepped.shared.serial();
+    let mut at = 0;
+    // A frame at a time, a few at once, and into the next GOP.
+    for ahead in [1, 1, 1, 2, 3, 5, 8, 13] {
+        let time = step_to_frame(&mut stepped, at + ahead);
+        let shown = shown_till_landed(&mut stepped);
+        sought.seek(time);
+        let seek = *shown_till_landed(&mut sought).last().unwrap();
+        assert_eq!(shown, [at, seek], "{ahead} on from {at}, as a seek shows");
+        assert_eq!(stepped.position(), time, "the clock on its time");
+        assert_eq!(stepped.shared.serial(), serial, "no seek, to {seek}");
+        at = seek;
+    }
+    assert_eq!(at, 34);
+
+    // Back, across the GOP's start: a seek.
+    for to in [33, 25, 24] {
+        let time = step_to_frame(&mut stepped, to);
+        assert!(stepped.is_seeking(), "to {to}");
+        assert_eq!(*shown_till_landed(&mut stepped).last().unwrap(), to);
+        assert_eq!(stepped.position(), time);
+    }
+    // And on again from there.
+    let serial = stepped.shared.serial();
+    step_to_frame(&mut stepped, 26);
+    assert_eq!(shown_till_landed(&mut stepped), [24, 26]);
+    assert_eq!(stepped.shared.serial(), serial);
+}
+
+#[test]
+fn a_step_far_ahead_or_while_playing_seeks() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // Further than it decodes on to.
+    step_to_frame(&mut player, 75);
+    assert!(player.is_seeking(), "3 s on");
+    assert_eq!(shown_till_landed(&mut player), [0, 75]);
+
+    // Playing, it moves on by its clock: a step goes to its frame all the
+    // same.
+    player.play();
+    let time = step_to_frame(&mut player, 80);
+    assert!(player.is_seeking());
+    player.pause();
+    assert_eq!(*shown_till_landed(&mut player).last().unwrap(), 80);
+    assert_eq!(player.position(), time);
+}
+
+#[test]
+fn the_sound_after_a_step_ahead_is_from_where_it_went() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mixer = Mixer::detached(48_000);
+    let mut player = Player::open(
+        Source::File(fixture),
+        Some(mixer.clone()),
+        options(false, false),
+    );
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // What's queued while paused is from where it opened.
+    let queued = wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.shared.queued_audio() > 0.5
+    });
+    assert!(queued, "{} s queued", player.shared.queued_audio());
+    let time = step_to_frame(&mut player, 37);
+    assert_eq!(shown_till_landed(&mut player), [0, 37]);
+
+    player.play();
+    let heard = crate::media::tests::mix_until(&mut player, &mixer, 4800);
+    assert!(heard >= 4800, "heard {heard}");
+    let position = player.position();
+    assert!(
+        (time..time + 1.0).contains(&position),
+        "on from {time}, not {position}"
+    );
+    assert!(player.frame_pts().is_some_and(|pts| pts >= 37.0 / 25.0));
+}
+
 /// A player's queue of frames at `times`, its clock held at the first, and
 /// what's on screen of it, moving on as frames come due.
 fn on_screen_of(times: &[f64]) -> (Shared, OnScreen) {
@@ -1485,21 +1617,23 @@ fn a_picture_decoded_again_is_the_one_on_screen_or_the_one_on_its_way() {
     assert_eq!(land(&mut player), (30, Some(30)), "where it stepped");
 }
 
-/// The frames `player` shows, by number at 25 a second, each once, as it's
-/// ticked till it has what it waits for.
+/// The frames `player` shows, by number at 25 a second, each once, from
+/// the one on screen now, as it's ticked till it has what it waits for and
+/// no step is on its way.
 #[track_caller]
 fn shown_till_landed(player: &mut Player) -> Vec<i64> {
-    let mut shown = Vec::new();
+    let number = |pts: f64| (pts * 25.0).round() as i64;
+    let mut shown = Vec::from_iter(player.frame_pts().map(number));
     let landed = wait_until(Duration::from_secs(10), || {
         player.tick();
         let Some(pts) = player.frame_pts() else {
             return false;
         };
-        let frame = (pts * 25.0).round() as i64;
+        let frame = number(pts);
         if shown.last() != Some(&frame) {
             shown.push(frame);
         }
-        !player.is_buffering()
+        !player.is_buffering() && player.seeking_to().is_none()
     });
     assert!(landed, "{:?}, at {shown:?}", player.error());
     shown
@@ -1514,7 +1648,7 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
     let near = |to: Option<f64>, time: f64| to.is_some_and(|to| (to - time).abs() < 1e-6);
 
     player.step_to(0.62);
-    assert!(near(player.seeking_to(), 0.62), "it seeks at once");
+    assert!(near(player.seeking_to(), 0.62), "it goes on at once");
     assert_eq!(shown_till_landed(&mut player), [0, 15]);
 
     player.seek(1.02);

@@ -33,14 +33,15 @@ fn opened(name: &str) -> Playback {
     )
 }
 
-/// The frame `playback` shows, by number, once it has what it waits for,
-/// as a block draws it.
+/// The frame `playback` shows, by number, once it has what it waits for
+/// and no step is on its way, as a block draws it.
 fn landed(playback: &mut Playback) -> i64 {
     let start = Instant::now();
     loop {
         playback.tick();
         let player = playback.local();
         if !player.is_buffering()
+            && player.seeking_to().is_none()
             && let Some(pts) = player.frame_pts()
         {
             return (pts * FPS).round() as i64;
@@ -58,25 +59,26 @@ fn step(playback: &mut Playback, direction: f64, times: usize) {
     }
 }
 
-/// The frames `playback` shows, by number, each once, as it's ticked
-/// till it has what it waits for.
+/// The frames `playback` shows, by number, each once, from the one on
+/// screen now, as it's ticked till it has what it waits for and no step
+/// is on its way.
 fn shown_till_landed(playback: &mut Playback) -> Vec<i64> {
     let start = Instant::now();
     let mut shown = Vec::new();
     loop {
-        playback.tick();
         let player = playback.local();
         if let Some(pts) = player.frame_pts() {
             let frame = (pts * FPS).round() as i64;
             if shown.last() != Some(&frame) {
                 shown.push(frame);
             }
-            if !player.is_buffering() {
+            if !player.is_buffering() && player.seeking_to().is_none() {
                 return shown;
             }
         }
         assert!(start.elapsed() < Duration::from_secs(10), "it lands");
         sleep(Duration::from_millis(5));
+        playback.tick();
     }
 }
 
@@ -113,6 +115,10 @@ fn frame_steps_pressed_faster_than_they_show_each_go_a_frame() {
     assert_eq!(landed(&mut playback), 149, "nothing after the last");
     step(&mut playback, -1.0, 1);
     assert_eq!(landed(&mut playback), 148);
+    step(&mut playback, 1.0, 1);
+    assert_eq!(landed(&mut playback), 149, "on to the last");
+    step(&mut playback, -1.0, 1);
+    assert_eq!(landed(&mut playback), 148);
     step(&mut playback, 1.0, 4);
     step(&mut playback, -1.0, 1);
     assert_eq!(landed(&mut playback), 148);
@@ -137,4 +143,59 @@ fn frame_steps_pressed_faster_than_seeks_land_show_a_frame_as_each_lands() {
     assert_eq!(shown_till_landed(&mut playback), [10, 9, 7]);
     step(&mut playback, 1.0, 4);
     assert_eq!(shown_till_landed(&mut playback), [7, 8, 11]);
+}
+
+#[test]
+fn frame_steps_go_a_frame_through_b_frames_and_across_a_gop_both_ways() {
+    // Two GOPs, the second from 1 s, with B-frames.
+    let mut playback = opened("clip.mp4");
+    assert_eq!(landed(&mut playback), 0);
+    for frame in 1..=30 {
+        step(&mut playback, 1.0, 1);
+        assert_eq!(landed(&mut playback), frame, "on");
+    }
+    for frame in (0..30).rev() {
+        step(&mut playback, -1.0, 1);
+        assert_eq!(landed(&mut playback), frame, "back");
+    }
+}
+
+#[test]
+fn a_frame_step_while_playing_pauses_a_frame_on() {
+    let mut playback = opened("clip-one-key.mp4");
+    assert_eq!(landed(&mut playback), 0);
+    playback.play();
+    let start = Instant::now();
+    let shown = loop {
+        playback.tick();
+        if let Some(pts) = playback.local().frame_pts()
+            && pts >= 0.4
+        {
+            break (pts * FPS).round() as i64;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "it plays");
+        sleep(Duration::from_millis(5));
+    };
+    step(&mut playback, 1.0, 1);
+    assert!(!playback.is_playing());
+    assert_eq!(landed(&mut playback), shown + 1);
+    let time = (shown as f64 + 1.5) / FPS;
+    assert!((playback.local().position() - time).abs() < 1e-9);
+}
+
+#[test]
+fn a_frame_step_on_a_sound_only_block_does_nothing() {
+    let mut playback = opened("tone.m4a");
+    let start = Instant::now();
+    while playback.local().is_buffering() {
+        assert!(start.elapsed() < Duration::from_secs(10), "it opens");
+        playback.tick();
+        sleep(Duration::from_millis(5));
+    }
+    let position = playback.local().position();
+    assert!(!playback.step_frame(1.0));
+    assert!(!playback.step_frame(-1.0));
+    playback.tick();
+    assert_eq!(playback.local().position(), position);
+    assert_eq!(playback.local().seeking_to(), None);
 }

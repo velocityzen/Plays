@@ -79,6 +79,7 @@ fn keys_held_are_told_apart() {
     let records = [
         record("A", Scenario::HoldStep, 1, hold(Some(40.0))),
         record("A", Scenario::HoldSeek, 1, hold(Some(40.0))),
+        record("A", Scenario::HoldBack, 1, hold(Some(40.0))),
     ];
     let tables = tables(&records);
     assert!(
@@ -86,6 +87,7 @@ fn keys_held_are_told_apart() {
         "{tables}"
     );
     assert!(tables.contains("| A | clip | seek | "), "{tables}");
+    assert!(tables.contains("| A | clip | back | "), "{tables}");
 }
 
 #[test]

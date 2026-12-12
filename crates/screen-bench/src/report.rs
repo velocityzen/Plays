@@ -122,10 +122,10 @@ fn holds_table(records: &[Record], out: &mut String) {
             let each = |of: &dyn Fn(&Hold) -> Option<f64>| {
                 median(&runs.iter().filter_map(|run| of(run)).collect::<Vec<_>>())
             };
-            let key = if *scenario == Scenario::HoldStep {
-                "step"
-            } else {
-                "seek"
+            let key = match scenario {
+                Scenario::HoldStep => "step",
+                Scenario::HoldBack => "back",
+                _ => "seek",
             };
             let _ = writeln!(
                 out,

@@ -19,6 +19,9 @@ pub enum Scenario {
     HoldSeek,
     /// The key that steps a frame forward, held.
     HoldStep,
+    /// The key that steps a frame back, held, from partway in
+    /// (`BACK_FROM`).
+    HoldBack,
     /// Played from near the start at each speed, what's shown and what it
     /// uses measured.
     Play,
@@ -28,11 +31,12 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Click,
         Self::Drag,
         Self::HoldSeek,
         Self::HoldStep,
+        Self::HoldBack,
         Self::Play,
         Self::Memory,
     ];
@@ -44,6 +48,7 @@ impl Scenario {
             Self::Drag => "drag",
             Self::HoldSeek => "hold-seek",
             Self::HoldStep => "hold-step",
+            Self::HoldBack => "hold-back",
             Self::Play => "play",
             Self::Memory => "memory",
         }
@@ -81,6 +86,10 @@ pub const REPEAT_DELAY: f64 = 0.225;
 pub const REPEAT_EVERY: f64 = 0.030;
 /// Seconds left after a key is let go of for the picture to settle.
 pub const AFTER_HOLD: f64 = 2.5;
+/// Where the key that steps back is held from, as a part of the seek bar's
+/// length, clicked there first: a run pauses too near the start to step
+/// back through as long as it's held.
+pub const BACK_FROM: f64 = 0.5;
 
 /// A speed played at, and how many presses of the key that plays faster
 /// take the player there from normal speed.

@@ -135,6 +135,9 @@ pub struct AudioQueue {
     /// Nothing more is coming for good: its file's sound ends with what's
     /// queued, and what it runs into is heard straight after.
     finished: bool,
+    /// Sound before this goes unheard as it's queued, as a frame step
+    /// moved the clock past it with no seek.
+    passed_to: Option<f64>,
 }
 
 impl AudioQueue {
@@ -147,6 +150,7 @@ impl AudioQueue {
             stretch: Stretch::new(rate),
             ended: false,
             finished: false,
+            passed_to: None,
         }
     }
 
@@ -158,6 +162,7 @@ impl AudioQueue {
         self.stretch.reset();
         self.ended = false;
         self.finished = false;
+        self.passed_to = None;
         std::mem::replace(&mut self.chunks, fresh)
     }
 
@@ -176,11 +181,15 @@ impl AudioQueue {
     /// Queue `chunk`, converted to the queue's rate if the mixer changed
     /// rate while it was being decoded.
     pub fn push(&mut self, chunk: AudioChunk) {
-        let chunk = if chunk.rate == self.rate {
+        let mut chunk = if chunk.rate == self.rate {
             chunk
         } else {
             chunk.resampled(self.rate)
         };
+        if let Some(time) = self.passed_to {
+            let before = ((time - chunk.pts) * f64::from(self.rate)).max(0.0) as usize;
+            chunk.pos = chunk.pos.max(before.min(chunk.frames()));
+        }
         self.buffered_frames += chunk.frames() - chunk.pos;
         self.chunks.push_back(chunk);
     }
@@ -199,6 +208,13 @@ impl AudioQueue {
                 break;
             }
         }
+    }
+
+    /// Pass over what plays before `time`, unheard, and what's queued
+    /// before it yet.
+    fn pass_over(&mut self, time: f64) {
+        self.passed_to = Some(time);
+        self.skip_to(time);
     }
 
     /// Convert what is queued to `rate`, which the mixer plays at now.
@@ -408,6 +424,17 @@ impl AudioSource {
         self.published.seconds.store(seconds, Ordering::Relaxed);
         self.published.rate.store(queue.rate, Ordering::Relaxed);
         self.published.serial.store(queue.serial, Ordering::Release);
+    }
+
+    /// Pass over the sound that goes with the picture before `time`,
+    /// queued or to be, as a frame step moved the clock there with no
+    /// seek; not that of a seek other than the one it wants to hear.
+    pub fn pass_over(&self, time: f64) {
+        let mut queue = self.queue.lock();
+        if queue.serial == self.serial.load(Ordering::Acquire) {
+            queue.pass_over(time - f64::from(self.delay.load()));
+            self.publish(&queue);
+        }
     }
 
     /// Convert what's queued to `rate`, which the mixer plays at now.

@@ -72,6 +72,7 @@ pub struct Keys {
     pub pause: u16,
     pub seek: u16,
     pub step: u16,
+    pub back: u16,
     /// Plays faster, a step at a time; plays at normal speed.
     pub faster: u16,
     pub normal_speed: u16,
@@ -462,6 +463,11 @@ fn perform(
         Scenario::Drag => drags(&mut input, bar),
         Scenario::HoldSeek => hold(&mut input, keys.seek),
         Scenario::HoldStep => hold(&mut input, keys.step),
+        Scenario::HoldBack => {
+            click(&mut input, bar.at(plan::BACK_FROM));
+            wait(plan::AFTER_RELEASE);
+            hold(&mut input, keys.back);
+        }
         Scenario::Play => samples = play(&mut input, bar, keys, stretches, watched),
         Scenario::Memory => return Err("memory is measured from the clip opening".to_owned()),
     }
@@ -593,6 +599,15 @@ fn clicks(input: &mut Input, bar: &OnScreen) {
         input.mouse(Mouse::Up, at);
     }
     until(start + plan::CLICKS.len() as f64 * plan::CLICK_EVERY);
+}
+
+/// A click at `at`, not one measured.
+fn click(input: &mut Input, at: (f64, f64)) {
+    input.mouse(Mouse::Move, at);
+    wait(0.05);
+    input.mouse(Mouse::Down, at);
+    wait(0.05);
+    input.mouse(Mouse::Up, at);
 }
 
 fn drags(input: &mut Input, bar: &OnScreen) {

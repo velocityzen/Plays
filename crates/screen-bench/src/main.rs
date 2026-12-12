@@ -70,6 +70,9 @@ mod macos {
         /// The key that steps a frame forward: .'s.
         #[arg(long, default_value_t = 47)]
         step_key: u16,
+        /// The key that steps a frame back: ,'s.
+        #[arg(long, default_value_t = 43)]
+        back_key: u16,
         /// The key that plays a step faster: ]'s.
         #[arg(long, default_value_t = 30)]
         faster_key: u16,
@@ -144,6 +147,7 @@ mod macos {
                 pause: args.pause_key,
                 seek: args.seek_key,
                 step: args.step_key,
+                back: args.back_key,
                 faster: args.faster_key,
                 normal_speed: args.normal_speed_key,
             },
@@ -239,7 +243,7 @@ mod macos {
                 Measured::Clicks(metrics::clicks(&ran.shown, &ran.posted, &clip.keyframes()))
             }
             Scenario::Drag => Measured::Drag(metrics::drag(&ran.shown, &ran.posted)),
-            Scenario::HoldSeek | Scenario::HoldStep => {
+            Scenario::HoldSeek | Scenario::HoldStep | Scenario::HoldBack => {
                 Measured::Hold(metrics::hold(&ran.shown, &ran.posted, &clip.times()))
             }
             Scenario::Play => Measured::Play(metrics::playing(
