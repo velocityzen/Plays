@@ -42,6 +42,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "std",
     "CFArray",
     "CFCGTypes",
+    "CFDictionary",
     "CFNumber",
     "CFString",
 ] }
@@ -52,6 +53,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "CGDirectDisplay",
     "CGEventTypes",
     "CGRemoteOperation",
+    "CGSession",
     "CGWindow",
     "CGWindowLevel",
 ] }

@@ -135,6 +135,7 @@ mod macos {
             return Err("--player, --bar and --label are needed to run".to_owned());
         };
         screen_bench::player::permitted()?;
+        screen_bench::player::unlocked()?;
         fs::create_dir_all(&args.frames)
             .map_err(|err| format!("{}: {err}", args.frames.display()))?;
         let setup = Setup {
@@ -267,6 +268,8 @@ mod macos {
     ) -> Result<run::Ran, String> {
         let mut why = String::new();
         for _ in 0..TRIES {
+            // Locked meanwhile, none of it runs.
+            screen_bench::player::unlocked()?;
             eprintln!("{}: {}…", path.display(), scenario.name());
             match run::once(setup, path, clip, matcher, scenario)? {
                 Outcome::Measured(ran) => return Ok(ran),

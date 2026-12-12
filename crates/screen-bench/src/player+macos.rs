@@ -9,7 +9,10 @@ use std::ptr::{self, NonNull};
 
 use objc2_app_kit::NSRunningApplication;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType, CGPoint, CGSize};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
+};
+use objc2_core_graphics::CGSessionCopyCurrentDictionary;
 
 use crate::input::wait;
 
@@ -137,6 +140,39 @@ pub fn permitted() -> Result<(), String> {
     ))
 }
 
+/// Nothing runs with the session's screen locked: its windows can't be
+/// placed, brought to the front or taken. Said so, to unlock it.
+pub fn unlocked() -> Result<(), String> {
+    // SAFETY: the session's dictionary is keyed by strings.
+    let session = CGSessionCopyCurrentDictionary().map(|session| unsafe {
+        CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(session)
+    });
+    unlocked_in(session.as_deref())
+}
+
+/// As `unlocked`, the session's dictionary `session`, if there is one.
+fn unlocked_in(session: Option<&CFDictionary<CFString, CFType>>) -> Result<(), String> {
+    if session.is_some_and(locked) {
+        return Err("the screen is locked: unlock it and run again".to_owned());
+    }
+    Ok(())
+}
+
+/// Whether `session`, the session's dictionary, says its screen is locked.
+fn locked(session: &CFDictionary<CFString, CFType>) -> bool {
+    session
+        .get(&CFString::from_static_str("CGSSessionScreenIsLocked"))
+        .is_some_and(|value| {
+            let flag = value.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool);
+            let number = || {
+                (value.downcast_ref::<CFNumber>())
+                    .and_then(CFNumber::as_i64)
+                    .map(|number| number != 0)
+            };
+            flag.or_else(number).unwrap_or(false)
+        })
+}
+
 /// The process `pid`'s front window.
 fn front_window(pid: i32) -> Result<CFRetained<AXUIElement>, String> {
     // SAFETY: an element for a process, which may or may not be running.
@@ -180,3 +216,7 @@ fn set(element: &AXUIElement, name: &str, value: &CFType) -> Result<(), String> 
         Err(format!("{name} couldn't be set ({})", error.0))
     }
 }
+
+#[cfg(test)]
+#[path = "tests/player+macos.rs"]
+mod tests;

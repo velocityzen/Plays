@@ -286,43 +286,85 @@ impl Guard {
 /// player may size its window to the video once it has opened it.
 fn placed(started: &mut Started, setup: &Setup) -> Result<(Screen, Window), String> {
     shown_window(started)?;
-    let (width, height) = setup.window;
     let mut held = 0;
-    let mut why = String::new();
+    let mut why = Unplaced::Gone;
     let mut waited = 0.0;
     while waited < SHOW {
-        if let Err(err) = player::place(started.pid, AT, setup.window) {
-            why = format!("it couldn't be placed: {err}");
-        } else {
+        let placing = player::place(started.pid, AT, setup.window);
+        if placing.is_ok() {
             let _ = player::bring_to_front(started.pid);
         }
         wait(0.5);
         waited += 0.5;
         let screen = Screen::now()?;
-        match screen.window_of(started.pid, 200.0) {
-            None => why = "it went".to_owned(),
-            Some(window)
-                if (window.frame.width - width).abs() > 1.0
-                    || (window.frame.height - height).abs() > 1.0 =>
-            {
-                why = format!("it's {}×{}", window.frame.width, window.frame.height);
-            }
-            Some(_) if !player::is_in_front(started.pid) => why = "it isn't in front".to_owned(),
+        let window = screen.window_of(started.pid, 200.0);
+        let frame = window.as_ref().map(|window| window.frame);
+        let in_front = || player::is_in_front(started.pid);
+        match (unplaced(placing, frame, setup.window, in_front), window) {
             // Twice running, half a second apart.
-            Some(window) => {
+            (None, Some(window)) => {
                 held += 1;
                 if held == 2 {
                     return Ok((screen, window));
                 }
-                continue;
+            }
+            (unplaced, _) => {
+                why = unplaced.unwrap_or(Unplaced::Gone);
+                held = 0;
             }
         }
-        held = 0;
     }
-    Err(format!(
-        "the player's window couldn't be put in front at {width}×{height} ({why}): is the screen \
-         big enough?"
-    ))
+    Err(why.said(setup.window))
+}
+
+/// Why the player's window isn't where and as big as asked, in front.
+#[derive(Debug, PartialEq)]
+enum Unplaced {
+    Gone,
+    /// It couldn't be put there, Accessibility says why: with the screen
+    /// locked, say.
+    Failed(String),
+    /// It was put there, but is another size: one the screen can't hold,
+    /// or that the player gave it.
+    Sized(f64, f64),
+    Behind,
+}
+
+impl Unplaced {
+    /// It said, the window asked for `size`.
+    fn said(&self, (width, height): (f64, f64)) -> String {
+        let asked = format!("the player's window couldn't be put in front at {width}×{height}");
+        match self {
+            Self::Gone => format!("{asked}: it went"),
+            Self::Failed(why) => format!("{asked}: it couldn't be placed: {why}"),
+            Self::Sized(width, height) => {
+                format!("{asked} (it's {width}×{height}): is the screen big enough?")
+            }
+            Self::Behind => format!("{asked}: it isn't in front"),
+        }
+    }
+}
+
+/// Why the player's window isn't placed, from a look at it: what placing
+/// it said, the window's frame if there's one, the size asked for and
+/// whether the player is in front. None once it's placed: the window
+/// there as asked, whatever placing it said.
+fn unplaced(
+    placing: Result<(), String>,
+    frame: Option<Rect>,
+    (width, height): (f64, f64),
+    in_front: impl FnOnce() -> bool,
+) -> Option<Unplaced> {
+    let Some(frame) = frame else {
+        return Some(Unplaced::Gone);
+    };
+    let sized = (frame.width - width).abs() <= 1.0 && (frame.height - height).abs() <= 1.0;
+    match placing {
+        Err(why) if !sized => Some(Unplaced::Failed(why)),
+        _ if !sized => Some(Unplaced::Sized(frame.width, frame.height)),
+        _ if !in_front() => Some(Unplaced::Behind),
+        _ => None,
+    }
 }
 
 /// The player's window, once it shows one.
@@ -682,3 +724,7 @@ fn encoding() -> Option<String> {
         .next()
         .map(|cpu| format!("something else was encoding video ({ENCODER} at {cpu:.0}% CPU)"))
 }
+
+#[cfg(test)]
+#[path = "tests/run+macos.rs"]
+mod tests;
