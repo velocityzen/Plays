@@ -294,6 +294,24 @@ fn missing_fields_fall_back_to_defaults() {
 }
 
 #[test]
+fn video_decodes_at_full_resolution_unless_a_limit_is_picked() {
+    let full = Settings::default();
+    assert_eq!(full.max_resolution, MaxResolution::Original);
+    assert_eq!(full.max_resolution.short_side(), None);
+    let unsaid = Settings::load_from(&file("resolution-unsaid", "{}"));
+    assert_eq!(unsaid.max_resolution, MaxResolution::Original);
+    // One it can't read is Full too; one picked is kept.
+    let bad = file("resolution-bad", r#"{ "max_resolution": "p4320" }"#);
+    assert_eq!(
+        Settings::load_from(&bad).max_resolution,
+        MaxResolution::Original
+    );
+    let picked = file("resolution-picked", r#"{ "max_resolution": "p720" }"#);
+    let picked = Settings::load_from(&picked).max_resolution;
+    assert_eq!(picked.short_side(), Some(720));
+}
+
+#[test]
 fn the_screensaver_starts_after_five_minutes_and_a_minute_at_least() {
     let settings = Settings::default();
     assert!(settings.screensaver);

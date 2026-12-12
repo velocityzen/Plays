@@ -787,6 +787,8 @@ pub struct Settings {
     /// How blocks start deblocking video, every open one too as it
     /// changes; Video → Deblocking changes one.
     pub deblocking: Deblocking,
+    /// The most a block decodes its video to, Full by default; lower
+    /// limits save CPU and memory with many videos.
     pub max_resolution: MaxResolution,
     /// Decode video on the GPU when the hardware supports it.
     pub hardware_decoding: bool,
@@ -876,7 +878,7 @@ impl Default for Settings {
             upscaling: Upscaling::Smooth,
             deinterlace: false,
             deblocking: Deblocking::Off,
-            max_resolution: MaxResolution::P1080,
+            max_resolution: MaxResolution::Original,
             hardware_decoding: true,
             languages: Languages::default(),
             columns: 0,

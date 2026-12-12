@@ -1955,7 +1955,7 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     let fixture = crate::testing::fixture("clip-one-key.mp4");
     let mut player = Player::open(Source::File(fixture), None, prefetching());
     shown_till_landed(&mut player);
-    player.seek(3.0);
+    player.seek(0.4);
     shown_till_landed(&mut player);
     let busy = wait_until(Duration::from_secs(10), || {
         player.tick();
@@ -1963,13 +1963,14 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     });
     assert!(busy, "it prefetches, paused");
     let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted).unwrap();
-    assert_eq!((wanted.time, wanted.stream), (3.0, 0));
+    assert_eq!((wanted.time, wanted.stream), (0.4, 0));
 
-    // A seek to a frame not kept yet, the furthest from the playhead.
+    // A seek to a frame it doesn't reach, 5 s past the playhead and no
+    // keyframe, however much it's kept meanwhile.
     let cache = player.shared.cache().clone();
-    let gaps = cache.gaps(player.made(), 0.0, 6.0);
-    let &(a, b) = gaps.iter().max_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
-    player.seek((a + b) / 2.0);
+    let far = 5.7;
+    assert!(!cache.has(player.made(), far));
+    player.seek(far);
     assert!(player.is_seeking());
     assert_eq!(player.prefetch.as_ref().unwrap().wanted(), None, "at once");
     // Nor at a tick before it lands, decoding on to it from 0 s.
@@ -1983,7 +1984,7 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     shown_till_landed(&mut player);
     player.tick();
     let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted).unwrap();
-    assert_eq!(wanted.time, (a + b) / 2.0);
+    assert_eq!(wanted.time, far);
 
     // Playing: none, nor kept.
     player.play();
