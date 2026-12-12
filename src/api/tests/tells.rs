@@ -643,7 +643,7 @@ fn all_open(cx: &mut TestAppContext) -> bool {
             .flatten()
             .all(|player| {
                 let player = player.read(cx).player();
-                player.is_known() || player.error().is_some()
+                (player.is_known() && player.subtitles_settled()) || player.error().is_some()
             })
     })
 }

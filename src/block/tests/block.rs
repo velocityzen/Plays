@@ -20,7 +20,11 @@ pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> 
             .unwrap()
     };
     let known = testing::wait_until(cx, |cx| {
-        block(cx).is_some_and(|view| view.read_with(cx, |view, _| view.player().is_known()))
+        block(cx).is_some_and(|view| {
+            view.read_with(cx, |view, _| {
+                view.player().is_known() && view.player().subtitles_settled()
+            })
+        })
     });
     assert!(known, "it opens");
     block(cx).unwrap()
@@ -156,7 +160,8 @@ fn plays(
 ) -> (Option<usize>, Option<usize>, f64, f64) {
     let ready = testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
-            view.player().is_known() && view.knows_neighbors()
+            let player = view.player();
+            player.is_known() && player.subtitles_settled() && view.knows_neighbors()
         })
     });
     assert!(ready, "it opens");
@@ -620,7 +625,8 @@ fn opened_or_failed(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> E
     let done = testing::wait_until(cx, |cx| {
         block(cx).is_some_and(|view| {
             view.read_with(cx, |view, _| {
-                view.player().is_known() || view.player().error().is_some()
+                let player = view.player();
+                (player.is_known() && player.subtitles_settled()) || player.error().is_some()
             })
         })
     });

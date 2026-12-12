@@ -80,8 +80,8 @@ use audio::AudioDecoder;
 use decoders::Decoders;
 use demux::{Demuxer, Next, StopOnDrop, packet_time};
 use open::{
-    add_files, found, interrupt, look_for_files, media_info, media_start, open_audio,
-    open_best_video, recorder, start_demuxer, start_subtitles,
+    Looking, add_files, found, interrupt, look_for_files, media_info, media_start, open_audio,
+    open_best_video, recorder, start_demuxer, start_subtitles, waits_for_files,
 };
 use video::VideoDecoder;
 
@@ -336,6 +336,10 @@ struct Session<'a> {
     /// Timestamp of the start of the media, subtracted from every frame.
     /// Taken from the first packet when the container doesn't say.
     start_offset: Option<f64>,
+    /// Whether the captions found wait to be numbered, as tracks, until
+    /// the subtitles are picked: after the subtitle files beside it, which
+    /// may not be found yet, so they're numbered the same each time.
+    captions_wait: bool,
 }
 
 impl Session<'_> {
@@ -422,17 +426,24 @@ fn run(
     commands: &Receiver<Command>,
 ) -> Result<()> {
     // The subtitle files beside it are looked for, and opened, while it
-    // opens, and those added to it before: each can take a while.
-    let looking = look_for_files(source, &wanted.added);
+    // opens and plays, and those added to it before: each can take a
+    // while. Its own sound and picture don't wait for them, unless a file
+    // was added for its sound, which may be the one to play.
+    let ringing = Arc::clone(shared);
+    let looking = look_for_files(source, &wanted.added, move || ringing.ring());
     let recorded = Arc::new(AtomicBool::new(false));
     let input = open_input(source, options.max_short_side, interrupt(shared, &recorded))?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     let mut decoders = Decoders::new(&input, options, source);
-    if let Some(looking) = looking {
-        let found = found(&looking, || shared.stopped())?;
-        add_files(found, &mut tracks, &mut decoders);
-    }
+    let looking = match looking {
+        Some(looking) if waits_for_files(&wanted.added) => {
+            let found = found(&looking, || shared.stopped())?;
+            add_files(found, &mut tracks, &mut decoders);
+            None
+        }
+        looking => looking.map(|found| Looking::new(found, wanted.clone())),
+    };
     shared.number_tracks_from(decoders.streams.len() + decoders.files.len());
 
     let mut cover = open_best_video(&input, &mut decoders, options, source);
@@ -453,12 +464,16 @@ fn run(
     } else if cover.is_none() {
         shared.found_cover(None);
     }
-    start_subtitles(
-        wanted.subtitle_track(&tracks, decoders.selected(TrackKind::Audio)),
-        &mut decoders,
-        shared,
-        source,
-    );
+    // Picked once the files it's looking for are found, if it is.
+    if looking.is_none() {
+        let audio = decoders.selected(TrackKind::Audio);
+        start_subtitles(
+            wanted.subtitle_track(&tracks, audio),
+            &mut decoders,
+            shared,
+            &name,
+        );
+    }
 
     // A live stream's time starts where it was opened, not where what its
     // server keeps does: taken from its first packet.
@@ -473,6 +488,9 @@ fn run(
     if let Some(audio) = &mut decoders.audio {
         audio.due_from_the_start = start_offset.is_some();
     }
+    if looking.is_none() {
+        shared.settle_subtitles();
+    }
 
     let mut session = Session {
         shared,
@@ -482,6 +500,7 @@ fn run(
         settled: true,
         scrub: false,
         start_offset,
+        captions_wait: looking.is_some(),
     };
     shared.reset_queues(session.serial);
 
@@ -505,7 +524,7 @@ fn run(
         &mut session,
         shared,
         &mut decoders,
-        &mut cover,
+        (&mut cover, looking),
         &demuxer,
         commands,
     );
@@ -515,12 +534,13 @@ fn run(
 /// Decode what `demuxer` reads into `decoders`, and `cover`'s picture, as
 /// `commands` say, until they stop: picking tracks, seeking and settling,
 /// a packet for each queue with room, then waiting when nothing came of
-/// it for as long as there's sound to play.
+/// it for as long as there's sound to play. The files `looking` finds are
+/// added as they are, the subtitles to show picked then.
 fn decode_until_stopped(
     session: &mut Session,
     shared: &Arc<Shared>,
     decoders: &mut Decoders,
-    cover: &mut Option<VideoDecoder>,
+    (cover, mut looking): (&mut Option<VideoDecoder>, Option<Looking>),
     demuxer: &Demuxer,
     commands: &Receiver<Command>,
 ) {
@@ -535,6 +555,17 @@ fn decode_until_stopped(
         let Some(Received { seek, selects }) = receive(commands) else {
             return;
         };
+        if let Some(files) = &mut looking {
+            if files.look(decoders, demuxer, shared, session) {
+                looking = None;
+            }
+            // Captions found are numbered after the files, once the
+            // subtitles are picked.
+            if session.captions_wait && !looking.as_ref().is_some_and(Looking::picking) {
+                session.captions_wait = false;
+                list_captions(decoders, session);
+            }
+        }
         decoders.start = session.start_offset();
         shared.set_start_offset(session.start_offset);
         for select in selects {
@@ -811,6 +842,16 @@ fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Ses
         decoded.push(cue)
     });
     queue_cues(decoded, session);
+    if !session.captions_wait {
+        list_captions(decoders, session);
+    }
+}
+
+/// Number and list the kinds of captions found, as tracks.
+fn list_captions(decoders: &mut Decoders, session: &Session) {
+    let Some(captions) = decoders.captions.as_mut() else {
+        return;
+    };
     while let Some((index, kind)) = captions.number(|| session.shared.number_track()) {
         let track = Track::captions(index, captions.video, kind);
         session.shared.update_info(|info| info.tracks.push(track));

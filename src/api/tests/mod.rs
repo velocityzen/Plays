@@ -290,9 +290,10 @@ fn open(
         TestAppContext::update(cx, |cx| {
             let players = window.read(cx).unwrap().players();
             players.len() == files.len()
-                && players
-                    .iter()
-                    .all(|player| player.read(cx).player().is_known())
+                && players.iter().all(|player| {
+                    let player = player.read(cx).player();
+                    player.is_known() && player.subtitles_settled()
+                })
         })
     });
     assert!(opened, "the files didn't open");

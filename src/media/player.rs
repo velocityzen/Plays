@@ -382,6 +382,12 @@ impl Player {
         self.shared.info().is_some()
     }
 
+    /// Whether the subtitles it opens with are picked: once the subtitle
+    /// files beside it are found, after it's known.
+    pub fn subtitles_settled(&self) -> bool {
+        self.shared.subtitles_settled()
+    }
+
     /// Pictures of the frames of the video track that plays, for where
     /// the pointer is along the seek bar, once that's known: none for a
     /// stream, nor without video.

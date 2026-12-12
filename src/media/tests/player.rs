@@ -807,7 +807,7 @@ fn shown_half_way(path: &Path) -> (String, Vec<(Placement, Option<Line>)>) {
     let mut player = Player::open(Source::File(path.to_owned()), None, options(false, false));
     assert!(wait_until(Duration::from_secs(5), || {
         player.tick();
-        player.info().is_some()
+        player.info().is_some() && player.subtitles_settled()
     }));
     let info = player.info().unwrap();
     let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
@@ -2203,4 +2203,29 @@ fn previews_stop_once_the_player_is_let_go_of() {
         !previews.is_running() && !previews.holds_decoder()
     });
     assert!(stopped, "still previewing");
+}
+
+#[test]
+fn a_file_sought_as_it_opens_shows_the_frame_sought_first() {
+    // As a block resumes one: opened, then sought at once, between
+    // clip.mp4's keyframes at 0 and 1 s, its frames 0.04 s apart.
+    for autoplay in [false, true] {
+        let source = Source::File(crate::testing::fixture("clip.mp4"));
+        let mut player = Player::open(source, None, options(autoplay, false));
+        player.seek(1.5);
+        let mut first = None;
+        let shown = wait_until(Duration::from_secs(10), || {
+            player.tick();
+            first = first.or(player.frame_pts());
+            first.is_some()
+        });
+        assert!(shown, "no frame shown");
+        let first = first.unwrap();
+        // The frame there, or playing, one a tick on from it.
+        let frames = if autoplay { 1.48..1.53 } else { 1.48..1.49 };
+        assert!(
+            frames.contains(&first),
+            "first showed {first}, playing: {autoplay}"
+        );
+    }
 }

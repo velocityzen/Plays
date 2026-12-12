@@ -61,8 +61,9 @@ pub(in crate::block) struct NextCast {
 }
 
 impl Block {
-    /// Go on casting to `device` once the file just opened is known, or
-    /// has failed to open, from where it is then.
+    /// Go on casting to `device` once the file just opened is known, with
+    /// the subtitles it opens with picked, as they go along; or has failed
+    /// to open; from where it is then.
     pub(in crate::block) fn cast_once_known(
         &mut self,
         device: Device,
@@ -73,7 +74,8 @@ impl Block {
             loop {
                 let known = this.update(cx, |this, cx| {
                     let player = this.playback.local();
-                    if !player.is_known() && player.error().is_none() {
+                    let known = player.is_known() && player.subtitles_settled();
+                    if !known && player.error().is_none() {
                         return false;
                     }
                     if let Some(next) = this.playback.next_cast.take() {

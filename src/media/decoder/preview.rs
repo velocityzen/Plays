@@ -553,6 +553,7 @@ impl Work {
             settled: true,
             scrub: true,
             start_offset: Some(ask.start),
+            captions_wait: false,
         };
         if self.goes_on_to(target) {
             self.decoder.retarget();

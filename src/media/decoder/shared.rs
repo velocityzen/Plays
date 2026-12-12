@@ -121,6 +121,9 @@ pub struct Shared {
     /// The index the next track found or added takes: after the file's
     /// streams and the subtitle files beside it, once it's open.
     next_track: AtomicUsize,
+    /// Whether the subtitles it opens with are picked: once the subtitle
+    /// files beside it are found, or they've been waited for long enough.
+    subtitles_settled: AtomicBool,
     /// Frames decoded while paused, to show again without decoding.
     cache: Arc<FrameCache>,
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
@@ -165,6 +168,7 @@ impl Shared {
             wake: Doorbell::default(),
             picks: Default::default(),
             next_track: AtomicUsize::new(0),
+            subtitles_settled: AtomicBool::new(false),
             cache: Arc::new(FrameCache::new(CACHE_BYTES)),
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
         }
@@ -257,6 +261,23 @@ impl Shared {
         let info = info.as_mut().filter(|info| info.selected(kind) != index)?;
         Arc::make_mut(info).select(kind, index);
         Some(self.picks[pick_slot(kind)].fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Note the subtitles it opens with picked.
+    pub(super) fn settle_subtitles(&self) {
+        self.subtitles_settled.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the subtitles it opens with are picked.
+    pub fn subtitles_settled(&self) -> bool {
+        self.subtitles_settled.load(Ordering::Relaxed)
+    }
+
+    /// Whether subtitles, or how they show, have been picked since it
+    /// opened.
+    pub(super) fn subtitles_picked(&self) -> bool {
+        let _info = self.info.lock();
+        self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != 0
     }
 
     /// Say the subtitles playing show their forced events `alone`, or all

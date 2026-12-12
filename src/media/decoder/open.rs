@@ -6,9 +6,9 @@ use std::ffi::CStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use ffmpeg::format::stream::Disposition;
@@ -24,18 +24,22 @@ use super::demux::{
     Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
 };
 use super::video::VideoDecoder;
-use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Shared, guarded, hls, timeshift};
-use crate::media::added::Added;
+use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, hls, timeshift};
+use crate::media::added::{Added, AddedKind};
 use crate::media::chapters::Chapter;
 use crate::media::details::{AudioDetails, ContainerDetails, VideoDetails};
 use crate::media::external;
-use crate::media::picking::Showing;
+use crate::media::picking::{Showing, Wanted};
 use crate::media::source::Source;
 use crate::media::tracks::{Track, TrackKind};
 
 /// How often waiting for the subtitle files beside a file checks it's
 /// still open: a share that's stopped answering may keep them for ever.
 const SUBTITLE_FILES_WAIT: Duration = Duration::from_millis(50);
+/// How long the subtitles to show are picked within, the subtitle files
+/// beside it found or not, as they may be those to show: as long as a
+/// share may take to answer, though one may never.
+const PICK_WAIT: Duration = Duration::from_secs(5);
 
 /// Open the file or stream; network reads give up once `stop` says so. An
 /// HLS master playlist is cut down to the variant that plays within
@@ -74,8 +78,12 @@ fn open(
 
 /// Look for the subtitle files beside a file, and open the files `added`
 /// to it before, on a thread of their own, which says what it found: their
-/// tracks, in turn.
-pub(super) fn look_for_files(source: &Source, added: &[Added]) -> Option<Receiver<Vec<Track>>> {
+/// tracks, in turn; and `ring`s once it has.
+pub(super) fn look_for_files(
+    source: &Source,
+    added: &[Added],
+    ring: impl FnOnce() + Send + 'static,
+) -> Option<Receiver<Vec<Track>>> {
     let video = match source {
         Source::File(path) => Some(path.clone()),
         Source::Url(_) if added.is_empty() => return None,
@@ -90,7 +98,8 @@ pub(super) fn look_for_files(source: &Source, added: &[Added]) -> Option<Receive
             for added in &added {
                 tracks.extend(added.tracks(video.as_deref()));
             }
-            found.send(tracks).ok()
+            found.send(tracks).ok();
+            ring();
         })
         .inspect_err(|err| log::warn!("{source}: not looking for subtitle files: {err}"))
         .ok()
@@ -109,6 +118,99 @@ pub(super) fn found<T>(looking: &Receiver<T>, stopped: impl Fn() -> bool) -> Res
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+/// Whether it waits for the files `added` to it before as it opens: where
+/// one was added for its sound, which may be the sound to play.
+pub(super) fn waits_for_files(added: &[Added]) -> bool {
+    added.iter().any(|added| added.kind == AddedKind::Audio)
+}
+
+/// The subtitle files beside it, and those added to it before, looked for
+/// while it plays (`look_for_files`): their tracks added after those it
+/// has, and the subtitles to show picked as `wanted` says once they're
+/// found, or once it's waited `PICK_WAIT` for them.
+pub(super) struct Looking {
+    found: Receiver<Vec<Track>>,
+    wanted: Wanted,
+    /// When the subtitles are picked by, found or not; none once they are.
+    pick_by: Option<Instant>,
+}
+
+impl Looking {
+    pub(super) fn new(found: Receiver<Vec<Track>>, wanted: Wanted) -> Self {
+        Self {
+            found,
+            wanted,
+            pick_by: Some(Instant::now() + PICK_WAIT),
+        }
+    }
+
+    /// Whether the subtitles to show are yet to be picked.
+    pub(super) fn picking(&self) -> bool {
+        self.pick_by.is_some()
+    }
+
+    /// Add the tracks found, if they are, to those it has; and pick the
+    /// subtitles to show once they are, or once it's waited long enough
+    /// for them, as a pick of them plays: from the packets kept of them.
+    /// Whether it's done looking.
+    pub(super) fn look(
+        &mut self,
+        decoders: &mut Decoders,
+        demuxer: &Demuxer,
+        shared: &Arc<Shared>,
+        session: &Session,
+    ) -> bool {
+        let name = session.name;
+        let found = match self.found.try_recv() {
+            Ok(found) => found,
+            // It failed, finding nothing.
+            Err(TryRecvError::Disconnected) => Vec::new(),
+            Err(TryRecvError::Empty) => {
+                if self.pick_by.is_some_and(|by| Instant::now() >= by) {
+                    log::info!(
+                        "{name}: picking its subtitles before the subtitle files beside it are found"
+                    );
+                    self.pick(decoders, demuxer, shared, session);
+                }
+                return false;
+            }
+        };
+        let mut found = found;
+        found.retain(|track| track.file.is_some());
+        if shared.add_tracks(&mut found) {
+            decoders.add(&found);
+        }
+        if self.picking() {
+            self.pick(decoders, demuxer, shared, session);
+        }
+        true
+    }
+
+    /// Show the subtitles `wanted` picks from those it has, unless others
+    /// have been picked since it opened.
+    fn pick(
+        &mut self,
+        decoders: &mut Decoders,
+        demuxer: &Demuxer,
+        shared: &Arc<Shared>,
+        session: &Session,
+    ) {
+        self.pick_by = None;
+        let audio = decoders.selected(TrackKind::Audio);
+        let showing = (shared.info())
+            .filter(|_| !shared.subtitles_picked())
+            .and_then(|info| self.wanted.subtitle_track(&info.tracks, audio));
+        if let Some(Showing { index, forced }) = showing {
+            let index = Some(index);
+            decoders.switch(TrackKind::Subtitle, index, 0, demuxer, shared, session);
+            if forced {
+                decoders.show_forced(true, 0, demuxer, shared, session.name);
+            }
+        }
+        shared.settle_subtitles();
     }
 }
 
@@ -206,7 +308,7 @@ pub(super) fn start_subtitles(
     showing: Option<Showing>,
     decoders: &mut Decoders,
     shared: &Arc<Shared>,
-    source: &Source,
+    name: &str,
 ) {
     if let Some(Showing { index, forced }) = showing {
         decoders.forced_alone = forced;
@@ -218,7 +320,7 @@ pub(super) fn start_subtitles(
             Ok(())
         });
         if let Err(err) = started {
-            log::warn!("{source}: skipping subtitles: {err:#}");
+            log::warn!("{name}: skipping subtitles: {err:#}");
         }
     }
 }

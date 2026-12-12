@@ -346,7 +346,7 @@ fn opened(path: PathBuf) -> (Player, Arc<Mixer>) {
     );
     assert!(wait_until(Duration::from_secs(5), || {
         player.tick();
-        player.info().is_some()
+        player.info().is_some() && player.subtitles_settled()
     }));
     (player, mixer)
 }
@@ -1388,7 +1388,7 @@ fn opened_wanting(wanted: Wanted, mixer: &Arc<Mixer>) -> (Player, Option<usize>,
     );
     assert!(wait_until(Duration::from_secs(5), || {
         player.tick();
-        player.frame_pts().is_some()
+        player.frame_pts().is_some() && player.subtitles_settled()
     }));
     let info = player.info().unwrap();
     let (audio, subtitles) = (info.audio_track, info.subtitle_track);
@@ -1509,7 +1509,7 @@ fn where_nothing_else_shows_the_audios_pictures_show_their_forced_events_alone()
         );
         assert!(wait_until(Duration::from_secs(5), || {
             player.tick();
-            player.frame_pts().is_some()
+            player.frame_pts().is_some() && player.subtitles_settled()
         }));
         player
     };
@@ -1987,7 +1987,7 @@ fn plays_subtitle_files_beside_the_video() {
     let mut player = Player::open(Source::File(path), None, options(false, false));
     assert!(wait_until(Duration::from_secs(5), || {
         player.tick();
-        player.frame_pts().is_some()
+        player.frame_pts().is_some() && player.subtitles_settled()
     }));
 
     let info = player.info().unwrap();
@@ -2142,7 +2142,13 @@ fn each_language_of_a_sami_file_beside_the_video_shows_its_own() {
 
 /// A 10-second video, `clip.mkv`, with `files` beside it (name and what it
 /// says), in a folder of the test's own, `dir`.
-fn video_with_subtitle_files(dir: &str, files: &[(&str, &str)]) -> PathBuf {
+/// Have the subtitle file at `path` take `took` longer to open, as on a
+/// share far away.
+pub(crate) fn slow_to_open(path: PathBuf, took: Duration) {
+    external::slow::TO_OPEN.lock().unwrap().push((path, took));
+}
+
+pub(super) fn video_with_subtitle_files(dir: &str, files: &[(&str, &str)]) -> PathBuf {
     let clip = media(
         &format!("{dir}/clip.mkv"),
         &[
@@ -2259,70 +2265,6 @@ fn subtitles_that_cant_play_leave_those_that_played() {
         "put back"
     );
     assert_eq!(subtitle_text(&player), ["Hello"]);
-}
-
-#[test]
-fn opens_before_its_subtitle_files_are_read() {
-    let files = [
-        ("clip.en.srt", "Hello"),
-        ("clip.fr.srt", "Bonjour"),
-        ("clip.it.srt", "Ciao"),
-    ];
-    let path = video_with_subtitle_files("slow-to-open", &files);
-    let first_frame = |player: &mut Player| {
-        wait_until(Duration::from_secs(10), || {
-            player.tick();
-            player.frame_pts().is_some()
-        })
-    };
-    // How long the first frame takes on this machine, its files quick.
-    let start = Instant::now();
-    let mut quick = Player::open(Source::File(path.clone()), None, options(false, false));
-    assert!(first_frame(&mut quick));
-    let usual = start.elapsed();
-    drop(quick);
-    // Each takes a second to open, as on a share far away, and the one
-    // shown three to read.
-    for (name, _) in files {
-        let file = path.with_file_name(name);
-        let took = Duration::from_secs(1);
-        external::slow::TO_OPEN.lock().unwrap().push((file, took));
-    }
-    let english = path.with_file_name("clip.en.srt");
-    let took = Duration::from_secs(3);
-    external::slow::TO_READ
-        .lock()
-        .unwrap()
-        .push((english, took));
-
-    let start = Instant::now();
-    let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(first_frame(&mut player));
-    // Not two of those seconds later, as waiting on the files would be.
-    let took = start.elapsed();
-    assert!(
-        took < usual + Duration::from_millis(1900),
-        "the first frame took {took:?}, {usual:?} with its files quick"
-    );
-    let info = player.info().unwrap();
-    let subtitles: Vec<_> = info.tracks(TrackKind::Subtitle).collect();
-    assert_eq!(subtitles.len(), 3);
-    // English, the first by name.
-    assert_eq!(
-        info.subtitle_track,
-        Some(subtitles[0].index),
-        "shown from the start"
-    );
-
-    player.seek(1.0);
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            subtitle_text(&player) == ["Hello"]
-        }),
-        "showing {:?} once it was read",
-        subtitle_text(&player)
-    );
 }
 
 /// A second of sound, `dir/tone.m4a` in `plays-tests`, with a picture of

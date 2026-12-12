@@ -89,10 +89,10 @@ pub(super) fn open(
         let known = window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks().len() == files.len()
-                    && player_window
-                        .blocks()
-                        .iter()
-                        .all(|block| block.read(cx).player().is_known())
+                    && player_window.blocks().iter().all(|block| {
+                        let player = block.read(cx).player();
+                        player.is_known() && player.subtitles_settled()
+                    })
             })
             .unwrap();
         known && (!playing || testing::all_started(window, files.len(), cx))

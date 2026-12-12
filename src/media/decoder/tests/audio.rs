@@ -41,6 +41,7 @@ pub(super) fn session(shared: &Shared) -> Session<'_> {
         settled: true,
         scrub: false,
         start_offset: None,
+        captions_wait: false,
     }
 }
 

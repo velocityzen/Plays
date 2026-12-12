@@ -11,9 +11,9 @@
 //! 1, or 0 when all went well. `plays --smoke list` lists them.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Keystroke, Pixels, Size, px, size};
@@ -26,6 +26,7 @@ use crate::media::Source;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
+use crate::progress;
 use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Save, Settings};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
@@ -55,6 +56,14 @@ const FRAME: f64 = 1.0 / 25.0;
 /// up as it opens.
 #[cfg(target_os = "macos")]
 const HELD_UP: Duration = Duration::from_millis(600);
+
+/// When the process started, for the times a scenario says.
+pub static LAUNCHED: OnceLock<Instant> = OnceLock::new();
+/// How often a scenario timing something looks.
+const TIMING: Duration = Duration::from_millis(2);
+/// Where a file is left to resume, as a share of it: clip.mp4's 2 s at
+/// 1.5, between its keyframes.
+const LEFT_AT: f64 = 0.75;
 
 /// Error records logged so far, from any crate.
 static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -112,10 +121,13 @@ pub enum Scenario {
     /// A video playing on while each dialog that adds to a block opens and
     /// closes, which holds the main thread up; macOS only.
     AddDialogs,
+    /// A video opened, closed partway and opened again, showing first the
+    /// frame where it was left; how long each took said.
+    Resume,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -133,6 +145,7 @@ impl Scenario {
         Self::EditingKeys,
         Self::HeldUp,
         Self::AddDialogs,
+        Self::Resume,
     ];
 
     pub fn name(self) -> &'static str {
@@ -154,6 +167,7 @@ impl Scenario {
             Self::EditingKeys => "editing-keys",
             Self::HeldUp => "held-up",
             Self::AddDialogs => "add-dialogs",
+            Self::Resume => "resume",
         }
     }
 
@@ -349,6 +363,7 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::Windows => windows(cx).await,
             Scenario::Cli => cli(cx).await,
             Scenario::NextEpisode => next_episode(cx).await,
+            Scenario::Resume => resume(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::HelpMenu => help_menu(cx).await,
             #[cfg(target_os = "macos")]
@@ -409,6 +424,101 @@ async fn first_open(cx: &mut AsyncApp) -> Result<(), String> {
     }
     check_playing(cx).await?;
     check_route(cx)
+}
+
+/// `PLAYS_SMOKE_FILE`, to time it, or clip.mp4, opened into the window,
+/// closed `LEFT_AT` of the way in and opened again, which shows the frame
+/// there first. Says how long after the process started the window was
+/// made, and how long after each was asked to open its first picture
+/// showed.
+async fn resume(cx: &mut AsyncApp) -> Result<(), String> {
+    let path =
+        std::env::var_os("PLAYS_SMOKE_FILE").map_or_else(|| fixture("clip.mp4"), PathBuf::from);
+    cx.update(|cx| {
+        Settings::update(cx, Save::Later, |settings| {
+            settings.resume_files = true;
+            settings.loop_by_default = false;
+            // Paused, the frame shown first stays to be seen.
+            settings.autoplay = false;
+        })
+    })
+    .map_err(|_| "the app went away")?;
+    let launched = LAUNCHED.get().copied().unwrap_or_else(Instant::now);
+    timed(cx, "the window", |cx| in_front(cx).is_ok()).await?;
+    let window = launched.elapsed();
+
+    let (first, _, duration, frame) = open_timed(cx, &path).await?;
+    let at = duration * LEFT_AT;
+    press(cx, "secondary-w")?;
+    wait_for(cx, "⌘W to close the block", |cx| players(cx).is_empty()).await?;
+    let note = progress::Note {
+        file: path.clone(),
+        position: at,
+        duration,
+        kept: progress::Kept::default(),
+    };
+    cx.update(|cx| progress::note([note], false, cx))
+        .map_err(|_| "the app went away")?;
+
+    let (resumed, shown, ..) = open_timed(cx, &path).await?;
+    let ms = |took: Duration| took.as_secs_f64() * 1000.0;
+    println!(
+        "smoke resume: {}: window {:.0} ms in; first picture {:.0} ms after opening; resumed at \
+         {at:.3}s, its first picture {:.0} ms after opening, at {shown:.3}s",
+        path.display(),
+        ms(window),
+        ms(first),
+        ms(resumed),
+    );
+    // The frame there, not one before it, nor any after.
+    if shown > at + SAME_FRAME || at - shown >= frame - SAME_FRAME {
+        return Err(format!("resumed at {at:.3}s, it first showed {shown:.3}s"));
+    }
+    Ok(())
+}
+
+/// Open `path` into the window, and wait for its first picture: how long
+/// after it was asked to that showed, when it shows, how long it is and
+/// how long a frame of it is.
+async fn open_timed(cx: &mut AsyncApp, path: &Path) -> Result<(Duration, f64, f64, f64), String> {
+    let asked = Instant::now();
+    let source = Source::from_arg(path.to_path_buf());
+    cx.update(|cx| {
+        in_front(cx)?
+            .update(cx, |player_window, _, cx| {
+                player_window.open_sources(vec![source], cx)
+            })
+            .map_err(|_| "the window went away".to_string())
+    })
+    .map_err(|_| "the app went away")??;
+    let shows = |cx: &mut App| players(cx).first()?.read(cx).player().frame_pts();
+    timed(cx, "its first picture", |cx| shows(cx).is_some()).await?;
+    let took = asked.elapsed();
+    let (shown, duration, rate) = cx
+        .update(|cx| {
+            let player = players(cx).first()?.read(cx).player();
+            let info = player.info()?;
+            Some((shows(cx)?, info.duration?, info.frame_rate?))
+        })
+        .map_err(|_| "the app went away")?
+        .ok_or("it has no picture, length or frame rate")?;
+    Ok((took, shown, duration, 1.0 / rate))
+}
+
+/// Wait for `done`, looking every `TIMING`.
+async fn timed(
+    cx: &mut AsyncApp,
+    what: &str,
+    mut done: impl FnMut(&mut App) -> bool,
+) -> Result<(), String> {
+    let deadline = Instant::now() + WAIT;
+    while !cx.update(&mut done).map_err(|_| "the app went away")? {
+        if Instant::now() > deadline {
+            return Err(format!("waited {WAIT:?} for {what}"));
+        }
+        sleep(cx, TIMING).await;
+    }
+    Ok(())
 }
 
 async fn several(cx: &mut AsyncApp) -> Result<(), String> {

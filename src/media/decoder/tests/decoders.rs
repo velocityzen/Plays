@@ -111,6 +111,7 @@ fn a_files_sound_playing_leaves_the_videos_own_unread() {
         settled: true,
         scrub: false,
         start_offset: None,
+        captions_wait: false,
     };
 
     decoders.switch(

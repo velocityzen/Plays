@@ -18,6 +18,8 @@ use crate::block::CAST_POLL;
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::{Load, State};
 use crate::cast::{Casting, Device, Protocol, Shows};
+use crate::media::tests::made::in_own_folder;
+use crate::media::tests::slow_to_open;
 use crate::media::tracks::TrackKind;
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
@@ -816,6 +818,31 @@ fn the_next_file_goes_to_the_device_with_the_subtitles_beside_it(cx: &mut TestAp
         view.read_with(&cx, |view, _| view.casting().cloned()),
         Some(tv)
     );
+}
+
+#[gpui::test]
+fn the_next_file_goes_to_the_device_once_the_subtitles_beside_it_are_found(
+    cx: &mut TestAppContext,
+) {
+    // In a folder of its own, its subtitles on a share slow to answer.
+    let srt = std::fs::read(testing::fixture("clip.srt")).unwrap();
+    let next = in_own_folder(
+        &testing::fixture("clip.mp4"),
+        "cast-slow-beside",
+        &[("clip.srt", srt)],
+    );
+    let first = next.with_file_name("clip-subs.mkv");
+    std::fs::copy(testing::fixture("clip-subs.mkv"), &first).unwrap();
+    slow_to_open(next.with_file_name("clip.srt"), Duration::from_secs(1));
+    let (window, mut cx, fake, tv) = start(cx, first.to_str().unwrap(), false);
+    let view = block(window, &cx);
+    cast(window, &mut cx, &fake, &tv);
+    open_neighbor(&view, &mut cx, 1);
+    wait(&mut cx, "the next file to load there", |_| {
+        loads(&fake, &tv).len() == 2
+    });
+    let next = loads(&fake, &tv).remove(1);
+    assert!(next.subtitles.is_some(), "clip.srt didn't go along");
 }
 
 #[gpui::test]

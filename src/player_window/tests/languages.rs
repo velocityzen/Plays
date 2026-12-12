@@ -152,7 +152,9 @@ fn a_file_played_instead_opens_with_its_own_tracks(cx: &mut TestAppContext) {
     let play_instead = |file: &str, cx: &mut VisualTestContext| {
         block.update(cx, |view, cx| view.play_instead(fixture(file), cx));
         let known = testing::wait_until(cx, |cx| {
-            block.read_with(cx, |view, _| view.player().is_known())
+            block.read_with(cx, |view, _| {
+                view.player().is_known() && view.player().subtitles_settled()
+            })
         });
         assert!(known, "{file} didn't open");
         playing(&block, cx)

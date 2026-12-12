@@ -32,6 +32,8 @@ use gpui::Application;
 use crate::media::Source;
 
 fn main() {
+    #[cfg(feature = "smoke")]
+    app::smoke::LAUNCHED.get_or_init(std::time::Instant::now);
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     #[cfg(feature = "smoke")]
     let (smoke, args) = app::smoke::from_args(args);

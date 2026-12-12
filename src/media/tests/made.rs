@@ -193,7 +193,10 @@ pub fn in_own_folder(clip: &Path, test: &str, files: &[(&str, impl AsRef<[u8]>)]
     let folder = crate::files::test_folder(test);
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(clip.file_name().unwrap());
-    fs::hard_link(clip, &path).unwrap();
+    // Copied where it's on another disk, as a fixture may be.
+    (fs::hard_link(clip, &path))
+        .or_else(|_| fs::copy(clip, &path).map(drop))
+        .unwrap();
     for (name, contents) in files {
         fs::write(folder.join(name), contents).unwrap();
     }

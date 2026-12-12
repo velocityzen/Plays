@@ -62,6 +62,7 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
         settled: true,
         scrub: true,
         start_offset: None,
+        captions_wait: false,
     };
 
     for time in [25.0, 3.0] {
