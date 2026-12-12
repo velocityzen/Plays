@@ -688,6 +688,11 @@ pub mod controls {
     /// How far above a slider its tip is: over the seek bar, a little above
     /// the controls' panel.
     pub const SLIDER_TIP_GAP: Pixels = px(12.);
+    /// Between what shows over a slider's tip and the tip.
+    pub const SLIDER_OVER_TIP_GAP: Pixels = px(6.);
+    /// How far across the longer side of the picture of a frame over the
+    /// seek bar's tip is: half its pixels on a Retina screen.
+    pub const SEEK_PICTURE: Pixels = px(192.);
     /// A switch.
     pub const SWITCH: [Size<Pixels>; 3] = [
         size(px(28.), px(16.)),

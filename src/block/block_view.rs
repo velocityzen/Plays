@@ -461,6 +461,7 @@ impl BlockView {
             panic!("{why}");
         }
         self.take_tick(window, cx);
+        self.controls.seek_picture.settle(&self.graveyard);
         self.note_see_through(cx);
         // Bars hidden aren't drawn, so the mouse isn't over them, and no
         // menu is open from them.
@@ -625,9 +626,9 @@ impl BlockView {
         let header = shown
             .top_bar
             .then(|| BlockHeaderView::render(self, block, reveal, info, window, cx));
-        let controls = shown
-            .controls
-            .then(|| self.controls.render(block, reveal, info, theme, window, cx));
+        let controls = shown.controls.then(|| {
+            (self.controls).render(block, reveal, info, theme, &self.graveyard, window, cx)
+        });
         // Presses on the bars mustn't reach the surface underneath (which
         // expands the block and drags it), but they can't `occlude()`
         // either: an occluding child stops its parent counting as hovered,

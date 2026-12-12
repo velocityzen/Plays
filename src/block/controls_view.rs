@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 use super::block::Block;
 use super::block_view::{BlockView, Reveal};
+use super::graveyard::Graveyard;
+use super::seek_picture::SeekPicture;
 use super::time_view::{Place, behind_label, seek_tip, time_label};
 use super::tracks::has_track_choice;
 use crate::media::chapters::{self, Chapter};
@@ -193,6 +195,8 @@ pub struct BlockControlsView {
     /// The mouse is over them, which keeps them showing while it rests
     /// there.
     pub(super) hovered: bool,
+    /// The picture of the frame where the mouse is along the seek bar.
+    pub(super) seek_picture: SeekPicture,
 }
 
 impl BlockControlsView {
@@ -216,13 +220,16 @@ impl BlockControlsView {
         self.time_menu.set_open(false, cx);
     }
 
-    /// The controls of `block`.
+    /// The controls of `block`; pictures they no longer draw are buried
+    /// in `graveyard`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render(
         &self,
         block: &Block,
         reveal: &Reveal,
         info: Option<&MediaInfo>,
         theme: &Theme,
+        graveyard: &Graveyard,
         window: &Window,
         cx: &Context<BlockView>,
     ) -> Div {
@@ -252,6 +259,12 @@ impl BlockControlsView {
             _ => Vec::new(),
         };
         let tip = seek_tip(block, duration, cx);
+        let over_tip = (!live)
+            .then(|| {
+                let dragging = self.seek_drag.clone();
+                (self.seek_picture).over_tip(block, duration, dragging, graveyard.clone())
+            })
+            .flatten();
         let play_icon = if block.is_playing() {
             "pause"
         } else if block.has_ended() {
@@ -282,7 +295,13 @@ impl BlockControlsView {
                     .flex_col()
                     .gap(CONTROLS_GAP)
                     .when(!live, |this| {
-                        this.child(self.render_seek_bar(progress, notches, tip, theme, cx))
+                        this.child(self.render_seek_bar(
+                            progress,
+                            notches,
+                            (tip, over_tip),
+                            theme,
+                            cx,
+                        ))
                     })
                     .child(
                         div()
@@ -305,12 +324,16 @@ impl BlockControlsView {
     }
 
     /// The seek bar, with a notch where each chapter starts, and the time
-    /// under the mouse, with the name of its chapter.
+    /// under the mouse, with the name of its chapter, under a picture of
+    /// the frame there.
     fn render_seek_bar(
         &self,
         progress: f32,
         notches: Vec<f32>,
-        tip: Option<impl Fn(f32) -> Option<SharedString> + 'static>,
+        (tip, over_tip): (
+            Option<impl Fn(f32) -> Option<SharedString> + 'static>,
+            Option<impl Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>,
+        ),
         theme: &Theme,
         cx: &Context<BlockView>,
     ) -> Div {
@@ -320,6 +343,7 @@ impl BlockControlsView {
                 .fill(theme.accent)
                 .notches(notches)
                 .when_some(tip, Slider::tip)
+                .when_some(over_tip, Slider::over_tip)
                 .on_change(cx.listener(BlockView::on_seek)),
         )
     }

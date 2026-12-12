@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Corner, CursorStyle, DispatchPhase, ElementId, Entity, Hitbox, HitboxBehavior, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    AnyElement, App, Corner, CursorStyle, DispatchPhase, ElementId, Entity, Hitbox, HitboxBehavior,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, SharedString, Window, anchored, canvas, deferred, div, px, relative,
 };
 
@@ -12,7 +12,7 @@ use super::{ComponentSize, Meter, Panel, Sizable};
 use crate::ui::focus::{self, KeyFocus};
 use crate::ui::theme::controls::{
     METER_HEIGHT, SLIDER_HEIGHT, SLIDER_KNOB, SLIDER_KNOB_DRAGGED, SLIDER_MIN_WIDTH, SLIDER_NOTCH,
-    SLIDER_TIP_GAP,
+    SLIDER_OVER_TIP_GAP, SLIDER_TIP_GAP,
 };
 use crate::ui::theme::text::TextStyle;
 use crate::ui::theme::{Theme, menu, overlay};
@@ -38,6 +38,7 @@ type ChangeHandler = Rc<dyn Fn(&SliderEvent, &mut Window, &mut App) + 'static>;
 /// How far an arrow moves a slider, from 0 to 1.
 const KEY_STEP: f32 = 0.05;
 type Tip = Box<dyn Fn(f32) -> Option<SharedString> + 'static>;
+type OverTip = Box<dyn Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>;
 
 /// A horizontal 0..1 slider that keeps tracking the mouse while dragging,
 /// even outside its own bounds. Its knob stays within the track, so at
@@ -52,6 +53,7 @@ pub struct Slider {
     /// Where notches are cut across the track, from 0 to 1.
     notches: Vec<f32>,
     tip: Option<Tip>,
+    over_tip: Option<OverTip>,
     size: ComponentSize,
     on_change: Option<ChangeHandler>,
 }
@@ -68,6 +70,7 @@ impl Slider {
             fill: None,
             notches: Vec::new(),
             tip: None,
+            over_tip: None,
             size: ComponentSize::Medium,
             on_change: None,
         }
@@ -96,6 +99,16 @@ impl Slider {
     /// drags it: what `tip` says of that point, from 0 to 1, if anything.
     pub fn tip(mut self, tip: impl Fn(f32) -> Option<SharedString> + 'static) -> Self {
         self.tip = Some(Box::new(tip));
+        self
+    }
+
+    /// What shows over the tip, centered, for the point it's of: what
+    /// `over_tip` makes for that point, from 0 to 1, if anything.
+    pub fn over_tip(
+        mut self,
+        over_tip: impl Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.over_tip = Some(Box::new(over_tip));
         self
     }
 
@@ -164,6 +177,9 @@ impl RenderOnce for Slider {
             let at = (*mouse.read(cx))?;
             tip(at).map(|text| (at, text))
         });
+        let over_tip = (self.over_tip)
+            .zip(tip.as_ref())
+            .and_then(|(over_tip, &(at, _))| over_tip(at, window, cx));
 
         // Tests find a slider by its id.
         let selector = self.id.clone();
@@ -212,7 +228,7 @@ impl RenderOnce for Slider {
                             }),
                     )
                     .when_some(tip, |this, (at, text)| {
-                        this.child(render_tip(text, at, tip_selector))
+                        this.child(render_tip(text, over_tip, at, tip_selector))
                     }),
             )
             .child(drag_area(inset, dragging, mouse, on_change))
@@ -247,9 +263,15 @@ fn arrows(
 }
 
 /// The tip over the point `at` along the track, from 0 to 1: a note
-/// centered over it, over everything else, kept inside the window. Its
-/// digits are as wide as each other, so it doesn't shift as they change.
-fn render_tip(text: SharedString, at: f32, selector: String) -> impl IntoElement {
+/// centered over it, with what's `over` it, over everything else, kept
+/// inside the window. Its digits are as wide as each other, so it doesn't
+/// shift as they change.
+fn render_tip(
+    text: SharedString,
+    over: Option<AnyElement>,
+    at: f32,
+    selector: String,
+) -> impl IntoElement {
     // As wide as nothing, so what's in it is centered over the point.
     div()
         .absolute()
@@ -264,9 +286,17 @@ fn render_tip(text: SharedString, at: f32, selector: String) -> impl IntoElement
                 .snap_to_window_with_margin(menu::WINDOW_MARGIN)
                 .child(
                     div()
-                        .debug_selector(move || selector)
-                        .text_figures_even()
-                        .child(Panel::note(text).with_size(ComponentSize::Small)),
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(SLIDER_OVER_TIP_GAP)
+                        .children(over)
+                        .child(
+                            div()
+                                .debug_selector(move || selector)
+                                .text_figures_even()
+                                .child(Panel::note(text).with_size(ComponentSize::Small)),
+                        ),
                 ),
         ))
 }

@@ -174,7 +174,11 @@ fn drive(
         memory(&capture, matcher, setup.keys, &bar, watched)
     } else {
         paused(&capture, matcher, setup.keys.pause).and_then(|input| {
-            let stretches = plan::stretches(&setup.speeds, clip);
+            let speeds = match scenario {
+                Scenario::Hover => &[plan::HOVERED][..],
+                _ => &setup.speeds,
+            };
+            let stretches = plan::stretches(speeds, clip);
             perform(input, &bar, setup.keys, scenario, &stretches, watched)
         })
     };
@@ -510,7 +514,8 @@ fn perform(
             wait(plan::AFTER_RELEASE);
             hold(&mut input, keys.back);
         }
-        Scenario::Play => samples = play(&mut input, bar, keys, stretches, watched),
+        Scenario::Play => samples = play(&mut input, bar, keys, stretches, watched, false),
+        Scenario::Hover => samples = play(&mut input, bar, keys, stretches, watched, true),
         Scenario::Memory => return Err("memory is measured from the clip opening".to_owned()),
     }
     input.log(Step::End);
@@ -518,13 +523,15 @@ fn perform(
 }
 
 /// Each stretch played from where it starts at its speed, measured once
-/// under way, and paused.
+/// under way, and paused: the pointer off the window meanwhile, or, where
+/// `hovering`, moving along the seek bar.
 fn play(
     input: &mut Input,
     bar: &OnScreen,
     keys: Keys,
     stretches: &[Stretch],
     watched: &Watched,
+    hovering: bool,
 ) -> Vec<Sample> {
     let mut samples = Vec::new();
     for &Stretch {
@@ -541,7 +548,12 @@ fn play(
         wait(0.05);
         input.mouse(Mouse::Up, at);
         wait(0.5);
-        input.mouse(Mouse::Move, bar.away);
+        let rests = if hovering {
+            bar.at(plan::HOVER_SWEEP.0)
+        } else {
+            bar.away
+        };
+        input.mouse(Mouse::Move, rests);
         wait(0.5);
         input.log(Step::Key);
         input.tap(keys.normal_speed);
@@ -557,7 +569,11 @@ fn play(
             Read::PlayStart { speed: speed.speed },
             watched,
         );
-        until(from + seconds);
+        if hovering {
+            hover(input, bar, from + seconds);
+        } else {
+            until(from + seconds);
+        }
         sampled(&mut samples, Read::PlayEnd, watched);
         input.log(Step::Key);
         input.tap(keys.pause);
@@ -676,6 +692,18 @@ fn drags(input: &mut Input, bar: &OnScreen) {
         input.mouse(Mouse::Up, bar.at(to));
         wait(plan::AFTER_RELEASE);
         at = to;
+    }
+}
+
+/// The mouse moved along the bar, not pressed, back and forth as
+/// `HOVER_SWEEP` says, till the host clock reads `time`.
+fn hover(input: &Input, bar: &OnScreen, time: f64) {
+    let (from, to, seconds) = plan::HOVER_SWEEP;
+    let start = now();
+    while now() < time {
+        let along = plan::back_and_forth(from, to, now() - start, seconds);
+        input.mouse(Mouse::Move, bar.at(along));
+        wait(plan::MOVE_EVERY);
     }
 }
 

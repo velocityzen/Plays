@@ -14,6 +14,44 @@ pub fn kept() -> PathBuf {
     std::env::temp_dir().join("plays-tests")
 }
 
+/// The fixture `name` with its video's packets from `from` seconds on
+/// written over with nothing, as a damaged file is: a copy of its own,
+/// for the test run, to be removed once it's done with.
+pub fn damaged(name: &str, from: f64) -> PathBuf {
+    damaged_within(name, from..f64::INFINITY)
+}
+
+/// As `damaged`, the packets `within` alone written over.
+pub fn damaged_within(name: &str, within: std::ops::Range<f64>) -> PathBuf {
+    let path = crate::testing::fixture(name);
+    let mut input = ffmpeg_safe::input_file(&path).unwrap();
+    let video = input
+        .streams()
+        .best(ffmpeg_next::media::Type::Video)
+        .unwrap();
+    let (index, time_base) = (video.index(), f64::from(video.time_base()));
+    let damage: Vec<(usize, usize)> = (input.packets())
+        .filter(|(stream, packet)| {
+            let time = packet
+                .pts()
+                .or(packet.dts())
+                .map(|ts| ts as f64 * time_base);
+            stream.index() == index && time.is_some_and(|time| within.contains(&time))
+        })
+        .map(|(_, packet)| (packet.position() as usize, packet.size()))
+        .collect();
+    let mut bytes = fs::read(&path).unwrap();
+    for (at, size) in damage {
+        bytes[at..at + size].fill(0);
+    }
+    static COPIES: AtomicUsize = AtomicUsize::new(0);
+    let copy = COPIES.fetch_add(1, Ordering::Relaxed);
+    let copy = kept().join(format!("damaged-{}-{copy}-{name}", std::process::id()));
+    fs::create_dir_all(kept()).unwrap();
+    fs::write(&copy, bytes).unwrap();
+    copy
+}
+
 /// A test file the `ffmpeg` tool makes.
 pub fn media(name: &str, args: &[&str]) -> PathBuf {
     made_by("ffmpeg", name, args)

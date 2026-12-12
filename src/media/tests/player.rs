@@ -9,7 +9,7 @@ use subtitles::{Placement, Text};
 use super::*;
 use crate::files::test_folder;
 use crate::media::audio::Mixer;
-use crate::media::decoder::{MediaInfo, Prefetch};
+use crate::media::decoder::{MediaInfo, Prefetch, Previewed};
 use crate::media::frame_cache::CACHE_BYTES;
 use crate::media::still::{self, Still};
 use crate::media::tests::{http, made, options, stream_media, wait_until};
@@ -2109,4 +2109,98 @@ fn frames_kept_are_its_own_at_its_resolution_limit() {
     player.seek(0.0);
     assert!(!player.is_seeking(), "its own, kept");
     assert_eq!(player.frame().unwrap().size(), (80, 60));
+}
+
+/// What `previews` shows at `time` once it's settled.
+#[track_caller]
+fn previewed(previews: &crate::media::decoder::Previewing, time: f64) -> Previewed {
+    let mut last = Previewed::Coming;
+    let settled = wait_until(Duration::from_secs(10), || {
+        last = previews.at(time);
+        matches!(last, Previewed::Exact(_) | Previewed::Nothing)
+    });
+    assert!(settled, "nothing settled at {time}: {last:?}");
+    last
+}
+
+#[test]
+fn a_preview_is_the_frame_an_exact_seek_shows() {
+    for hardware in [false, true] {
+        let options = PlayerOptions {
+            hardware_decoding: hardware,
+            ..options(false, false)
+        };
+        let fixture = crate::testing::fixture("clip.mp4");
+        let mut player = Player::open(Source::File(fixture), None, options);
+        shown_till_landed(&mut player);
+        let previews = player.previews().expect("a file with video");
+        for time in [0.5, 1.5, 1.97, 0.0, 1.02] {
+            player.seek(time);
+            shown_till_landed(&mut player);
+            let Previewed::Exact(preview) = previewed(&previews, time) else {
+                panic!("no picture at {time}, hardware {hardware}");
+            };
+            let shown = player.frame_pts().unwrap();
+            assert!(
+                (preview.time - shown).abs() < 1e-6,
+                "{} at {time}",
+                preview.time
+            );
+            let seen = still::shown(&player.frame().unwrap(), false).unwrap();
+            let image = &preview.image;
+            let (width, height) = (image.size(0).width.0, image.size(0).height.0);
+            assert_eq!((width as u32, height as u32), (seen.width, seen.height));
+            // Its pixels the same, but for rounding.
+            let bgra = image.as_bytes(0).unwrap();
+            let most = (bgra.as_chunks::<4>().0.iter().zip(&seen.pixels))
+                .flat_map(|(bgra, &[r, g, b])| {
+                    [(bgra[2], r), (bgra[1], g), (bgra[0], b)]
+                        .map(|(made, seen)| (i32::from(made) - i32::from(seen / 257)).abs())
+                })
+                .max()
+                .unwrap();
+            assert!(most <= 1, "off by {most} at {time}, hardware {hardware}");
+        }
+    }
+}
+
+#[test]
+fn a_file_of_sound_alone_and_a_stream_have_no_previews() {
+    let known = |player: &mut Player| {
+        wait_until(Duration::from_secs(10), || {
+            player.tick();
+            player.is_known()
+        })
+    };
+    let fixture = crate::testing::fixture("tone.m4a");
+    let mixer = Some(Mixer::detached(48_000));
+    let mut sound = Player::open(Source::File(fixture), mixer, options(false, false));
+    assert!(known(&mut sound), "{:?}", sound.error());
+    assert!(sound.previews().is_none());
+    // A stream of video, as it isn't read twice.
+    let path = crate::testing::fixture("clip.mp4");
+    let addr = http::serve(path.parent().unwrap().to_path_buf(), None);
+    let source = Source::parse_url(&format!("http://{addr}/clip.mp4")).unwrap();
+    let mut stream = Player::open(source, None, options(false, false));
+    assert!(known(&mut stream) && stream.has_video());
+    assert!(stream.previews().is_none());
+    // A file of video has them.
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut file = Player::open(Source::File(fixture), None, options(false, false));
+    assert!(known(&mut file) && file.previews().is_some());
+}
+
+#[test]
+fn previews_stop_once_the_player_is_let_go_of() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    shown_till_landed(&mut player);
+    let previews = player.previews().unwrap();
+    assert!(matches!(previewed(&previews, 0.5), Previewed::Exact(_)));
+    assert!(previews.holds_decoder());
+    drop(player);
+    let stopped = wait_until(Duration::from_secs(10), || {
+        !previews.is_running() && !previews.holds_decoder()
+    });
+    assert!(stopped, "still previewing");
 }

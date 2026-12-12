@@ -25,19 +25,23 @@ pub enum Scenario {
     /// Played from near the start at each speed, what's shown and what it
     /// uses measured.
     Play,
+    /// Played at normal speed as `Play` is, the pointer moving along the
+    /// seek bar meanwhile, not pressed.
+    Hover,
     /// What it holds in memory opened, played, dragged and paused, and
     /// what it uses paused.
     Memory,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Click,
         Self::Drag,
         Self::HoldSeek,
         Self::HoldStep,
         Self::HoldBack,
         Self::Play,
+        Self::Hover,
         Self::Memory,
     ];
 
@@ -50,6 +54,7 @@ impl Scenario {
             Self::HoldStep => "hold-step",
             Self::HoldBack => "hold-back",
             Self::Play => "play",
+            Self::Hover => "hover",
             Self::Memory => "memory",
         }
     }
@@ -120,6 +125,15 @@ pub const PLAY_SHORTEST: f64 = 3.0;
 /// Seconds of the clip's end left unplayed.
 const PLAY_MARGIN: f64 = 1.0;
 
+/// The speed played at while the pointer moves along the seek bar: normal.
+pub const HOVERED: Speed = Speed {
+    speed: 1.0,
+    presses: 0,
+};
+/// Where along the seek bar the pointer moves while it's played, back and
+/// forth, and how long it takes each way, in seconds.
+pub const HOVER_SWEEP: (f64, f64, f64) = (0.05, 0.95, 2.0);
+
 /// Seconds after opening the clip, pressing play and letting go of a drag
 /// at which what's held in memory is read: while it's busy, and once it has
 /// settled.
@@ -189,6 +203,18 @@ pub fn held_presses() -> usize {
 /// How far from `from` to `to` a sweep taking `seconds` is after `elapsed`.
 pub fn along(from: f64, to: f64, elapsed: f64, seconds: f64) -> f64 {
     from + (to - from) * (elapsed / seconds).clamp(0.0, 1.0)
+}
+
+/// Where sweeps from `from` to `to` and back, each taking `seconds`, are
+/// after `elapsed`.
+pub fn back_and_forth(from: f64, to: f64, elapsed: f64, seconds: f64) -> f64 {
+    let sweeps = (elapsed / seconds).max(0.0);
+    let into = sweeps.fract() * seconds;
+    if (sweeps as u64).is_multiple_of(2) {
+        along(from, to, into, seconds)
+    } else {
+        along(to, from, into, seconds)
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Plays timed as a person sees it (see crates/screen-bench): clicks on the
 # seek bar, drags along it, . , and → held, playing at 1×, 2× and 4×,
-# and memory, on the 4K clips in ignore/bench/, with Max Resolution at
+# playing at 1× with the pointer moving along the seek bar, and memory, on the 4K clips in ignore/bench/, with Max Resolution at
 # 1080p, then at Original; each run three times. Prints each run's
 # numbers, then their medians as BENCHMARKS.md has them. → seeks 1 s,
 # landing on the next keyframe, so held for 4 s it stays inside the long

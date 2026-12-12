@@ -125,6 +125,31 @@ the GPU's or the display's.
 | Plays Original | bbb_sunflower_2160p_30fps_normal | 2× | 2.1× | 50.2 | 60 | 152 | 9.4 | 40 % | 11 % | 0.08 W |
 | Plays Original | bbb_sunflower_2160p_30fps_normal | 4× | 3.7× | 86.7 | 120 | 248 | 22.4 | 48 % | 12 % | 0.11 W |
 
+## Hovering
+
+Played at 1× as above, the pointer off the window, then moving along the
+seek bar from 5 % to 95 % and back, 2 s each way, not pressed: as Plays
+shows a picture of the frame under it over the time (MM-1390).
+
+| Run | Clip | Speed | Moved at | Shown/s | Due/s | Skipped | Jank/s | CPU | On P cores | CPU power |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 59.7 | 60 | 1 | 8.4 | 35 % | 16 % | 0.09 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 1×, hovering | 1.0× | 59.9 | 60 | 1 | 8.4 | 50 % | 82 % | 0.41 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 59.8 | 60 | 1 | 7.7 | 35 % | 17 % | 0.10 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1×, hovering | 1.0× | 60.0 | 60 | 1 | 8.7 | 49 % | 90 % | 0.45 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1× | 1.1× | 22.3 | 30 | 99 | 6.6 | 25 % | 18 % | 0.07 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1×, hovering | 1.1× | 21.9 | 30 | 117 | 6.7 | 43 % | 82 % | 0.38 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 59.8 | 60 | 1 | 8.0 | 35 % | 17 % | 0.09 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 1×, hovering | 1.0× | 60.0 | 60 | 1 | 8.1 | 49 % | 88 % | 0.43 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 59.9 | 60 | 1 | 7.1 | 35 % | 18 % | 0.10 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1×, hovering | 1.0× | 60.0 | 60 | 0 | 7.8 | 51 % | 89 % | 0.45 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 1× | 1.1× | 20.3 | 30 | 135 | 6.7 | 24 % | 21 % | 0.08 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 1×, hovering | 1.1× | 18.7 | 30 | 150 | 6.9 | 42 % | 84 % | 0.42 W |
+
+Before MM-1390, with the time alone over the seek bar, hovering showed
+as many frames a second, and took 38 to 41 % of a core on the Jellyfin
+clips and 34 % on the long clip, drawing 0.26 to 0.28 W.
+
 ## Memory
 
 Plays' and its decoders' footprint 1.5 s and 6 s after the clip opened,
@@ -177,6 +202,11 @@ paused.
   stays up twice as long and the next is passed over.
 - Plays' CPU time is mostly on efficiency cores, a tenth on performance
   ones, drawing a tenth of a watt.
+- Hovering the seek bar while it plays, the frames under the pointer
+  decoded for their pictures, the 60 fps clips show every frame as before,
+  and the long clip up to 2 fewer a second; Plays takes half a core, 10
+  points more than with the time alone, mostly on performance cores, and
+  0.4 W.
 - Paused, the frames kept around the playhead take up to 256 MiB more,
   filled within a second or two, the CPU busier meanwhile; once play is
   pressed they're let go of, and Plays holds 20 to 70 MiB more than it

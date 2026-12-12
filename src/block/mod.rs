@@ -21,6 +21,7 @@ mod osd_view;
 mod pip;
 mod playlist;
 mod playlist_window_view;
+mod seek_picture;
 mod skip_view;
 mod sound;
 mod time_view;

@@ -434,6 +434,19 @@ impl VideoDecoder {
         self
     }
 
+    /// Its pictures made no more than `long` pixels across their longer
+    /// side, nor bigger than its resolution limit lets them be.
+    pub(super) fn within(mut self, long: u32) -> Self {
+        let (width, height) = self.display_size();
+        let longer = width.max(height);
+        if longer > long {
+            let shorter = u64::from(width.min(height));
+            let side = (shorter * u64::from(long)).div_ceil(u64::from(longer)) as u32;
+            self.pictures.show.max_short_side = Some(side.max(2));
+        }
+        self
+    }
+
     /// The stream of its enhancement layer, when that has one of its own,
     /// whose packets come with its own.
     pub(super) fn layer_stream(&self) -> Option<usize> {

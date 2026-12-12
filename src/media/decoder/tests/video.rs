@@ -78,6 +78,22 @@ fn one_decoding_in_the_background_does_so_on_one_thread_opened_again_or_not() {
 }
 
 #[test]
+fn its_pictures_fit_within_a_long_side() {
+    let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
+    let shown = |long| {
+        let decoder = VideoDecoder::on(&stream, None, false, Threading::One).unwrap();
+        decoder.within(long).display_size()
+    };
+    assert_eq!(shown(400), (160, 120));
+    assert_eq!(shown(160), (160, 120));
+    assert_eq!(shown(80), (80, 60));
+    assert_eq!(shown(1), (2, 2));
+    // Within its resolution limit, too.
+    let limited = VideoDecoder::on(&stream, Some(60), false, Threading::One).unwrap();
+    assert_eq!(limited.within(120).display_size(), (80, 60));
+}
+
+#[test]
 fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let made = Made {

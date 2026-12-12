@@ -152,7 +152,12 @@ fn plays_table(records: &[Record], out: &mut String) {
             "| Run | Clip | Speed | Moved at | Shown/s | Due/s | Skipped | Jank/s | CPU | On P \
              cores | CPU power |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|\n",
         );
-        for (label, clip, _, runs) in &plays {
+        for (label, clip, scenario, runs) in &plays {
+            let hovered = if *scenario == Scenario::Hover {
+                ", hovering"
+            } else {
+                ""
+            };
             let mut speeds: Vec<f64> = Vec::new();
             for played in runs.iter().flat_map(|run| run.iter()) {
                 if !speeds.contains(&played.speed) {
@@ -171,7 +176,7 @@ fn plays_table(records: &[Record], out: &mut String) {
                 };
                 let _ = writeln!(
                     out,
-                    "| {label} | {clip} | {speed}× | {} | {} | {} | {} | {} | {} | {} | {} |",
+                    "| {label} | {clip} | {speed}×{hovered} | {} | {} | {} | {} | {} | {} | {} | {} |",
                     times(each(&|played| played.moved_speed)),
                     number(each(&|played| played.shown_per_second), 1),
                     number(each(&|played| played.due_per_second), 0),

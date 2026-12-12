@@ -167,6 +167,39 @@ fn playing_is_a_row_a_speed_each_the_median_of_its_runs() {
 }
 
 #[test]
+fn playing_hovered_is_told_apart() {
+    let records = [
+        record(
+            "A",
+            Scenario::Play,
+            1,
+            Measured::Play(vec![played(1.0, 60.0, 0, 40.0)]),
+        ),
+        record(
+            "A",
+            Scenario::Hover,
+            1,
+            Measured::Play(vec![played(1.0, 58.0, 3, 55.0)]),
+        ),
+    ];
+    let tables = tables(&records);
+    assert!(
+        tables.contains(
+            "| A | clip | 1× | 0.9× | 60.0 | 60 | 0 | 0.5 | 40 % | 30 % | 1.25 W |
+"
+        ),
+        "{tables}"
+    );
+    assert!(
+        tables.contains(
+            "| A | clip | 1×, hovering | 0.9× | 58.0 | 60 | 3 | 0.5 | 55 % | 30 % | 1.25 W |
+"
+        ),
+        "{tables}"
+    );
+}
+
+#[test]
 fn a_speed_one_run_lacked_is_the_median_of_the_others() {
     let records = [
         record(

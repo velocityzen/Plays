@@ -895,6 +895,12 @@ next read gets; a new selection drops it. An offer whose read failed isn't
 read again. `read_fd` reads through its own descriptor, which a `File`
 made from its number closed a second time.
 
+`src/platform/mac/metal_atlas.rs`: removing an image's tile takes its key
+out of the atlas whether its texture goes or not, as Blade's does. Its key
+was kept while other tiles were on the texture, so an image dropped and
+drawn again was looked up there uncounted, and once the texture went with
+the others, drawing it panicked.
+
 The tone mapping and the Dolby Vision reshaping match Plays' `crates/hdr`,
 whose tests read the shaders' constants and `DoviParams` back out of them,
 and which Plays uses on the CPU for software decoding on macOS, and for

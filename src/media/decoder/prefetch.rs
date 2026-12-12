@@ -642,7 +642,7 @@ impl Work {
 
 /// `time` on the media's timeline, of which `start` is where it starts on
 /// its streams', in `AV_TIME_BASE` units.
-fn target(time: f64, start: f64) -> i64 {
+pub(super) fn target(time: f64, start: f64) -> i64 {
     ((time + start).max(0.0) * AV_TIME_BASE) as i64
 }
 

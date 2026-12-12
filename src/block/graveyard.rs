@@ -29,6 +29,14 @@ impl Graveyard {
         self.buried.borrow_mut().push((picture, Instant::now()));
     }
 
+    /// Keep `image` in gpui's atlas, buried but drawn again before it
+    /// went.
+    pub fn unbury(&self, image: gpui::ImageId) {
+        (self.buried.borrow_mut()).retain(
+            |(picture, _)| !matches!(picture, Picture::Image(buried) if buried.id == image),
+        );
+    }
+
     /// Release frames that have been off screen long enough. Returns whether any are left.
     pub fn collect(&self, window: &mut Window) -> bool {
         let mut pictures = self.buried.borrow_mut();

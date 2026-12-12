@@ -36,6 +36,7 @@ mod keyframe;
 pub(super) mod layers;
 mod open;
 mod prefetch;
+mod preview;
 mod shared;
 mod sound_file;
 mod timeshift;
@@ -63,6 +64,7 @@ pub(in crate::media) use demux::EXACT_SKIP;
 pub use demux::PANICS_IN_DEMUX;
 pub(super) use open::{best_video, chapters, open_input};
 pub use prefetch::{Around, Prefetch};
+pub use preview::{Preview, Previewed, Previewing, Thumbnail};
 pub use shared::{Shared, VideoFrame};
 pub(super) use video::open_video;
 

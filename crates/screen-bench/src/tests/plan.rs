@@ -32,6 +32,24 @@ fn a_sweep_moves_evenly_and_stops_at_its_end() {
 }
 
 #[test]
+fn hovering_sweeps_back_and_forth_along_the_bar() {
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    let (from, to, seconds) = HOVER_SWEEP;
+    assert!(close(back_and_forth(0.2, 0.6, 0.0, 2.0), 0.2));
+    assert!(close(back_and_forth(0.2, 0.6, 1.0, 2.0), 0.4));
+    assert!(close(back_and_forth(0.2, 0.6, 3.0, 2.0), 0.4));
+    assert!(close(back_and_forth(0.2, 0.6, 3.5, 2.0), 0.3));
+    assert!(close(back_and_forth(0.2, 0.6, 4.5, 2.0), 0.3));
+    assert!(close(back_and_forth(0.2, 0.6, -1.0, 2.0), 0.2));
+    for step in 0..100 {
+        let at = back_and_forth(from, to, f64::from(step) * 0.1, seconds);
+        assert!((from..=to).contains(&at), "{at}");
+    }
+    assert_eq!(HOVERED.speed, 1.0);
+    assert_eq!(HOVERED.presses, 0);
+}
+
+#[test]
 fn every_scenario_has_its_own_name() {
     let names: Vec<_> = Scenario::ALL
         .iter()
@@ -46,6 +64,7 @@ fn every_scenario_has_its_own_name() {
             "hold-step",
             "hold-back",
             "play",
+            "hover",
             "memory"
         ]
     );

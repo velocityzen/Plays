@@ -1,0 +1,198 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui::{
+    Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+};
+
+use super::*;
+use crate::block::BlockView;
+use crate::media::tests::made::damaged;
+use crate::player_window::PlayerWindowHandle;
+use crate::testing::{self, fixture};
+use crate::ui::theme::controls::SLIDER_KNOB;
+
+/// `path` opened in a window, paused, the mouse over it: its window, its
+/// block, and what draws it.
+fn opened(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+) -> (VisualTestContext, Entity<Block>, Entity<BlockView>) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![path], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let block = block_of(window, &cx);
+    block.update(&mut cx, |block, _| block.pause());
+    testing::hover(&mut cx, "block-0");
+    let view = testing::view_of(window, &block, &cx);
+    (cx, block, view)
+}
+
+fn block_of(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<Block> {
+    window
+        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap()
+}
+
+/// Where along the seek bar `time` of `block`'s file is.
+fn spot(cx: &mut VisualTestContext, block: &Entity<Block>, time: f64) -> Point<Pixels> {
+    let duration = block.read_with(cx, |block, _| block.duration().unwrap());
+    let bar = testing::find(cx, "seek");
+    // The knob's inset by half its size.
+    let inset = ComponentSize::Medium.pick(SLIDER_KNOB) / 2.;
+    let travel = bar.size.width - inset * 2.;
+    point(
+        bar.left() + inset + travel * (time / duration) as f32,
+        bar.center().y,
+    )
+}
+
+/// Move the mouse over the seek bar where `time` is.
+fn hover_at(cx: &mut VisualTestContext, block: &Entity<Block>, time: f64) {
+    let at = spot(cx, block, time);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// The picture drawn over the seek bar's tip.
+fn shown(cx: &mut VisualTestContext, view: &Entity<BlockView>) -> Option<Thumbnail> {
+    view.read_with(cx, |view, _| view.controls.seek_picture.shown())
+}
+
+/// Draw till the picture of frame `frame` of 25 a second shows over the
+/// tip, or `None` none does, drawing as the window does: the frame it's
+/// drawn last.
+#[track_caller]
+fn drawn_till(cx: &mut VisualTestContext, view: &Entity<BlockView>, frame: Option<i64>) {
+    let number = |thumbnail: Thumbnail| (thumbnail.time * 25.0).round() as i64;
+    let mut last = None;
+    let start = std::time::Instant::now();
+    while start.elapsed() < testing::OPEN_WAIT {
+        let drawn = testing::shows(cx, "seek-picture");
+        last = shown(cx, view).map(number);
+        if last == frame && drawn == frame.is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("{last:?} shows, not {frame:?}");
+}
+
+#[gpui::test]
+fn hovering_the_seek_bar_shows_the_frame_there_over_its_time(cx: &mut TestAppContext) {
+    let (mut cx, block, view) = opened(cx, fixture("clip.mp4"));
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    // Over the time, centered, its longer side as wide as a picture's.
+    let (picture, tip) = (
+        testing::find(&mut cx, "seek-picture"),
+        testing::find(&mut cx, "seek-tip"),
+    );
+    assert!(picture.bottom() <= tip.top(), "{picture:?} over {tip:?}");
+    assert!((picture.center().x - tip.center().x).abs() < px(1.));
+    assert_eq!(picture.size.width, SEEK_PICTURE);
+    assert_eq!(picture.size.height, SEEK_PICTURE * 0.75);
+    hover_at(&mut cx, &block, 1.5);
+    drawn_till(&mut cx, &view, Some(37));
+}
+
+#[gpui::test]
+fn dragging_the_seek_bar_shows_its_time_alone(cx: &mut TestAppContext) {
+    let (mut cx, block, view) = opened(cx, fixture("clip.mp4"));
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    let (from, to) = (spot(&mut cx, &block, 0.5), spot(&mut cx, &block, 1.5));
+    let at = testing::hold_from(&mut cx, from, to - from);
+    drawn_till(&mut cx, &view, None);
+    assert!(testing::shows(&mut cx, "seek-tip"));
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+}
+
+#[gpui::test]
+fn a_file_without_video_shows_the_time_alone(cx: &mut TestAppContext) {
+    let (mut cx, block, view) = opened(cx, fixture("tone.m4a"));
+    assert!(block.read_with(&cx, |block, _| block.player().previews().is_none()));
+    hover_at(&mut cx, &block, 0.5);
+    assert!(testing::shows(&mut cx, "seek-tip"));
+    assert!(!testing::shows(&mut cx, "seek-picture"));
+    assert!(shown(&mut cx, &view).is_none());
+}
+
+#[gpui::test]
+fn a_spot_that_wont_decode_shows_no_picture_not_the_one_before(cx: &mut TestAppContext) {
+    // Its second keyframe on written over.
+    let path = damaged("clip.mp4", 1.0);
+    let (mut cx, block, view) = opened(cx, path.clone());
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    hover_at(&mut cx, &block, 1.5);
+    drawn_till(&mut cx, &view, None);
+    assert!(testing::shows(&mut cx, "seek-tip"));
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Draw till the picture `thumbnail` is dropped from gpui's atlas.
+#[track_caller]
+fn dropped(cx: &mut VisualTestContext, view: &Entity<BlockView>, thumbnail: &Thumbnail) {
+    let id = thumbnail.image.id;
+    let start = std::time::Instant::now();
+    while start.elapsed() < testing::OPEN_WAIT {
+        testing::shows(cx, "block-0");
+        if view.read_with(cx, |view, _| view.graveyard.dropped().contains(&id)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("still in the atlas");
+}
+
+#[gpui::test]
+fn a_picture_shown_again_before_it_goes_from_the_atlas_stays_in_it(cx: &mut TestAppContext) {
+    let (mut cx, block, view) = opened(cx, fixture("clip.mp4"));
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    let first = shown(&mut cx, &view).unwrap();
+    hover_at(&mut cx, &block, 1.5);
+    drawn_till(&mut cx, &view, Some(37));
+    // Back at once, kept, as the pointer turns back onto it.
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    let second = shown(&mut cx, &view).unwrap();
+    assert_eq!(second.image.id, first.image.id);
+    // Drawn on past when it would have gone, it's still in the atlas,
+    // and the one turned back from goes.
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(200) {
+        testing::shows(&mut cx, "seek-picture");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (dropped, buried) = view.read_with(&cx, |view, _| {
+        (view.graveyard.dropped(), view.graveyard.buried())
+    });
+    assert!(!dropped.contains(&first.image.id) && !buried.contains(&first.image.id));
+    assert!(testing::shows(&mut cx, "seek-picture"));
+}
+
+#[gpui::test]
+fn pictures_no_longer_drawn_go_from_the_atlas(cx: &mut TestAppContext) {
+    let (mut cx, block, view) = opened(cx, fixture("clip.mp4"));
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    let first = shown(&mut cx, &view).unwrap();
+    hover_at(&mut cx, &block, 1.5);
+    drawn_till(&mut cx, &view, Some(37));
+    let second = shown(&mut cx, &view).unwrap();
+    dropped(&mut cx, &view, &first);
+    // Off the bar.
+    testing::hover(&mut cx, "block-0");
+    drawn_till(&mut cx, &view, None);
+    dropped(&mut cx, &view, &second);
+    // Back, kept, it shows at once, drawn again.
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+}

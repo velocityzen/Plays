@@ -10,7 +10,8 @@ use subtitles::Showing;
 
 use super::audio::Mixer;
 use super::decoder::{
-    self, Around, Command, DecodeOptions, MediaInfo, Prefetch, SeekMode, Shared, VideoFrame,
+    self, Around, Command, DecodeOptions, MediaInfo, Prefetch, Preview, Previewing, SeekMode,
+    Shared, VideoFrame,
 };
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
@@ -103,6 +104,9 @@ pub struct Player {
     /// once that's wanted, if it prefetches.
     prefetch: Option<Prefetch>,
     prefetches: bool,
+    /// Pictures of its frames for where the pointer is along the seek
+    /// bar: a file's alone, as a stream isn't read twice.
+    preview: Option<Preview>,
     shared: Arc<Shared>,
     commands: Sender<Command>,
     mixer: Option<Arc<Mixer>>,
@@ -315,6 +319,7 @@ impl Player {
             live_recording: options.live_recording,
         };
         let (tone, filters) = (options.tone.clone(), options.filters.clone());
+        let preview = (!network).then(|| Preview::new(source.clone(), decoding, tone.clone()));
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
         #[cfg(target_os = "macos")]
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
@@ -325,6 +330,7 @@ impl Player {
             filters,
             prefetch: None,
             prefetches: options.prefetch && !network,
+            preview,
             stats: Stats::new(name),
             recent: Recent::default(),
             network,
@@ -374,6 +380,16 @@ impl Player {
     /// Whether it is known yet what the file holds.
     pub fn is_known(&self) -> bool {
         self.shared.info().is_some()
+    }
+
+    /// Pictures of the frames of the video track that plays, for where
+    /// the pointer is along the seek bar, once that's known: none for a
+    /// stream, nor without video.
+    pub fn previews(&self) -> Option<Previewing> {
+        let preview = self.preview.as_ref()?;
+        let info = self.info().filter(|info| info.has_video)?;
+        let stream = info.selected(TrackKind::Video)?;
+        Some(preview.of(stream, self.shared.start_offset()?, self.duration()))
     }
 
     pub fn has_video(&self) -> bool {

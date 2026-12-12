@@ -233,6 +233,15 @@ mod macos {
                 }
                 !played.is_empty()
             }
+            Scenario::Hover if plan::stretches(&[plan::HOVERED], clip).is_empty() => {
+                eprintln!(
+                    "{}: {} skipped: too short to play for {} s",
+                    path.display(),
+                    scenario.name(),
+                    plan::PLAY_SHORTEST
+                );
+                false
+            }
             _ => true,
         }
     }
@@ -247,7 +256,7 @@ mod macos {
             Scenario::HoldSeek | Scenario::HoldStep | Scenario::HoldBack => {
                 Measured::Hold(metrics::hold(&ran.shown, &ran.posted, &clip.times()))
             }
-            Scenario::Play => Measured::Play(metrics::playing(
+            Scenario::Play | Scenario::Hover => Measured::Play(metrics::playing(
                 &ran.shown,
                 &ran.samples,
                 clip.frame_rate().unwrap_or(0.0),
