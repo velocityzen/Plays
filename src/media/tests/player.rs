@@ -9,7 +9,8 @@ use subtitles::{Placement, Text};
 use super::*;
 use crate::files::test_folder;
 use crate::media::audio::Mixer;
-use crate::media::decoder::MediaInfo;
+use crate::media::decoder::{MediaInfo, Prefetch};
+use crate::media::frame_cache::CACHE_BYTES;
 use crate::media::still::{self, Still};
 use crate::media::tests::{http, made, options, stream_media, wait_until};
 use crate::media::tracks::TrackKind;
@@ -1168,10 +1169,13 @@ fn a_step_ahead_goes_on_to_the_frame_an_exact_seek_shows_without_a_seek() {
     }
     assert_eq!(at, 34);
 
-    // Back, across the GOP's start: a seek.
+    // Back, across the GOP's start: at once where the frame was kept on
+    // the way, else a seek.
     for to in [33, 25, 24] {
         let time = step_to_frame(&mut stepped, to);
-        assert!(stepped.is_seeking(), "to {to}");
+        if !stepped.is_seeking() {
+            assert_eq!(frame_number(&stepped), Some(to));
+        }
         assert_eq!(*shown_till_landed(&mut stepped).last().unwrap(), to);
         assert_eq!(stepped.position(), time);
     }
@@ -1621,6 +1625,19 @@ fn a_picture_decoded_again_is_the_one_on_screen_or_the_one_on_its_way() {
 /// the one on screen now, as it's ticked till it has what it waits for and
 /// no step is on its way.
 #[track_caller]
+/// The number of the frame on screen of a 25 a second file.
+/// Wait till a frame of its last seek is decoded, without ticking.
+fn decoded_since_seek(player: &Player) -> bool {
+    let serial = player.shared.serial();
+    wait_until(Duration::from_secs(5), || {
+        (player.shared.frames()).is_some_and(|frames| frames.iter().any(|f| f.serial == serial))
+    })
+}
+
+fn frame_number(player: &Player) -> Option<i64> {
+    player.frame_pts().map(|pts| (pts * 25.0).round() as i64)
+}
+
 fn shown_till_landed(player: &mut Player) -> Vec<i64> {
     let number = |pts: f64| (pts * 25.0).round() as i64;
     let mut shown = Vec::from_iter(player.frame_pts().map(number));
@@ -1651,22 +1668,29 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
     assert!(near(player.seeking_to(), 0.62), "it goes on at once");
     assert_eq!(shown_till_landed(&mut player), [0, 15]);
 
-    player.seek(1.02);
-    player.step_to(0.22);
-    assert!(near(player.seeking_to(), 0.22), "its seek's on its way");
-    assert_eq!(
-        shown_till_landed(&mut player),
-        [15, 25, 5],
-        "that one's frame first"
-    );
+    // The step's frame is kept, decoded ahead of the one shown, and the
+    // seek's isn't, further on than the 16 frames decoded ahead.
+    let kept = |player: &Player, time: f64| player.shared.cache().has(player.made(), time);
+    assert!(wait_until(Duration::from_secs(5), || kept(&player, 0.82)));
+    assert!(!kept(&player, 1.62));
+    player.seek(1.62);
+    player.step_to(0.82);
+    assert!(near(player.seeking_to(), 0.82), "its seek's on its way");
+    // That one's frame shows first, for a tick at least.
+    assert!(decoded_since_seek(&player));
+    assert!(player.tick().animate, "its step's still to go");
+    assert_eq!(frame_number(&player), Some(40), "that one's frame first");
+    assert_eq!(shown_till_landed(&mut player), [40, 20]);
     assert_eq!(player.seeking_to(), None);
 
-    // A seek in the meantime lets go of it.
-    player.seek(1.42);
+    // A seek in the meantime lets go of it; neither seek's frame kept.
+    player.shared.cache().close();
+    player.seek(1.54);
     player.step_to(0.42);
-    player.seek(1.82);
-    assert!(near(player.seeking_to(), 1.82));
-    assert_eq!(shown_till_landed(&mut player), [5, 45]);
+    player.shared.cache().close();
+    player.seek(1.42);
+    assert!(near(player.seeking_to(), 1.42));
+    assert_eq!(shown_till_landed(&mut player), [20, 35]);
 }
 
 #[test]
@@ -1728,4 +1752,361 @@ fn files_added_to_a_stream_play_on_its_timeline() {
     );
     assert_eq!(heard_from(&mut player, 2.5), 0, "past its end");
     assert_eq!(player.info().unwrap().audio_track, Some(sound));
+}
+
+/// Options prefetching frames around the playhead while it's paused.
+fn prefetching() -> PlayerOptions {
+    PlayerOptions {
+        prefetch: true,
+        ..options(false, false)
+    }
+}
+
+/// Whether its prefetching decodes now.
+fn prefetches(player: &Player) -> bool {
+    player.prefetch.as_ref().is_some_and(Prefetch::is_busy)
+}
+
+/// Tick it till its prefetching has done what it can around the playhead.
+#[track_caller]
+fn prefetched(player: &mut Player, within: Duration) {
+    let cache = player.shared.cache().clone();
+    let mut quiet: Option<(Instant, u64)> = None;
+    let settled = wait_until(within, || {
+        player.tick();
+        let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted);
+        if wanted.is_none() || prefetches(player) {
+            quiet = None;
+            return false;
+        }
+        let since = quiet.get_or_insert((Instant::now(), cache.taken()));
+        if since.1 != cache.taken() {
+            *since = (Instant::now(), cache.taken());
+        }
+        since.0.elapsed() > Duration::from_millis(500)
+    });
+    assert!(settled, "still prefetching, {} frames kept", cache.len());
+}
+
+/// What `picture` shows, pixel by pixel.
+fn pixels(picture: Option<Picture>) -> Vec<[u16; 3]> {
+    still::shown(&picture.expect("a picture"), false)
+        .unwrap()
+        .pixels
+}
+
+#[test]
+fn a_seek_onto_a_frame_kept_shows_it_at_once_as_an_exact_seek_does() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture.clone()), None, options(false, false));
+    let mut sought = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    assert_eq!(shown_till_landed(&mut sought), [0]);
+    // Stepped on a frame at a time, each kept.
+    for frame in 1..=13 {
+        step_to_frame(&mut player, frame);
+        assert_eq!(shown_till_landed(&mut player), [frame - 1, frame]);
+    }
+
+    for (time, frame) in [(0.2, 5), (0.5, 12), (0.0, 0), (0.53, 13), (0.3, 7)] {
+        let serial = player.shared.serial();
+        player.seek(time);
+        assert!(!player.is_seeking(), "at {time}, kept");
+        assert_eq!(frame_number(&player), Some(frame));
+        assert_eq!(player.position(), time);
+        assert!(player.shared.serial() > serial, "earlier frames let go of");
+        // The picture an exact seek decodes there.
+        sought.seek(time);
+        shown_till_landed(&mut sought);
+        assert_eq!(frame_number(&sought), Some(frame));
+        assert!(
+            pixels(player.frame()) == pixels(sought.frame()),
+            "at {time}"
+        );
+        // Kept on screen as the decoder gets there.
+        let shown = player.frame().unwrap().id();
+        assert_eq!(*shown_till_landed(&mut player).last().unwrap(), frame);
+        assert_eq!(player.frame().unwrap().id(), shown, "at {time}");
+    }
+
+    // On from there, as from any seek.
+    step_to_frame(&mut player, 9);
+    assert_eq!(shown_till_landed(&mut player), [7, 9]);
+    player.play();
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        frame_number(&player) > Some(9)
+    }));
+}
+
+#[test]
+fn a_seek_onto_a_frame_not_kept_decodes_it() {
+    let options = options(false, false);
+    let (tone, filters) = (options.tone.clone(), options.filters.clone());
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options);
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    for frame in 1..=13 {
+        step_to_frame(&mut player, frame);
+        shown_till_landed(&mut player);
+    }
+    let at_once = |player: &mut Player, time: f64| {
+        player.seek(time);
+        let at_once = !player.is_seeking();
+        shown_till_landed(player);
+        at_once
+    };
+    assert!(at_once(&mut player, 0.2), "kept");
+    // Not decoded yet: past the 16 frames decoded ahead of those stepped
+    // to. Then decoded from the keyframe at 1 s, but passed over on the
+    // way to the seek's frame, not made to be shown.
+    assert!(!at_once(&mut player, 1.5), "ahead");
+    assert!(!at_once(&mut player, 1.38), "on the way to one");
+
+    // Converted otherwise: those kept look as they did.
+    tone.set(crate::media::picture::Tone::all().nth(1).unwrap());
+    player.seek(0.2);
+    assert!(player.is_seeking(), "tone mapped otherwise");
+    // Its own frame's kept as it's decoded, made as they're made now,
+    // before it ticks.
+    assert!(decoded_since_seek(&player));
+    assert!(
+        player.shared.cache().has(player.made(), 0.2),
+        "its own kept"
+    );
+    shown_till_landed(&mut player);
+    // Those decoded since are kept.
+    let decoded = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.shared.cache().has(player.made(), 0.28)
+    });
+    assert!(decoded);
+    assert!(at_once(&mut player, 0.28), "decoded since");
+
+    // Filtered: none kept.
+    let mut filtered = filters.get();
+    filtered.deinterlace = true;
+    filters.set(filtered);
+    player.tick();
+    assert!(!at_once(&mut player, 0.24), "filtered");
+    assert!(!at_once(&mut player, 0.28), "filtered since");
+    filters.set(filters::Filters::default());
+
+    // Another video track, or the same again: none of those before.
+    player.seek(0.4);
+    shown_till_landed(&mut player);
+    // On to the frame decoded after it, once kept: picked again there,
+    // past the one at 0.4.
+    let kept = |player: &Player| player.shared.cache().has(player.made(), 0.45);
+    assert!(wait_until(Duration::from_secs(5), || kept(&player)));
+    assert!(at_once(&mut player, 0.45), "kept");
+    player.select_track(TrackKind::Video, None);
+    player.select_track(TrackKind::Video, Some(0));
+    shown_till_landed(&mut player);
+    assert!(!at_once(&mut player, 0.4), "kept of another pick");
+
+    // Nor once it plays.
+    player.seek(1.0);
+    shown_till_landed(&mut player);
+    player.play();
+    assert!(player.shared.cache().is_empty(), "let go of as it plays");
+    player.tick();
+    std::thread::sleep(Duration::from_millis(200));
+    player.tick();
+    assert!(player.shared.cache().is_empty(), "none kept while it plays");
+    player.pause();
+    assert!(!at_once(&mut player, 1.04), "nothing kept then");
+}
+
+#[test]
+fn a_skip_onto_a_frame_kept_lands_where_the_demuxer_does_at_once() {
+    // One keyframe, at the start of 6 seconds.
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, prefetching());
+    shown_till_landed(&mut player);
+    player.seek(3.0);
+    shown_till_landed(&mut player);
+    prefetched(&mut player, Duration::from_secs(30));
+    let made = player.made();
+    assert_eq!(player.shared.cache().gaps(made, 0.0, 6.0), []);
+
+    // Far past the keyframe, back: onto it. Near it, onto the frame
+    // asked for. Forward, with no keyframe after it: the frame asked for.
+    for (from, by, landed, frame) in [
+        (3.0, -1.0, 0.0, 0),
+        (1.5, -0.6, 0.9, 22),
+        (3.0, 1.0, 4.0, 100),
+    ] {
+        player.seek(from);
+        shown_till_landed(&mut player);
+        player.seek_by(by);
+        assert!(!player.is_seeking(), "{by} from {from}, kept");
+        assert!(
+            (player.position() - landed).abs() < 1e-9,
+            "{by} from {from}"
+        );
+        assert_eq!(frame_number(&player), Some(frame));
+        assert_eq!(*shown_till_landed(&mut player).last().unwrap(), frame);
+    }
+}
+
+#[test]
+fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, prefetching());
+    shown_till_landed(&mut player);
+    player.seek(3.0);
+    shown_till_landed(&mut player);
+    let busy = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        prefetches(&player)
+    });
+    assert!(busy, "it prefetches, paused");
+    let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted).unwrap();
+    assert_eq!((wanted.time, wanted.stream), (3.0, 0));
+
+    // A seek to a frame not kept yet, the furthest from the playhead.
+    let cache = player.shared.cache().clone();
+    let gaps = cache.gaps(player.made(), 0.0, 6.0);
+    let &(a, b) = gaps.iter().max_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
+    player.seek((a + b) / 2.0);
+    assert!(player.is_seeking());
+    assert_eq!(player.prefetch.as_ref().unwrap().wanted(), None, "at once");
+    // Nor at a tick before it lands, decoding on to it from 0 s.
+    player.tick();
+    assert!(player.is_seeking());
+    let prefetch = player.prefetch.as_ref().unwrap();
+    assert_eq!(prefetch.wanted(), None, "nor as it ticks");
+    let stopped = wait_until(Duration::from_millis(100), || !prefetch.is_busy());
+    assert!(stopped, "within a frame's decoding");
+    // Landed, around there.
+    shown_till_landed(&mut player);
+    player.tick();
+    let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted).unwrap();
+    assert_eq!(wanted.time, (a + b) / 2.0);
+
+    // Playing: none, nor kept.
+    player.play();
+    assert_eq!(player.prefetch.as_ref().unwrap().wanted(), None);
+    let stopped = wait_until(Duration::from_millis(100), || !prefetches(&player));
+    assert!(stopped);
+    assert!(cache.is_empty());
+}
+
+#[test]
+fn a_seek_onto_the_frame_shown_leaves_it_drawn_and_one_onto_another_retires_it() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    shown_till_landed(&mut player);
+    let kept = |player: &Player, time: f64| player.shared.cache().has(player.made(), time);
+    assert!(wait_until(Duration::from_secs(5), || kept(&player, 0.01)
+        && kept(&player, 0.2)));
+    assert!(player.tick().retired.is_none());
+    let first = player.frame().unwrap().id();
+
+    // Into the frame shown: the same picture, kept as it was decoded.
+    player.seek(0.01);
+    assert!(!player.is_seeking());
+    assert_eq!(player.frame().unwrap().id(), first);
+    let retired = player.tick().retired.map(|picture| picture.id());
+    assert_ne!(retired, Some(first), "still drawn");
+
+    player.seek(0.2);
+    assert!(!player.is_seeking());
+    let retired = player.tick().retired.map(|picture| picture.id());
+    assert_eq!(retired, Some(first));
+}
+
+#[test]
+fn frames_kept_are_let_go_of_with_the_player() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, prefetching());
+    shown_till_landed(&mut player);
+    let busy = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        prefetches(&player)
+    });
+    assert!(busy);
+    let cache = Arc::downgrade(player.shared.cache());
+    assert!(!cache.upgrade().unwrap().is_empty());
+    drop(player);
+    let gone = wait_until(Duration::from_secs(5), || cache.strong_count() == 0);
+    assert!(gone, "its frames let go of");
+}
+
+#[test]
+fn a_stream_is_not_prefetched() {
+    let folder = test_folder("a_stream_is_not_prefetched");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(crate::testing::fixture("clip.mp4"), folder.join("clip.mp4")).unwrap();
+    let addr = http::serve(folder, None);
+    let source = Source::parse_url(&format!("http://{addr}/clip.mp4")).unwrap();
+    let mut player = Player::open(source, None, prefetching());
+    let landed = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.frame_pts().is_some() && !player.is_buffering()
+    });
+    assert!(landed);
+    for _ in 0..10 {
+        player.tick();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(player.prefetch.is_none());
+}
+
+#[test]
+fn frames_of_4k_video_kept_take_no_more_than_the_bound() {
+    let Some(path) = crate::testing::ignored("4K60p.mov") else {
+        return;
+    };
+    let options = PlayerOptions {
+        hardware_decoding: true,
+        ..prefetching()
+    };
+    let mut player = Player::open(Source::File(path), None, options);
+    player.seek(10.0);
+    let landed = wait_until(Duration::from_secs(20), || {
+        player.tick();
+        player.frame_pts().is_some() && !player.is_buffering()
+    });
+    assert!(landed);
+    prefetched(&mut player, Duration::from_secs(120));
+    let cache = player.shared.cache();
+    let (used, kept) = (cache.used(), cache.len());
+    assert!(used <= CACHE_BYTES, "{used} bytes in {kept} frames");
+    // Full, of those nearest the playhead.
+    let frame = used / kept;
+    assert!(used + frame > CACHE_BYTES, "{used} bytes in {kept} frames");
+    let made = player.made();
+    for time in [10.0 - 1.0 / 60.0, 10.0, 10.0 + 1.0 / 60.0] {
+        assert!(cache.has(made, time), "{time} in {kept} frames");
+    }
+}
+
+#[test]
+fn frames_kept_are_its_own_at_its_resolution_limit() {
+    // A file opened again at another limit, as a new limit has it.
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut whole = Player::open(Source::File(fixture.clone()), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut whole), [0]);
+    whole.seek(1.5);
+    shown_till_landed(&mut whole);
+    // Into the frame it landed on, kept as it was decoded.
+    whole.seek(1.51);
+    assert!(!whole.is_seeking(), "kept");
+    assert_eq!(whole.frame().unwrap().size(), (160, 120));
+
+    let limited = PlayerOptions {
+        max_short_side: Some(60),
+        ..options(false, false)
+    };
+    let mut player = Player::open(Source::File(fixture), None, limited);
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.seek(1.54);
+    assert!(player.is_seeking(), "none of the other's");
+    shown_till_landed(&mut player);
+    assert_eq!(player.frame().unwrap().size(), (80, 60));
+    player.seek(0.0);
+    assert!(!player.is_seeking(), "its own, kept");
+    assert_eq!(player.frame().unwrap().size(), (80, 60));
 }

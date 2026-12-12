@@ -454,11 +454,42 @@ fn settle(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    for window in cx.windows() {
-        let mut visual = VisualTestContext::from_window(window, cx);
-        visual.update(|window, _| window.refresh());
-        visual.run_until_parked();
+    // Again while a block's video has yet to show its first frame, or a
+    // seek or frame step is on its way, as its window goes on drawing it
+    // till it's there: one opening alongside others, prefetching, may
+    // take a while, and a step waiting for a seek goes on a tick after
+    // the seek's frame shows.
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        for window in cx.windows() {
+            let mut visual = VisualTestContext::from_window(window, cx);
+            visual.update(|window, _| window.refresh());
+            visual.run_until_parked();
+        }
+        if !drawing(cx) || Instant::now() > until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        cx.run_until_parked();
     }
+}
+
+/// Whether a block's window would go on drawing it: its video's first
+/// frame not shown yet, or a seek or frame step on its way.
+fn drawing(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| {
+        let windows = cx.windows().into_iter();
+        windows
+            .filter_map(PlayerWindowHandle::of)
+            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
+            .flatten()
+            .any(|block| {
+                let player = block.read(cx).player();
+                let unshown =
+                    player.info().is_some_and(|info| info.has_video) && player.frame().is_none();
+                unshown || player.seeking_to().is_some()
+            })
+    })
 }
 
 /// Run `invocation`, as the command line does, and let it settle.

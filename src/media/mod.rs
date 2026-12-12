@@ -12,6 +12,7 @@ pub mod enhancement;
 mod external;
 pub mod filtering;
 pub mod fitting;
+pub mod frame_cache;
 pub mod framing;
 pub mod hdr;
 mod hwaccel;

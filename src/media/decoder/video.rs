@@ -21,8 +21,9 @@ use super::keyframe::Keyframes;
 use super::layers::{Found, Layers};
 use super::{Session, StreamInfo, VideoFrame, codec_name};
 use crate::media::enhancement::Composing;
+use crate::media::frame_cache::{Decoded, FrameCache, Keeper, Made};
 use crate::media::orientation::Orientation;
-use crate::media::picture::Picture;
+use crate::media::picture::{Look, Picture};
 use crate::media::raw::{Developed, Developer, ForGpu};
 use crate::media::{filtering, hwaccel};
 
@@ -108,6 +109,36 @@ pub(super) struct VideoDecoder {
     /// refers to itself (VideoToolbox) still has them: it's opened again at
     /// the next keyframe, unless that one starts afresh.
     stale: bool,
+    /// The number of the pick of its track it decodes
+    /// (`Shared::select_track`), which the frames it keeps are of.
+    pub(super) pick: u64,
+    /// Where it keeps the frames it decodes, while its player's paused.
+    pub(super) keeping: Option<Keeping>,
+    /// How many threads it decodes on, opened again or not.
+    threading: Threading,
+}
+
+/// Where a decoder keeps the frames it decodes, as made into pictures to
+/// show as they are: not those filtered, nor those of two layers composed.
+pub(super) struct Keeping {
+    pub(super) cache: Arc<FrameCache>,
+    /// Whom for: prefetching's playhead; else, for the player's own
+    /// decoder, where its clock is after its seek.
+    pub(super) keeper: Option<Keeper>,
+    /// How far the nearest frame the cache refused is from its keeper's
+    /// playhead, if it refused one.
+    pub(super) refused: Option<f64>,
+}
+
+impl Keeping {
+    /// For the player's own decoder, in `cache`.
+    pub(super) fn decoder(cache: Arc<FrameCache>) -> Self {
+        Self {
+            cache,
+            keeper: None,
+            refused: None,
+        }
+    }
 }
 
 /// How far decoding is from the keyframe it starts from, after a seek or
@@ -166,10 +197,31 @@ pub(in crate::media) struct Hardware {
     pub(in crate::media) only: bool,
 }
 
+/// How many threads a decoder decodes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::media) enum Threading {
+    /// As many as keep up with playback.
+    Playback,
+    /// One, for decoding in the background: each of FFmpeg's threads
+    /// keeps tables of its own for the pictures it decodes, which the
+    /// allocator holds on to once they're let go of.
+    One,
+}
+
 /// Open a decoder for the stream, on the GPU when asked and possible.
 pub(in crate::media) fn open_video(
     parameters: &codec::Parameters,
     hardware: bool,
+) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
+    open_video_on(parameters, hardware, Threading::Playback)
+}
+
+/// Open a decoder for the stream, on the GPU when asked and possible, on
+/// as many threads as `threading` says.
+fn open_video_on(
+    parameters: &codec::Parameters,
+    hardware: bool,
+    threading: Threading,
 ) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
     let mut context = codec::context::Context::from_parameters(parameters.clone())?;
     if let Some(tag) = prores_tag(parameters) {
@@ -206,7 +258,9 @@ pub(in crate::media) fn open_video(
     // can't decode fails as it's given, not threads later, to be given to
     // the software decoder in its place, even at the end (as frames are
     // decoded on the GPU one at a time anyway).
-    let threads = if api.is_some() && ffmpeg_safe::Described::of(parameters.id()).intra_only {
+    let threads = if threading == Threading::One
+        || (api.is_some() && ffmpeg_safe::Described::of(parameters.id()).intra_only)
+    {
         1
     } else {
         threads(
@@ -216,12 +270,12 @@ pub(in crate::media) fn open_video(
     };
     // `safe` only exists with older FFmpeg versions, hence the struct update.
     #[allow(clippy::needless_update)]
-    let threading = codec::threading::Config {
+    let config = codec::threading::Config {
         kind: codec::threading::Type::Frame,
         count: threads,
         ..Default::default()
     };
-    context.set_threading(threading);
+    context.set_threading(config);
     match (
         context.decoder().open_as(codec).and_then(|d| d.video()),
         api,
@@ -229,7 +283,7 @@ pub(in crate::media) fn open_video(
         (Ok(decoder), _) => Ok((decoder, api.map(|api| Hardware { api, only }))),
         (Err(err), Some(api)) => {
             log::info!("{api} couldn't open this video ({err}); decoding in software");
-            open_video(parameters, false)
+            open_video_on(parameters, false, threading)
         }
         (Err(err), None) => Err(err).context("opening the video decoder"),
     }
@@ -241,12 +295,14 @@ pub(in crate::media) fn open_video(
 fn opened(
     parameters: &codec::Parameters,
     hardware: bool,
+    threading: Threading,
 ) -> Result<(ffmpeg::decoder::Video, Option<Hardware>, Option<BaseLayer>)> {
     let base = hardware.then(|| BaseLayer::of(parameters)).flatten();
-    let (decoder, hardware) = open_video(
+    let (decoder, hardware) = open_video_on(
         base.as_ref()
             .map_or(parameters, |(_, parameters)| parameters),
         hardware,
+        threading,
     )?;
     let base = base.filter(|_| hardware.is_some()).map(|(base, _)| base);
     Ok((decoder, hardware, base))
@@ -283,9 +339,20 @@ impl VideoDecoder {
         max_short_side: Option<u32>,
         hardware: bool,
     ) -> Result<Self> {
+        Self::on(stream, max_short_side, hardware, Threading::Playback)
+    }
+
+    /// One decoding on as many threads as `threading` says, opened again
+    /// on as many.
+    pub(super) fn on(
+        stream: &StreamInfo,
+        max_short_side: Option<u32>,
+        hardware: bool,
+        threading: Threading,
+    ) -> Result<Self> {
         let parameters = stream.parameters.clone();
         let develops_on_gpu = hardware;
-        let (decoder, hardware, base) = opened(&parameters, hardware)?;
+        let (decoder, hardware, base) = opened(&parameters, hardware, threading)?;
         if decoder.width() == 0 || decoder.height() == 0 {
             bail!("video stream has no dimensions");
         }
@@ -331,7 +398,32 @@ impl VideoDecoder {
             finished: false,
             start: Start::Keyframe,
             stale: false,
+            pick: 0,
+            keeping: None,
+            threading,
         })
+    }
+
+    /// Whether it keeps the frames it decodes now: its player's paused.
+    fn keeps(&self) -> bool {
+        self.keeping.as_ref().is_some_and(|k| k.cache.takes())
+    }
+
+    /// How many threads it decodes on.
+    #[cfg(test)]
+    pub(super) fn threads(&self) -> i32 {
+        // SAFETY: reading a number of the open decoder's context.
+        unsafe { (*self.decoder.as_ptr()).thread_count }
+    }
+
+    /// The time of the frame out of it last since it was flushed.
+    pub(super) fn position(&self) -> Option<f64> {
+        self.position
+    }
+
+    /// Whether it decodes Dolby Vision's enhancement layer with it.
+    pub(super) fn has_layers(&self) -> bool {
+        self.layers.is_some()
     }
 
     /// Decode Dolby Vision profile 7's enhancement layer with it, if
@@ -408,7 +500,7 @@ impl VideoDecoder {
     /// Open the decoder again, on the GPU if it can; kept as it was if it
     /// can't be.
     fn reopen(&mut self) {
-        match opened(&self.parameters, true) {
+        match opened(&self.parameters, true, self.threading) {
             Ok((decoder, hardware, base)) => {
                 self.decoder = decoder;
                 self.hardware = hardware;
@@ -557,7 +649,7 @@ impl VideoDecoder {
                 session.name
             );
         }
-        match open_video(&self.parameters, false) {
+        match open_video_on(&self.parameters, false, self.threading) {
             Ok((decoder, _)) => {
                 self.decoder = decoder;
                 self.hardware = None;
@@ -658,7 +750,7 @@ impl VideoDecoder {
                 .map(|ts| ts as f64 * self.time_base - session.start_offset())
                 .unwrap_or(self.next_pts);
             self.next_pts = pts + self.frame_duration;
-            self.position = Some(pts);
+            let after = self.position.replace(pts);
 
             let before_target = session
                 .seek_target
@@ -730,13 +822,19 @@ impl VideoDecoder {
                     on_gpu,
                 });
                 self.release(session);
-            } else if let Some(picture) = self.pictures.picture(&self.decoded, on_gpu, session) {
-                session.shared.push_frame(VideoFrame {
-                    pts,
-                    timestamp,
-                    serial: session.serial,
-                    picture,
-                });
+            } else {
+                let look = Look::now();
+                let keeps = self.keeps();
+                self.pictures.show.frames.set_kept(keeps);
+                if let Some(picture) = self.pictures.picture(&self.decoded, on_gpu, session) {
+                    self.keep(pts, timestamp, &picture, after, look, session);
+                    session.shared.push_frame(VideoFrame {
+                        pts,
+                        timestamp,
+                        serial: session.serial,
+                        picture,
+                    });
+                }
             }
         }
     }
@@ -802,6 +900,46 @@ impl VideoDecoder {
                     picture,
                 });
             }
+        }
+    }
+
+    /// Keep the frame at `pts`, decoded on from the one at `after`, if
+    /// it's kept anywhere and that takes frames now; converted as `look`
+    /// was before it was, so one converted as it changed isn't said to
+    /// look as it does after.
+    fn keep(
+        &mut self,
+        pts: f64,
+        timestamp: Option<i64>,
+        picture: &Picture,
+        after: Option<f64>,
+        look: Look,
+        session: &Session,
+    ) {
+        if !self.keeps() {
+            return;
+        }
+        let Some(keeping) = self.keeping.as_mut() else {
+            return;
+        };
+        let keeper = keeping.keeper.unwrap_or_else(|| Keeper {
+            seek: session.serial,
+            around: session.shared.clock().now(),
+        });
+        let made = Made {
+            pick: self.pick,
+            look,
+        };
+        let decoded = Decoded {
+            pts,
+            timestamp,
+            picture: picture.clone(),
+            duration: self.frame_duration,
+            after,
+        };
+        if !keeping.cache.keep(made, decoded, keeper) {
+            let far = (pts - keeper.around).abs();
+            keeping.refused = Some(keeping.refused.map_or(far, |nearest| nearest.min(far)));
         }
     }
 

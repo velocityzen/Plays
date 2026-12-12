@@ -39,7 +39,7 @@ const MOST_DELAYED_BYTES: usize = 1024 * 1024 * 1024;
 /// How far a skip's target can be from the keyframe before it and still be
 /// landed on exactly; further, it lands on the nearest keyframe its way
 /// instead of decoding everything in between, in seconds.
-const EXACT_SKIP: f64 = 1.0;
+pub(in crate::media) const EXACT_SKIP: f64 = 1.0;
 /// Packets read after a seek to find the video's first, at most.
 const PEEK_PACKETS: usize = 512;
 /// How far before its target a seek goes again, at first, where the

@@ -35,6 +35,7 @@ mod hls;
 mod keyframe;
 pub(super) mod layers;
 mod open;
+mod prefetch;
 mod shared;
 mod sound_file;
 mod timeshift;
@@ -57,9 +58,11 @@ use subtitles::captions::Cea708;
 
 pub(crate) use convert::output_size;
 pub(super) use convert::{convert_pixels, set_aspect, set_colors, set_colorspace};
+pub(in crate::media) use demux::EXACT_SKIP;
 #[cfg(test)]
 pub use demux::PANICS_IN_DEMUX;
 pub(super) use open::{best_video, chapters, open_input};
+pub use prefetch::{Around, Prefetch};
 pub use shared::{Shared, VideoFrame};
 pub(super) use video::open_video;
 
@@ -494,6 +497,7 @@ fn run(
     if let Some(index) = sound_file {
         decoders.switch(TrackKind::Audio, Some(index), 0, &demuxer, shared, &session);
     }
+    decoders.keep_video(0, shared);
 
     decode_until_stopped(
         &mut session,
@@ -530,6 +534,7 @@ fn decode_until_stopped(
             return;
         };
         decoders.start = session.start_offset();
+        shared.set_start_offset(session.start_offset);
         for select in selects {
             match select {
                 Select::Track(kind, index, pick) => {

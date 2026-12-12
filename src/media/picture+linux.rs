@@ -9,4 +9,9 @@ impl Frame {
     pub fn id(&self) -> u64 {
         self.frame.id()
     }
+
+    /// How many bytes its planes take.
+    pub fn bytes(&self) -> usize {
+        self.frame.planes().iter().map(Vec::len).sum()
+    }
 }

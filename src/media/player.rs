@@ -9,11 +9,14 @@ use parking_lot::Mutex;
 use subtitles::Showing;
 
 use super::audio::Mixer;
-use super::decoder::{self, Command, DecodeOptions, MediaInfo, SeekMode, Shared, VideoFrame};
+use super::decoder::{
+    self, Around, Command, DecodeOptions, MediaInfo, Prefetch, SeekMode, Shared, VideoFrame,
+};
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
+use super::frame_cache::{Found, Made};
 use super::picking::Wanted;
-use super::picture::{Picture, SharedTone};
+use super::picture::{Look, Picture, SharedTone};
 use super::source::Source;
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::{Track, TrackKind};
@@ -59,6 +62,9 @@ pub struct PlayerOptions {
     /// How its block has its frames deinterlaced and deblocked as they're
     /// decoded.
     pub filters: SharedFilters,
+    /// Whether it fills its frame cache around the playhead while paused,
+    /// a file's (`Prefetch`).
+    pub prefetch: bool,
 }
 
 /// What the view needs to do after advancing the player.
@@ -87,8 +93,16 @@ const FOLLOW_STILL: f64 = 0.04;
 /// UI-thread handle to one playing file.
 pub struct Player {
     source: Source,
-    /// The resolution limit it was opened with.
-    max_short_side: Option<u32>,
+    /// How it decodes, as it was opened: its resolution limit among it.
+    decoding: DecodeOptions,
+    /// How its block tone maps HDR and filters frames, which its frames
+    /// are made by.
+    tone: SharedTone,
+    filters: SharedFilters,
+    /// Fills its frame cache around the playhead while paused: started
+    /// once that's wanted, if it prefetches.
+    prefetch: Option<Prefetch>,
+    prefetches: bool,
     shared: Arc<Shared>,
     commands: Sender<Command>,
     mixer: Option<Arc<Mixer>>,
@@ -295,24 +309,22 @@ impl Player {
         let network = source.is_network();
         let (commands, receiver) = mpsc::channel();
         options.tone.forget_offered();
-        decoder::spawn(
-            source.clone(),
-            shared.clone(),
-            DecodeOptions {
-                max_short_side: options.max_short_side,
-                hardware: options.hardware_decoding,
-                live_recording: options.live_recording,
-            },
-            options.wanted,
-            receiver,
-            (options.tone, options.filters),
-        );
+        let decoding = DecodeOptions {
+            max_short_side: options.max_short_side,
+            hardware: options.hardware_decoding,
+            live_recording: options.live_recording,
+        };
+        let (tone, filters) = (options.tone.clone(), options.filters.clone());
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
         #[cfg(target_os = "macos")]
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
-        Self {
+        let mut player = Self {
             source,
-            max_short_side: options.max_short_side,
+            decoding,
+            tone,
+            filters,
+            prefetch: None,
+            prefetches: options.prefetch && !network,
             stats: Stats::new(name),
             recent: Recent::default(),
             network,
@@ -340,7 +352,18 @@ impl Player {
             volume,
             speed: 1.0,
             subtitle_speed: Speed::AsTimed,
-        }
+        };
+        // Its first frames are kept, paused.
+        player.keep_frames();
+        decoder::spawn(
+            player.source.clone(),
+            player.shared.clone(),
+            decoding,
+            options.wanted,
+            receiver,
+            (options.tone, options.filters),
+        );
+        player
     }
 
     /// What the file holds, once it is known: shared, not copied.
@@ -418,7 +441,7 @@ impl Player {
 
     /// The resolution limit it was opened with.
     pub fn max_short_side(&self) -> Option<u32> {
-        self.max_short_side
+        self.decoding.max_short_side
     }
 
     pub fn cover(&self) -> Option<Arc<RenderImage>> {
@@ -565,6 +588,7 @@ impl Player {
         self.playing = true;
         self.apply_running();
         self.note_started();
+        self.keep_frames();
     }
 
     pub fn pause(&mut self) {
@@ -575,6 +599,7 @@ impl Player {
         self.playing = false;
         self.apply_running();
         self.note_started();
+        self.keep_frames();
     }
 
     /// It's playing, and has moved since it was set to: not just set to
@@ -693,6 +718,18 @@ impl Player {
             (time, mode)
         };
         let serial = self.shared.new_serial();
+        // A frame kept shows at once, the decoder going on exactly from it;
+        // a scrub's leaves it be, as the drag's end seeks. Else
+        // prefetching gives way to the seek.
+        let kept = self.kept(time, mode, serial);
+        let (time, mode) = match &kept {
+            Some(_) if mode == SeekMode::Scrub => (time, mode),
+            Some((to, _)) => (*to, SeekMode::Exact),
+            None => {
+                self.prefetch_around(None);
+                (time, mode)
+            }
+        };
         self.phase = Phase::Ready;
         // A scrub waits for nothing: it has no sound, and plays on only
         // after a seek.
@@ -706,7 +743,104 @@ impl Player {
         let from = self.shared.clock().now();
         self.shared.subtitles().seeked(from, time);
         self.shared.clock().set(time);
-        self.send(Command::Seek { time, serial, mode });
+        let sent = match kept {
+            Some((_, found)) => {
+                self.on_screen.lock().show(found.shown(serial));
+                mode != SeekMode::Scrub
+            }
+            None => true,
+        };
+        if sent {
+            self.send(Command::Seek { time, serial, mode });
+        }
+    }
+
+    /// Where the seek numbered `serial` to `time` lands and the frame it
+    /// shows there, if that frame is kept: an exact seek's or a scrub's, at
+    /// `time`; a skip's where the demuxer lands it, else at `time` if that
+    /// one is. Those made otherwise let go of first.
+    fn kept(&mut self, time: f64, mode: SeekMode, serial: u64) -> Option<(f64, Found)> {
+        self.keep_frames();
+        if !self.keeps_frames() {
+            return None;
+        }
+        let (cache, made) = (self.shared.cache(), self.made());
+        let exact = || cache.find(made, time, serial).map(|found| (time, found));
+        match mode {
+            SeekMode::Exact | SeekMode::Scrub => exact(),
+            SeekMode::Skip { forward } => (cache.land(made, time, forward, serial)).or_else(exact),
+            SeekMode::Live => None,
+        }
+    }
+
+    /// How its frames are made now: of the latest pick of a video track,
+    /// converted as its block has them.
+    fn made(&self) -> Made {
+        Made {
+            pick: self.shared.pick(TrackKind::Video),
+            look: Look::of(&self.tone),
+        }
+    }
+
+    /// Whether it keeps the frames it decodes now: paused, its video shown
+    /// as decoded, not filtered, and not live, as far as it's known.
+    fn keeps_frames(&self) -> bool {
+        !self.playing
+            && !self.filters.get().any()
+            && (self.info()).is_none_or(|info| info.has_video && !info.live)
+    }
+
+    /// Keep the frames it decodes, made as they are now, if it does now;
+    /// else let go of those kept.
+    fn keep_frames(&mut self) {
+        let cache = self.shared.cache();
+        if self.keeps_frames() {
+            cache.open(self.made());
+        } else {
+            cache.close();
+            self.prefetch_around(None);
+        }
+    }
+
+    /// What to fill the cache around: the playhead, while it keeps frames
+    /// and nothing's on its way, a seek it waits on, a step or a scrub.
+    /// The seek a frame kept was shown for isn't waited on: what's around
+    /// it is wanted more.
+    fn around(&self) -> Option<Around> {
+        if !self.prefetches
+            || !self.keeps_frames()
+            || self.scrubbing
+            || self.is_seeking()
+            || self.step.is_some()
+            || self.stepping_to.is_some()
+        {
+            return None;
+        }
+        let info = self.info()?;
+        Some(Around {
+            time: self.position(),
+            seek: self.shared.serial(),
+            stream: info.selected(TrackKind::Video)?,
+            made: self.made(),
+            start: self.shared.start_offset()?,
+            end: self.duration(),
+        })
+    }
+
+    /// Fill the cache around `around`, or nothing: started the first time
+    /// there's something to fill.
+    fn prefetch_around(&mut self, around: Option<Around>) {
+        if around.is_some() && self.prefetch.is_none() {
+            self.prefetch = Some(Prefetch::spawn(
+                self.source.clone(),
+                self.shared.cache().clone(),
+                self.decoding,
+                (self.tone.clone(), self.filters.clone()),
+            ));
+        }
+        if let Some(prefetch) = &self.prefetch {
+            prefetch.want(around);
+        }
     }
 
     /// Go on from where a live stream is now, letting go of what was read
@@ -740,6 +874,8 @@ impl Player {
         if self.is_live() {
             return;
         }
+        // Those kept were converted as before.
+        self.shared.cache().close();
         let shown = || self.frame_pts();
         if let Some(time) = self.seeking_to().or_else(shown) {
             self.seek(time);
@@ -1056,6 +1192,10 @@ impl Player {
         let has_audio = info.has_audio && self.shared.audio().is_some();
         let running = self.playing && !self.phase.is_waiting();
         self.keep_live_edge(running && info.live);
+        // A step waiting for a seek or a step goes on at a tick after the
+        // one that one's frame shows at: one onto a frame kept would show
+        // its own at once, that one's never seen.
+        let waited = self.is_seeking() || self.stepping_to.is_some();
         let queued_frames = self.next_frame(running, &mut tick);
         let video_drained = queued_frames == Some(0);
         let current_pts = (self.on_screen.lock().current.as_ref())
@@ -1092,7 +1232,8 @@ impl Player {
         {
             self.stepping_to = None;
         }
-        if let Some(time) = (self.step).filter(|_| !self.is_seeking() && self.stepping_to.is_none())
+        if let Some(time) =
+            (self.step).filter(|_| !waited && !self.is_seeking() && self.stepping_to.is_none())
         {
             self.step = None;
             if !self.step_on(time) {
@@ -1101,10 +1242,15 @@ impl Player {
         }
 
         self.note_started();
+        self.keep_frames();
+        self.prefetch_around(self.around());
         // Moved on as it now plays, between ticks.
         self.on_screen.lock().running = self.playing && !self.phase.is_waiting();
-        tick.animate =
-            self.playing || self.phase.is_waiting() || self.scrubbing || self.stepping_to.is_some();
+        tick.animate = self.playing
+            || self.phase.is_waiting()
+            || self.scrubbing
+            || self.step.is_some()
+            || self.stepping_to.is_some();
         tick
     }
 
@@ -1369,6 +1515,20 @@ impl OnScreen {
             shown,
             queued: moved.queued,
             gone,
+        }
+    }
+
+    /// Put `frame` on screen at once, as moving on between ticks does: the
+    /// one there taken off, unless it's the same picture.
+    fn show(&mut self, frame: VideoFrame) {
+        let same = (self.current.as_ref()).is_some_and(|f| f.picture.id() == frame.picture.id());
+        let off = self.current.replace(frame).map(|f| f.picture);
+        if !same {
+            let moved = Moved {
+                off,
+                ..Moved::default()
+            };
+            self.note_between_ticks(moved, Instant::now());
         }
     }
 

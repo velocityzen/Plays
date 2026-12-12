@@ -41,6 +41,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         wanted: Wanted::default(),
         tone: crate::media::picture::SharedTone::default(),
         filters: crate::media::filtering::SharedFilters::default(),
+        prefetch: false,
     }
 }
 
@@ -1749,12 +1750,22 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     // Dragged on: past the keyframe at 8, but near, decoded on from 7;
     // back, from the keyframe at 4; on, decoded on; and far ahead, from
     // the keyframe at 8.
-    for time in [8.6, 7.0, 5.0, 6.5, 11.5] {
+    for time in [8.6, 7.5, 5.0, 6.5, 11.5] {
         let queued = scrub(&mut player, time);
         assert!(alone(&queued, time), "a scrub to {time} queued {queued:?}");
         player.tick();
         assert!(player.frame_pts().is_some_and(|pts| near(pts, time)));
     }
+    // Back onto a frame it showed: kept, it shows at once, and nothing's
+    // decoded.
+    player.scrub(7.0);
+    assert!(player.frame_pts().is_some_and(|pts| near(pts, 7.0)));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        player.queued().is_empty(),
+        "nothing decoded: {:?}",
+        player.queued()
+    );
 
     // Let go: it reads ahead again, sound and all.
     let landed = lands_at(&mut player, |p| p.seek(5.0), 5.0);

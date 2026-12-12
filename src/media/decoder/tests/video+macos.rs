@@ -42,6 +42,55 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
     );
 }
 
+#[test]
+fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
+    use crate::media::frame_cache::{FrameCache, Made};
+    use crate::media::picture::Look;
+    use crate::media::videotoolbox::tests::Watched;
+
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    // Kept for a cache, taking them (paused) or not (playing).
+    let ways = [(false, false), (true, false), (true, true)];
+    for hardware in [true, false] {
+        for (kept_for, takes) in ways {
+            let shared = Shared::new(None, 1.0);
+            shared.set_info(MediaInfo::default());
+            let session = session(&shared);
+            let mut decoder = VideoDecoder::new(&stream, None, hardware).unwrap();
+            // With room for none: kept or not, they may be.
+            let cache = Arc::new(FrameCache::new(0));
+            if takes {
+                cache.open(Made {
+                    pick: 0,
+                    look: Look::now(),
+                });
+            }
+            decoder.keeping = kept_for.then(|| Keeping::decoder(cache));
+            let keeping = kept_for && takes;
+            for packet in &packets[..8] {
+                decoder.decode(packet, &session);
+            }
+            let surfaces: Vec<Watched> = shared
+                .frames()
+                .unwrap()
+                .drain(..)
+                .filter_map(|frame| match &frame.picture {
+                    Picture::Frame(surface) => Some(Watched::of(surface)),
+                    _ => None,
+                })
+                .collect();
+            assert!(!surfaces.is_empty(), "on the GPU: {hardware}");
+            // Let go of, the pool's are held by it for the next.
+            let held: Vec<bool> = surfaces.iter().map(Watched::held).collect();
+            assert_eq!(
+                held,
+                vec![!keeping; surfaces.len()],
+                "on the GPU: {hardware}, keeping: {keeping}"
+            );
+        }
+    }
+}
+
 /// HDR with alpha in memory is drawn converted on the CPU, which keeps its
 /// alpha, where without it is a surface, which wouldn't.
 #[test]

@@ -45,6 +45,97 @@ fn a_surface_carries_its_videos_peak_and_gives_it_back_read() {
     assert!((peak - 1000.6).abs() < 0.1, "{peak}");
 }
 
+#[link(name = "IOSurface", kind = "framework")]
+unsafe extern "C" {
+    fn IOSurfaceGetID(surface: *const c_void) -> u32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRetain(object: *const c_void) -> *const c_void;
+    fn CFRelease(object: *const c_void);
+    fn CFGetRetainCount(object: *const c_void) -> isize;
+}
+
+/// The IOSurface behind `surface`.
+pub(crate) fn surface_id(surface: &Surface) -> u32 {
+    // SAFETY: the surface keeps its buffer, and the buffer its IOSurface.
+    unsafe {
+        IOSurfaceGetID(CVPixelBufferGetIOSurface(
+            surface.buffer().as_concrete_TypeRef(),
+        ))
+    }
+}
+
+/// A surface's IOSurface held on to, to see whether anything else holds
+/// it once the surface is let go of.
+pub(crate) struct Watched(*const c_void);
+
+impl Watched {
+    pub(crate) fn of(surface: &Surface) -> Self {
+        // SAFETY: the surface keeps its buffer, and the buffer its
+        // IOSurface, which this holds from now on.
+        Self(unsafe {
+            CFRetain(CVPixelBufferGetIOSurface(
+                surface.buffer().as_concrete_TypeRef(),
+            ))
+        })
+    }
+
+    /// Whether anything but this holds it: a pool, for one.
+    pub(crate) fn held(&self) -> bool {
+        // SAFETY: this holds it.
+        unsafe { CFGetRetainCount(self.0) > 1 }
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        // SAFETY: held since it was watched.
+        unsafe { CFRelease(self.0) }
+    }
+}
+
+/// Surfaces made by `make`, pooled unless it's told they may be kept:
+/// one given back is held by the pool and made again; while they may be
+/// kept, none is the pool's, and each is let go of once it's dropped; once
+/// they're no longer, the pool's again.
+#[track_caller]
+fn kept_apart(mut make: impl FnMut(bool) -> Surface) {
+    let first = make(false);
+    let (given_back, watched) = (surface_id(&first), Watched::of(&first));
+    drop(first);
+    assert!(watched.held(), "held by the pool");
+    assert_eq!(surface_id(&make(false)), given_back, "made again");
+    for _ in 0..3 {
+        let kept = make(true);
+        assert_ne!(surface_id(&kept), given_back);
+        let watched = Watched::of(&kept);
+        drop(kept);
+        assert!(!watched.held(), "let go of");
+    }
+    assert_eq!(surface_id(&make(false)), given_back, "the pool's");
+}
+
+#[test]
+fn surfaces_that_may_be_kept_are_each_their_own_not_a_pools() {
+    // Converted on the GPU; copied as they are, as drawn.
+    for frame in [planar_8_bit(16, 16), pq_frame()] {
+        let mut converter = Converter::new().unwrap();
+        kept_apart(|kept| {
+            converter.set_kept(kept);
+            converter.upload(&frame, 16, 16).unwrap()
+        });
+    }
+    let (_, raw) = crate::media::raw::tests::developing().swap_remove(0);
+    let for_gpu = ForGpu::of(&raw).unwrap();
+    let mut mosaics = Mosaics::default();
+    kept_apart(|kept| {
+        mosaics.set_kept(kept);
+        mosaics.upload(&raw, &for_gpu).unwrap()
+    });
+}
+
 /// A 10-bit 4:2:0 frame of `width` x `height`, every sample different,
 /// tagged as `pq_frame` is.
 fn planar_frame(width: u32, height: u32) -> frame::Video {

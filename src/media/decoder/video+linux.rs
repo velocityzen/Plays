@@ -20,6 +20,11 @@ pub(super) struct Frames {
 }
 
 impl Frames {
+    /// Whether the frames it makes from now on may be kept, as long as
+    /// the frame cache keeps them: frames in memory are each their own
+    /// already, let go of as they're dropped.
+    pub fn set_kept(&mut self, _: bool) {}
+
     /// Whether ProRes RAW's mosaics are handed to the GPU to develop: as
     /// other frames' planes are, till that fails.
     pub fn develops_raw(&self) -> bool {

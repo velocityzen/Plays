@@ -54,6 +54,76 @@ fn session(shared: &Shared) -> Session<'_> {
     }
 }
 
+#[test]
+fn one_decoding_in_the_background_does_so_on_one_thread_opened_again_or_not() {
+    let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
+    let playing = VideoDecoder::new(&stream, None, false).unwrap();
+    assert!(playing.threads() > 1, "playback's on more");
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = session(&shared);
+    for hardware in [false, true] {
+        let mut decoder = VideoDecoder::on(&stream, None, hardware, Threading::One).unwrap();
+        assert_eq!(decoder.threads(), 1);
+        // Opened again on the GPU, as at an open GOP's keyframe.
+        decoder.reopen();
+        assert_eq!(decoder.threads(), 1);
+        // In software, where the GPU keeps failing.
+        if decoder.hardware.is_some() {
+            decoder.errors = HARDWARE_ERROR_LIMIT - 1;
+            assert!(decoder.failed(&session));
+            assert_eq!(decoder.threads(), 1);
+        }
+    }
+}
+
+#[test]
+fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let made = Made {
+        pick: 0,
+        look: Look::now(),
+    };
+    // With room for all, and for none; prefetching, for its playhead at
+    // 0.29, and a player's own, where its clock is, there.
+    for (room, prefetching, refused) in [
+        (usize::MAX, true, None),
+        (0, true, Some(0.01)),
+        (0, false, Some(0.01)),
+    ] {
+        let shared = Shared::new(None, 1.0);
+        shared.set_info(MediaInfo::default());
+        // Prefetching's clock is the file's start, as it plays nothing.
+        if !prefetching {
+            shared.clock().set(0.29);
+        }
+        let session = session(&shared);
+        let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+        let cache = Arc::new(FrameCache::new(room));
+        cache.open(made);
+        let mut keeping = Keeping::decoder(cache);
+        keeping.keeper = prefetching.then_some(Keeper {
+            seek: session.serial,
+            around: 0.29,
+        });
+        decoder.keeping = Some(keeping);
+        for packet in &packets[..20] {
+            decoder.decode(packet, &session);
+        }
+        // Frames every 0.04 s, from before the playhead to past it: the
+        // player's late ones before it passed over.
+        let shown: Vec<f64> = shared.frames().unwrap().iter().map(|f| f.pts).collect();
+        assert!(shown[0] < 0.1 && shown[shown.len() - 1] > 0.4, "{shown:?}");
+        let noted = decoder.keeping.as_ref().unwrap().refused;
+        // 0.28's, not the last's.
+        assert_eq!(
+            noted.map(|far| (far * 1e6).round() / 1e6),
+            refused,
+            "room for {room}, prefetching: {prefetching}"
+        );
+    }
+}
+
 /// The times of the frames `decoder` shows of `packets`, to the end, in
 /// milliseconds, and the API the media info says decodes them.
 fn shown(decoder: &mut VideoDecoder, packets: &[Packet]) -> (Vec<i64>, Option<&'static str>) {

@@ -15,7 +15,7 @@ use super::audio::AudioDecoder;
 use super::captions::VideoCaptions;
 use super::demux::{Demuxer, PacketQueue};
 use super::sound_file::SoundFile;
-use super::video::VideoDecoder;
+use super::video::{Keeping, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo};
 use crate::media::details::{AudioDetails, VideoDetails};
 use crate::media::external::{self, Reading, SubtitleFile};
@@ -252,6 +252,21 @@ impl Decoders {
             self.say_subtitles(shared);
         } else {
             shared.played(kind, self.selected(kind), pick);
+        }
+        // The frames it keeps from now on are of this pick.
+        if kind == TrackKind::Video {
+            self.keep_video(pick, shared);
+        }
+    }
+
+    /// Keep the frames the video decoder decodes, of pick `pick` of its
+    /// track, while its player's paused.
+    pub(super) fn keep_video(&mut self, pick: u64, shared: &Shared) {
+        if let Some(video) = &mut self.video {
+            video.pick = pick;
+            video
+                .keeping
+                .get_or_insert_with(|| Keeping::decoder(shared.cache().clone()));
         }
     }
 

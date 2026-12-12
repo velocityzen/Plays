@@ -15,6 +15,7 @@ use subtitles::CueQueue;
 use super::MediaInfo;
 use crate::media::audio::AudioSource;
 use crate::media::clock::Clock;
+use crate::media::frame_cache::{CACHE_BYTES, FrameCache};
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
 
@@ -120,6 +121,11 @@ pub struct Shared {
     /// The index the next track found or added takes: after the file's
     /// streams and the subtitle files beside it, once it's open.
     next_track: AtomicUsize,
+    /// Frames decoded while paused, to show again without decoding.
+    cache: Arc<FrameCache>,
+    /// Where the media starts on its streams' timeline (`f64` bits), NaN
+    /// till that's known: what's taken off every frame's time.
+    start_offset: AtomicU64,
 }
 
 impl Shared {
@@ -159,7 +165,31 @@ impl Shared {
             wake: Doorbell::default(),
             picks: Default::default(),
             next_track: AtomicUsize::new(0),
+            cache: Arc::new(FrameCache::new(CACHE_BYTES)),
+            start_offset: AtomicU64::new(f64::NAN.to_bits()),
         }
+    }
+
+    /// The frames decoded while paused, kept to show again.
+    pub fn cache(&self) -> &Arc<FrameCache> {
+        &self.cache
+    }
+
+    /// Where the media starts on its streams' timeline, once known: what's
+    /// taken off every frame's time.
+    pub(in crate::media) fn start_offset(&self) -> Option<f64> {
+        Some(f64::from_bits(self.start_offset.load(Ordering::Relaxed))).filter(|t| !t.is_nan())
+    }
+
+    pub(super) fn set_start_offset(&self, offset: Option<f64>) {
+        let bits = offset.unwrap_or(f64::NAN).to_bits();
+        self.start_offset.store(bits, Ordering::Relaxed);
+    }
+
+    /// The number of the latest pick of a track of `kind`
+    /// (`select_track`): none, 0.
+    pub fn pick(&self, kind: TrackKind) -> u64 {
+        self.picks[pick_slot(kind)].load(Ordering::Relaxed)
     }
 
     /// The playback clock, which the picture follows and the sound nudges.

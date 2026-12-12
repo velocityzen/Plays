@@ -57,6 +57,14 @@ impl Picture {
             Picture::Frame(frame) => PictureId::Frame(frame.id()),
         }
     }
+
+    /// How many bytes its pixels take, as it's held.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Picture::Image(image) => image.as_bytes(0).map_or(0, <[u8]>::len),
+            Picture::Frame(frame) => frame.bytes(),
+        }
+    }
 }
 
 /// Gamma for SDR and HDR video, the same for every player: `[sdr, hdr]`,
@@ -88,6 +96,27 @@ pub fn gamma(hdr: bool) -> f32 {
 pub struct Look {
     pub gamma: [f32; 2],
     pub tone: ToneMapping,
+}
+
+impl Look {
+    /// How the pictures converted on this thread look now.
+    pub fn now() -> Self {
+        Self {
+            gamma: [gamma(false), gamma(true)],
+            tone: tone_mapping(),
+        }
+    }
+
+    /// How a player's pictures look now, its block tone mapping as `tone`
+    /// says: as its decoder thread converts them (`now`).
+    pub fn of(tone: &SharedTone) -> Self {
+        Self {
+            gamma: GAMMA
+                .each_ref()
+                .map(|bits| f32::from_bits(bits.load(Ordering::Relaxed))),
+            tone: tone.get().mapping(),
+        }
+    }
 }
 
 thread_local! {

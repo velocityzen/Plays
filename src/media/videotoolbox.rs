@@ -125,6 +125,11 @@ unsafe extern "C" {
     fn CVPixelBufferGetIOSurface(buffer: CVPixelBufferRef) -> *const c_void;
 }
 
+#[link(name = "IOSurface", kind = "framework")]
+unsafe extern "C" {
+    fn IOSurfaceGetAllocSize(surface: *const c_void) -> usize;
+}
+
 /// A decoded picture in GPU memory, in the format gpui's `surface()` draws.
 #[derive(Clone)]
 pub struct Surface {
@@ -185,6 +190,21 @@ impl Surface {
     /// gpui develops, for one of its frames.
     pub fn buffer(&self) -> &CVPixelBuffer {
         &self.buffer
+    }
+
+    /// How many bytes it takes: its IOSurface's, as allocated, else its
+    /// buffer's.
+    pub fn bytes(&self) -> usize {
+        let raw = self.buffer.as_concrete_TypeRef();
+        // SAFETY: the buffer is valid while it's held, and the surface it's
+        // on, if it's on one, with it.
+        let surface = unsafe { CVPixelBufferGetIOSurface(raw) };
+        if surface.is_null() {
+            self.buffer.get_data_size()
+        } else {
+            // SAFETY: as above.
+            unsafe { IOSurfaceGetAllocSize(surface) }
+        }
     }
 
     /// Whether it's ProRes RAW's mosaic, which only gpui develops.
@@ -321,9 +341,18 @@ impl Surface {
 pub struct Mosaics {
     /// Buffers for mosaics of one size.
     pool: Option<((u32, u32), CVPixelBufferPool)>,
+    /// Whether the surfaces it makes may be kept.
+    kept: bool,
 }
 
 impl Mosaics {
+    /// Whether the surfaces it makes from now on may be kept, as long as
+    /// the frame cache keeps them: each then of its own, not the pool's,
+    /// which holds those given back till it's asked for another.
+    pub fn set_kept(&mut self, kept: bool) {
+        self.kept = kept;
+    }
+
     /// `frame`'s mosaic as a surface gpui develops as `raw` says, its
     /// samples copied as they are.
     pub fn upload(&mut self, frame: &frame::Video, raw: &ForGpu) -> Result<Surface> {
@@ -334,18 +363,21 @@ impl Mosaics {
             stride >= row && data.len() >= stride * (height as usize - 1) + row,
             "ProRes RAW's mosaic is short"
         );
-        if self
-            .pool
-            .as_ref()
-            .is_none_or(|(size, _)| *size != (width, height))
-        {
-            let pool = pixel_buffer_pool(width, height, kCVPixelFormatType_OneComponent16)?;
-            self.pool = Some(((width, height), pool));
-        }
-        let (_, pool) = self.pool.as_ref().expect("made above");
-        let buffer = pool
-            .create_pixel_buffer()
-            .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?;
+        let format = kCVPixelFormatType_OneComponent16;
+        let buffer = if self.kept {
+            pixel_buffer(width, height, format)?
+        } else {
+            if self
+                .pool
+                .as_ref()
+                .is_none_or(|(size, _)| *size != (width, height))
+            {
+                self.pool = Some(((width, height), pixel_buffer_pool(width, height, format)?));
+            }
+            let (_, pool) = self.pool.as_ref().expect("made above");
+            pool.create_pixel_buffer()
+                .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?
+        };
         let status = buffer.lock_base_address(0);
         ensure!(status == 0, "couldn't lock a pixel buffer (error {status})");
         // SAFETY: locked, its memory's address is read.
@@ -401,6 +433,8 @@ pub struct Converter {
     hdr: Option<bool>,
     pool: Option<Pool>,
     upload: Option<Upload>,
+    /// Whether the surfaces it makes may be kept.
+    kept: bool,
 }
 
 /// Frames decoded in software, copied into pixel buffers for the session,
@@ -427,7 +461,17 @@ impl Converter {
             hdr: None,
             pool: None,
             upload: None,
+            kept: false,
         })
+    }
+
+    /// Whether the surfaces it makes from now on may be kept, as long as
+    /// the frame cache keeps them: each then of its own, let go of as it's
+    /// dropped, not one of a pool's, which holds those given back till
+    /// it's asked for another, and outlives the converter for as long as
+    /// any of its own are kept.
+    pub fn set_kept(&mut self, kept: bool) {
+        self.kept = kept;
     }
 
     /// Set the session up for HDR frames or SDR ones: the matrix to convert to
@@ -483,7 +527,7 @@ impl Converter {
     /// top down. One stored bottom up, swscale turns the right way up. Not
     /// into an 8-bit one, even for 8-bit samples: the session converts
     /// those on the CPU, slower than making them BGRA, and 10-bit ones on
-    /// the GPU.
+    /// the GPU. Of its own if surfaces may be kept, as it may be one.
     fn copy(&mut self, frame: &frame::Video) -> Result<CVPixelBuffer> {
         let full_range = Colors::of_frame(frame).range == color::Range::JPEG;
         let bottom_up = ffmpeg_safe::bottom_up(frame);
@@ -510,22 +554,21 @@ impl Converter {
                 })
                 .transpose()
                 .context("creating the pixel converter")?;
-            let format = if full_range {
-                kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
-            } else {
-                kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-            };
             self.upload = Some(Upload {
                 key,
                 context,
-                pool: pixel_buffer_pool(width, height, format)?,
+                pool: pixel_buffer_pool(width, height, upload_format(full_range))?,
             });
         }
         let upload = self.upload.as_mut().expect("made above");
-        let buffer = upload
-            .pool
-            .create_pixel_buffer()
-            .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?;
+        let buffer = if self.kept {
+            pixel_buffer(key.1, key.2, upload_format(full_range))?
+        } else {
+            upload
+                .pool
+                .create_pixel_buffer()
+                .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?
+        };
         let strides = [
             c_int::try_from(buffer.get_bytes_per_row_of_plane(0))?,
             c_int::try_from(buffer.get_bytes_per_row_of_plane(1))?,
@@ -623,10 +666,13 @@ impl Converter {
         let destination = if hdr && as_drawn(&source, format, width, height) {
             source.clone()
         } else {
-            let destination = self
-                .pool(width, height, format)?
-                .create_pixel_buffer()
-                .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?;
+            let destination = if self.kept {
+                pixel_buffer(width, height, format)?
+            } else {
+                self.pool(width, height, format)?
+                    .create_pixel_buffer()
+                    .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?
+            };
             self.session
                 .transfer(&source, &destination)
                 .map_err(|status| {
@@ -704,12 +750,37 @@ impl Converter {
     }
 }
 
+/// The 10-bit 4:2:0 pixel format frames decoded in software are copied
+/// into, in their own range.
+fn upload_format(full_range: bool) -> u32 {
+    if full_range {
+        kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+    } else {
+        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+    }
+}
+
+/// What makes a pixel buffer a surface Metal uses without a copy: an
+/// IOSurface behind it.
+fn surface_attributes() -> [(CFString, CFType); 2] {
+    let no_properties = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
+    [
+        (
+            CFString::from(CVPixelBufferKeys::IOSurfaceProperties),
+            no_properties.as_CFType(),
+        ),
+        (
+            CFString::from(CVPixelBufferKeys::MetalCompatibility),
+            CFBoolean::true_value().as_CFType(),
+        ),
+    ]
+}
+
 /// Buffers of `width` x `height` pixels in pixel format `format`, backed by
 /// IOSurfaces, so Metal can use them without a copy.
 fn pixel_buffer_pool(width: u32, height: u32, format: u32) -> Result<CVPixelBufferPool> {
     let number = |n: i64| CFNumber::from(n).as_CFType();
-    let no_properties = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
-    let attributes = CFDictionary::from_CFType_pairs(&[
+    let mut attributes = vec![
         (
             CFString::from(CVPixelBufferKeys::PixelFormatType),
             number(format.into()),
@@ -722,17 +793,19 @@ fn pixel_buffer_pool(width: u32, height: u32, format: u32) -> Result<CVPixelBuff
             CFString::from(CVPixelBufferKeys::Height),
             number(height.into()),
         ),
-        (
-            CFString::from(CVPixelBufferKeys::IOSurfaceProperties),
-            no_properties.as_CFType(),
-        ),
-        (
-            CFString::from(CVPixelBufferKeys::MetalCompatibility),
-            CFBoolean::true_value().as_CFType(),
-        ),
-    ]);
-    CVPixelBufferPool::new(None, Some(&attributes))
+    ];
+    attributes.extend(surface_attributes());
+    CVPixelBufferPool::new(None, Some(&CFDictionary::from_CFType_pairs(&attributes)))
         .map_err(|status| anyhow!("couldn't create a pixel buffer pool (error {status})"))
+}
+
+/// A buffer of `width` x `height` pixels in pixel format `format`, backed
+/// by an IOSurface, as a pool's are, but of its own: let go of as it's
+/// dropped.
+fn pixel_buffer(width: u32, height: u32, format: u32) -> Result<CVPixelBuffer> {
+    let attributes = CFDictionary::from_CFType_pairs(&surface_attributes());
+    CVPixelBuffer::new(format, width as usize, height as usize, Some(&attributes))
+        .map_err(|status| anyhow!("couldn't create a pixel buffer (error {status})"))
 }
 
 /// VideoToolbox's `VTPixelTransferSession`, which converts and scales
@@ -1141,4 +1214,4 @@ fn tag_colors(source: CVPixelBufferRef, frame: &frame::Video) {
 
 #[cfg(test)]
 #[path = "tests/videotoolbox.rs"]
-mod tests;
+pub(crate) mod tests;

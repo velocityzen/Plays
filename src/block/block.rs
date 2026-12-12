@@ -322,6 +322,7 @@ impl Block {
                 wanted,
                 tone: tone.clone(),
                 filters: filters.clone(),
+                prefetch: true,
             },
         );
         Self {
@@ -653,6 +654,7 @@ impl Block {
             wanted,
             tone: self.tone.clone(),
             filters: self.filters.clone(),
+            prefetch: true,
         }
     }
 

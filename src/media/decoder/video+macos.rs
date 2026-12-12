@@ -23,9 +23,17 @@ pub(super) struct Frames {
     /// For ProRes RAW's mosaics, to develop on the GPU; `Err` once that
     /// failed, after which they're developed on the CPU.
     mosaics: Option<Result<videotoolbox::Mosaics, ()>>,
+    /// Whether the frames it makes may be kept.
+    kept: bool,
 }
 
 impl Frames {
+    /// Whether the frames it makes from now on may be kept, as long as
+    /// the frame cache keeps them: each then a surface of its own.
+    pub fn set_kept(&mut self, kept: bool) {
+        self.kept = kept;
+    }
+
     /// Whether ProRes RAW's mosaics are handed to the GPU to develop: till
     /// that fails.
     pub fn develops_raw(&self) -> bool {
@@ -55,6 +63,7 @@ impl Frames {
             })
             .as_mut()
             .ok()?;
+        converter.set_kept(self.kept);
         match converter.convert(frame, width, height) {
             Ok(surface) => Some(surface),
             Err(err) => {
@@ -80,7 +89,9 @@ impl Frames {
             let mosaics = self
                 .mosaics
                 .get_or_insert(Ok(videotoolbox::Mosaics::default()));
-            let made = mosaics.as_mut().ok()?.upload(frame, &raw);
+            let mosaics = mosaics.as_mut().ok()?;
+            mosaics.set_kept(self.kept);
+            let made = mosaics.upload(frame, &raw);
             return made
                 .inspect_err(|err| {
                     log::warn!(
@@ -110,6 +121,7 @@ impl Frames {
             frame.aspect_ratio(),
             max_short_side,
         );
+        converter.set_kept(self.kept);
         match converter.upload(frame, width, height) {
             Ok(surface) => Some(surface),
             Err(err) => {
