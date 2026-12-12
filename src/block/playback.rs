@@ -330,9 +330,11 @@ impl Playback {
         if self.casting().is_some() {
             self.seek(self.position() + seconds);
         } else {
-            // About there: it lands on a keyframe. A live stream may go
-            // back to before it was opened.
-            let mut time = self.position() + seconds;
+            // About there: it lands on a keyframe. From where skips
+            // waiting for a seek on its way go. A live stream may go back
+            // to before it was opened.
+            let from = self.player.seeking_to().unwrap_or_else(|| self.position());
+            let mut time = from + seconds;
             if !self.player.is_live() {
                 time = time.max(0.0);
             }

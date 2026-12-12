@@ -131,6 +131,10 @@ pub struct Player {
     /// Where a frame step that went on without a seek goes, till its frame
     /// shows (`step_on`).
     stepping_to: Option<f64>,
+    /// Skips pressed while a seek or step is on its way, added up: how far
+    /// the next goes from where that one lands, once its frame shows
+    /// (`seek_by`).
+    skip: Option<f64>,
     network: bool,
     /// Where a live stream plays against its live edge.
     live: Live,
@@ -349,6 +353,7 @@ impl Player {
             scrubbing: false,
             step: None,
             stepping_to: None,
+            skip: None,
             live: Live::AtEdge {
                 edge: None,
                 paused: false,
@@ -579,12 +584,16 @@ impl Player {
     }
 
     pub fn position(&self) -> f64 {
-        let now = self.shared.clock().now();
+        self.within(self.shared.clock().now())
+    }
+
+    /// `time`, no further than the start or the end.
+    fn within(&self, time: f64) -> f64 {
         match self.duration() {
-            Some(duration) => now.clamp(0.0, duration),
+            Some(duration) => time.clamp(0.0, duration),
             // A live stream may be seeked back to before it was opened.
-            None if self.is_live() => now,
-            None => now.max(0.0),
+            None if self.is_live() => time,
+            None => time.max(0.0),
         }
     }
 
@@ -695,6 +704,8 @@ impl Player {
     /// let go of the seek before it and none showed till they stopped.
     /// Another seek lets go of it.
     pub fn step_to(&mut self, time: f64) {
+        // Skips waiting are where it steps from (`seeking_to`).
+        self.skip = None;
         if self.is_seeking() || self.stepping_to.is_some() {
             self.step = Some(time);
         } else if !self.step_on(time) {
@@ -748,11 +759,16 @@ impl Player {
     }
 
     /// Where a seek on its way goes, while it is: the step waiting for it,
-    /// else its own time; or where a step goes on to, till its frame shows.
+    /// else its own time; or where a step goes on to, till its frame
+    /// shows; and on from there by the skips waiting.
     pub fn seeking_to(&self) -> Option<f64> {
-        self.step
+        let to = (self.step)
             .or(self.stepping_to)
-            .or_else(|| self.is_seeking().then(|| self.position()))
+            .or_else(|| self.is_seeking().then(|| self.position()));
+        match self.skip {
+            Some(by) => Some(self.within(to.unwrap_or_else(|| self.position()) + by)),
+            None => to,
+        }
     }
 
     /// Show `time` while the slider is dragged, with nothing read ahead and
@@ -767,6 +783,7 @@ impl Player {
 
     fn seek_to(&mut self, time: f64, mode: SeekMode) {
         self.step = None;
+        self.skip = None;
         self.stepping_to = None;
         self.on_screen.lock().stepping = false;
         let (time, mode) = if self.is_live() {
@@ -890,6 +907,7 @@ impl Player {
             || self.is_seeking()
             || self.step.is_some()
             || self.stepping_to.is_some()
+            || self.skip.is_some()
         {
             return None;
         }
@@ -1097,8 +1115,16 @@ impl Player {
 
     /// Skip some seconds forward or back. Where keyframes are far apart, it
     /// lands on the nearest one its way, which shows at once, rather than
-    /// decoding everything up to the time asked for.
+    /// decoding everything up to the time asked for. While a seek or step
+    /// is on its way, skips add up, going from where it lands once its
+    /// frame shows: skips pressed faster than they land each show a frame,
+    /// where each let go of the seek before it and none showed till they
+    /// stopped.
     pub fn seek_by(&mut self, delta: f64) {
+        if self.seeking_to().is_some() {
+            self.skip = Some(self.skip.unwrap_or(0.0) + delta);
+            return;
+        }
         let forward = delta > 0.0;
         self.seek_to(self.position() + delta, SeekMode::Skip { forward });
     }
@@ -1280,7 +1306,10 @@ impl Player {
             .map(|f| f.pts);
 
         if let Phase::Waiting { since, ended } = self.phase {
-            if self.done_waiting(&info, has_audio, eof, since, current_pts, queued_frames) {
+            // Skips waiting go on from here, waiting again.
+            if self.skip.is_none()
+                && self.done_waiting(&info, has_audio, eof, since, current_pts, queued_frames)
+            {
                 self.phase = if ended { Phase::Ended } else { Phase::Ready };
                 self.apply_running();
             }
@@ -1313,8 +1342,22 @@ impl Player {
             (self.step).filter(|_| !waited && !self.is_seeking() && self.stepping_to.is_none())
         {
             self.step = None;
+            // Skips pressed meanwhile go on from it.
+            let skip = self.skip.take();
             if !self.step_on(time) {
                 self.seek(time);
+            }
+            self.skip = skip;
+        }
+        if let Some(by) = (self.skip).filter(|_| {
+            !waited && !self.is_seeking() && self.step.is_none() && self.stepping_to.is_none()
+        }) {
+            self.skip = None;
+            // Back as far as on: none, where a skip back to where it is
+            // would go back to the keyframe before.
+            if by.abs() > 1e-9 {
+                let forward = by > 0.0;
+                self.seek_to(self.position() + by, SeekMode::Skip { forward });
             }
         }
 

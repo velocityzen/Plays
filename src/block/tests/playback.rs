@@ -155,6 +155,25 @@ fn frame_steps_pressed_faster_than_seeks_land_show_a_frame_as_each_lands() {
 }
 
 #[test]
+fn skips_pressed_faster_than_they_land_are_each_sought_where_they_add_up_to() {
+    let mut playback = opened("clip.mp4");
+    assert_eq!(landed(&mut playback), 0);
+    playback.local().slow_decoding(Duration::from_millis(5));
+    for times in 1..=3 {
+        playback.seek_by(0.25);
+        let (_, sought) = playback.seeks();
+        assert!((sought - 0.25 * f64::from(times)).abs() < 1e-9, "{sought}");
+    }
+    assert_eq!(landed(&mut playback), 18);
+
+    // A frame step after skips waiting goes on from where they go.
+    playback.seek_by(0.25);
+    playback.seek_by(0.25);
+    step(&mut playback, 1.0, 1);
+    assert_eq!(landed(&mut playback), 32);
+}
+
+#[test]
 fn frame_steps_go_a_frame_through_b_frames_and_across_a_gop_both_ways() {
     // Two GOPs, the second from 1 s, with B-frames.
     let mut playback = opened("clip.mp4");
@@ -305,4 +324,46 @@ fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
     block.update(&mut cx, |block, _| block.seek(0.8));
     let there = testing::wait_until(&mut cx, |_| seeks(&fake).last() == Some(&0.8));
     assert!(there, "let go, it seeks there: {:?}", seeks(&fake));
+}
+
+#[gpui::test]
+fn while_it_casts_each_skip_seeks_the_device_and_nothing_here(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it plays");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
+    let cast = testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    assert!(cast, "it plays there");
+    let last_seek = |fake: &FakeTarget| {
+        let screen = fake.screen(&tv);
+        let calls = &screen.lock().calls;
+        (calls.iter()).rev().find_map(|call| match call {
+            Call::Seek(time) => Some(*time),
+            _ => None,
+        })
+    };
+    let from = block.read_with(&cx, |block, _| block.position());
+
+    block.update(&mut cx, |block, cx| {
+        for _ in 0..3 {
+            block.seek_by(0.2, cx);
+        }
+    });
+    let there = |fake: &FakeTarget| last_seek(fake).is_some_and(|t| (t - from - 0.6).abs() < 1e-6);
+    let sought = testing::wait_until(&mut cx, |_| there(&fake));
+    assert!(sought, "from {from}, sought {:?}", last_seek(&fake));
+    block.read_with(&cx, |block, _| {
+        assert_eq!(block.player().seeking_to(), None, "nothing here");
+    });
 }

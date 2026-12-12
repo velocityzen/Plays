@@ -2830,3 +2830,285 @@ fn a_sound_only_file_scrubs_silently_with_no_picture_and_plays_on_once_let_go() 
         player.has_started() && player.position() > 0.55
     }));
 }
+
+/// Skip `player` by `by`, `times` over, one each `every`, as a key held
+/// repeats, ticking meanwhile; then till it lands. Each frame shown, by
+/// number, from the one shown first.
+fn held(player: &mut Player, by: f64, times: usize, every: Duration) -> Vec<i64> {
+    held_checking(player, by, times, every, |_| {})
+}
+
+/// As `held`, calling `check` with `player` after each tick.
+fn held_checking(
+    player: &mut Player,
+    by: f64,
+    times: usize,
+    every: Duration,
+    mut check: impl FnMut(&Player),
+) -> Vec<i64> {
+    let mut shown = Vec::from_iter(frame_number(player));
+    let mut note = |player: &mut Player| {
+        player.tick();
+        check(player);
+        if let Some(frame) = frame_number(player)
+            && shown.last() != Some(&frame)
+        {
+            shown.push(frame);
+        }
+    };
+    for _ in 0..times {
+        player.seek_by(by);
+        let until = Instant::now() + every;
+        while Instant::now() < until {
+            note(player);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let landed = wait_until(Duration::from_secs(10), || {
+        note(player);
+        !player.is_buffering() && player.seeking_to().is_none()
+    });
+    assert!(landed, "{shown:?}");
+    shown
+}
+
+#[test]
+fn skips_pressed_faster_than_they_land_each_show_a_frame_and_add_up() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // Its frames to 15 are kept from opening, and show at once. Decoded
+    // at 200 frames a second from its one keyframe, at 0, and skipped on
+    // about 3 frames each 20 ms, 156 a second; skips of 1/8 s add up
+    // exactly, to 2.5 s, its frame 62.
+    player.slow_decoding(Duration::from_millis(5));
+    let shown = held(&mut player, 0.125, 20, Duration::from_millis(20));
+    assert_eq!(player.position(), 2.5, "every skip added up");
+    assert_eq!(shown.last(), Some(&62));
+    assert!(shown.is_sorted(), "{shown:?}");
+    let along = (shown.iter()).filter(|frame| (16..62).contains(*frame));
+    assert!(along.count() >= 1, "only {shown:?} on its way");
+}
+
+#[test]
+fn skips_back_pressed_faster_than_they_land_each_show_a_frame_and_add_up() {
+    // Keyframes a second apart: a skip back lands where it's asked.
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.seek(mid(49));
+    assert_eq!(shown_till_landed(&mut player).last(), Some(&49));
+    // Decoded at 200 frames a second, skipped back about a frame each
+    // 20 ms: 1/32 s skips add up to a second back, the middle of its
+    // frame 24.
+    player.slow_decoding(Duration::from_millis(5));
+    let shown = held(&mut player, -0.03125, 32, Duration::from_millis(20));
+    let at = player.position();
+    assert!((at - mid(24)).abs() < 1e-9, "every skip added up, at {at}");
+    assert_eq!(shown.last(), Some(&24));
+    assert!(shown.is_sorted_by(|a, b| a > b), "{shown:?}");
+    let along = (shown.iter()).filter(|frame| (25..49).contains(*frame));
+    assert!(along.count() >= 2, "only {shown:?} on its way");
+}
+
+#[test]
+fn skips_held_on_past_the_end_stop_there() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.slow_decoding(Duration::from_millis(5));
+    held(&mut player, 0.5, 8, Duration::from_millis(5));
+    assert_eq!(Some(player.position()), player.duration());
+    assert!(!player.is_playing());
+}
+
+#[test]
+fn a_sound_only_file_skips_at_once_each_time() {
+    let fixture = crate::testing::fixture("tone.m4a");
+    let mixer = Mixer::detached(48_000);
+    let mut player = Player::open(Source::File(fixture), Some(mixer), options(false, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        !player.is_buffering()
+    }));
+    for step in 1..=4 {
+        player.seek_by(0.2);
+        assert!((player.position() - f64::from(step) * 0.2).abs() < 1e-9);
+        assert_eq!(player.seeking_to(), None);
+    }
+}
+
+#[test]
+fn a_step_pressed_while_skips_wait_steps_on_from_where_they_go_once() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.slow_decoding(Duration::from_millis(5));
+    player.seek_by(0.75);
+    player.seek_by(0.75);
+    let from = player.seeking_to().expect("a skip waiting");
+    assert!((from - 1.5).abs() < 1e-9, "{from}");
+    player.step_to(from + 0.04);
+    let shown = shown_till_landed(&mut player);
+    let at = player.position();
+    assert!((at - 1.54).abs() < 1e-9, "at {at}, shown {shown:?}");
+    assert_eq!(shown.last(), Some(&38));
+}
+
+#[test]
+fn skips_pressed_while_a_step_waits_go_on_from_it() {
+    // No B-frames: each frame comes out once its own packet's decoded, 30
+    // ms after the one before, so the step goes on to one still decoding.
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.slow_decoding(Duration::from_millis(30));
+    player.seek(mid(20));
+    player.step_to(mid(21));
+    player.seek_by(0.48);
+    let to = player.seeking_to().expect("a step waiting");
+    assert!((to - mid(33)).abs() < 1e-9, "{to}");
+    let shown = shown_till_landed(&mut player);
+    let at = player.position();
+    assert!((at - mid(33)).abs() < 1e-9, "at {at}, shown {shown:?}");
+    assert_eq!(shown.last(), Some(&33));
+    assert!(
+        shown.contains(&21),
+        "the step's frame showed first: {shown:?}"
+    );
+}
+
+#[test]
+fn skips_pressed_while_steps_go_on_without_a_seek_wait_for_each_frame() {
+    // No B-frames, each frame 30 ms after the one before: both steps go
+    // on to one still decoding.
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.slow_decoding(Duration::from_millis(30));
+    player.seek(mid(20));
+    assert_eq!(shown_till_landed(&mut player).last(), Some(&20));
+    player.step_to(mid(21));
+    player.step_to(mid(22));
+    player.seek_by(0.48);
+    let to = player.seeking_to().expect("a step waiting");
+    assert!((to - mid(34)).abs() < 1e-9, "{to}");
+    let shown = shown_till_landed(&mut player);
+    assert_eq!(shown, [20, 21, 22, 34]);
+}
+
+#[test]
+fn skips_waiting_go_no_further_than_the_start_or_the_end() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.slow_decoding(Duration::from_millis(5));
+    player.seek(mid(30));
+    player.seek_by(-5.0);
+    assert_eq!(player.seeking_to(), Some(0.0));
+    player.seek_by(10.0);
+    assert_eq!(player.seeking_to(), player.duration());
+    shown_till_landed(&mut player);
+    assert_eq!(Some(player.position()), player.duration());
+}
+
+#[test]
+fn skips_back_as_far_as_on_while_a_seek_is_on_its_way_stay_there() {
+    // Its one keyframe more than a skip's reach behind, where a skip back
+    // lands; playing, it keeps no frames to land on instead.
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(true, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.is_playing() && !player.is_buffering()
+    }));
+    player.slow_decoding(Duration::from_millis(5));
+    // Back first, adding up to a hair behind, as floats do.
+    let skips: [&[f64]; 2] = [&[-0.1, -0.1, -0.1, 0.1, 0.1, 0.1], &[0.5, -0.5]];
+    for skips in skips {
+        player.seek(mid(40));
+        for &by in skips {
+            player.seek_by(by);
+        }
+        shown_till_landed(&mut player);
+        let at = player.position();
+        let from = mid(40) - 1e-9;
+        assert!(
+            (from..mid(40) + 0.5).contains(&at),
+            "at {at} after {skips:?}"
+        );
+    }
+}
+
+/// Whether skips wait at a tick after the seek before them showed its
+/// frame, before they go.
+fn skips_wait_landed(player: &Player) -> bool {
+    player.seeking_to().is_some() && !player.is_seeking()
+}
+
+#[test]
+fn while_skips_wait_a_playing_player_waits_and_plays_on_once_they_stop() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(true, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.is_playing() && !player.is_buffering()
+    }));
+    player.slow_decoding(Duration::from_millis(5));
+    let mut landed = 0;
+    held_checking(
+        &mut player,
+        0.125,
+        20,
+        Duration::from_millis(20),
+        |player| {
+            if skips_wait_landed(player) {
+                landed += 1;
+                assert!(player.is_buffering(), "it plays between skips");
+            }
+        },
+    );
+    assert!(landed >= 1, "no skip waited for one that landed");
+    assert!(player.is_playing());
+    let at = player.position();
+    assert!(
+        (2.5..3.0).contains(&at),
+        "from where they add up to: at {at}"
+    );
+}
+
+#[test]
+fn while_skips_wait_it_prefetches_nothing_and_once_they_land_around_there() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    // Playing, it keeps no frames and prefetches none; paused, the first
+    // skip goes before a tick could start it.
+    let options = PlayerOptions {
+        autoplay: true,
+        ..prefetching()
+    };
+    let mut player = Player::open(Source::File(fixture), None, options);
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.is_playing() && !player.is_buffering()
+    }));
+    player.slow_decoding(Duration::from_millis(5));
+    player.pause();
+    let from = player.position();
+    let mut landed = 0;
+    // Each skip decoding from its one keyframe, at 0.
+    held_checking(&mut player, 0.25, 10, Duration::from_millis(30), |player| {
+        if skips_wait_landed(player) {
+            landed += 1;
+            let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted);
+            assert!(wanted.is_none(), "it prefetched around a skip's landing");
+        }
+    });
+    assert!(landed >= 1, "no skip waited for one that landed");
+    player.tick();
+    let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted);
+    let around = wanted.map(|around| around.time).expect("it prefetches");
+    assert!(
+        (around - from - 2.5).abs() < 1e-9,
+        "around {around}, from {from}"
+    );
+}
