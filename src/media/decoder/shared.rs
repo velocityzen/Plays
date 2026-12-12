@@ -25,6 +25,9 @@ pub struct VideoFrame {
     pub timestamp: Option<i64>,
     pub serial: u64,
     pub picture: Picture,
+    /// A scrub's keyframe, far before where it goes, shown while the frame
+    /// there decodes where it's nearer that than the frame shown.
+    pub lead: bool,
 }
 
 /// The frames decoded ahead, every one for the seek `serial`.
@@ -160,6 +163,10 @@ pub struct Shared {
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
     /// till that's known: what's taken off every frame's time.
     start_offset: AtomicU64,
+    /// How long decoding each of the picture's packets takes at least,
+    /// for tests.
+    #[cfg(test)]
+    slowed: Mutex<Duration>,
 }
 
 impl Shared {
@@ -211,7 +218,22 @@ impl Shared {
                 pictures_after: PICTURES_REST_AFTER,
                 wake_most: Duration::MAX,
             }),
+            #[cfg(test)]
+            slowed: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// Have decoding each of the picture's packets take `each` at least,
+    /// for tests.
+    #[cfg(test)]
+    pub fn slow_decoding(&self, each: Duration) {
+        *self.slowed.lock() = each;
+    }
+
+    /// How long decoding each of the picture's packets takes at least.
+    #[cfg(test)]
+    pub(super) fn slowed(&self) -> Duration {
+        *self.slowed.lock()
     }
 
     /// Whether the decode thread rests, its video decoder let go of till
@@ -488,6 +510,23 @@ impl Shared {
         let mut video = self.video.lock();
         video.serial = serial;
         std::mem::take(&mut video.frames)
+    }
+
+    /// Start the queues again for the scrub `serial`, carrying the frame
+    /// of the scrub before over, the latest not a keyframe on its way
+    /// (`VideoFrame::lead`): it shows till this one's does. Those let go
+    /// of are freed once the queue is.
+    pub(super) fn carry_frames_over(&self, serial: u64) {
+        let mut passed = self.restart_frames(serial);
+        if let Some(at) = passed.iter().rposition(|frame| !frame.lead)
+            && let Some(frame) = passed.remove(at)
+        {
+            self.push_frame(VideoFrame { serial, ..frame });
+        }
+        drop(passed);
+        if let Some(audio) = &self.audio {
+            audio.clear(serial);
+        }
     }
 
     /// Carry the frames queued over to the seek `serial`: a scrub waiting

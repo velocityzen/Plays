@@ -13,6 +13,7 @@ fn frame(serial: u64, pts: f64) -> VideoFrame {
         timestamp: None,
         serial,
         picture: Picture::Image(Arc::new(image)),
+        lead: false,
     }
 }
 
@@ -262,6 +263,38 @@ fn frames_carried_over_to_a_later_seek_are_handed_out_for_it() {
     shared.push_frame(frame(first, 1.5));
     shared.push_frame(frame(second, 2.0));
     assert_eq!(handed_out(&shared), Some(vec![1.0, 2.0]));
+}
+
+/// A scrub after one that reached its frame carries that frame over, the
+/// latest queued not a keyframe shown first, handed out for it; the rest
+/// let go of. Nothing queued carries nothing over.
+#[test]
+fn a_scrub_carries_the_frame_of_the_one_before_over() {
+    let shared = Shared::new(None, 1.0);
+    let first = shared.serial();
+    shared.reset_queues(first);
+    shared.push_frame(frame(first, 1.0));
+    shared.push_frame(frame(first, 2.0));
+    shared.push_frame(VideoFrame {
+        lead: true,
+        ..frame(first, 0.0)
+    });
+    let second = shared.new_serial();
+    shared.carry_frames_over(second);
+    assert_eq!(handed_out(&shared), Some(vec![2.0]));
+    assert!(shared.frames().unwrap().iter().all(|f| f.serial == second));
+
+    shared.frames().unwrap().clear();
+    let third = shared.new_serial();
+    shared.carry_frames_over(third);
+    assert_eq!(handed_out(&shared), Some(vec![]), "nothing to carry");
+    shared.push_frame(VideoFrame {
+        lead: true,
+        ..frame(third, 0.0)
+    });
+    let fourth = shared.new_serial();
+    shared.carry_frames_over(fourth);
+    assert_eq!(handed_out(&shared), Some(vec![]), "a keyframe alone");
 }
 
 /// What waking it takes where that's quick.

@@ -25,7 +25,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::demux::packet_time;
 use super::prefetch;
-use super::video::{Threading, VideoDecoder};
+use super::video::{KEYFRAME_FIRST, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
 use crate::media::picture::{Picture, SharedTone, Tone};
 use crate::media::source::Source;
@@ -33,9 +33,6 @@ use crate::media::still;
 
 /// How many pixels across a picture's longer side is, at most.
 pub const LONG_SIDE: u32 = 384;
-/// How far past the keyframe before it a spot is for that keyframe's
-/// picture to show first, in seconds.
-const KEYFRAME_FIRST: f64 = 0.5;
 /// How far past a spot it reads for the frame there, in seconds, before
 /// taking it as one that won't decode.
 const MISSING_REACH: f64 = 1.0;
@@ -554,6 +551,7 @@ impl Work {
             scrub: true,
             start_offset: Some(ask.start),
             captions_wait: false,
+            leads: false,
         };
         if self.goes_on_to(target) {
             self.decoder.retarget();

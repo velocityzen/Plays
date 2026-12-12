@@ -308,10 +308,12 @@ pub enum SeekMode {
     /// which shows at once.
     Skip { forward: bool },
     /// The slider being dragged: on the frame asked for, which alone
-    /// shows, and nothing after it, with no sound. One a little ahead of
-    /// the frame decoded last decodes on from there; one that isn't waits
-    /// for the scrub under way to reach its frame, so the picture follows
-    /// a drag faster than frames decode.
+    /// shows, and nothing after it, with no sound; far past the keyframe
+    /// it decodes from, that keyframe first. One while the scrub under way
+    /// is still to reach its frame waits for that frame, the latest
+    /// waiting going next, so the picture follows a drag faster than
+    /// frames decode; then one a little ahead of the frame decoded last
+    /// decodes on from there.
     Scrub,
     /// A live stream, to where it is now: opened again, from the first
     /// keyframe read; the time asked for is what it was.
@@ -346,6 +348,10 @@ struct Session<'a> {
     /// the subtitles are picked: after the subtitle files beside it, which
     /// may not be found yet, so they're numbered the same each time.
     captions_wait: bool,
+    /// A scrub far past the keyframe it decodes from shows that first
+    /// (`VideoFrame::lead`): a player's, not a preview's, which shows it
+    /// as it goes.
+    leads: bool,
 }
 
 impl Session<'_> {
@@ -507,6 +513,7 @@ fn run(
         scrub: false,
         start_offset,
         captions_wait: looking.is_some(),
+        leads: true,
     };
     shared.reset_queues(session.serial);
 
@@ -610,9 +617,7 @@ fn decode_until_stopped(
             }
         }
         match seek {
-            Some((time, serial, SeekMode::Scrub))
-                if waits(session, decoders, demuxer, time, serial) =>
-            {
+            Some((time, serial, SeekMode::Scrub)) if waits(session, decoders, demuxer, serial) => {
                 waiting = Some((time, serial));
             }
             Some((time, serial, mode)) => {
@@ -784,6 +789,9 @@ fn seek_to(
     // A scrub that waited took its serial already, and what's queued with
     // it: the frame of the one before, to show till its own does.
     let renewed = serial != session.serial;
+    // As does one after a scrub that reached its frame: the player, a
+    // scrub or more on, may not have taken it yet.
+    let carries = scrub && session.scrub;
     // A scrub a little ahead of where decoding is gets there sooner
     // decoding on than from a keyframe.
     let decode_on = scrub
@@ -817,7 +825,9 @@ fn seek_to(
     // Where a live stream is now is known once it has landed.
     session.seek_target = (mode != SeekMode::Live).then_some(time);
     session.scrub = scrub;
-    if renewed {
+    if renewed && carries {
+        shared.carry_frames_over(serial);
+    } else if renewed {
         shared.reset_queues(serial);
     }
 }
@@ -830,21 +840,13 @@ fn scrubbing(session: &Session, decoders: &Decoders) -> bool {
         && (decoders.video.as_ref()).is_some_and(|v| !v.reached && !v.finished)
 }
 
-/// Whether the scrub to `time` waits for the one under way to reach its
-/// frame, rather than seeking now and throwing away what that decoded: so
-/// a drag faster than frames decode shows some on its way. Not one that
-/// decodes on to it. Waiting, it takes its `serial`, for the frame of the
+/// Whether a scrub waits for the one under way to reach its frame, rather
+/// than seeking now and throwing away what that decoded, or decoding on
+/// and moving where it goes: so a drag faster than frames decode shows
+/// some on its way. Waiting, it takes its `serial`, for the frame of the
 /// one under way to show.
-fn waits(
-    session: &mut Session,
-    decoders: &Decoders,
-    demuxer: &Demuxer,
-    time: f64,
-    serial: u64,
-) -> bool {
-    let decodes_on =
-        (decoders.video.as_ref()).is_some_and(|v| v.reaches(time, session.seek_target));
-    if !scrubbing(session, decoders) || decodes_on || !demuxer.renumber(serial) {
+fn waits(session: &mut Session, decoders: &Decoders, demuxer: &Demuxer, serial: u64) -> bool {
+    if !scrubbing(session, decoders) || !demuxer.renumber(serial) {
         return false;
     }
     session.serial = serial;

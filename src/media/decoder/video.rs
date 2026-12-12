@@ -42,6 +42,10 @@ const VIDEO_QUEUE_MAX_FRAMES: usize = 16;
 /// A scrub this far ahead of the frame decoded last, in seconds, decodes on
 /// from there rather than seeking again.
 const SCRUB_AHEAD: f64 = 2.0;
+/// How far past the keyframe decoding starts from a frame is, in seconds,
+/// for that keyframe's picture to show first while it decodes: a scrub's,
+/// and a spot's along the seek bar.
+pub(super) const KEYFRAME_FIRST: f64 = 0.5;
 /// Consecutive decoding errors after which a hardware decoder is replaced by
 /// a software one.
 const HARDWARE_ERROR_LIMIT: u32 = 8;
@@ -220,6 +224,8 @@ struct Waiting {
     pts: f64,
     timestamp: Option<i64>,
     on_gpu: bool,
+    /// A scrub's keyframe, shown first (`VideoFrame::lead`).
+    lead: bool,
 }
 
 /// Makes decoded frames drawable.
@@ -624,6 +630,10 @@ impl VideoDecoder {
     /// making its frames into pictures, which a seek doesn't for those
     /// before where it goes.
     pub(super) fn decode(&mut self, packet: &Packet, session: &Session) {
+        #[cfg(test)]
+        if packet.stream() == self.index {
+            std::thread::sleep(session.shared.slowed());
+        }
         self.decoding = Duration::ZERO;
         self.decode_packet(packet, session);
         let own = packet.stream() == self.index;
@@ -731,7 +741,7 @@ impl VideoDecoder {
             return;
         }
         let rest = self.filter.finish();
-        self.show_filtered(rest, session);
+        self.show_filtered(rest, false, session);
         if let Some(layers) = &mut self.layers {
             layers.finish();
         }
@@ -869,32 +879,15 @@ impl VideoDecoder {
             self.next_pts = pts + self.frame_duration;
             let after = self.position.replace(pts);
 
-            // Before the seek's target, or queued before the decoder rested.
-            let before_target = self.queued_already(pts)
-                || (session.seek_target).is_some_and(|target| pts + self.frame_duration <= target);
-            if session.scrub {
-                // The frame asked for alone: those on its way, from the
-                // keyframe before it, maybe seconds back and of another
-                // shot, would have the picture jump back from where the
-                // slider is.
-                if self.reached || before_target {
-                    continue;
-                }
-                self.reached = true;
-            } else {
-                // Skip conversion for frames that end before the seek target.
-                if before_target {
-                    continue;
-                }
-                // Skip frames whose time has already passed while something
-                // else is still waiting to be shown (the UI isn't keeping up,
-                // e.g. the window is hidden). With nothing queued, show it
-                // anyway so a decoder that is slower than real time still puts
-                // pictures on screen.
-                let late = pts + self.frame_duration < session.shared.clock().now();
-                if late && session.shared.queued_frames() > 0 {
-                    continue;
-                }
+            // A scrub far past the keyframe it decodes from shows that
+            // first, the first frame it decodes, while its own decodes.
+            let lead = session.scrub
+                && session.leads
+                && after.is_none()
+                && !self.reached
+                && (session.seek_target).is_some_and(|target| target - pts >= KEYFRAME_FIRST);
+            if !lead && self.passes_over(pts, session) {
+                continue;
             }
             // ProRes RAW is developed once it's to be shown: on the GPU as
             // it's drawn, where it can be, its mosaic handed over as it is,
@@ -928,7 +921,7 @@ impl VideoDecoder {
             self.filter.set(filters);
             if filters.any() && !raw && self.layers.is_none() {
                 let made = self.filtered(pts, session.scrub);
-                self.show_filtered(made, session);
+                self.show_filtered(made, lead, session);
             } else if self.layers.is_some()
                 && let Some(frame) = reference(&self.decoded)
             {
@@ -937,6 +930,7 @@ impl VideoDecoder {
                     pts,
                     timestamp,
                     on_gpu,
+                    lead,
                 });
                 self.release(session);
             } else {
@@ -950,6 +944,7 @@ impl VideoDecoder {
                         timestamp,
                         serial: session.serial,
                         picture,
+                        lead,
                     });
                 }
             }
@@ -971,9 +966,41 @@ impl VideoDecoder {
         made
     }
 
+    /// Whether the frame decoded at `pts`, not a scrub's keyframe shown
+    /// first, is passed over: one before the seek's target, or queued
+    /// before the decoder rested; for a scrub, any but the frame asked for;
+    /// else one late while others wait to be shown.
+    fn passes_over(&mut self, pts: f64, session: &Session) -> bool {
+        let before_target = self.queued_already(pts)
+            || (session.seek_target).is_some_and(|target| pts + self.frame_duration <= target);
+        if session.scrub {
+            // The frame asked for alone, and that keyframe: the others on
+            // its way would have the picture jump about, and that one
+            // shows only where it's nearer than the frame shown
+            // (`player::take`), maybe seconds back and of another shot.
+            if self.reached || before_target {
+                return true;
+            }
+            self.reached = true;
+            return false;
+        }
+        // Skip conversion for frames that end before the seek target.
+        if before_target {
+            return true;
+        }
+        // Skip frames whose time has already passed while something else
+        // is still waiting to be shown (the UI isn't keeping up, e.g. the
+        // window is hidden). With nothing queued, show it anyway so a
+        // decoder that is slower than real time still puts pictures on
+        // screen.
+        let late = pts + self.frame_duration < session.shared.clock().now();
+        late && session.shared.queued_frames() > 0
+    }
+
     /// Show the frames `made` by filtering, each at its own time, a
-    /// field's halfway to the frame after it's from.
-    fn show_filtered(&mut self, made: Vec<Filtered>, session: &Session) {
+    /// field's halfway to the frame after it's from; a scrub's keyframe
+    /// shown first, a `lead`.
+    fn show_filtered(&mut self, made: Vec<Filtered>, lead: bool, session: &Session) {
         for filtered in made {
             let frame = &filtered.frame;
             let on_gpu = hwaccel::is_hardware_frame(frame);
@@ -983,6 +1010,7 @@ impl VideoDecoder {
                     timestamp: frame.timestamp(),
                     serial: session.serial,
                     picture,
+                    lead,
                 });
             }
         }
@@ -1015,6 +1043,7 @@ impl VideoDecoder {
                     timestamp: waiting.timestamp,
                     serial: session.serial,
                     picture,
+                    lead: waiting.lead,
                 });
             }
         }

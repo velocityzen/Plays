@@ -26,6 +26,7 @@ fn frame_at(pts: f64) -> VideoFrame {
         timestamp: None,
         serial: 1,
         picture: Picture::Image(Arc::new(image)),
+        lead: false,
     }
 }
 

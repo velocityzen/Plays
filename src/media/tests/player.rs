@@ -1070,35 +1070,86 @@ fn frame_at(pts: f64) -> VideoFrame {
         timestamp: None,
         serial: 1,
         picture: Picture::Image(Arc::new(image)),
+        lead: false,
     }
 }
 
 #[test]
 fn frames_passed_over_are_handed_back_to_be_freed_with_the_queue_let_go_of() {
     let times = |frames: &[VideoFrame]| frames.iter().map(|f| f.pts).collect::<Vec<_>>();
-    let taking = |scrubbing, stale, now| {
+    let taking = |scrub, stale, now| {
         let mut frames: VecDeque<_> = (1..=4).map(|n| frame_at(f64::from(n))).collect();
         let mut passed = Vec::new();
-        let (next, popped) = take(&mut frames, scrubbing, stale, now, &mut passed);
+        let (next, popped) = take(&mut frames, scrub, stale, now, &mut passed);
         (next.map(|f| f.pts), popped, times(&passed), frames.len())
     };
     assert_eq!(
-        taking(false, false, Some(3.5)),
+        taking(None, false, Some(3.5)),
         (Some(3.0), 3, vec![1.0, 2.0], 1),
         "the last due, those before it passed over"
     );
+    let scrub = Scrubbed {
+        to: 4.0,
+        shown: Some(9.0),
+    };
     assert_eq!(
-        taking(true, false, None),
+        taking(Some(scrub), false, None),
         (Some(4.0), 0, vec![1.0, 2.0, 3.0], 0),
         "the latest, scrubbing"
     );
     assert_eq!(
-        taking(false, true, Some(2.0)),
+        taking(None, true, Some(2.0)),
         (Some(2.0), 1, vec![1.0], 2),
         "the first, after a seek, passed over for the one due"
     );
-    assert_eq!(taking(false, true, None), (Some(1.0), 0, vec![], 3));
-    assert_eq!(taking(false, false, None), (None, 0, vec![], 4));
+    assert_eq!(taking(None, true, None), (Some(1.0), 0, vec![], 3));
+    assert_eq!(taking(None, false, None), (None, 0, vec![], 4));
+}
+
+#[test]
+fn a_scrubs_keyframe_shows_only_where_its_nearer_where_it_goes_than_the_frame_shown() {
+    let taking = |queued: &[(f64, bool)], to, shown| {
+        let mut frames: VecDeque<_> = (queued.iter())
+            .map(|&(pts, lead)| VideoFrame {
+                lead,
+                ..frame_at(pts)
+            })
+            .collect();
+        let mut passed = Vec::new();
+        let scrub = Some(Scrubbed { to, shown });
+        let (next, popped) = take(&mut frames, scrub, false, None, &mut passed);
+        let passed: Vec<_> = passed.iter().map(|f| f.pts).collect();
+        (next.map(|f| f.pts), popped, passed, frames.len())
+    };
+    // Gone back from 9 s to 5, its keyframe at 2 s nearer.
+    assert_eq!(
+        taking(&[(2.0, true)], 5.0, Some(9.0)),
+        (Some(2.0), 0, vec![], 0)
+    );
+    assert_eq!(taking(&[(2.0, true)], 5.0, None), (Some(2.0), 0, vec![], 0));
+    // Back a little, from 5.2 s: the frame shown stays till 5's is there.
+    assert_eq!(
+        taking(&[(2.0, true)], 5.0, Some(5.2)),
+        (None, 0, vec![2.0], 0)
+    );
+    assert_eq!(
+        taking(&[(2.0, true)], 5.0, Some(2.0)),
+        (None, 0, vec![2.0], 0)
+    );
+    // The frame of the scrub before, carried over, in its place.
+    assert_eq!(
+        taking(&[(5.3, false), (2.0, true)], 5.0, Some(5.2)),
+        (Some(5.3), 0, vec![2.0], 0)
+    );
+    // Its own frame, there with it, or a frame waited for, further off.
+    assert_eq!(
+        taking(&[(2.0, true), (5.0, false)], 5.0, Some(5.2)),
+        (Some(5.0), 0, vec![2.0], 0)
+    );
+    assert_eq!(
+        taking(&[(9.5, false)], 5.0, Some(5.2)),
+        (Some(9.5), 0, vec![], 0)
+    );
 }
 
 #[test]
@@ -2614,4 +2665,168 @@ fn kept_awake_or_a_stream_it_never_rests() {
 
     kept.stay_awake(false);
     rested(&mut kept);
+}
+
+/// Tick `player` for `ticking`, noting each frame it shows by number in
+/// `shown`, each one asked for by then, one of `asked`.
+#[track_caller]
+fn note_shown(player: &mut Player, ticking: Duration, shown: &mut Vec<i64>, asked: &[i64]) {
+    let until = Instant::now() + ticking;
+    loop {
+        player.tick();
+        if let Some(frame) = frame_number(player)
+            && shown.last() != Some(&frame)
+        {
+            assert!(asked.contains(&frame), "showed {frame}, of {asked:?}");
+            shown.push(frame);
+        }
+        if Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Tick `player` till it shows `frame`, noting each frame it shows as
+/// `note_shown` does, the one shown now too: one kept shows at once.
+#[track_caller]
+fn shown_till(player: &mut Player, frame: i64, shown: &mut Vec<i64>, asked: &[i64]) {
+    let start = Instant::now();
+    loop {
+        note_shown(player, Duration::from_millis(5), shown, asked);
+        if frame_number(player) == Some(frame) {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "never showed {frame}: {shown:?}"
+        );
+    }
+}
+
+/// Halfway through frame `frame` of a fixture, at 25 frames a second.
+fn mid(frame: i64) -> f64 {
+    (frame as f64 + 0.5) / 25.0
+}
+
+/// Let go of the bar at frame `frame` of `fixture`: the frame there shows,
+/// its pixels those an exact seek there shows.
+#[track_caller]
+fn let_go_at(player: &mut Player, fixture: &Path, frame: i64) {
+    let time = mid(frame);
+    player.slow_decoding(Duration::ZERO);
+    player.seek(time);
+    shown_till_landed(player);
+    assert_eq!(frame_number(player), Some(frame));
+    assert_eq!(player.position(), time);
+    let mut sought = Player::open(Source::File(fixture.into()), None, options(false, false));
+    shown_till_landed(&mut sought);
+    sought.seek(time);
+    shown_till_landed(&mut sought);
+    assert_eq!(frame_number(&sought), Some(frame));
+    assert!(pixels(player.frame()) == pixels(sought.frame()));
+}
+
+#[test]
+fn a_drag_faster_than_frames_decode_shows_frames_on_its_way_each_where_it_was_then() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture.clone()), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // Decoded at 125 frames a second, dragged on at 250, ahead of where
+    // it decodes but not far, as a hand moves it.
+    player.slow_decoding(Duration::from_millis(8));
+    let (mut asked, mut shown) = (Vec::new(), vec![0]);
+    for frame in (5..=145).step_by(2) {
+        player.scrub(mid(frame));
+        asked.push(frame);
+        note_shown(&mut player, Duration::from_millis(8), &mut shown, &asked);
+    }
+    shown_till(&mut player, 145, &mut shown, &asked);
+    assert!(shown.is_sorted(), "{shown:?}");
+    assert!(shown.len() >= 5, "only {shown:?} on its way");
+    let_go_at(&mut player, &fixture, 145);
+}
+
+/// Scrub `player` to each frame in turn of `frames`, as a drag goes back
+/// and forth, each showing before the next, nothing else between.
+#[track_caller]
+fn back_and_forth(player: &mut Player, frames: &[i64]) {
+    let (mut asked, mut shown) = (Vec::new(), Vec::from_iter(frame_number(player)));
+    for &frame in frames {
+        player.scrub(mid(frame));
+        asked.push(frame);
+        shown_till(player, frame, &mut shown, &asked);
+    }
+    let before: Vec<i64> = shown.iter().skip(1).copied().collect();
+    assert_eq!(before, frames, "{shown:?}");
+}
+
+#[test]
+fn back_and_forth_across_a_spot_far_from_its_keyframe_shows_each_frame_alone() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture.clone()), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.slow_decoding(Duration::from_millis(3));
+    // Each going back decodes from the keyframe at 0, three seconds back,
+    // and the frame shown is nearer: it isn't shown.
+    back_and_forth(&mut player, &[75, 74, 76, 73, 77, 72]);
+    let_go_at(&mut player, &fixture, 72);
+}
+
+#[test]
+fn back_and_forth_across_a_keyframe_shows_each_frame_alone() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture.clone()), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.slow_decoding(Duration::from_millis(3));
+    // Its keyframes are at 0 and 1 s, frames 0 and 25.
+    back_and_forth(&mut player, &[24, 26, 23, 27, 24, 25]);
+    let_go_at(&mut player, &fixture, 25);
+}
+
+#[test]
+fn far_past_its_keyframe_a_scrub_shows_the_keyframe_while_its_frame_decodes() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture.clone()), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.seek(mid(140));
+    assert_eq!(shown_till_landed(&mut player), [0, 140]);
+    // Its one keyframe is at 0: decoding to 2 s takes 0.25 s.
+    player.slow_decoding(Duration::from_millis(5));
+    let mut shown = vec![140];
+    player.scrub(mid(50));
+    shown_till(&mut player, 50, &mut shown, &[0, 50]);
+    assert_eq!(shown, [140, 0, 50], "the keyframe, then its own");
+    // Near the keyframe, its own alone; on from there, decoded on.
+    player.scrub(mid(10));
+    shown_till(&mut player, 10, &mut shown, &[10]);
+    player.scrub(mid(40));
+    shown_till(&mut player, 40, &mut shown, &[40]);
+    assert_eq!(shown, [140, 0, 50, 10, 40]);
+    let_go_at(&mut player, &fixture, 40);
+}
+
+#[test]
+fn a_sound_only_file_scrubs_silently_with_no_picture_and_plays_on_once_let_go() {
+    let fixture = crate::testing::fixture("tone.m4a");
+    let mixer = Mixer::detached(48_000);
+    let mut player = Player::open(Source::File(fixture), Some(mixer), options(false, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        !player.is_buffering()
+    }));
+    for time in [0.6, 0.2, 0.8] {
+        player.scrub(time);
+        player.tick();
+        assert_eq!(player.position(), time);
+        assert!(!player.is_seeking());
+        assert_eq!(player.frame_pts(), None);
+        assert_eq!(player.stats().queued_audio, 0.0, "silent");
+    }
+    player.seek(0.5);
+    player.play();
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.has_started() && player.position() > 0.55
+    }));
 }

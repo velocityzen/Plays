@@ -114,6 +114,7 @@ fn a_files_sound_playing_leaves_the_videos_own_unread() {
         scrub: false,
         start_offset: None,
         captions_wait: false,
+        leads: false,
     };
 
     decoders.switch(
@@ -143,6 +144,7 @@ pub(in crate::media::decoder) fn frame_at(pts: f64) -> VideoFrame {
         timestamp: None,
         serial: 0,
         picture,
+        lead: false,
     }
 }
 
@@ -242,6 +244,7 @@ fn picking_a_video_track_while_it_rests_wakes_it() {
         scrub: false,
         start_offset: None,
         captions_wait: false,
+        leads: false,
     };
     decoders.switch(TrackKind::Video, Some(0), 4, &demuxer, &shared, &session);
     assert!(!decoders.rests());
@@ -263,6 +266,7 @@ fn woken_on_it_reads_its_packets_again_from_the_keyframe_and_decodes_past_the_fr
         scrub: false,
         start_offset: None,
         captions_wait: false,
+        leads: false,
     };
     let video = decoders.video.as_mut().unwrap();
     while let Next::Packet(packet) = demuxer.pop(TrackKind::Video, 0) {

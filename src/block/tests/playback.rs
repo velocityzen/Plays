@@ -8,6 +8,7 @@ use std::sync::Arc;
 use gpui::TestAppContext;
 
 use super::Playback;
+use crate::cast::fake::Call;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::media::filtering::SharedFilters;
@@ -250,4 +251,58 @@ fn casting_keeps_the_player_here_awake_and_it_rests_again_once_the_cast_ends(
         resting(cx)
     });
     assert!(rested, "never rested once the cast ended");
+}
+
+#[gpui::test]
+fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it plays");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
+    let cast = testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    assert!(cast, "it plays there");
+    let seeks = |fake: &FakeTarget| -> Vec<f64> {
+        let screen = fake.screen(&tv);
+        let calls = &screen.lock().calls;
+        (calls.iter())
+            .filter_map(|call| match call {
+                Call::Seek(time) => Some(*time),
+                _ => None,
+            })
+            .collect()
+    };
+    let sought = seeks(&fake);
+
+    block.update(&mut cx, |block, cx| {
+        block.scrub(0.5, true, cx);
+        block.scrub(1.2, false, cx);
+        block.scrub(0.8, false, cx);
+    });
+    for _ in 0..10 {
+        testing::tick(window, &mut cx);
+        sleep(Duration::from_millis(5));
+    }
+    assert_eq!(seeks(&fake), sought, "the device waits");
+    block.read_with(&cx, |block, _| {
+        let player = block.player();
+        assert_eq!(player.seeking_to(), None, "nothing scrubbed here");
+        assert!(player.frame_pts().is_none_or(|pts| pts < 0.4));
+    });
+
+    block.update(&mut cx, |block, _| block.seek(0.8));
+    let there = testing::wait_until(&mut cx, |_| seeks(&fake).last() == Some(&0.8));
+    assert!(there, "let go, it seeks there: {:?}", seeks(&fake));
 }

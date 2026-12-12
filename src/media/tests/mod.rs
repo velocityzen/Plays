@@ -1683,11 +1683,10 @@ fn skips_land_on_keyframes_far_from_the_target() {
     }
 }
 
-/// Dragging the slider: each scrub queues the frame asked for alone, not
-/// the keyframe it decodes from, maybe seconds before it and of another
-/// shot, nor any other on its way, and nothing after it, with no sound;
-/// pressed or dragged on, back or ahead, near or far. Letting go plays on
-/// as before.
+/// Dragging the slider: each scrub queues the frame asked for, after the
+/// keyframe it decodes from where that's far before it, nor any other on
+/// its way, and nothing after it, with no sound; pressed or dragged on,
+/// back or ahead, near or far. Letting go plays on as before.
 #[test]
 fn scrubbing_shows_the_frame_asked_for_alone() {
     let path = media(
@@ -1736,11 +1735,16 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
         player.queued()
     };
 
-    let alone = |queued: &[f64], time: f64| queued.len() == 1 && near(queued[0], time);
+    // Its frame, after its keyframe if that's queued.
+    let queues = |queued: &[f64], key: Option<f64>, time: f64| match (key, queued) {
+        (None, [own]) => near(*own, time),
+        (Some(key), [first, own]) => near(*first, key) && near(*own, time),
+        _ => false,
+    };
 
     // Keyframes are at 0, 4 and 8 seconds. Pressed, as a click is.
     let queued = scrub(&mut player, 7.0);
-    assert!(alone(&queued, 7.0), "{queued:?}");
+    assert!(queues(&queued, Some(4.0), 7.0), "{queued:?}");
     player.tick();
     assert!(player.frame_pts().is_some_and(|pts| near(pts, 7.0)));
     assert!(player.queued().is_empty(), "the latest shows");
@@ -1750,9 +1754,16 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     // Dragged on: past the keyframe at 8, but near, decoded on from 7;
     // back, from the keyframe at 4; on, decoded on; and far ahead, from
     // the keyframe at 8.
-    for time in [8.6, 7.5, 5.0, 6.5, 11.5] {
+    for (time, key) in [
+        (8.6, None),
+        (7.5, Some(4.0)),
+        (5.0, Some(4.0)),
+        (6.5, None),
+        (11.5, Some(8.0)),
+    ] {
         let queued = scrub(&mut player, time);
-        assert!(alone(&queued, time), "a scrub to {time} queued {queued:?}");
+        let queues = queues(&queued, key, time);
+        assert!(queues, "a scrub to {time} queued {queued:?}");
         player.tick();
         assert!(player.frame_pts().is_some_and(|pts| near(pts, time)));
     }
@@ -1777,7 +1788,7 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
 
     // Pressed again.
     let queued = scrub(&mut player, 3.0);
-    assert!(alone(&queued, 3.0), "{queued:?}");
+    assert!(queues(&queued, Some(0.0), 3.0), "{queued:?}");
 }
 
 /// A drag faster than frames decode: a scrub while the one before is
@@ -1834,7 +1845,10 @@ fn a_drag_faster_than_frames_decode_shows_the_frames_it_waits_for() {
             "{:?}",
             player.queued()
         );
-        let queued = player.queued();
+        // Each after its keyframe, at 0 and 20 s.
+        let queued: Vec<f64> = (player.queued().into_iter())
+            .filter(|&pts| !near(pts, 0.0) && !near(pts, 20.0))
+            .collect();
         player.tick();
         assert!(player.frame_pts().is_some_and(|pts| near(pts, 25.0)));
         assert!(queued.len() <= 2, "{queued:?}");

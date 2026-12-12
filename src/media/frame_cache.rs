@@ -82,6 +82,7 @@ impl Found {
             timestamp: self.timestamp,
             serial,
             picture: self.picture,
+            lead: false,
         }
     }
 }

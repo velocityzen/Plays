@@ -652,6 +652,13 @@ impl Player {
         self.shared.wake_within(most);
     }
 
+    /// Have decoding each of its picture's packets take `each` at least,
+    /// for tests.
+    #[cfg(test)]
+    pub fn slow_decoding(&self, each: Duration) {
+        self.shared.slow_decoding(each);
+    }
+
     /// Whether its decoder rests, for tests.
     #[cfg(test)]
     pub fn is_resting(&self) -> bool {
@@ -748,9 +755,12 @@ impl Player {
             .or_else(|| self.is_seeking().then(|| self.position()))
     }
 
-    /// Show `time` while the slider is dragged: frames on the way show as
-    /// they are decoded, then the one asked for, with nothing read ahead and
-    /// no sound. A `seek` once it's let go plays on from there.
+    /// Show `time` while the slider is dragged, with nothing read ahead and
+    /// no sound: the frame there once it's decoded, and, far past the
+    /// keyframe it decodes from, that keyframe first where it's nearer
+    /// than the frame shown. One while a scrub's on its way to its frame
+    /// goes once that shows, the latest going. A `seek` once it's let go
+    /// plays on from there.
     pub fn scrub(&mut self, time: f64) {
         self.seek_to(time, SeekMode::Scrub);
     }
@@ -1501,7 +1511,11 @@ impl OnScreen {
             let ended = shared.video_ended();
             take_step(&mut frames, shared.clock().now(), ended, passed)
         } else {
-            take(&mut frames, self.scrubbing, stale, now, passed)
+            let scrub = self.scrubbing.then(|| Scrubbed {
+                to: shared.clock().now(),
+                shown: self.current.as_ref().map(|f| f.pts),
+            });
+            take(&mut frames, scrub, stale, now, passed)
         };
         let queued = Some(frames.len());
         drop(frames);
@@ -1619,23 +1633,44 @@ struct Ticked {
     gone: Vec<Picture>,
 }
 
-/// Take from `frames` the one to show: the latest while `scrubbing`, the
-/// first if what's shown is `stale`, and while running the last due by
-/// `now`; with how many were taken for being due. Those passed over go in
-/// `passed`, to be freed once the queue's let go of, as freeing a picture
-/// can take a while.
+/// Where a scrub goes, and the time of the frame shown, if one is.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Scrubbed {
+    pub to: f64,
+    pub shown: Option<f64>,
+}
+
+impl Scrubbed {
+    /// Whether the frame at `pts` is nearer where it goes than the one
+    /// shown.
+    fn nearer(self, pts: f64) -> bool {
+        (self.shown).is_none_or(|shown| (self.to - pts).abs() < (self.to - shown).abs())
+    }
+}
+
+/// Take from `frames` the one to show: the latest while scrubbing, a
+/// keyframe on its way (`VideoFrame::lead`) only where it's nearer where
+/// the `scrub` goes than the frame shown; the first if what's shown is
+/// `stale`, and while running the last due by `now`; with how many were
+/// taken for being due. Those passed over go in `passed`, to be freed once
+/// the queue's let go of, as freeing a picture can take a while.
 fn take(
     frames: &mut VecDeque<VideoFrame>,
-    scrubbing: bool,
+    scrub: Option<Scrubbed>,
     stale: bool,
     now: Option<f64>,
     passed: &mut Vec<VideoFrame>,
 ) -> (Option<VideoFrame>, u32) {
     let mut next = None;
-    if scrubbing {
-        // A scrub queues only what is to be seen: the latest.
+    if let Some(scrub) = scrub {
+        // A scrub queues only what is to be seen: the latest. Not its
+        // keyframe where the frame shown is nearer: a move back a little
+        // would show another shot, seconds back; the frame of the scrub
+        // before, carried over, if that's there.
+        let from = passed.len();
         passed.extend(frames.drain(..));
-        next = passed.pop();
+        let at = (passed[from..].iter()).rposition(|f| !f.lead || scrub.nearer(f.pts));
+        next = at.map(|at| passed.remove(from + at));
     } else if stale {
         // After opening or seeking, show the first frame right away.
         next = frames.pop_front();

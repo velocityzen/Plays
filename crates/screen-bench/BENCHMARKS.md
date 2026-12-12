@@ -10,11 +10,11 @@ each picture's video is shrunk to 16 × 9 grey and matched to a frame of
 the clip, and events and pictures are timed on the same host clock. Each
 row is the median of three runs, the player paused before each.
 
-Measured with MM-1384 → held, MM-1385 playing, MM-1388 `.` held, and
-MM-1389 clicks, drags, `,` held and memory, on an Apple M4 Max with a
-120 Hz display, macOS 27.2, Rust 1.100, the Mac otherwise idle: the
-window 1600 × 900 points, → seeking 1 s, keys repeating after 225 ms and
-then every 30 ms, the fastest macOS allows.
+Measured with MM-1384 → held, MM-1385 playing, MM-1388 `.` held,
+MM-1389 clicks, `,` held and memory, and MM-1414 drags, on an Apple M4
+Max with a 120 Hz display, macOS 27.2, Rust 1.100, the Mac otherwise
+idle: the window 1600 × 900 points, → seeking 1 s, keys repeating after
+225 ms and then every 30 ms, the fastest macOS allows.
 
 | Clip | | Keyframes |
 |-|-|-|
@@ -52,12 +52,12 @@ then; Settle: from letting go to the last new picture.
 
 | Run | Clip | Positions/s | Longest freeze | Settle p50 | Settle max |
 |---|---|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 4.8 | 2900 ms | 110 ms | 126 ms |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 4.7 | 2903 ms | 99 ms | 117 ms |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 0.3 | 3007 ms | 415 ms | 569 ms |
-| Plays Original | Test Jellyfin 4K AVC 40M | 1.1 | 2946 ms | 113 ms | 139 ms |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1.2 | 2960 ms | 98 ms | 118 ms |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 0.1 | 3002 ms | 422 ms | 596 ms |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 11.3 | 633 ms | 102 ms | 127 ms |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 12.8 | 592 ms | 96 ms | 105 ms |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 4.5 | 892 ms | 385 ms | 557 ms |
+| Plays Original | Test Jellyfin 4K AVC 40M | 7.7 | 618 ms | 104 ms | 132 ms |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 9.0 | 558 ms | 92 ms | 110 ms |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 4.3 | 908 ms | 394 ms | 554 ms |
 
 ## Keys held
 
@@ -177,11 +177,11 @@ paused.
 - A click shows the frame it lands on and nothing between: on the long
   clip, slower the further that frame is from a keyframe: at 1080p,
   220 ms 16 frames past one and 870 ms 216 past.
-- Dragging, the bar follows the pointer but the picture mostly doesn't:
-  it shows the frame where the pointer stops, half a second later, or is
-  let go; and, back over where it's been, the frames decoded there,
-  about 5 a second on the Jellyfin clips at 1080p, 1 at Original, where
-  fewer 4K frames are kept.
+- Dragging, the picture follows the pointer: 11 to 13 new pictures a
+  second on the Jellyfin clips at 1080p, 8 to 9 at Original, and 4 to 5
+  on the long clip, where the keyframe before the spot shows first while
+  its frame decodes; it stands still up to 0.6 s on the Jellyfin clips
+  and 0.9 s on the long one.
 - → held seeks on each repeat, but the picture shows the first and then
   nothing until let go.
 - `.` held shows the next frame at most repeats, 27 of its 33 a second,

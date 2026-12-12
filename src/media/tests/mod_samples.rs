@@ -423,7 +423,9 @@ fn filtered_times(path: &std::path::Path, filters: filters::Filters, hardware: b
     // The decoder holds the frame after those queued, for the one after it.
     player.seek(2.0);
     let sought = queued(&mut player);
-    player.scrub(0.5);
+    // Near the keyframe at 1.5 s, which isn't shown first, and not kept
+    // from opening or the seek.
+    player.scrub(1.8);
     let scrubbed = queued(&mut player);
     player.seek(5.5);
     player.play();

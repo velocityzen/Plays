@@ -52,6 +52,7 @@ fn session(shared: &Shared) -> Session<'_> {
         scrub: false,
         start_offset: None,
         captions_wait: false,
+        leads: false,
     }
 }
 
@@ -781,4 +782,50 @@ fn seeks_back_and_forth_across_an_idr_and_open_gops_show_nothing_from_before() {
         .collect();
     assert_eq!(keys.len(), 4, "a keyframe a second");
     seeks_show_their_own_frames(&stream, &packets, &keys, &every_step(keys.len()), 20);
+}
+
+/// The frames a scrub to `target` queues, decoding `packets` from the
+/// start, each by number and whether it's shown first, a lead; a player's
+/// if `leads`.
+fn scrubbed(packets: &[Packet], target: f64, leads: bool) -> Vec<(i64, bool)> {
+    let (stream, _) = video(&crate::testing::fixture("clip-one-key.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = Session {
+        seek_target: Some(target),
+        scrub: true,
+        leads,
+        ..session(&shared)
+    };
+    for packet in packets {
+        decoder.decode(packet, &session);
+    }
+    decoder.finish(&session);
+    let frames = std::mem::take(&mut *shared.frames().unwrap());
+    (frames.iter())
+        .map(|frame| ((frame.pts * 25.0).round() as i64, frame.lead))
+        .collect()
+}
+
+#[test]
+fn a_scrub_far_past_its_keyframe_queues_that_first_then_its_own_frame() {
+    // Its one keyframe at 0, 25 frames a second.
+    let (_, packets) = video(&crate::testing::fixture("clip-one-key.mp4"));
+    assert_eq!(
+        scrubbed(&packets, 2.02, true),
+        [(0, true), (50, false)],
+        "far past it"
+    );
+    assert_eq!(scrubbed(&packets, 0.3, true), [(7, false)], "near it");
+    assert_eq!(
+        scrubbed(&packets, 2.02, false),
+        [(50, false)],
+        "a preview's"
+    );
+    assert_eq!(
+        scrubbed(&packets[..10], 2.02, true),
+        [(0, true)],
+        "not there yet"
+    );
 }
