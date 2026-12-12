@@ -371,6 +371,126 @@ fn a_resting_block_is_drawn_for_each_frame_as_all_over_its_video_fades(cx: &mut 
     assert!(rests(&view, &mut cx), "once back");
 }
 
+/// Step its window as the display refreshes, the clock moving a frame
+/// each time, till a step leaves it idle: whether one does.
+fn stands_still(cx: &mut VisualTestContext) -> bool {
+    (0..500).any(|_| {
+        cx.executor().advance_clock(Duration::from_millis(8));
+        cx.simulate_step()
+    })
+}
+
+#[gpui::test]
+fn a_paused_blocks_window_stands_still_till_something_changes(cx: &mut TestAppContext) {
+    let (window, mut cx) = playing(cx);
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(8));
+        assert!(!cx.simulate_step(), "stood still playing");
+    }
+    pause(window, &mut cx);
+    assert!(stands_still(&mut cx), "never stood still paused");
+    let (_, woken) = cx.idling();
+    // Time passing changes nothing.
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(cx.idling(), (true, woken), "woken paused");
+
+    // Woken by what changes it, then still again.
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let run = |command: &str, cx: &mut VisualTestContext| {
+        let name = block.read_with(cx, |block, _| block.id().to_string());
+        TestAppContext::update(cx, |cx| {
+            api::run(Invocation::new(command).on_block(name), cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    run("block.audio.volume_down", &mut cx);
+    assert_eq!(cx.idling(), (false, woken + 1), "not woken by a change");
+    assert!(stands_still(&mut cx), "never stood still again");
+
+    // Played, it steps on.
+    run("block.playback.play", &mut cx);
+    assert!(!cx.idling().0, "not woken by play");
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(8));
+        assert!(!cx.simulate_step(), "stood still playing again");
+    }
+}
+
+#[gpui::test]
+fn a_seek_wakes_a_paused_blocks_window_standing_still_till_its_frame_shows(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = playing(cx);
+    pause(window, &mut cx);
+    assert!(stands_still(&mut cx), "never stood still paused");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let name = block.read_with(&cx, |block, _| block.id().to_string());
+    TestAppContext::update(&cx, |cx| {
+        let seek =
+            Invocation::new("block.playback.seek").with_args(serde_json::json!({"time": 1.2}));
+        api::run(seek.on_block(name), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!cx.idling().0, "not woken by a seek");
+
+    // It steps on, the decoder taking what time it takes, till the frame
+    // there is drawn; then stands still.
+    let start = Instant::now();
+    loop {
+        cx.executor().advance_clock(Duration::from_millis(8));
+        let idle = cx.simulate_step();
+        let shown = block.read_with(&cx, |block, _| block.player().frame_pts());
+        let landed = shown.is_some_and(|pts| (pts - 1.2).abs() < 0.02);
+        if idle {
+            assert!(landed, "stood still at {shown:?}, not 1.2");
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "never stood still"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[gpui::test]
+fn the_pointer_reaching_a_paused_blocks_controls_wakes_its_decoder_resting(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = playing(cx);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.read_with(&cx, |block, _| {
+        (block.player()).rest_after(Duration::from_millis(200), Duration::from_secs(60))
+    });
+    pause(window, &mut cx);
+    let resting = |cx: &mut TestAppContext| {
+        testing::tick(window, cx);
+        block.read_with(cx, |block, _| block.player().is_resting())
+    };
+    assert!(testing::wait_until(&mut cx, resting), "never rested");
+    let shown = block.read_with(&cx, |block, _| block.player().frame_pts());
+
+    // Over the picture, its bars come in: it rests still.
+    testing::hover(&mut cx, "block-0");
+    assert!(shows(&mut cx, "seek"));
+    assert!(resting(&mut cx), "woken off the controls");
+    // Onto the seek bar, it wakes, the same frame shown.
+    testing::hover(&mut cx, "seek");
+    let woke = testing::wait_until(&mut cx, |cx| !resting(cx));
+    assert!(woke, "never woke");
+    let now = block.read_with(&cx, |block, _| block.player().frame_pts());
+    assert_eq!(now, shown);
+}
+
 #[gpui::test]
 fn a_blocks_bars_are_drawn_only_while_they_can_show_playing_or_paused(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

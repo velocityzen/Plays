@@ -517,12 +517,7 @@ pub(super) fn start_demuxer(
             cover: None,
             cover_seen: false,
             bytes: 0,
-            serial,
-            eof: false,
-            seek: None,
-            scrubbing: false,
-            landed: None,
-            stopped: false,
+            ..Packets::new(serial)
         }),
         wake: Condvar::new(),
         limits: if source.is_network() {

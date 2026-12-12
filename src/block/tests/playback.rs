@@ -3,12 +3,19 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+
+use gpui::TestAppContext;
+
 use super::Playback;
+use crate::cast::fake::FakeTarget;
+use crate::cast::{Casting, Shows};
 use crate::media::filtering::SharedFilters;
 use crate::media::picking::Wanted;
 use crate::media::picture::SharedTone;
 use crate::media::{Mixer, PlayerOptions, Source};
 use crate::settings::Settings;
+use crate::testing;
 use crate::testing::fixture;
 
 /// The fixture's frames a second.
@@ -199,4 +206,48 @@ fn a_frame_step_on_a_sound_only_block_does_nothing() {
     playback.tick();
     assert_eq!(playback.local().position(), position);
     assert_eq!(playback.local().seeking_to(), None);
+}
+
+#[gpui::test]
+fn casting_keeps_the_player_here_awake_and_it_rests_again_once_the_cast_ends(
+    cx: &mut TestAppContext,
+) {
+    let rest = Duration::from_millis(200);
+    let (window, mut cx) = testing::start(cx);
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it plays");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.read_with(&cx, |block, _| {
+        block.player().rest_after(rest, Duration::from_secs(60))
+    });
+    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
+    let cast = testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    assert!(cast, "it plays there");
+    let resting = |cx: &mut TestAppContext| {
+        testing::tick(window, cx);
+        block.read_with(cx, |block, _| block.player().is_resting())
+    };
+
+    // Paused here, for longer than it rests after.
+    let start = Instant::now();
+    while start.elapsed() < rest * 5 {
+        assert!(!resting(&mut cx), "rested while it casts");
+        sleep(Duration::from_millis(10));
+    }
+    block.update(&mut cx, |block, cx| block.cast_to(None, cx));
+    let rested = testing::wait_until(&mut cx, |cx| {
+        block.update(cx, |block, _| block.pause());
+        resting(cx)
+    });
+    assert!(rested, "never rested once the cast ended");
 }

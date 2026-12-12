@@ -8,8 +8,10 @@ use crate::files;
 use crate::media::added;
 use crate::media::decoder::captions::VideoCaptions;
 use crate::media::decoder::captions::tests::{HOLDING, captioned, decoding, read};
-use crate::media::decoder::demux::{Demuxer, FILE_READ_AHEAD, PacketQueue, Packets};
-use crate::media::decoder::{DecodeOptions, Session, Shared};
+use crate::media::decoder::demux::{Demuxer, FILE_READ_AHEAD, Next, PacketQueue, Packets};
+use crate::media::decoder::video::VideoDecoder;
+use crate::media::decoder::{DecodeOptions, Session, Shared, VideoFrame};
+use crate::media::picture::Picture;
 use crate::media::source::Source;
 use crate::media::tracks::TrackKind;
 use crate::testing::fixture;
@@ -128,4 +130,171 @@ fn a_files_sound_playing_leaves_the_videos_own_unread() {
         demuxer.packets.lock().audio.is_none(),
         "the video's own sound is left unread, not queued for nothing"
     );
+}
+
+/// A frame at `pts` of a pixel.
+pub(in crate::media::decoder) fn frame_at(pts: f64) -> VideoFrame {
+    let pixel = image::RgbaImage::new(1, 1);
+    let picture = Picture::Image(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+        pixel,
+    )])));
+    VideoFrame {
+        pts,
+        timestamp: None,
+        serial: 0,
+        picture,
+    }
+}
+
+/// Decoders for `clip`, decoding its picture as pick 3 of its track, and
+/// what they're read from: its first 40 packets read ahead, and two frames
+/// queued.
+pub(in crate::media::decoder) fn playing(clip: &Source) -> (Decoders, Demuxer, Arc<Shared>) {
+    let Source::File(path) = clip else {
+        panic!("a file");
+    };
+    let mut input = ffmpeg_safe::input_file(path).unwrap();
+    let mut decoders = Decoders::new(&input, OPTIONS, clip);
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let video = VideoDecoder::new(&decoders.streams[0], None, false).unwrap();
+    let queue = decoders.video_queue(&video);
+    decoders.video = Some(video);
+    decoders.keep_video(3, &shared);
+    let demuxer = Demuxer {
+        packets: Mutex::new(Packets {
+            video: queue,
+            audio: Some(PacketQueue::new(1, 1.0 / 48_000.0)),
+            ..Packets::new(0)
+        }),
+        wake: Condvar::new(),
+        limits: FILE_READ_AHEAD,
+        shared: shared.clone(),
+        publishes: true,
+    };
+    for (_, packet) in input.packets().take(40) {
+        demuxer.packets.lock().read(packet);
+    }
+    shared.queue([0.0, 0.04].map(frame_at));
+    (decoders, demuxer, shared)
+}
+
+#[test]
+fn resting_it_lets_go_of_the_video_decoder_and_the_packets_read_for_it_but_not_the_frames_queued() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    let read = demuxer.packets.lock().bytes;
+    assert!(decoders.may_rest());
+    decoders.rest(&demuxer);
+    assert!(decoders.rests());
+    assert!(decoders.video.is_none());
+    let packets = demuxer.packets.lock();
+    assert!(packets.video.is_none(), "no video read ahead");
+    assert!(packets.audio.is_some(), "its sound's read still");
+    assert!(
+        (1..read).contains(&packets.bytes),
+        "{} of {read} bytes",
+        packets.bytes
+    );
+    drop(packets);
+    assert_eq!(shared.frames().map(|frames| frames.len()), Some(2));
+
+    // Woken, it decodes the same track as the same pick, read from the
+    // next seek.
+    decoders.wake(&demuxer, &shared).unwrap();
+    assert!(!decoders.rests());
+    let video = decoders.video.as_ref().unwrap();
+    assert_eq!((video.index, video.pick), (0, 3));
+    assert!(video.keeping.is_some(), "keeping its frames while paused");
+    assert!(demuxer.packets.lock().video.is_some());
+    // Woken again, it's as it was.
+    decoders.wake(&demuxer, &shared).unwrap();
+    assert_eq!(decoders.video.as_ref().map(|video| video.pick), Some(3));
+}
+
+#[test]
+fn a_stream_or_sound_alone_never_rests() {
+    let clip = fixture("clip.mp4");
+    let input = ffmpeg_safe::input_file(&clip).unwrap();
+    let stream = Source::Url(format!("file://{}", clip.display()));
+    let (mut decoders, demuxer, _) = playing(&Source::File(clip));
+    let url = Decoders::new(&input, OPTIONS, &stream);
+    assert!(!url.may_rest(), "a stream may not read back");
+
+    decoders.video = None;
+    assert!(!decoders.may_rest(), "sound alone");
+    decoders.rest(&demuxer);
+    assert!(!decoders.rests());
+    assert!(
+        demuxer.packets.lock().video.is_some(),
+        "its packets are read still"
+    );
+}
+
+#[test]
+fn picking_a_video_track_while_it_rests_wakes_it() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    decoders.rest(&demuxer);
+    let session = Session {
+        shared: &shared,
+        name: "clip.mp4",
+        serial: 0,
+        seek_target: None,
+        settled: true,
+        scrub: false,
+        start_offset: None,
+        captions_wait: false,
+    };
+    decoders.switch(TrackKind::Video, Some(0), 4, &demuxer, &shared, &session);
+    assert!(!decoders.rests());
+    assert_eq!(decoders.video.as_ref().map(|video| video.pick), Some(4));
+    // Nothing more to wake.
+    decoders.wake(&demuxer, &shared).unwrap();
+    assert_eq!(decoders.video.as_ref().map(|video| video.pick), Some(4));
+}
+
+#[test]
+fn woken_on_it_reads_its_packets_again_from_the_keyframe_and_decodes_past_the_frames_queued() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    let session = Session {
+        shared: &shared,
+        name: "clip.mp4",
+        serial: 0,
+        seek_target: None,
+        settled: true,
+        scrub: false,
+        start_offset: None,
+        captions_wait: false,
+    };
+    let video = decoders.video.as_mut().unwrap();
+    while let Next::Packet(packet) = demuxer.pop(TrackKind::Video, 0) {
+        video.decode(&packet, &session);
+    }
+    let decoded_to = video.position().unwrap();
+    assert!(decoded_to > 0.0);
+    let queued = shared.frames().map(|frames| frames.len());
+    let sound = demuxer.packets.lock().audio.as_ref().unwrap().len();
+    decoders.rest(&demuxer);
+    decoders.wake_on(&demuxer, &shared, 0.04, 0.5).unwrap();
+    assert!(!decoders.rests());
+    let video = decoders.video.as_ref().unwrap();
+    assert_eq!((video.index, video.pick), (0, 3));
+    assert_eq!(video.skip_to, Some(decoded_to), "those queued aren't again");
+    let packets = demuxer.packets.lock();
+    let target = ((decoded_to + 0.5) * 1_000_000.0) as i64;
+    assert_eq!(packets.rewind, Some(target), "on the file's timeline");
+    assert!(packets.video.as_ref().is_some_and(|q| q.len() == 0));
+    assert_eq!(packets.audio.as_ref().unwrap().len(), sound);
+    drop(packets);
+    assert_eq!(shared.frames().map(|frames| frames.len()), queued);
+    // Awake, there's nothing to wake.
+    decoders.wake_on(&demuxer, &shared, 1.0, 0.0).unwrap();
+    assert_eq!(demuxer.packets.lock().rewind, Some(target));
+}
+
+#[test]
+fn woken_on_having_decoded_nothing_it_reads_again_from_the_frame_shown() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    decoders.rest(&demuxer);
+    decoders.wake_on(&demuxer, &shared, 0.04, 0.5).unwrap();
+    assert_eq!(decoders.video.as_ref().unwrap().skip_to, None);
+    assert_eq!(demuxer.packets.lock().rewind, Some(540_000));
 }

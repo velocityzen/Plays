@@ -160,6 +160,81 @@ fn shown(decoder: &mut VideoDecoder, packets: &[Packet]) -> (Vec<i64>, Option<&'
 }
 
 #[test]
+fn what_showing_a_frame_again_takes_grows_from_its_keyframe_and_starts_again_at_the_next() {
+    // Keyframes at 0 and 1 s, 25 frames a second.
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    assert_eq!(decoder.wake_cost(0.0), None, "none decoded");
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = session(&shared);
+    for packet in &packets {
+        decoder.decode(packet, &session);
+        shared.frames().unwrap().clear();
+    }
+    let cost = |time| decoder.wake_cost(time).unwrap();
+    assert!(cost(0.0) >= decoder.opened_in, "opening it counts");
+    // The keyframe's, and more.
+    assert!(cost(0.0) < cost(0.96));
+    assert!(cost(1.0) < cost(1.96));
+    // Between frames, the nearest one's; none past them.
+    assert_eq!(cost(0.49), cost(0.48));
+    assert_eq!(decoder.wake_cost(2.5), None, "none decoded near it");
+}
+
+#[test]
+fn showing_a_frame_again_takes_its_keyframe_the_frames_it_refers_to_and_its_own() {
+    let ms = Duration::from_millis;
+    let mut spent = Spent::default();
+    // In decode order: a keyframe, a frame referred to, one between them
+    // referred to by none, the next, then the next keyframe.
+    spent.note(Some(0.0), true, true, ms(10));
+    spent.note(Some(0.08), false, true, ms(4));
+    spent.note(Some(0.04), false, false, ms(3));
+    spent.note(Some(0.12), false, true, ms(5));
+    spent.note(None, false, true, ms(1));
+    spent.note(Some(1.0), true, true, ms(9));
+    spent.note(Some(1.04), false, true, ms(2));
+    let to = |time| spent.to(time, 0.02);
+    assert_eq!(to(0.0), Some(ms(10)));
+    assert_eq!(to(0.08), Some(ms(14)));
+    assert_eq!(to(0.04), Some(ms(17)));
+    assert_eq!(to(0.12), Some(ms(19)), "not the one referred to by none");
+    assert_eq!(to(1.0), Some(ms(9)), "from the next keyframe");
+    assert_eq!(to(1.04), Some(ms(11)));
+    assert_eq!(to(0.13), Some(ms(19)), "the nearest");
+    assert_eq!(to(0.5), None);
+
+    // Decoded again, as after a seek, the latest; the earliest let go of.
+    spent.note(Some(0.0), true, true, ms(20));
+    assert_eq!(spent.to(0.0, 0.02), Some(ms(20)));
+    for frame in 0..SPENT_KEPT {
+        spent.note(Some(2.0 + frame as f64), false, true, ms(1));
+    }
+    assert_eq!(spent.to(1.04, 0.02), None);
+}
+
+#[test]
+fn woken_on_it_queues_none_of_the_frames_queued_before_it_rested() {
+    // 25 frames a second for 2 s.
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let (all, _) = shown(&mut decoder, &packets);
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    decoder.skip_to = Some(0.48);
+    let (times, _) = shown(&mut decoder, &packets);
+    assert_eq!(times.first(), Some(&520), "the next frame first");
+    let after: Vec<i64> = all.into_iter().filter(|&time| time > 480).collect();
+    assert_eq!(times, after);
+    assert_eq!(decoder.skip_to, None, "past them");
+
+    // A seek forgets them.
+    decoder.skip_to = Some(1.0);
+    decoder.reset();
+    assert_eq!(decoder.skip_to, None);
+}
+
+#[test]
 fn what_the_decoder_holds_at_the_end_comes_as_theres_room_for_it() {
     // B-frames, which the decoder holds to put in order.
     let thirty = media(

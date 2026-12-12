@@ -64,6 +64,9 @@ pub(crate) const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1536.), px(864.));
 /// Plays: how far a tooltip keeps from the element it's for, under or over
 /// it, and from the window's sides.
 const TOOLTIP_GAP: Pixels = px(8.);
+/// How long an active window presents each frame after input, so the
+/// display doesn't lower its refresh rate.
+const PRESENT_AFTER_INPUT: Duration = Duration::from_secs(1);
 
 /// Plays: where a tooltip of `size` goes for the element at `anchor`:
 /// centered under it, or over it where there's no room under it but is
@@ -121,6 +124,9 @@ struct WindowInvalidatorInner {
     pub dirty: bool,
     pub draw_phase: DrawPhase,
     pub dirty_views: FxHashSet<EntityId>,
+    /// Plays: what has the platform window step with the display again,
+    /// once it let itself stop as nothing wanted a frame (`idle`).
+    pub waker: Option<Rc<dyn Fn()>>,
 }
 
 #[derive(Clone)]
@@ -135,6 +141,7 @@ impl WindowInvalidator {
                 dirty: true,
                 draw_phase: DrawPhase::None,
                 dirty_views: FxHashSet::default(),
+                waker: None,
             })),
         }
     }
@@ -145,10 +152,25 @@ impl WindowInvalidator {
         if inner.draw_phase == DrawPhase::None {
             inner.dirty = true;
             cx.push_effect(Effect::Notify { emitter: entity });
+            drop(inner);
+            self.wake();
             true
         } else {
             false
         }
+    }
+
+    /// Plays: have the window step with the display again, if it stopped.
+    pub fn wake(&self) {
+        let waker = self.inner.borrow().waker.clone();
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
+
+    /// Plays: what wakes the platform window, if it can stop.
+    pub fn set_waker(&self, waker: Option<Rc<dyn Fn()>>) {
+        self.inner.borrow_mut().waker = waker;
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -156,7 +178,10 @@ impl WindowInvalidator {
     }
 
     pub fn set_dirty(&self, dirty: bool) {
-        self.inner.borrow_mut().dirty = dirty
+        self.inner.borrow_mut().dirty = dirty;
+        if dirty {
+            self.wake();
+        }
     }
 
     pub fn set_phase(&self, phase: DrawPhase) {
@@ -1090,11 +1115,12 @@ impl Window {
         let appearance = platform_window.appearance();
         let text_system = Arc::new(WindowTextSystem::new(cx.text_system().clone()));
         let invalidator = WindowInvalidator::new();
+        invalidator.set_waker(platform_window.frame_waker());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
-        let last_input_timestamp = Rc::new(Cell::new(Instant::now()));
+        let last_input_timestamp = Rc::new(Cell::new(cx.background_executor().now()));
 
         platform_window
             .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
@@ -1139,10 +1165,13 @@ impl Window {
 
                 // Keep presenting the current scene for 1 extra second since the
                 // last input to prevent the display from underclocking the refresh rate.
-                let needs_present = request_frame_options.require_presentation
-                    || needs_present.get()
-                    || (active.get()
-                        && last_input_timestamp.get().elapsed() < Duration::from_secs(1));
+                // Plays: by the executor's clock, which tests move.
+                let now = cx.background_executor().now();
+                let lately = active.get()
+                    && now.saturating_duration_since(last_input_timestamp.get())
+                        < PRESENT_AFTER_INPUT;
+                let needs_present =
+                    request_frame_options.require_presentation || needs_present.get() || lately;
 
                 if invalidator.is_dirty() || request_frame_options.force_render {
                     measure("frame duration", || {
@@ -1159,6 +1188,14 @@ impl Window {
 
                 handle.update_from_platform(&mut cx, |window, _| {
                     window.complete_frame();
+                    // Plays: nothing to draw, present or call back next,
+                    // the platform window can stop stepping with the
+                    // display till something asks for a frame.
+                    let idle = !window.invalidator.is_dirty()
+                        && window.next_frame_callbacks.borrow().is_empty()
+                        && !window.needs_present.get()
+                        && !lately;
+                    window.platform_window.idle(idle);
                 });
             }
         }));
@@ -1734,6 +1771,8 @@ impl Window {
     /// Schedule the given closure to be run directly after the current frame is rendered.
     pub fn on_next_frame(&self, callback: impl FnOnce(&mut Window, &mut App) + 'static) {
         RefCell::borrow_mut(&self.next_frame_callbacks).push(Box::new(callback));
+        // Plays: called back at the next frame, which comes once woken.
+        self.invalidator.wake();
     }
 
     /// Schedule a frame to be drawn on the next animation frame.
@@ -4522,7 +4561,9 @@ impl Window {
     /// Dispatch a mouse or keyboard event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-        self.last_input_timestamp.set(Instant::now());
+        self.last_input_timestamp.set(cx.background_executor().now());
+        // Plays: presented for a second after input (`PRESENT_AFTER_INPUT`).
+        self.invalidator.wake();
         // Handlers may set this to false by calling `stop_propagation`.
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.

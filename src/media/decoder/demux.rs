@@ -105,6 +105,12 @@ impl PacketQueue {
         self
     }
 
+    /// How many packets are queued, for tests.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.packets.len()
+    }
+
     /// Whether the packets of stream `index` go here, and the layer it is
     /// if they're another stream's.
     fn takes(&self, index: usize) -> Option<Option<Layer>> {
@@ -167,6 +173,16 @@ pub(super) struct Packets {
     pub(super) eof: bool,
     /// A seek for the demux thread.
     pub(super) seek: Option<Seek>,
+    /// For the demux thread: back to the picture's keyframe before this
+    /// target, in `AV_TIME_BASE` units, for its packets alone
+    /// (`Demuxer::rewind`).
+    pub(super) rewind: Option<i64>,
+    /// Where each stream has been read to since the last seek, by its
+    /// latest packet's time in its own time base: `(index, time)`.
+    pub(super) read_to: Vec<(usize, i64)>,
+    /// After a rewind, the other streams, and where to their packets read
+    /// already are passed over as they're read again.
+    pub(super) passing: Vec<(usize, i64)>,
     /// The last seek was a scrub's: its sound, dropped as it's read, isn't
     /// read ahead for.
     pub(super) scrubbing: bool,
@@ -192,6 +208,9 @@ impl Packets {
             serial,
             eof: false,
             seek: None,
+            rewind: None,
+            read_to: Vec::new(),
+            passing: Vec::new(),
             scrubbing: false,
             landed: None,
             stopped: false,
@@ -249,10 +268,19 @@ impl Packets {
             .fold(f64::INFINITY, f64::min)
     }
 
+    /// Queue `packet` as the demux thread does, for tests.
+    #[cfg(test)]
+    pub(super) fn read(&mut self, packet: Packet) {
+        self.push(packet);
+    }
+
     /// Queue `packet`; whether the decode thread may be waiting for it,
     /// its queue having been empty.
     fn push(&mut self, mut packet: Packet) -> bool {
         let index = packet.stream();
+        if !self.read_again(index, packet.dts().or(packet.pts())) {
+            return false;
+        }
         let queue = [&mut self.video, &mut self.audio, &mut self.subtitle]
             .into_iter()
             .flatten()
@@ -290,7 +318,40 @@ impl Packets {
         false
     }
 
+    /// Note a packet of stream `index` at `time` read: whether it's new,
+    /// not one read already before a rewind.
+    fn read_again(&mut self, index: usize, time: Option<i64>) -> bool {
+        if let Some(at) = self.passing.iter().position(|&(i, _)| i == index) {
+            match time {
+                Some(time) if time > self.passing[at].1 => {
+                    self.passing.swap_remove(at);
+                }
+                _ => return false,
+            }
+        }
+        if let Some(time) = time {
+            match self.read_to.iter_mut().find(|(i, _)| *i == index) {
+                Some((_, to)) => *to = (*to).max(time),
+                None => self.read_to.push((index, time)),
+            }
+        }
+        true
+    }
+
+    /// Back for the picture's packets alone, as the demux thread rewinds:
+    /// those of the streams it doesn't take read already are passed over.
+    fn rewound(&mut self) {
+        let video = self.video.as_ref();
+        self.passing = (self.read_to.iter())
+            .filter(|&&(index, _)| video.is_none_or(|q| q.takes(index).is_none()))
+            .copied()
+            .collect();
+    }
+
     fn clear(&mut self) {
+        self.rewind = None;
+        self.read_to.clear();
+        self.passing.clear();
         for queue in [&mut self.video, &mut self.audio, &mut self.subtitle]
             .into_iter()
             .flatten()
@@ -377,6 +438,24 @@ impl Demuxer {
         }
         if let Some(old) = std::mem::replace(packets.queue(kind), queue) {
             packets.bytes -= old.packets.iter().map(Packet::size).sum::<usize>();
+        }
+        self.publish(&packets);
+        self.wake.notify_one();
+    }
+
+    /// Read the picture's packets again into `queue` from its keyframe
+    /// before `target`, in `AV_TIME_BASE` units, for its decoder opened
+    /// again: the other streams' queues stay as they are, their packets
+    /// read already passed over, and the seek's serial. Not while a seek
+    /// is under way, which reads them again anyway.
+    pub(super) fn rewind(&self, queue: PacketQueue, target: i64) {
+        let mut packets = self.packets.lock();
+        if let Some(old) = packets.video.replace(queue) {
+            packets.bytes -= old.packets.iter().map(Packet::size).sum::<usize>();
+        }
+        if packets.seek.is_none() {
+            packets.rewind = Some(target);
+            packets.eof = false;
         }
         self.publish(&packets);
         self.wake.notify_one();
@@ -518,23 +597,11 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
     let stopping = || demuxer.shared.stopped();
     let mut damaged = 0;
     loop {
-        let seek = {
-            let mut packets = demuxer.packets.lock();
-            loop {
-                if packets.stopped || stopping() {
-                    return;
-                }
-                if packets.seek.is_some() || packets.wants_more(demuxer.limits, demuxer.delay()) {
-                    break;
-                }
-                demuxer.wake.wait(&mut packets);
-            }
-            if packets.seek.is_some() && demuxer.publishes {
-                demuxer.shared.set_seek_waits(false);
-            }
-            packets.seek
+        let seek = match wanted(&mut feed, demuxer, name) {
+            Wanted::Stop => return,
+            Wanted::Seek(seek) => Some(seek),
+            Wanted::Read => None,
         };
-
         if let Some(seek) = seek {
             let (video, sound) = {
                 let packets = demuxer.packets.lock();
@@ -577,7 +644,7 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
 
         let result = feed.read();
         let mut packets = demuxer.packets.lock();
-        if packets.seek.is_some() {
+        if packets.seek.is_some() || packets.rewind.is_some() {
             // Read from before the seek position.
             continue;
         }
@@ -612,6 +679,58 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
         if waited {
             demuxer.shared.ring();
         }
+    }
+}
+
+/// What the demux thread is to do next.
+enum Wanted {
+    Stop,
+    Seek(Seek),
+    Read,
+}
+
+/// Wait till the demux thread has something to do: a seek, or reading on
+/// as there's room, rewinding first where it's asked to.
+fn wanted(feed: &mut impl Feed, demuxer: &Demuxer, name: &str) -> Wanted {
+    loop {
+        let mut packets = demuxer.packets.lock();
+        loop {
+            if packets.stopped || demuxer.shared.stopped() {
+                return Wanted::Stop;
+            }
+            if packets.seek.is_some()
+                || packets.rewind.is_some()
+                || packets.wants_more(demuxer.limits, demuxer.delay())
+            {
+                break;
+            }
+            demuxer.wake.wait(&mut packets);
+        }
+        if let Some(seek) = packets.seek {
+            if demuxer.publishes {
+                demuxer.shared.set_seek_waits(false);
+            }
+            return Wanted::Seek(seek);
+        }
+        let Some(target) = packets.rewind.take() else {
+            return Wanted::Read;
+        };
+        let by = packets.video.as_ref().map(|q| q.index);
+        drop(packets);
+        rewind(feed, target, by, name);
+        let mut packets = demuxer.packets.lock();
+        if packets.seek.is_none() {
+            packets.rewound();
+        }
+    }
+}
+
+/// Take `feed` back to stream `by`'s keyframe before `target`, in
+/// `AV_TIME_BASE` units; one that fails reads on from where it is.
+fn rewind(feed: &mut impl Feed, target: i64, by: Option<usize>, name: &str) {
+    if let Err(err) = feed.seek_before(target, by) {
+        let seconds = target as f64 / AV_TIME_BASE;
+        log::warn!("{name}: going back to {seconds:.2}s for the picture failed: {err}");
     }
 }
 

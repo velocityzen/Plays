@@ -74,6 +74,11 @@ impl Clock {
         inner.anchor = None;
     }
 
+    /// Whether it's running: started, not paused since.
+    pub fn is_running(&self) -> bool {
+        self.inner.lock().anchor.is_some()
+    }
+
     /// Run at `rate` media seconds a second from now on.
     pub fn set_rate(&self, rate: f64) {
         let mut inner = self.inner.lock();

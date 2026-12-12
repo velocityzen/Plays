@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
@@ -32,6 +32,32 @@ pub struct VideoFrame {
 struct VideoQueue {
     frames: VecDeque<VideoFrame>,
     serial: u64,
+}
+
+/// How long a paused player's decoder has had nothing to do before it
+/// rests (`Shared::rests_now`).
+const REST_AFTER: Duration = Duration::from_secs(3);
+
+/// How long it rests before the frames kept, to seek onto at once, go
+/// too (`Shared::rested_long`).
+const PICTURES_REST_AFTER: Duration = Duration::from_secs(60);
+
+/// Whether a paused player's decode thread rests, its video decoder, the
+/// frames it queued and the packets read for it let go of till its next
+/// seek; and what keeps it from resting.
+struct Rest {
+    resting: bool,
+    /// The player wanted it awake, to play or step on, since the decode
+    /// thread last looked.
+    stirred: bool,
+    /// It never rests: its block casts.
+    awake: bool,
+    /// How long it has nothing to do, paused, before it rests; and how
+    /// long it rests before the frames kept go.
+    after: Duration,
+    pictures_after: Duration,
+    /// How long waking it may take, at most, for tests.
+    wake_most: Duration,
 }
 
 /// Wakes the decode thread when what it waits for may have come: a
@@ -124,8 +150,13 @@ pub struct Shared {
     /// Whether the subtitles it opens with are picked: once the subtitle
     /// files beside it are found, or they've been waited for long enough.
     subtitles_settled: AtomicBool,
+    /// Whether subtitles have been asked for since it opened, those
+    /// showing or others, or none.
+    subtitles_chosen: AtomicBool,
     /// Frames decoded while paused, to show again without decoding.
     cache: Arc<FrameCache>,
+    /// Whether the decode thread rests, paused.
+    rest: Mutex<Rest>,
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
     /// till that's known: what's taken off every frame's time.
     start_offset: AtomicU64,
@@ -169,9 +200,100 @@ impl Shared {
             picks: Default::default(),
             next_track: AtomicUsize::new(0),
             subtitles_settled: AtomicBool::new(false),
+            subtitles_chosen: AtomicBool::new(false),
             cache: Arc::new(FrameCache::new(CACHE_BYTES)),
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
+            rest: Mutex::new(Rest {
+                resting: false,
+                stirred: false,
+                awake: false,
+                after: REST_AFTER,
+                pictures_after: PICTURES_REST_AFTER,
+                wake_most: Duration::MAX,
+            }),
         }
+    }
+
+    /// Whether the decode thread rests, its video decoder let go of till
+    /// its next seek.
+    pub fn is_resting(&self) -> bool {
+        self.rest.lock().resting
+    }
+
+    /// Have the decode thread keep its video decoder, to play or step on
+    /// from what it decodes: whether it rests, and has to be woken by a
+    /// seek. One that was about to rest doesn't.
+    pub fn stir(&self) -> bool {
+        let mut rest = self.rest.lock();
+        rest.stirred = true;
+        rest.resting
+    }
+
+    /// Never rest from now on, `awake`, as while its block casts; or rest
+    /// again, paused.
+    pub fn stay_awake(&self, awake: bool) {
+        self.rest.lock().awake = awake;
+    }
+
+    /// Rest after `after` paused with nothing to do, letting go of the
+    /// frames kept after resting `pictures_after`, for tests.
+    #[cfg(test)]
+    pub fn rest_after(&self, after: Duration, pictures_after: Duration) {
+        let mut rest = self.rest.lock();
+        rest.after = after;
+        rest.pictures_after = pictures_after;
+    }
+
+    /// Let waking it take `most` at most, for tests.
+    #[cfg(test)]
+    pub fn wake_within(&self, most: Duration) {
+        self.rest.lock().wake_most = most;
+    }
+
+    /// On the decode thread, once round: whether it rests from now on,
+    /// having had nothing to do, not `busy`, since `still`, for long
+    /// enough, waking it taking `waking` and the frames queued `lasting`.
+    /// Stirred meanwhile, it's busy; and it stays awake where waking takes
+    /// longer than half what the frames queued last, which play while it
+    /// wakes, or how long isn't known.
+    pub(super) fn rests_now(
+        &self,
+        still: &mut Option<Instant>,
+        busy: bool,
+        waking: Option<Duration>,
+        lasting: Duration,
+    ) -> bool {
+        let mut rest = self.rest.lock();
+        let slow = waking.is_none_or(|waking| waking * 2 > lasting || waking > rest.wake_most);
+        if std::mem::take(&mut rest.stirred) || busy || slow || rest.awake || rest.resting {
+            *still = None;
+            return false;
+        }
+        let now = Instant::now();
+        let since = *still.get_or_insert(now);
+        if now.duration_since(since) < rest.after {
+            return false;
+        }
+        *still = None;
+        rest.resting = true;
+        true
+    }
+
+    /// Whether it's rested long enough, since `rested`, for the frames
+    /// kept to go.
+    pub(super) fn rested_long(&self, rested: Instant) -> bool {
+        rested.elapsed() >= self.rest.lock().pictures_after
+    }
+
+    /// On the decode thread: it's awake again, its video decoder open.
+    pub(super) fn woke(&self) {
+        self.rest.lock().resting = false;
+    }
+
+    /// When the last frame queued shows, if one is.
+    pub(super) fn queued_until(&self) -> Option<f64> {
+        let queue = self.video.lock();
+        queue.frames.back().map(|frame| frame.pts)
     }
 
     /// The frames decoded while paused, kept to show again.
@@ -258,6 +380,9 @@ impl Shared {
     /// send the decode thread with (see `played`).
     pub fn select_track(&self, kind: TrackKind, index: Option<usize>) -> Option<u64> {
         let mut info = self.info.lock();
+        if kind == TrackKind::Subtitle && info.is_some() {
+            self.subtitles_chosen.store(true, Ordering::Relaxed);
+        }
         let info = info.as_mut().filter(|info| info.selected(kind) != index)?;
         Arc::make_mut(info).select(kind, index);
         Some(self.picks[pick_slot(kind)].fetch_add(1, Ordering::Relaxed) + 1)
@@ -274,10 +399,11 @@ impl Shared {
     }
 
     /// Whether subtitles, or how they show, have been picked since it
-    /// opened.
+    /// opened, the ones showing among them.
     pub(super) fn subtitles_picked(&self) -> bool {
         let _info = self.info.lock();
-        self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != 0
+        self.subtitles_chosen.load(Ordering::Relaxed)
+            || self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != 0
     }
 
     /// Say the subtitles playing show their forced events `alone`, or all

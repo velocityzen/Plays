@@ -545,6 +545,15 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// `bounds()`; where the system lets apps place windows.
     fn set_frame(&self, _bounds: Bounds<Pixels>) {}
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
+    /// Plays: whether the frame just stepped left nothing to draw,
+    /// present or call back next: where it can, the window then stops
+    /// stepping with the display till its `frame_waker` is called.
+    fn idle(&self, _idle: bool) {}
+    /// Plays: what has the window step with the display again, once it
+    /// stopped as it was `idle`; none where it never stops.
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        None
+    }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>);

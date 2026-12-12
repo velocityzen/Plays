@@ -647,6 +647,10 @@ impl BlockView {
                 .id("controls")
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.controls.hovered = *hovered;
+                    // Ready to play, or seek, from the frame shown.
+                    if *hovered {
+                        this.block.update(cx, |block, _| block.warm());
+                    }
                     cx.notify();
                 }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

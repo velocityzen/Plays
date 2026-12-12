@@ -918,6 +918,20 @@ impl VisualTestContext {
         self.update(|window, _| window.refresh());
     }
 
+    /// Plays: step the window as the display refreshes, drawing what's
+    /// changed; whether it's idle after, nothing wanting another frame.
+    pub fn simulate_step(&mut self) -> bool {
+        let stepped = self.test_window(self.window).simulate_step();
+        self.run_until_parked();
+        stepped
+    }
+
+    /// Plays: whether the window's last step left it idle and nothing's
+    /// woken it since, and how many times it's been woken while idle.
+    pub fn idling(&self) -> (bool, usize) {
+        self.test_window(self.window).idling()
+    }
+
     /// Plays: the system's look changed to `appearance`, and the window
     /// told so, as when it goes dark at sunset.
     pub fn simulate_appearance(&self, appearance: crate::WindowAppearance) {

@@ -364,7 +364,7 @@ fn with_sound(name: &str, seconds: u32, sound: &[&str]) -> PathBuf {
 /// Play on for `seconds`, as an output would, in real time: the frames
 /// shown, and the longest run of silence between the first sound and the
 /// last, in frames.
-fn play_for(player: &mut Player, mixer: &Mixer, seconds: f64) -> (Vec<f64>, usize) {
+pub(super) fn play_for(player: &mut Player, mixer: &Mixer, seconds: f64) -> (Vec<f64>, usize) {
     let mut shown = Vec::new();
     let (mut heard, mut silence, mut longest) = (false, 0, 0);
     let mut buffer = vec![0.0f32; 480 * 2];

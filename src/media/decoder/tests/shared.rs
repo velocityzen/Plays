@@ -263,3 +263,117 @@ fn frames_carried_over_to_a_later_seek_are_handed_out_for_it() {
     shared.push_frame(frame(second, 2.0));
     assert_eq!(handed_out(&shared), Some(vec![1.0, 2.0]));
 }
+
+/// What waking it takes where that's quick.
+const QUICK: Option<Duration> = Some(Duration::from_millis(1));
+
+/// How long the frames queued last, played while it wakes.
+const LASTING: Duration = Duration::from_millis(500);
+
+/// Round after round, `busy` or not, as the decode thread goes, till it
+/// rests or `rounds` run out: the round it rested at.
+fn rests_at(shared: &Shared, still: &mut Option<Instant>, busy: &[bool]) -> Option<usize> {
+    busy.iter().position(|&busy| {
+        std::thread::sleep(Duration::from_millis(10));
+        shared.rests_now(still, busy, QUICK, LASTING)
+    })
+}
+
+#[test]
+fn it_rests_once_it_has_had_nothing_to_do_for_long_enough_and_till_it_wakes() {
+    let shared = Shared::new(None, 1.0);
+    shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
+    let mut still = None;
+    // Busy at the start, then still: rests a while after.
+    let rested = rests_at(
+        &shared,
+        &mut still,
+        &[&[true; 3][..], &[false; 20]].concat(),
+    );
+    assert!(rested.is_some_and(|at| at >= 3 + 4), "rested at {rested:?}");
+    assert!(shared.is_resting());
+    assert!(
+        !shared.rests_now(&mut still, false, QUICK, LASTING),
+        "rests once"
+    );
+
+    // Stirred while it rests: woken by a seek instead.
+    assert!(shared.stir());
+    shared.woke();
+    assert!(!shared.is_resting());
+    assert!(!shared.stir(), "awake");
+}
+
+#[test]
+fn stirred_or_busy_it_starts_counting_again_and_kept_awake_it_never_rests() {
+    let shared = Shared::new(None, 1.0);
+    shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
+    let mut still = None;
+    // A stir each round, as playing and pausing faster than it rests.
+    let stirred = (0..20).any(|_| {
+        assert!(!shared.stir());
+        std::thread::sleep(Duration::from_millis(10));
+        shared.rests_now(&mut still, false, QUICK, LASTING)
+    });
+    assert!(!stirred, "rested though stirred");
+    // Busy every few rounds.
+    let busy: Vec<bool> = (0..20).map(|round| round % 3 == 0).collect();
+    assert_eq!(rests_at(&shared, &mut still, &busy), None);
+
+    shared.stay_awake(true);
+    assert_eq!(
+        rests_at(&shared, &mut still, &[false; 20]),
+        None,
+        "kept awake"
+    );
+    shared.stay_awake(false);
+    assert!(rests_at(&shared, &mut still, &[false; 20]).is_some());
+}
+
+#[test]
+fn where_waking_takes_longer_than_half_the_frames_queued_last_or_isnt_known_it_never_rests() {
+    let shared = Shared::new(None, 1.0);
+    shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
+    let mut still = None;
+    let rests = |still: &mut Option<Instant>, waking: u64, lasting: u64| {
+        (0..20).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            let waking = Some(Duration::from_millis(waking));
+            shared.rests_now(still, false, waking, Duration::from_millis(lasting))
+        })
+    };
+    assert!(!rests(&mut still, 41, 80), "slow");
+    assert!(!rests(&mut still, 1, 0), "nothing queued");
+    let unknown = (0..20).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        shared.rests_now(&mut still, false, None, LASTING)
+    });
+    assert!(!unknown, "not known");
+    // Quick enough, it counts from then.
+    let start = Instant::now();
+    assert!(rests(&mut still, 40, 80));
+    assert!(start.elapsed() >= Duration::from_millis(50));
+
+    // However long the frames last, not past what it may take.
+    shared.woke();
+    shared.wake_within(Duration::from_millis(10));
+    assert!(!rests(&mut still, 11, 1000));
+}
+
+#[test]
+fn resting_long_enough_the_frames_kept_go() {
+    let shared = Shared::new(None, 1.0);
+    shared.rest_after(Duration::ZERO, Duration::from_millis(50));
+    let rested = Instant::now();
+    assert!(!shared.rested_long(rested));
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(shared.rested_long(rested));
+}
+
+#[test]
+fn the_last_frame_queued_says_when_the_frames_queued_last_till() {
+    let shared = Shared::new(None, 1.0);
+    assert_eq!(shared.queued_until(), None);
+    shared.queue([frame(1, 0.0), frame(1, 0.04)]);
+    assert_eq!(shared.queued_until(), Some(0.04));
+}

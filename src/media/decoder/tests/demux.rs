@@ -84,18 +84,7 @@ fn packets_of(video: Option<PacketQueue>, audio: Option<PacketQueue>) -> Packets
     Packets {
         video,
         audio,
-        subtitle: None,
-        spare: Vec::new(),
-        cover_index: None,
-        cover: None,
-        cover_seen: false,
-        bytes: 0,
-        serial: 0,
-        eof: false,
-        seek: None,
-        scrubbing: false,
-        landed: None,
-        stopped: false,
+        ..Packets::new(0)
     }
 }
 
@@ -797,4 +786,133 @@ fn a_player_sought_between_an_mpeg_ts_files_keyframes_shows_the_frame_at_each_ti
             "sought to {seconds} s: {picture} s shown at {clock} s"
         );
     }
+}
+
+/// Three seconds of a picture (stream 0), 25 frames a second with a
+/// keyframe each second, and its sound (stream 1) in packets of 20 ms, in
+/// milliseconds, in the order of their times.
+fn three_seconds() -> Vec<Packet> {
+    let picture = (0..75).map(|frame| {
+        let packet = packet(0, frame * 40, 40);
+        if frame % 25 == 0 { key(packet) } else { packet }
+    });
+    let sound = (0..150).map(|n| packet(1, n * 20, 20));
+    let mut packets: Vec<Packet> = picture.chain(sound).collect();
+    packets.sort_by_key(|packet| (packet.pts(), packet.stream()));
+    packets
+}
+
+/// The times of the packets queued for `kind`.
+fn queued(demuxer: &Demuxer, kind: TrackKind) -> Vec<i64> {
+    let mut packets = demuxer.packets.lock();
+    (packets.queue(kind).as_ref()).map_or(Vec::new(), |q| {
+        q.packets.iter().filter_map(Packet::pts).collect()
+    })
+}
+
+/// Take `kind`'s packets to one at `to`, as its decoder would.
+fn decode_to(demuxer: &Demuxer, kind: TrackKind, to: i64) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        match demuxer.pop(kind, 0) {
+            Next::Packet(packet) if packet.pts() >= Some(to) => return,
+            Next::Packet(_) => {}
+            _ => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    panic!("never read to {to}");
+}
+
+/// Stops a demux thread once dropped, as its test ends or fails.
+struct Stops<'a>(&'a Demuxer);
+
+impl Drop for Stops<'_> {
+    fn drop(&mut self) {
+        self.0.packets.lock().stopped = true;
+        self.0.wake.notify_all();
+    }
+}
+
+#[test]
+fn a_rewind_reads_the_pictures_packets_again_from_its_keyframe_the_sound_read_on() {
+    let ms = 1.0 / 1000.0;
+    let demuxer = demuxer_of(Some(PacketQueue::new(0, ms)), Some(PacketQueue::new(1, ms)));
+    thread::scope(|scope| {
+        let file = File {
+            packets: three_seconds(),
+            keyed: true,
+            at: 0,
+            seeks: Vec::new(),
+        };
+        scope.spawn(|| demux(file, &demuxer, "test"));
+        let _stops = Stops(&demuxer);
+        // Played to 1.4 s, then resting: the picture's packets let go of,
+        // the sound's read ahead.
+        decode_to(&demuxer, TrackKind::Video, 1400);
+        decode_to(&demuxer, TrackKind::Audio, 1400);
+        demuxer.select(TrackKind::Video, None);
+        let ahead = || queued(&demuxer, TrackKind::Audio).last() >= Some(&2400);
+        assert!(
+            wait_until(Duration::from_secs(5), ahead),
+            "its sound read ahead"
+        );
+        let sound = queued(&demuxer, TrackKind::Audio);
+
+        // Woken on from 1.6 s: back to the keyframe at 1 s for its picture.
+        demuxer.rewind(PacketQueue::new(0, ms), 1_600_000);
+        let read = || queued(&demuxer, TrackKind::Video).len() >= 25;
+        assert!(
+            wait_until(Duration::from_secs(5), read),
+            "its packets read again"
+        );
+        let picture = queued(&demuxer, TrackKind::Video);
+        let second: Vec<i64> = (25..50).map(|frame| frame * 40).collect();
+        assert_eq!(picture[..25], second[..]);
+        // The sound as it was, read on from where it was, none twice.
+        let now = queued(&demuxer, TrackKind::Audio);
+        assert_eq!(now[..sound.len()], sound[..]);
+        assert!(now.windows(2).all(|two| two[1] == two[0] + 20), "{now:?}");
+        assert_eq!(demuxer.packets.lock().serial, 0, "no seek");
+    });
+}
+
+#[test]
+fn a_rewind_asked_for_while_a_seek_is_on_its_way_is_left_to_it() {
+    let demuxer = demuxer_of(None, Some(PacketQueue::new(1, 0.001)));
+    demuxer.seek(Seek {
+        target: 0,
+        serial: 1,
+        mode: SeekMode::Exact,
+    });
+    demuxer.rewind(PacketQueue::new(0, 0.001), 1_000_000);
+    let packets = demuxer.packets.lock();
+    assert_eq!(packets.rewind, None);
+    assert!(packets.video.is_some(), "its packets read from the seek's");
+}
+
+#[test]
+fn after_a_rewind_what_was_read_is_passed_over_till_a_seek() {
+    let ms = 1.0 / 1000.0;
+    let mut packets = packets_of(Some(PacketQueue::new(0, ms)), Some(PacketQueue::new(1, ms)));
+    let sound = |packets: &Packets| packets.audio.as_ref().unwrap().packets.len();
+    for time in [0, 20, 40] {
+        packets.push(packet(1, time, 20));
+    }
+    packets.push(key(packet(0, 0, 40)));
+    packets.rewound();
+    // Read again: the sound's passed over, the picture's not.
+    packets.push(packet(1, 20, 20));
+    packets.push(packet(1, 40, 20));
+    packets.push(key(packet(0, 0, 40)));
+    assert_eq!(sound(&packets), 3);
+    assert_eq!(packets.video.as_ref().unwrap().packets.len(), 2);
+    packets.push(packet(1, 60, 20));
+    packets.push(packet(1, 40, 20));
+    assert_eq!(sound(&packets), 5, "past it, all");
+
+    // Sought, nothing's been read.
+    packets.rewound();
+    packets.clear();
+    packets.push(packet(1, 0, 20));
+    assert_eq!(sound(&packets), 1);
 }

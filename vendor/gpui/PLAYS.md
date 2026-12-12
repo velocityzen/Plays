@@ -286,6 +286,26 @@ Videos in layers of their own (`src/video.rs`, `src/scene.rs`,
 - Test support: `Window::painted_videos` lists the videos the last frame
   painted, their bounds, keys and what they're drawn over.
 
+A window that has nothing to draw stands still (`src/window.rs`,
+`src/platform.rs`, `src/platform/mac/window.rs`, `video_layers.rs`,
+`src/platform/test/window.rs`, `src/app/test_context.rs`; macOS):
+
+- After each frame, the window tells its platform window whether it's
+  `idle`: nothing invalidated, no `on_next_frame` callback, nothing to
+  present, no input in the last second. macOS's window then stops its
+  display link, and its videos' (`VideoLayers::pause`), till the waker
+  it gave (`PlatformWindow::frame_waker`) is called: by a view notified,
+  `set_dirty`, `on_next_frame` or input. The first call while it's idle
+  starts them again from the main queue, as it may come with the window's
+  state locked. A frame left out keeps it stepping. Other platforms
+  step as before.
+- Presenting for a second after input is timed by the executor's clock,
+  which tests move.
+- Test support: the test window keeps its frame callback, and
+  `VisualTestContext::simulate_step` steps it as a display would, saying
+  whether it's idle after; `idling` says whether it's idle, and how many
+  times it's been woken while it was.
+
 `over()` in the quad shaders (Metal, WGSL and HLSL) returns clear when both
 colors are clear. It divided by their combined alpha, so the corners of a
 fully see-through rounded quad (any rounded element drawn at opacity 0, for

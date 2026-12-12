@@ -52,6 +52,12 @@ pub(crate) struct TestWindowState {
     // Plays: where it was last asked to blur what's behind it or lay glass
     // over it.
     behind_regions: Vec<crate::BehindRegion>,
+    // Plays: what draws each frame, stepped by a test as a display would;
+    // whether the last step left it idle, till it's woken; and how many
+    // times it's been woken while idle.
+    request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+    idle: Rc<std::cell::Cell<bool>>,
+    wakes: Rc<std::cell::Cell<usize>>,
 }
 
 #[derive(Clone)]
@@ -110,7 +116,28 @@ impl TestWindow {
             appearance: WindowAppearance::Light,
             appearance_changed_callback: None,
             behind_regions: Vec::new(),
+            request_frame_callback: None,
+            idle: Rc::default(),
+            wakes: Rc::default(),
         })))
+    }
+
+    /// Plays: step the window as the display refreshes; whether it's idle
+    /// after, nothing wanting another frame.
+    pub fn simulate_step(&self) -> bool {
+        let callback = self.0.lock().request_frame_callback.take();
+        if let Some(mut callback) = callback {
+            callback(RequestFrameOptions::default());
+            self.0.lock().request_frame_callback = Some(callback);
+        }
+        self.0.lock().idle.get()
+    }
+
+    /// Plays: whether the last step left it idle and nothing's woken it
+    /// since, and how many times it's been woken while idle.
+    pub fn idling(&self) -> (bool, usize) {
+        let state = self.0.lock();
+        (state.idle.get(), state.wakes.get())
     }
 
     /// Plays: who draws the window's decorations from now on, as Wayland
@@ -399,7 +426,25 @@ impl PlatformWindow for TestWindow {
         self.0.lock().bounds = bounds;
     }
 
-    fn on_request_frame(&self, _callback: Box<dyn FnMut(RequestFrameOptions)>) {}
+    fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+        self.0.lock().request_frame_callback = Some(callback);
+    }
+
+    // Plays.
+    fn idle(&self, idle: bool) {
+        self.0.lock().idle.set(idle);
+    }
+
+    // Plays: woken as a platform window stopped while idle would be.
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let state = self.0.lock();
+        let (idle, wakes) = (state.idle.clone(), state.wakes.clone());
+        Some(Rc::new(move || {
+            if idle.replace(false) {
+                wakes.set(wakes.get() + 1);
+            }
+        }))
+    }
 
     fn on_input(&self, callback: Box<dyn FnMut(crate::PlatformInput) -> DispatchEventResult>) {
         self.0.lock().input_callback = Some(callback)

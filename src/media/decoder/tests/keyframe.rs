@@ -105,6 +105,61 @@ fn a_packet_with_no_slice_or_that_cant_be_read_doesnt_start_afresh() {
     assert!(!start_codes.starts_afresh(&[0, 0, 1, 0, 0, 1]));
 }
 
+#[test]
+fn an_h264_picture_is_referred_to_unless_its_nal_ref_idc_is_0() {
+    for ref_idc in 0..4u8 {
+        for kind in 1..=5 {
+            let slice = |body: &[u8]| {
+                let mut unit = vec![ref_idc << 5 | kind];
+                unit.extend(body);
+                unit
+            };
+            let mut units: Vec<_> = AVC_HEADERS.iter().map(|&h| avc(h, &[1, 2])).collect();
+            units.extend([slice(&[3, 4, 5]), slice(&[6])]);
+            for (framing, packet) in framings(&units) {
+                assert_eq!(
+                    keyframes(Codec::H264, framing).referred_to(&packet),
+                    ref_idc != 0,
+                    "a slice of kind {kind}, nal_ref_idc {ref_idc}, {framing:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_hevc_picture_is_referred_to_unless_its_a_sub_layer_non_reference_one() {
+    // TRAIL_N, TSA_N, STSA_N, RADL_N, RASL_N and those reserved alike.
+    let not = [0, 2, 4, 6, 8, 10, 12, 14];
+    for kind in 0..=31 {
+        let mut units: Vec<_> = HEVC_HEADERS.iter().map(|&h| unit(h, 0, &[1, 2])).collect();
+        units.push(unit(kind, 0, &[3, 4, 5]));
+        for (framing, packet) in framings(&units) {
+            assert_eq!(
+                keyframes(Codec::Hevc, framing).referred_to(&packet),
+                !not.contains(&kind),
+                "a slice of kind {kind}, {framing:?}"
+            );
+        }
+    }
+    // The base layer's tells.
+    let packet = sized(&[unit(1, 1, &[1]), unit(0, 0, &[2])], 4);
+    assert!(!keyframes(Codec::Hevc, Framing::Sized(4)).referred_to(&packet));
+}
+
+#[test]
+fn a_packet_with_no_slice_or_that_cant_be_read_may_be_referred_to() {
+    let h264 = keyframes(Codec::H264, Framing::Sized(4));
+    let hevc = keyframes(Codec::Hevc, Framing::Sized(4));
+    assert!(h264.referred_to(&[]));
+    assert!(hevc.referred_to(&[]));
+    let headers: Vec<_> = AVC_HEADERS.iter().map(|&h| avc(h & 0x1f, &[1])).collect();
+    assert!(h264.referred_to(&sized(&headers, 4)), "no slice");
+    let mut cut = sized(&[vec![1, 1, 2, 3]], 4);
+    cut.pop();
+    assert!(h264.referred_to(&cut), "cut short");
+}
+
 /// H.264 or HEVC, framed as its extradata says, as FFmpeg reads it; no
 /// other codec.
 #[test]

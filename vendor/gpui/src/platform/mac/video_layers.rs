@@ -38,6 +38,9 @@ pub(crate) struct VideoLayers {
     /// What draws each one's frames as they're due, and the display it
     /// follows, while there are any and the window shows.
     display_link: Option<(DisplayLink, CGDirectDisplayID)>,
+    /// The window stands still, nothing wanting a frame: so does the
+    /// display link, as no feed has a new one till something does.
+    paused: bool,
 }
 
 /// What the main thread and the display link's queue share.
@@ -83,6 +86,19 @@ impl VideoLayers {
             })),
             view: None,
             display_link: None,
+            paused: false,
+        }
+    }
+
+    /// Stop drawing as the display refreshes while the window stands
+    /// still, `paused`, or start again.
+    pub(crate) fn pause(&mut self, paused: bool) {
+        self.paused = paused;
+        if let Some((link, _)) = self.display_link.as_mut() {
+            let changed = if paused { link.stop() } else { link.start() };
+            if let Err(error) = changed {
+                log::error!("can't draw videos as the screen refreshes: {error}");
+            }
         }
     }
 
@@ -224,7 +240,10 @@ impl VideoLayers {
         };
         match link {
             Ok(mut link) => {
-                if let Err(error) = link.start() {
+                // While the window stands still, started once it's woken.
+                if !self.paused
+                    && let Err(error) = link.start()
+                {
                     log::error!("can't draw videos as the screen refreshes: {error}");
                 }
                 self.display_link = Some((link, display));

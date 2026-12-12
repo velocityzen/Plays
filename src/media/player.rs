@@ -602,10 +602,15 @@ impl Player {
     pub fn play(&mut self) {
         self.stepping_to = None;
         self.on_screen.lock().stepping = false;
+        let resting = self.shared.stir();
         if self.phase.has_ended() {
             self.seek(0.0);
         } else if matches!(self.live, Live::AtEdge { paused: true, .. }) {
             self.catch_up_live();
+        } else if resting {
+            // Its decoder wakes to play on after the frames queued, which
+            // play meanwhile.
+            self.send(Command::Wake);
         }
         self.playing = true;
         self.apply_running();
@@ -622,6 +627,41 @@ impl Player {
         self.apply_running();
         self.note_started();
         self.keep_frames();
+    }
+
+    /// Have its decoder ready to play or step on from the frame shown,
+    /// as the pointer reaches the controls: woken where it rests, paused
+    /// (`Shared::rests_now`), and kept from resting for a while.
+    pub fn warm(&mut self) {
+        // Played out, play seeks back to the start, waking it then.
+        if self.shared.stir() && !self.phase.has_ended() {
+            self.send(Command::Wake);
+        }
+    }
+
+    /// Rest after `after` paused, the frames kept going after resting
+    /// `pictures`, for tests.
+    #[cfg(test)]
+    pub fn rest_after(&self, after: Duration, pictures: Duration) {
+        self.shared.rest_after(after, pictures);
+    }
+
+    /// Let waking its decoder take `most` at most, for tests.
+    #[cfg(test)]
+    pub fn wake_within(&self, most: Duration) {
+        self.shared.wake_within(most);
+    }
+
+    /// Whether its decoder rests, for tests.
+    #[cfg(test)]
+    pub fn is_resting(&self) -> bool {
+        self.shared.is_resting()
+    }
+
+    /// Never let its decoder rest, `awake`, while its block casts; or let
+    /// it rest again once paused a while.
+    pub fn stay_awake(&self, awake: bool) {
+        self.shared.stay_awake(awake);
     }
 
     /// It's playing, and has moved since it was set to: not just set to
@@ -672,6 +712,11 @@ impl Player {
             || !matches!(self.phase, Phase::Ready)
         {
             return false;
+        }
+        // A decoder resting wakes to decode on after the frames queued,
+        // stepped on to meanwhile.
+        if self.shared.stir() {
+            self.send(Command::Wake);
         }
         self.step = None;
         self.stepping_to = Some(time);

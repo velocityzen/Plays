@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use ffmpeg_next as ffmpeg;
@@ -11,6 +12,7 @@ use subtitles::Fonts;
 use subtitles::bitmap::vobsub;
 use subtitles::captions::Kind;
 
+use super::AV_TIME_BASE;
 use super::audio::AudioDecoder;
 use super::captions::VideoCaptions;
 use super::demux::{Demuxer, PacketQueue};
@@ -55,6 +57,9 @@ pub(super) struct Decoders {
     /// subtitles than FFmpeg gives.
     file: Option<PathBuf>,
     pub(super) video: Option<VideoDecoder>,
+    /// The video track let go of as it rests, paused: opened again at the
+    /// next seek (`wake`), or to play on (`wake_on`).
+    resting: Option<Resting>,
     pub(super) audio: Option<AudioDecoder>,
     /// What reads the sound playing, when it comes from a file of its own.
     pub(super) sound_file: Option<SoundFile>,
@@ -100,6 +105,7 @@ impl Decoders {
             palette: file.as_deref().and_then(vobsub::ifo_beside),
             file,
             video: None,
+            resting: None,
             audio: None,
             sound_file: None,
             subtitle: None,
@@ -124,6 +130,92 @@ impl Decoders {
                 .map(|reading| reading.index)
                 .or_else(|| self.subtitle.as_ref().map(|s| s.index)),
         }
+    }
+
+    /// Whether it may rest, paused (`rest`): it decodes a file's video.
+    pub(super) fn may_rest(&self) -> bool {
+        self.file.is_some() && self.video.is_some()
+    }
+
+    /// What waking it to show the frame at `time` takes, resting
+    /// (`VideoDecoder::wake_cost`); nothing where its video is decoded to
+    /// the end, as playing on decodes no more.
+    pub(super) fn wake_cost(&self, time: f64) -> Option<Duration> {
+        let video = self.video.as_ref()?;
+        if video.finished {
+            return Some(Duration::ZERO);
+        }
+        video.wake_cost(time)
+    }
+
+    /// Whether it rests.
+    pub(super) fn rests(&self) -> bool {
+        self.resting.is_some()
+    }
+
+    /// Rest, paused: let go of the video decoder and the packets read for
+    /// it, till `wake` or `wake_on`. The frames it queued stay, to play
+    /// from at once as it wakes.
+    pub(super) fn rest(&mut self, demuxer: &Demuxer) {
+        let Some(video) = self.video.take() else {
+            return;
+        };
+        self.resting = Some(Resting {
+            index: video.index,
+            pick: video.pick,
+            decoded_to: video.position(),
+        });
+        demuxer.select(TrackKind::Video, None);
+    }
+
+    /// Open the video decoder let go of as it rested again, its packets
+    /// read from the next seek, which decodes what was queued again.
+    pub(super) fn wake(&mut self, demuxer: &Demuxer, shared: &Shared) -> Result<()> {
+        let Some(Resting { index, pick, .. }) = self.resting.take() else {
+            return Ok(());
+        };
+        let decoder = self.reopened(index)?;
+        let queue = self.video_queue(&decoder);
+        self.video = Some(decoder);
+        demuxer.select(TrackKind::Video, queue);
+        self.keep_video(pick, shared);
+        Ok(())
+    }
+
+    /// Open the video decoder let go of as it rested again, to play on
+    /// after the frame it decoded last, queued, or else from `now`: its
+    /// packets read again from the keyframe before it, the sound read on
+    /// as it was, and the frames to it decoded without being queued again
+    /// (`VideoDecoder::skip_to`).
+    pub(super) fn wake_on(
+        &mut self,
+        demuxer: &Demuxer,
+        shared: &Shared,
+        now: f64,
+        start_offset: f64,
+    ) -> Result<()> {
+        let Some(resting) = self.resting.take() else {
+            return Ok(());
+        };
+        let mut decoder = self.reopened(resting.index)?;
+        decoder.skip_to = resting.decoded_to;
+        let from = resting.decoded_to.unwrap_or(now);
+        let queue = self.video_queue(&decoder);
+        self.video = Some(decoder);
+        if let Some(queue) = queue {
+            let target = ((from + start_offset).max(0.0) * AV_TIME_BASE) as i64;
+            demuxer.rewind(queue, target);
+        }
+        self.keep_video(resting.pick, shared);
+        Ok(())
+    }
+
+    /// Track `index`'s video decoder, opened again.
+    fn reopened(&self, index: usize) -> Result<VideoDecoder> {
+        let options = self.options;
+        let stream = self.stream(index)?;
+        let decoder = VideoDecoder::new(stream, options.max_short_side, options.hardware)?;
+        Ok(decoder.with_layers(stream, &self.streams))
     }
 
     /// Note `tracks` of other files, numbered already, as tracks to play.
@@ -389,6 +481,8 @@ impl Decoders {
                     info.alpha = false;
                 });
                 self.video = Some(decoder);
+                // Awake, with the track picked.
+                self.resting = None;
             }
             TrackKind::Audio => {
                 let output = shared
@@ -510,6 +604,15 @@ impl Decoders {
     }
 }
 
+/// A video track let go of as it rests, paused.
+struct Resting {
+    index: usize,
+    /// The pick of it it decoded.
+    pick: u64,
+    /// The time of the frame it decoded last, queued.
+    decoded_to: Option<f64>,
+}
+
 /// Say what sound `decoder` plays.
 fn say_sound(decoder: &AudioDecoder, shared: &Shared) {
     shared.update_info(|info| {
@@ -522,4 +625,4 @@ fn say_sound(decoder: &AudioDecoder, shared: &Shared) {
 
 #[cfg(test)]
 #[path = "tests/decoders.rs"]
-mod tests;
+pub(super) mod tests;

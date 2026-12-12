@@ -56,6 +56,24 @@ impl Keyframes {
             })
     }
 
+    /// Whether the picture in `packet` may be referred to by others, and
+    /// so is decoded on the way to a seek's target: not an H.264 picture
+    /// not for reference (`nal_ref_idc` 0), nor an HEVC sub-layer
+    /// non-reference one (a kind under 16 and even), which FFmpeg passes
+    /// over there (`Discard::NonReference`); by its first slice, of its
+    /// base layer. One with no slice, or that can't be read, may be.
+    pub(super) fn referred_to(&self, packet: &[u8]) -> bool {
+        let Some((kind, &header)) = units(packet, self.framing).and_then(|units| {
+            (units.iter()).find_map(|unit| Some((self.slice(unit)?, unit.first()?)))
+        }) else {
+            return true;
+        };
+        match self.codec {
+            Codec::H264 => header & 0x60 != 0,
+            Codec::Hevc => kind >= 16 || kind % 2 == 1,
+        }
+    }
+
     /// The kind of `unit` if it's a slice of a picture of the base layer.
     fn slice(&self, unit: &[u8]) -> Option<u8> {
         let &first = unit.first()?;

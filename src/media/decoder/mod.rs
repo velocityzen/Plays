@@ -49,7 +49,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use ffmpeg::{Rational, codec, media};
@@ -91,6 +91,8 @@ const SUBTITLE_FILE_AHEAD: f64 = 2.0;
 /// waits for rings it awake sooner; only time brings a subtitle file's
 /// next cues within reach, and they are decoded seconds early.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
+/// How long it waits for something to do while it rests.
+const RESTING_WAIT: Duration = Duration::from_secs(1);
 const AV_TIME_BASE: f64 = 1_000_000.0;
 const NO_PTS: i64 = i64::MIN;
 
@@ -130,6 +132,10 @@ pub enum Command {
         /// Its number, as `Shared::select_whole` gave it.
         pick: u64,
     },
+    /// Open the video decoder again where it rests, paused, to play on
+    /// from the frames queued (`Decoders::wake_on`), as the player is to
+    /// play or step.
+    Wake,
     Stop,
 }
 
@@ -548,13 +554,34 @@ fn decode_until_stopped(
     let mut wait: Option<Duration> = None;
     // A scrub, as `(time, serial)`, waiting for the one under way.
     let mut waiting: Option<(f64, u64)> = None;
+    let mut rest = Rest::default();
     loop {
         if let Some(timeout) = wait {
             shared.wait(timeout);
         }
-        let Some(Received { seek, selects }) = receive(commands) else {
+        let Some(Received {
+            seek,
+            selects,
+            wake,
+        }) = receive(commands)
+        else {
             return;
         };
+        let told = seek.is_some() || !selects.is_empty() || wake;
+        // Resting, it's woken by a seek, which decodes from where it goes;
+        // else to play on from the frames queued.
+        let woken = match seek {
+            Some(_) => decoders.wake(demuxer, shared),
+            None if wake => {
+                let now = shared.clock().now();
+                decoders.wake_on(demuxer, shared, now, session.start_offset())
+            }
+            None => Ok(()),
+        };
+        if let Err(err) = woken {
+            shared.fail(format!("couldn't decode the video again: {err:#}"));
+            return;
+        }
         if let Some(files) = &mut looking {
             if files.look(decoders, demuxer, shared, session) {
                 looking = None;
@@ -598,6 +625,7 @@ fn decode_until_stopped(
             waiting = None;
             seek_to(session, decoders, demuxer, time, serial, SeekMode::Scrub);
         }
+        rest.woken(decoders, shared);
         settle(session, decoders, demuxer);
 
         // Decode a packet for each output queue that has room.
@@ -610,11 +638,15 @@ fn decode_until_stopped(
             shared.found_cover(c.decode_still(&packet));
         }
 
-        let done = decoders.video.as_ref().is_none_or(|v| v.finished)
+        let done = !decoders.rests()
+            && decoders.video.as_ref().is_none_or(|v| v.finished)
             && decoders.audio.as_ref().is_none_or(|a| a.finished);
         if done {
             shared.set_eof(session.serial);
         }
+
+        let busy = told || progressed || waiting.is_some() || !session.settled;
+        rest.note(busy, decoders, demuxer, shared);
 
         // Sound playing makes room as it goes, with nothing to ring.
         let sound_room = decoders
@@ -622,7 +654,60 @@ fn decode_until_stopped(
             .as_ref()
             .filter(|a| !done && !a.finished)
             .and_then(AudioDecoder::until_room);
-        wait = (!progressed).then(|| sound_room.map_or(IDLE_WAIT, |room| room.min(IDLE_WAIT)));
+        wait = (!progressed).then(|| match sound_room {
+            // A seek rings it.
+            _ if decoders.rests() => RESTING_WAIT,
+            Some(room) => room.min(IDLE_WAIT),
+            None => IDLE_WAIT,
+        });
+    }
+}
+
+/// A paused player's decoder resting: since when it's had nothing to do,
+/// and since when it's rested, while the frames kept stay.
+#[derive(Default)]
+struct Rest {
+    still: Option<Instant>,
+    rested: Option<Instant>,
+}
+
+impl Rest {
+    /// Paused with nothing to do, not `busy`, for a while, a file's video
+    /// decoder rests till the player seeks, plays or steps, where it wakes
+    /// quickly enough to play on from the frames queued meanwhile. Resting
+    /// a while longer, the frames kept go too, but those queued: a seek
+    /// decodes again from then on.
+    fn note(&mut self, busy: bool, decoders: &mut Decoders, demuxer: &Demuxer, shared: &Shared) {
+        let clock = shared.clock();
+        let busy = busy || !decoders.may_rest() || clock.is_running();
+        // Waking it decodes on to the frame queued last, those queued
+        // playing meanwhile: however long, decoded to the end.
+        let shown = clock.now();
+        let until = shared.queued_until().unwrap_or(shown);
+        let waking = decoders.wake_cost(until);
+        let lasting = match waking {
+            Some(Duration::ZERO) => Duration::MAX,
+            _ => Duration::from_secs_f64((until - shown).max(0.0)),
+        };
+        if shared.rests_now(&mut self.still, busy, waking, lasting) {
+            decoders.rest(demuxer);
+            self.rested = Some(Instant::now());
+        }
+        if self.rested.is_some_and(|since| shared.rested_long(since)) {
+            self.rested = None;
+            shared.cache().close();
+        }
+    }
+
+    /// Its decoders woken, by a seek or a track picked, it's awake.
+    fn woken(&mut self, decoders: &Decoders, shared: &Shared) {
+        if decoders.rests() {
+            return;
+        }
+        self.rested = None;
+        if shared.is_resting() {
+            shared.woke();
+        }
     }
 }
 
@@ -632,6 +717,8 @@ struct Received {
     seek: Option<(f64, u64, SeekMode)>,
     /// Each pick, in turn.
     selects: Vec<Select>,
+    /// Whether to wake where it rests (`Command::Wake`).
+    wake: bool,
 }
 
 /// A pick, with its number: of a track of a kind, or none, or of the
@@ -649,6 +736,7 @@ enum Select {
 fn receive(commands: &Receiver<Command>) -> Option<Received> {
     let mut seek = None;
     let mut selects = Vec::new();
+    let mut wake = false;
     let first = match commands.try_recv() {
         Ok(command) => Some(command),
         Err(TryRecvError::Empty) => None,
@@ -665,6 +753,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
                 Command::Forced { alone, pick } => selects.push(Select::Forced(alone, pick)),
                 Command::Whole { whole, pick } => selects.push(Select::Whole(whole, pick)),
                 Command::Add { tracks } => selects.push(Select::Add(tracks)),
+                Command::Wake => wake = true,
             }
             command = match commands.try_recv() {
                 Ok(next) => next,
@@ -673,7 +762,11 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
             };
         }
     }
-    Some(Received { seek, selects })
+    Some(Received {
+        seek,
+        selects,
+        wake,
+    })
 }
 
 /// Seek to `time`, or for a scrub a little ahead of where decoding is,
@@ -789,11 +882,13 @@ fn settle(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) {
 fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
     let shared = session.shared;
     let mut progressed = false;
+    // Woken after resting, it decodes on to past the frames queued then,
+    // queuing none of those, whether there's room or not.
     let video_room = session.settled
         && decoders.video.as_ref().is_some_and(|v| {
             !v.finished
                 && !(session.scrub && v.reached)
-                && shared.queued_frames() < v.max_queued_frames()
+                && (shared.queued_frames() < v.max_queued_frames() || v.skip_to.is_some())
         });
     if video_room && let Some(v) = &mut decoders.video {
         match demuxer.pop(TrackKind::Video, session.serial) {

@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::num::NonZero;
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg::format::Pixel;
@@ -50,6 +51,9 @@ const PIXELS_PER_THREAD: usize = 3840 * 2160 / 6;
 /// Frames waiting for their enhancement layer at most, past which the
 /// oldest shows without it: more than its decoder's threads hold back.
 const MOST_WAITING: usize = 12;
+/// How many of the packets decoded last it knows the cost of (`Spent`):
+/// seconds of them.
+const SPENT_KEPT: usize = 1024;
 
 pub(super) struct VideoDecoder {
     pub(super) index: usize,
@@ -116,6 +120,57 @@ pub(super) struct VideoDecoder {
     pub(super) keeping: Option<Keeping>,
     /// How many threads it decodes on, opened again or not.
     threading: Threading,
+    /// How long opening it took.
+    opened_in: Duration,
+    /// What decoding on from the keyframe before each packet it decoded
+    /// last took.
+    spent: Spent,
+    /// What decoding the packet it decodes took so far.
+    decoding: Duration,
+    /// Woken after resting, the frames to this time are queued already:
+    /// decoded on to as a seek's are, not queued again.
+    pub(super) skip_to: Option<f64>,
+}
+
+/// What decoding took from the keyframe before each of the packets
+/// decoded last, by their time: near enough what decoding from that
+/// keyframe again to show one of their frames takes, as after a seek,
+/// which decodes on the way those others refer to alone.
+#[derive(Default)]
+struct Spent {
+    /// Since the last keyframe, of the packets referred to.
+    since_key: Duration,
+    /// Each packet's time, and what decoding on to it took since its
+    /// keyframe, the last first.
+    at: VecDeque<(f64, Duration)>,
+}
+
+impl Spent {
+    /// Note a packet at `time` decoded in `took`: a keyframe or not,
+    /// `referred_to` by others or not.
+    fn note(&mut self, time: Option<f64>, key: bool, referred_to: bool, took: Duration) {
+        if key {
+            self.since_key = Duration::ZERO;
+        }
+        let to_it = self.since_key + took;
+        if key || referred_to {
+            self.since_key = to_it;
+        }
+        if let Some(time) = time {
+            self.at.push_front((time, to_it));
+            self.at.truncate(SPENT_KEPT);
+        }
+    }
+
+    /// What decoding on to the frame at `time` took from its keyframe:
+    /// to the packet nearest it, `within` of it; none where none is.
+    fn to(&self, time: f64, within: f64) -> Option<Duration> {
+        self.at
+            .iter()
+            .filter(|(at, _)| (at - time).abs() <= within)
+            .min_by(|(a, _), (b, _)| (a - time).abs().total_cmp(&(b - time).abs()))
+            .map(|&(_, spent)| spent)
+    }
 }
 
 /// Where a decoder keeps the frames it decodes, as made into pictures to
@@ -350,6 +405,7 @@ impl VideoDecoder {
         hardware: bool,
         threading: Threading,
     ) -> Result<Self> {
+        let opening = Instant::now();
         let parameters = stream.parameters.clone();
         let develops_on_gpu = hardware;
         let (decoder, hardware, base) = opened(&parameters, hardware, threading)?;
@@ -401,7 +457,20 @@ impl VideoDecoder {
             pick: 0,
             keeping: None,
             threading,
+            opened_in: opening.elapsed(),
+            spent: Spent::default(),
+            decoding: Duration::ZERO,
+            skip_to: None,
         })
+    }
+
+    /// What showing the frame at `time` again takes, opened again, as
+    /// after resting: opening it and decoding on to it from the keyframe
+    /// before it, as it last did. Not known where it's decoded no frame
+    /// near it lately.
+    pub(super) fn wake_cost(&self, time: f64) -> Option<Duration> {
+        let spent = self.spent.to(time, self.frame_duration)?;
+        Some(self.opened_in + spent)
     }
 
     /// Whether it keeps the frames it decodes now: its player's paused.
@@ -478,6 +547,19 @@ impl VideoDecoder {
         (VIDEO_QUEUE_BYTES / frame_bytes).clamp(VIDEO_QUEUE_MIN_FRAMES, VIDEO_QUEUE_MAX_FRAMES)
     }
 
+    /// Whether the frame at `pts` was queued before the decoder rested
+    /// (`skip_to`); past those, it forgets them.
+    fn queued_already(&mut self, pts: f64) -> bool {
+        let Some(to) = self.skip_to else {
+            return false;
+        };
+        if pts <= to + self.frame_duration / 2.0 {
+            return true;
+        }
+        self.skip_to = None;
+        false
+    }
+
     /// After a seek. A hardware decoder that keeps the frames it refers
     /// to itself (VideoToolbox) is opened again at the next keyframe unless
     /// that one starts afresh: flushed, it would make frames after one
@@ -494,6 +576,7 @@ impl VideoDecoder {
         self.finished = false;
         self.position = None;
         self.start = Start::Keyframe;
+        self.skip_to = None;
         self.retarget();
     }
 
@@ -537,7 +620,25 @@ impl VideoDecoder {
         self.reached = false;
     }
 
+    /// Decode `packet`, noting what decoding it took (`wake_cost`): not
+    /// making its frames into pictures, which a seek doesn't for those
+    /// before where it goes.
     pub(super) fn decode(&mut self, packet: &Packet, session: &Session) {
+        self.decoding = Duration::ZERO;
+        self.decode_packet(packet, session);
+        let own = packet.stream() == self.index;
+        let time = (packet_time(packet, self.time_base))
+            .filter(|_| own)
+            .map(|time| time - session.start_offset());
+        let referred_to = (self.keyframes.as_ref())
+            .zip(packet.data())
+            .is_none_or(|(keyframes, data)| keyframes.referred_to(data));
+        let key = own && packet.is_key();
+        self.spent
+            .note(time, key, own && referred_to, self.decoding);
+    }
+
+    fn decode_packet(&mut self, packet: &Packet, session: &Session) {
         if packet.stream() != self.index {
             // The enhancement layer's own stream.
             if let Some(layers) = &mut self.layers {
@@ -561,7 +662,7 @@ impl VideoDecoder {
         }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
-        let before_target = session.seek_target.is_some_and(|target| {
+        let before_target = (session.seek_target.into_iter().chain(self.skip_to)).any(|target| {
             packet_time(packet, self.time_base).is_some_and(|time| {
                 time - session.start_offset() + 2.0 * self.frame_duration <= target
             })
@@ -607,13 +708,16 @@ impl VideoDecoder {
     /// Give the decoder `packet`, or its base layer alone where it takes
     /// only that.
     fn send(&mut self, packet: &Packet) -> Result<(), ffmpeg::Error> {
-        match self.base.as_ref().and_then(|base| base.packet(packet)) {
+        let started = Instant::now();
+        let sent = match self.base.as_ref().and_then(|base| base.packet(packet)) {
             // None of it is the base layer's: an empty packet would be an
             // error, or the end.
             Some(base) if base.size() == 0 => Ok(()),
             Some(base) => self.decoder.send_packet(&base),
             None => self.decoder.send_packet(packet),
-        }
+        };
+        self.decoding += started.elapsed();
+        sent
     }
 
     /// The packets ended: take what the decoder holds, as the frames
@@ -765,9 +869,9 @@ impl VideoDecoder {
             self.next_pts = pts + self.frame_duration;
             let after = self.position.replace(pts);
 
-            let before_target = session
-                .seek_target
-                .is_some_and(|target| pts + self.frame_duration <= target);
+            // Before the seek's target, or queued before the decoder rested.
+            let before_target = self.queued_already(pts)
+                || (session.seek_target).is_some_and(|target| pts + self.frame_duration <= target);
             if session.scrub {
                 // The frame asked for alone: those on its way, from the
                 // keyframe before it, maybe seconds back and of another

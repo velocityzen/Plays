@@ -48,7 +48,10 @@ use std::{
     path::PathBuf,
     ptr::{self, NonNull},
     rc::Rc,
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use util::ResultExt;
@@ -438,6 +441,11 @@ struct MacWindowState {
     // Plays: the renderer left the last frame out, no drawable coming in
     // time: the next step presents it again.
     frame_left_out: bool,
+    // Plays: nothing wanted a frame at the last step, so the display links
+    // stand still till the window's woken (`frame_waker`), as `idling`
+    // tells the waker.
+    idle: bool,
+    idling: Arc<AtomicBool>,
     // Plays: the videos it draws in layers of their own, off the main
     // thread.
     #[cfg(not(feature = "macos-blade"))]
@@ -527,8 +535,33 @@ impl MacWindowState {
             display_link.start().log_err();
             self.display_link = Some(display_link);
         }
+        // Stepping again, till a step finds nothing wanted.
+        self.idle = false;
+        self.idling.store(false, Ordering::Release);
         #[cfg(not(feature = "macos-blade"))]
-        self.video_layers.follow(Some(display_id));
+        {
+            self.video_layers.pause(false);
+            self.video_layers.follow(Some(display_id));
+        }
+    }
+
+    /// Plays: stop the display links where nothing wants a frame, `idle`,
+    /// or start them again, as they were, where something does.
+    fn set_idle(&mut self, idle: bool) {
+        if idle == self.idle {
+            return;
+        }
+        self.idle = idle;
+        self.idling.store(idle, Ordering::Release);
+        if let Some(link) = self.display_link.as_mut() {
+            if idle {
+                link.stop().log_err();
+            } else {
+                link.start().log_err();
+            }
+        }
+        #[cfg(not(feature = "macos-blade"))]
+        self.video_layers.pause(idle);
     }
 
     fn stop_display_link(&mut self) {
@@ -783,6 +816,8 @@ impl MacWindow {
                 covering: None,
                 leaving_fullscreen: false,
                 frame_left_out: false,
+                idle: false,
+                idling: Arc::new(AtomicBool::new(false)),
                 #[cfg(not(feature = "macos-blade"))]
                 video_layers: super::video_layers::VideoLayers::new(),
                 blur_views: Vec::new(),
@@ -1514,6 +1549,34 @@ impl PlatformWindow for MacWindow {
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.0.as_ref().lock().request_frame_callback = Some(callback);
+    }
+
+    // Plays: a frame left out is presented again at the next step, so the
+    // window steps on.
+    fn idle(&self, idle: bool) {
+        let mut lock = self.0.lock();
+        let idle = idle && !lock.frame_left_out;
+        lock.set_idle(idle);
+    }
+
+    // Plays: a wake while the window steps does nothing; while it stands
+    // still, the first starts it again from the main queue, as it may come
+    // while the window's state is locked.
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let idling = self.0.lock().idling.clone();
+        let window = Arc::downgrade(&self.0);
+        Some(Rc::new(move || {
+            if idling.swap(false, Ordering::AcqRel) {
+                let context = Box::into_raw(Box::new(window.clone())) as *mut c_void;
+                unsafe {
+                    crate::dispatch_sys::dispatch_async_f(
+                        crate::dispatch_get_main_queue(),
+                        context,
+                        Some(wake_window),
+                    );
+                }
+            }
+        }))
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> crate::DispatchEventResult>) {
@@ -2520,6 +2583,15 @@ extern "C" fn display_layer(this: &Object, _: Sel, _: id) {
         #[cfg(not(feature = "macos-blade"))]
         lock.renderer.set_presents_with_transaction(false);
         lock.start_display_link();
+    }
+}
+
+/// Plays: step with the display again, from the main queue, unless the
+/// window's gone or been woken meanwhile.
+unsafe extern "C" fn wake_window(context: *mut c_void) {
+    let window = unsafe { Box::from_raw(context as *mut Weak<Mutex<MacWindowState>>) };
+    if let Some(window) = window.upgrade() {
+        window.lock().set_idle(false);
     }
 }
 

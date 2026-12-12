@@ -6,9 +6,13 @@ use parking_lot::{Condvar, Mutex};
 
 use super::captions::tests::captioned;
 use super::decoders::Decoders;
+use super::decoders::tests::{frame_at, playing};
 use super::demux::{Demuxer, FILE_READ_AHEAD, Packets};
 use super::video::VideoDecoder;
-use super::{DecodeOptions, Seek, SeekMode, Session, Shared, StreamInfo, waits};
+use super::{
+    DecodeOptions, MediaInfo, Rest, Seek, SeekMode, Session, Shared, StreamInfo, decode_video,
+    waits,
+};
 use crate::media::source::Source;
 use crate::testing::fixture;
 
@@ -115,4 +119,75 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
         waits(&mut session, &decoders, &demuxer, 25.0, serial),
         "and again"
     );
+}
+
+/// The session of a player `playing` set up, landed, its media known,
+/// its packets read for the seek it's at.
+fn landed<'a>(shared: &'a Shared, demuxer: &Demuxer) -> Session<'a> {
+    shared.set_info(MediaInfo::default());
+    demuxer.packets.lock().serial = shared.serial();
+    Session {
+        shared,
+        name: "clip.mp4",
+        serial: shared.serial(),
+        seek_target: None,
+        settled: true,
+        scrub: false,
+        start_offset: None,
+        captions_wait: false,
+    }
+}
+
+#[test]
+fn woken_on_it_decodes_past_the_frames_queued_however_full_the_queue_then_waits_for_room() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    let most = decoders.video.as_ref().unwrap().max_queued_frames();
+    shared.queue((2..most).map(|frame| frame_at(frame as f64 * 0.04)));
+    assert_eq!(shared.queued_frames(), most);
+    let mut session = landed(&shared, &demuxer);
+    assert!(
+        !decode_video(&mut session, &mut decoders, &demuxer),
+        "no room"
+    );
+
+    // Woken on, paused, as the pointer reaches the controls.
+    decoders.video.as_mut().unwrap().skip_to = Some(0.12);
+    let mut decoded = 0;
+    while decoders.video.as_ref().unwrap().skip_to.is_some() {
+        assert!(
+            decode_video(&mut session, &mut decoders, &demuxer),
+            "waits for room after {decoded} packets"
+        );
+        decoded += 1;
+    }
+    assert_eq!(shared.queued_frames(), most + 1, "the frame after them");
+    assert!(
+        !decode_video(&mut session, &mut decoders, &demuxer),
+        "past them"
+    );
+}
+
+#[test]
+fn it_never_rests_while_its_clock_runs() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    let mut session = landed(&shared, &demuxer);
+    shared.queue(std::iter::empty());
+    while decode_video(&mut session, &mut decoders, &demuxer) {}
+    assert!(shared.queued_until().is_some_and(|until| until > 0.2));
+    shared.rest_after(
+        std::time::Duration::ZERO,
+        std::time::Duration::from_secs(60),
+    );
+    let mut rest = Rest::default();
+    let rests = |rest: &mut Rest, decoders: &mut Decoders| {
+        (0..5).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            rest.note(false, decoders, &demuxer, &shared);
+            decoders.rests()
+        })
+    };
+    shared.clock().start();
+    assert!(!rests(&mut rest, &mut decoders), "rested playing");
+    shared.clock().pause();
+    assert!(rests(&mut rest, &mut decoders), "paused, it rests");
 }

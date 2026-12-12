@@ -274,6 +274,14 @@ impl Playback {
         }
     }
 
+    /// Have the player here ready to play, its decoder woken where it
+    /// rests; not while it casts, which keeps it awake.
+    pub fn warm(&mut self) {
+        if self.cast.is_none() {
+            self.player.warm();
+        }
+    }
+
     pub fn pause(&mut self) {
         match &mut self.cast {
             Some(cast) => {
@@ -576,6 +584,8 @@ impl Playback {
         self.let_go_of_cast();
         // The device plays at its own speed, which a picture here follows.
         self.player.set_speed(1.0);
+        // Its decoder is kept while it waits, or follows the device.
+        self.player.stay_awake(true);
         if cast.picture_here {
             self.player.set_sound_elsewhere(true);
         } else {
@@ -588,7 +598,11 @@ impl Playback {
     /// where it was: the sound is heard here again until another device
     /// plays it.
     pub fn let_go_of_cast(&mut self) {
-        if self.cast.take().is_some_and(|cast| cast.picture_here) {
+        let Some(cast) = self.cast.take() else {
+            return;
+        };
+        self.player.stay_awake(false);
+        if cast.picture_here {
             self.player.set_sound_elsewhere(false);
         }
     }
@@ -624,6 +638,7 @@ impl Playback {
         let Some(cast) = self.cast.take() else {
             return false;
         };
+        self.player.stay_awake(false);
         let picture_here = cast.picture_here;
         let (position, playing) = (cast.link.position(), cast.link.is_playing());
         // The device stops, and its URL goes, on the link's thread.
@@ -658,6 +673,7 @@ impl Playback {
     pub fn stop_cast(&mut self) -> Option<JoinHandle<()>> {
         self.next_cast = None;
         let cast = self.cast.take()?;
+        self.player.stay_awake(false);
         if !self.player.is_live() {
             self.player.seek(cast.link.position());
         }
@@ -730,6 +746,11 @@ impl Block {
 
     pub fn play(&mut self) {
         self.playback.play();
+    }
+
+    /// Have it ready to play here, as the pointer reaches its controls.
+    pub fn warm(&mut self) {
+        self.playback.warm();
     }
 
     pub fn pause(&mut self) {
