@@ -29,7 +29,7 @@ fn av1_media() -> std::path::PathBuf {
 }
 
 /// The video stream of `path` and its packets.
-fn video(path: &std::path::Path) -> (StreamInfo, Vec<Packet>) {
+pub(super) fn video(path: &std::path::Path) -> (StreamInfo, Vec<Packet>) {
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let stream = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
     let packets = input
@@ -529,4 +529,94 @@ fn times_going_back_past_a_keyframes_leading_pictures_are_decoded() {
     let shown = times(&shown_after(&mut decoder, &joined, None));
     let again: Vec<_> = shown.iter().filter(|&&time| time < 1000).collect();
     assert_eq!(again.len(), first, "{shown:?}");
+}
+
+/// A walk through `count` keyframes taking every step from one to
+/// another, to itself too, once: a de Bruijn sequence of order 2, closed.
+pub(super) fn every_step(count: usize) -> Vec<usize> {
+    let mut walk = Vec::new();
+    for from in 0..count {
+        walk.push(from);
+        for to in from + 1..count {
+            walk.extend([from, to]);
+        }
+    }
+    walk.push(0);
+    walk
+}
+
+#[test]
+fn every_step_takes_each_step_once() {
+    let walk = every_step(4);
+    let mut steps: Vec<_> = walk.windows(2).map(|step| (step[0], step[1])).collect();
+    assert_eq!(steps.len(), 16);
+    steps.sort_unstable();
+    steps.dedup();
+    assert_eq!(steps.len(), 16, "{walk:?}");
+}
+
+/// Seeks to `keys` of `packets` in `walk`'s order on one decoder on the
+/// GPU, each landed on as a skip and as an exact seek by turns, and
+/// decoded on for `span` packets: each shows its frames as software decodes
+/// them from that keyframe alone, nothing from before the seek, and the
+/// decoder stays on the GPU. Says, for each seek, whether the decoder was
+/// kept.
+pub(super) fn seeks_show_their_own_frames(
+    stream: &StreamInfo,
+    packets: &[Packet],
+    keys: &[usize],
+    walk: &[usize],
+    span: usize,
+) -> Vec<bool> {
+    let key_time =
+        |at: usize| packet_time(&packets[keys[at]], f64::from(stream.time_base)).unwrap();
+    let packets_of = |at: usize| &packets[keys[at]..(keys[at] + span).min(packets.len())];
+    // An exact seek lands a third of the way through the packets.
+    let into = (span / 3) as f64 / stream.frame_rate.unwrap();
+    let target =
+        |at: usize, step: usize| key_time(at) + if step.is_multiple_of(2) { 0.0 } else { into };
+    let mut made = std::collections::HashMap::new();
+    let mut decoder = VideoDecoder::new(stream, None, true).unwrap();
+    let gpu = decoder.hardware;
+    let mut kept = Vec::new();
+    for (step, &at) in walk.iter().enumerate() {
+        let made = made.entry((at, step % 2)).or_insert_with(|| {
+            let mut software = VideoDecoder::new(stream, None, false).unwrap();
+            shown_after(&mut software, packets_of(at), Some(target(at, step)))
+        });
+        // SAFETY: only read, while the decoder's held.
+        let before = unsafe { decoder.decoder.as_ptr() };
+        if step > 0 {
+            decoder.reset();
+        }
+        let shown = shown_after(&mut decoder, packets_of(at), Some(target(at, step)));
+        // SAFETY: as above.
+        kept.push(unsafe { decoder.decoder.as_ptr() } == before);
+        let to = format!("seek {step} to {:.3}s", target(at, step));
+        assert!(!made.is_empty(), "{to}: nothing to show");
+        assert_eq!(times(&shown), times(made), "{to}");
+        for ((time, shown), (_, made)) in shown.iter().zip(made.iter()) {
+            let apart = shown
+                .iter()
+                .zip(made)
+                .map(|(shown, made)| (shown - made).abs())
+                .fold(0.0, f64::max);
+            assert!(apart < 16.0, "{to}: {time}ms {apart:.1} levels apart");
+        }
+        assert_eq!(decoder.hardware, gpu, "{to}: where it decodes");
+    }
+    kept
+}
+
+/// Seeks back and forth across an IDR and open GOPs' keyframes, from each
+/// to each, show only frames of where they land, as software decodes them
+/// from there.
+#[test]
+fn seeks_back_and_forth_across_an_idr_and_open_gops_show_nothing_from_before() {
+    let (stream, packets) = video(&open_gops_media());
+    let keys: Vec<usize> = (0..packets.len())
+        .filter(|&at| packets[at].is_key())
+        .collect();
+    assert_eq!(keys.len(), 4, "a keyframe a second");
+    seeks_show_their_own_frames(&stream, &packets, &keys, &every_step(keys.len()), 20);
 }

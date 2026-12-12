@@ -106,3 +106,55 @@ fn sdr_420_in_memory_is_a_surface_and_more_chroma_a_picture() {
         );
     }
 }
+
+/// On the GPU, a seek onto a keyframe that starts afresh, an IDR, keeps
+/// the decoder as it was, flushed; one onto an open GOP's keyframe opens it
+/// again, as the frames it refers to itself are those from before the
+/// seek. It's told at the keyframe, not at the seek, nor at packets before
+/// it. In software, it's kept either way.
+#[test]
+fn a_seek_onto_an_idr_keeps_the_decoder_and_onto_an_open_gops_keyframe_opens_another() {
+    let (stream, packets) = video(&open_gops_media());
+    let keys: Vec<usize> = (0..packets.len())
+        .filter(|&at| packets[at].is_key())
+        .collect();
+    let gop = |at: usize| &packets[keys[at]..keys[at + 1]];
+    // SAFETY: only read, while the decoder's held.
+    let context = |decoder: &VideoDecoder| unsafe { decoder.decoder.as_ptr() };
+    for hardware in [true, false] {
+        let mut decoder = VideoDecoder::new(&stream, None, hardware).unwrap();
+        assert_eq!(decoder.hardware.is_some(), hardware);
+        shown_after(&mut decoder, gop(1), None);
+        let opened = context(&decoder);
+
+        decoder.reset();
+        assert_eq!(context(&decoder), opened, "not at the seek");
+        shown_after(&mut decoder, gop(0), Some(0.0));
+        assert_eq!(context(&decoder), opened, "onto an IDR");
+
+        decoder.reset();
+        let target = packet_time(&packets[keys[2]], f64::from(stream.time_base));
+        shown_after(&mut decoder, &packets[keys[2] - 3..keys[3]], target);
+        assert_eq!(
+            context(&decoder) == opened,
+            !hardware,
+            "onto an open GOP's keyframe, from packets before it"
+        );
+        let opened = context(&decoder);
+
+        decoder.reset();
+        shown_after(&mut decoder, gop(0), Some(0.0));
+        assert_eq!(context(&decoder), opened, "onto an IDR, opened again");
+
+        // A seek that reads on from elsewhere, as one that failed does.
+        decoder.reset();
+        let elsewhere = &packets[keys[1] + 1..keys[1] + 4];
+        let after: Vec<Packet> = elsewhere.iter().chain(gop(0)).cloned().collect();
+        shown_after(&mut decoder, &after, Some(0.0));
+        assert_eq!(
+            context(&decoder),
+            opened,
+            "onto an IDR, from packets before it"
+        );
+    }
+}

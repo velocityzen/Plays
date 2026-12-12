@@ -17,6 +17,7 @@ use gpui::RenderImage;
 use super::base_layer::BaseLayer;
 use super::convert::{Scaler, convert, output_size, set_aspect, set_colors};
 use super::demux::packet_time;
+use super::keyframe::Keyframes;
 use super::layers::{Found, Layers};
 use super::{Session, StreamInfo, VideoFrame, codec_name};
 use crate::media::enhancement::Composing;
@@ -100,6 +101,13 @@ pub(super) struct VideoDecoder {
     pub(super) finished: bool,
     /// How far decoding is from the keyframe it starts from.
     start: Start,
+    /// Tells the keyframes decoding can go on from after a seek, with what
+    /// the decoder holds from before it.
+    keyframes: Option<Keyframes>,
+    /// Flushed by a seek, a hardware decoder that keeps the frames it
+    /// refers to itself (VideoToolbox) still has them: it's opened again at
+    /// the next keyframe, unless that one starts afresh.
+    stale: bool,
 }
 
 /// How far decoding is from the keyframe it starts from, after a seek or
@@ -287,6 +295,7 @@ impl VideoDecoder {
             aspect: stream.aspect,
             decoder,
             orientation: Orientation::of(&parameters),
+            keyframes: Keyframes::of(&parameters),
             parameters,
             time_base: f64::from(stream.time_base),
             frame_duration,
@@ -321,6 +330,7 @@ impl VideoDecoder {
             ending: false,
             finished: false,
             start: Start::Keyframe,
+            stale: false,
         })
     }
 
@@ -364,13 +374,12 @@ impl VideoDecoder {
     }
 
     /// After a seek. A hardware decoder that keeps the frames it refers
-    /// to itself (VideoToolbox) is opened again: flushed, it would make
-    /// frames after a keyframe that isn't an IDR, an open GOP's, of
-    /// pictures from before the seek.
+    /// to itself (VideoToolbox) is opened again at the next keyframe unless
+    /// that one starts afresh: flushed, it would make frames after one
+    /// that doesn't, an open GOP's, of pictures from before the seek.
     pub(super) fn reset(&mut self) {
-        if !(self.hardware.is_some() && hwaccel::KEEPS_REFERENCES && self.reopen()) {
-            self.decoder.flush();
-        }
+        self.decoder.flush();
+        self.stale = self.hardware.is_some() && hwaccel::KEEPS_REFERENCES;
         if let Some(layers) = &mut self.layers {
             layers.reset();
         }
@@ -383,19 +392,29 @@ impl VideoDecoder {
         self.retarget();
     }
 
-    /// Open the decoder again, on the GPU if it can: whether it was.
-    fn reopen(&mut self) -> bool {
+    /// At the first keyframe after a seek, `packet`: the decoder flushed
+    /// is kept if it starts afresh, else opened again, on the GPU still,
+    /// to hold nothing from before the seek.
+    fn refresh(&mut self, packet: &Packet) {
+        self.stale = false;
+        let afresh = (self.keyframes.as_ref())
+            .zip(packet.data())
+            .is_some_and(|(keyframes, data)| keyframes.starts_afresh(data));
+        if !afresh {
+            self.reopen();
+        }
+    }
+
+    /// Open the decoder again, on the GPU if it can; kept as it was if it
+    /// can't be.
+    fn reopen(&mut self) {
         match opened(&self.parameters, true) {
             Ok((decoder, hardware, base)) => {
                 self.decoder = decoder;
                 self.hardware = hardware;
                 self.base = base;
-                true
             }
-            Err(err) => {
-                log::warn!("opening the video decoder again: {err:#}");
-                false
-            }
+            Err(err) => log::warn!("opening the video decoder again: {err:#}"),
         }
     }
 
@@ -431,6 +450,9 @@ impl VideoDecoder {
         if self.leads(packet) {
             self.release(session);
             return;
+        }
+        if self.stale && packet.is_key() {
+            self.refresh(packet);
         }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
@@ -889,3 +911,7 @@ impl Show {
 #[cfg(test)]
 #[path = "tests/video.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/video_samples.rs"]
+mod samples;

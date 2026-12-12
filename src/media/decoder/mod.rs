@@ -32,6 +32,7 @@ mod decoders;
 mod demux;
 pub(super) mod fetch;
 mod hls;
+mod keyframe;
 pub(super) mod layers;
 mod open;
 mod shared;

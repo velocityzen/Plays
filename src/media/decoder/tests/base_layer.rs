@@ -14,7 +14,7 @@ const RPU: u8 = 62;
 const ENHANCEMENT: u8 = 63;
 
 /// A NAL unit of `kind` in `layer`, holding `body`.
-pub(super) fn unit(kind: u8, layer: u8, body: &[u8]) -> Vec<u8> {
+pub(in crate::media::decoder) fn unit(kind: u8, layer: u8, body: &[u8]) -> Vec<u8> {
     let mut unit = vec![kind << 1 | layer >> 5, (layer & 0x1f) << 3 | 1];
     unit.extend(body);
     unit
@@ -38,7 +38,7 @@ fn record(arrays: &[(u8, Vec<Vec<u8>>)]) -> Vec<u8> {
 }
 
 /// `units`, each after its size in `bytes` bytes.
-pub(super) fn sized(units: &[Vec<u8>], bytes: usize) -> Vec<u8> {
+pub(in crate::media::decoder) fn sized(units: &[Vec<u8>], bytes: usize) -> Vec<u8> {
     units
         .iter()
         .flat_map(|unit| {
@@ -53,7 +53,7 @@ pub(super) fn sized(units: &[Vec<u8>], bytes: usize) -> Vec<u8> {
 }
 
 /// `units`, each after a four-byte start code.
-pub(super) fn start_coded(units: &[Vec<u8>]) -> Vec<u8> {
+pub(in crate::media::decoder) fn start_coded(units: &[Vec<u8>]) -> Vec<u8> {
     units
         .iter()
         .flat_map(|unit| [0, 0, 0, 1].iter().chain(unit).copied().collect::<Vec<_>>())
@@ -81,6 +81,22 @@ fn units_are_sized_as_an_hvcc_says_or_follow_start_codes() {
     assert_eq!(Framing::of(&annex_b), Framing::StartCodes);
     assert_eq!(Framing::of(&annex_b[1..]), Framing::StartCodes);
     assert_eq!(Framing::of(&[]), Framing::StartCodes);
+}
+
+#[test]
+fn h264s_units_are_sized_as_an_avcc_says_or_follow_start_codes() {
+    let mut avcc = [1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0];
+    assert_eq!(Framing::of_avc(&avcc), Framing::Sized(4));
+    avcc[4] = 0xfc;
+    assert_eq!(Framing::of_avc(&avcc), Framing::Sized(1));
+    assert_eq!(
+        Framing::of_avc(&avcc[..4]),
+        Framing::StartCodes,
+        "too short"
+    );
+    assert_eq!(Framing::of_avc(&[0, 0, 0, 1, 0x67]), Framing::StartCodes);
+    assert_eq!(Framing::of_avc(&[0, 0, 1, 0x67]), Framing::StartCodes);
+    assert_eq!(Framing::of_avc(&[]), Framing::StartCodes);
 }
 
 #[test]

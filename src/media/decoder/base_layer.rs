@@ -20,7 +20,7 @@ pub(super) struct BaseLayer {
 
 /// How a stream's NAL units are told apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Framing {
+pub(super) enum Framing {
     /// Each after its size, in this many bytes, as an `hvcC` says.
     Sized(usize),
     /// Each after a start code (Annex B).
@@ -61,7 +61,7 @@ impl BaseLayer {
 impl Framing {
     /// As FFmpeg's HEVC decoder tells: extradata that doesn't start as a
     /// start code is an `hvcC`.
-    fn of(extradata: &[u8]) -> Self {
+    pub(super) fn of(extradata: &[u8]) -> Self {
         match extradata {
             [a, b, c, ..] if extradata.len() > 3 && (*a != 0 || *b != 0 || *c > 1) => Self::Sized(
                 extradata
@@ -71,11 +71,20 @@ impl Framing {
             _ => Self::StartCodes,
         }
     }
+
+    /// As FFmpeg's H.264 decoder tells: extradata that starts with 1 is an
+    /// `avcC`.
+    pub(super) fn of_avc(extradata: &[u8]) -> Self {
+        match extradata {
+            [1, _, _, _, sizes, ..] => Self::Sized(usize::from(sizes & 3) + 1),
+            _ => Self::StartCodes,
+        }
+    }
 }
 
-/// The layer of a NAL unit, from its header: 0, the base layer, for one
-/// too short to have one.
-fn layer(unit: &[u8]) -> u8 {
+/// The layer of an HEVC NAL unit, from its header: 0, the base layer, for
+/// one too short to have one.
+pub(super) fn layer(unit: &[u8]) -> u8 {
     match unit {
         [first, second, ..] => (first & 1) << 5 | second >> 3,
         _ => 0,
@@ -146,7 +155,7 @@ fn base_units(data: &[u8], framing: Framing) -> Option<Vec<u8>> {
 }
 
 /// The NAL units in `data`; `None` if a size runs past its end.
-fn units(data: &[u8], framing: Framing) -> Option<Vec<&[u8]>> {
+pub(super) fn units(data: &[u8], framing: Framing) -> Option<Vec<&[u8]>> {
     match framing {
         Framing::Sized(bytes) => {
             let mut units = Vec::new();
