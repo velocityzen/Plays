@@ -752,9 +752,10 @@ pub(super) struct Landing {
 /// going forward, so it shows at once; one that can't go back as far
 /// lands where it can. Past
 /// where the `video` stream says it ends, the seek goes by the `sound`
-/// stream (index, time base): Matroska seeks by the picture's cues, and
-/// the cluster of its last one can come after most of the sound. A seek
-/// that fails goes on from where the reading is (`carry_on`).
+/// stream (index, time base) where the sound there would be passed over
+/// (`sound_follows`): Matroska seeks by the picture's cues, and the
+/// cluster of its last one can come after most of the sound. A seek that
+/// fails goes on from where the reading is (`carry_on`).
 fn land(
     feed: &mut impl Feed,
     seek: Seek,
@@ -764,9 +765,10 @@ fn land(
 ) -> Landing {
     let target = seek.target;
     let seconds = target as f64 / AV_TIME_BASE;
+    let past_picture = video.is_some_and(|(index, _)| feed.ends_before(index, seconds));
     let by = sound
-        .map(|(index, _)| index)
-        .filter(|_| video.is_some_and(|(index, _)| feed.ends_before(index, seconds)));
+        .filter(|&sound| past_picture && !sound_follows(feed, target, video, sound))
+        .map(|(index, _)| index);
     if let Err(err) = feed.seek_before(target, by) {
         log::warn!("{name}: seek to {seconds:.2}s failed, going on from where it is: {err}");
         return carry_on(feed, seconds, video.or(sound));
@@ -859,6 +861,43 @@ fn keyframe_before(
         back *= 2.0;
     }
     landing
+}
+
+/// Whether, sought by its `video` stream (index, time base) to `target`,
+/// past where that ends, `feed` reads the `sound` (index, time base) there
+/// after the picture's last keyframe: the sound's first packet read from
+/// where it lands is no later, or none is read before the end. Read from
+/// there, the picture's last frame shows.
+fn sound_follows(
+    feed: &mut impl Feed,
+    target: i64,
+    video: Option<(usize, f64)>,
+    sound: (usize, f64),
+) -> bool {
+    let Some(video) = video else {
+        return false;
+    };
+    if feed.seek_before(target, Some(video.0)).is_err() {
+        return false;
+    }
+    let landing = read_to(|| feed.read(), video, true);
+    if landing.keyframe.is_none() || landing.error.is_some() {
+        return false;
+    }
+    let first = |landing: &Landing| {
+        (landing.packets.iter())
+            .find(|packet| packet.stream() == sound.0)
+            .and_then(|packet| packet_time(packet, sound.1))
+    };
+    let (first, ended) = match first(&landing) {
+        Some(time) => (Some(time), false),
+        None => {
+            let more = read_to(|| feed.read(), sound, false);
+            (first(&more), more.error == Some(ffmpeg::Error::Eof))
+        }
+    };
+    let seconds = target as f64 / AV_TIME_BASE;
+    first.map_or(ended, |time| time <= seconds + AT_TARGET)
 }
 
 /// The first packet `landing` read: its stream and times.

@@ -1765,3 +1765,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/player_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/player_samples.rs"]
+mod samples;

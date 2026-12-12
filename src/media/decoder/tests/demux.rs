@@ -916,3 +916,162 @@ fn after_a_rewind_what_was_read_is_passed_over_till_a_seek() {
     packets.push(packet(1, 0, 20));
     assert_eq!(sound(&packets), 1);
 }
+
+/// A Matroska file of `packets`, in their order, with times in
+/// milliseconds, its picture (stream 0) tagged as ending at `ends` s: it
+/// seeks by the picture's cues, to the cluster of its keyframe, a sound
+/// packet right before that in it, unless asked to by the sound's (stream 1),
+/// noting each target in milliseconds and the stream it went by.
+struct Tagged {
+    packets: Vec<Packet>,
+    ends: f64,
+    at: usize,
+    seeks: Vec<(i64, Option<usize>)>,
+}
+
+impl Feed for Tagged {
+    fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
+        let packet = self.packets.get(self.at).cloned();
+        self.at += 1;
+        packet.ok_or(ffmpeg::Error::Eof)
+    }
+
+    fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
+        self.seeks.push((target / 1000, by));
+        let stream = by.unwrap_or(0);
+        self.at = (self.packets.iter())
+            .rposition(|packet| {
+                packet.stream() == stream
+                    && packet.dts().unwrap() * 1000 <= target
+                    && (stream != 0 || packet.is_key())
+            })
+            .unwrap_or(0);
+        if stream == 0 && self.at > 0 && self.packets[self.at - 1].stream() == 1 {
+            self.at -= 1;
+        }
+        Ok(())
+    }
+
+    fn seek_after(&mut self, _: i64) -> Result<(), ffmpeg::Error> {
+        Err(ffmpeg::Error::Eof)
+    }
+
+    fn ends_before(&self, index: usize, seconds: f64) -> bool {
+        index == 0 && self.ends < seconds
+    }
+
+    fn go_live(&mut self, _: Option<(usize, f64)>, _: &str) -> Landing {
+        Landing::default()
+    }
+}
+
+/// Seeks made, as (target in milliseconds, the stream gone by).
+type Gone = Vec<(i64, Option<usize>)>;
+
+/// Where an exact seek to `seconds` lands in a `Tagged` file of `packets`,
+/// its picture ending at `ends` s: the packets read, as (stream, time), and
+/// the seeks made.
+fn landed_past(packets: Vec<Packet>, ends: f64, seconds: f64) -> (Vec<(usize, i64)>, Gone) {
+    let mut feed = Tagged {
+        packets,
+        ends,
+        at: 0,
+        seeks: Vec::new(),
+    };
+    let seek = Seek {
+        target: (seconds * AV_TIME_BASE) as i64,
+        serial: 1,
+        mode: SeekMode::Exact,
+    };
+    let landing = land(&mut feed, seek, Some((0, 0.001)), Some((1, 0.001)), "test");
+    let packets = (landing.packets.iter())
+        .map(|packet| (packet.stream(), packet.pts().unwrap()))
+        .collect();
+    (packets, feed.seeks)
+}
+
+/// A seek past where a Matroska file's picture ends goes by the picture's
+/// cues, to its last keyframe, where the sound there comes after it, so
+/// its last frame shows; by the sound's where the picture's packets come
+/// after most of the sound, as ffmpeg lays a much shorter picture out.
+#[test]
+fn a_seek_past_where_the_picture_ends_goes_by_it_where_the_sound_follows_else_by_the_sound() {
+    // A picture of 2 s, keyframes a second apart, the sound beside it and
+    // on a second after.
+    let mut beside = picture(0, 2000, 1000);
+    beside.extend(
+        (2000..3000)
+            .step_by(40)
+            .map(|time| key(packet(1, time, 40))),
+    );
+    let (read, seeks) = landed_past(beside, 2.0, 2.5);
+    assert_eq!(seeks, [(2500, Some(0)), (2500, None)]);
+    assert_eq!(read.first(), Some(&(0, 1000)), "{read:?}");
+
+    // Sound to 2.8 s, then the picture of 1 s with the last of it.
+    let mut after: Vec<Packet> = (0..2800)
+        .step_by(40)
+        .map(|time| key(packet(1, time, 40)))
+        .collect();
+    after.extend(
+        picture(0, 1000, 1000)
+            .into_iter()
+            .filter(|p| p.stream() == 0),
+    );
+    after.extend(
+        (2800..3000)
+            .step_by(40)
+            .map(|time| key(packet(1, time, 40))),
+    );
+    let (read, seeks) = landed_past(after, 1.0, 2.5);
+    assert_eq!(seeks, [(2500, Some(0)), (2500, Some(1))]);
+    assert_eq!(read.first(), Some(&(1, 2480)), "{read:?}");
+
+    // The sound ended before the picture's last keyframe: by the picture.
+    let mut short: Vec<Packet> = picture(0, 2000, 1000);
+    short.retain(|packet| packet.stream() == 0 || packet.dts() == Some(0));
+    let (read, seeks) = landed_past(short, 2.0, 2.5);
+    assert_eq!(seeks, [(2500, Some(0)), (2500, None)]);
+    assert_eq!(read.first(), Some(&(0, 1000)), "{read:?}");
+
+    // Its cluster starting with the sound there, the sound after its
+    // keyframe further on: by the picture.
+    let mut cluster: Vec<Packet> = picture(0, 2000, 1000);
+    cluster.retain(|packet| packet.stream() == 0);
+    let at = (cluster.iter())
+        .position(|p| p.dts() == Some(1000))
+        .unwrap();
+    cluster.insert(at, key(packet(1, 2480, 40)));
+    cluster.extend(
+        (2520..3000)
+            .step_by(40)
+            .map(|time| key(packet(1, time, 40))),
+    );
+    let (read, seeks) = landed_past(cluster, 2.0, 2.5);
+    assert_eq!(seeks, [(2500, Some(0)), (2500, None)]);
+    assert_eq!(read.first(), Some(&(1, 2480)), "{read:?}");
+
+    // No sound among as many packets as are looked at after its last
+    // keyframe, the file going on: by the sound.
+    let mut long: Vec<Packet> = (0..24_000)
+        .step_by(40)
+        .map(|time| packet(0, time, 40))
+        .collect();
+    long[0] = key(packet(0, 0, 40));
+    long.extend((0..26_000).step_by(40).map(|time| key(packet(1, time, 40))));
+    let (_, seeks) = landed_past(long, 24.0, 25.0);
+    assert_eq!(seeks, [(25_000, Some(0)), (25_000, Some(1))]);
+
+    // No keyframe of the picture to seek to: by the sound, going back
+    // from there for one as by any.
+    let mut unkeyed: Vec<Packet> = picture(0, 2000, 1000);
+    for packet in &mut unkeyed {
+        packet.set_flags(ffmpeg::packet::Flags::empty());
+    }
+    let (_, seeks) = landed_past(unkeyed, 2.0, 2.5);
+    assert_eq!(seeks[..2], [(2500, Some(0)), (2500, Some(1))]);
+
+    // Before where the picture ends, by it alone, as always.
+    let (_, seeks) = landed_past(picture(0, 2000, 1000), 2.0, 1.5);
+    assert_eq!(seeks, [(1500, None)]);
+}

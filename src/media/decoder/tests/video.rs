@@ -785,10 +785,10 @@ fn seeks_back_and_forth_across_an_idr_and_open_gops_show_nothing_from_before() {
 }
 
 /// The frames a scrub to `target` queues, decoding `packets` from the
-/// start, each by number and whether it's shown first, a lead; a player's
-/// if `leads`.
+/// start, the file ending after them if they're all of it, each by number
+/// and whether it's shown first, a lead; a player's if `leads`.
 fn scrubbed(packets: &[Packet], target: f64, leads: bool) -> Vec<(i64, bool)> {
-    let (stream, _) = video(&crate::testing::fixture("clip-one-key.mp4"));
+    let (stream, all) = video(&crate::testing::fixture("clip-one-key.mp4"));
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     let shared = Shared::new(None, 1.0);
     shared.set_info(MediaInfo::default());
@@ -801,7 +801,9 @@ fn scrubbed(packets: &[Packet], target: f64, leads: bool) -> Vec<(i64, bool)> {
     for packet in packets {
         decoder.decode(packet, &session);
     }
-    decoder.finish(&session);
+    if packets.len() == all.len() {
+        decoder.finish(&session);
+    }
     let frames = std::mem::take(&mut *shared.frames().unwrap());
     (frames.iter())
         .map(|frame| ((frame.pts * 25.0).round() as i64, frame.lead))
@@ -828,4 +830,77 @@ fn a_scrub_far_past_its_keyframe_queues_that_first_then_its_own_frame() {
         [(0, true)],
         "not there yet"
     );
+}
+
+/// The frames a decoder of `clip.mp4` queues seeking to `target`, decoding
+/// its packets from the start, by number, with the decoder: the file
+/// ending after them, or sought again before it does if `again`.
+fn sought(target: f64, again: bool) -> (Vec<i64>, VideoDecoder) {
+    sought_through(target, again, |_| true)
+}
+
+/// As `sought`, of the packets `kept` alone.
+fn sought_through(
+    target: f64,
+    again: bool,
+    kept: impl Fn(&Packet) -> bool,
+) -> (Vec<i64>, VideoDecoder) {
+    let (stream, mut packets) = video(&crate::testing::fixture("clip.mp4"));
+    packets.retain(kept);
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = Session {
+        seek_target: Some(target),
+        ..session(&shared)
+    };
+    for packet in &packets {
+        decoder.decode(packet, &session);
+    }
+    if again {
+        decoder.reset();
+    }
+    decoder.finish(&session);
+    let frames = std::mem::take(&mut *shared.frames().unwrap());
+    let numbers = (frames.iter()).map(|frame| (frame.pts * 25.0).round() as i64);
+    (numbers.collect(), decoder)
+}
+
+#[test]
+fn past_where_the_last_frame_starts_a_seek_queues_that_frame_once_the_packets_end() {
+    // 50 frames, the last from 1.96 s to its end at 2 s.
+    for target in [2.0, 1.99, 2.5] {
+        let (queued, decoder) = sought(target, false);
+        assert_eq!(queued.last(), Some(&49), "to {target}: {queued:?}");
+        assert!(decoder.short.is_none());
+    }
+    assert_eq!(sought(1.5, false).0.first(), Some(&37));
+}
+
+#[test]
+fn well_past_its_end_a_seek_queues_the_last_frame_decoded_those_after_left_out() {
+    // Cut off after its last two B-frames, from 1.88 and 1.92 s: the
+    // second, which none refer to, is left out on the way.
+    let cut = |packet: &Packet| packet.pts() != Some(25_088);
+    assert_eq!(sought_through(2.5, false, cut).0, [47]);
+}
+
+#[test]
+fn a_seek_or_a_frame_queued_lets_go_of_the_frame_kept_short_of_the_one_before() {
+    // Sought again before the file ended, nothing's queued at its end.
+    assert!(sought(2.0, true).0.is_empty());
+    // A frame on from where it went queued, none's kept.
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = Session {
+        seek_target: Some(1.5),
+        ..session(&shared)
+    };
+    for packet in &packets {
+        decoder.decode(packet, &session);
+    }
+    assert!(!shared.frames().unwrap().is_empty());
+    assert!(decoder.short.is_none());
 }

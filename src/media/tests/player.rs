@@ -3112,3 +3112,135 @@ fn while_skips_wait_it_prefetches_nothing_and_once_they_land_around_there() {
         "around {around}, from {from}"
     );
 }
+
+#[test]
+fn paused_a_seek_to_its_end_shows_its_last_frame() {
+    // 50 frames, the last from 1.96 s to its end at 2 s.
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    let end = player.duration().unwrap();
+    assert_eq!(end, 2.0);
+    for to in [end, 1.99, 1.97, end + 1.0] {
+        player.seek(0.5);
+        shown_till_landed(&mut player);
+        player.seek(to);
+        let shown = shown_till_landed(&mut player);
+        assert_eq!(shown.last(), Some(&49), "sought to {to}: {shown:?}");
+        assert_eq!(player.position(), to.min(end));
+    }
+}
+
+#[test]
+fn paused_a_seek_past_where_its_picture_ends_shows_its_last_frame() {
+    // Its picture ends at 2 s, its sound and subtitles at 2.021 s.
+    for sound in [false, true] {
+        let fixture = crate::testing::fixture("clip-languages.mkv");
+        let mixer = sound.then(|| Mixer::detached(48_000));
+        let mut player = Player::open(Source::File(fixture), mixer, options(false, false));
+        assert_eq!(shown_till_landed(&mut player), [0]);
+        let end = player.duration().unwrap();
+        assert!(end > 2.01, "{end}");
+        for to in [end, 2.01] {
+            player.seek(0.5);
+            shown_till_landed(&mut player);
+            player.seek(to);
+            let shown = shown_till_landed(&mut player);
+            assert_eq!(
+                shown.last(),
+                Some(&49),
+                "sound {sound}, sought to {to}: {shown:?}"
+            );
+            assert_eq!(player.position(), to);
+        }
+    }
+}
+
+#[test]
+fn a_scrub_to_its_end_shows_its_last_frame() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    let end = player.duration().unwrap();
+    player.scrub(end);
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            player.tick();
+            frame_number(&player) == Some(49)
+        }),
+        "at {:?}",
+        frame_number(&player)
+    );
+    assert_eq!(player.position(), end);
+}
+
+#[test]
+fn playing_a_seek_to_its_end_plays_it_out() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mixer = Mixer::detached(48_000);
+    let mut player = Player::open(Source::File(fixture), Some(mixer), options(true, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.is_playing() && !player.is_buffering()
+    }));
+    let end = player.duration().unwrap();
+    player.seek(end);
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            player.tick();
+            player.has_played_out()
+        }),
+        "{:?}",
+        player.error()
+    );
+    assert_eq!(player.position(), end);
+}
+
+#[test]
+fn a_sound_only_file_sought_to_its_end_is_there_paused_and_plays_out_playing() {
+    let fixture = crate::testing::fixture("tone.m4a");
+    let mixer = Mixer::detached(48_000);
+    let mut player = Player::open(Source::File(fixture), Some(mixer), options(false, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        !player.is_buffering()
+    }));
+    let end = player.duration().unwrap();
+    player.seek(end);
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        !player.is_buffering() && player.seeking_to().is_none()
+    }));
+    assert_eq!(player.position(), end);
+    assert_eq!((player.frame_pts(), player.error()), (None, None));
+    assert!(!player.has_played_out());
+    player.seek(0.2);
+    player.play();
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.is_playing() && player.position() > 0.3
+    }));
+    player.seek(end);
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.has_played_out()
+    }));
+    assert_eq!(player.position(), end);
+}
+
+#[test]
+fn paused_a_seek_to_the_end_past_where_its_frames_are_damaged_shows_none_before_that() {
+    // Its frames from 1.5 s on written over, those before decoding.
+    let path = crate::media::tests::made::damaged("clip.mp4", 1.5);
+    let mut player = Player::open(Source::File(path.clone()), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.seek(0.5);
+    assert_eq!(shown_till_landed(&mut player).last(), Some(&12));
+    let end = player.duration().unwrap();
+    player.seek(end);
+    assert_eq!(shown_till_landed(&mut player), [12]);
+    assert_eq!(player.position(), end);
+    player.seek(1.22);
+    assert_eq!(shown_till_landed(&mut player).last(), Some(&30));
+    std::fs::remove_file(path).unwrap();
+}

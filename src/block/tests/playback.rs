@@ -367,3 +367,21 @@ fn while_it_casts_each_skip_seeks_the_device_and_nothing_here(cx: &mut TestAppCo
         assert_eq!(block.player().seeking_to(), None, "nothing here");
     });
 }
+
+#[test]
+fn a_frame_step_on_from_the_last_frame_stays_on_it() {
+    // The second's picture ends at 2 s, its sound at 2.021 s.
+    for name in ["clip.mp4", "clip-languages.mkv"] {
+        let mut playback = opened(name);
+        assert_eq!(landed(&mut playback), 0, "{name}");
+        let end = playback.local().duration().unwrap();
+        playback.seek(end);
+        assert_eq!(landed(&mut playback), 49, "{name} at its end");
+        for _ in 0..3 {
+            step(&mut playback, 1.0, 1);
+            assert_eq!(landed(&mut playback), 49, "{name} stepped on");
+        }
+        step(&mut playback, -1.0, 1);
+        assert_eq!(landed(&mut playback), 48, "{name} stepped back");
+    }
+}

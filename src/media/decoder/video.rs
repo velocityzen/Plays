@@ -105,6 +105,13 @@ pub(super) struct VideoDecoder {
     position: Option<f64>,
     /// In a scrub: whether the frame asked for has gone to the queue.
     pub(super) reached: bool,
+    /// Since a frame went to the queue: the one passed over last as it
+    /// ends short of where the seek goes, shown once the packets end, the
+    /// seek past where the last frame starts.
+    short: Option<Short>,
+    /// Since the seek, the time of the last of its packets decoded with
+    /// every frame made, none left out short of where the seek goes.
+    made_to: Option<f64>,
     /// Told the packets ended: what it holds comes out as there's room.
     ending: bool,
     pub(super) finished: bool,
@@ -216,6 +223,24 @@ enum Start {
     After(f64),
     /// Past them.
     Past,
+}
+
+/// What becomes of a frame decoded (`VideoDecoder::passes_over`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pass {
+    Shown,
+    /// Passed over, ending short of where a seek goes: shown still once
+    /// the packets end with none after it, the last frame.
+    Short,
+    Over,
+}
+
+/// The frame passed over last as it ends short of where a seek goes,
+/// with what it shows by.
+struct Short {
+    frame: frame::Video,
+    pts: f64,
+    timestamp: Option<i64>,
 }
 
 /// A frame waiting for its enhancement layer, with what it shows by.
@@ -456,6 +481,8 @@ impl VideoDecoder {
             next_pts: 0.0,
             position: None,
             reached: false,
+            short: None,
+            made_to: None,
             ending: false,
             finished: false,
             start: Start::Keyframe,
@@ -581,6 +608,8 @@ impl VideoDecoder {
         self.ending = false;
         self.finished = false;
         self.position = None;
+        self.short = None;
+        self.made_to = None;
         self.start = Start::Keyframe;
         self.skip_to = None;
         self.retarget();
@@ -672,11 +701,12 @@ impl VideoDecoder {
         }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
-        let before_target = (session.seek_target.into_iter().chain(self.skip_to)).any(|target| {
-            packet_time(packet, self.time_base).is_some_and(|time| {
-                time - session.start_offset() + 2.0 * self.frame_duration <= target
-            })
-        });
+        let time = packet_time(packet, self.time_base).map(|time| time - session.start_offset());
+        let before_target = (session.seek_target.into_iter().chain(self.skip_to))
+            .any(|target| time.is_some_and(|time| time + 2.0 * self.frame_duration <= target));
+        if !before_target && let Some(time) = time {
+            self.made_to = Some(self.made_to.map_or(time, |made| made.max(time)));
+        }
         self.decoder.skip_frame(if before_target {
             Discard::NonReference
         } else {
@@ -731,7 +761,8 @@ impl VideoDecoder {
     }
 
     /// The packets ended: take what the decoder holds, as the frames
-    /// queued have room for it, again till it's all out, then finished.
+    /// queued have room for it, again till it's all out, then finished;
+    /// the last frame shown where a seek's past where it starts.
     pub(super) fn finish(&mut self, session: &Session) {
         if !self.ending {
             let _ = self.decoder.send_eof();
@@ -739,6 +770,17 @@ impl VideoDecoder {
         }
         if !self.drain(session) {
             return;
+        }
+        // Past where the last frame starts, a seek shows that frame, kept
+        // as showing from its own time: the frame before it may not have
+        // been decoded, as one none refer to that short of the seek isn't
+        // (`decode`). Not where a packet after it made no frame: what's
+        // after it is damaged, not its end.
+        if let Some(short) = self.short.take()
+            && (self.made_to).is_none_or(|time| time < short.pts + self.frame_duration / 2.0)
+        {
+            self.decoded = short.frame;
+            self.show_decoded(short.pts, short.timestamp, None, false, session);
         }
         let rest = self.filter.finish();
         self.show_filtered(rest, false, session);
@@ -886,67 +928,101 @@ impl VideoDecoder {
                 && after.is_none()
                 && !self.reached
                 && (session.seek_target).is_some_and(|target| target - pts >= KEYFRAME_FIRST);
-            if !lead && self.passes_over(pts, session) {
-                continue;
-            }
-            // ProRes RAW is developed once it's to be shown: on the GPU as
-            // it's drawn, where it can be, its mosaic handed over as it is,
-            // else on the CPU, its pictures in memory then.
-            let for_gpu = (self.develops_on_gpu && self.pictures.show.frames.develops_raw())
-                .then(|| ForGpu::of(&self.decoded))
-                .flatten();
-            let developed = match &for_gpu {
-                Some(raw) => Ok(Some(raw.developed)),
-                None => self.developer.develop(&mut self.decoded),
-            };
-            let (on_gpu, raw) = match developed {
-                Ok(developed) => {
-                    self.report_developed(developed, session);
-                    (on_gpu && developed.is_none(), developed.is_some())
-                }
-                Err(err) => {
-                    if !std::mem::replace(&mut self.undeveloped, true) {
-                        log::warn!("{}: {err:#}", session.name);
-                    }
-                    continue;
-                }
-            };
-            let size = for_gpu.map_or((self.decoded.width(), self.decoded.height()), |raw| {
-                raw.size
-            });
-            self.report_size(size, session);
-            // ProRes RAW, and Dolby Vision's two layers, are shown as they
-            // are.
-            let filters = filtering::asked();
-            self.filter.set(filters);
-            if filters.any() && !raw && self.layers.is_none() {
-                let made = self.filtered(pts, session.scrub);
-                self.show_filtered(made, lead, session);
-            } else if self.layers.is_some()
-                && let Some(frame) = reference(&self.decoded)
-            {
-                self.waiting.push_back(Waiting {
-                    frame,
-                    pts,
-                    timestamp,
-                    on_gpu,
-                    lead,
-                });
-                self.release(session);
+            match if lead {
+                Pass::Shown
             } else {
-                let look = Look::now();
-                let keeps = self.keeps();
-                self.pictures.show.frames.set_kept(keeps);
-                if let Some(picture) = self.pictures.picture(&self.decoded, on_gpu, session) {
-                    self.keep(pts, timestamp, &picture, after, look, session);
-                    session.shared.push_frame(VideoFrame {
+                self.passes_over(pts, session)
+            } {
+                Pass::Shown => self.short = None,
+                Pass::Short => {
+                    // Kept by swapping, as the next frame decoded takes
+                    // the place of the one before.
+                    let frame = self
+                        .short
+                        .take()
+                        .map_or_else(frame::Video::empty, |s| s.frame);
+                    let frame = std::mem::replace(&mut self.decoded, frame);
+                    self.short = Some(Short {
+                        frame,
                         pts,
                         timestamp,
-                        serial: session.serial,
-                        picture,
-                        lead,
                     });
+                    continue;
                 }
+                Pass::Over => continue,
+            }
+            self.show_decoded(pts, timestamp, after, lead, session);
+        }
+    }
+
+    /// Show the frame decoded, at `pts`, after the one at `after`: a
+    /// scrub's keyframe shown first, a `lead`.
+    fn show_decoded(
+        &mut self,
+        pts: f64,
+        timestamp: Option<i64>,
+        after: Option<f64>,
+        lead: bool,
+        session: &Session,
+    ) {
+        let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
+        // ProRes RAW is developed once it's to be shown: on the GPU as
+        // it's drawn, where it can be, its mosaic handed over as it is,
+        // else on the CPU, its pictures in memory then.
+        let for_gpu = (self.develops_on_gpu && self.pictures.show.frames.develops_raw())
+            .then(|| ForGpu::of(&self.decoded))
+            .flatten();
+        let developed = match &for_gpu {
+            Some(raw) => Ok(Some(raw.developed)),
+            None => self.developer.develop(&mut self.decoded),
+        };
+        let (on_gpu, raw) = match developed {
+            Ok(developed) => {
+                self.report_developed(developed, session);
+                (on_gpu && developed.is_none(), developed.is_some())
+            }
+            Err(err) => {
+                if !std::mem::replace(&mut self.undeveloped, true) {
+                    log::warn!("{}: {err:#}", session.name);
+                }
+                return;
+            }
+        };
+        let size = for_gpu.map_or((self.decoded.width(), self.decoded.height()), |raw| {
+            raw.size
+        });
+        self.report_size(size, session);
+        // ProRes RAW, and Dolby Vision's two layers, are shown as they
+        // are.
+        let filters = filtering::asked();
+        self.filter.set(filters);
+        if filters.any() && !raw && self.layers.is_none() {
+            let made = self.filtered(pts, session.scrub);
+            self.show_filtered(made, lead, session);
+        } else if self.layers.is_some()
+            && let Some(frame) = reference(&self.decoded)
+        {
+            self.waiting.push_back(Waiting {
+                frame,
+                pts,
+                timestamp,
+                on_gpu,
+                lead,
+            });
+            self.release(session);
+        } else {
+            let look = Look::now();
+            let keeps = self.keeps();
+            self.pictures.show.frames.set_kept(keeps);
+            if let Some(picture) = self.pictures.picture(&self.decoded, on_gpu, session) {
+                self.keep(pts, timestamp, &picture, after, look, session);
+                session.shared.push_frame(VideoFrame {
+                    pts,
+                    timestamp,
+                    serial: session.serial,
+                    picture,
+                    lead,
+                });
             }
         }
     }
@@ -967,26 +1043,34 @@ impl VideoDecoder {
     }
 
     /// Whether the frame decoded at `pts`, not a scrub's keyframe shown
-    /// first, is passed over: one before the seek's target, or queued
-    /// before the decoder rested; for a scrub, any but the frame asked for;
-    /// else one late while others wait to be shown.
-    fn passes_over(&mut self, pts: f64, session: &Session) -> bool {
-        let before_target = self.queued_already(pts)
-            || (session.seek_target).is_some_and(|target| pts + self.frame_duration <= target);
+    /// first, is passed over: one ending short of the seek's target, or
+    /// queued before the decoder rested; for a scrub, any but the frame
+    /// asked for; else one late while others wait to be shown.
+    fn passes_over(&mut self, pts: f64, session: &Session) -> Pass {
+        let before_target = if self.queued_already(pts) {
+            Pass::Over
+        } else if (session.seek_target).is_some_and(|target| pts + self.frame_duration <= target) {
+            Pass::Short
+        } else {
+            Pass::Shown
+        };
         if session.scrub {
             // The frame asked for alone, and that keyframe: the others on
             // its way would have the picture jump about, and that one
             // shows only where it's nearer than the frame shown
             // (`player::take`), maybe seconds back and of another shot.
-            if self.reached || before_target {
-                return true;
+            if before_target != Pass::Shown {
+                return before_target;
+            }
+            if self.reached {
+                return Pass::Over;
             }
             self.reached = true;
-            return false;
+            return Pass::Shown;
         }
         // Skip conversion for frames that end before the seek target.
-        if before_target {
-            return true;
+        if before_target != Pass::Shown {
+            return before_target;
         }
         // Skip frames whose time has already passed while something else
         // is still waiting to be shown (the UI isn't keeping up, e.g. the
@@ -994,7 +1078,11 @@ impl VideoDecoder {
         // decoder that is slower than real time still puts pictures on
         // screen.
         let late = pts + self.frame_duration < session.shared.clock().now();
-        late && session.shared.queued_frames() > 0
+        if late && session.shared.queued_frames() > 0 {
+            Pass::Over
+        } else {
+            Pass::Shown
+        }
     }
 
     /// Show the frames `made` by filtering, each at its own time, a
