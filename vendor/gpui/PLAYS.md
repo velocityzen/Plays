@@ -294,9 +294,10 @@ A window that has nothing to draw stands still (`src/window.rs`,
 
 - After each frame, the window tells its platform window whether it's
   `idle`: nothing invalidated, no `on_next_frame` callback, nothing to
-  present, no input in the last second. macOS's window then stops its
-  display link, and its videos' (`VideoLayers::pause`), till the waker
-  it gave (`PlatformWindow::frame_waker`) is called: by a view notified,
+  present, no input in the last second, whether it's active or not.
+  macOS's window then stops its display link, and its videos'
+  (`VideoLayers::pause`), till the waker it gave
+  (`PlatformWindow::frame_waker`) is called: by a view notified,
   `set_dirty`, `on_next_frame` or input. The first call while it's idle
   starts them again from the main queue, as it may come with the window's
   state locked. A frame left out keeps it stepping. Other platforms
@@ -922,6 +923,12 @@ out of the atlas whether its texture goes or not, as Blade's does. Its key
 was kept while other tiles were on the texture, so an image dropped and
 drawn again was looked up there uncounted, and once the texture went with
 the others, drawing it panicked.
+
+`src/elements/uniform_list.rs`: the padding at the top and bottom of a
+uniform list is part of what scrolls, so its items scroll through it. The
+bounds the items are laid out in took it off too, so it counted twice: the
+first item sat twice the padding down, the list scrolled that much further,
+and items still in view at its edges weren't drawn.
 
 The tone mapping and the Dolby Vision reshaping match Plays' `crates/hdr`,
 whose tests read the shaders' constants and `DoviParams` back out of them,

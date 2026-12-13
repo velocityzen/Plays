@@ -6,12 +6,14 @@
 //! What's done here is done by the `block.playlist` commands.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, ExternalPaths, SharedString, Subscription,
-    TitlebarOptions, UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle,
-    WindowOptions, div, uniform_list,
+    AnyWindowHandle, App, Background, Bounds, Context, Div, Entity, ExternalPaths, FontFeatures,
+    Hsla, Pixels, SharedString, Subscription, TextRun, TitlebarOptions, UniformListScrollHandle,
+    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, font, linear_color_stop,
+    linear_gradient, px, uniform_list,
 };
 use serde_json::{Value, json};
 
@@ -24,10 +26,15 @@ use crate::media::Source;
 use crate::player_window::float_with_players;
 use crate::screens;
 use crate::ui::APP_ID;
-use crate::ui::components::{Button, Icon, Sizable};
+use crate::ui::components::{Button, ComponentSize, Icon, Sizable};
 use crate::ui::frame::{framed, title_bar};
 use crate::ui::theme::Theme;
-use crate::ui::theme::playlist::{ROW_HEIGHT, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use crate::ui::theme::controls::ICON;
+use crate::ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
+use crate::ui::theme::playlist::{
+    FADE_FROM, LIST_PADDING, NUMBER_SIZE, ROW_HEIGHT, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE,
+};
+use crate::ui::theme::text::TextStyle;
 
 pub struct PlaylistWindowView {
     pub(super) block: WeakEntity<Block>,
@@ -39,6 +46,8 @@ pub struct PlaylistWindowView {
     rows: Vec<PlaylistRow>,
     /// Whether its block has a playlist, not just the one it plays.
     listed: bool,
+    /// How wide its rows' numbers are, as wide as the longest of them.
+    number_width: Pixels,
     /// What its rows were drawn from (`Block::playlist_state`).
     drawn_from: Option<(u64, Option<Place>, Source)>,
     scroll: UniformListScrollHandle,
@@ -70,6 +79,7 @@ impl Render for DraggedName {
             .bg(theme.surface)
             .shadow_lg()
             .font_family(theme.font.clone())
+            .text_sm()
             .text_color(theme.text)
             .child(self.0.clone())
     }
@@ -101,11 +111,7 @@ impl PlaylistWindowView {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 display_id: screen,
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.clone()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
-                }),
+                titlebar: Some(titlebar(title.clone())),
                 window_min_size: Some(WINDOW_MIN_SIZE),
                 app_id: Some(APP_ID.into()),
                 // Keys stay with the video, ⇧P there closing it again.
@@ -150,6 +156,7 @@ impl PlaylistWindowView {
             title,
             rows: Vec::new(),
             listed: false,
+            number_width: px(0.),
             drawn_from: None,
             scroll: UniformListScrollHandle::new(),
             _changes: changes,
@@ -182,6 +189,9 @@ impl Render for PlaylistWindowView {
             self.take_rows(block.read(cx), window);
         }
         let count = self.rows.iter().filter(|row| row.number.is_some()).count();
+        self.number_width = number_width(count, &theme, window);
+        let top = top(window);
+        let under_top = top.as_ref().map_or(px(0.), |(_, height)| *height);
         let rows = self.rows.len();
         let row_theme = theme.clone();
         let list = uniform_list(
@@ -195,7 +205,9 @@ impl Render for PlaylistWindowView {
         )
         .track_scroll(self.scroll.clone())
         .flex_1()
-        .min_h_0();
+        .min_h_0()
+        .pt(under_top + LIST_PADDING)
+        .pb(LIST_PADDING);
         let footer =
             div()
                 .flex()
@@ -236,11 +248,12 @@ impl Render for PlaylistWindowView {
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(theme.font.clone())
-            .children(title_bar(Some(self.title.clone()), true, window))
+            .text_sm()
             .child(
                 div()
                     .id("playlist-window")
                     .debug_selector(|| "playlist-window".into())
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -252,7 +265,18 @@ impl Render for PlaylistWindowView {
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                         this.add(paths, None, cx);
                     }))
-                    .child(list),
+                    .child(list)
+                    // Over the rows, which scroll under it fading out. It
+                    // takes no clicks from them, but the wheel scrolls them.
+                    .children(top.map(|(top, _)| {
+                        top.debug_selector(|| "playlist-top".into())
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .bg(fade(theme.background))
+                            .block_mouse_except_scroll()
+                    })),
             )
             .child(footer);
         framed(content, true, window, &theme)
@@ -260,8 +284,51 @@ impl Render for PlaylistWindowView {
 }
 
 impl PlaylistWindowView {
-    /// The row at `at`: its place, its name, the one playing marked; its
-    /// cross, where there's more than the one playing alone.
+    /// What the row at `at` shows, left to right: the play mark where it's
+    /// the one playing, its place and its name.
+    fn cells(&self, at: usize, theme: &Theme) -> [Div; 3] {
+        let row = &self.rows[at];
+        // As wide as the play mark, with no room around it: the row's gap
+        // alone keeps it from the number.
+        let marker = div()
+            .debug_selector(move || format!("playlist-marker-{at}"))
+            .w(ComponentSize::Small.pick(ICON))
+            .flex_none()
+            .when(row.current, |this| {
+                this.child(Icon::new("play").small().color(theme.accent))
+            });
+        let label = div()
+            .debug_selector(move || format!("playlist-number-{at}"))
+            .w(self.number_width)
+            .flex_none()
+            .text_right()
+            .text_size(NUMBER_SIZE)
+            .text_figures_even()
+            .text_color(theme.text_muted)
+            .child(
+                row.number
+                    .map_or_else(String::new, |number| number.to_string()),
+            );
+        let title = div()
+            .debug_selector(move || format!("playlist-name-{at}"))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .when(row.current, |this| this.text_color(theme.accent))
+            .child(SharedString::from(row.source.name()))
+            .when(row.number.is_none(), |this| {
+                this.child(
+                    div()
+                        .text_color(theme.text_muted)
+                        .child(" — playing, not in the playlist"),
+                )
+            });
+        [marker, label, title]
+    }
+
+    /// The row at `at`, from edge to edge of the window: its place, its
+    /// name, the one playing marked; its cross at its end, where there's
+    /// more than the one playing alone.
     fn render_row(&self, at: usize, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let row = &self.rows[at];
         let name: SharedString = row.source.name().into();
@@ -278,40 +345,17 @@ impl PlaylistWindowView {
             dragged.block == block && Some(dragged.from) != number
         };
         let highlight = theme.drop_highlight;
-        let marker = div().w_4().flex_none().when(row.current, |this| {
-            this.child(Icon::new("play").small().color(theme.accent))
-        });
-        let label = div()
-            .w_8()
-            .flex_none()
-            .text_right()
-            .text_color(theme.text_muted)
-            .child(number.map_or_else(String::new, |number| number.to_string()));
-        let title = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .when(row.current, |this| this.text_color(theme.accent))
-            .child(name.clone())
-            .when(number.is_none(), |this| {
-                this.child(
-                    div()
-                        .text_color(theme.text_muted)
-                        .child(" — playing, not in the playlist"),
-                )
-            });
         let element = div()
             .id(("playlist-row", at))
             .debug_selector(move || format!("playlist-row-{at}"))
+            .w_full()
             .h(ROW_HEIGHT)
-            .px_2()
+            .px_3()
             .flex()
             .items_center()
             .gap_2()
             .hover(|style| style.bg(theme.surface_hover))
-            .child(marker)
-            .child(label)
-            .child(title)
+            .children(self.cells(at, theme))
             .drag_over::<DraggedPlaylistRow>(move |style, dragged, _, _| {
                 if elsewhere(dragged) {
                     style.bg(highlight)
@@ -392,11 +436,66 @@ fn moved_to(from: usize, onto: Option<usize>, next: usize) -> usize {
     }
 }
 
+/// How wide the longest of the numbers 1 to `count` is, in figures all as
+/// wide as each other, as a row shows it: one figure for nine rows or fewer,
+/// two for up to 99, and so on.
+fn number_width(count: usize, theme: &Theme, window: &Window) -> Pixels {
+    let figures: SharedString = "0".repeat(count.to_string().len()).into();
+    let mut font = font(theme.font.clone());
+    font.features = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+    let run = TextRun {
+        len: figures.len(),
+        font,
+        color: theme.text_muted,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let size = NUMBER_SIZE.to_pixels(window.rem_size());
+    window
+        .text_system()
+        .shape_line(figures, size, &[run], None)
+        .width
+}
+
 /// "3 files", or "1 file".
 fn files(count: usize) -> String {
     match count {
         1 => "1 file".into(),
         count => format!("{count} files"),
+    }
+}
+
+/// What runs along its window's top, over the rows, with how high it is:
+/// where the app draws the window's decorations, the strip that moves the
+/// window, with room for its buttons; else, on macOS, room for the traffic
+/// lights; elsewhere nothing, the system's title bar above.
+fn top(window: &Window) -> Option<(Div, Pixels)> {
+    match title_bar(None, true, window) {
+        Some(bar) => Some((bar, TOOLBAR_HEIGHT)),
+        None => cfg!(target_os = "macos").then(|| (div().h(TOP), TOP)),
+    }
+}
+
+/// The window's `background` down its top, fading out from `FADE_FROM` of
+/// the way to nothing at its foot.
+fn fade(background: Hsla) -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(background, FADE_FROM),
+        linear_color_stop(background.opacity(0.), 1.),
+    )
+}
+
+/// Its window's title bar: none to see. On macOS the traffic lights sit
+/// over the window's top, as in Settings. The title still names the window
+/// in the Window menu.
+fn titlebar(title: SharedString) -> TitlebarOptions {
+    let mac = cfg!(target_os = "macos");
+    TitlebarOptions {
+        title: Some(title),
+        appears_transparent: mac,
+        traffic_light_position: mac.then_some(TRAFFIC_LIGHTS),
     }
 }
 

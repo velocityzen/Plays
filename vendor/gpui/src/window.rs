@@ -1167,9 +1167,9 @@ impl Window {
                 // last input to prevent the display from underclocking the refresh rate.
                 // Plays: by the executor's clock, which tests move.
                 let now = cx.background_executor().now();
-                let lately = active.get()
-                    && now.saturating_duration_since(last_input_timestamp.get())
-                        < PRESENT_AFTER_INPUT;
+                let input_lately =
+                    now.saturating_duration_since(last_input_timestamp.get()) < PRESENT_AFTER_INPUT;
+                let lately = active.get() && input_lately;
                 let needs_present =
                     request_frame_options.require_presentation || needs_present.get() || lately;
 
@@ -1190,11 +1190,15 @@ impl Window {
                     window.complete_frame();
                     // Plays: nothing to draw, present or call back next,
                     // the platform window can stop stepping with the
-                    // display till something asks for a frame.
+                    // display till something asks for a frame. Not for a
+                    // second after input, active or not: a window scrolled
+                    // while another was active stopped after each frame,
+                    // and woken by the next event, started too late for
+                    // the next refresh, so it drew at every other one.
                     let idle = !window.invalidator.is_dirty()
                         && window.next_frame_callbacks.borrow().is_empty()
                         && !window.needs_present.get()
-                        && !lately;
+                        && !input_lately;
                     window.platform_window.idle(idle);
                 });
             }
@@ -6177,3 +6181,7 @@ pub fn outline(
         corner_smoothing: 0.,
     }
 }
+
+#[cfg(test)]
+#[path = "tests/window.rs"]
+mod tests;

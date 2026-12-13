@@ -2,7 +2,10 @@ use std::cell::Cell;
 use std::fs;
 use std::rc::Rc;
 
-use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Decorations, ExternalPaths, FileDropEvent, Modifiers, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, Tiling, TouchPhase, VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -10,14 +13,38 @@ use crate::api::{self, Invocation};
 use crate::files::test_folder;
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, click, fixture};
+use crate::ui::theme::playlist::TOP;
 
 /// Each row as tests find it.
-const ROWS: [&str; 5] = [
+const ROWS: [&str; 10] = [
     "playlist-row-0",
     "playlist-row-1",
     "playlist-row-2",
     "playlist-row-3",
     "playlist-row-4",
+    "playlist-row-5",
+    "playlist-row-6",
+    "playlist-row-7",
+    "playlist-row-8",
+    "playlist-row-9",
+];
+
+/// Each row's play mark, number, name and cross, as tests find them.
+const MARKERS: [&str; 3] = [
+    "playlist-marker-0",
+    "playlist-marker-1",
+    "playlist-marker-2",
+];
+const NUMBERS: [&str; 3] = [
+    "playlist-number-0",
+    "playlist-number-1",
+    "playlist-number-2",
+];
+const NAMES: [&str; 3] = ["playlist-name-0", "playlist-name-1", "playlist-name-2"];
+const CROSSES: [&str; 3] = [
+    "playlist-remove-0",
+    "playlist-remove-1",
+    "playlist-remove-2",
 ];
 
 /// The app with a block playing `files` one after another, waiting, and
@@ -27,6 +54,14 @@ fn playlist_of(
     cx: &mut TestAppContext,
     files: &[&str],
 ) -> (VisualTestContext, Entity<Block>, VisualTestContext) {
+    playlist_of_paths(cx, files.iter().map(|file| fixture(file)).collect())
+}
+
+/// As `playlist_of`, for the files at `paths`.
+fn playlist_of_paths(
+    cx: &mut TestAppContext,
+    paths: Vec<std::path::PathBuf>,
+) -> (VisualTestContext, Entity<Block>, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |settings| {
@@ -34,7 +69,6 @@ fn playlist_of(
             settings.several_files = SeveralFiles::Playlist;
         });
     });
-    let paths = files.iter().map(|file| fixture(file)).collect();
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.open_paths(paths, cx)
@@ -269,6 +303,279 @@ fn files_dropped_on_it_are_added_where_dropped(cx: &mut TestAppContext) {
     assert_eq!(
         block.read_with(&playlist, |block, _| block.noted()),
         Some("Nothing to add to its playlist".into())
+    );
+}
+
+/// Each line of text drawn in `cx`'s window.
+fn lines(cx: &mut VisualTestContext) -> Vec<String> {
+    (testing::painted(cx).into_iter())
+        .map(|(text, _)| text.trim().to_string())
+        .collect()
+}
+
+#[gpui::test]
+fn no_title_shows_above_its_rows_and_its_top_still_moves_it(cx: &mut TestAppContext) {
+    let (_cx, _block, mut playlist) = playlist_of(cx, &["clip.mp4", "tone.m4a"]);
+    let titled = |lines: Vec<String>| lines.iter().any(|line| line.starts_with("Playlist"));
+    assert!(!titled(lines(&mut playlist)));
+    if cfg!(target_os = "macos") {
+        let first = testing::find(&mut playlist, ROWS[0]);
+        assert!(first.top() >= TOP, "under the traffic lights: {first:?}");
+    }
+
+    // Where the app draws the window's decorations, its buttons are at the
+    // top, and the room beside them moves the window.
+    playlist.simulate_decorations(Decorations::Client {
+        tiling: Tiling::default(),
+    });
+    playlist.run_until_parked();
+    assert!(!titled(lines(&mut playlist)));
+    let top = testing::find(&mut playlist, "title-bar");
+    let first = testing::find(&mut playlist, ROWS[0]);
+    assert!(first.top() >= top.bottom(), "under it: {first:?}");
+    assert!(testing::shows(&mut playlist, "close-window"));
+    click(&mut playlist, "title-bar");
+    assert_eq!(playlist.moves(), 1);
+}
+
+/// Turn the wheel over `at` in `cx`'s window, scrolling the rows down by
+/// `by`.
+fn wheel(cx: &mut VisualTestContext, at: Point, by: Pixels) {
+    cx.simulate_event(ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), -by)),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+    });
+    cx.run_until_parked();
+}
+
+/// That the rows of `block`'s playlist window scroll under what runs along
+/// its top, `height` high, whose background fades out over them, and which
+/// takes no clicks from them, though the wheel over it scrolls them; and
+/// that the first row starts below it and the last ends above the list's
+/// foot.
+fn scrolls_under_its_top(playlist: &mut VisualTestContext, block: &Entity<Block>, height: Pixels) {
+    let list = testing::find(playlist, "playlist-window");
+    wheel(playlist, list.center(), px(-1000.));
+    let top = testing::find(playlist, "playlist-top");
+    assert_eq!(top, Bounds::new(list.origin, size(list.size.width, height)));
+    let background = playlist.update(|window, cx| Theme::get(window, cx).background);
+    let quads = playlist.update(|window, _| window.painted_quads());
+    // Solid behind the upper half, then fading out to clear at its foot.
+    let fades = linear_gradient(
+        180.,
+        linear_color_stop(background, 0.5),
+        linear_color_stop(background.opacity(0.), 1.),
+    );
+    assert!(quads.contains(&(top, fades)), "it fades out");
+    let first = testing::find(playlist, ROWS[0]);
+    assert_eq!(
+        first.top(),
+        top.bottom() + LIST_PADDING,
+        "the first row below it"
+    );
+
+    // Scrolled to the end, the last row ends above the list's foot, drawn.
+    wheel(playlist, list.center(), px(1000.));
+    let last = testing::find(playlist, ROWS[9]);
+    assert_eq!(
+        last.bottom(),
+        list.bottom() - LIST_PADDING,
+        "the last row at the end"
+    );
+    assert!(lines(playlist).contains(&"western-tags.mkv".to_string()));
+    wheel(playlist, list.center(), px(-1000.));
+
+    // The wheel over it scrolls the rows, the second under it now, drawn
+    // there, not cut at its foot.
+    let by = height + LIST_PADDING + ROW_HEIGHT / 2.;
+    wheel(playlist, top.center(), by);
+    let second = testing::find(playlist, ROWS[1]);
+    assert!(
+        second.top() < top.bottom() && second.bottom() > top.top(),
+        "the second row under it: {second:?}"
+    );
+    let clips = playlist.update(|window, _| window.painted_text_clips());
+    let (_, clip) = (clips.iter())
+        .find(|(text, _)| text.as_ref() == "clip-subs.mkv")
+        .expect("the second row's name drawn");
+    assert!(clip.top() < top.bottom(), "not cut at its foot: {clip:?}");
+
+    // A click on it, over the second row, doesn't play that.
+    let over = point(list.center().x, (second.top() + top.bottom()) / 2.);
+    playlist.simulate_click(over, Modifiers::none());
+    playlist.run_until_parked();
+    assert_eq!(plays(block, playlist), "clip.mp4");
+}
+
+#[gpui::test]
+fn its_rows_scroll_under_its_top_which_fades_out_over_them(cx: &mut TestAppContext) {
+    let files = [
+        "clip.mp4",
+        "clip-subs.mkv",
+        "tone.m4a",
+        "tune.flac",
+        "clip-opus.mkv",
+        "clip-ip.mkv",
+        "clip-chapters.mkv",
+        "clip-languages.mkv",
+        "clip-hdr10.mkv",
+        "western-tags.mkv",
+    ];
+    let (_cx, block, mut playlist) = playlist_of(cx, &files);
+    playlist.simulate_resize(WINDOW_MIN_SIZE);
+    playlist.run_until_parked();
+    if cfg!(target_os = "macos") {
+        scrolls_under_its_top(&mut playlist, &block, TOP);
+    } else {
+        assert!(
+            !testing::shows(&mut playlist, "playlist-top"),
+            "the system's title bar above it"
+        );
+    }
+
+    // Where the app draws the window's decorations, the strip that moves it.
+    playlist.simulate_decorations(Decorations::Client {
+        tiling: Tiling::default(),
+    });
+    playlist.run_until_parked();
+    scrolls_under_its_top(&mut playlist, &block, TOOLBAR_HEIGHT);
+}
+
+#[test]
+fn its_title_bar_is_see_through_on_macos_with_the_traffic_lights_over_its_top() {
+    let titlebar = titlebar("Playlist — clip.mp4".into());
+    assert_eq!(titlebar.title, Some("Playlist — clip.mp4".into()));
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(titlebar.appears_transparent, mac);
+    assert_eq!(
+        titlebar.traffic_light_position,
+        mac.then_some(TRAFFIC_LIGHTS)
+    );
+}
+
+#[gpui::test]
+fn each_row_runs_from_edge_to_edge_with_its_cross_at_its_end(cx: &mut TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a"];
+    let (_cx, _block, mut playlist) = playlist_of(cx, &files);
+    let list = testing::find(&mut playlist, "playlist-window");
+    let padding = px(12.);
+    for at in 0..files.len() {
+        let row = testing::find(&mut playlist, ROWS[at]);
+        assert_eq!((row.left(), row.right()), (list.left(), list.right()));
+        let number = testing::find(&mut playlist, NUMBERS[at]);
+        let name = testing::find(&mut playlist, NAMES[at]);
+        let cross = testing::find(&mut playlist, CROSSES[at]);
+        assert!(number.left() - row.left() >= padding, "room before it");
+        assert!(name.left() >= number.right(), "the name after its number");
+        assert!(name.right() <= cross.left(), "the cross after its name");
+        assert_eq!(row.right() - cross.right(), padding, "the cross at the end");
+    }
+
+    // The one playing, taken out, runs as wide, with no cross.
+    click(&mut playlist, CROSSES[0]);
+    let row = testing::find(&mut playlist, ROWS[0]);
+    assert_eq!((row.left(), row.right()), (list.left(), list.right()));
+    assert!(!testing::shows(&mut playlist, CROSSES[0]));
+}
+
+#[gpui::test]
+fn its_numbers_are_as_wide_as_the_longest_and_the_play_mark_has_no_room_around_it(
+    cx: &mut TestAppContext,
+) {
+    let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a"];
+    let (mut cx, block, mut playlist) = playlist_of(cx, &files);
+    let numbers = |playlist: &mut VisualTestContext| {
+        (NUMBERS.into_iter())
+            .map(|number| testing::find(playlist, number))
+            .collect::<Vec<_>>()
+    };
+    let shown = numbers(&mut playlist);
+    let one = shown[0].size.width;
+    assert!(one > px(0.));
+    for number in &shown {
+        assert_eq!((number.right(), number.size.width), (shown[0].right(), one));
+    }
+    let marker = testing::find(&mut playlist, MARKERS[0]);
+    assert_eq!(
+        marker.size.width,
+        px(12.),
+        "as wide as the play mark, no more"
+    );
+    assert_eq!(shown[0].left() - marker.right(), px(8.), "the row's gap");
+
+    // Ten files, two figures, the mark as near.
+    let more = [
+        "tune.flac",
+        "clip-chapters.mkv",
+        "clip-opus.mkv",
+        "clip-ip.mkv",
+        "clip-languages.mkv",
+        "clip-hdr10.mkv",
+        "western-tags.mkv",
+    ];
+    let paths: Vec<String> = (more.iter())
+        .map(|file| fixture(file).display().to_string())
+        .collect();
+    run(
+        &mut cx,
+        &block,
+        "block.playlist.add",
+        json!({"paths": paths}),
+    );
+    assert_eq!(text_in(&mut playlist, "playlist-count"), "10 files");
+    let shown = numbers(&mut playlist);
+    // Laid out to the screen's half pixels.
+    let two = shown[0].size.width;
+    assert!(
+        (two - one * 2.).abs() <= px(0.5),
+        "{two:?} for two, {one:?} for one"
+    );
+    let marker = testing::find(&mut playlist, MARKERS[0]);
+    assert_eq!(shown[0].left() - marker.right(), px(8.), "the row's gap");
+}
+
+#[gpui::test]
+fn a_name_too_long_for_its_row_is_cut_short_before_its_cross(cx: &mut TestAppContext) {
+    let folder = test_folder("playlist-long-name");
+    fs::create_dir_all(&folder).unwrap();
+    let long = folder.join(format!(
+        "{}.mp4",
+        "A name far too long for its row ".repeat(4)
+    ));
+    fs::copy(fixture("clip.mp4"), &long).unwrap();
+    let (_cx, _block, mut playlist) = playlist_of_paths(cx, vec![long, fixture("tone.m4a")]);
+    playlist.simulate_resize(WINDOW_MIN_SIZE);
+    playlist.run_until_parked();
+    let list = testing::find(&mut playlist, "playlist-window");
+    let row = testing::find(&mut playlist, ROWS[0]);
+    let name = testing::find(&mut playlist, NAMES[0]);
+    let cross = testing::find(&mut playlist, CROSSES[0]);
+    assert_eq!((row.left(), row.right()), (list.left(), list.right()));
+    assert!(name.right() <= cross.left(), "cut short before the cross");
+    assert_eq!(row.right() - cross.right(), px(12.), "the cross at the end");
+    assert!(text_in(&mut playlist, ROWS[0]).ends_with('…'), "cut short");
+}
+
+#[test]
+fn its_names_are_as_big_as_the_count_below_them_and_its_numbers_three_quarters_of_that() {
+    let (_cx, _block, mut playlist) = playlist_of(
+        &mut TestAppContext::with_native_text(),
+        &["clip.mp4", "tone.m4a"],
+    );
+    let painted = testing::painted(&mut playlist);
+    let height = |text: &str| {
+        (painted.iter())
+            .find(|(line, _)| line.trim() == text)
+            .map(|(_, bounds)| bounds.size.height)
+            .unwrap_or_else(|| panic!("{text} drawn"))
+    };
+    let (name, count, number) = (height("clip.mp4"), height("2 files"), height("1"));
+    assert_eq!(name, count);
+    assert!(
+        (number / name - 0.75).abs() < 0.01,
+        "{number:?} of {name:?}"
     );
 }
 

@@ -324,10 +324,14 @@ impl Element for UniformList {
             .padding
             .to_pixels(bounds.size.into(), window.rem_size());
 
+        // Plays: the padding at the top and bottom is part of what scrolls,
+        // as the content's height, the items' places and which of them show
+        // already have it, so the items scroll through it. Taken off these
+        // bounds too, it counted twice: the first item sat twice as far down,
+        // and items still in view weren't drawn.
         let padded_bounds = Bounds::from_corners(
-            bounds.origin + point(border.left + padding.left, border.top + padding.top),
-            bounds.bottom_right()
-                - point(border.right + padding.right, border.bottom + padding.bottom),
+            bounds.origin + point(border.left + padding.left, border.top),
+            bounds.bottom_right() - point(border.right + padding.right, border.bottom),
         );
 
         let can_scroll_horizontally = matches!(

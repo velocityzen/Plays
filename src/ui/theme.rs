@@ -801,13 +801,25 @@ pub mod console {
 
 /// A block's playlist window.
 pub mod playlist {
-    use gpui::{Pixels, Size, px, size};
+    use gpui::{Pixels, Rems, Size, px, size};
 
     /// Its window, as it opens, and the smallest it goes.
     pub const WINDOW_SIZE: Size<Pixels> = size(px(360.), px(480.));
     pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(280.), px(200.));
+    /// The room above the rows on macOS, where the traffic lights (at
+    /// `layout::TRAFFIC_LIGHTS`) sit centered, as in Settings.
+    pub const TOP: Pixels = super::settings::TITLE_HEIGHT;
+    /// How far down the room above the rows its fade starts, as a part of
+    /// it: solid behind the traffic lights' upper half, then fading out to
+    /// the rows under it.
+    pub const FADE_FROM: f32 = 0.5;
+    /// The room above the first row and below the last.
+    pub const LIST_PADDING: Pixels = px(4.);
     /// Each file's row.
     pub const ROW_HEIGHT: Pixels = px(28.);
+    /// A row's number: three quarters of the size of its name, which is
+    /// `text_sm`.
+    pub const NUMBER_SIZE: Rems = Rems(0.875 * 0.75);
 }
 
 /// The About window.
