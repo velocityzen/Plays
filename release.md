@@ -8,7 +8,7 @@
 - Deblocking on the GPU, Light or Strong, for each block
 - Subtitles synced to the speech in the sound, also subtitles timed for another frame rate
 - Gapless playback of sound files in a playlist
-- A playlist window for each block (⇧P)
+- A new rudimentary playlist window for each block (⇧P)
 - A console window for each block (⌥~)
 - Add File… in the Audio Track and Subtitle Track menus
 - Files in a playlist can start from their beginning
