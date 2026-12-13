@@ -167,6 +167,24 @@ pub struct Shared {
     /// for tests.
     #[cfg(test)]
     slowed: Mutex<Duration>,
+    /// How making its pictures goes, for tests.
+    #[cfg(test)]
+    converting: Mutex<Converting>,
+}
+
+/// How making a player's pictures goes, for tests.
+#[cfg(test)]
+#[derive(Default)]
+struct Converting {
+    /// How long making each takes at least.
+    slowed: Duration,
+    /// Whether converting a frame on the GPU fails.
+    #[cfg(target_os = "macos")]
+    fails: bool,
+    /// Whether making one apart panics.
+    panics: bool,
+    /// How many pictures were made apart.
+    made: usize,
 }
 
 impl Shared {
@@ -220,6 +238,8 @@ impl Shared {
             }),
             #[cfg(test)]
             slowed: Mutex::new(Duration::ZERO),
+            #[cfg(test)]
+            converting: Mutex::default(),
         }
     }
 
@@ -234,6 +254,54 @@ impl Shared {
     #[cfg(test)]
     pub(super) fn slowed(&self) -> Duration {
         *self.slowed.lock()
+    }
+
+    /// Have making each of its pictures take `each` at least, for tests.
+    #[cfg(test)]
+    pub fn slow_converting(&self, each: Duration) {
+        self.converting.lock().slowed = each;
+    }
+
+    /// How long making each of its pictures takes at least.
+    #[cfg(test)]
+    pub(super) fn slowed_converting(&self) -> Duration {
+        self.converting.lock().slowed
+    }
+
+    /// Have converting its frames on the GPU fail, for tests.
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn fail_converting(&self) {
+        self.converting.lock().fails = true;
+    }
+
+    /// Whether converting its frames on the GPU fails.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn fails_converting(&self) -> bool {
+        self.converting.lock().fails
+    }
+
+    /// Have making its pictures apart panic, for tests.
+    #[cfg(test)]
+    pub fn panic_converting(&self) {
+        self.converting.lock().panics = true;
+    }
+
+    /// Whether making its pictures apart panics.
+    #[cfg(test)]
+    pub(super) fn panics_converting(&self) -> bool {
+        self.converting.lock().panics
+    }
+
+    /// Count a picture made apart, for tests.
+    #[cfg(test)]
+    pub(super) fn made_apart_one(&self) {
+        self.converting.lock().made += 1;
+    }
+
+    /// How many of its pictures were made apart.
+    #[cfg(test)]
+    pub fn made_apart(&self) -> usize {
+        self.converting.lock().made
     }
 
     /// Whether the decode thread rests, its video decoder let go of till
@@ -546,6 +614,12 @@ impl Shared {
         if frame.serial == queue.serial {
             queue.frames.push_back(frame);
         }
+    }
+
+    /// Whether the frame queue is the seek `serial`'s still: a frame for it
+    /// is queued, not let go of.
+    pub(super) fn queues_for(&self, serial: u64) -> bool {
+        self.video.lock().serial == serial
     }
 
     /// How many frames are queued, for the decode thread to keep the queue

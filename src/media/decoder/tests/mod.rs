@@ -11,9 +11,11 @@ use super::demux::{Demuxer, FILE_READ_AHEAD, Packets};
 use super::video::VideoDecoder;
 use super::{
     DecodeOptions, MediaInfo, Rest, Seek, SeekMode, Session, Shared, StreamInfo, decode_video,
-    waits,
+    seek_to, waits,
 };
+use crate::media::player::{Player, PlayerOptions};
 use crate::media::source::Source;
+use crate::media::tests::{options, wait_until};
 use crate::testing::fixture;
 
 const OPTIONS: DecodeOptions = DecodeOptions {
@@ -68,6 +70,7 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
         start_offset: None,
         captions_wait: false,
         leads: false,
+        converts_apart: false,
     };
 
     for time in [25.0, 3.0, 19.5] {
@@ -120,7 +123,7 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
 
 /// The session of a player `playing` set up, landed, its media known,
 /// its packets read for the seek it's at.
-fn landed<'a>(shared: &'a Shared, demuxer: &Demuxer) -> Session<'a> {
+fn landed<'a>(shared: &'a Arc<Shared>, demuxer: &Demuxer) -> Session<'a> {
     shared.set_info(MediaInfo::default());
     demuxer.packets.lock().serial = shared.serial();
     Session {
@@ -133,6 +136,7 @@ fn landed<'a>(shared: &'a Shared, demuxer: &Demuxer) -> Session<'a> {
         start_offset: None,
         captions_wait: false,
         leads: false,
+        converts_apart: false,
     }
 }
 
@@ -188,4 +192,143 @@ fn it_never_rests_while_its_clock_runs() {
     assert!(!rests(&mut rest, &mut decoders), "rested playing");
     shared.clock().pause();
     assert!(rests(&mut rest, &mut decoders), "paused, it rests");
+}
+
+/// A scrub's decoders, as `a_scrub_waits_for_the_one_decoding_to_its_frame`
+/// sets them up, the frames of the scrub under way made into pictures
+/// apart, each taking 200 ms at least.
+fn scrubbing_apart(shared: &Arc<Shared>) -> (Decoders, Demuxer) {
+    let clip = fixture("clip.mp4");
+    let input = ffmpeg_safe::input_file(&clip).unwrap();
+    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(clip));
+    let picture = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
+    decoders.video = Some(VideoDecoder::new(&picture, None, false).unwrap());
+    shared.set_info(MediaInfo::default());
+    shared.reset_queues(shared.serial());
+    shared.slow_converting(std::time::Duration::from_millis(200));
+    let demuxer = Demuxer {
+        packets: Mutex::new(Packets::new(shared.serial())),
+        wake: Condvar::new(),
+        limits: FILE_READ_AHEAD,
+        shared: shared.clone(),
+        publishes: false,
+    };
+    (decoders, demuxer)
+}
+
+fn scrub_session(shared: &Arc<Shared>) -> Session<'_> {
+    Session {
+        shared,
+        name: "clip.mp4",
+        serial: shared.serial(),
+        seek_target: Some(19.0),
+        settled: true,
+        scrub: true,
+        start_offset: None,
+        captions_wait: false,
+        leads: true,
+        converts_apart: true,
+    }
+}
+
+#[test]
+fn a_scrub_waiting_for_the_one_under_way_takes_the_frame_its_making() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let (decoders, demuxer) = scrubbing_apart(&shared);
+    let mut decoders = decoders;
+    let mut session = scrub_session(&shared);
+    decoders.video.as_mut().unwrap().make_apart(18.0, &session);
+    let serial = shared.new_serial();
+    assert!(waits(&mut session, &decoders, &demuxer, serial));
+    let queued: Vec<(f64, u64)> = (shared.frames().unwrap().iter())
+        .map(|frame| (frame.pts, frame.serial))
+        .collect();
+    assert_eq!(queued, [(18.0, serial)]);
+}
+
+#[test]
+fn a_scrub_after_one_that_reached_its_frame_carries_the_frame_made_apart_over() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let (decoders, demuxer) = scrubbing_apart(&shared);
+    let mut decoders = decoders;
+    let mut session = scrub_session(&shared);
+    // Not landed: it seeks.
+    session.settled = false;
+    decoders.video.as_mut().unwrap().make_apart(19.0, &session);
+    let serial = shared.new_serial();
+    seek_to(
+        &mut session,
+        &mut decoders,
+        &demuxer,
+        3.0,
+        serial,
+        SeekMode::Scrub,
+    );
+    let queued: Vec<(f64, u64)> = (shared.frames().unwrap().iter())
+        .map(|frame| (frame.pts, frame.serial))
+        .collect();
+    assert_eq!(queued, [(19.0, serial)], "shown till 3 s's");
+}
+
+#[test]
+fn the_frame_made_apart_takes_room_in_the_queue() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    let most = decoders.video.as_ref().unwrap().max_queued_frames();
+    shared.queue((3..most).map(|frame| frame_at(frame as f64 * 0.04)));
+    assert_eq!(shared.queued_frames(), most - 1);
+    shared.slow_converting(std::time::Duration::from_millis(200));
+    let mut session = Session {
+        converts_apart: true,
+        ..landed(&shared, &demuxer)
+    };
+    decoders.video.as_mut().unwrap().make_apart(0.0, &session);
+    assert!(
+        !decode_video(&mut session, &mut decoders, &demuxer),
+        "no room"
+    );
+    decoders.video.as_ref().unwrap().converted();
+    assert_eq!(shared.queued_frames(), most);
+}
+
+#[test]
+fn with_no_packet_for_now_its_picture_ends_once_the_frame_made_apart_is_queued() {
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    let mut session = Session {
+        converts_apart: true,
+        ..landed(&shared, &demuxer)
+    };
+    // Read as far ahead as it may, the next of the picture further on.
+    {
+        let mut packets = demuxer.packets.lock();
+        packets.video = decoders.video_queue(decoders.video.as_ref().unwrap());
+        packets.bytes = usize::MAX / 2;
+    }
+    shared.slow_converting(std::time::Duration::from_millis(200));
+    decoders.video.as_mut().unwrap().make_apart(0.08, &session);
+    assert!(!decode_video(&mut session, &mut decoders, &demuxer));
+    assert!(shared.video_ended());
+    assert_eq!(shared.queued_frames(), 3, "the frame made apart too");
+}
+
+#[test]
+fn a_players_frames_decoded_on_the_gpu_are_made_into_pictures_apart_on_macos() {
+    let clip = fixture("clip.mp4");
+    let input = ffmpeg_safe::input_file(&clip).unwrap();
+    let stream = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
+    let on_gpu = VideoDecoder::new(&stream, None, true)
+        .unwrap()
+        .on_hardware();
+    let options = PlayerOptions {
+        hardware_decoding: true,
+        ..options(false, false)
+    };
+    let mut player = Player::open(Source::File(clip), None, options);
+    let shown = wait_until(std::time::Duration::from_secs(5), || {
+        player.tick();
+        player.frame_pts().is_some()
+    });
+    assert!(shown);
+    let made = player.made_apart();
+    let apart = on_gpu && cfg!(target_os = "macos");
+    assert_eq!(made > 0, apart, "{made} made apart, on the GPU: {on_gpu}");
 }

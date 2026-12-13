@@ -30,7 +30,7 @@ fn silence(samples: usize, rate: u32) -> frame::Audio {
     frame
 }
 
-pub(super) fn session(shared: &Shared) -> Session<'_> {
+pub(super) fn session(shared: &Arc<Shared>) -> Session<'_> {
     let serial = shared.serial();
     shared.reset_queues(serial);
     Session {
@@ -43,6 +43,7 @@ pub(super) fn session(shared: &Shared) -> Session<'_> {
         start_offset: None,
         captions_wait: false,
         leads: false,
+        converts_apart: false,
     }
 }
 
@@ -56,7 +57,7 @@ pub(super) fn queued(source: &AudioSource) -> usize {
 #[test]
 fn a_frame_longer_than_any_plays_is_refused_before_it_is_resampled() {
     let (mut decoder, source) = decoder();
-    let shared = Shared::new(None, 1.0);
+    let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
     // Ten seconds at the least rate, resampled to 48 kHz, but for what
     // the resampler holds back.

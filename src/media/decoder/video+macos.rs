@@ -64,7 +64,13 @@ impl Frames {
             .as_mut()
             .ok()?;
         converter.set_kept(self.kept);
-        match converter.convert(frame, width, height) {
+        let converted = converter.convert(frame, width, height);
+        #[cfg(test)]
+        let converted = converted.and_then(|surface| match session.shared.fails_converting() {
+            true => Err(anyhow::anyhow!("failing for a test")),
+            false => Ok(surface),
+        });
+        match converted {
             Ok(surface) => Some(surface),
             Err(err) => {
                 log::warn!("{}: {err:#}; copying frames from the GPU", session.name);

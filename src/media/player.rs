@@ -1038,6 +1038,13 @@ impl Player {
         self.shared.waits()
     }
 
+    /// How many of its pictures were made apart from where their frames
+    /// decoded, for tests.
+    #[cfg(test)]
+    pub(in crate::media) fn made_apart(&self) -> usize {
+        self.shared.made_apart()
+    }
+
     /// Give the file `chapters` in place of its own, once it's known, as
     /// none in `ignore/` over a minute long has an intro or credits.
     #[cfg(test)]

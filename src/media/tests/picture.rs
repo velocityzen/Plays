@@ -144,6 +144,22 @@ fn a_decoder_thread_follows_its_blocks_tone_and_says_what_it_sees() {
     assert!(tone_mapping().own);
 }
 
+/// The block a thread follows is had again, for another to follow too.
+#[test]
+fn the_block_a_thread_follows_is_had_again_for_another() {
+    let block = SharedTone::default();
+    let follows = block.clone();
+    let followed = thread::spawn(move || {
+        follows.follow();
+        followed()
+    })
+    .join()
+    .unwrap();
+    followed.unwrap().set(Tone::Curve(ToneCurve::DolbyStatic));
+    assert_eq!(block.get(), Tone::Curve(ToneCurve::DolbyStatic));
+    assert!(super::followed().is_none(), "this thread follows none");
+}
+
 #[test]
 fn a_blocks_tone_is_named_as_commands_and_settings_name_it() {
     for tone in Tone::all() {

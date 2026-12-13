@@ -51,11 +51,15 @@ fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     // Kept for a cache, taking them (paused) or not (playing).
     let ways = [(false, false), (true, false), (true, true)];
-    for hardware in [true, false] {
+    // Made here, or apart as a player's are.
+    for (hardware, apart) in [(true, false), (true, true), (false, false)] {
         for (kept_for, takes) in ways {
-            let shared = Shared::new(None, 1.0);
+            let shared = Arc::new(Shared::new(None, 1.0));
             shared.set_info(MediaInfo::default());
-            let session = session(&shared);
+            let session = Session {
+                converts_apart: apart,
+                ..session(&shared)
+            };
             let mut decoder = VideoDecoder::new(&stream, None, hardware).unwrap();
             // With room for none: kept or not, they may be.
             let cache = Arc::new(FrameCache::new(0));
@@ -70,6 +74,7 @@ fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
             for packet in &packets[..8] {
                 decoder.decode(packet, &session);
             }
+            decoder.converted();
             let surfaces: Vec<Watched> = shared
                 .frames()
                 .unwrap()
@@ -85,7 +90,7 @@ fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
             assert_eq!(
                 held,
                 vec![!keeping; surfaces.len()],
-                "on the GPU: {hardware}, keeping: {keeping}"
+                "on the GPU: {hardware}, apart: {apart}, keeping: {keeping}"
             );
         }
     }
@@ -97,7 +102,7 @@ fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
 fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
     use crate::media::tests::grey_hdr10_444;
 
-    let shared = Shared::new(None, 1.0);
+    let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
     let mut show = Show {
         max_short_side: None,
@@ -116,7 +121,7 @@ fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
 /// as with alpha.
 #[test]
 fn sdr_420_in_memory_is_a_surface_and_more_chroma_a_picture() {
-    let shared = Shared::new(None, 1.0);
+    let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
     let mut show = Show {
         max_short_side: None,
@@ -206,4 +211,133 @@ fn a_seek_onto_an_idr_keeps_the_decoder_and_onto_an_open_gops_keyframe_opens_ano
             "onto an IDR, from packets before it"
         );
     }
+}
+
+/// clip.mp4 decoding on the GPU, with a session making its pictures
+/// apart; `None` without VideoToolbox.
+fn decoding_apart(shared: &Arc<Shared>) -> Option<(VideoDecoder, Session<'_>, Vec<Packet>)> {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    decoder.hardware?;
+    shared.set_info(MediaInfo::default());
+    let session = Session {
+        converts_apart: true,
+        ..session(shared)
+    };
+    Some((decoder, session, packets))
+}
+
+#[test]
+fn frames_decoded_on_the_gpu_come_out_as_often_as_the_slower_of_decoding_and_converting_takes() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
+        return;
+    };
+    // Its converter set up, and its pool.
+    for packet in &packets[..4] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    let each = Duration::from_millis(40);
+    shared.slow_decoding(each);
+    shared.slow_converting(each);
+    let started = Instant::now();
+    for packet in &packets[4..20] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    let took = started.elapsed();
+    let times: Vec<i64> = (shared.frames().unwrap().iter())
+        .map(|frame| (frame.pts * 25.0).round() as i64)
+        .collect();
+    // Some held back by the decoder, the rest in order, each once.
+    assert!(times.len() >= 16, "{times:?}");
+    assert_eq!(times, (0..times.len() as i64).collect::<Vec<_>>());
+    // 16 packets' decoding and the last frame's converting, 17 steps, not
+    // each frame's converting too, 34.
+    assert!(took < each * 25, "{took:?} for {} frames", times.len());
+}
+
+#[test]
+fn a_frame_on_the_gpu_that_fails_to_convert_apart_is_copied_from_it_and_so_are_the_rest() {
+    use core_video::pixel_buffer::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
+        return;
+    };
+    let formats = |shared: &Shared| -> Vec<u32> {
+        (shared.frames().unwrap().drain(..))
+            .map(|frame| match &frame.picture {
+                Picture::Frame(surface) => surface.buffer().get_pixel_format(),
+                Picture::Image(_) => 0,
+            })
+            .collect()
+    };
+    for packet in &packets[..6] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    let on_gpu = formats(&shared);
+    assert!(!on_gpu.is_empty());
+    assert!(
+        (on_gpu.iter()).all(|&format| format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+        "converted on the GPU: {on_gpu:x?}"
+    );
+
+    shared.fail_converting();
+    for packet in &packets[6..12] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    // Copied from the GPU, and drawn where they are as frames in memory
+    // are, none lost.
+    let copied = formats(&shared);
+    assert_eq!(copied, [kCVPixelFormatType_420YpCbCr8BiPlanarFullRange; 6]);
+}
+
+#[test]
+fn frames_made_apart_are_kept_as_those_made_here_are() {
+    use crate::media::frame_cache::{FrameCache, Made};
+    use crate::media::picture::Look;
+
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
+        return;
+    };
+    let cache = Arc::new(FrameCache::new(1 << 30));
+    let made = Made {
+        pick: 0,
+        look: Look::now(),
+    };
+    cache.open(made);
+    decoder.keeping = Some(Keeping::decoder(cache.clone()));
+    for packet in &packets[..8] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    let times: Vec<f64> = (shared.frames().unwrap().iter())
+        .map(|frame| frame.pts)
+        .collect();
+    assert!(!times.is_empty());
+    for time in times {
+        assert!(cache.has(made, time), "{time} kept");
+    }
+}
+
+#[test]
+fn its_thread_gone_its_frames_are_made_here_and_none_waits() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
+        return;
+    };
+    shared.panic_converting();
+    for packet in &packets[..8] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    assert!(shared.error().is_some(), "said why");
+    // The first given before it went, the rest here.
+    let queued = shared.frames().unwrap().len();
+    assert!(queued >= 5, "{queued}");
 }

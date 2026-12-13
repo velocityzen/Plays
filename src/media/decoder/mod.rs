@@ -331,7 +331,7 @@ struct Seek {
 
 /// Per-seek decoding state handed to the stream decoders.
 struct Session<'a> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
     name: &'a str,
     serial: u64,
     /// After a seek, output before this time is decoded but thrown away.
@@ -352,9 +352,30 @@ struct Session<'a> {
     /// (`VideoFrame::lead`): a player's, not a preview's, which shows it
     /// as it goes.
     leads: bool,
+    /// Frames decoded on the GPU are made into pictures on a thread of
+    /// their own, the next decoding meanwhile: a player's on macOS, not a
+    /// preview's nor prefetching's, which make one at a time.
+    converts_apart: bool,
 }
 
-impl Session<'_> {
+impl<'a> Session<'a> {
+    /// For making pictures apart from the decoder thread, for the seek
+    /// `serial`: for logging, and tests' hooks.
+    fn apart(shared: &'a Arc<Shared>, name: &'a str, serial: u64) -> Self {
+        Self {
+            shared,
+            name,
+            serial,
+            seek_target: None,
+            settled: true,
+            scrub: false,
+            start_offset: None,
+            captions_wait: false,
+            leads: false,
+            converts_apart: false,
+        }
+    }
+
     fn start_offset(&self) -> f64 {
         self.start_offset.unwrap_or(0.0)
     }
@@ -514,6 +535,7 @@ fn run(
         start_offset,
         captions_wait: looking.is_some(),
         leads: true,
+        converts_apart: cfg!(target_os = "macos"),
     };
     shared.reset_queues(session.serial);
 
@@ -826,6 +848,9 @@ fn seek_to(
     session.seek_target = (mode != SeekMode::Live).then_some(time);
     session.scrub = scrub;
     if renewed && carries {
+        if let Some(v) = &decoders.video {
+            v.converted();
+        }
         shared.carry_frames_over(serial);
     } else if renewed {
         shared.reset_queues(serial);
@@ -850,6 +875,9 @@ fn waits(session: &mut Session, decoders: &Decoders, demuxer: &Demuxer, serial: 
         return false;
     }
     session.serial = serial;
+    if let Some(v) = &decoders.video {
+        v.converted();
+    }
     session.shared.renumber_frames(serial);
     true
 }
@@ -890,7 +918,7 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
         && decoders.video.as_ref().is_some_and(|v| {
             !v.finished
                 && !(session.scrub && v.reached)
-                && (shared.queued_frames() < v.max_queued_frames() || v.skip_to.is_some())
+                && (v.queued(shared) < v.max_queued_frames() || v.skip_to.is_some())
         });
     if video_room && let Some(v) = &mut decoders.video {
         // Played faster than its frames decode, the frame out last due
@@ -931,7 +959,10 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
                 }
                 progressed = true;
             }
-            Next::Later => shared.set_video_ended(session.serial),
+            Next::Later => {
+                v.converted();
+                shared.set_video_ended(session.serial);
+            }
             Next::Wait => {}
         }
     }

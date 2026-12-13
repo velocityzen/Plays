@@ -115,6 +115,7 @@ fn a_files_sound_playing_leaves_the_videos_own_unread() {
         start_offset: None,
         captions_wait: false,
         leads: false,
+        converts_apart: false,
     };
 
     decoders.switch(
@@ -245,6 +246,7 @@ fn picking_a_video_track_while_it_rests_wakes_it() {
         start_offset: None,
         captions_wait: false,
         leads: false,
+        converts_apart: false,
     };
     decoders.switch(TrackKind::Video, Some(0), 4, &demuxer, &shared, &session);
     assert!(!decoders.rests());
@@ -267,6 +269,7 @@ fn woken_on_it_reads_its_packets_again_from_the_keyframe_and_decodes_past_the_fr
         start_offset: None,
         captions_wait: false,
         leads: false,
+        converts_apart: false,
     };
     let video = decoders.video.as_mut().unwrap();
     while let Next::Packet(packet) = demuxer.pop(TrackKind::Video, 0) {

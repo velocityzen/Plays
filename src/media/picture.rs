@@ -336,6 +336,12 @@ impl SharedTone {
     }
 }
 
+/// The tone mapping this thread follows, a player's decoder thread's
+/// (`SharedTone::follow`): for another to convert its pictures by.
+pub fn followed() -> Option<SharedTone> {
+    PLAYER_TONE.with_borrow(Clone::clone)
+}
+
 /// How HDR is tone mapped as it's converted on this thread: as `looking`
 /// says; else as the block whose decoder thread it is says (`SharedTone`);
 /// else by its video's own curves, where it gives them, else by BT.2390's.

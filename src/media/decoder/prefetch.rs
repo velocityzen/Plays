@@ -475,6 +475,7 @@ impl Prefetcher {
             start_offset: Some(around.start),
             captions_wait: false,
             leads: false,
+            converts_apart: false,
         };
         match task {
             Task::Fill(a, b) => work.fill((a, b), around.time, session, || gone(Some((a, b)))),

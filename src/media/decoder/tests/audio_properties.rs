@@ -64,7 +64,7 @@ fn sound_resampled_lasts_as_long_as_it_plays_each_frame_from_where_it_starts(tc:
     let frames = tc.draw(gs::vecs(frame).min_size(1).max_size(6));
     let (mut decoder, source) = decoder();
     decoder.time_base = 1.0 / f64::from(rate);
-    let shared = Shared::new(None, 1.0);
+    let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
     let mut at = 0;
     let mut starts = Vec::new();
@@ -106,7 +106,7 @@ fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCa
     let frames = tc.draw(gs::vecs(frame).min_size(1).max_size(4));
     let (mut decoder, source) = decoder();
     decoder.time_base = 1.0 / f64::from(rate);
-    let shared = Shared::new(None, 1.0);
+    let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
     let mut at = 0_i64;
     // Where each sound before a gap ended, the gap after, and what of it
@@ -157,7 +157,7 @@ fn sound_before_where_a_seek_went_is_left_out(tc: TestCase) {
     let target = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(lasts));
     let (mut decoder, source) = decoder();
     decoder.time_base = 1.0 / f64::from(rate);
-    let shared = Shared::new(None, 1.0);
+    let shared = Arc::new(Shared::new(None, 1.0));
     let mut session = session(&shared);
     session.seek_target = Some(target);
     let mut at = 0;

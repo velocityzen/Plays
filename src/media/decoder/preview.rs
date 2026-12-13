@@ -552,6 +552,7 @@ impl Work {
             start_offset: Some(ask.start),
             captions_wait: false,
             leads: false,
+            converts_apart: false,
         };
         if self.goes_on_to(target) {
             self.decoder.retarget();

@@ -20,20 +20,24 @@ use super::convert::{Scaler, convert, output_size, set_aspect, set_colors};
 use super::demux::packet_time;
 use super::keyframe::Keyframes;
 use super::layers::{Found, Layers};
-use super::{Session, StreamInfo, VideoFrame, codec_name};
+use super::{Session, Shared, StreamInfo, VideoFrame, codec_name};
 use crate::media::enhancement::Composing;
-use crate::media::frame_cache::{Decoded, FrameCache, Keeper, Made};
+use crate::media::frame_cache::{FrameCache, Keeper, Made};
 use crate::media::orientation::Orientation;
 use crate::media::picture::{Look, Picture};
 use crate::media::raw::{Developed, Developer, ForGpu};
 use crate::media::{filtering, hwaccel};
 
+#[path = "converting.rs"]
+mod converting;
 #[cfg(target_os = "macos")]
 #[path = "video+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]
 #[path = "video+linux.rs"]
 mod os;
+
+use converting::{Converting, Job, Keep};
 
 /// Decoded video kept ahead of the playhead, by memory.
 const VIDEO_QUEUE_BYTES: usize = 32 * 1024 * 1024;
@@ -154,6 +158,11 @@ pub(super) struct VideoDecoder {
     /// Gone on to a keyframe further on (`pass_to_keyframe`), none of its
     /// frames out yet.
     passing: bool,
+    /// Makes its frames decoded on the GPU into pictures on a thread of
+    /// its own (`Session::converts_apart`), started for the first; `Err`
+    /// where none could be had, after which they're made here, as they
+    /// are once it's gone.
+    apart: Option<Result<Converting, ()>>,
 }
 
 /// What decoding took from the keyframe before each of the packets
@@ -473,17 +482,7 @@ impl VideoDecoder {
             parameters,
             time_base: f64::from(stream.time_base),
             frame_duration,
-            pictures: Pictures {
-                show: Show {
-                    max_short_side,
-                    scaler: None,
-                    frames: os::Frames::default(),
-                },
-                downloaded: frame::Video::empty(),
-                composed: frame::Video::empty(),
-                composing: Composing::default(),
-                failed: false,
-            },
+            pictures: Pictures::new(max_short_side),
             decoded: frame::Video::empty(),
             developer: Developer::default(),
             develops_on_gpu,
@@ -517,6 +516,7 @@ impl VideoDecoder {
             in_flight: VecDeque::new(),
             latency: Duration::ZERO,
             passing: false,
+            apart: None,
         })
     }
 
@@ -868,6 +868,7 @@ impl VideoDecoder {
             layers.finish();
         }
         self.release(session);
+        self.converted();
         self.finished = true;
         session.shared.set_video_ended(session.serial);
     }
@@ -972,7 +973,7 @@ impl VideoDecoder {
     /// all at the end, as against waiting for room.
     fn drain(&mut self, session: &Session) -> bool {
         loop {
-            if self.ending && session.shared.queued_frames() >= self.max_queued_frames() {
+            if self.ending && self.queued(session.shared) >= self.max_queued_frames() {
                 return false;
             }
             match self.decoder.receive_frame(&mut self.decoded) {
@@ -1093,19 +1094,97 @@ impl VideoDecoder {
             self.release(session);
         } else {
             let look = Look::now();
+            if on_gpu && session.converts_apart {
+                let keep = self.keep_of(after, look, session);
+                let frame = reference(&self.decoded);
+                if let Some(converting) = self.apart(session)
+                    && let Some(frame) = frame
+                {
+                    let job = Job {
+                        frame,
+                        on_gpu,
+                        pts,
+                        timestamp,
+                        serial: session.serial,
+                        lead,
+                        look,
+                        keep,
+                    };
+                    // Made here where it's gone.
+                    if converting.convert(job) {
+                        return;
+                    }
+                }
+            }
             let keeps = self.keeps();
             self.pictures.show.frames.set_kept(keeps);
             if let Some(picture) = self.pictures.picture(&self.decoded, on_gpu, session) {
                 self.keep(pts, timestamp, &picture, after, look, session);
-                session.shared.push_frame(VideoFrame {
-                    pts,
-                    timestamp,
-                    serial: session.serial,
-                    picture,
-                    lead,
-                });
+                self.queue(
+                    VideoFrame {
+                        pts,
+                        timestamp,
+                        serial: session.serial,
+                        picture,
+                        lead,
+                    },
+                    session,
+                );
             }
         }
+    }
+
+    /// The thread its frames decoded on the GPU are made into pictures on
+    /// (`Session::converts_apart`), started for the first; none where it
+    /// can't be had.
+    fn apart(&mut self, session: &Session) -> Option<&Converting> {
+        if !session.converts_apart {
+            return None;
+        }
+        let max_short_side = self.pictures.show.max_short_side;
+        let apart = self.apart.get_or_insert_with(|| {
+            Converting::spawn(session.shared.clone(), session.name, max_short_side).ok_or(())
+        });
+        apart.as_ref().ok()
+    }
+
+    /// Whether it decodes on the GPU, for tests.
+    #[cfg(test)]
+    pub(super) fn on_hardware(&self) -> bool {
+        self.hardware.is_some()
+    }
+
+    /// Wait till the picture of the frame made apart last, if any, is
+    /// queued: before another's queued, so they go in order, and before
+    /// the queue's renumbered, carried over or said to have them all.
+    pub(super) fn converted(&self) {
+        if let Some(Ok(converting)) = &self.apart {
+            converting.wait();
+        }
+    }
+
+    /// How many frames are queued in `shared`, with the one made apart, if
+    /// any: what the queue's room is counted by.
+    pub(super) fn queued(&self, shared: &Shared) -> usize {
+        let apart = match &self.apart {
+            Some(Ok(converting)) => converting.in_flight(),
+            _ => 0,
+        };
+        shared.queued_frames() + apart
+    }
+
+    /// Give a grey frame at `pts` to be made apart, as one decoded on the
+    /// GPU is (`apart`), for tests.
+    #[cfg(test)]
+    pub(super) fn make_apart(&mut self, pts: f64, session: &Session) {
+        let converting = self.apart(session).expect("converting apart");
+        assert!(converting.convert(Job::grey(pts, session.serial)));
+    }
+
+    /// Queue `frame`, made here, after the one made apart, if any.
+    fn queue(&self, frame: VideoFrame, session: &Session) {
+        self.converted();
+        session.shared.push_frame(frame);
     }
 
     /// The frames made of the frame decoded, at `pts`, filtered as its
@@ -1159,7 +1238,7 @@ impl VideoDecoder {
         // decoder that is slower than real time still puts pictures on
         // screen.
         let late = pts + self.frame_duration < session.shared.clock().now();
-        if late && session.shared.queued_frames() > 0 {
+        if late && self.queued(session.shared) > 0 {
             Pass::Over
         } else {
             Pass::Shown
@@ -1174,13 +1253,16 @@ impl VideoDecoder {
             let frame = &filtered.frame;
             let on_gpu = hwaccel::is_hardware_frame(frame);
             if let Some(picture) = self.pictures.picture(frame, on_gpu, session) {
-                session.shared.push_frame(VideoFrame {
-                    pts: filtered.time,
-                    timestamp: frame.timestamp(),
-                    serial: session.serial,
-                    picture,
-                    lead,
-                });
+                self.queue(
+                    VideoFrame {
+                        pts: filtered.time,
+                        timestamp: frame.timestamp(),
+                        serial: session.serial,
+                        picture,
+                        lead,
+                    },
+                    session,
+                );
             }
         }
     }
@@ -1207,13 +1289,16 @@ impl VideoDecoder {
                 .and_then(|layer| self.pictures.composed(frame, on_gpu, &layer, session))
                 .or_else(|| self.pictures.picture(frame, on_gpu, session));
             if let Some(picture) = picture {
-                session.shared.push_frame(VideoFrame {
-                    pts: waiting.pts,
-                    timestamp: waiting.timestamp,
-                    serial: session.serial,
-                    picture,
-                    lead: waiting.lead,
-                });
+                self.queue(
+                    VideoFrame {
+                        pts: waiting.pts,
+                        timestamp: waiting.timestamp,
+                        serial: session.serial,
+                        picture,
+                        lead: waiting.lead,
+                    },
+                    session,
+                );
             }
         }
     }
@@ -1231,31 +1316,36 @@ impl VideoDecoder {
         look: Look,
         session: &Session,
     ) {
-        if !self.keeps() {
-            return;
-        }
-        let Some(keeping) = self.keeping.as_mut() else {
+        let Some(keep) = self.keep_of(after, look, session) else {
             return;
         };
-        let keeper = keeping.keeper.unwrap_or_else(|| Keeper {
-            seek: session.serial,
-            around: session.shared.clock().now(),
-        });
-        let made = Made {
-            pick: self.pick,
-            look,
-        };
-        let decoded = Decoded {
-            pts,
-            timestamp,
-            picture: picture.clone(),
-            duration: self.frame_duration,
-            after,
-        };
-        if !keeping.cache.keep(made, decoded, keeper) {
-            let far = (pts - keeper.around).abs();
+        let around = keep.keeper.around;
+        if !keep.keep(pts, timestamp, picture)
+            && let Some(keeping) = self.keeping.as_mut()
+        {
+            let far = (pts - around).abs();
             keeping.refused = Some(keeping.refused.map_or(far, |nearest| nearest.min(far)));
         }
+    }
+
+    /// Where the frame decoded, from the one at `after`, converted as
+    /// `look` says, is kept, if it's kept anywhere and that takes frames
+    /// now.
+    fn keep_of(&self, after: Option<f64>, look: Look, session: &Session) -> Option<Keep> {
+        let keeping = self.keeping.as_ref().filter(|k| k.cache.takes())?;
+        Some(Keep {
+            cache: keeping.cache.clone(),
+            made: Made {
+                pick: self.pick,
+                look,
+            },
+            keeper: keeping.keeper.unwrap_or_else(|| Keeper {
+                seek: session.serial,
+                around: session.shared.clock().now(),
+            }),
+            duration: self.frame_duration,
+            after,
+        })
     }
 
     /// Decode a single picture, used for embedded cover art.
@@ -1279,6 +1369,21 @@ fn reference(frame: &frame::Video) -> Option<frame::Video> {
 }
 
 impl Pictures {
+    /// Making pictures no more than `max_short_side` short.
+    fn new(max_short_side: Option<u32>) -> Self {
+        Self {
+            show: Show {
+                max_short_side,
+                scaler: None,
+                frames: os::Frames::default(),
+            },
+            downloaded: frame::Video::empty(),
+            composed: frame::Video::empty(),
+            composing: Composing::default(),
+            failed: false,
+        }
+    }
+
     /// Make a decoded frame drawable. One with alpha is copied back from
     /// the GPU, as the surfaces drawn from there have none.
     fn picture(
@@ -1287,6 +1392,8 @@ impl Pictures {
         on_gpu: bool,
         session: &Session,
     ) -> Option<Picture> {
+        #[cfg(test)]
+        std::thread::sleep(session.shared.slowed_converting());
         let show = &mut self.show;
         if on_gpu
             && !ffmpeg_safe::has_alpha(frame)
