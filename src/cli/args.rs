@@ -145,8 +145,8 @@ pub enum Command {
         /// replacing one. The current folder by default.
         #[arg(short, long, value_name = "PATH", value_hint = ValueHint::AnyPath)]
         output: Option<PathBuf>,
-        /// Tone map HDR by the video's own curves, Dolby Vision's or
-        /// HDR10+'s, where it has them, else by BT.2390's; or by one of
+        /// Tone map HDR by Auto, the file's dynamic curves, Dolby Vision's
+        /// or HDR10+'s, where it has them, else by BT.2390's; or by one of
         /// Plays' curves. As Settings → Video's tone mapping starts a block
         /// by default.
         #[arg(long, value_name = "CURVE")]
@@ -219,9 +219,10 @@ pub enum Command {
 /// Which curve HDR is tone mapped by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ToneMapping {
-    /// The video's own, Dolby Vision's or HDR10+'s, where it has them;
-    /// else BT.2390's.
-    Video,
+    /// Auto: the file's dynamic curves, Dolby Vision's or HDR10+'s, where
+    /// it has them; else BT.2390's. `video` is the old name.
+    #[value(alias = "video")]
+    Auto,
     /// ITU-R BT.2390's.
     Bt2390,
     /// SMPTE ST 2094-10's, Dolby Vision's without its metadata, with 100
@@ -238,7 +239,7 @@ impl ToneMapping {
     /// As a block tone maps.
     pub fn tone(self) -> Tone {
         match self {
-            Self::Video => Tone::Own,
+            Self::Auto => Tone::Auto,
             Self::Bt2390 => Tone::Curve(ToneCurve::Bt2390),
             Self::DolbyStatic => Tone::Curve(ToneCurve::DolbyStatic),
             Self::DolbyStatic203 => Tone::Curve(ToneCurve::DolbyStatic203),

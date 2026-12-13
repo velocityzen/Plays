@@ -122,11 +122,12 @@ impl ShotCurve {
         }
     }
 
-    /// `frame`'s, as its RPU gives it, if it gives a shot's level 1 and
-    /// the frame isn't HLG, which Dolby Vision's curves aren't for. Level
-    /// 2's trims come before level 8's for the same display, whose peak
-    /// level 8 names by number: a preset's, else as a level 10 of that
-    /// number says.
+    /// `frame`'s, as its RPU gives it, if it gives a usable shot's level 1
+    /// and the frame isn't HLG, which Dolby Vision's curves aren't for.
+    /// Unusable is a brightest at or under 1 nit (`usable_shot`): that
+    /// only clamps the picture into near-black. Level 2's trims come
+    /// before level 8's for the same display, whose peak level 8 names by
+    /// number: a preset's, else as a level 10 of that number says.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         if Transfer::of(frame) == Some(Transfer::Hlg) {
             return None;
@@ -175,12 +176,23 @@ impl ShotCurve {
             })
         });
         let trims: Vec<Trim> = level2.chain(level8).collect();
-        Some(Self::new(
+        let curve = Self::new(
             [level1.min_pq, level1.avg_pq, level1.max_pq],
             level3,
             rpu.color.source_max_pq,
             &trims,
-        ))
+        );
+        Self::usable_shot(&curve).then_some(curve)
+    }
+
+    /// Whether the shot's brightest, level 3's offset included, is above
+    /// 1 nit. At or under that, level 1 says nothing usable: `fit` clamps
+    /// every brighter pixel into that near-zero range and crushes title
+    /// cards to black (#10). A shot of no light says nothing, as
+    /// `rpu_peak` has it. A real shot of about 110 nits still stands. Not
+    /// the 203-nit floor `scene_peak` uses, which would drop those shots.
+    fn usable_shot(curve: &Self) -> bool {
+        curve.signals()[2] > pq_signal(1.0) as f32
     }
 
     /// Its trims, the dimmest display first.

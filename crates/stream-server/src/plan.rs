@@ -117,8 +117,8 @@ pub struct Plan {
     /// What's done to the picture as it's re-encoded.
     pub adjustments: Option<Adjustments>,
     /// How HDR is fitted to SDR as it's re-encoded, as the request asks:
-    /// by the video's own curves only where PQ is so fitted; as by default
-    /// where nothing is.
+    /// by Auto, the file's dynamic curves, only where PQ is so fitted; as
+    /// by default where nothing is.
     pub tone: ToneMapping,
     /// What's done to the video's frames as it's re-encoded, as the request
     /// asks: deinterlaced, each field a frame, where they're interlaced;
@@ -483,8 +483,9 @@ fn delivery(
 }
 
 /// How `video` is fitted to SDR as `asked`: where it's HDR re-encoded to
-/// SDR, by one of Plays' curves, and by the video's own only where it's PQ,
-/// as HDR10+'s curves and Dolby Vision's fit it (HDR10, Dolby Vision's
+/// SDR, by one of Plays' curves, and by Auto, the file's dynamic curves,
+/// only where it's PQ, as HDR10+'s curves and Dolby Vision's fit it
+/// (HDR10, Dolby Vision's
 /// HDR10 base layer, or its IPT reshaped); as by default where nothing is
 /// fitted, so that asking otherwise changes nothing.
 fn fitted_tone(media: &MediaInfo, video: Option<&VideoPlan>, asked: ToneMapping) -> ToneMapping {

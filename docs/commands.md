@@ -1932,7 +1932,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Tone Mapping
 
-`block.video.next_tone_mapping`: Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.
+`block.video.next_tone_mapping`: Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.
 
 - Acts on a block.
 - Keys: B
@@ -1942,7 +1942,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Tone Mapping
 
-`block.video.previous_tone_mapping`: Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.
+`block.video.previous_tone_mapping`: Fit HDR to the screen by the curve before: Plays' in turn back to Auto.
 
 - Acts on a block.
 - Keys: ⇧B
@@ -1952,11 +1952,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Tone Mapping
 
-`block.video.set_tone_mapping`: Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+`block.video.set_tone_mapping`: Fit HDR to the screen by Auto, the file's dynamic curves, where it has them, or by one of Plays'.
 
 - Acts on a block.
 - Arguments:
-  - `curve` (one of video, bt2390, dolby-static, dolby-static-203, reinhard): `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the file's dynamic curves, where it has them, else BT.2390's; or one of Plays' curves. `video` is the old name of `auto`.
 - Returns: nothing.
 - Events: none.
 
@@ -2203,11 +2203,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Tone Mapping in Window
 
-`window.video.set_tone_mapping`: Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+`window.video.set_tone_mapping`: Fit the HDR of every file in the window to the screen by Auto, its dynamic curves, where it has them, or by one of Plays'.
 
 - Acts on every block in a window.
 - Arguments:
-  - `curve` (one of video, bt2390, dolby-static, dolby-static-203, reinhard): `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the file's dynamic curves, where it has them, else BT.2390's; or one of Plays' curves. `video` is the old name of `auto`.
 - Returns: nothing.
 - Events: none.
 
@@ -2454,11 +2454,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Tone Mapping in Every Window
 
-`app.video.set_tone_mapping`: Fit the HDR of every file in every window to the screen by its video's own curves, where it has them, or by one of Plays'.
+`app.video.set_tone_mapping`: Fit the HDR of every file in every window to the screen by Auto, its dynamic curves, where it has them, or by one of Plays'.
 
 - Acts on every block in every window.
 - Arguments:
-  - `curve` (one of video, bt2390, dolby-static, dolby-static-203, reinhard): `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the file's dynamic curves, where it has them, else BT.2390's; or one of Plays' curves. `video` is the old name of `auto`.
 - Returns: nothing.
 - Events: none.
 

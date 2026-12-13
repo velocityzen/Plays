@@ -92,7 +92,7 @@ pub const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
 pub const SHOT_CURVE_ATTACHMENT: &str = "PlaysShotCurve";
 /// The pixel buffer attachment (a `CFNumber` of `gpui::ToneCurve::number`)
 /// with which of Plays' curves vendor/gpui tone maps an HDR surface by
-/// where neither of its video's own does. Matches `TONE_CURVE_ATTACHMENT`
+/// where neither of the file's dynamic curves does. Matches `TONE_CURVE_ATTACHMENT`
 /// in its metal_renderer.rs.
 pub const TONE_CURVE_ATTACHMENT: &str = "PlaysToneCurve";
 
@@ -152,7 +152,7 @@ pub struct Surface {
 // writes to the pixels once they're decoded, uploaded or transferred, nor
 // to their attachments, set as they're made, before they're shared. Those
 // written later are written on the main thread alone, and CoreVideo locks
-// attachments: the gamma, the video's own curves and Plays' curve, by
+// attachments: the gamma, the file's dynamic curves and Plays' curve, by
 // `for_drawing`, only when they changed since it was made, as it paints,
 // which stops while Picture in Picture hands the buffer to AVKit; and the
 // clean aperture, by Picture in Picture's scaler (`Scaler::scale` in

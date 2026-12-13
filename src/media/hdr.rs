@@ -29,7 +29,7 @@ pub use ::hdr::{
 use super::picture::{self, bgra_rows};
 
 /// HDR10+'s curve for `frame`'s scene, if it gives one and HDR is tone
-/// mapped by its video's own curves (`picture::tone_mapping`).
+/// mapped by Auto, the file's dynamic curves (`picture::tone_mapping`).
 pub fn scene_curve(frame: &frame::Video) -> Option<SceneCurve> {
     picture::tone_mapping()
         .own
@@ -56,7 +56,7 @@ pub fn attach_scene_curve(frame: &mut frame::Video, curve: &SceneCurve) -> Resul
 }
 
 /// Dolby Vision's curve for `frame`'s shot, if its RPU gives one and HDR
-/// is tone mapped by its video's own curves (`picture::tone_mapping`).
+/// is tone mapped by Auto, the file's dynamic curves (`picture::tone_mapping`).
 pub fn shot_curve(frame: &frame::Video) -> Option<ShotCurve> {
     picture::tone_mapping()
         .own
@@ -65,7 +65,7 @@ pub fn shot_curve(frame: &frame::Video) -> Option<ShotCurve> {
 }
 
 /// What `frame` is, as `picture::offer` tells its block: SDR, or HDR, and
-/// which of its video's own curves it comes with: Dolby Vision's, else
+/// which of the file's dynamic curves it comes with: Dolby Vision's, else
 /// HDR10+'s.
 pub fn offered(frame: &frame::Video, dolby_vision: bool) -> picture::Offered {
     use picture::Offered;

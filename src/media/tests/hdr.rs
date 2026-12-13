@@ -60,7 +60,7 @@ fn sample_curve() -> SceneCurve {
     SceneCurve::new(500.0, 5638.2, [40.0 / 4095.0, 76.0 / 4095.0], &anchors).unwrap()
 }
 
-/// As a block not following its video's own curves converts pictures.
+/// As a block not following Auto, the file's dynamic curves, converts pictures.
 fn not_following<T>(convert: impl FnOnce() -> T) -> T {
     let tone = ToneMapping {
         own: false,

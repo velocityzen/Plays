@@ -315,9 +315,9 @@ impl Block {
         self.tone().mapping()
     }
 
-    /// Tone map HDR by the next curve (`back`, the one before): from the
-    /// video's own to each of Plays' in turn, then back to its own; where
-    /// the video has none, its own is BT.2390's. The reel rolls to it.
+    /// Tone map HDR by the next curve (`back`, the one before): from Auto
+    /// to each of Plays' in turn, then back to Auto; where the file has no
+    /// dynamic curves, Auto is BT.2390's. The reel rolls to it.
     pub fn step_tone_mapping(&mut self, back: bool, cx: &mut Context<Self>) {
         match self.tone().step(self.tone.offered(), back) {
             Some(tone) => self.set_tone_rolling(tone, Roll::going(back), cx),

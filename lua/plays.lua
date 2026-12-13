@@ -1672,7 +1672,7 @@ do
 
   ---**Tone Mapping in Every Window**
   ---
-  ---Fit the HDR of every file in every window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---Fit the HDR of every file in every window to the screen by Auto, its dynamic curves, where it has them, or by one of Plays'.
   ---@param args plays.app.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2861,7 +2861,7 @@ do
 
   ---**Next Tone Mapping**
   ---
-  ---Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.
+  ---Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2869,7 +2869,7 @@ do
 
   ---**Previous Tone Mapping**
   ---
-  ---Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.
+  ---Fit HDR to the screen by the curve before: Plays' in turn back to Auto.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2877,7 +2877,7 @@ do
 
   ---**Tone Mapping**
   ---
-  ---Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+  ---Fit HDR to the screen by Auto, the file's dynamic curves, where it has them, or by one of Plays'.
   ---@param args plays.block.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4028,7 +4028,7 @@ do
 
   ---**Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---Fit the HDR of every file in the window to the screen by Auto, its dynamic curves, where it has them, or by one of Plays'.
   ---@param args plays.window.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4963,21 +4963,21 @@ do
 
   ---**Next Tone Mapping**
   ---
-  ---Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.
+  ---Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_tone_mapping() end
 
   ---**Previous Tone Mapping**
   ---
-  ---Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.
+  ---Fit HDR to the screen by the curve before: Plays' in turn back to Auto.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_tone_mapping() end
 
   ---**Tone Mapping**
   ---
-  ---Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+  ---Fit HDR to the screen by Auto, the file's dynamic curves, where it has them, or by one of Plays'.
   ---@param args plays.Block.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6098,7 +6098,7 @@ do
 
   ---**Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---Fit the HDR of every file in the window to the screen by Auto, its dynamic curves, where it has them, or by one of Plays'.
   ---@param args plays.Window.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6759,7 +6759,7 @@ end
 ---@class plays.block.video.set_crop.Args: plays.Block.video.set_crop.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_tone_mapping.Args
----@field curve "video"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `auto` for the file's dynamic curves, where it has them, else BT.2390's; or one of Plays' curves. `video` is the old name of `auto`.
 
 ---@class plays.block.video.set_tone_mapping.Args: plays.Block.video.set_tone_mapping.Args, plays.OnBlock
 
@@ -6789,7 +6789,7 @@ end
 ---@class plays.window.video.set_crop.Args: plays.Window.video.set_crop.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_tone_mapping.Args
----@field curve "video"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `auto` for the file's dynamic curves, where it has them, else BT.2390's; or one of Plays' curves. `video` is the old name of `auto`.
 
 ---@class plays.window.video.set_tone_mapping.Args: plays.Window.video.set_tone_mapping.Args, plays.OnWindow
 
@@ -6813,7 +6813,7 @@ end
 ---@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape; none for no crop.
 
 ---@class plays.app.video.set_tone_mapping.Args
----@field curve "video"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `auto` for the file's dynamic curves, where it has them, else BT.2390's; or one of Plays' curves. `video` is the old name of `auto`.
 
 ---@class plays.app.video.set_upscaling.Args
 ---@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.

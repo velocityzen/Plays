@@ -125,13 +125,21 @@ fn on_a_trims_own_display_the_trims_are_its_own(tc: TestCase) {
     }
 }
 
+/// A curve put on a frame comes back, unless its brightest is at or under
+/// 1 nit: then `of` gives none, so Auto falls back instead of crushing
+/// the picture (#10).
 #[hegel::test]
 fn a_frame_gives_back_any_curve_put_on_it(tc: TestCase) {
     let curve = curve(&tc);
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
     frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
     assert!(curve.attach(&mut frame));
-    assert_eq!(ShotCurve::of(&frame), Some(curve));
+    let back = ShotCurve::of(&frame);
+    if ShotCurve::usable_shot(&curve) {
+        assert_eq!(back, Some(curve));
+    } else {
+        assert_eq!(back, None);
+    }
 }
 
 #[hegel::test]

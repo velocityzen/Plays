@@ -143,7 +143,7 @@ pub const VISUALIZERS: [(Visualizer, &str); 2] =
 
 /// Plays' tone curves, by short names.
 pub const TONE_MAPPINGS: [(Tone, &str); 5] = [
-    (Tone::Own, "Video"),
+    (Tone::Auto, "Auto"),
     (Tone::Curve(ToneCurve::Bt2390), "BT.2390"),
     (Tone::Curve(ToneCurve::DolbyStatic), "Dolby"),
     (Tone::Curve(ToneCurve::DolbyStatic203), "Dolby 203"),

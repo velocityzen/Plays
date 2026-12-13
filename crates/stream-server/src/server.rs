@@ -60,8 +60,8 @@ pub struct CastRequest {
     /// What's done to the picture, where the video can be re-encoded for
     /// it.
     pub adjustments: Option<Adjustments>,
-    /// How HDR is fitted to SDR as it's re-encoded: by the video's own
-    /// curves, where it gives them and this says (Dolby Vision's for each
+    /// How HDR is fitted to SDR as it's re-encoded: by Auto, the file's
+    /// dynamic curves, where it gives them and this says (Dolby Vision's for each
     /// shot, with its trims, else HDR10+'s for each scene), else by one of
     /// Plays' curves.
     pub tone: ToneMapping,

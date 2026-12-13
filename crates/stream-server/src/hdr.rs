@@ -94,9 +94,9 @@ pub(crate) struct Converter {
     from_rgb: Option<Scaler>,
     /// Converts the rows.
     mapper: TvMapper,
-    /// How HDR is fitted to SDR: by the video's own curves, where it gives
-    /// them and this says (Dolby Vision's for each shot, else HDR10+'s for
-    /// each scene), else by one of Plays'.
+    /// How HDR is fitted to SDR: by Auto, the file's dynamic curves, where
+    /// it gives them and this says (Dolby Vision's for each shot, else
+    /// HDR10+'s for each scene), else by one of Plays'.
     tone: ToneMapping,
     /// Dolby Vision's samples, reshaped into `rgb`.
     planes: frame::Video,
@@ -107,8 +107,8 @@ pub(crate) struct Converter {
 unsafe impl Send for Converter {}
 
 impl Default for Converter {
-    /// Fitting HDR to SDR by the video's own curves, else by Plays' first,
-    /// till `set_tone` says otherwise.
+    /// Fitting HDR to SDR by Auto, the file's dynamic curves, else by
+    /// Plays' first, till `set_tone` says otherwise.
     fn default() -> Self {
         let mut converter = Self {
             to_work: None,

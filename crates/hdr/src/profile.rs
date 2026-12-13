@@ -1,6 +1,6 @@
-//! The crate's own tone curves, which fit HDR to a screen where its video gives
-//! no curves of its own or they aren't followed (`ToneCurve`), and which
-//! of them, or the video's own, pictures are fitted by (`ToneMapping`).
+//! The crate's own tone curves, which fit HDR to a screen where the file gives
+//! no dynamic curves or they aren't followed (`ToneCurve`), and which
+//! of them, or Auto, pictures are fitted by (`ToneMapping`).
 //! vendor/gpui works out the same shader parameters (`ToneCurve` there),
 //! which the workspace's tests check to the bit.
 
@@ -106,9 +106,9 @@ impl ToneCurve {
     }
 }
 
-/// How pictures' HDR is fitted to a screen: by their video's own curves,
-/// where it gives them and `own` says (Dolby Vision's for each shot, else
-/// HDR10+'s for each scene), else by `curve`.
+/// How pictures' HDR is fitted to a screen: by Auto, the file's dynamic
+/// curves, where it gives them and `own` says (Dolby Vision's for each
+/// shot, else HDR10+'s for each scene), else by `curve`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ToneMapping {
     pub own: bool,
@@ -116,7 +116,7 @@ pub struct ToneMapping {
 }
 
 impl Default for ToneMapping {
-    /// The video's own curves, else BT.2390.
+    /// Auto, the file's dynamic curves, else BT.2390.
     fn default() -> Self {
         Self {
             own: true,

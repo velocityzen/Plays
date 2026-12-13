@@ -105,8 +105,8 @@ fn what_cant_be_done_is_said() {
     assert!(missing.err.contains("missing.mkv"), "{}", missing.err);
 }
 
-/// Dolby Vision's own curve and trims for its shot, or each of Plays'
-/// curves, as asked, each its own picture: its own by default, as a block
+/// Auto, Dolby Vision's curve and trims for its shot, or each of Plays'
+/// curves, as asked, each its own picture: Auto by default, as a block
 /// has it at first.
 #[test]
 fn hdr_is_tone_mapped_by_the_videos_own_curves_or_each_of_plays_as_asked() {
@@ -124,7 +124,7 @@ fn hdr_is_tone_mapped_by_the_videos_own_curves_or_each_of_plays_as_asked() {
         image::open(out).unwrap().to_rgb8()
     };
     let curves = [
-        "video",
+        "auto",
         "bt2390",
         "dolby-static",
         "dolby-static-203",
@@ -139,7 +139,7 @@ fn hdr_is_tone_mapped_by_the_videos_own_curves_or_each_of_plays_as_asked() {
             assert!(picture != other, "{} and {by} alike", curves[at]);
         }
     }
-    assert!(take("default", &[]) == taken[0], "not the video's own");
+    assert!(take("default", &[]) == taken[0], "not Auto");
 }
 
 #[test]

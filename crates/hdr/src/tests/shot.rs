@@ -133,6 +133,50 @@ fn a_frame_without_a_shots_level_1_or_in_hlg_gives_none() {
     );
 }
 
+/// Level 1 whose brightest is at or under 1 nit is unusable: `fit` would
+/// clamp the picture into near-black and crush title cards (#10). About
+/// 110 nits (code 2120) and 237 nits (code 2444) still give a curve.
+/// `profile5`'s mastering peak is 3079.
+#[test]
+fn a_level_1_at_or_under_1_nit_gives_none() {
+    let frame = |max_pq| {
+        rpu_frame(
+            TransferCharacteristic::SMPTE2084,
+            &[
+                Block::L1(sys::DmLevel1 {
+                    min_pq: 0,
+                    max_pq,
+                    avg_pq: 0,
+                }),
+                Block::L3(sys::DmLevel3 {
+                    min_pq_offset: 2048,
+                    max_pq_offset: 2048,
+                    avg_pq_offset: 2048,
+                }),
+            ],
+        )
+    };
+    for max_pq in [0, 4] {
+        assert_eq!(ShotCurve::of(&frame(max_pq)), None, "{max_pq}");
+    }
+    for max_pq in [2120, 2444] {
+        let curve = ShotCurve::of(&frame(max_pq)).unwrap_or_else(|| panic!("{max_pq}"));
+        assert!(close(curve.signals()[2], f32::from(max_pq) / 4095.0, 1e-6));
+    }
+}
+
+/// The crush is the fit, not only the gate: a brightest of 4 codes takes
+/// ~237 nits to black; a brightest of ~110 nits leaves that light on the
+/// order of the screen's white.
+#[test]
+fn a_near_black_level_1_crushes_a_title_and_a_real_shot_does_not() {
+    let title = 237.0 / 203.0;
+    let crushed = fit([0.0, 0.0, 4.0 / 4095.0], 3079.0 / 4095.0, &[], 100.0).light(title);
+    assert!(crushed < 0.02, "{crushed}");
+    let kept = fit([0.0, 0.0, 2120.0 / 4095.0], 3079.0 / 4095.0, &[], 100.0).light(title);
+    assert!(kept > 0.5 && kept < 2.0, "{kept}");
+}
+
 #[test]
 fn a_curve_put_on_a_frame_is_as_big_as_ffmpegs_rpu() {
     let mut frame = frame_of(TransferCharacteristic::SMPTE2084);

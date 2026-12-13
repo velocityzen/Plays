@@ -345,9 +345,9 @@ impl VideoEncoder {
         self.layer = Layer::over(picture);
     }
 
-    /// Fit HDR to SDR as `tone` says: by the video's own curves, where it
-    /// gives them and that says (Dolby Vision's for each shot, with its
-    /// trims, else HDR10+'s for each scene), else by one of Plays'.
+    /// Fit HDR to SDR as `tone` says: by Auto, the file's dynamic curves,
+    /// where it gives them and that says (Dolby Vision's for each shot,
+    /// with its trims, else HDR10+'s for each scene), else by one of Plays'.
     pub fn set_tone(&mut self, tone: ToneMapping) {
         self.tone = tone;
     }

@@ -82,6 +82,17 @@ fn a_curve_needs_anchors_a_knee_under_the_peak_and_peaks() {
     assert_eq!(near_black.knee, [0.0, 0.0]);
 }
 
+/// A title frame's HDR10+ peaks at SDR white (203 nits, `scene_peak`'s
+/// floor), so it fits under the screen and isn't applied. Auto falls
+/// through it to BT.2390.
+#[test]
+fn a_title_scenes_curve_fits_no_screen() {
+    let anchors: Vec<f32> = (1..=9).map(|i| i as f32 / 10.0).collect();
+    let curve = SceneCurve::new(400.0, 203.0, [0.0, 0.0], &anchors).unwrap();
+    assert_eq!(curve.fitted(203.0), None);
+    assert_eq!(curve.fitted(1000.0), None);
+}
+
 #[test]
 fn a_scene_under_the_screens_peak_is_shown_as_it_is() {
     let curve = sample();

@@ -124,10 +124,10 @@ fn curve_of_bits(bits: u8) -> Option<ToneCurve> {
 /// then as B and Shift+B pick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
-    /// By its video's own curves (Dolby Vision's for each shot, else
-    /// HDR10+'s for each scene), where it gives them, else by BT.2390's.
+    /// Auto: the file's dynamic curves (Dolby Vision's for each shot, else
+    /// HDR10+'s for each scene), where it gives them, else BT.2390's.
     #[default]
-    Own,
+    Auto,
     /// By one of Plays' curves.
     Curve(ToneCurve),
 }
@@ -136,37 +136,38 @@ impl Tone {
     /// How it fits pictures now.
     pub fn mapping(self) -> ToneMapping {
         match self {
-            Self::Own => ToneMapping::default(),
+            Self::Auto => ToneMapping::default(),
             Self::Curve(curve) => ToneMapping { own: false, curve },
         }
     }
 
-    /// The video's own, or a curve's key (`ToneCurve::key`), as commands
-    /// and settings name it.
+    /// Auto, or a curve's key (`ToneCurve::key`), as commands and settings
+    /// name it.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Own => "video",
+            Self::Auto => "auto",
             Self::Curve(curve) => curve.key(),
         }
     }
 
-    /// The one `key` names.
+    /// The one `key` names. `"video"` is Auto, as settings saved before
+    /// the rename.
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "video" => Some(Self::Own),
+            "auto" | "video" => Some(Self::Auto),
             key => ToneCurve::from_key(key).map(Self::Curve),
         }
     }
 
-    /// Every one, the video's own first, then Plays' curves in turn.
+    /// Every one, Auto first, then Plays' curves in turn.
     pub fn all() -> impl Iterator<Item = Self> {
-        std::iter::once(Self::Own).chain(ToneCurve::ALL.map(Self::Curve))
+        std::iter::once(Self::Auto).chain(ToneCurve::ALL.map(Self::Curve))
     }
 
     /// The ones H goes through for pictures `offered` as they are, in
-    /// turn: the video's own, then Plays' curves, but BT.2390's where the
-    /// video's own is BT.2390's, as it has none. None for SDR, which isn't
-    /// tone mapped.
+    /// turn: Auto, then Plays' curves, but BT.2390's where Auto is
+    /// BT.2390's, as the file has no dynamic curves. None for SDR, which
+    /// isn't tone mapped.
     pub fn cycle(offered: Offered) -> Vec<Self> {
         if !offered.is_hdr() {
             return Vec::new();
@@ -177,13 +178,13 @@ impl Tone {
             .collect()
     }
 
-    /// Where it is in `cycle`: BT.2390's where the video's own is, as the
-    /// video has none.
+    /// Where it is in `cycle`: BT.2390's where Auto is, as the file has
+    /// no dynamic curves.
     pub fn place(self, cycle: &[Self]) -> Option<usize> {
         let found = |tone: Self| cycle.iter().position(|&each| each == tone);
         found(self).or_else(|| {
             (self == Self::Curve(ToneCurve::default()))
-                .then(|| found(Self::Own))
+                .then(|| found(Self::Auto))
                 .flatten()
         })
     }
@@ -199,19 +200,20 @@ impl Tone {
     }
 
     /// Its name, as the reel says it, for pictures `offered` as they are:
-    /// a curve's, or the video's, with whose its own curves are, or that it
-    /// has none and BT.2390's fit it.
+    /// a curve's, or Auto's, with whose dynamic curves the file has, or
+    /// that it has none and BT.2390's fit it.
     pub fn label(self, offered: Offered) -> String {
         match (self, offered.own_curves()) {
             (Self::Curve(curve), _) => curve.name().to_owned(),
-            (Self::Own, Some(whose)) => format!("Video ({whose})"),
-            (Self::Own, None) => format!("Video (none, so {})", ToneCurve::default().name()),
+            (Self::Auto, Some(whose)) => format!("Auto ({whose})"),
+            (Self::Auto, None) => format!("Auto (none, so {})", ToneCurve::default().name()),
         }
     }
 
     fn bits(self) -> u8 {
         match self {
-            Self::Own => 0,
+            // 0, as before the rename from Video, so a saved bit stays Auto.
+            Self::Auto => 0,
             Self::Curve(curve) => curve_bits(curve) + 1,
         }
     }
@@ -219,7 +221,7 @@ impl Tone {
     fn of_bits(bits: u8) -> Self {
         bits.checked_sub(1)
             .and_then(curve_of_bits)
-            .map_or(Self::Own, Self::Curve)
+            .map_or(Self::Auto, Self::Curve)
     }
 }
 
@@ -238,7 +240,7 @@ impl<'de> serde::Deserialize<'de> for Tone {
 }
 
 /// What the pictures a player converts lately are: SDR, or HDR, and which
-/// of their video's own curves they come with, if any.
+/// of the file's dynamic curves they come with, if any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Offered {
@@ -309,7 +311,8 @@ impl SharedTone {
 
 /// How HDR is tone mapped as it's converted on this thread: as `looking`
 /// says; else as the block whose decoder thread it is says (`SharedTone`);
-/// else by its video's own curves, where it gives them, else by BT.2390's.
+/// else by Auto, the file's dynamic curves, where it gives them, else by
+/// BT.2390's.
 pub fn tone_mapping() -> ToneMapping {
     if let Some(look) = OWN_LOOK.get() {
         return look.tone;

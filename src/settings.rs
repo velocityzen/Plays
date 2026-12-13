@@ -826,8 +826,8 @@ pub struct Settings {
     /// Gamma for HDR video (Dolby Vision included).
     pub hdr_gamma: f32,
     /// How blocks tone map HDR at first, every open one too as it changes:
-    /// by the video's own curves, where it has them, else BT.2390's; or by
-    /// one of Plays'. B and Shift+B change it in each.
+    /// by Auto, the file's dynamic curves, where it has them, else
+    /// BT.2390's; or by one of Plays'. B and Shift+B change it in each.
     pub tone_mapping: Tone,
     /// What shows where video is see-through.
     pub transparency: Transparency,
@@ -897,7 +897,7 @@ impl Default for Settings {
             screensaver_minutes: 5,
             sdr_gamma: 1.0,
             hdr_gamma: 1.0,
-            tone_mapping: Tone::Own,
+            tone_mapping: Tone::Auto,
             transparency: Transparency::Checkerboard,
             transparency_color: Rgb(0x000000),
             subtitles: SubtitleStyle::default(),

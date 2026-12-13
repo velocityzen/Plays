@@ -35,4 +35,9 @@ fn tone_mapping_is_named_as_commands_name_it() {
         assert_eq!(named, Ok(tone), "{}", tone.key());
     }
     assert_eq!(ToneMapping::value_variants().len(), Tone::all().count());
+    // `video` is the old name of Auto.
+    assert_eq!(
+        ToneMapping::from_str("video", false).map(ToneMapping::tone),
+        Ok(Tone::Auto)
+    );
 }

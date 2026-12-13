@@ -115,7 +115,7 @@ fn a_thread_looks_as_its_own_look_says_while_it_does() {
 #[test]
 fn a_decoder_thread_follows_its_blocks_tone_and_says_what_it_sees() {
     let block = SharedTone::default();
-    assert_eq!(block.get(), Tone::Own);
+    assert_eq!(block.get(), Tone::Auto);
     let (decoder, picked) = (block.clone(), Tone::Curve(ToneCurve::Reinhard));
     let seen = thread::spawn(move || {
         decoder.follow();
@@ -126,7 +126,7 @@ fn a_decoder_thread_follows_its_blocks_tone_and_says_what_it_sees() {
     })
     .join()
     .unwrap();
-    assert_eq!(seen.0, Tone::Own.mapping());
+    assert_eq!(seen.0, Tone::Auto.mapping());
     assert!(seen.0.own);
     assert_eq!(
         seen.1,
@@ -155,11 +155,14 @@ fn a_blocks_tone_is_named_as_commands_and_settings_name_it() {
     }
     assert_eq!(Tone::all().count(), 5);
     assert_eq!(Tone::from_key("plays"), None);
+    assert_eq!(Tone::from_key("video"), Some(Tone::Auto));
+    assert_eq!(serde_json::from_str::<Tone>("\"video\"").unwrap(), Tone::Auto);
+    assert_eq!(serde_json::to_string(&Tone::Auto).unwrap(), "\"auto\"");
     assert!(serde_json::from_str::<Tone>("\"reinhard-0.5\"").is_err());
-    assert_eq!(Tone::of_bits(200), Tone::Own);
-    // The video's own falls back on BT.2390's.
+    assert_eq!(Tone::of_bits(200), Tone::Auto);
+    // Auto falls back on BT.2390's.
     assert_eq!(
-        Tone::Own.mapping(),
+        Tone::Auto.mapping(),
         ToneMapping {
             own: true,
             curve: ToneCurve::Bt2390
@@ -167,8 +170,8 @@ fn a_blocks_tone_is_named_as_commands_and_settings_name_it() {
     );
 }
 
-/// H goes from a video's own curves through each of Plays' and back to
-/// them; where it has none, its own is BT.2390's, which isn't gone through
+/// H goes from Auto through each of Plays' and back to it; where the file
+/// has no dynamic curves, Auto is BT.2390's, which isn't gone through
 /// twice; Shift+B goes the other way; SDR isn't tone mapped.
 #[test]
 fn h_goes_round_the_videos_own_and_plays_curves_and_shift_h_back() {
@@ -177,41 +180,41 @@ fn h_goes_round_the_videos_own_and_plays_curves_and_shift_h_back() {
     for offered in [Offered::Hdr10Plus, Offered::DolbyVision] {
         let cycle = Tone::cycle(offered);
         assert_eq!(cycle, Tone::all().collect::<Vec<_>>(), "{offered:?}");
-        let mut tone = Tone::Own;
+        let mut tone = Tone::Auto;
         for (at, &expected) in cycle.iter().enumerate() {
             assert_eq!(tone, expected, "{offered:?} {at}");
             tone = tone.step(offered, false).unwrap();
         }
-        assert_eq!(tone, Tone::Own, "{offered:?}");
-        assert_eq!(Tone::Own.step(offered, true), Some(reinhard));
-        assert_eq!(bt2390.step(offered, true), Some(Tone::Own));
+        assert_eq!(tone, Tone::Auto, "{offered:?}");
+        assert_eq!(Tone::Auto.step(offered, true), Some(reinhard));
+        assert_eq!(bt2390.step(offered, true), Some(Tone::Auto));
     }
     let cycle = Tone::cycle(Offered::Hdr);
     assert_eq!(cycle.len(), ToneCurve::ALL.len());
-    assert_eq!(cycle[0], Tone::Own);
+    assert_eq!(cycle[0], Tone::Auto);
     assert!(!cycle.contains(&bt2390));
     assert_eq!(bt2390.place(&cycle), Some(0));
     assert_eq!(
-        Tone::Own.step(Offered::Hdr, false),
+        Tone::Auto.step(Offered::Hdr, false),
         Some(Tone::Curve(ToneCurve::DolbyStatic))
     );
     assert_eq!(
         bt2390.step(Offered::Hdr, false),
-        Tone::Own.step(Offered::Hdr, false)
+        Tone::Auto.step(Offered::Hdr, false)
     );
-    assert_eq!(Tone::Own.step(Offered::Hdr, true), Some(reinhard));
-    assert_eq!(reinhard.step(Offered::Hdr, false), Some(Tone::Own));
+    assert_eq!(Tone::Auto.step(Offered::Hdr, true), Some(reinhard));
+    assert_eq!(reinhard.step(Offered::Hdr, false), Some(Tone::Auto));
     assert_eq!(Tone::cycle(Offered::Sdr), []);
-    assert_eq!(Tone::Own.step(Offered::Sdr, false), None);
+    assert_eq!(Tone::Auto.step(Offered::Sdr, false), None);
     assert_eq!(reinhard.step(Offered::Sdr, true), None);
 }
 
 #[test]
-fn the_reel_names_whose_curves_or_says_the_video_has_none() {
-    let video = |offered| Tone::Own.label(offered);
-    assert_eq!(video(Offered::DolbyVision), "Video (Dolby Vision)");
-    assert_eq!(video(Offered::Hdr10Plus), "Video (HDR10+)");
-    assert_eq!(video(Offered::Hdr), "Video (none, so BT.2390)");
+fn the_reel_names_whose_curves_or_says_the_file_has_none() {
+    let auto = |offered| Tone::Auto.label(offered);
+    assert_eq!(auto(Offered::DolbyVision), "Auto (Dolby Vision)");
+    assert_eq!(auto(Offered::Hdr10Plus), "Auto (HDR10+)");
+    assert_eq!(auto(Offered::Hdr), "Auto (none, so BT.2390)");
     let reinhard = Tone::Curve(ToneCurve::Reinhard);
     assert_eq!(reinhard.label(Offered::DolbyVision), "Reinhard");
 }
