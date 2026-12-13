@@ -296,7 +296,9 @@ fn picking_how_panels_show_the_video_sets_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn music_mode_picks_the_visualizer_and_whether_the_quality_shows(cx: &mut TestAppContext) {
+fn music_mode_picks_the_visualizer_whether_the_quality_shows_and_the_cover_blur(
+    cx: &mut TestAppContext,
+) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     let mode = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().music_mode);
@@ -306,6 +308,7 @@ fn music_mode_picks_the_visualizer_and_whether_the_quality_shows(cx: &mut TestAp
         MusicMode {
             visualizer: Visualizer::Speaker,
             show_quality: true,
+            cover_background: true,
         },
         "the default"
     );
@@ -318,6 +321,10 @@ fn music_mode_picks_the_visualizer_and_whether_the_quality_shows(cx: &mut TestAp
     assert!(!mode(&mut settings).show_quality);
     click(&mut settings, "show-quality");
     assert!(mode(&mut settings).show_quality);
+    click(&mut settings, "cover-background");
+    assert!(!mode(&mut settings).cover_background);
+    click(&mut settings, "cover-background");
+    assert!(mode(&mut settings).cover_background);
 }
 
 #[gpui::test]

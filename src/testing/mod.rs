@@ -46,6 +46,34 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// A copy of tone.m4a in a folder of its own, `folder`, with a small
+/// cover.png beside it, wider than tall: red on its left half and blue on
+/// its right.
+pub fn sound_with_a_cover(folder: &str) -> PathBuf {
+    let folder = crate::files::test_folder(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("tone.m4a");
+    std::fs::copy(fixture("tone.m4a"), &path).unwrap();
+    let file = std::fs::File::create(folder.join("cover.png")).unwrap();
+    let (width, height) = (48, 32);
+    let mut encoder = png::Encoder::new(file, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    let texels: Vec<u8> = (0..height)
+        .flat_map(|_| 0..width)
+        .flat_map(|x| {
+            if x < width / 2 {
+                [220, 40, 40]
+            } else {
+                [40, 40, 220]
+            }
+        })
+        .collect();
+    writer.write_image_data(&texels).unwrap();
+    path
+}
+
 /// One of FFmpeg's samples of subtitles (`fate-suite.ffmpeg.org/sub`),
 /// where it's been put in `ignore/subtitles`, as they're FFmpeg's to give
 /// out; none, said so, where it hasn't.
@@ -137,6 +165,34 @@ pub fn start(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext)
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     (window, visual)
+}
+
+/// A window playing a sound with a cover beside it, made in `folder`
+/// (`sound_with_a_cover`), once its cover shows, and its block.
+pub fn playing_with_a_cover(
+    cx: &mut TestAppContext,
+    folder: &str,
+) -> (PlayerWindowHandle, VisualTestContext, Entity<Block>) {
+    let (window, mut cx) = start(cx);
+    let path = sound_with_a_cover(folder);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![path], cx)
+        })
+        .unwrap();
+    let block = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
+            .unwrap()
+    };
+    let shown = wait_until(&mut cx, |cx| {
+        block(cx).is_some_and(|block| block.read_with(cx, |block, _| block.cover().is_some()))
+    });
+    assert!(shown, "its cover shows");
+    let block = block(&cx).unwrap();
+    (window, cx, block)
 }
 
 /// Open the Settings window and bring it to the front.

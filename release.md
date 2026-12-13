@@ -13,6 +13,7 @@
 - Add File… in the Audio Track and Subtitle Track menus
 - Files in a playlist can start from their beginning
 - The app icon in one of ten colors
+- In Music Mode, a blur of the cover fills the block behind it
 
 ## 🔧 Improvements
 

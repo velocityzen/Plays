@@ -86,6 +86,20 @@ fn takes_whether_the_seek_bar_previews_frames() {
 }
 
 #[test]
+fn takes_whether_a_blur_of_the_cover_fills_a_sounds_block() {
+    let settings = Settings::default();
+    let field = find("music_mode.cover_background", &[]).unwrap();
+    assert!(settings.music_mode.cover_background);
+    let off = with(&settings, &field, json!(false), &[]).unwrap();
+    assert!(!off.music_mode.cover_background);
+    assert_eq!(
+        off.music_mode.show_quality,
+        settings.music_mode.show_quality
+    );
+    assert!(with(&settings, &field, json!("sometimes"), &[]).is_err());
+}
+
+#[test]
 fn takes_how_several_files_open() {
     let (settings, field) = (Settings::default(), find("several_files", &[]).unwrap());
     let set = |value: Value| with(&settings, &field, value, &[]).unwrap();

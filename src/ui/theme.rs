@@ -751,6 +751,16 @@ pub mod player {
     pub const NO_COVER_ICON_SCALE: f32 = 0.42;
     /// The speaker behind a sound file's cover, as an opacity of its color.
     pub const SPEAKER_OPACITY: f32 = 0.5;
+    /// The blur of a sound file's cover that fills its block: its texels
+    /// on its long side, drawn scaled up to fill the block, enough that no
+    /// line shows where they meet; how far it is blurred, the Gaussian's
+    /// deviation as a part of that side; how much more colorful than the
+    /// cover it is; and the opacity of the block's color over it, so that
+    /// the text on it stays readable.
+    pub const COVER_BACKGROUND_SIDE: u32 = 96;
+    pub const COVER_BACKGROUND_BLUR: f32 = 0.08;
+    pub const COVER_BACKGROUND_SATURATION: f32 = 1.4;
+    pub const COVER_BACKGROUND_SCRIM: f32 = 0.45;
     /// The icon in a block whose video is in Picture in Picture, or that
     /// plays on another device.
     pub const PIP_ICON: Pixels = px(40.);

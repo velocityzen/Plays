@@ -370,6 +370,12 @@ settings! {
         Kind::Choice(|| choices(&VISUALIZERS)),
     ),
     MUSIC_MODE_SHOW_QUALITY = ("music_mode.show_quality", "Show quality", "Music", Kind::Toggle),
+    MUSIC_MODE_COVER_BACKGROUND = (
+        "music_mode.cover_background",
+        "Cover background",
+        "Music",
+        Kind::Toggle,
+    ),
     VIDEO_FIT = ("video_fit", "Scaling", "Video", Kind::Choice(|| choices(&FITS))),
     UPSCALING = (
         "upscaling",

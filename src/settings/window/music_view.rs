@@ -1,5 +1,6 @@
 //! Music Mode: how an audio file's block looks, what plays behind its
-//! cover and whether its quality shows.
+//! cover, whether its quality shows and whether a blur of the cover fills
+//! the block.
 
 use gpui::{Context, Window};
 
@@ -52,6 +53,12 @@ impl Pane for MusicPane {
                     ),
                     Switch::new("show-quality", mode.show_quality)
                         .on_toggle(|&on, _, cx| set(&setting::MUSIC_MODE_SHOW_QUALITY, on, cx)),
+                ),
+                row_for(
+                    &setting::MUSIC_MODE_COVER_BACKGROUND,
+                    Some("A blur of the cover's colors fills the block under the cover".into()),
+                    Switch::new("cover-background", mode.cover_background)
+                        .on_toggle(|&on, _, cx| set(&setting::MUSIC_MODE_COVER_BACKGROUND, on, cx)),
                 ),
             ],
         )]

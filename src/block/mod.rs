@@ -14,6 +14,7 @@ mod console_view;
 mod console_window_view;
 mod content_view;
 mod controls_view;
+mod cover_background;
 mod drag_view;
 mod graveyard;
 mod header_view;

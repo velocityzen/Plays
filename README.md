@@ -42,7 +42,8 @@ GPU-accelerated UI framework of Zed.
 - Files resume where you left them, with their tracks, picture adjustments
   and delays. Files in a playlist also resume, or start from their
   beginning
-- Music Mode for audio files: cover art, title, artist, album and quality
+- Music Mode for audio files: cover art over a blur of its colors, title,
+  artist, album and quality
 - Controls for every block in a window, or in every window, at once
 - [Lua scripts](docs/lua.md)
 

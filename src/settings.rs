@@ -493,6 +493,9 @@ pub struct MusicMode {
     pub visualizer: Visualizer,
     /// Its codec, bits, sample rate, channels and bit rate, under its tags.
     pub show_quality: bool,
+    /// A blur of its cover's colors fills the block behind it, where it
+    /// has a cover.
+    pub cover_background: bool,
 }
 
 impl Default for MusicMode {
@@ -500,6 +503,7 @@ impl Default for MusicMode {
         Self {
             visualizer: Visualizer::Speaker,
             show_quality: true,
+            cover_background: true,
         }
     }
 }

@@ -29,6 +29,53 @@ fn what_video_with_alpha_shows_over_is_painted_under_it_but_for_nothing() {
     assert_eq!(Under::Nothing.background(), None, "what's behind shows");
 }
 
+/// A blur of a sound file's cover fills its block, while Settings say.
+#[gpui::test]
+fn a_blur_of_a_sounds_cover_fills_its_block(cx: &mut gpui::TestAppContext) {
+    use crate::settings::Save;
+    use crate::testing::{find, shows};
+
+    let (_, mut cx, _) = crate::testing::playing_with_a_cover(cx, "cover-blur-drawn");
+    for (width, height) in [(900., 400.), (300., 800.)] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        assert_eq!(
+            find(&mut cx, "sound-cover-background"),
+            find(&mut cx, "block-0"),
+            "{width}×{height}"
+        );
+    }
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.music_mode.cover_background = false);
+    });
+    assert!(!shows(&mut cx, "sound-cover-background"));
+    assert!(shows(&mut cx, "sound-cover-art"), "the cover stays");
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.music_mode.cover_background = true);
+    });
+    assert!(shows(&mut cx, "sound-cover-background"));
+}
+
+#[gpui::test]
+fn a_sound_with_no_cover_has_no_blur_of_one(cx: &mut gpui::TestAppContext) {
+    let (window, mut cx) = crate::testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![crate::testing::fixture("tone.m4a")], cx)
+        })
+        .unwrap();
+    let looked = crate::testing::wait_until(&mut cx, |cx| {
+        window
+            .read_with(cx, |player_window, cx| {
+                (player_window.players().first())
+                    .is_some_and(|block| block.read(cx).player().cover_known())
+            })
+            .unwrap()
+    });
+    assert!(looked, "it looks for its cover");
+    assert!(crate::testing::shows(&mut cx, "sound-no-cover"));
+    assert!(!crate::testing::shows(&mut cx, "sound-cover-background"));
+}
+
 /// How the window drew its video frames scaled up, as it last drew itself,
 /// drawn as it is now and again for what drawing it told it.
 fn painted_upscalings(cx: &mut gpui::VisualTestContext) -> Vec<Upscaling> {

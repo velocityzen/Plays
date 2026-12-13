@@ -934,3 +934,79 @@ fn a_block_moved_away_lets_go_of_the_cover_it_held_here(cx: &mut TestAppContext)
     view.update(&mut cx, |view, cx| view.moved_away(cx));
     assert!(buried(&mut cx).contains(&held.id), "moved, it's let go of");
 }
+
+/// The view drawing the window's only block.
+fn view_of_block(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<BlockView> {
+    let block = window
+        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    (window.view())
+        .read_with(cx, |view, _| view.view_of(&block))
+        .unwrap()
+        .expect("drawn")
+}
+
+/// The blur of the cover `view` shows, as the window draws it now.
+fn cover_blur(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> Option<gpui::ImageId> {
+    find(cx, "block-0");
+    view.read_with(cx, |view, _| {
+        view.cover_background.shown().map(|image| image.id)
+    })
+}
+
+/// Whether `view` let go of `image`: buried, or dropped from the atlas
+/// already.
+fn let_go_of(view: &Entity<BlockView>, image: gpui::ImageId, cx: &VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| {
+        view.graveyard.buried().contains(&image) || view.graveyard.dropped().contains(&image)
+    })
+}
+
+/// A sound file's cover is blurred once, while Music Mode says to fill its
+/// block with the blur; turned off, it lets go of it, and turned on, it
+/// blurs it again.
+#[gpui::test]
+fn a_sounds_block_blurs_its_cover_while_settings_say(cx: &mut TestAppContext) {
+    let (window, mut cx, block) = testing::playing_with_a_cover(cx, "cover-blur-settings");
+    let view = view_of_block(window, &cx);
+    let cover = block.read_with(&cx, |block, _| block.cover().unwrap().id);
+    let blurred = cover_blur(&view, &mut cx).expect("blurred");
+    assert_ne!(blurred, cover, "a picture of its own");
+    assert_eq!(cover_blur(&view, &mut cx), Some(blurred), "made once");
+
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.music_mode.cover_background = false);
+    });
+    assert_eq!(cover_blur(&view, &mut cx), None);
+    assert!(let_go_of(&view, blurred, &cx));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.music_mode.cover_background = true);
+    });
+    let again = cover_blur(&view, &mut cx).expect("blurred again");
+    assert_ne!(again, blurred);
+    assert!(!let_go_of(&view, again, &cx), "kept while it shows");
+}
+
+/// A block moved to another window, or closed, lets go of the blur of its
+/// cover with what else it drew.
+#[gpui::test]
+fn a_block_moved_away_or_closed_lets_go_of_its_cover_blur(cx: &mut TestAppContext) {
+    let (window, mut cx, _) = testing::playing_with_a_cover(cx, "cover-blur-gone");
+    let view = view_of_block(window, &cx);
+    let blurred = cover_blur(&view, &mut cx).expect("blurred");
+    view.update(&mut cx, |view, cx| view.moved_away(cx));
+    assert!(let_go_of(&view, blurred, &cx), "moved");
+    assert!(view.read_with(&cx, |view, _| view.cover_background.shown().is_none()));
+
+    // Drawn here again, it's blurred again.
+    let blurred = cover_blur(&view, &mut cx).expect("blurred");
+    view.update(&mut cx, |view, cx| view.release_pictures(cx));
+    assert!(let_go_of(&view, blurred, &cx), "closed");
+}
+
+#[gpui::test]
+fn a_video_has_no_cover_blur(cx: &mut TestAppContext) {
+    let (window, mut cx) = playing(cx);
+    let view = view_of_block(window, &cx);
+    assert_eq!(cover_blur(&view, &mut cx), None);
+}

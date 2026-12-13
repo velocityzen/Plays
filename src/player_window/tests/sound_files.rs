@@ -1,14 +1,11 @@
 //! A sound file's block: its cover, sized to the block, and under it its
 //! title, who made it, its album and its quality.
 
-use std::path::PathBuf;
-
 use gpui::{
     Bounds, Pixels, TestAppContext, VisualTestContext, VisualizerShader, black, px, size, white,
 };
 
 use super::{drawn_in, open};
-use crate::files::test_folder;
 use crate::settings::{Save, Settings, ThemeMode, Visualizer};
 use crate::testing::view_of;
 use crate::testing::{self, find, fixture, shows, wait_until};
@@ -47,22 +44,6 @@ fn a_sound_with_no_tags_is_titled_by_its_file(cx: &mut TestAppContext) {
 
 /// The block's padding at its sides.
 const SIDES: Pixels = px(16.);
-
-/// A copy of tone.m4a in a folder of its own, with a small cover.png,
-/// wider than tall, beside it.
-fn sound_with_a_cover() -> PathBuf {
-    let folder = test_folder("sound-cover");
-    std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("tone.m4a");
-    std::fs::copy(fixture("tone.m4a"), &path).unwrap();
-    let file = std::fs::File::create(folder.join("cover.png")).unwrap();
-    let mut encoder = png::Encoder::new(file, 48, 32);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&[200; 48 * 32 * 3]).unwrap();
-    path
-}
 
 /// The block's bounds, and its cover's, in a window `width` by `height`.
 fn cover_in(
@@ -130,7 +111,7 @@ fn cover_fits_its_block(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn a_sounds_cover_is_as_large_as_fits_its_block(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    let path = sound_with_a_cover();
+    let path = testing::sound_with_a_cover("sound-cover");
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.open_paths(vec![path], cx)

@@ -63,6 +63,7 @@ fn every_setting_read_is_exported() {
         ("audio_output", fields_read::<AudioOutputSettings>()),
         ("casting", fields_read::<CastingSettings>()),
         ("languages", fields_read::<Languages>()),
+        ("music_mode", fields_read::<MusicMode>()),
         ("over_video", fields_read::<OverVideo>()),
         ("screenshots", fields_read::<ScreenshotSettings>()),
         ("subtitles", fields_read::<SubtitleStyle>()),
@@ -228,6 +229,35 @@ fn the_settings_file_keeps_whether_the_seek_bar_previews_frames() {
     assert!(Settings::load_from(&path).seek_preview);
     let path = file("seek-preview-bad", r#"{ "seek_preview": "sometimes" }"#);
     assert!(Settings::load_from(&path).seek_preview);
+}
+
+#[test]
+fn the_settings_file_keeps_whether_a_blur_of_the_cover_fills_a_sounds_block() {
+    assert!(
+        Settings::default().music_mode.cover_background,
+        "on to start with"
+    );
+    let mut settings = Settings::default();
+    settings.music_mode.cover_background = false;
+    let json = settings.to_json();
+    assert!(json.contains(r#""cover_background": false"#), "{json}");
+    let path = file("cover-background", &json);
+    assert!(!Settings::load_from(&path).music_mode.cover_background);
+    // Left out, it's on; a value it can't take leaves it on, and the rest
+    // of Music Mode as the file has it.
+    for (name, text) in [
+        (
+            "cover-background-left-out",
+            r#"{ "music_mode": { "show_quality": false } }"#,
+        ),
+        (
+            "cover-background-bad",
+            r#"{ "music_mode": { "cover_background": "sometimes", "show_quality": false } }"#,
+        ),
+    ] {
+        let read = Settings::load_from(&file(name, text)).music_mode;
+        assert!(read.cover_background && !read.show_quality, "{name}");
+    }
 }
 
 #[test]

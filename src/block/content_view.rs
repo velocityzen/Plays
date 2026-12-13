@@ -1,19 +1,21 @@
 //! What fills a block: the video; for audio, Music Mode: cover art, the
-//! file's tags and quality, over a visualizer, as Settings say; or a line
-//! on what is happening (opening, an error).
+//! file's tags and quality, over a visualizer and a blur of the cover, as
+//! Settings say; or a line on what is happening (opening, an error).
 
 use gpui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Background, Bounds, ContentTransform, Corners, ObjectFit, Pixels,
+    AnyElement, App, Background, Bounds, ContentTransform, Corners, ObjectFit, Pixels, RenderImage,
     SharedString, Upscaling, canvas, checkerboard, div, fill, img, relative, rgb,
 };
 
 use super::block::Block;
 use super::block_view::BlockView;
 use super::controls_view;
+use super::cover_background;
 use super::sound::SoundLines;
 use super::visualizer::speaker;
 use crate::media::Picture;
@@ -24,8 +26,8 @@ use crate::settings::{MusicMode, Rgb, Settings, Transparency, Visualizer};
 use crate::ui::components::{ComponentSize, Icon};
 use crate::ui::theme::panel;
 use crate::ui::theme::player::{
-    CHECKER_GREYS, CHECKER_SQUARE, COVER_MIN_SIZE, ERROR_MAX_WIDTH, NO_COVER_ICON_SCALE,
-    NO_COVER_SCALE, PIP_ICON,
+    CHECKER_GREYS, CHECKER_SQUARE, COVER_BACKGROUND_SCRIM, COVER_MIN_SIZE, ERROR_MAX_WIDTH,
+    NO_COVER_ICON_SCALE, NO_COVER_SCALE, PIP_ICON,
 };
 use crate::ui::theme::{Theme, radius};
 
@@ -116,7 +118,8 @@ impl BlockView {
     /// Audio-only files get their cover art (or a circle standing in for
     /// it), their tags, or else `title`, and their quality if `mode` says,
     /// over the visualizer it picks: a speaker whose cone moves with the
-    /// level, or none.
+    /// level, or none; and over a blur of the cover, if `mode` says and
+    /// there is one.
     fn render_audio(
         &self,
         block: &Block,
@@ -150,6 +153,11 @@ impl BlockView {
             .px_4()
             .pt(panel::TOP)
             .pb(controls_view::height(info.live))
+            .children(
+                (self.cover_background.shown())
+                    .filter(|_| mode.cover_background)
+                    .map(|image| render_cover_background(image, theme)),
+            )
             .children(match mode.visualizer {
                 Visualizer::Speaker => Some(speaker(self.level, theme.speaker)),
                 Visualizer::None => None,
@@ -183,6 +191,33 @@ impl BlockView {
             )
             .into_any_element()
     }
+}
+
+/// The blur of a sound file's cover, filling its block behind the rest,
+/// its border cut off past the edges, under a little of the block's color,
+/// so that the text on it stays readable.
+fn render_cover_background(image: Arc<RenderImage>, theme: &Theme) -> impl IntoElement {
+    div()
+        .debug_selector(|| "sound-cover-background".into())
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    let drawn = cover_background::drawn_at(bounds, image.size(0));
+                    let _ = window.paint_image(drawn, Corners::default(), image, 0, false);
+                },
+            )
+            .size_full(),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(theme.block.opacity(COVER_BACKGROUND_SCRIM)),
+        )
 }
 
 /// `block`'s cover art, or a circle standing in for it once it's known

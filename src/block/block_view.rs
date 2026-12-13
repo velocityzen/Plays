@@ -18,6 +18,7 @@ use subtitles::{CueContent, Showing};
 
 use super::block::{Block, BlockEvent, PictureInPicture};
 use super::controls_view::{self, BlockControlsView};
+use super::cover_background::CoverBackground;
 use super::graveyard::Graveyard;
 use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
@@ -130,6 +131,9 @@ pub struct BlockView {
     /// It shows what's behind the window where its video is see-through,
     /// as last drawn.
     see_through: bool,
+    /// The blur of the cover it shows, a sound file's, that fills it, as
+    /// Music Mode says.
+    pub(super) cover_background: CoverBackground,
     /// How many times the picture has moved the window.
     #[cfg(test)]
     pub window_moves: usize,
@@ -192,6 +196,7 @@ impl BlockView {
             pressed_to_front: false,
             drawing_failed: None,
             see_through: false,
+            cover_background: CoverBackground::default(),
             #[cfg(test)]
             window_moves: 0,
             #[cfg(test)]
@@ -331,7 +336,8 @@ impl BlockView {
         let player = block.player();
         let covers = [player.cover(), block.held_cover().cloned()];
         let covers = covers.into_iter().flatten().map(Picture::Image);
-        for picture in player.frame().into_iter().chain(covers) {
+        let background = self.cover_background.take().map(Picture::Image);
+        for picture in player.frame().into_iter().chain(covers).chain(background) {
             self.graveyard.bury(picture);
         }
         for cue in std::mem::take(&mut self.cues).iter() {
@@ -344,7 +350,8 @@ impl BlockView {
     pub fn release_pictures(&mut self, cx: &mut Context<Self>) {
         self.close_picture_in_picture(cx);
         let pictures = self.block.update(cx, |block, _| block.take_pictures());
-        for picture in pictures {
+        let background = self.cover_background.take().map(Picture::Image);
+        for picture in pictures.into_iter().chain(background) {
             self.graveyard.bury(picture);
         }
         for cue in std::mem::take(&mut self.cues).iter() {
@@ -463,6 +470,7 @@ impl BlockView {
         self.take_tick(window, cx);
         self.controls.seek_picture.settle(&self.graveyard);
         self.note_see_through(cx);
+        self.follow_cover(cx);
         // Bars hidden aren't drawn, so the mouse isn't over them, and no
         // menu is open from them.
         let shown = self.over_video(self.block.read(cx));
@@ -686,6 +694,19 @@ impl BlockView {
         };
         if tick.animate || self.level > 0.005 {
             window.request_animation_frame();
+        }
+    }
+
+    /// Make the blur of the cover it shows, a sound file's, where Music
+    /// Mode says to fill it with one, and let go of the one before once
+    /// the cover changes or none shows.
+    fn follow_cover(&mut self, cx: &App) {
+        let block = self.block.read(cx);
+        let shows = cx.global::<Settings>().music_mode.cover_background
+            && (block.shown_info()).is_some_and(|(info, _)| !info.has_video);
+        let cover = shows.then(|| block.cover()).flatten();
+        if let Some(gone) = self.cover_background.follow(cover.as_deref()) {
+            self.graveyard.bury(Picture::Image(gone));
         }
     }
 
