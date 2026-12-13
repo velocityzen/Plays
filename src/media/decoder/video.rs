@@ -21,6 +21,7 @@ use super::demux::packet_time;
 use super::keyframe::Keyframes;
 use super::layers::{Found, Layers};
 use super::{Session, Shared, StreamInfo, VideoFrame, codec_name};
+use crate::media::clock::Clock;
 use crate::media::enhancement::Composing;
 use crate::media::frame_cache::{FrameCache, Keeper, Made};
 use crate::media::orientation::Orientation;
@@ -36,8 +37,11 @@ mod os;
 #[cfg(not(target_os = "macos"))]
 #[path = "video+linux.rs"]
 mod os;
+#[path = "twin.rs"]
+mod twin;
 
 use converting::{Converting, Job, Keep};
+use twin::{Out, PACKETS_AHEAD, Twin, most_ahead};
 
 /// Decoded video kept ahead of the playhead, by memory.
 const VIDEO_QUEUE_BYTES: usize = 32 * 1024 * 1024;
@@ -50,6 +54,10 @@ const SCRUB_AHEAD: f64 = 2.0;
 /// for that keyframe's picture to show first while it decodes: a scrub's,
 /// and a spot's along the seek bar.
 pub(super) const KEYFRAME_FIRST: f64 = 0.5;
+/// How far into a frame, in frames, the media's time is cut into
+/// refreshes' from (`superseded`): no ratio of whole frames to refreshes
+/// lines up with it.
+const SLICES_FROM: f64 = 0.382;
 /// Consecutive decoding errors after which a hardware decoder is replaced by
 /// a software one.
 const HARDWARE_ERROR_LIMIT: u32 = 8;
@@ -163,6 +171,27 @@ pub(super) struct VideoDecoder {
     /// where none could be had, after which they're made here, as they
     /// are once it's gone.
     apart: Option<Result<Converting, ()>>,
+    /// Played faster than real time, decodes every other run of frames
+    /// (`Twin`), started for the first; `Err` where none could be had, or
+    /// once it's gone, after which its own decoder decodes them all.
+    twin: Option<Result<Twin, ()>>,
+    /// The runs given out since it last decoded alone, the last still
+    /// taking packets, oldest first: their frames are queued in turn.
+    /// None while it decodes alone, its frames queued as they come out.
+    runs: VecDeque<Run>,
+    /// Its own decoder's frames and their runs' ends, waiting for the
+    /// twin's runs before them to be queued.
+    held: VecDeque<Out>,
+}
+
+/// A run of frames given out, from a keyframe that closes off those
+/// before it to the next (`twin`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Run {
+    /// Whether the twin decodes it, not its own decoder.
+    twin: bool,
+    /// Whether its packets are still coming: its end isn't given.
+    open: bool,
 }
 
 /// What decoding took from the keyframe before each of the packets
@@ -517,6 +546,9 @@ impl VideoDecoder {
             latency: Duration::ZERO,
             passing: false,
             apart: None,
+            twin: None,
+            runs: VecDeque::new(),
+            held: VecDeque::new(),
         })
     }
 
@@ -645,6 +677,11 @@ impl VideoDecoder {
         self.skip_to = None;
         self.in_flight.clear();
         self.passing = false;
+        self.runs.clear();
+        self.held.clear();
+        if let Some(Ok(twin)) = &self.twin {
+            twin.let_go();
+        }
         self.retarget();
     }
 
@@ -726,12 +763,11 @@ impl VideoDecoder {
     /// making its frames into pictures, which a seek doesn't for those
     /// before where it goes.
     pub(super) fn decode(&mut self, packet: &Packet, session: &Session) {
-        #[cfg(test)]
-        if packet.stream() == self.index {
-            std::thread::sleep(session.shared.slowed());
-        }
         self.decoding = Duration::ZERO;
-        self.decode_packet(packet, session);
+        // What the twin's decoding took isn't known here.
+        if self.decode_packet(packet, session) {
+            return;
+        }
         let own = packet.stream() == self.index;
         let time = (packet_time(packet, self.time_base))
             .filter(|_| own)
@@ -744,15 +780,18 @@ impl VideoDecoder {
             .note(time, key, own && referred_to, self.decoding);
     }
 
-    fn decode_packet(&mut self, packet: &Packet, session: &Session) {
+    /// Whether it's given to the twin.
+    fn decode_packet(&mut self, packet: &Packet, session: &Session) -> bool {
         if packet.stream() != self.index {
             // The enhancement layer's own stream.
             if let Some(layers) = &mut self.layers {
                 layers.decode(packet);
             }
             self.release(session);
-            return;
+            return false;
         }
+        #[cfg(test)]
+        let slowed = session.shared.slowed();
         // Its enhancement layer first, for its frames to be there.
         if let Some(layers) = &mut self.layers
             && layers.stream.is_none()
@@ -760,8 +799,22 @@ impl VideoDecoder {
             layers.decode(packet);
         }
         if self.leads(packet) {
+            #[cfg(test)]
+            std::thread::sleep(slowed);
             self.release(session);
-            return;
+            return false;
+        }
+        if packet.is_key()
+            && (self.keyframes.as_ref())
+                .zip(packet.data())
+                .is_some_and(|(keyframes, data)| keyframes.closes(data))
+        {
+            self.next_run(session);
+        }
+        let apart = self.runs.back().is_some_and(|run| run.twin);
+        #[cfg(test)]
+        if !apart {
+            std::thread::sleep(slowed);
         }
         if self.stale && packet.is_key() {
             self.refresh(packet);
@@ -781,17 +834,24 @@ impl VideoDecoder {
         if !left_out && let Some(time) = time {
             self.made_to = Some(self.made_to.map_or(time, |made| made.max(time)));
         }
-        self.decoder.skip_frame(if left_out {
-            Discard::NonReference
-        } else {
-            Discard::Default
-        });
         if let Some(time) = time {
             if self.in_flight.len() >= MOST_IN_FLIGHT {
                 self.in_flight.pop_front();
             }
             self.in_flight.push_back((time, Instant::now()));
         }
+        if apart {
+            self.give_twin(twin::Job::Packet {
+                packet: packet.clone(),
+                left_out,
+            });
+            return true;
+        }
+        self.decoder.skip_frame(if left_out {
+            Discard::NonReference
+        } else {
+            Discard::Default
+        });
         if let Err(err) = self.send(packet) {
             log::debug!("video decode error: {err}");
             // The decoder in its place starts with the packet this one
@@ -808,6 +868,7 @@ impl VideoDecoder {
             }
         }
         self.drain(session);
+        false
     }
 
     /// Whether `packet` is a leading picture of the keyframe decoding
@@ -845,10 +906,24 @@ impl VideoDecoder {
     /// the last frame shown where a seek's past where it starts.
     pub(super) fn finish(&mut self, session: &Session) {
         if !self.ending {
+            if self.runs.back().is_some_and(|run| run.twin && run.open) {
+                self.give_twin(twin::Job::End);
+                self.close_run();
+            }
             let _ = self.decoder.send_eof();
             self.ending = true;
         }
         if !self.drain(session) {
+            return;
+        }
+        // The last run's frames all out, it ends; then every run's frames
+        // are queued, in turn, before what follows.
+        if self.runs.back().is_some_and(|run| !run.twin && run.open) {
+            self.close_run();
+            self.held.push_back(Out::Ended);
+        }
+        self.pump(session);
+        if !self.runs.is_empty() {
             return;
         }
         // Past where the last frame starts, a seek shows that frame, kept
@@ -989,52 +1064,63 @@ impl VideoDecoder {
                 }
             }
             self.errors = 0;
-            set_aspect(&mut self.decoded, self.aspect);
-            set_colors(&mut self.decoded, Colors::of_parameters(&self.parameters));
-            let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
-            self.report(on_gpu, session);
-            self.report_alpha(ffmpeg_safe::has_alpha(&self.decoded), session);
-
-            let timestamp = self.decoded.timestamp();
-            let pts = timestamp
-                .map(|ts| ts as f64 * self.time_base - session.start_offset())
-                .unwrap_or(self.next_pts);
-            self.next_pts = pts + self.frame_duration;
-            let after = self.position.replace(pts);
-            self.came_out(pts);
-
-            // A scrub far past the keyframe it decodes from shows that
-            // first, the first frame it decodes, while its own decodes.
-            let lead = session.scrub
-                && session.leads
-                && after.is_none()
-                && !self.reached
-                && (session.seek_target).is_some_and(|target| target - pts >= KEYFRAME_FIRST);
-            match if lead {
-                Pass::Shown
-            } else {
-                self.passes_over(pts, session)
-            } {
-                Pass::Shown => self.short = None,
-                Pass::Short => {
-                    // Kept by swapping, as the next frame decoded takes
-                    // the place of the one before.
-                    let frame = self
-                        .short
-                        .take()
-                        .map_or_else(frame::Video::empty, |s| s.frame);
-                    let frame = std::mem::replace(&mut self.decoded, frame);
-                    self.short = Some(Short {
-                        frame,
-                        pts,
-                        timestamp,
-                    });
-                    continue;
-                }
-                Pass::Over => continue,
+            // Its run's frames wait for the twin's before them.
+            if !self.runs.is_empty() {
+                let frame = std::mem::replace(&mut self.decoded, frame::Video::empty());
+                self.held.push_back(Out::Frame(frame));
+                continue;
             }
-            self.show_decoded(pts, timestamp, after, lead, session);
+            self.took(session);
         }
+    }
+
+    /// Show the frame decoded, as it comes out, unless it's passed over.
+    fn took(&mut self, session: &Session) {
+        set_aspect(&mut self.decoded, self.aspect);
+        set_colors(&mut self.decoded, Colors::of_parameters(&self.parameters));
+        let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
+        self.report(on_gpu, session);
+        self.report_alpha(ffmpeg_safe::has_alpha(&self.decoded), session);
+
+        let timestamp = self.decoded.timestamp();
+        let pts = timestamp
+            .map(|ts| ts as f64 * self.time_base - session.start_offset())
+            .unwrap_or(self.next_pts);
+        self.next_pts = pts + self.frame_duration;
+        let after = self.position.replace(pts);
+        self.came_out(pts);
+
+        // A scrub far past the keyframe it decodes from shows that
+        // first, the first frame it decodes, while its own decodes.
+        let lead = session.scrub
+            && session.leads
+            && after.is_none()
+            && !self.reached
+            && (session.seek_target).is_some_and(|target| target - pts >= KEYFRAME_FIRST);
+        match if lead {
+            Pass::Shown
+        } else {
+            self.passes_over(pts, session)
+        } {
+            Pass::Shown => self.short = None,
+            Pass::Short => {
+                // Kept by swapping, as the next frame decoded takes
+                // the place of the one before.
+                let frame = self
+                    .short
+                    .take()
+                    .map_or_else(frame::Video::empty, |s| s.frame);
+                let frame = std::mem::replace(&mut self.decoded, frame);
+                self.short = Some(Short {
+                    frame,
+                    pts,
+                    timestamp,
+                });
+                return;
+            }
+            Pass::Over => return,
+        }
+        self.show_decoded(pts, timestamp, after, lead, session);
     }
 
     /// Show the frame decoded, at `pts`, after the one at `after`: a
@@ -1148,6 +1234,190 @@ impl VideoDecoder {
         apart.as_ref().ok()
     }
 
+    /// Whether it decodes every other run of frames on a second decoder
+    /// now (`Twin`): played faster than real time, on hardware that
+    /// decodes a frame at a time, a single layer, not scrubbing, and that
+    /// decoder not gone.
+    fn twins_now(&self, session: &Session) -> bool {
+        hwaccel::ONE_AT_A_TIME
+            && self.hardware.is_some()
+            && self.threading == Threading::Playback
+            && self.layers.is_none()
+            && !session.scrub
+            && session.shared.clock().runs_fast()
+            && !matches!(self.twin, Some(Err(())))
+    }
+
+    /// Whether its second decoder is there to decode a run, started for
+    /// the first.
+    fn twin_ready(&mut self, session: &Session) -> bool {
+        let parameters = &self.parameters;
+        let twin = self.twin.get_or_insert_with(|| {
+            let most = most_ahead(parameters);
+            Twin::spawn(
+                parameters.clone(),
+                session.shared.clone(),
+                session.name,
+                most,
+            )
+            .ok_or(())
+        });
+        match twin {
+            Ok(twin) if twin.gone() => {
+                self.twin = Some(Err(()));
+                false
+            }
+            Ok(_) => true,
+            Err(()) => false,
+        }
+    }
+
+    /// At a keyframe that closes off those before it, a run starts: the
+    /// twin's where its own decoder had the one before and two decoders
+    /// are wanted, else its own's, the run before ended where it was the
+    /// other's.
+    fn next_run(&mut self, session: &Session) {
+        let twins = self.twins_now(session);
+        match self.runs.back().copied() {
+            None if twins && self.twin_ready(session) => {
+                self.end_own_run(session);
+                self.runs.push_back(Run {
+                    twin: true,
+                    open: true,
+                });
+            }
+            Some(Run { twin: true, .. }) => {
+                self.give_twin(twin::Job::End);
+                self.close_run();
+                self.runs.push_back(Run {
+                    twin: false,
+                    open: true,
+                });
+            }
+            Some(Run { twin: false, .. }) if twins && self.twin_ready(session) => {
+                self.end_own_run(session);
+                self.runs.push_back(Run {
+                    twin: true,
+                    open: true,
+                });
+            }
+            None => self.let_twin_go(session),
+            // Its own run goes on.
+            Some(_) => {}
+        }
+    }
+
+    /// Decoding alone where two decoders aren't wanted, let go of the
+    /// twin, and its decoder: started again for the next run they are.
+    fn let_twin_go(&mut self, session: &Session) {
+        if matches!(self.twin, Some(Ok(_))) && !self.twins_now(session) {
+            self.twin = None;
+        }
+    }
+
+    /// The run given out last takes no more packets.
+    fn close_run(&mut self) {
+        if let Some(run) = self.runs.back_mut() {
+            run.open = false;
+        }
+    }
+
+    /// End its own decoder's run, the twin to decode the next: the frames
+    /// it holds of it come out, behind the twin's runs before them, if
+    /// any; and it's ready for its next, from a keyframe that closes off
+    /// those before it.
+    fn end_own_run(&mut self, session: &Session) {
+        let _ = self.decoder.send_eof();
+        self.drain(session);
+        self.decoder.flush();
+        if !self.runs.is_empty() {
+            self.close_run();
+            self.held.push_back(Out::Ended);
+        }
+    }
+
+    /// Give the twin `job`; where it's gone, its own decoder decodes every
+    /// run from the next on.
+    fn give_twin(&mut self, job: twin::Job) {
+        if !matches!(&self.twin, Some(Ok(twin)) if twin.give(job)) {
+            self.twin = Some(Err(()));
+        }
+    }
+
+    /// Queue the frames of the runs given out, a run's after the one's
+    /// before, as the frames queued have room: whether any went, or a run
+    /// ended. Its own run alone left, none of it held, it decodes alone
+    /// again. A run of a twin that's gone ends with the frames it had out.
+    pub(super) fn pump(&mut self, session: &Session) -> bool {
+        let mut any = false;
+        while let Some(&run) = self.runs.front() {
+            if !run.twin && run.open && self.runs.len() == 1 && self.held.is_empty() {
+                self.runs.clear();
+                self.let_twin_go(session);
+                break;
+            }
+            if self.queued(session.shared) >= self.max_queued_frames() {
+                break;
+            }
+            let out = if run.twin {
+                match &self.twin {
+                    Some(Ok(twin)) => twin.take().or_else(|| twin.gone().then_some(Out::Ended)),
+                    _ => Some(Out::Ended),
+                }
+            } else {
+                self.held.pop_front()
+            };
+            match out {
+                Some(Out::Frame(frame)) => {
+                    self.decoded = frame;
+                    self.took(session);
+                }
+                Some(Out::Ended) => {
+                    self.runs.pop_front();
+                }
+                None => break,
+            }
+            any = true;
+        }
+        any
+    }
+
+    /// Whether it takes another packet: where the frames queued have room;
+    /// the run it's given going to the twin, where that's given fewer than
+    /// `PACKETS_AHEAD` it hasn't started on; or, of its own held behind the
+    /// twin's, where it holds fewer frames than the twin decodes ahead.
+    pub(super) fn takes(&self, shared: &Shared) -> bool {
+        match self.runs.back() {
+            Some(run) if run.twin => match &self.twin {
+                Some(Ok(twin)) => twin.waiting() < PACKETS_AHEAD,
+                // Gone, what it's given is passed over.
+                _ => true,
+            },
+            Some(_) if self.runs.len() > 1 => {
+                let held = (self.held.iter())
+                    .filter(|out| matches!(out, Out::Frame(_)))
+                    .count();
+                let most = match &self.twin {
+                    Some(Ok(twin)) => twin.most_ahead(),
+                    _ => usize::MAX,
+                };
+                held < most
+            }
+            _ => self.queued(shared) < self.max_queued_frames(),
+        }
+    }
+
+    /// Whether every frame of the packets given is queued, or passed
+    /// over, as far as its decoders let them out: none held, and the
+    /// twin's all taken.
+    pub(super) fn all_out(&self) -> bool {
+        self.held.is_empty()
+            && match &self.twin {
+                Some(Ok(twin)) => !self.runs.iter().any(|run| run.twin) || twin.idle(),
+                _ => true,
+            }
+    }
+
     /// Whether it decodes on the GPU, for tests.
     #[cfg(test)]
     pub(super) fn on_hardware(&self) -> bool {
@@ -1231,6 +1501,19 @@ impl VideoDecoder {
         // Skip conversion for frames that end before the seek target.
         if before_target != Pass::Shown {
             return before_target;
+        }
+        // Played faster than the screen refreshes, of the frames due
+        // within a refresh's time the last alone shows: the rest are left
+        // unmade. Not where frames are filtered, a filter going from one
+        // to the next, nor composed; nor once the packets end, so the
+        // last frame shows.
+        if !self.ending
+            && self.layers.is_none()
+            && !filtering::asked().any()
+            && let Some(refresh) = session.shared.refresh()
+            && superseded(pts, self.frame_duration, session.shared.clock(), refresh)
+        {
+            return Pass::Over;
         }
         // Skip frames whose time has already passed while something else
         // is still waiting to be shown (the UI isn't keeping up, e.g. the
@@ -1358,6 +1641,23 @@ impl VideoDecoder {
             .inspect_err(|err| log::warn!("cover art conversion failed: {err:#}"))
             .ok()
     }
+}
+
+/// Whether the frame at `pts`, `duration` long, is passed over by every
+/// refresh, `refresh` seconds long, of a screen showing frames by `clock`:
+/// played faster than that refreshes, the frame after it comes due within
+/// the same refresh's time of the media, which a refresh as long as a
+/// frame or shorter never has. Those times are counted from
+/// `SLICES_FROM` of a frame in, so no frame falls on the line between two,
+/// where a rounding would take it for either. A frame due already isn't:
+/// decoded behind the clock, each refresh shows the frame out last.
+fn superseded(pts: f64, duration: f64, clock: &Clock, refresh: f64) -> bool {
+    let media = clock.rate() * refresh;
+    if !clock.runs_fast() || !media.is_finite() || pts < clock.now() {
+        return false;
+    }
+    let slice = |time: f64| ((time + SLICES_FROM * duration) / media).floor();
+    slice(pts) == slice(pts + duration)
 }
 
 /// Another reference to `frame`'s pictures, which aren't copied.

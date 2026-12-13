@@ -31,6 +31,10 @@ const IDR: u8 = 5;
 /// decoded after a seek.
 const IRAP: std::ops::RangeInclusive<u8> = 16..=21;
 
+/// HEVC's IRAP slices but the CRA: BLA, whose leading pictures that refer
+/// to frames before it are never shown, and IDR, which has none.
+const CLOSED: std::ops::RangeInclusive<u8> = 16..=20;
+
 impl Keyframes {
     /// For an H.264 or HEVC stream; `None` for any other.
     pub(super) fn of(parameters: &codec::Parameters) -> Option<Self> {
@@ -53,6 +57,20 @@ impl Keyframes {
             .is_some_and(|kind| match self.codec {
                 Codec::H264 => kind == IDR,
                 Codec::Hevc => IRAP.contains(&kind),
+            })
+    }
+
+    /// Whether the picture in `packet` closes off those before it: none
+    /// decoded from it on refers to one before it, nor shows before one,
+    /// so a decoder that's decoded none of those decodes and shows all
+    /// it should from there. An H.264 IDR, or an HEVC IDR or BLA; by the
+    /// kind of its first slice, of its base layer.
+    pub(super) fn closes(&self, packet: &[u8]) -> bool {
+        units(packet, self.framing)
+            .and_then(|units| units.iter().find_map(|unit| self.slice(unit)))
+            .is_some_and(|kind| match self.codec {
+                Codec::H264 => kind == IDR,
+                Codec::Hevc => CLOSED.contains(&kind),
             })
     }
 

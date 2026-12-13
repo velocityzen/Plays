@@ -332,3 +332,156 @@ fn a_players_frames_decoded_on_the_gpu_are_made_into_pictures_apart_on_macos() {
     let apart = on_gpu && cfg!(target_os = "macos");
     assert_eq!(made > 0, apart, "{made} made apart, on the GPU: {on_gpu}");
 }
+
+/// A decode thread's decoders of `clip-ip.mkv`, its video decoded on the
+/// GPU where it can be, and its demuxer, every packet read; and whether
+/// it's decoded on the GPU.
+fn read_through(shared: &Arc<Shared>) -> (Decoders, Demuxer, bool) {
+    let clip = fixture("clip-ip.mkv");
+    let mut input = ffmpeg_safe::input_file(&clip).unwrap();
+    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(clip));
+    let video = VideoDecoder::new(&decoders.streams[0], None, true).unwrap();
+    let on_gpu = video.on_hardware();
+    let queue = decoders.video_queue(&video);
+    decoders.video = Some(video);
+    let demuxer = Demuxer {
+        packets: Mutex::new(Packets {
+            video: queue,
+            ..Packets::new(shared.serial())
+        }),
+        wake: Condvar::new(),
+        limits: FILE_READ_AHEAD,
+        shared: shared.clone(),
+        publishes: false,
+    };
+    for (_, packet) in input.packets() {
+        demuxer.packets.lock().read(packet);
+    }
+    demuxer.packets.lock().eof = true;
+    (decoders, demuxer, on_gpu)
+}
+
+/// How many of its packets `demuxer` holds yet.
+fn left(demuxer: &Demuxer) -> usize {
+    demuxer
+        .packets
+        .lock()
+        .video
+        .as_ref()
+        .map_or(0, |queue| queue.len())
+}
+
+#[test]
+fn played_faster_than_real_time_its_decode_thread_queues_each_decoders_runs_in_turn() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    // Each decoder at 10 ms a frame.
+    shared.slow_decoding(std::time::Duration::from_millis(10));
+    let (mut decoders, demuxer, on_gpu) = read_through(&shared);
+    let mut session = landed(&shared, &demuxer);
+    shared.reset_queues(shared.serial());
+    shared.clock().set(-10.0);
+    shared.clock().set_rate(4.0);
+    shared.clock().start();
+    let mut queued = Vec::new();
+    let mut left_at_first = None;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !decoders.video.as_ref().unwrap().finished {
+        assert!(std::time::Instant::now() < until, "queued {queued:?}");
+        if !decode_video(&mut session, &mut decoders, &demuxer) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let frames: Vec<_> = shared.frames().unwrap().drain(..).collect();
+        if !frames.is_empty() {
+            left_at_first.get_or_insert(left(&demuxer));
+        }
+        queued.extend(frames.iter().map(|frame| (frame.pts * 25.0).round() as i64));
+    }
+    assert_eq!(queued, (0..50).collect::<Vec<_>>());
+    let twinned = shared.decoded_twinned();
+    let two = on_gpu && cfg!(target_os = "macos");
+    assert_eq!(twinned, if two { 25 } else { 0 }, "on the GPU: {on_gpu}");
+    // As they come, not once its packets have ended.
+    assert!(left_at_first > Some(0), "{left_at_first:?} left");
+}
+
+#[test]
+fn its_frames_queued_full_its_decode_thread_still_gives_out_the_runs_after_them() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    shared.slow_decoding(std::time::Duration::from_millis(10));
+    let (mut decoders, demuxer, on_gpu) = read_through(&shared);
+    if !(on_gpu && cfg!(target_os = "macos")) {
+        return;
+    }
+    let most = decoders.video.as_ref().unwrap().max_queued_frames();
+    let mut session = landed(&shared, &demuxer);
+    shared.reset_queues(shared.serial());
+    shared.clock().set(-10.0);
+    shared.clock().set_rate(4.0);
+    shared.clock().start();
+    // None taken off the queue: the second decoder's run and its own
+    // after it are decoded all the same, the queue no fuller.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while left(&demuxer) > 0 {
+        assert!(std::time::Instant::now() < until, "{} left", left(&demuxer));
+        if !decode_video(&mut session, &mut decoders, &demuxer) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let queued = shared.frames().unwrap().len();
+        assert!(queued <= most, "{queued} queued");
+    }
+    let mut queued = Vec::new();
+    while !decoders.video.as_ref().unwrap().finished {
+        assert!(std::time::Instant::now() < until, "queued {queued:?}");
+        if !decode_video(&mut session, &mut decoders, &demuxer) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let frames: Vec<_> = shared.frames().unwrap().drain(..).collect();
+        queued.extend(frames.iter().map(|frame| (frame.pts * 25.0).round() as i64));
+    }
+    assert_eq!(queued, (0..50).collect::<Vec<_>>());
+}
+
+#[test]
+fn with_frames_of_its_runs_still_to_come_its_decode_thread_doesnt_say_its_video_ended() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    shared.new_serial();
+    shared.slow_decoding(std::time::Duration::from_millis(10));
+    let (mut decoders, demuxer, on_gpu) = read_through(&shared);
+    if !(on_gpu && cfg!(target_os = "macos")) {
+        return;
+    }
+    // Every packet read, and more to come.
+    demuxer.packets.lock().eof = false;
+    let mut session = landed(&shared, &demuxer);
+    shared.reset_queues(shared.serial());
+    shared.clock().set(-10.0);
+    shared.clock().set_rate(4.0);
+    shared.clock().start();
+    // None taken off the queue, so the rest are held, or out of the
+    // second decoder, when it has no packet for now.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while left(&demuxer) > 0 {
+        assert!(std::time::Instant::now() < until, "{} left", left(&demuxer));
+        if !decode_video(&mut session, &mut decoders, &demuxer) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    // Read as far ahead as it may, the next of the picture further on.
+    demuxer.packets.lock().bytes = usize::MAX / 2;
+    for _ in 0..20 {
+        decode_video(&mut session, &mut decoders, &demuxer);
+        assert!(!shared.video_ended());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // Taken off as they come, it ends once all are queued.
+    let mut queued = Vec::new();
+    while queued.len() < 50 || !shared.video_ended() {
+        assert!(std::time::Instant::now() < until, "queued {queued:?}");
+        if !decode_video(&mut session, &mut decoders, &demuxer) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let frames: Vec<_> = shared.frames().unwrap().drain(..).collect();
+        queued.extend(frames.iter().map(|frame| (frame.pts * 25.0).round() as i64));
+    }
+    assert_eq!(queued, (0..50).collect::<Vec<_>>());
+}

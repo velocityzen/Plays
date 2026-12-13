@@ -57,6 +57,57 @@ fn an_hevc_idr_bla_or_cra_starts_afresh_and_no_other_picture_does() {
     }
 }
 
+#[test]
+fn an_h264_idr_closes_off_the_pictures_before_it_and_no_other_picture_does() {
+    for kind in 1..=5 {
+        let mut units: Vec<_> = AVC_HEADERS.iter().map(|&h| avc(h, &[1, 2])).collect();
+        units.push(avc(kind, &[3, 4, 5]));
+        for (framing, packet) in framings(&units) {
+            assert_eq!(
+                keyframes(Codec::H264, framing).closes(&packet),
+                kind == IDR,
+                "a slice of kind {kind}, {framing:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_hevc_idr_or_bla_closes_off_the_pictures_before_it_and_a_cra_or_others_dont() {
+    // A CRA's leading pictures may refer to those before it.
+    const CRA: u8 = 21;
+    for kind in 0..=31 {
+        let mut units: Vec<_> = HEVC_HEADERS.iter().map(|&h| unit(h, 0, &[1, 2])).collect();
+        units.push(unit(kind, 0, &[3, 4, 5]));
+        for (framing, packet) in framings(&units) {
+            assert_eq!(
+                keyframes(Codec::Hevc, framing).closes(&packet),
+                (16..CRA).contains(&kind),
+                "a slice of kind {kind}, {framing:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_packet_with_no_slice_or_that_cant_be_read_closes_nothing_off() {
+    let h264 = keyframes(Codec::H264, Framing::Sized(4));
+    let hevc = keyframes(Codec::Hevc, Framing::Sized(4));
+    assert!(!h264.closes(&[]));
+    assert!(!hevc.closes(&[]));
+    let headers: Vec<_> = AVC_HEADERS.iter().map(|&h| avc(h, &[1])).collect();
+    assert!(!h264.closes(&sized(&headers, 4)), "no slice");
+    let mut cut = sized(&[avc(IDR, &[1, 2, 3])], 4);
+    cut.pop();
+    assert!(!h264.closes(&cut));
+    let mut cut = sized(&[unit(20, 0, &[1, 2, 3])], 4);
+    cut.pop();
+    assert!(!hevc.closes(&cut));
+    // Of two layers, the base layer's picture tells.
+    assert!(!hevc.closes(&sized(&[unit(20, 1, &[1]), unit(1, 0, &[2])], 4)));
+    assert!(hevc.closes(&sized(&[unit(1, 1, &[1]), unit(20, 0, &[2])], 4)));
+}
+
 /// Of HEVC of two layers, the base layer's picture tells, as the decoder
 /// on the GPU is given that alone.
 #[test]

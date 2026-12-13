@@ -163,6 +163,8 @@ pub struct Shared {
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
     /// till that's known: what's taken off every frame's time.
     start_offset: AtomicU64,
+    /// The screen refreshes its frames were drawn for lately.
+    refreshes: Mutex<Refreshes>,
     /// How long decoding each of the picture's packets takes at least,
     /// for tests.
     #[cfg(test)]
@@ -170,10 +172,42 @@ pub struct Shared {
     /// How making its pictures goes, for tests.
     #[cfg(test)]
     converting: Mutex<Converting>,
+    /// How decoding on a second decoder goes, for tests.
+    #[cfg(test)]
+    twinning: Mutex<Twinning>,
     /// How long picking the subtitles it opens with takes at least, once
     /// it's found they aren't chosen, for tests.
     #[cfg(test)]
     picking: Mutex<Duration>,
+}
+
+/// How many of the refreshes its frames were drawn for lately it knows the
+/// length of.
+#[cfg(any(target_os = "macos", test))]
+const REFRESHES_KEPT: usize = 15;
+
+/// How long a refresh may last, in seconds: one between two that's longer,
+/// or shorter, is a gap in its frames being drawn, or two of a screen's.
+#[cfg(any(target_os = "macos", test))]
+const REFRESH_LENGTHS: std::ops::RangeInclusive<f64> = 0.002..=0.05;
+
+/// The screen refreshes a player's frames were drawn for lately: when the
+/// last showed, and how long each of those before it lasted.
+#[derive(Default)]
+struct Refreshes {
+    #[cfg(any(target_os = "macos", test))]
+    last: Option<Instant>,
+    lasted: VecDeque<f64>,
+}
+
+/// How decoding a player's frames on a second decoder goes, for tests.
+#[cfg(test)]
+#[derive(Default)]
+struct Twinning {
+    /// Whether decoding a packet there panics.
+    panics: bool,
+    /// How many frames came out of it.
+    decoded: usize,
 }
 
 /// How making a player's pictures goes, for tests.
@@ -232,6 +266,7 @@ impl Shared {
             subtitles_chosen: AtomicBool::new(false),
             cache: Arc::new(FrameCache::new(CACHE_BYTES)),
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
+            refreshes: Mutex::default(),
             rest: Mutex::new(Rest {
                 resting: false,
                 stirred: false,
@@ -244,6 +279,8 @@ impl Shared {
             slowed: Mutex::new(Duration::ZERO),
             #[cfg(test)]
             converting: Mutex::default(),
+            #[cfg(test)]
+            twinning: Mutex::default(),
             #[cfg(test)]
             picking: Mutex::new(Duration::ZERO),
         }
@@ -321,6 +358,59 @@ impl Shared {
     #[cfg(test)]
     pub fn made_apart(&self) -> usize {
         self.converting.lock().made
+    }
+
+    /// Have decoding a packet on its second decoder panic, for tests.
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn panic_twin(&self) {
+        self.twinning.lock().panics = true;
+    }
+
+    /// Whether decoding a packet on its second decoder panics.
+    #[cfg(test)]
+    pub(super) fn panics_twin(&self) -> bool {
+        self.twinning.lock().panics
+    }
+
+    /// Count a frame out of its second decoder, for tests.
+    #[cfg(test)]
+    pub(super) fn decoded_twinned_one(&self) {
+        self.twinning.lock().decoded += 1;
+    }
+
+    /// How many frames came out of its second decoder.
+    #[cfg(test)]
+    pub fn decoded_twinned(&self) -> usize {
+        self.twinning.lock().decoded
+    }
+
+    /// Note that a screen refresh its frames are drawn for shows `at`: how
+    /// long one lasts is known from those before. Only macOS draws by
+    /// refresh, from its display link.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn note_refresh(&self, at: Instant) {
+        let mut refreshes = self.refreshes.lock();
+        if let Some(last) = refreshes.last
+            && let Some(lasted) = at.checked_duration_since(last)
+            && REFRESH_LENGTHS.contains(&lasted.as_secs_f64())
+        {
+            refreshes.lasted.push_back(lasted.as_secs_f64());
+            if refreshes.lasted.len() > REFRESHES_KEPT {
+                refreshes.lasted.pop_front();
+            }
+        }
+        if refreshes.last.is_none_or(|last| at > last) {
+            refreshes.last = Some(at);
+        }
+    }
+
+    /// How long a refresh of the screen its frames are drawn on lasts, in
+    /// seconds: the middle of those it was drawn for lately; `None` till
+    /// it's known.
+    pub fn refresh(&self) -> Option<f64> {
+        let mut lasted: Vec<f64> = self.refreshes.lock().lasted.iter().copied().collect();
+        lasted.sort_by(f64::total_cmp);
+        lasted.get(lasted.len() / 2).copied()
     }
 
     /// Whether the decode thread rests, its video decoder let go of till

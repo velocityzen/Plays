@@ -912,13 +912,17 @@ fn settle(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) {
 fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
     let shared = session.shared;
     let mut progressed = false;
+    // The frames of runs decoded on two decoders, in turn, as they come.
+    if session.settled
+        && let Some(v) = &mut decoders.video
+    {
+        progressed |= v.pump(session);
+    }
     // Woken after resting, it decodes on to past the frames queued then,
     // queuing none of those, whether there's room or not.
     let video_room = session.settled
         && decoders.video.as_ref().is_some_and(|v| {
-            !v.finished
-                && !(session.scrub && v.reached)
-                && (v.queued(shared) < v.max_queued_frames() || v.skip_to.is_some())
+            !v.finished && !(session.scrub && v.reached) && (v.takes(shared) || v.skip_to.is_some())
         });
     if video_room && let Some(v) = &mut decoders.video {
         // Played faster than its frames decode, the frame out last due
@@ -961,7 +965,9 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
             }
             Next::Later => {
                 v.converted();
-                shared.set_video_ended(session.serial);
+                if v.all_out() {
+                    shared.set_video_ended(session.serial);
+                }
             }
             Next::Wait => {}
         }

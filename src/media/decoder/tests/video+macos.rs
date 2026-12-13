@@ -341,3 +341,338 @@ fn its_thread_gone_its_frames_are_made_here_and_none_waits() {
     let queued = shared.frames().unwrap().len();
     assert!(queued >= 5, "{queued}");
 }
+
+/// The frames of `clip` a decoder on the GPU queues, by number, with how
+/// many came out of its second decoder, its clock running at `speed` from
+/// `at` s; given packets as the decode thread gives them, and each frame
+/// taken off the queue as it comes. `None` where there's no GPU.
+fn twinned(clip: &str, speed: f64, at: f64, shared: &Arc<Shared>) -> Option<(Vec<i64>, usize)> {
+    let (stream, packets) = video(&crate::testing::fixture(clip));
+    twinned_from(&stream, &packets, speed, at, shared)
+}
+
+fn twinned_from(
+    stream: &StreamInfo,
+    packets: &[Packet],
+    speed: f64,
+    at: f64,
+    shared: &Arc<Shared>,
+) -> Option<(Vec<i64>, usize)> {
+    let mut decoder = VideoDecoder::new(stream, None, true).unwrap();
+    decoder.hardware?;
+    running(shared, speed, at);
+    let session = session(shared);
+    let mut queued = Vec::new();
+    give(&mut decoder, &session, packets, &mut queued);
+    finish(&mut decoder, &session, &mut queued);
+    Some((queued, shared.decoded_twinned()))
+}
+
+/// Its clock running at `speed` from `at` s.
+fn running(shared: &Shared, speed: f64, at: f64) {
+    shared.set_info(MediaInfo::default());
+    shared.clock().set(at);
+    shared.clock().set_rate(speed);
+    shared.clock().start();
+}
+
+/// Each frame queued, by number, taken off the queue into `queued`.
+fn take_queued(decoder: &VideoDecoder, shared: &Shared, queued: &mut Vec<i64>) {
+    let fps = 1.0 / decoder.frame_duration;
+    let frames = shared.frames().unwrap().drain(..).collect::<Vec<_>>();
+    queued.extend(frames.iter().map(|frame| (frame.pts * fps).round() as i64));
+}
+
+/// Give `decoder` `packets` as the decode thread does, as it takes them,
+/// what it queues taken into `queued`.
+fn give(decoder: &mut VideoDecoder, session: &Session, packets: &[Packet], queued: &mut Vec<i64>) {
+    let until = Instant::now() + Duration::from_secs(20);
+    for packet in packets {
+        while !decoder.takes(session.shared) {
+            assert!(Instant::now() < until, "waited for room");
+            decoder.pump(session);
+            take_queued(decoder, session.shared, queued);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        decoder.decode(packet, session);
+        decoder.pump(session);
+        take_queued(decoder, session.shared, queued);
+    }
+}
+
+/// End `decoder`'s frames, what it queues taken into `queued`.
+fn finish(decoder: &mut VideoDecoder, session: &Session, queued: &mut Vec<i64>) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !decoder.finished {
+        assert!(Instant::now() < until, "waited for the end");
+        decoder.finish(session);
+        take_queued(decoder, session.shared, queued);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn played_faster_than_real_time_every_other_run_decodes_on_a_second_decoder_its_frames_in_turn() {
+    // With frames that show after others that follow them, and without.
+    for clip in ["clip.mp4", "clip-ip.mkv"] {
+        let shared = Arc::new(Shared::new(None, 1.0));
+        let Some((queued, twinned)) = twinned(clip, 4.0, -10.0, &shared) else {
+            return;
+        };
+        assert_eq!(queued, (0..50).collect::<Vec<_>>(), "{clip}");
+        assert_eq!(twinned, 25, "{clip}: one of its two runs");
+    }
+}
+
+#[test]
+fn at_real_time_it_decodes_every_run_alone() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((queued, twinned)) = twinned("clip.mp4", 1.0, -10.0, &shared) else {
+        return;
+    };
+    assert_eq!(queued, (0..50).collect::<Vec<_>>());
+    assert_eq!(twinned, 0);
+}
+
+#[test]
+fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.hardware.is_none() {
+        return;
+    }
+    running(&shared, 4.0, -10.0);
+    let session = session(&shared);
+    let mut queued = Vec::new();
+    give(&mut decoder, &session, &packets[..25], &mut queued);
+    assert!(matches!(decoder.twin, Some(Ok(_))), "its first run");
+    shared.clock().set_rate(1.0);
+    give(&mut decoder, &session, &packets[25..], &mut queued);
+    finish(&mut decoder, &session, &mut queued);
+    assert_eq!(queued, (0..50).collect::<Vec<_>>());
+    assert!(decoder.runs.is_empty());
+    assert!(decoder.twin.is_none());
+    assert_eq!(shared.decoded_twinned(), 25);
+}
+
+#[test]
+fn played_faster_than_real_time_still_its_second_decoder_is_kept_between_its_runs() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.hardware.is_none() {
+        return;
+    }
+    running(&shared, 4.0, -10.0);
+    let session = session(&shared);
+    let mut queued = Vec::new();
+    give(&mut decoder, &session, &packets, &mut queued);
+    finish(&mut decoder, &session, &mut queued);
+    assert!(decoder.runs.is_empty());
+    assert!(matches!(decoder.twin, Some(Ok(_))));
+}
+
+#[test]
+fn a_seek_lets_go_of_the_runs_given_out() {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.hardware.is_none() {
+        return;
+    }
+    running(&shared, 4.0, -10.0);
+    let before = session(&shared);
+    // Its first run given out, decoding apart; the seek before it's queued.
+    for packet in &packets[..12] {
+        decoder.decode(packet, &before);
+    }
+    assert_eq!(decoder.runs.len(), 1);
+    std::thread::sleep(Duration::from_millis(100));
+    decoder.reset();
+    assert!(decoder.runs.is_empty() && decoder.held.is_empty());
+    shared.reset_queues(shared.serial());
+    let after = session(&shared);
+    let mut queued = Vec::new();
+    give(&mut decoder, &after, &packets[25..], &mut queued);
+    finish(&mut decoder, &after, &mut queued);
+    assert_eq!(queued, (25..50).collect::<Vec<_>>());
+}
+
+#[test]
+fn its_second_decoder_gone_its_own_decodes_every_run_from_the_next_on() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    shared.panic_twin();
+    let Some((queued, twinned)) = twinned("clip.mp4", 4.0, -10.0, &shared) else {
+        return;
+    };
+    assert!(shared.error().is_some(), "said why");
+    assert_eq!(twinned, 0);
+    // The run given it before it went is passed over.
+    assert_eq!(queued, (25..50).collect::<Vec<_>>());
+}
+
+#[test]
+fn two_decoders_queue_frames_about_twice_as_often_as_one() {
+    // The Jellyfin 4K clip, a keyframe every 12 frames, where it's been
+    // put in `ignore/bench`.
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("ignore/bench/Test Jellyfin 4K AVC 40M.mp4");
+    if !path.exists() {
+        eprintln!("skipped: {} isn't there", path.display());
+        return;
+    }
+    let (stream, packets) = video(&path);
+    let packets = &packets[..96];
+    let took = |speed: f64| {
+        let shared = Arc::new(Shared::new(None, 1.0));
+        shared.slow_decoding(Duration::from_millis(20));
+        let started = Instant::now();
+        let (queued, twinned) = twinned_from(&stream, packets, speed, -100.0, &shared)?;
+        assert_eq!(queued, (0..96).collect::<Vec<_>>());
+        Some((started.elapsed(), twinned))
+    };
+    let Some((alone, none)) = took(1.0) else {
+        return;
+    };
+    let (two, twinned) = took(4.0).unwrap();
+    assert_eq!((none, twinned), (0, 48));
+    assert!(
+        two.as_secs_f64() < alone.as_secs_f64() * 0.7,
+        "{two:?} on two, {alone:?} on one"
+    );
+}
+
+#[test]
+fn a_scrub_decodes_alone_however_fast_its_clock_runs() {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.hardware.is_none() {
+        return;
+    }
+    running(&shared, 4.0, -10.0);
+    let mut session = session(&shared);
+    session.scrub = true;
+    session.seek_target = Some(1.5);
+    for packet in &packets {
+        decoder.decode(packet, &session);
+        assert!(decoder.runs.is_empty());
+    }
+    assert!(decoder.twin.is_none());
+    assert_eq!(shared.decoded_twinned(), 0);
+}
+
+#[test]
+fn what_showing_a_frame_again_takes_isnt_known_of_the_second_decoders_runs() {
+    let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.hardware.is_none() {
+        return;
+    }
+    running(&shared, 4.0, -10.0);
+    let session = session(&shared);
+    let mut queued = Vec::new();
+    give(&mut decoder, &session, &packets, &mut queued);
+    finish(&mut decoder, &session, &mut queued);
+    assert_eq!(shared.decoded_twinned(), 25);
+    assert_eq!(decoder.wake_cost(0.4), None, "the second's");
+    assert!(decoder.wake_cost(1.4).is_some(), "its own");
+}
+
+/// A decoder of `clip.mp4` on the GPU, with a second that decodes no more
+/// than `most_ahead` frames ahead, and a packet of it; `None` where
+/// there's no GPU.
+fn with_twin(most_ahead: usize, shared: &Arc<Shared>) -> Option<(VideoDecoder, Packet)> {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    decoder.hardware?;
+    let twin = Twin::spawn(
+        stream.parameters.clone(),
+        shared.clone(),
+        "test",
+        most_ahead,
+    )?;
+    decoder.twin = Some(Ok(twin));
+    Some((decoder, packets[1].clone()))
+}
+
+fn twin_of(decoder: &VideoDecoder) -> &Twin {
+    match &decoder.twin {
+        Some(Ok(twin)) => twin,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn its_second_decoder_is_given_so_many_packets_it_hasnt_started_on() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    // Decoding no frame ahead, it starts on none.
+    let Some((mut decoder, packet)) = with_twin(0, &shared) else {
+        return;
+    };
+    decoder.runs.push_back(Run {
+        twin: true,
+        open: true,
+    });
+    for _ in 0..PACKETS_AHEAD - 1 {
+        let packet = packet.clone();
+        assert!(twin_of(&decoder).give(twin::Job::Packet {
+            packet,
+            left_out: false,
+        }));
+    }
+    assert!(decoder.takes(&shared));
+    assert!(twin_of(&decoder).give(twin::Job::Packet {
+        packet,
+        left_out: false,
+    }));
+    assert!(!decoder.takes(&shared));
+}
+
+#[test]
+fn behind_its_second_decoders_run_its_own_holds_as_many_frames_as_that_decodes_ahead() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((mut decoder, _)) = with_twin(2, &shared) else {
+        return;
+    };
+    decoder.runs.extend([
+        Run {
+            twin: true,
+            open: false,
+        },
+        Run {
+            twin: false,
+            open: true,
+        },
+    ]);
+    // Of what it holds, frames count, not runs' ends.
+    decoder.held.push_back(Out::Ended);
+    decoder.held.push_back(Out::Frame(frame::Video::empty()));
+    assert!(decoder.takes(&shared));
+    decoder.held.push_back(Out::Frame(frame::Video::empty()));
+    assert!(!decoder.takes(&shared));
+}
+
+#[test]
+fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_runs_left() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((mut decoder, packet)) = with_twin(0, &shared) else {
+        return;
+    };
+    assert!(decoder.all_out(), "none given out");
+    assert!(twin_of(&decoder).give(twin::Job::Packet {
+        packet,
+        left_out: false,
+    }));
+    assert!(decoder.all_out(), "no run of the second's");
+    decoder.runs.push_back(Run {
+        twin: true,
+        open: false,
+    });
+    assert!(!decoder.all_out(), "its run's packet waiting");
+    decoder.runs.clear();
+    decoder.held.push_back(Out::Ended);
+    assert!(!decoder.all_out(), "one held");
+}

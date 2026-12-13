@@ -435,3 +435,66 @@ fn the_last_frame_queued_says_when_the_frames_queued_last_till() {
     shared.queue([frame(1, 0.0), frame(1, 0.04)]);
     assert_eq!(shared.queued_until(), Some(0.04));
 }
+
+#[test]
+fn a_refresh_lasts_as_long_as_the_middle_of_those_its_frames_were_drawn_for_lately() {
+    let shared = Shared::new(None, 1.0);
+    assert_eq!(shared.refresh(), None);
+    let start = Instant::now();
+    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
+    shared.note_refresh(at(0.0));
+    assert_eq!(shared.refresh(), None, "one alone");
+    let near =
+        |refresh: Option<f64>, ms: f64| refresh.is_some_and(|r| (r * 1000.0 - ms).abs() < 0.01);
+    // 120 Hz, a refresh missed among them, then a gap in drawing.
+    let mut time = 0.0;
+    for _ in 0..10 {
+        time += 8.333;
+        shared.note_refresh(at(time));
+    }
+    time += 16.667;
+    shared.note_refresh(at(time));
+    time += 500.0;
+    shared.note_refresh(at(time));
+    assert!(near(shared.refresh(), 8.333), "{:?}", shared.refresh());
+    // One noted out of turn is passed over.
+    shared.note_refresh(at(time - 4.0));
+    time += 8.333;
+    shared.note_refresh(at(time));
+    assert!(near(shared.refresh(), 8.333), "{:?}", shared.refresh());
+    // On a 60 Hz screen from then on: once most of those it knows are
+    // that screen's.
+    for _ in 0..8 {
+        time += 16.667;
+        shared.note_refresh(at(time));
+    }
+    assert!(near(shared.refresh(), 16.667), "{:?}", shared.refresh());
+}
+
+#[test]
+fn a_gap_in_drawing_or_two_screens_refreshing_at_once_isnt_how_long_a_refresh_lasts() {
+    let shared = Shared::new(None, 1.0);
+    let start = Instant::now();
+    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
+    shared.note_refresh(at(0.0));
+    shared.note_refresh(at(500.0));
+    assert_eq!(shared.refresh(), None, "a gap");
+    shared.note_refresh(at(501.0));
+    assert_eq!(shared.refresh(), None, "two at once");
+    shared.note_refresh(at(509.333));
+    let refresh = shared.refresh().unwrap();
+    assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
+}
+
+#[test]
+fn a_refresh_noted_out_of_turn_is_passed_over_and_those_after_it_count_from_the_last() {
+    let shared = Shared::new(None, 1.0);
+    let start = Instant::now();
+    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
+    shared.note_refresh(at(0.0));
+    shared.note_refresh(at(8.333));
+    shared.note_refresh(at(4.0));
+    shared.note_refresh(at(16.667));
+    let refresh = shared.refresh().unwrap();
+    assert!((refresh - 0.008_333).abs() < 1e-5, "{refresh}");
+}

@@ -910,10 +910,34 @@ fn a_seek_or_a_frame_queued_lets_go_of_the_frame_kept_short_of_the_one_before() 
 /// running at `speed` from `at` s: each taken off the queue once its
 /// packet's decoded, as a player keeping up takes them.
 fn queued_running(speed: f64, at: f64) -> Vec<i64> {
+    queued_running_on(speed, at, None)
+}
+
+/// The frames `queued_running` queues, its frames drawn for a screen
+/// refreshing every `refresh` s, where that's known.
+fn queued_running_on(speed: f64, at: f64, refresh: Option<f64>) -> Vec<i64> {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
-    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    queued_by(decoder, &packets, speed, at, refresh)
+}
+
+/// The frames `decoder` queues of `packets`, by number, as
+/// `queued_running_on` has them.
+fn queued_by(
+    mut decoder: VideoDecoder,
+    packets: &[Packet],
+    speed: f64,
+    at: f64,
+    refresh: Option<f64>,
+) -> Vec<i64> {
+    let fps = 1.0 / decoder.frame_duration;
     let shared = Arc::new(Shared::new(None, 1.0));
     shared.set_info(MediaInfo::default());
+    if let Some(refresh) = refresh {
+        let start = Instant::now();
+        shared.note_refresh(start);
+        shared.note_refresh(start + Duration::from_secs_f64(refresh));
+    }
     shared.clock().set(at);
     shared.clock().set_rate(speed);
     shared.clock().start();
@@ -921,9 +945,9 @@ fn queued_running(speed: f64, at: f64) -> Vec<i64> {
     let mut queued = Vec::new();
     let mut take = || {
         let frames = shared.frames().unwrap().drain(..).collect::<Vec<_>>();
-        queued.extend(frames.iter().map(|frame| (frame.pts * 25.0).round() as i64));
+        queued.extend(frames.iter().map(|frame| (frame.pts * fps).round() as i64));
     };
-    for packet in &packets {
+    for packet in packets {
         decoder.decode(packet, &session);
         take();
     }
@@ -959,6 +983,111 @@ fn played_faster_than_real_time_the_frames_none_refer_to_due_already_are_not_dec
     assert_eq!(at_4, expected);
     // At 4× with none due yet, every frame.
     assert_eq!(queued_running(4.0, -10.0), (0..50).collect::<Vec<_>>());
+}
+
+/// Which of `count` frames of `fps` aren't passed over by every refresh,
+/// by number, played at `speed` on a screen refreshing at `hz`.
+fn kept(fps: f64, speed: f64, hz: f64, count: usize) -> Vec<usize> {
+    let clock = Clock::new();
+    clock.set(-10.0);
+    clock.set_rate(speed);
+    clock.start();
+    (0..count)
+        .filter(|&n| !superseded(n as f64 / fps, 1.0 / fps, &clock, 1.0 / hz))
+        .collect()
+}
+
+#[test]
+fn played_faster_than_the_screen_refreshes_only_the_last_frame_due_in_a_refresh_shows() {
+    // 60 fps at 4× on 120 Hz, every other frame; on 60 Hz, every fourth.
+    assert_eq!(kept(60.0, 4.0, 120.0, 12), [1, 3, 5, 7, 9, 11]);
+    assert_eq!(kept(60.0, 4.0, 60.0, 12), [3, 7, 11]);
+    // At 3×, two of every three.
+    assert_eq!(kept(60.0, 3.0, 120.0, 12), [1, 2, 4, 5, 7, 8, 10, 11]);
+    // 50 fps at 4×, 120 a second, never two passed over running, so each
+    // refresh shows one of its own.
+    let fifty = kept(50.0, 4.0, 120.0, 500);
+    assert_eq!(fifty.len(), 300);
+    assert!(fifty.windows(2).all(|pair| pair[1] - pair[0] <= 2));
+}
+
+#[test]
+fn as_fast_as_the_screen_refreshes_or_slower_or_paused_every_frame_shows() {
+    let all: Vec<usize> = (0..12).collect();
+    assert_eq!(kept(60.0, 2.0, 120.0, 12), all, "a refresh each");
+    assert_eq!(kept(60.0, 1.0, 120.0, 12), all);
+    assert_eq!(kept(25.0, 4.0, 120.0, 12), all);
+    // At real time, every frame, however slow the screen.
+    assert_eq!(kept(60.0, 1.0, 30.0, 12), all);
+    let paused = Clock::new();
+    paused.set(-10.0);
+    paused.set_rate(4.0);
+    assert!((0..12).all(|n| !superseded(n as f64 / 60.0, 1.0 / 60.0, &paused, 1.0 / 120.0)));
+}
+
+#[test]
+fn decoded_behind_the_clock_every_frame_due_already_shows() {
+    let clock = Clock::new();
+    clock.set(0.1);
+    clock.set_rate(4.0);
+    clock.start();
+    let due = |n: usize| superseded(n as f64 / 60.0, 1.0 / 60.0, &clock, 1.0 / 120.0);
+    assert!((0..6).all(|n| !due(n)), "those before 0.1 s");
+    assert!((7..60).filter(|&n| n % 2 == 0).all(due), "those after");
+}
+
+#[test]
+fn played_faster_than_its_screen_refreshes_the_frames_no_refresh_shows_arent_queued() {
+    // 25 fps at 4× on 30 Hz: 3⅓ frames a refresh, the last of each, till
+    // the packets end; from then on each the decoder holds, so the last
+    // frame shows.
+    let kept = [2, 6, 9, 12, 16, 19, 22, 26, 29, 32, 36, 39, 42, 46, 49];
+    let queued = queued_running_on(4.0, -10.0, Some(1.0 / 30.0));
+    let held = (queued.iter())
+        .position(|n| !kept.contains(n))
+        .unwrap_or(queued.len());
+    assert!(held >= 8, "{queued:?}");
+    assert!(held < queued.len(), "some held at the end: {queued:?}");
+    assert_eq!(queued[..held], kept[..held]);
+    let rest: Vec<i64> = queued.get(held).map_or(Vec::new(), |&n| (n..50).collect());
+    assert_eq!(queued[held..], rest, "{queued:?}");
+    assert_eq!(queued.last(), Some(&49));
+    // At 1×, or with how long its refreshes last not known, each.
+    let all: Vec<i64> = (0..50).collect();
+    assert_eq!(queued_running_on(1.0, -10.0, Some(1.0 / 30.0)), all);
+    assert_eq!(queued_running_on(4.0, -10.0, None), all);
+    // Decoded behind the clock, those that aren't left out, late, as
+    // with the refresh not known.
+    assert_eq!(
+        queued_running_on(4.0, 10.0, Some(1.0 / 30.0)),
+        queued_running_on(4.0, 10.0, None)
+    );
+}
+
+#[test]
+fn played_faster_than_its_screen_refreshes_frames_filtered_are_each_queued() {
+    // A filter goes from each frame to the next.
+    let filters = crate::media::filtering::SharedFilters::default();
+    filters.set(filters::Filters {
+        deinterlace: false,
+        deblock: filters::Deblock::Light,
+    });
+    filters.follow();
+    let queued = queued_running_on(4.0, -10.0, Some(1.0 / 30.0));
+    crate::media::filtering::SharedFilters::default().follow();
+    assert_eq!(queued, (0..50).collect::<Vec<_>>());
+}
+
+#[test]
+fn played_faster_than_its_screen_refreshes_frames_composed_of_two_layers_are_each_queued() {
+    // Dolby Vision profile 7, its enhancement layer in the video's track.
+    let path = crate::media::tests::profile_7_media(crate::media::tests::Layout::OneTrack);
+    let (stream, packets) = video(&path);
+    let decoder = (VideoDecoder::new(&stream, None, false).unwrap())
+        .with_layers(&stream, std::slice::from_ref(&stream));
+    assert!(decoder.has_layers());
+    let queued = queued_by(decoder, &packets, 4.0, -10.0, Some(1.0 / 30.0));
+    assert_eq!(queued.len(), packets.len(), "{queued:?}");
 }
 
 #[test]

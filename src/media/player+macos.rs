@@ -54,6 +54,9 @@ impl PlayerFeed {
 
 impl VideoFeed for PlayerFeed {
     fn frame(&self, shows_at: Option<Instant>) -> Option<VideoFrame> {
+        if let Some(at) = shows_at {
+            self.shared.note_refresh(at);
+        }
         // Let go of once nothing's locked: the decode thread waits on the
         // queue, and freeing a picture can take a while.
         let mut passed = Vec::new();

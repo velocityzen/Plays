@@ -12,7 +12,7 @@ timed on the same host clock. Each row is the median of three runs, the
 player paused before each.
 
 Measured with MM-1418's bench and build, hovering with MM-1419's build
-and playing with MM-1463's, on an Apple M4 Max with a 120 Hz display,
+and playing with MM-1467's, on an Apple M4 Max with a 120 Hz display,
 macOS 27.2, Rust 1.100, the Mac otherwise idle: the window
 1600 × 900 points, → seeking 1 s, keys repeating after 225 ms and then
 every 30 ms, the fastest macOS allows.
@@ -128,24 +128,35 @@ the GPU's or the display's.
 
 | Run | Clip | Speed | Moved at | Shown/s | Due/s | Skipped | Jank/s | CPU | On P cores | CPU power |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.1 | 60 | 0 | 0.1 | 34 % | 18 % | 0.10 W |
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 120.0 | 120 | 0 | 0.1 | 48 % | 13 % | 0.11 W |
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 96.5 | 120 | 507 | 23.4 | 51 % | 16 % | 0.13 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.1 | 60 | 0 | 0.1 | 34 % | 16 % | 0.10 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 120.0 | 120 | 0 | 0.0 | 49 % | 13 % | 0.11 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 102.7 | 120 | 418 | 17.2 | 54 % | 20 % | 0.15 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.8 | 30 | 2 | 0.3 | 25 % | 21 % | 0.08 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 2× | 2.0× | 60.0 | 60 | 1 | 0.1 | 39 % | 12 % | 0.08 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 4× | 4.0× | 119.9 | 120 | 0 | 0.1 | 50 % | 14 % | 0.12 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.2 | 35 % | 18 % | 0.11 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 119.9 | 120 | 0 | 0.1 | 49 % | 15 % | 0.11 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 99.1 | 120 | 508 | 20.5 | 52 % | 17 % | 0.14 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.2 | 35 % | 17 % | 0.11 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 119.9 | 120 | 0 | 0.0 | 49 % | 16 % | 0.12 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 103.5 | 120 | 418 | 16.5 | 54 % | 23 % | 0.16 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.7 | 30 | 3 | 0.4 | 25 % | 19 % | 0.09 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 2× | 2.0× | 60.1 | 60 | 0 | 0.2 | 39 % | 11 % | 0.08 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 4× | 4.0× | 120.0 | 120 | 0 | 0.0 | 52 % | 14 % | 0.12 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.0 | 35 % | 18 % | 0.09 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 119.8 | 120 | 0 | 0.1 | 50 % | 15 % | 0.12 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 119.9 | 120 | 0 | 0.0 | 59 % | 25 % | 0.18 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.1 | 35 % | 18 % | 0.09 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 120.0 | 120 | 0 | 0.0 | 51 % | 14 % | 0.11 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 120.1 | 120 | 0 | 0.0 | 58 % | 26 % | 0.18 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.9 | 30 | 2 | 0.2 | 25 % | 23 % | 0.08 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 2× | 2.0× | 59.9 | 60 | 2 | 0.1 | 40 % | 12 % | 0.08 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 4× | 4.0× | 119.9 | 120 | 0 | 0.0 | 52 % | 15 % | 0.13 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.3 | 35 % | 17 % | 0.09 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 120.0 | 120 | 0 | 0.1 | 52 % | 16 % | 0.12 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 119.9 | 120 | 0 | 0.0 | 60 % | 25 % | 0.19 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.2 | 35 % | 18 % | 0.09 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 119.9 | 120 | 0 | 0.1 | 54 % | 14 % | 0.12 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 120.1 | 120 | 0 | 0.0 | 58 % | 28 % | 0.19 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.7 | 30 | 3 | 0.3 | 25 % | 21 % | 0.08 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 2× | 2.0× | 60.0 | 60 | 1 | 0.2 | 40 % | 13 % | 0.09 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 4× | 4.0× | 120.0 | 120 | 0 | 0.0 | 55 % | 15 % | 0.12 W |
+
+Before MM-1467, one VideoToolbox decoder decoded each frame, all of them
+referred to by others in the Jellyfin clips, and every frame was made
+into a picture, though at 4× on a 120 Hz display only every other one
+shows: at 4× they showed 98 to 109 new pictures a second, passing 399 to
+510 over, and 115 to 119 where macOS kept Plays on its performance cores.
+Now two decoders take turns, a run between keyframes each, and frames no
+refresh shows aren't made. Measured with HEAD's build and this one, three
+runs each: at 1× and 2×, the long clip at 4×, and clicks, drags, keys
+held, hovering and memory, read the same within a run's noise. At 4× on
+the Jellyfin clips, CPU is 4 to 8 points of a core higher.
 
 Before MM-1463, a frame decoded on the GPU was converted before the next
 one decoded, so each frame took the two together: at 2× the Jellyfin

@@ -101,6 +101,11 @@ impl Clock {
         inner.anchor.is_some() && inner.rate > 1.0
     }
 
+    /// How many media seconds it runs a second, while it runs.
+    pub fn rate(&self) -> f64 {
+        self.inner.lock().rate
+    }
+
     /// Run at `rate` media seconds a second from now on.
     pub fn set_rate(&self, rate: f64) {
         let mut inner = self.inner.lock();

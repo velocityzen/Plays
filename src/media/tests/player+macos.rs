@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 
@@ -160,4 +160,18 @@ fn a_feed_hands_over_the_frame_due_when_the_refresh_its_drawn_for_shows() {
         Some(ids[1]),
         "due by the refresh 50 ms on, not yet"
     );
+}
+
+#[test]
+fn a_feed_notes_when_each_refresh_its_drawn_for_shows_for_how_long_they_last() {
+    let mut converter = Converter::new().unwrap();
+    let (shared, feed) = feed_of(vec![surface_at(&mut converter, 0.0)]);
+    let start = Instant::now();
+    for refresh in 0..4 {
+        feed.frame(Some(start + Duration::from_micros(8_333 * refresh)));
+    }
+    // Drawn as the window draws, for no refresh.
+    feed.frame(None);
+    let refresh = shared.refresh().unwrap();
+    assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
 }

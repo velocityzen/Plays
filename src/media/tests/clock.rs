@@ -45,10 +45,13 @@ fn a_clock_at_a_rate_runs_that_many_media_seconds_a_second() {
 fn a_rate_set_while_paused_is_kept_for_when_it_runs() {
     let clock = Clock::new();
     clock.set(4.0);
+    assert_eq!(clock.rate(), 1.0);
     clock.set_rate(0.5);
     assert_eq!(clock.now(), 4.0);
+    assert_eq!(clock.rate(), 0.5);
     assert!(clock.inner.lock().anchor.is_none(), "still paused");
     clock.start();
+    assert_eq!(clock.rate(), 0.5);
     let inner = clock.inner.lock();
     let anchor = inner.anchor.unwrap();
     let later = inner.at(anchor, anchor + Duration::from_secs(2));
