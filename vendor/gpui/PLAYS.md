@@ -262,9 +262,10 @@ Videos in layers of their own (`src/video.rs`, `src/scene.rs`,
 
 - `Window::paint_video(bounds, image_buffer, content, upscaling, video)`
   paints a surface as `paint_surface_with_content` does, carrying a
-  `Video`: its `VideoFeed`, which hands over the frame due now off the main
-  thread (`VideoFrame`: an id and the buffer), and the `Background` it's
-  drawn over. A video is its feed's `Arc`, frame after frame.
+  `Video`: its `VideoFeed`, which hands over the frame due off the main
+  thread (`VideoFrame`: an id and the buffer), for when what it's drawn
+  for shows where that's known, and the `Background` it's drawn over. A
+  video is its feed's `Arc`, frame after frame.
 - Each frame the window draws, before it draws, `VideoLayers::place` puts
   each video in a `CAMetalLayer` of its own, in a view over the window's
   own blur, under all else, over the whole pixels it shows in, in a Core
@@ -278,7 +279,8 @@ Videos in layers of their own (`src/video.rs`, `src/scene.rs`,
   what it drew so far (`see_videos_under`), and halves that.
 - A display link on a queue of its own (`DisplayLink::on_queue`, its
   source's cancel handler letting go of what it's given) asks each feed
-  for its frame as the screen refreshes, and draws a new one into its
+  for its frame as the screen refreshes, for when the refresh shows as
+  the display link says (`instant_of`), and draws a new one into its
   layer with a renderer of its own (`MetalRenderer::for_videos`,
   `draw_into`), under a lock the main thread shares. It runs while the
   window shows and has videos. `DisplayLink::start` and `stop` do nothing

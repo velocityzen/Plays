@@ -9,6 +9,7 @@
 
 use std::ffi::c_void;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cocoa::appkit::{NSView, NSWindowOrderingMode};
 use cocoa::base::{BOOL, NO, YES, id, nil};
@@ -19,7 +20,7 @@ use metal::MetalDrawableRef;
 use objc::{class, msg_send, sel, sel_impl};
 use parking_lot::Mutex;
 
-use super::display_link::DisplayLink;
+use super::display_link::{DisplayLink, instant_of};
 use super::metal_renderer::{DrawableAsker, MetalRenderer, is_hdr, window_layer};
 use crate::dispatch_sys::dispatch_get_global_queue;
 use crate::{
@@ -51,6 +52,9 @@ struct State {
     /// The window is being resized: the main thread draws each frame, in
     /// step with the window's.
     resizing: bool,
+    /// When the refresh the display link asks for next shows, as host
+    /// time: each frame is picked for then.
+    shows: Arc<AtomicU64>,
 }
 
 // SAFETY: Metal's objects may be used on any thread, and the layers'
@@ -83,6 +87,7 @@ impl VideoLayers {
                 renderer: None,
                 layers: Vec::new(),
                 resizing: false,
+                shows: Arc::new(AtomicU64::new(0)),
             })),
             view: None,
             display_link: None,
@@ -182,7 +187,7 @@ impl VideoLayers {
             let redraw = changed || !layer.shown;
             // While the window's resized, its frames too are drawn here.
             if redraw || with_transaction {
-                let (id, frame) = match layer.video.feed.frame() {
+                let (id, frame) = match layer.video.feed.frame(None) {
                     Some(frame) => (Some(frame.id), frame.image_buffer),
                     None => (None, surface.image_buffer.clone()),
                 };
@@ -228,6 +233,7 @@ impl VideoLayers {
             return;
         }
         self.display_link = None;
+        let shows = self.state.lock().shows.clone();
         let data = Arc::into_raw(self.state.clone()) as *mut c_void;
         let link = unsafe {
             DisplayLink::on_queue(
@@ -236,6 +242,7 @@ impl VideoLayers {
                 draw_due,
                 dispatch_get_global_queue(DRAWING_QOS, 0),
                 Some(let_go),
+                Some(shows),
             )
         };
         match link {
@@ -269,7 +276,9 @@ impl Drop for VideoLayers {
 }
 
 /// Draw each layer's frame anew where its feed has a new one, as the
-/// screen refreshes, on the display link's queue.
+/// screen refreshes, on the display link's queue: the frame for when the
+/// refresh shows, as the display link says, as the queue may call a
+/// while before it or after.
 unsafe extern "C" fn draw_due(data: *mut c_void) {
     let state = unsafe { &*(data as *const Mutex<State>) };
     let mut state = state.lock();
@@ -277,12 +286,14 @@ unsafe extern "C" fn draw_due(data: *mut c_void) {
         renderer,
         layers,
         resizing,
+        shows,
     } = &mut *state;
     let Some(renderer) = renderer.as_mut().filter(|_| !*resizing) else {
         return;
     };
+    let shows_at = instant_of(shows.load(Ordering::Relaxed));
     for layer in layers.iter_mut() {
-        let Some(frame) = layer.video.feed.frame() else {
+        let Some(frame) = layer.video.feed.frame(shows_at) else {
             continue;
         };
         if layer.drawn == Some(frame.id) {

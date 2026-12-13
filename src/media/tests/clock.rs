@@ -99,3 +99,18 @@ fn after_a_while_it_reads_as_far_on_as_it_runs_and_paused_where_it_is() {
     let later = clock.after(Duration::from_secs(1));
     assert!((5.0..5.1).contains(&later), "{later}");
 }
+
+#[test]
+fn at_a_moment_it_reads_as_far_on_as_it_runs_by_then_and_paused_where_it_is() {
+    let clock = Clock::new();
+    clock.set(3.0);
+    let now = Instant::now();
+    assert_eq!(clock.at(now + Duration::from_secs(5)), 3.0, "paused");
+    clock.set_rate(2.0);
+    clock.start();
+    let anchor = clock.inner.lock().anchor.expect("it runs");
+    let later = clock.at(anchor + Duration::from_millis(500));
+    assert!((later - 4.0).abs() < 1e-9, "{later}");
+    let before = anchor.checked_sub(Duration::from_secs(1)).unwrap();
+    assert_eq!(clock.at(before), 3.0, "before it started, where it was");
+}

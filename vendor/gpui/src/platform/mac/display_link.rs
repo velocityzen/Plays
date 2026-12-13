@@ -10,7 +10,35 @@ use crate::{
 use anyhow::Result;
 use core_graphics::display::CGDirectDisplayID;
 use std::ffi::c_void;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use util::ResultExt;
+
+/// Plays: the furthest ahead a refresh asked for is taken to show: a
+/// display link asks a refresh or two ahead.
+const SHOWS_WITHIN: Duration = Duration::from_millis(250);
+
+/// Plays: what a display link's own thread is given: the source it asks
+/// its queue's calls through, and where it puts when the refresh it asks
+/// for shows, as host time.
+struct Requests {
+    source: dispatch_source_t,
+    shows: Option<Arc<AtomicU64>>,
+}
+
+/// Plays: when `host_time`, a time on the host clock as a display link
+/// gives a refresh's, is from now: none for none, one gone by, as a
+/// refresh asked for late shows at the next, or one too far off to be a
+/// refresh's.
+pub(crate) fn instant_of(host_time: u64) -> Option<Instant> {
+    let (now, frequency) = unsafe { (sys::CVGetCurrentHostTime(), sys::CVGetHostClockFrequency()) };
+    if host_time <= now || frequency <= 0.0 {
+        return None;
+    }
+    let ahead = Duration::try_from_secs_f64((host_time - now) as f64 / frequency).ok()?;
+    (ahead <= SHOWS_WITHIN).then(|| Instant::now() + ahead)
+}
 
 pub struct DisplayLink {
     display_link: Option<sys::DisplayLink>,
@@ -25,30 +53,47 @@ impl DisplayLink {
         data: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void),
     ) -> Result<DisplayLink> {
-        unsafe { Self::on_queue(display_id, data, callback, dispatch_get_main_queue(), None) }
+        unsafe {
+            Self::on_queue(
+                display_id,
+                data,
+                callback,
+                dispatch_get_main_queue(),
+                None,
+                None,
+            )
+        }
     }
 
     /// Plays: one calling `callback` with `data` on `queue`, never twice
     /// at once, as each screen refresh comes; and `cancelled` with it once
-    /// it's dropped and won't again.
+    /// it's dropped and won't again. Before each call, `shows` is set to
+    /// when the refresh it's for shows, as host time (`instant_of`), where
+    /// the display link says.
     pub unsafe fn on_queue(
         display_id: CGDirectDisplayID,
         data: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void),
         queue: dispatch_queue_t,
         cancelled: Option<unsafe extern "C" fn(*mut c_void)>,
+        shows: Option<Arc<AtomicU64>>,
     ) -> Result<DisplayLink> {
         unsafe extern "C" fn display_link_callback(
             _display_link_out: *mut sys::CVDisplayLink,
             _current_time: *const sys::CVTimeStamp,
-            _output_time: *const sys::CVTimeStamp,
+            output_time: *const sys::CVTimeStamp,
             _flags_in: i64,
             _flags_out: *mut i64,
-            frame_requests: *mut c_void,
+            requests: *mut c_void,
         ) -> i32 {
             unsafe {
-                let frame_requests = frame_requests as dispatch_source_t;
-                dispatch_source_merge_data(frame_requests, 1);
+                let requests = &*(requests as *const Requests);
+                if let (Some(shows), Some(output)) = (&requests.shows, output_time.as_ref())
+                    && output.flags & sys::kCVTimeStampHostTimeValid != 0
+                {
+                    shows.store(output.host_time, Ordering::Relaxed);
+                }
+                dispatch_source_merge_data(requests.source, 1);
                 0
             }
         }
@@ -65,11 +110,14 @@ impl DisplayLink {
             dispatch_source_set_event_handler_f(frame_requests, Some(callback));
             dispatch_source_set_cancel_handler_f(frame_requests, cancelled);
 
-            let display_link = sys::DisplayLink::new(
-                display_id,
-                display_link_callback,
-                frame_requests as *mut c_void,
-            )?;
+            // Never let go of, as the display link isn't: its thread may
+            // call once more after it's dropped.
+            let requests = Box::into_raw(Box::new(Requests {
+                source: frame_requests,
+                shows,
+            }));
+            let display_link =
+                sys::DisplayLink::new(display_id, display_link_callback, requests as *mut c_void)?;
 
             Ok(Self {
                 display_link: Some(display_link),
@@ -255,6 +303,10 @@ mod sys {
         pub fn CVDisplayLinkStop(display_link: &mut DisplayLinkRef) -> i32;
         pub fn CVDisplayLinkRelease(display_link: *mut CVDisplayLink);
         pub fn CVDisplayLinkRetain(display_link: *mut CVDisplayLink) -> *mut CVDisplayLink;
+        /// Plays: the host clock now, as a display link's times are.
+        pub fn CVGetCurrentHostTime() -> u64;
+        /// Plays: the host clock's ticks a second.
+        pub fn CVGetHostClockFrequency() -> f64;
     }
 
     impl DisplayLink {

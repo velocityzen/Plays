@@ -1,6 +1,7 @@
 //! macOS draws a player's frames off the main thread, each as it comes
-//! due, in a layer of their own (`Window::paint_video`): the picture moves
-//! on while the main thread is held up, as while a menu opens.
+//! due when the screen refresh it's drawn for shows, in a layer of their
+//! own (`Window::paint_video`): the picture moves on while the main thread
+//! is held up, as while a menu opens.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,7 +53,7 @@ impl PlayerFeed {
 }
 
 impl VideoFeed for PlayerFeed {
-    fn frame(&self) -> Option<VideoFrame> {
+    fn frame(&self, shows_at: Option<Instant>) -> Option<VideoFrame> {
         // Let go of once nothing's locked: the decode thread waits on the
         // queue, and freeing a picture can take a while.
         let mut passed = Vec::new();
@@ -62,7 +63,7 @@ impl VideoFeed for PlayerFeed {
         if let Some(Picture::Image(_)) = on_screen.current().map(|frame| &frame.picture) {
             return None;
         }
-        let moved = on_screen.move_on(&self.shared, &mut passed);
+        let moved = on_screen.move_on(&self.shared, &mut passed, shows_at);
         if moved.off.is_some() {
             self.moved_on.fetch_add(1, Ordering::Relaxed);
         }

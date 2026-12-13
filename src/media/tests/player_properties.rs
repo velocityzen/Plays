@@ -67,7 +67,7 @@ fn frames_moved_on_by_ticks_and_between_them_show_in_order_each_handed_back_once
             handed.extend(ticked.gone.iter().map(Picture::id));
             first_off = None;
         } else {
-            let moved = on_screen.move_on(&shared, &mut passed);
+            let moved = on_screen.move_on(&shared, &mut passed, None);
             on_screen.note_between_ticks(moved, at);
             if on(&on_screen) != before {
                 first_off = first_off.or(before);

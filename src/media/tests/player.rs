@@ -1309,8 +1309,151 @@ fn on_screen_at(on_screen: &OnScreen) -> Option<f64> {
 fn moved_between_ticks(shared: &Shared, on_screen: &mut OnScreen, time: f64, at: Instant) {
     shared.clock().set(time);
     let mut passed = Vec::new();
-    let moved = on_screen.move_on(shared, &mut passed);
+    let moved = on_screen.move_on(shared, &mut passed, None);
     on_screen.note_between_ticks(moved, at);
+}
+
+/// A playing player's frames `from` to `to`, `fps` a second from `origin`,
+/// each due a quarter of a refresh `hz` a second before a refresh shows.
+fn frames_by_refreshes(fps: f64, hz: f64, origin: f64, from: usize, to: usize) -> Vec<VideoFrame> {
+    (from..to)
+        .map(|frame| frame_at(origin + frame as f64 / fps - 0.25 / hz))
+        .collect()
+}
+
+/// A playing player, nothing queued yet, and what's on screen of it; when
+/// its first refresh shows, and the time its clock reads then.
+fn playing_by_refreshes() -> (Shared, OnScreen, Instant, f64) {
+    let shared = Shared::new(None, 1.0);
+    shared.clock().set(0.0);
+    shared.clock().start();
+    let start = Instant::now();
+    let origin = shared.clock().at(start);
+    let on_screen = OnScreen {
+        running: true,
+        ..OnScreen::default()
+    };
+    (shared, on_screen, start, origin)
+}
+
+/// Move on for refresh `refresh`, `hz` a second from `start`, for when it
+/// shows, as a video's layer does, the display link saying when, however
+/// late or early it asks: the number of the frame on screen then, frames
+/// `fps` a second from `origin`.
+fn refresh(
+    (shared, on_screen): (&Shared, &mut OnScreen),
+    (start, origin): (Instant, f64),
+    (fps, hz): (f64, f64),
+    refresh: usize,
+) -> usize {
+    let shows_at = start + Duration::from_secs_f64(refresh as f64 / hz);
+    on_screen.move_on(shared, &mut Vec::new(), Some(shows_at));
+    let pts = on_screen_at(on_screen).expect("a frame on screen");
+    ((pts - origin + 0.25 / hz) * fps).round() as usize
+}
+
+/// How many refreshes each frame of `shown`, one a refresh, stays up, in
+/// turn.
+fn refreshes_up(shown: &[usize]) -> Vec<usize> {
+    shown.chunk_by(|a, b| a == b).map(<[usize]>::len).collect()
+}
+
+/// Frames `fps` a second on a display `hz` times a second, each refresh's
+/// picked for when it shows: the frames shown at each of `refreshes`.
+fn shown_by_refreshes(fps: f64, hz: f64, refreshes: usize) -> Vec<usize> {
+    let (shared, mut on_screen, start, origin) = playing_by_refreshes();
+    let count = (refreshes as f64 * fps / hz) as usize + 2;
+    shared.queue(frames_by_refreshes(fps, hz, origin, 0, count));
+    (0..refreshes)
+        .map(|at| refresh((&shared, &mut on_screen), (start, origin), (fps, hz), at))
+        .collect()
+}
+
+#[test]
+fn each_frame_stays_up_two_refreshes_at_60_on_120_however_the_calls_for_them_jitter() {
+    let (fps, hz) = (60.0, 120.0);
+    let (shared, mut on_screen, _, origin) = playing_by_refreshes();
+    shared.queue(frames_by_refreshes(fps, hz, origin, 0, 22));
+    // Each called a refresh before it shows, give or take half of one.
+    let jitter = [
+        0.0, 0.49, -0.49, 0.3, -0.1, 0.45, -0.45, 0.2, -0.3, 0.1, -0.2,
+    ];
+    let shown: Vec<usize> = (0..40)
+        .map(|refresh| {
+            let shows = origin + refresh as f64 / hz;
+            let called = shows - (1.0 + jitter[refresh % jitter.len()]) / hz;
+            shared.clock().set(called);
+            let shows_at = Instant::now() + Duration::from_secs_f64(shows - called);
+            on_screen.move_on(&shared, &mut Vec::new(), Some(shows_at));
+            let pts = on_screen_at(&on_screen).expect("a frame on screen");
+            ((pts - origin + 0.25 / hz) * fps).round() as usize
+        })
+        .collect();
+    assert_eq!(shown, (0..40).map(|at| at / 2).collect::<Vec<_>>());
+}
+
+#[test]
+fn frames_a_refresh_rate_divides_stay_up_as_many_refreshes_each_however_early_theyre_asked_for() {
+    // Asked for one after another at once: only when each shows says.
+    let shown = shown_by_refreshes(60.0, 120.0, 40);
+    assert_eq!(shown, (0..40).map(|at| at / 2).collect::<Vec<_>>());
+    assert!(refreshes_up(&shown).iter().all(|&up| up == 2), "{shown:?}");
+    let shown = shown_by_refreshes(30.0, 120.0, 40);
+    assert!(refreshes_up(&shown).iter().all(|&up| up == 4), "{shown:?}");
+    let shown = shown_by_refreshes(24.0, 120.0, 40);
+    assert!(refreshes_up(&shown).iter().all(|&up| up == 5), "{shown:?}");
+}
+
+#[test]
+fn frames_a_refresh_rate_doesnt_divide_stay_up_as_evenly_as_it_can() {
+    let shown = shown_by_refreshes(24.0, 60.0, 60);
+    let up = refreshes_up(&shown);
+    assert_eq!(up[..up.len() - 1], [3, 2].repeat(12)[..up.len() - 1]);
+    // 25 on 60, 2.4 refreshes a frame: each up two refreshes or three,
+    // never three twice running, 25 frames a second.
+    let shown = shown_by_refreshes(25.0, 60.0, 60);
+    let up = refreshes_up(&shown);
+    assert_eq!(up.len(), 25, "{shown:?}");
+    assert!(up.iter().all(|&up| up == 2 || up == 3), "{up:?}");
+    assert!(!up.windows(2).any(|two| two == [3, 3]), "{up:?}");
+}
+
+#[test]
+fn a_frame_not_ready_by_its_refresh_shows_at_the_next_and_the_cadence_picks_up_again() {
+    let (fps, hz) = (60.0, 120.0);
+    let (shared, mut on_screen, start, origin) = playing_by_refreshes();
+    shared.queue(frames_by_refreshes(fps, hz, origin, 0, 5));
+    let at = |on_screen: &mut OnScreen, at| {
+        refresh((&shared, on_screen), (start, origin), (fps, hz), at)
+    };
+    let mut shown: Vec<usize> = (0..=10)
+        .map(|refresh| at(&mut on_screen, refresh))
+        .collect();
+    // Frame 5, due at refresh 10, comes after it.
+    shared.queue(frames_by_refreshes(fps, hz, origin, 5, 12));
+    shown.extend((11..16).map(|refresh| at(&mut on_screen, refresh)));
+    assert_eq!(shown, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5, 6, 6, 7, 7]);
+}
+
+#[test]
+fn a_frame_ready_once_the_next_is_due_is_passed_over() {
+    let (fps, hz) = (60.0, 120.0);
+    let (shared, mut on_screen, start, origin) = playing_by_refreshes();
+    shared.queue(frames_by_refreshes(fps, hz, origin, 0, 5));
+    let mut shown: Vec<usize> = (0..=11)
+        .map(|at| refresh((&shared, &mut on_screen), (start, origin), (fps, hz), at))
+        .collect();
+    // Frame 5, due at refresh 10, comes only after 11, frame 6 due at 12.
+    shared.queue(frames_by_refreshes(fps, hz, origin, 5, 12));
+    let shows_at = start + Duration::from_secs_f64(12.0 / hz);
+    let mut passed = Vec::new();
+    let moved = on_screen.move_on(&shared, &mut passed, Some(shows_at));
+    assert_eq!(passed.len(), 1, "frame 5, never shown");
+    assert_eq!(moved.shown.map(|(_, dropped)| dropped), Some(1));
+    shown.extend(
+        (13..16).map(|at| refresh((&shared, &mut on_screen), (start, origin), (fps, hz), at)),
+    );
+    assert_eq!(shown, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 6, 7, 7]);
 }
 
 #[test]
@@ -1393,7 +1536,7 @@ fn nothing_moves_on_between_ticks_paused_or_for_a_seek_not_yet_queued() {
     on_screen.running = true;
     shared.new_serial();
     let mut passed = Vec::new();
-    let moved = on_screen.move_on(&shared, &mut passed);
+    let moved = on_screen.move_on(&shared, &mut passed, None);
     assert!(moved.off.is_none() && moved.queued.is_none() && passed.is_empty());
     assert_eq!(on_screen_at(&on_screen), Some(0.08));
 }
@@ -1405,7 +1548,7 @@ fn a_skip_landing_short_of_where_it_was_asked_plays_from_where_it_landed_between
     shared.clock().set(1.1);
     shared.land(1.0);
     let mut passed = Vec::new();
-    let moved = on_screen.move_on(&shared, &mut passed);
+    let moved = on_screen.move_on(&shared, &mut passed, None);
     assert_eq!(on_screen_at(&on_screen), Some(1.0), "from where it landed");
     assert!(
         passed.is_empty(),
@@ -1488,7 +1631,7 @@ fn a_player_hands_over_the_frame_taken_off_screen_between_ticks_to_let_go_of_wit
     assert!(playing);
     let moved_off = wait_until(Duration::from_secs(10), || {
         let mut on_screen = player.on_screen.lock();
-        let moved = on_screen.move_on(&player.shared, &mut Vec::new());
+        let moved = on_screen.move_on(&player.shared, &mut Vec::new(), None);
         on_screen.note_between_ticks(moved, Instant::now());
         on_screen.retired.is_some()
     });

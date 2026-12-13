@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::RenderImage;
 
@@ -49,7 +50,7 @@ fn a_feed_hands_over_each_frame_as_it_comes_due_ready_to_draw() {
         })
         .collect();
     let (shared, feed) = feed_of(frames);
-    let first = feed.frame();
+    let first = feed.frame(None);
     assert!(
         first.is_none(),
         "not painted yet, how to tone map it isn't known"
@@ -60,18 +61,18 @@ fn a_feed_hands_over_each_frame_as_it_comes_due_ready_to_draw() {
     };
     feed.for_drawing(&painted, ToneMapping::default());
 
-    let handed = feed.frame().expect("the first");
+    let handed = feed.frame(None).expect("the first");
     assert_eq!(handed.id, ids[0]);
     assert_eq!(handed.image_buffer.get_width(), 16);
     assert_eq!(
-        feed.frame().map(|frame| frame.id),
+        feed.frame(None).map(|frame| frame.id),
         Some(ids[0]),
         "the same till the next's due"
     );
     shared.clock().set(0.05);
-    assert_eq!(feed.frame().map(|frame| frame.id), Some(ids[1]));
+    assert_eq!(feed.frame(None).map(|frame| frame.id), Some(ids[1]));
     shared.clock().set(0.2);
-    assert_eq!(feed.frame().map(|frame| frame.id), Some(ids[2]));
+    assert_eq!(feed.frame(None).map(|frame| frame.id), Some(ids[2]));
     assert_eq!(
         feed.moved_on(),
         2,
@@ -103,7 +104,7 @@ fn a_feed_hands_over_nothing_for_a_picture_in_memory_or_none_on_screen() {
     };
     feed.for_drawing(&surface, ToneMapping::default());
     assert!(
-        feed.frame().is_none(),
+        feed.frame(None).is_none(),
         "nothing on screen yet, an image put there"
     );
     assert!(
@@ -113,7 +114,7 @@ fn a_feed_hands_over_nothing_for_a_picture_in_memory_or_none_on_screen() {
     shared.queue([surface_at(&mut converter, 0.04)]);
     shared.clock().set(0.05);
     assert!(
-        feed.frame().is_none(),
+        feed.frame(None).is_none(),
         "an image is drawn as the window draws"
     );
     assert_eq!(
@@ -126,7 +127,37 @@ fn a_feed_hands_over_nothing_for_a_picture_in_memory_or_none_on_screen() {
     let (shared_too, feed) = feed_of(vec![surface_at(&mut converter, 0.0)]);
     feed.for_drawing(&surface, ToneMapping::default());
     shared_too.new_serial();
-    assert!(feed.frame().is_none(), "nothing on screen to hand over");
+    assert!(feed.frame(None).is_none(), "nothing on screen to hand over");
     assert_eq!(feed.moved_on(), 0);
     drop(shared);
+}
+
+#[test]
+fn a_feed_hands_over_the_frame_due_when_the_refresh_its_drawn_for_shows() {
+    let mut converter = Converter::new().unwrap();
+    let frames: Vec<Queued> = [0.0, 0.04, 0.08]
+        .into_iter()
+        .map(|pts| surface_at(&mut converter, pts))
+        .collect();
+    let id_of = |frame: &Queued| match &frame.picture {
+        Picture::Frame(frame) => frame.id(),
+        Picture::Image(_) => unreachable!(),
+    };
+    let ids: Vec<u64> = frames.iter().map(id_of).collect();
+    let (shared, feed) = feed_of(frames);
+    assert!(feed.frame(None).is_none(), "not painted yet");
+    let Some(Picture::Frame(painted)) = feed.on_screen.lock().current().map(|f| f.picture.clone())
+    else {
+        panic!("the first frame on screen");
+    };
+    feed.for_drawing(&painted, ToneMapping::default());
+    shared.clock().start();
+    let now = Instant::now();
+    assert_eq!(feed.frame(Some(now)).map(|frame| frame.id), Some(ids[0]));
+    let later = now + Duration::from_millis(50);
+    assert_eq!(
+        feed.frame(Some(later)).map(|frame| frame.id),
+        Some(ids[1]),
+        "due by the refresh 50 ms on, not yet"
+    );
 }

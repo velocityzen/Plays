@@ -81,9 +81,15 @@ impl Clock {
 
     /// The time it reads `wait` from now, running on as it is.
     pub fn after(&self, wait: Duration) -> f64 {
+        self.at(Instant::now() + wait)
+    }
+
+    /// The time it reads at `at`, running on as it is; what it read when
+    /// it was last set or started, for a moment before that.
+    pub fn at(&self, at: Instant) -> f64 {
         let inner = self.inner.lock();
         match inner.anchor {
-            Some(anchor) => inner.at(anchor, Instant::now() + wait),
+            Some(anchor) => inner.at(anchor, at),
             None => inner.base,
         }
     }

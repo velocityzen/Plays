@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
@@ -53,7 +54,7 @@ unsafe impl Send for Still {}
 unsafe impl Sync for Still {}
 
 impl VideoFeed for Still {
-    fn frame(&self) -> Option<crate::VideoFrame> {
+    fn frame(&self, _shows_at: Option<std::time::Instant>) -> Option<crate::VideoFrame> {
         Some(crate::VideoFrame {
             id: 1,
             image_buffer: self.0.clone(),
@@ -377,5 +378,94 @@ fn a_videos_layer_is_drawn_into_its_own_texture() {
     assert!(
         (red - green).abs() < 0.02 && (green - blue).abs() < 0.02,
         "the frame over green"
+    );
+}
+
+/// Hands over one frame, again and again, noting for when each was asked
+/// for.
+struct Asked {
+    frame: CVPixelBuffer,
+    shows_at: Mutex<Vec<Option<Instant>>>,
+}
+
+// SAFETY: as for `Still`.
+unsafe impl Send for Asked {}
+// SAFETY: as for `Still`.
+unsafe impl Sync for Asked {}
+
+impl VideoFeed for Asked {
+    fn frame(&self, shows_at: Option<Instant>) -> Option<crate::VideoFrame> {
+        self.shows_at.lock().push(shows_at);
+        Some(crate::VideoFrame {
+            id: 1,
+            image_buffer: self.frame.clone(),
+        })
+    }
+}
+
+#[link(name = "CoreVideo", kind = "framework")]
+unsafe extern "C" {
+    fn CVGetCurrentHostTime() -> u64;
+    fn CVGetHostClockFrequency() -> f64;
+}
+
+#[test]
+fn the_display_links_queue_asks_each_feed_for_the_frame_for_when_the_refresh_shows() {
+    let device = metal::Device::system_default().unwrap();
+    let feed = Arc::new(Asked {
+        frame: grey_frame(8, 8, 128),
+        shows_at: Mutex::new(Vec::new()),
+    });
+    let video = Video {
+        feed: feed.clone(),
+        under: None,
+    };
+    let surface = PaintSurface {
+        order: 0,
+        bounds: device_bounds(0., 0., 8., 8.),
+        content_mask: ContentMask {
+            bounds: device_bounds(0., 0., 8., 8.),
+        },
+        image_buffer: feed.frame.clone(),
+        content: ContentTransform::IDENTITY,
+        upscaling: Upscaling::Smooth,
+        video: Some(video.clone()),
+    };
+    let placed = Placed::of(&surface, viewport(8, 8), 1.).unwrap();
+    let layer = window_layer(&device);
+    let shows = Arc::new(AtomicU64::new(0));
+    // Its frame drawn already: it's asked for, not drawn again.
+    let state = Arc::new(Mutex::new(State {
+        renderer: Some(MetalRenderer::for_videos(device)),
+        layers: vec![VideoLayer {
+            key: 0,
+            video,
+            drawables: DrawableAsker::for_layer(layer.clone()),
+            layer,
+            placed,
+            painted: surface,
+            shown: true,
+            drawn: Some(1),
+        }],
+        resizing: false,
+        shows: shows.clone(),
+    }));
+    let data = Arc::as_ptr(&state) as *mut c_void;
+
+    unsafe { draw_due(data) };
+    let (now, frequency) = unsafe { (CVGetCurrentHostTime(), CVGetHostClockFrequency()) };
+    shows.store(now + (0.016 * frequency) as u64, Ordering::Relaxed);
+    let asked = Instant::now();
+    unsafe { draw_due(data) };
+    let shows_at = feed.shows_at.lock().clone();
+    let [unknown, known] = shows_at[..] else {
+        panic!("asked once a refresh: {shows_at:?}");
+    };
+    assert_eq!(unknown, None, "the display link said nothing yet");
+    let known = known.expect("the refresh 16 ms on");
+    assert!(
+        known > asked && known < asked + Duration::from_millis(17),
+        "{:?} after asking",
+        known - asked
     );
 }

@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Instant;
 
 use core_video::pixel_buffer::CVPixelBuffer;
 
@@ -11,8 +12,10 @@ use crate::Background;
 
 /// Where a video's frames come from, asked off the main thread.
 pub trait VideoFeed: Send + Sync {
-    /// The frame to show now, ready to draw; none to keep the one shown.
-    fn frame(&self) -> Option<VideoFrame>;
+    /// The frame to show at `shows_at`, when what it's drawn for goes on
+    /// screen, or now where that isn't known, ready to draw; none to keep
+    /// the one shown.
+    fn frame(&self, shows_at: Option<Instant>) -> Option<VideoFrame>;
 }
 
 /// A frame a `VideoFeed` hands over.

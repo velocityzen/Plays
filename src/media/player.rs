@@ -1537,9 +1537,16 @@ pub(super) struct Moved {
 }
 
 impl OnScreen {
-    /// Move on to the frame due now in `shared`'s queue (`take`), those
-    /// passed over put in `passed`, to be let go of once the queue's free.
-    pub(super) fn move_on(&mut self, shared: &Shared, passed: &mut Vec<VideoFrame>) -> Moved {
+    /// Move on to the frame due in `shared`'s queue (`take`) at
+    /// `shows_at`, when what it's drawn for goes on screen, or now where
+    /// that isn't known; those passed over put in `passed`, to be let go
+    /// of once the queue's free.
+    pub(super) fn move_on(
+        &mut self,
+        shared: &Shared,
+        passed: &mut Vec<VideoFrame>,
+        shows_at: Option<Instant>,
+    ) -> Moved {
         // A skip landed on a keyframe away from where it was asked to.
         if let Some(time) = shared.take_landed() {
             shared.clock().set(time);
@@ -1549,7 +1556,10 @@ impl OnScreen {
         let Some(mut frames) = shared.frames() else {
             return Moved::default();
         };
-        let now = self.running.then(|| shared.clock().now());
+        let now = self.running.then(|| match shows_at {
+            Some(at) => shared.clock().at(at),
+            None => shared.clock().now(),
+        });
         let (next, popped) = if self.stepping && !self.running && !stale {
             let ended = shared.video_ended();
             take_step(&mut frames, shared.clock().now(), ended, passed)
@@ -1616,7 +1626,7 @@ impl OnScreen {
     /// the last tick left on screen, if it's been taken off since, the
     /// frames shown since, and how many are queued.
     fn tick(&mut self, shared: &Shared, passed: &mut Vec<VideoFrame>, now: Instant) -> Ticked {
-        let moved = self.move_on(shared, passed);
+        let moved = self.move_on(shared, passed, None);
         let mut shown = std::mem::take(&mut self.shown);
         shown.extend(
             moved
