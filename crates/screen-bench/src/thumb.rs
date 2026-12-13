@@ -1,6 +1,5 @@
-//! A picture shrunk to 16×9 grey cells, each the average of 16×16 samples
-//! of its part: what the window's pictures and the clip's frames are
-//! compared by.
+//! A picture shrunk to 16×9 grey cells, each the average of its part:
+//! what the window's pictures and the clip's frames are compared by.
 
 use std::ops::Range;
 
@@ -12,7 +11,8 @@ pub const COLUMNS: usize = 16;
 pub const ROWS: usize = 9;
 /// Cells in all.
 pub const CELLS: usize = COLUMNS * ROWS;
-/// Samples across and down a cell.
+/// Pixels across and down a cell of what the clip's frames are shrunk to
+/// first, each pixel its part's mean.
 pub const SAMPLES: usize = 16;
 
 /// The rows compared, the third to the seventh of nine: clear of what a
@@ -75,9 +75,11 @@ impl Thumb {
         if !(fits && inside) {
             return None;
         }
-        Some(Self::sampled(rect, |x, y| {
-            let at = y * stride + x * 4;
-            (u32::from(pixels[at]) + 2 * u32::from(pixels[at + 1]) + u32::from(pixels[at + 2])) / 4
+        Some(Self::averaged(rect, |y, xs| {
+            let row = &pixels[y * stride..][xs.start * 4..xs.end * 4];
+            (row.as_chunks::<4>().0.iter())
+                .map(|&[b, g, r, _]| (u32::from(b) + 2 * u32::from(g) + u32::from(r)) / 4)
+                .sum()
         }))
     }
 
@@ -97,29 +99,33 @@ impl Thumb {
             width: width as f64,
             height: height as f64,
         };
-        Some(Self::sampled(whole, |x, y| {
-            u32::from(pixels[y * stride + x])
+        Some(Self::averaged(whole, |y, xs| {
+            pixels[y * stride..][xs]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum()
         }))
     }
 
-    /// Each cell of `rect` the average of `grey` at its samples, which lie
-    /// in the middle of a grid of `SAMPLES`×`SAMPLES` over the cell.
-    fn sampled(rect: Rect, grey: impl Fn(usize, usize) -> u32) -> Self {
+    /// Each cell of `rect` the average grey of every pixel in it, by their
+    /// middles, `grey` summing a row's pixels: as the clip's frames are
+    /// averaged over their whole area. Some of a cell's pixels average
+    /// otherwise where it's finely detailed, so a picture of one frame
+    /// would look more like the next.
+    fn averaged(rect: Rect, grey: impl Fn(usize, Range<usize>) -> u32) -> Self {
+        let columns = spans(rect.x, rect.width, COLUMNS);
+        let rows = spans(rect.y, rect.height, ROWS);
         let mut cells = [0; CELLS];
-        let at = |start: f64, length: f64, cell: usize, cells: usize, sample: usize| {
-            let part = (cell as f64 + (sample as f64 + 0.5) / SAMPLES as f64) / cells as f64;
-            (start + length * part) as usize
-        };
-        for row in 0..ROWS {
-            for column in 0..COLUMNS {
-                let mut sum = 0;
-                for sy in 0..SAMPLES {
-                    let y = at(rect.y, rect.height, row, ROWS, sy);
-                    for sx in 0..SAMPLES {
-                        sum += grey(at(rect.x, rect.width, column, COLUMNS, sx), y);
-                    }
+        for (row, ys) in rows.iter().enumerate() {
+            let mut sums = [0_u64; COLUMNS];
+            for y in ys.clone() {
+                for (sum, xs) in sums.iter_mut().zip(&columns) {
+                    *sum += u64::from(grey(y, xs.clone()));
                 }
-                let count = (SAMPLES * SAMPLES) as u32;
+            }
+            for (column, (sum, xs)) in sums.iter().zip(&columns).enumerate() {
+                let count = (xs.len() * ys.len()) as u64;
                 cells[row * COLUMNS + column] = ((sum + count / 2) / count) as u8;
             }
         }
@@ -130,6 +136,25 @@ impl Thumb {
     pub fn compared(&self) -> &[u8] {
         &self.0[COMPARED.start * COLUMNS..COMPARED.end * COLUMNS]
     }
+}
+
+/// The pixels in each of `cells` equal parts of `length` from `start`, by
+/// their middles; where a part holds no pixel's middle, as one narrower
+/// than a pixel may not, the pixel under its own.
+fn spans(start: f64, length: f64, cells: usize) -> Vec<Range<usize>> {
+    let at = |part: f64| start + length * part / cells as f64;
+    (0..cells)
+        .map(|cell| {
+            let from = (at(cell as f64) - 0.5).ceil().max(0.0) as usize;
+            let to = (at(cell as f64 + 1.0) - 0.5).ceil().max(0.0) as usize;
+            if to > from {
+                from..to
+            } else {
+                let under = at(cell as f64 + 0.5) as usize;
+                under..under + 1
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

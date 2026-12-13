@@ -91,6 +91,75 @@ fn each_cell_is_its_own_part() {
 }
 
 #[test]
+fn each_cell_is_the_mean_of_every_pixel_in_it_however_fine_its_detail() {
+    // White columns, one in five, in 20-pixel cells: 2, 7, 12 and 17 of
+    // each cell, between where a 16 × 16 grid of samples would land.
+    let pixels = bgra(
+        320,
+        180,
+        |x, _| {
+            if x % 5 == 2 { [255; 4] } else { [0, 0, 0, 255] }
+        },
+    );
+    let thumb = Thumb::of_bgra(&pixels, 320 * 4, 320, 180, whole(320, 180)).unwrap();
+    assert!(thumb.0.iter().all(|&cell| cell == 51), "{:?}", thumb.0);
+}
+
+#[test]
+fn a_cells_mean_is_rounded_to_the_nearest_grey() {
+    // Grey 3 and black, a column each in turn: 1.5 on average.
+    let pixels = bgra(320, 180, |x, _| {
+        if x % 2 == 0 {
+            [3, 3, 3, 255]
+        } else {
+            [0, 0, 0, 255]
+        }
+    });
+    let thumb = Thumb::of_bgra(&pixels, 320 * 4, 320, 180, whole(320, 180)).unwrap();
+    assert!(thumb.0.iter().all(|&cell| cell == 2), "{:?}", thumb.0);
+}
+
+#[test]
+fn cells_between_pixels_take_those_whose_middles_are_in_them_each_once() {
+    // A cell and a half to a pixel: the cells take one pixel, two, one, two.
+    let pixels = bgra(24, 9, |x, _| {
+        [(x * 10) as u8, (x * 10) as u8, (x * 10) as u8, 255]
+    });
+    let thumb = Thumb::of_bgra(&pixels, 24 * 4, 24, 9, whole(24, 9)).unwrap();
+    let expected: Vec<u8> = (0..COLUMNS)
+        .map(|column| {
+            let first = column / 2 * 3 + column % 2;
+            if column % 2 == 0 {
+                (first * 10) as u8
+            } else {
+                (first * 10 + 5) as u8
+            }
+        })
+        .collect();
+    for row in 0..ROWS {
+        assert_eq!(&thumb.0[row * COLUMNS..][..COLUMNS], &expected[..], "{row}");
+    }
+}
+
+#[test]
+fn cells_narrower_than_a_pixel_take_the_pixel_under_them() {
+    // Two cells to a pixel: some hold no pixel's middle.
+    let pixels = bgra(8, 9, |x, _| {
+        [(x * 10) as u8, (x * 10) as u8, (x * 10) as u8, 255]
+    });
+    let thumb = Thumb::of_bgra(&pixels, 8 * 4, 8, 9, whole(8, 9)).unwrap();
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            assert_eq!(
+                thumb.0[row * COLUMNS + column] as usize,
+                column / 2 * 10,
+                "{row}, {column}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_the_rect_is_shrunk() {
     // A grey square in black, with rows padded past the picture.
     let stride = 200 * 4 + 64;

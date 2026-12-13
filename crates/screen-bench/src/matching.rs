@@ -6,15 +6,18 @@ use crate::metrics::Shown;
 use crate::thumb::{COMPARED_CELLS, Thumb};
 
 /// How well a picture must correlate with a frame to be taken for it. A
-/// frame shown correlates above 0.98 with itself, scaled and tone mapped
+/// frame shown correlates above 0.995 with itself, scaled and tone mapped
 /// as a player does; a picture of something else, or half of one frame
 /// and half of the next, stays far below.
 pub const MATCHED: f32 = 0.9;
 
 /// How much less than the best a frame may correlate and still be taken
 /// for the same picture: frames that look the same, as a clip that loops
-/// shows again, correlate within it.
-const ALIKE: f32 = 0.002;
+/// shows again, correlate within it. A picture correlates 0.9985 or more
+/// with the frame it shows, at 1× and 2×, where the frames on either side
+/// of it, moving, correlate 0.997 or less: a wider margin takes some for
+/// the picture showing still, and the next for one passed over.
+const ALIKE: f32 = 0.0005;
 
 /// A picture's spread, in grey levels, below which it's taken for flat,
 /// as a black frame is: it matches every frame alike, so none.

@@ -6,15 +6,22 @@ script/screen-bench
 
 Plays driven by real mouse and key events, and timed by what its window
 shows: ScreenCaptureKit takes the player's windows at each screen refresh,
-each picture's video is shrunk to 16 × 9 grey and matched to a frame of
-the clip, and events and pictures are timed on the same host clock. Each
-row is the median of three runs, the player paused before each.
+each picture's video is shrunk to 16 × 9 grey, each cell the mean of its
+pixels, and matched to a frame of the clip, and events and pictures are
+timed on the same host clock. Each row is the median of three runs, the
+player paused before each.
 
-Measured with MM-1417 playing, MM-1389 clicks and memory, MM-1414
-drags, MM-1415 → held, and MM-1448 `.` and `,` held, on an Apple M4
-Max with a 120 Hz display, macOS 27.2, Rust 1.100, the Mac otherwise
-idle: the window 1600 × 900 points, → seeking 1 s, keys repeating after
-225 ms and then every 30 ms, the fastest macOS allows.
+Measured with MM-1418's bench and build, on an Apple M4 Max with a 120 Hz
+display, macOS 27.2, Rust 1.100, the Mac otherwise idle: the window
+1600 × 900 points, → seeking 1 s, keys repeating after 225 ms and then
+every 30 ms, the fastest macOS allows.
+
+Before MM-1418, the bench took 256 pixels of each cell where it now
+takes their mean, and pictures of detailed frames moving looked as much
+like the frames on either side: at 1× the long clip read 20 to 22 frames
+a second, a few standing twice as long, where Plays showed all 30 in
+turn, and at 2× the H.264 Jellyfin clip read 100, more than the 95 Plays
+counted showing. The numbers before it below were read that way.
 
 | Clip | | Keyframes |
 |-|-|-|
@@ -36,12 +43,18 @@ keyframe before it, the frames decoded to show it.
 
 | Run | Clip | Final p50 | Final p90 | First p50 | Missed | Unmatched | Frames past keyframe |
 |---|---|--:|--:|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 140 ms | 183 ms | 140 ms | 0 of 12 | 0 | 4 |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 132 ms | 170 ms | 132 ms | 0 of 12 | 0 | 4 |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 397 ms | 986 ms | 397 ms | 0 of 12 | 0 | 87 |
-| Plays Original | Test Jellyfin 4K AVC 40M | 132 ms | 188 ms | 132 ms | 0 of 12 | 0 | 4 |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 131 ms | 167 ms | 131 ms | 0 of 12 | 0 | 4 |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 402 ms | 1003 ms | 402 ms | 0 of 12 | 1 | 104 |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 54 ms | 141 ms | 54 ms | 0 of 12 | 0 | 3 |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 45 ms | 133 ms | 45 ms | 0 of 12 | 0 | 3 |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 355 ms | 879 ms | 47 ms | 0 of 12 | 0 | 80 |
+| Plays Original | Test Jellyfin 4K AVC 40M | 57 ms | 142 ms | 57 ms | 0 of 12 | 0 | 3 |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 49 ms | 74 ms | 49 ms | 0 of 12 | 0 | 3 |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 359 ms | 892 ms | 45 ms | 0 of 12 | 0 | 80 |
+
+After MM-1389, clicks settled 131 to 140 ms in on the Jellyfin clips and
+397 to 402 ms on the long clip, nothing new showing first. Since
+MM-1414, pressing the bar shows the keyframe before the spot first where
+it's 0.5 s or more back, and since MM-1417 a frame isn't held back five
+packets while it decodes.
 
 ## Drags
 
@@ -52,12 +65,12 @@ then; Settle: from letting go to the last new picture.
 
 | Run | Clip | Positions/s | Longest freeze | Settle p50 | Settle max |
 |---|---|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 11.3 | 633 ms | 102 ms | 127 ms |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 12.8 | 592 ms | 96 ms | 105 ms |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 4.5 | 892 ms | 385 ms | 557 ms |
-| Plays Original | Test Jellyfin 4K AVC 40M | 7.7 | 618 ms | 104 ms | 132 ms |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 9.0 | 558 ms | 92 ms | 110 ms |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 4.3 | 908 ms | 394 ms | 554 ms |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 13.8 | 692 ms | 79 ms | 94 ms |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 16.1 | 542 ms | 64 ms | 80 ms |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 4.9 | 825 ms | 344 ms | 514 ms |
+| Plays Original | Test Jellyfin 4K AVC 40M | 10.8 | 675 ms | 77 ms | 87 ms |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 12.8 | 525 ms | 67 ms | 79 ms |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 4.8 | 717 ms | 346 ms | 521 ms |
 
 ## Keys held
 
@@ -70,20 +83,20 @@ the end.
 
 | Run | Clip | Key | Updates/s | First response | Longest freeze | Settle | Advanced |
 |---|---|---|--:|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | step | 26.3 | 245 ms | 75 ms | 0 ms | 1.9 s |
-| Plays 1080p | Test Jellyfin 4K AVC 40M | back | 21.9 | 26 ms | 100 ms | 60 ms | -1.9 s |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | step | 26.7 | 245 ms | 75 ms | 0 ms | 1.9 s |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | back | 22.7 | 34 ms | 108 ms | 61 ms | -1.9 s |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | seek | 10.5 | 310 ms | 208 ms | 48 ms | 202.8 s |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | step | 27.1 | 30 ms | 100 ms | 0 ms | 3.8 s |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | back | 9.7 | 32 ms | 425 ms | 159 ms | -3.7 s |
-| Plays Original | Test Jellyfin 4K AVC 40M | step | 26.4 | 37 ms | 75 ms | 0 ms | 1.9 s |
-| Plays Original | Test Jellyfin 4K AVC 40M | back | 17.7 | 37 ms | 108 ms | 87 ms | -1.8 s |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | step | 26.9 | 33 ms | 67 ms | 0 ms | 1.9 s |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | back | 19.9 | 34 ms | 92 ms | 72 ms | -1.9 s |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | seek | 11.2 | 83 ms | 201 ms | 201 ms | 214.3 s |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | step | 26.9 | 34 ms | 100 ms | 0 ms | 3.7 s |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | back | 5.0 | 31 ms | 550 ms | 162 ms | -3.7 s |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | step | 28.2 | 30 ms | 42 ms | 0 ms | 1.9 s |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | back | 21.5 | 34 ms | 100 ms | 67 ms | -1.9 s |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | step | 28.3 | 33 ms | 42 ms | 0 ms | 1.9 s |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | back | 22.9 | 36 ms | 108 ms | 62 ms | -1.9 s |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | seek | 11.7 | 45 ms | 175 ms | 102 ms | 181.0 s |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | step | 27.6 | 34 ms | 67 ms | 0 ms | 3.8 s |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | back | 10.5 | 36 ms | 417 ms | 128 ms | -3.7 s |
+| Plays Original | Test Jellyfin 4K AVC 40M | step | 28.0 | 37 ms | 42 ms | 0 ms | 1.9 s |
+| Plays Original | Test Jellyfin 4K AVC 40M | back | 17.7 | 35 ms | 100 ms | 75 ms | -1.9 s |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | step | 27.8 | 31 ms | 42 ms | 0 ms | 1.9 s |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | back | 20.1 | 35 ms | 92 ms | 76 ms | -1.9 s |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | seek | 11.5 | 50 ms | 183 ms | 108 ms | 191.8 s |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | step | 27.5 | 37 ms | 67 ms | 0 ms | 3.7 s |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | back | 5.5 | 33 ms | 508 ms | 132 ms | -3.8 s |
 
 Before MM-1388, `.` held showed 11.5 to 12.9 frames a second on the
 Jellyfin clips, the first 81 to 103 ms in, and 0.5 to 1.2 on the long
@@ -97,12 +110,7 @@ clip paused, on the long clip 1.5 s or 4.5 s in as its window showed it
 sooner or later: from 4.5 s it read 17 to 18 frames a second, standing
 still 1.2 s through a fade; from 1.5 s about 1, standing still 2.7 s
 through a still shot and flat white frames the bench can't tell apart.
-Plays showed each frame either way, 114 steps in 4 s. Held from halfway,
-the Jellyfin clips' first step, frame 899, looks like 898 to the bench at
-1080p, so their first response reads at the first repeat, 245 ms, though
-Plays shows it at once. Measured again with MM-1417's build, `,` held
-shows 22 to 23 a second on the Jellyfin clips at 1080p and 18 to 20 at
-Original, where after MM-1415 it showed 17 to 18 and 11 to 13.
+Plays showed each frame either way, 114 steps in 4 s.
 
 ## Playing
 
@@ -119,24 +127,24 @@ the GPU's or the display's.
 
 | Run | Clip | Speed | Moved at | Shown/s | Due/s | Skipped | Jank/s | CPU | On P cores | CPU power |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 59.7 | 60 | 3 | 12.4 | 39 % | 11 % | 0.08 W |
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 100.4 | 120 | 190 | 19.1 | 44 % | 18 % | 0.11 W |
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 89.7 | 120 | 669 | 29.3 | 44 % | 16 % | 0.12 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 59.9 | 60 | 2 | 10.6 | 38 % | 12 % | 0.08 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 105.8 | 120 | 135 | 14.2 | 45 % | 21 % | 0.12 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 94.5 | 120 | 620 | 25.1 | 48 % | 15 % | 0.11 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1× | 1.1× | 22.2 | 30 | 100 | 6.5 | 29 % | 12 % | 0.06 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 2× | 2.1× | 52.5 | 60 | 102 | 9.6 | 39 % | 13 % | 0.08 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 4× | 4.0× | 89.4 | 120 | 319 | 23.8 | 48 % | 13 % | 0.10 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 59.8 | 60 | 3 | 7.3 | 37 % | 14 % | 0.08 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 100.8 | 120 | 186 | 18.6 | 46 % | 13 % | 0.10 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 89.9 | 120 | 668 | 28.8 | 46 % | 15 % | 0.11 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 1 | 7.4 | 39 % | 13 % | 0.08 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 108.2 | 120 | 114 | 11.5 | 46 % | 18 % | 0.12 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 97.5 | 120 | 606 | 22.1 | 49 % | 16 % | 0.12 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 1× | 1.1× | 20.3 | 30 | 135 | 6.7 | 29 % | 15 % | 0.06 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 2× | 2.1× | 50.0 | 60 | 152 | 9.6 | 40 % | 15 % | 0.09 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 4× | 4.1× | 95.8 | 120 | 301 | 18.0 | 35 % | 39 % | 0.24 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.1 | 35 % | 15 % | 0.09 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 90.1 | 120 | 296 | 29.9 | 44 % | 14 % | 0.10 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 85.9 | 120 | 761 | 33.9 | 44 % | 14 % | 0.10 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.1 | 35 % | 14 % | 0.10 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 99.5 | 120 | 200 | 20.5 | 46 % | 14 % | 0.10 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 93.6 | 120 | 696 | 26.3 | 47 % | 14 % | 0.11 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.8 | 30 | 2 | 0.2 | 25 % | 19 % | 0.08 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 2× | 2.0× | 60.0 | 60 | 0 | 0.1 | 39 % | 12 % | 0.08 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 4× | 3.9× | 94.5 | 120 | 211 | 22.9 | 46 % | 14 % | 0.11 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.0 | 35 % | 17 % | 0.10 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 2× | 2.0× | 93.9 | 120 | 258 | 26.2 | 44 % | 14 % | 0.10 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 4× | 4.0× | 87.5 | 120 | 746 | 32.1 | 46 % | 16 % | 0.11 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.2 | 35 % | 17 % | 0.10 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 2× | 2.0× | 102.7 | 120 | 169 | 17.0 | 46 % | 16 % | 0.11 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 4× | 4.0× | 93.8 | 120 | 679 | 26.2 | 47 % | 18 % | 0.12 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.7 | 30 | 3 | 0.4 | 27 % | 16 % | 0.07 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 2× | 2.0× | 59.9 | 60 | 1 | 0.2 | 39 % | 11 % | 0.08 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 4× | 3.9× | 95.2 | 120 | 221 | 22.6 | 47 % | 14 % | 0.11 W |
 
 Before MM-1417, at 2× and 4× the Jellyfin clips moved at 1.7× (H.264)
 to 1.9× (HEVC), showing 85 to 98 new pictures a second, and at 4× passed
@@ -151,18 +159,18 @@ shows a picture of the frame under it over the time (MM-1390).
 
 | Run | Clip | Speed | Moved at | Shown/s | Due/s | Skipped | Jank/s | CPU | On P cores | CPU power |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 59.7 | 60 | 1 | 8.4 | 35 % | 16 % | 0.09 W |
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 1×, hovering | 1.0× | 59.9 | 60 | 1 | 8.4 | 50 % | 82 % | 0.41 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 59.8 | 60 | 1 | 7.7 | 35 % | 17 % | 0.10 W |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1×, hovering | 1.0× | 60.0 | 60 | 1 | 8.7 | 49 % | 90 % | 0.45 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1× | 1.1× | 22.3 | 30 | 99 | 6.6 | 25 % | 18 % | 0.07 W |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1×, hovering | 1.1× | 21.9 | 30 | 117 | 6.7 | 43 % | 82 % | 0.38 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 59.8 | 60 | 1 | 8.0 | 35 % | 17 % | 0.09 W |
-| Plays Original | Test Jellyfin 4K AVC 40M | 1×, hovering | 1.0× | 60.0 | 60 | 1 | 8.1 | 49 % | 88 % | 0.43 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 59.9 | 60 | 1 | 7.1 | 35 % | 18 % | 0.10 W |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1×, hovering | 1.0× | 60.0 | 60 | 0 | 7.8 | 51 % | 89 % | 0.45 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 1× | 1.1× | 20.3 | 30 | 135 | 6.7 | 24 % | 21 % | 0.08 W |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 1×, hovering | 1.1× | 18.7 | 30 | 150 | 6.9 | 42 % | 84 % | 0.42 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.1 | 35 % | 15 % | 0.09 W |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 1×, hovering | 1.0× | 60.1 | 60 | 0 | 0.3 | 38 % | 99 % | 0.47 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.1 | 35 % | 14 % | 0.10 W |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1×, hovering | 1.0× | 60.0 | 60 | 0 | 1.5 | 38 % | 99 % | 0.52 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.8 | 30 | 2 | 0.2 | 25 % | 19 % | 0.08 W |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1×, hovering | 1.0× | 29.8 | 30 | 3 | 0.6 | 33 % | 99 % | 0.45 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.0 | 35 % | 17 % | 0.10 W |
+| Plays Original | Test Jellyfin 4K AVC 40M | 1×, hovering | 1.0× | 60.0 | 60 | 0 | 0.4 | 38 % | 99 % | 0.50 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1× | 1.0× | 60.0 | 60 | 0 | 0.2 | 35 % | 17 % | 0.10 W |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1×, hovering | 1.0× | 60.2 | 60 | 0 | 0.2 | 39 % | 99 % | 0.53 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 1× | 1.0× | 29.7 | 30 | 3 | 0.4 | 27 % | 16 % | 0.07 W |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 1×, hovering | 1.0× | 29.7 | 30 | 3 | 0.4 | 34 % | 99 % | 0.46 W |
 
 Before MM-1390, with the time alone over the seek bar, hovering showed
 as many frames a second, and took 38 to 41 % of a core on the Jellyfin
@@ -178,12 +186,12 @@ judged by.
 
 | Run | Clip | Opened 1.5 s | Opened 6 s | Played 1.5 s | Played 6 s | Dragged 1.5 s | Dragged 6 s | Paused 10 s | Paused CPU | Paused wakeups/s |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | 1079 MiB | 920 MiB | 972 MiB | 973 MiB | 1512 MiB | 1193 MiB | 935 MiB | 7 % | 270 |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1146 MiB | 987 MiB | 1055 MiB | 1056 MiB | 1600 MiB | 1319 MiB | 1053 MiB | 8 % | 269 |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1153 MiB | 1018 MiB | 1068 MiB | 1068 MiB | 1664 MiB | 1299 MiB | 1114 MiB | 6 % | 269 |
-| Plays Original | Test Jellyfin 4K AVC 40M | 1197 MiB | 1040 MiB | 1083 MiB | 1082 MiB | 1535 MiB | 1281 MiB | 1062 MiB | 11 % | 270 |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1255 MiB | 1095 MiB | 1161 MiB | 1161 MiB | 1631 MiB | 1339 MiB | 1156 MiB | 10 % | 270 |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | 1217 MiB | 1068 MiB | 1135 MiB | 1134 MiB | 1716 MiB | 1413 MiB | 1163 MiB | 7 % | 268 |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | 993 MiB | 833 MiB | 860 MiB | 861 MiB | 1404 MiB | 999 MiB | 823 MiB | 8 % | 29 |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | 1012 MiB | 852 MiB | 881 MiB | 881 MiB | 1427 MiB | 1018 MiB | 844 MiB | 7 % | 29 |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | 1038 MiB | 883 MiB | 931 MiB | 931 MiB | 1538 MiB | 1149 MiB | 947 MiB | 6 % | 29 |
+| Plays Original | Test Jellyfin 4K AVC 40M | 1023 MiB | 865 MiB | 947 MiB | 947 MiB | 1583 MiB | 1080 MiB | 880 MiB | 10 % | 30 |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | 1089 MiB | 929 MiB | 979 MiB | 979 MiB | 1499 MiB | 1067 MiB | 954 MiB | 9 % | 30 |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | 1089 MiB | 935 MiB | 989 MiB | 989 MiB | 1662 MiB | 1258 MiB | 989 MiB | 5 % | 29 |
 
 Before MM-1389, which keeps frames around the playhead while paused,
 Plays held 699 to 885 MiB paused 10 s, 895 to 1021 6 s after a drag and
@@ -192,43 +200,41 @@ paused.
 
 ## What shows
 
-- A click shows the frame it lands on and nothing between: on the long
-  clip, slower the further that frame is from a keyframe: at 1080p,
-  220 ms 16 frames past one and 870 ms 216 past.
-- Dragging, the picture follows the pointer: 11 to 13 new pictures a
-  second on the Jellyfin clips at 1080p, 8 to 9 at Original, and 4 to 5
-  on the long clip, where the keyframe before the spot shows first while
-  its frame decodes; it stands still up to 0.6 s on the Jellyfin clips
-  and 0.9 s on the long one.
-- → held shows where each seek lands, 10 to 11 a second on the long
+- A click shows the frame it lands on, 45 to 57 ms in on the Jellyfin
+  clips. On the long clip the keyframe before it shows first, 45 to 47
+  ms in, and the frame later the further it is past it: at 1080p, 170 ms
+  15 frames past one and 750 to 890 ms 220 past.
+- Dragging, the picture follows the pointer: 14 to 16 new pictures a
+  second on the Jellyfin clips at 1080p, 11 to 13 at Original, and 5 on
+  the long clip, where the keyframe before the spot shows first while
+  its frame decodes; it stands still up to 0.7 s on the Jellyfin clips
+  and 0.8 s on the long one.
+- → held shows where each seek lands, 11 to 12 a second on the long
   clip, the repeats pressed meanwhile going on together from there; it
   stands still up to 0.2 s.
-- `.` held shows the next frame at most repeats, 26 to 27 of its 33 a
-  second, on the long clip too, standing still up to 0.1 s, and nothing
-  is left to show once let go.
-- `,` held shows the frames kept as they were decoded, the first 26 to
-  37 ms in: at 1080p, 22 to 23 a second on the Jellyfin clips and 10 on
-  the long clip; at Original, where fewer fit, 18 to 20 and 5, seeking
-  from the keyframe before where none is kept.
-- Max Resolution at Original is slower than at 1080p, by up to a fifth on
-  the long clip.
-- At 1× the 60 fps clips show every frame, but 7 or 8 a second stay up a
-  refresh too long, and about as many a refresh too short.
-- At 2× and 4× they move through the clip at the speed: Plays shows 100
-  to 108 frames a second at 2× and 90 to 98 at 4×, as many as
-  VideoToolbox decodes, passing the rest over to keep up.
-- At 1× the long clip shows 20 to 22 of its 30 frames a second: a frame
-  stays up twice as long and the next is passed over.
-- Plays' CPU time is mostly on efficiency cores, a tenth on performance
-  ones, drawing a tenth of a watt.
+- `.` held shows the next frame at most repeats, 28 of its 33 a second,
+  on the long clip too, standing still up to 67 ms, and nothing is left
+  to show once let go.
+- `,` held shows the frames kept as they were decoded, the first 33 to
+  36 ms in: at 1080p, 21 to 23 a second on the Jellyfin clips and 10.5
+  on the long clip; at Original, where fewer fit, 18 to 20 and 5.5,
+  seeking from the keyframe before where none is kept.
+- Max Resolution at Original drags a fifth slower than at 1080p on the
+  Jellyfin clips; clicks and `.` held are as quick.
+- At 1× each clip shows every frame, but for 2 or 3 in 10 s on the long
+  clip, each up as long as it's due but for at most one in 2.5 s.
+- At 2× and 4× the Jellyfin clips move through the clip at the speed:
+  Plays shows 90 to 103 frames a second at 2× and 86 to 94 at 4×,
+  passing the rest over to keep up. The long clip shows all 60 at 2×
+  and 95 at 4×.
+- Plays' CPU time is mostly on efficiency cores, a seventh on
+  performance ones, drawing a tenth of a watt.
 - Hovering the seek bar while it plays, the frames under the pointer
-  decoded for their pictures, the 60 fps clips show every frame as before,
-  and the long clip up to 2 fewer a second; Plays takes half a core, 10
-  points more than with the time alone, mostly on performance cores, and
-  0.4 W.
-- Paused, the frames kept around the playhead take up to 256 MiB more,
-  filled within a second or two, the CPU busier meanwhile; once play is
-  pressed they're let go of, and Plays holds 20 to 70 MiB more than it
-  did without them.
-- Paused, Plays and its decoders wake the CPU 268 to 270 times a second
-  on every clip, over twice the display's refreshes.
+  decoded for their pictures, each clip shows its frames as before;
+  Plays takes 3 to 8 points more of a core, nearly all on performance
+  cores, and 0.5 W.
+- Paused 10 s, Plays holds 823 to 989 MiB with the frames kept around
+  the playhead, up to 256 MiB of them; playing, 861 to 989 MiB, less
+  than before MM-1389 kept them.
+- Paused, Plays and its decoders wake the CPU 29 or 30 times a second
+  on every clip, a quarter of the display's refreshes.

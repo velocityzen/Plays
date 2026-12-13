@@ -202,8 +202,8 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
     Ok(Clip { aspect, frames })
 }
 
-/// Decoded frames shrunk to grey pictures the size of a thumbnail's
-/// samples, by FFmpeg's area averaging, so each sample is its part's mean.
+/// Decoded frames shrunk to grey pictures of `SAMPLES` pixels a cell, by
+/// FFmpeg's area averaging, so each pixel is its part's mean.
 #[derive(Default)]
 struct Shrinker {
     scaler: Option<scaling::Context>,

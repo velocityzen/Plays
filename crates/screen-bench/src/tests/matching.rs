@@ -310,6 +310,27 @@ fn playing_through_a_still_shot_the_frame_due_is_taken_though_another_correlates
 }
 
 #[test]
+fn playing_through_frames_that_move_a_little_each_is_taken_as_it_comes() {
+    // Each frame a little unlike the one before, correlating 0.9987, as
+    // frames of a busy shot do: told apart all the same.
+    let shot: Vec<Thumb> = (0..4).map(|frame| still(frame, 12)).collect();
+    assert!(!looks_like(&shot[0], &shot[1]));
+    let matcher = Matcher::new(&shot);
+    // Each frame up four refreshes at 120 Hz, as 30 frames a second are.
+    let taken: Vec<(f64, Thumb)> = (0..16)
+        .map(|refresh| (refresh as f64 / 120.0, shot[refresh / 4].clone()))
+        .collect();
+    let frames: Vec<_> = follow(&taken, &matcher, |_| Some(Expected::Moving(30.0)))
+        .iter()
+        .map(|shown| shown.frame)
+        .collect();
+    let expected: Vec<_> = (0..16).map(|refresh| Some(refresh / 4)).collect();
+    assert_eq!(frames, expected);
+    // Not playing, a picture of the next frame isn't taken for the last.
+    assert_eq!(matcher.frame_near(&shot[1], Some(0), None), Some(1));
+}
+
+#[test]
 fn playing_a_picture_like_no_frame_due_is_the_frame_it_is() {
     let frames = frames();
     let shot: Vec<Thumb> = (0..4).map(|frame| still(frame, 4)).collect();
