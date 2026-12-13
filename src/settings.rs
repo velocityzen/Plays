@@ -775,6 +775,9 @@ pub struct Settings {
     pub live_recording_megabytes: u32,
     /// Mark where a file's chapters start on its seek bar.
     pub chapter_marks: bool,
+    /// Hovering a block's seek bar shows a picture of the frame under the
+    /// pointer over its time; off, its players decode none (`Preview`).
+    pub seek_preview: bool,
     /// How blocks start fitting their pictures; Video → Fill changes one.
     pub video_fit: VideoFit,
     /// How blocks start scaling their pictures up, every open one too as
@@ -874,6 +877,7 @@ impl Default for Settings {
             seek_step_seconds: 5,
             live_recording_megabytes: 2048,
             chapter_marks: true,
+            seek_preview: true,
             video_fit: VideoFit::Fit,
             upscaling: Upscaling::Smooth,
             deinterlace: false,

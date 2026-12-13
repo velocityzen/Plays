@@ -66,6 +66,9 @@ pub struct PlayerOptions {
     /// Whether it fills its frame cache around the playhead while paused,
     /// a file's (`Prefetch`).
     pub prefetch: bool,
+    /// Whether it makes pictures of its frames for where the pointer is
+    /// along the seek bar, a file's (`Preview`).
+    pub previews: bool,
 }
 
 /// What the view needs to do after advancing the player.
@@ -105,7 +108,8 @@ pub struct Player {
     prefetch: Option<Prefetch>,
     prefetches: bool,
     /// Pictures of its frames for where the pointer is along the seek
-    /// bar: a file's alone, as a stream isn't read twice.
+    /// bar, while they're on: a file's alone, as a stream isn't read
+    /// twice.
     preview: Option<Preview>,
     shared: Arc<Shared>,
     commands: Sender<Command>,
@@ -323,7 +327,8 @@ impl Player {
             live_recording: options.live_recording,
         };
         let (tone, filters) = (options.tone.clone(), options.filters.clone());
-        let preview = (!network).then(|| Preview::new(source.clone(), decoding, tone.clone()));
+        let preview = (options.previews && !network)
+            .then(|| Preview::new(source.clone(), decoding, tone.clone()));
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
         #[cfg(target_os = "macos")]
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
@@ -395,7 +400,7 @@ impl Player {
 
     /// Pictures of the frames of the video track that plays, for where
     /// the pointer is along the seek bar, once that's known: none for a
-    /// stream, nor without video.
+    /// stream, nor without video, nor while they're off.
     pub fn previews(&self) -> Option<Previewing> {
         let preview = self.preview.as_ref()?;
         let info = self.info().filter(|info| info.has_video)?;
@@ -1145,6 +1150,18 @@ impl Player {
 
     pub fn set_looping(&mut self, looping: bool) {
         self.looping = looping;
+    }
+
+    /// Turn its previews on or off. Off, they stop at once, letting go of
+    /// their decoder, pictures and thread, and it has none till they're
+    /// on again; on, they start once a spot's asked for.
+    pub fn set_previews(&mut self, on: bool) {
+        if !on {
+            self.preview = None;
+        } else if self.preview.is_none() && !self.network {
+            let tone = self.tone.clone();
+            self.preview = Some(Preview::new(self.source.clone(), self.decoding, tone));
+        }
     }
 
     pub fn set_muted(&mut self, muted: bool) {

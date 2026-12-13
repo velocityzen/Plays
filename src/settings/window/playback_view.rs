@@ -1,5 +1,6 @@
-//! Playback: what files do when they open, several at once too, and how
-//! far seeking goes.
+//! Playback: what files do when they open, several at once too, how far
+//! seeking goes, and the seek bar: its frame preview, chapters and the
+//! time under it.
 
 use gpui::{Context, Window};
 
@@ -35,88 +36,130 @@ impl Pane for PlaybackPane {
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<Group> {
-        vec![group(
-            None,
-            vec![
-                row_for(
-                    &setting::AUTOPLAY,
-                    None,
-                    Switch::new("autoplay", s.autoplay)
-                        .on_toggle(|&on, _, cx| set(&setting::AUTOPLAY, on, cx)),
-                ),
-                row_for(
-                    &setting::SEVERAL_FILES,
-                    Some(
-                        "Opened or dropped at once, or a folder's: a block each, all \
-                         playing, one block playing them in turn, or a window each"
-                            .into(),
+        vec![
+            group(
+                None,
+                vec![
+                    row_for(
+                        &setting::AUTOPLAY,
+                        None,
+                        Switch::new("autoplay", s.autoplay)
+                            .on_toggle(|&on, _, cx| set(&setting::AUTOPLAY, on, cx)),
                     ),
-                    Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
-                        .on_select(|&v, _, cx| set(&setting::SEVERAL_FILES, v, cx)),
-                ),
-                row_for(
-                    &setting::PLAY_NEXT_EPISODE,
-                    Some("A video's, once it ends: the file in its folder numbered one more".into()),
-                    Switch::new("next-episode", s.play_next_episode)
-                        .on_toggle(|&on, _, cx| set(&setting::PLAY_NEXT_EPISODE, on, cx)),
-                ),
-                row_for(
-                    &setting::NEXT_EPISODE_COUNTDOWN,
-                    Some(
-                        "Over a video's last seconds, before its next episode or the next \
-                         file in its playlist plays"
-                            .into(),
+                    row_for(
+                        &setting::SEVERAL_FILES,
+                        Some(
+                            "Opened or dropped at once, or a folder's: a block each, all \
+                             playing, one block playing them in turn, or a window each"
+                                .into(),
+                        ),
+                        Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
+                            .on_select(|&v, _, cx| set(&setting::SEVERAL_FILES, v, cx)),
                     ),
-                    Switch::new("countdown", s.next_episode_countdown)
-                        .on_toggle(|&on, _, cx| set(&setting::NEXT_EPISODE_COUNTDOWN, on, cx)),
-                ),
-                gapless_row(s),
-                row_for(
-                    &setting::LOOP_BY_DEFAULT,
-                    None,
-                    Switch::new("loop", s.loop_by_default)
-                        .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
-                ),
-                resume_row(s),
-                resume_in_playlists_row(s),
-                row_for(
-                    &setting::CHAPTER_MARKS,
-                    None,
-                    Switch::new("chapter-marks", s.chapter_marks)
-                        .on_toggle(|&on, _, cx| set(&setting::CHAPTER_MARKS, on, cx)),
-                ),
-                row_for(
-                    &setting::DEFAULT_VOLUME,
-                    None,
-                    percent_slider(
-                        view,
-                        "default-volume",
+                    row_for(
+                        &setting::PLAY_NEXT_EPISODE,
+                        Some(
+                            "A video's, once it ends: the file in its folder numbered one more"
+                                .into(),
+                        ),
+                        Switch::new("next-episode", s.play_next_episode)
+                            .on_toggle(|&on, _, cx| set(&setting::PLAY_NEXT_EPISODE, on, cx)),
+                    ),
+                    row_for(
+                        &setting::NEXT_EPISODE_COUNTDOWN,
+                        Some(
+                            "Over a video's last seconds, before its next episode or the next \
+                             file in its playlist plays"
+                                .into(),
+                        ),
+                        Switch::new("countdown", s.next_episode_countdown)
+                            .on_toggle(|&on, _, cx| set(&setting::NEXT_EPISODE_COUNTDOWN, on, cx)),
+                    ),
+                    gapless_row(s),
+                    row_for(
+                        &setting::LOOP_BY_DEFAULT,
+                        None,
+                        Switch::new("loop", s.loop_by_default)
+                            .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
+                    ),
+                    resume_row(s),
+                    resume_in_playlists_row(s),
+                    row_for(
                         &setting::DEFAULT_VOLUME,
-                        s.default_volume(),
+                        None,
+                        percent_slider(
+                            view,
+                            "default-volume",
+                            &setting::DEFAULT_VOLUME,
+                            s.default_volume(),
+                        ),
                     ),
-                ),
-                row_for(
-                    &setting::SEEK_STEP_SECONDS,
-                    None,
-                    Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
-                        .on_select(|&v, _, cx| set(&setting::SEEK_STEP_SECONDS, v, cx)),
-                ),
-                row_for(
-                    &setting::LIVE_RECORDING_MEGABYTES,
-                    Some(
-                        "As much as is kept to seek back and pause in: in the cache folder, gone as the stream closes"
-                        .into(),
+                    row_for(
+                        &setting::SEEK_STEP_SECONDS,
+                        None,
+                        Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
+                            .on_select(|&v, _, cx| set(&setting::SEEK_STEP_SECONDS, v, cx)),
                     ),
-                    Segmented::new(
-                        "live-recording",
-                        &fields::LIVE_RECORDINGS,
-                        s.live_recording_megabytes,
-                    )
-                    .on_select(|&v, _, cx| set(&setting::LIVE_RECORDING_MEGABYTES, v, cx)),
-                ),
-            ],
-        )]
+                    row_for(
+                        &setting::LIVE_RECORDING_MEGABYTES,
+                        Some(
+                            "As much as is kept to seek back and pause in: in the cache \
+                             folder, gone as the stream closes"
+                                .into(),
+                        ),
+                        Segmented::new(
+                            "live-recording",
+                            &fields::LIVE_RECORDINGS,
+                            s.live_recording_megabytes,
+                        )
+                        .on_select(|&v, _, cx| set(&setting::LIVE_RECORDING_MEGABYTES, v, cx)),
+                    ),
+                ],
+            ),
+            group(Some("Seek bar"), seek_bar_rows(s)),
+        ]
     }
+}
+
+/// What the seek bar shows: the frame under the pointer, chapters, and
+/// how the time under it shows, as right-clicking that picks too.
+fn seek_bar_rows(s: &Settings) -> Vec<Row> {
+    let time = s.time;
+    vec![
+        row_for(
+            &setting::SEEK_PREVIEW,
+            Some("A picture of the frame under the pointer, over its time".into()),
+            Switch::new("seek-preview", s.seek_preview)
+                .on_toggle(|&on, _, cx| set(&setting::SEEK_PREVIEW, on, cx)),
+        ),
+        row_for(
+            &setting::CHAPTER_MARKS,
+            Some("Where each starts, and the name of the one under the pointer".into()),
+            Switch::new("chapter-marks", s.chapter_marks)
+                .on_toggle(|&on, _, cx| set(&setting::CHAPTER_MARKS, on, cx)),
+        ),
+        row_for(
+            &setting::TIME_PRECISION,
+            Some(
+                "Of the time under it: frames as timecode, for a video; sound shows milliseconds"
+                    .into(),
+            ),
+            Segmented::new("time-precision", &fields::TIME_PRECISIONS, time.precision)
+                .on_select(|&v, _, cx| set(&setting::TIME_PRECISION, v, cx)),
+        ),
+        row_for(
+            &setting::TIME_DURATION,
+            Some("After where it is: how long it is, or how long is left".into()),
+            Segmented::new("time-duration", &fields::TIME_DURATIONS, time.duration)
+                .on_select(|&v, _, cx| set(&setting::TIME_DURATION, v, cx)),
+        ),
+        row_for(
+            &setting::TIME_ENDS,
+            Some("The time of day it ends, at the speed it plays".into()),
+            Switch::new("time-ends", time.ends)
+                .on_toggle(|&on, _, cx| set(&setting::TIME_ENDS, on, cx)),
+        ),
+    ]
 }
 
 /// Whether sound files run straight into the next.

@@ -1,6 +1,6 @@
 //! Appearance: the theme, the icon's color, how windows lay out their
-//! blocks, how the time under the seek bar shows, which panels show over
-//! the video, and the empty window's screensaver.
+//! blocks, which panels show over the video, and the empty window's
+//! screensaver.
 
 use gpui::{Context, Window};
 
@@ -132,7 +132,6 @@ impl Pane for AppearancePane {
                 .chain([black_out_row(s), launch_row(s), quit_row(s)])
                 .collect(),
             ),
-            group(Some("Time under the seek bar"), time_rows(s)),
             group(Some("Over the video"), over_video_rows(s)),
             group(Some("Empty window"), screensaver_rows(s)),
         ]
@@ -178,32 +177,6 @@ fn over_video_rows(s: &Settings) -> Vec<Row> {
         )
     })
     .collect()
-}
-
-/// How the time under each block's seek bar shows, as right-clicking it
-/// picks too.
-fn time_rows(s: &Settings) -> Vec<Row> {
-    let time = s.time;
-    vec![
-        row_for(
-            &setting::TIME_PRECISION,
-            Some("Frames as timecode, for a video; sound shows milliseconds".into()),
-            Segmented::new("time-precision", &fields::TIME_PRECISIONS, time.precision)
-                .on_select(|&v, _, cx| set(&setting::TIME_PRECISION, v, cx)),
-        ),
-        row_for(
-            &setting::TIME_DURATION,
-            Some("After where it is: how long it is, or how long is left".into()),
-            Segmented::new("time-duration", &fields::TIME_DURATIONS, time.duration)
-                .on_select(|&v, _, cx| set(&setting::TIME_DURATION, v, cx)),
-        ),
-        row_for(
-            &setting::TIME_ENDS,
-            Some("The time of day it ends, at the speed it plays".into()),
-            Switch::new("time-ends", time.ends)
-                .on_toggle(|&on, _, cx| set(&setting::TIME_ENDS, on, cx)),
-        ),
-    ]
 }
 
 /// The screensaver on or off and, on, how long the window rests first.

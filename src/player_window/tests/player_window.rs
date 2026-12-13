@@ -121,6 +121,41 @@ fn blocks_filter_again_as_settings_say_once_that_changes(cx: &mut TestAppContext
     assert_eq!(filtering(&one, &cx), [(true, Off)], "its own");
 }
 
+/// Whether each block's player previews frames over the seek bar.
+fn previewing(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<bool> {
+    blocks
+        .iter()
+        .map(|block| block.read_with(cx, |view, _| view.player().previews().is_some()))
+        .collect()
+}
+
+#[gpui::test]
+fn blocks_preview_frames_over_the_seek_bar_only_while_settings_say(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], true);
+    let both = blocks(window, &cx);
+    assert_eq!(
+        previewing(&both, &cx),
+        [true, true],
+        "as Settings start them"
+    );
+    change(&mut cx, |s| s.seek_preview = false);
+    assert_eq!(previewing(&both, &cx), [false, false], "off as they play");
+    change(&mut cx, another);
+    assert_eq!(previewing(&both, &cx), [false, false], "off still");
+
+    // A window opened since starts from Settings as they are.
+    let later =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    open(later, &mut cx, &["clip.mp4"], false);
+    let one = blocks(later, &cx);
+    assert_eq!(previewing(&one, &cx), [false]);
+
+    change(&mut cx, |s| s.seek_preview = true);
+    assert_eq!(previewing(&both, &cx), [true, true], "on again");
+    assert_eq!(previewing(&one, &cx), [true]);
+}
+
 fn upscalings(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<Upscaling> {
     blocks
         .iter()

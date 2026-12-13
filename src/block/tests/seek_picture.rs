@@ -9,6 +9,7 @@ use super::*;
 use crate::block::BlockView;
 use crate::media::tests::made::damaged;
 use crate::player_window::PlayerWindowHandle;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
 use crate::ui::theme::controls::SLIDER_KNOB;
 
@@ -18,7 +19,17 @@ fn opened(
     cx: &mut TestAppContext,
     path: PathBuf,
 ) -> (VisualTestContext, Entity<Block>, Entity<BlockView>) {
+    opened_with(cx, path, true)
+}
+
+/// As `opened`, with Settings previewing frames over the seek bar or not.
+fn opened_with(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+    previews: bool,
+) -> (VisualTestContext, Entity<Block>, Entity<BlockView>) {
     let (window, mut cx) = testing::start(cx);
+    set_previews(&mut cx, previews);
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.open_paths(vec![path], cx)
@@ -31,6 +42,12 @@ fn opened(
     testing::hover(&mut cx, "block-0");
     let view = testing::view_of(window, &block, &cx);
     (cx, block, view)
+}
+
+/// Settings previewing frames over the seek bar, or not.
+fn set_previews(cx: &mut VisualTestContext, on: bool) {
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.seek_preview = on));
+    cx.run_until_parked();
 }
 
 fn block_of(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<Block> {
@@ -111,6 +128,54 @@ fn dragging_the_seek_bar_shows_its_time_alone(cx: &mut TestAppContext) {
     drawn_till(&mut cx, &view, None);
     assert!(testing::shows(&mut cx, "seek-tip"));
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+}
+
+#[gpui::test]
+fn with_previews_off_hovering_the_seek_bar_shows_its_time_alone(cx: &mut TestAppContext) {
+    let (mut cx, block, view) = opened_with(cx, fixture("clip.mp4"), false);
+    let previews = |cx: &VisualTestContext| {
+        block.read_with(cx, |block, _| block.player().previews().is_some())
+    };
+    assert!(!previews(&cx), "none to decode");
+    hover_at(&mut cx, &block, 0.5);
+    // Drawn on past when a picture would have come.
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(300) {
+        assert!(testing::shows(&mut cx, "seek-tip"));
+        assert!(!testing::shows(&mut cx, "seek-picture"));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(shown(&mut cx, &view).is_none());
+    assert!(!previews(&cx));
+}
+
+#[gpui::test]
+fn previews_turned_off_while_it_plays_go_and_turned_on_come_back(cx: &mut TestAppContext) {
+    let (mut cx, block, view) = opened(cx, fixture("clip.mp4"));
+    block.update(&mut cx, |block, _| {
+        block.set_looping(true);
+        block.play();
+    });
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    let previews = block.read_with(&cx, |block, _| block.player().previews().unwrap());
+
+    set_previews(&mut cx, false);
+    drawn_till(&mut cx, &view, None);
+    assert!(testing::shows(&mut cx, "seek-tip"), "the time still");
+    let (none, playing) = block.read_with(&cx, |block, _| {
+        (block.player().previews().is_none(), block.is_playing())
+    });
+    assert!(none && playing);
+    let stopped = testing::wait_until(&mut cx, |_| !previews.is_running());
+    assert!(stopped, "still previewing");
+    hover_at(&mut cx, &block, 1.5);
+    drawn_till(&mut cx, &view, None);
+
+    set_previews(&mut cx, true);
+    hover_at(&mut cx, &block, 0.5);
+    drawn_till(&mut cx, &view, Some(12));
+    assert!(block.read_with(&cx, |block, _| block.is_playing()));
 }
 
 #[gpui::test]

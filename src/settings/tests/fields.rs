@@ -53,6 +53,39 @@ fn every_setting_the_file_keeps_has_a_key() {
 }
 
 #[test]
+fn the_seek_bars_settings_are_on_playback_together() {
+    let seek_bar = [
+        "seek_preview",
+        "chapter_marks",
+        "time.precision",
+        "time.duration",
+        "time.ends",
+    ];
+    let fields = all(&[]);
+    let at = fields.iter().position(|f| f.key == seek_bar[0]).unwrap();
+    let together: Vec<(&str, &str)> = fields[at..at + seek_bar.len()]
+        .iter()
+        .map(|field| (field.key.as_ref(), field.pane))
+        .collect();
+    assert_eq!(together, seek_bar.map(|key| (key, "Playback")));
+    // The arrow keys' step is in the group before it.
+    let step = fields.iter().position(|f| f.key == "seek_step_seconds");
+    assert!(step.unwrap() < at);
+}
+
+#[test]
+fn takes_whether_the_seek_bar_previews_frames() {
+    let (settings, field) = (Settings::default(), find("seek_preview", &[]).unwrap());
+    assert!(settings.seek_preview);
+    assert!(
+        !with(&settings, &field, json!(false), &[])
+            .unwrap()
+            .seek_preview
+    );
+    assert!(with(&settings, &field, json!("sometimes"), &[]).is_err());
+}
+
+#[test]
 fn takes_how_several_files_open() {
     let (settings, field) = (Settings::default(), find("several_files", &[]).unwrap());
     let set = |value: Value| with(&settings, &field, value, &[]).unwrap();

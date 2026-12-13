@@ -319,7 +319,6 @@ settings! {
         "Playback",
         Kind::Toggle,
     ),
-    CHAPTER_MARKS = ("chapter_marks", "Show chapters on the seek bar", "Playback", Kind::Toggle),
     DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Playback", PERCENT),
     SEEK_STEP_SECONDS = (
         "seek_step_seconds",
@@ -333,6 +332,21 @@ settings! {
         "Playback",
         Kind::Choice(|| choices(&LIVE_RECORDINGS)),
     ),
+    SEEK_PREVIEW = ("seek_preview", "Preview frames on hover", "Playback", Kind::Toggle),
+    CHAPTER_MARKS = ("chapter_marks", "Show chapters", "Playback", Kind::Toggle),
+    TIME_PRECISION = (
+        "time.precision",
+        "Precision",
+        "Playback",
+        Kind::Choice(|| choices(&TIME_PRECISIONS)),
+    ),
+    TIME_DURATION = (
+        "time.duration",
+        "Duration",
+        "Playback",
+        Kind::Choice(|| choices(&TIME_DURATIONS)),
+    ),
+    TIME_ENDS = ("time.ends", "When it ends", "Playback", Kind::Toggle),
     MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
     AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output", "Audio", Kind::Output),
     AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
@@ -512,19 +526,6 @@ settings! {
         Kind::Choice(|| choices(&super::FILE_NAMES)),
     ),
     FILE_DETAILS = ("file_details", "File details", "Appearance", Kind::Toggle),
-    TIME_PRECISION = (
-        "time.precision",
-        "Precision",
-        "Appearance",
-        Kind::Choice(|| choices(&TIME_PRECISIONS)),
-    ),
-    TIME_DURATION = (
-        "time.duration",
-        "Duration",
-        "Appearance",
-        Kind::Choice(|| choices(&TIME_DURATIONS)),
-    ),
-    TIME_ENDS = ("time.ends", "When it ends", "Appearance", Kind::Toggle),
     OVER_VIDEO_CONTROLS = ("over_video.controls", "Show controls", "Appearance", Kind::Toggle),
     OVER_VIDEO_TOP_BAR = ("over_video.top_bar", "Show the top bar", "Appearance", Kind::Toggle),
     OVER_VIDEO_TRACK_SWITCHER = (

@@ -2408,6 +2408,71 @@ fn previews_stop_once_the_player_is_let_go_of() {
 }
 
 #[test]
+fn a_player_opened_with_previews_off_has_none_till_theyre_turned_on() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let off = PlayerOptions {
+        previews: false,
+        ..options(false, false)
+    };
+    let mut player = Player::open(Source::File(fixture), None, off);
+    shown_till_landed(&mut player);
+    assert!(player.has_video() && player.previews().is_none());
+    player.set_previews(false);
+    assert!(player.previews().is_none(), "off still");
+    player.set_previews(true);
+    let previews = player.previews().expect("on");
+    assert!(matches!(previewed(&previews, 0.5), Previewed::Exact(_)));
+
+    // A stream has none, turned on or not.
+    let path = crate::testing::fixture("clip.mp4");
+    let addr = http::serve(path.parent().unwrap().to_path_buf(), None);
+    let source = Source::parse_url(&format!("http://{addr}/clip.mp4")).unwrap();
+    let mut stream = Player::open(source, None, options(false, false));
+    let known = wait_until(Duration::from_secs(10), || {
+        stream.tick();
+        stream.is_known()
+    });
+    assert!(known && stream.has_video());
+    stream.set_previews(true);
+    assert!(stream.previews().is_none());
+}
+
+#[test]
+fn previews_turned_off_while_it_plays_stop_and_let_go_of_what_they_hold() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    // Playing, looped, as it plays on past its 2 s.
+    let mut player = Player::open(Source::File(fixture), None, options(true, true));
+    shown_till_landed(&mut player);
+    let previews = player.previews().unwrap();
+    assert!(matches!(previewed(&previews, 0.5), Previewed::Exact(_)));
+    assert!(previews.holds_decoder() && previews.kept() > 0);
+
+    player.set_previews(false);
+    assert!(player.previews().is_none());
+    let stopped = wait_until(Duration::from_secs(10), || {
+        !previews.is_running() && !previews.holds_decoder()
+    });
+    assert!(stopped, "still previewing");
+    assert!(matches!(previews.at(1.5), Previewed::Nothing), "none made");
+    assert!(!previews.is_running(), "nor started again");
+    // It plays on.
+    let shown = player.frame_pts();
+    let moved = wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.frame_pts() != shown
+    });
+    assert!(moved && player.is_playing(), "{:?}", player.error());
+
+    player.set_previews(true);
+    let again = player.previews().expect("on again");
+    assert!(matches!(previewed(&again, 1.5), Previewed::Exact(_)));
+    assert!(
+        matches!(previews.at(1.5), Previewed::Nothing),
+        "the old ones stay stopped"
+    );
+}
+
+#[test]
 fn a_file_sought_as_it_opens_shows_the_frame_sought_first() {
     // As a block resumes one: opened, then sought at once, between
     // clip.mp4's keyframes at 0 and 1 s, its frames 0.04 s apart.

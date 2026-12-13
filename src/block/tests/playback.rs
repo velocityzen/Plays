@@ -38,6 +38,7 @@ fn opened(name: &str) -> Playback {
             tone: SharedTone::default(),
             filters: SharedFilters::default(),
             prefetch: false,
+            previews: true,
         },
     )
 }

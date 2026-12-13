@@ -126,6 +126,9 @@ pub struct PlayerWindow {
     deinterlace: bool,
     /// How Settings deblock blocks, as last applied.
     deblocking: Deblocking,
+    /// Whether Settings have blocks preview frames over the seek bar, as
+    /// last applied.
+    previews: bool,
     maximized: Option<EntityId>,
     /// The block the mouse was last over, or clicked, or the keys went to,
     /// which shortcuts go to.
@@ -244,8 +247,8 @@ impl PlayerWindow {
 
     /// Settings changed: how it goes full screen, the volume, and its
     /// blocks' pictures for the gamma, their tone mapping, how they fit,
-    /// how they're scaled up, and whether they're deinterlaced and how
-    /// deblocked.
+    /// how they're scaled up, whether they're deinterlaced and how
+    /// deblocked, and whether they preview frames over the seek bar.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         window.set_fullscreen_style(settings.full_screen.style());
@@ -253,6 +256,7 @@ impl PlayerWindow {
         let (tone, fit) = (settings.tone_mapping, settings.video_fit);
         let upscaling = settings.upscaling;
         let (deinterlace, deblocking) = (settings.deinterlace, settings.deblocking);
+        let previews = settings.seek_preview;
         AudioEngine::set_master_volume(volume, cx);
         if gamma != self.gamma {
             self.gamma = gamma;
@@ -292,6 +296,12 @@ impl PlayerWindow {
             self.deblocking = deblocking;
             for block in &self.blocks {
                 block.update(cx, |block, cx| block.set_deblocking_quietly(deblocking, cx));
+            }
+        }
+        if previews != self.previews {
+            self.previews = previews;
+            for block in &self.blocks {
+                block.update(cx, |block, _| block.set_previews(previews));
             }
         }
         cx.notify();
@@ -358,6 +368,7 @@ impl PlayerWindow {
             upscaling: cx.global::<Settings>().upscaling,
             deinterlace: cx.global::<Settings>().deinterlace,
             deblocking: cx.global::<Settings>().deblocking,
+            previews: cx.global::<Settings>().seek_preview,
             _settings_subscription: settings_subscription,
             _casting_subscription: casting_subscription,
             _activation_subscription: activation_subscription,

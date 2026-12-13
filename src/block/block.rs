@@ -323,6 +323,7 @@ impl Block {
                 tone: tone.clone(),
                 filters: filters.clone(),
                 prefetch: true,
+                previews: settings.seek_preview,
             },
         );
         Self {
@@ -655,6 +656,7 @@ impl Block {
             tone: self.tone.clone(),
             filters: self.filters.clone(),
             prefetch: true,
+            previews: settings.seek_preview,
         }
     }
 

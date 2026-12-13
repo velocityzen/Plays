@@ -435,6 +435,12 @@ impl Playback {
         }
     }
 
+    /// Turn the previews for the seek bar on or off here: the player
+    /// opened ahead plays sound, which has none.
+    pub fn set_previews(&mut self, on: bool) {
+        self.player.set_previews(on);
+    }
+
     /// Add `tracks`, another file's, to those to pick from, and play the
     /// first of `kind`, here and on the device, which plays the media's own
     /// sound. Its index, unless what plays isn't known yet, or it has none.
@@ -775,6 +781,12 @@ impl Block {
 
     pub fn set_looping(&mut self, looping: bool) {
         self.playback.set_looping(looping);
+    }
+
+    /// Make pictures of its frames for where the pointer is along the
+    /// seek bar, or stop, as Settings now say (`seek_preview`).
+    pub fn set_previews(&mut self, on: bool) {
+        self.playback.set_previews(on);
     }
 
     /// Play another track, or turn subtitles off (`None`), here and on the

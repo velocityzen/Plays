@@ -232,6 +232,34 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
     assert_eq!(step(1, &mut cx), (Some(2), Some(3), 0.25, -0.5));
 }
 
+#[gpui::test]
+fn the_file_opened_next_previews_frames_over_the_seek_bar_as_settings_say(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let [first, _] = episodes_in_languages();
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![first], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    let previews = |direction: i32, cx: &mut VisualTestContext| {
+        block.update(cx, |view, cx| view.open_neighbor(direction, cx));
+        cx.run_until_parked();
+        plays(&block, cx);
+        block.read_with(cx, |view, _| view.player().previews().is_some())
+    };
+    let set = |on: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.seek_preview = on));
+    };
+    // Its neighbors found, to open them.
+    plays(&block, &mut cx);
+    assert!(block.read_with(&cx, |view, _| view.player().previews().is_some()));
+    set(false, &mut cx);
+    assert!(!previews(1, &mut cx), "the next opens with none");
+    set(true, &mut cx);
+    assert!(previews(-1, &mut cx), "the one before opens with them");
+}
+
 /// Play `block` from just before its end, ticking it as its window does,
 /// until `done`: whether it was, in time. A file it has just gone on to
 /// may not have said how long it is yet.

@@ -213,6 +213,24 @@ fn the_settings_file_keeps_what_the_time_shows_after_where_it_is_as_its_duration
 }
 
 #[test]
+fn the_settings_file_keeps_whether_the_seek_bar_previews_frames() {
+    assert!(Settings::default().seek_preview, "on to start with");
+    let settings = Settings {
+        seek_preview: false,
+        ..Settings::default()
+    };
+    let json = settings.to_json();
+    assert!(json.contains(r#""seek_preview": false"#), "{json}");
+    let path = file("seek-preview", &json);
+    assert!(!Settings::load_from(&path).seek_preview);
+    // Left out, it's on; a value it can't take leaves it on.
+    let path = file("seek-preview-left-out", r#"{ "chapter_marks": false }"#);
+    assert!(Settings::load_from(&path).seek_preview);
+    let path = file("seek-preview-bad", r#"{ "seek_preview": "sometimes" }"#);
+    assert!(Settings::load_from(&path).seek_preview);
+}
+
+#[test]
 fn exported_settings_import_as_they_were() {
     let settings = Settings {
         master_volume: 0.25,

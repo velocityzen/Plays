@@ -42,6 +42,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         tone: crate::media::picture::SharedTone::default(),
         filters: crate::media::filtering::SharedFilters::default(),
         prefetch: false,
+        previews: true,
     }
 }
 

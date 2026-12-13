@@ -1,7 +1,7 @@
 use gpui::{Background, TestAppContext, VisualTestContext, rgb};
 
 use super::*;
-use crate::settings::{BlockFocus, FileNames, IconColor, TimeDuration, TimePrecision, TimeShown};
+use crate::settings::{BlockFocus, FileNames, IconColor};
 use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
@@ -140,33 +140,20 @@ fn an_empty_window_at_launch_and_quitting_with_the_last_are_turned_off_and_on(
 }
 
 #[gpui::test]
-fn how_the_time_shows_is_picked(cx: &mut TestAppContext) {
+fn the_time_under_the_seek_bar_is_set_in_playback_not_here(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
-    let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().time);
+    // Tall enough for every row.
+    settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(4000.)));
     click(&mut settings, "pane-Appearance");
-    testing::scroll_to(&mut settings, "time-ends");
-    assert_eq!(shown(&mut settings), TimeShown::default(), "as it was");
-    let titled = testing::painted(&mut settings)
-        .iter()
-        .any(|(text, _)| text == "Duration");
-    assert!(titled, "the row titled Duration");
-    let width = settings.update(|window, _| window.viewport_size().width);
-    let last = testing::find(&mut settings, "time-precision-Frames");
-    assert!(last.right() <= width, "{last:?} in {width:?}");
-    click(&mut settings, "time-precision-Milliseconds");
-    click(&mut settings, "time-duration-Time left");
-    click(&mut settings, "time-ends");
-    let picked = TimeShown {
-        precision: TimePrecision::Milliseconds,
-        duration: TimeDuration::Left,
-        ends: true,
-    };
-    assert_eq!(shown(&mut settings), picked);
-    click(&mut settings, "time-precision-Frames");
-    assert_eq!(shown(&mut settings).precision, TimePrecision::Frames);
-    click(&mut settings, "time-precision-Seconds");
-    click(&mut settings, "time-duration-Total");
-    click(&mut settings, "time-ends");
-    assert_eq!(shown(&mut settings), TimeShown::default());
+    assert!(
+        testing::shows(&mut settings, "file-details"),
+        "its own rows"
+    );
+    for row in ["time-precision-Seconds", "time-duration-Total", "time-ends"] {
+        assert!(!testing::shows(&mut settings, row), "{row} here");
+    }
+    let painted = testing::painted(&mut settings);
+    let titled = |title: &str| painted.iter().any(|(text, _)| text == title);
+    assert!(!titled("Duration") && !titled("When it ends"));
 }
