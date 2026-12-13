@@ -8,3 +8,5 @@
 /build
 /dist
 *.secrets
+# Claude Code's local files
+/.claude
