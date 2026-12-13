@@ -1961,6 +1961,13 @@ fn prefetches(player: &Player) -> bool {
     player.prefetch.as_ref().is_some_and(Prefetch::is_busy)
 }
 
+/// The playhead its prefetching last decoded around, once it's done
+/// something there: it stays, where it may decode and stop before it's
+/// looked at.
+fn decoded_around(player: &Player) -> Option<Around> {
+    player.prefetch.as_ref().and_then(Prefetch::decoded_around)
+}
+
 /// Tick it till its prefetching has done what it can around the playhead.
 #[track_caller]
 fn prefetched(player: &mut Player, within: Duration) {
@@ -2151,11 +2158,11 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     shown_till_landed(&mut player);
     player.seek(0.4);
     shown_till_landed(&mut player);
-    let busy = wait_until(Duration::from_secs(10), || {
+    let decoded = wait_until(Duration::from_secs(10), || {
         player.tick();
-        prefetches(&player)
+        decoded_around(&player).is_some_and(|around| around.time == 0.4)
     });
-    assert!(busy, "it prefetches, paused");
+    assert!(decoded, "it prefetches, paused");
     let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted).unwrap();
     assert_eq!((wanted.time, wanted.stream), (0.4, 0));
 
@@ -2217,11 +2224,11 @@ fn frames_kept_are_let_go_of_with_the_player() {
     let fixture = crate::testing::fixture("clip-one-key.mp4");
     let mut player = Player::open(Source::File(fixture), None, prefetching());
     shown_till_landed(&mut player);
-    let busy = wait_until(Duration::from_secs(10), || {
+    let decoded = wait_until(Duration::from_secs(10), || {
         player.tick();
-        prefetches(&player)
+        decoded_around(&player).is_some()
     });
-    assert!(busy);
+    assert!(decoded, "it prefetches, paused");
     let cache = Arc::downgrade(player.shared.cache());
     assert!(!cache.upgrade().unwrap().is_empty());
     drop(player);

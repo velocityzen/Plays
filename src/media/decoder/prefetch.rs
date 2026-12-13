@@ -62,6 +62,9 @@ struct Control {
     /// How many threads its decoder decodes on, once one's opened.
     #[cfg(test)]
     threads: std::sync::atomic::AtomicI32,
+    /// The playhead it last carried a task out around.
+    #[cfg(test)]
+    decoded_around: Mutex<Option<Around>>,
 }
 
 #[derive(Default)]
@@ -88,6 +91,8 @@ impl Prefetch {
             busy: AtomicBool::new(false),
             #[cfg(test)]
             threads: std::sync::atomic::AtomicI32::new(0),
+            #[cfg(test)]
+            decoded_around: Mutex::new(None),
         });
         let thread_control = control.clone();
         let spawned = thread::Builder::new()
@@ -123,6 +128,13 @@ impl Prefetch {
     #[cfg(test)]
     pub fn is_busy(&self) -> bool {
         self.control.busy.load(Ordering::Relaxed)
+    }
+
+    /// The playhead it last carried a task out around, to the end; none
+    /// before any: unlike `is_busy`, it stays once it's done.
+    #[cfg(test)]
+    pub fn decoded_around(&self) -> Option<Around> {
+        *self.control.decoded_around.lock()
     }
 
     /// How many threads its decoder decoded on, the last it opened; 0
@@ -331,6 +343,10 @@ impl Prefetcher {
             self.control.busy.store(true, Ordering::Relaxed);
             let went = self.carry_out(task, plan, changes);
             self.control.busy.store(false, Ordering::Relaxed);
+            #[cfg(test)]
+            if went != Went::Stopped {
+                *self.control.decoded_around.lock() = Some(around);
+            }
             let refused = self.work.as_ref().and_then(Work::refused);
             if let Some(far) = refused {
                 plan.reach = plan.reach.min(far);
