@@ -26,7 +26,7 @@ const PIECE: usize = 48;
 const QUIET: f32 = 0.1;
 /// The longest a change may go quiet, in milliseconds: as long as the song
 /// itself does here, no more. A window faded in from silence goes quiet 4
-/// or 5; FFWD's limit, a gap that's heard, is 30.
+/// or 5.
 const QUIET_MOST_MS: f64 = 2.0;
 /// How far either side of a change it's listened to for going quiet, in
 /// seconds.
