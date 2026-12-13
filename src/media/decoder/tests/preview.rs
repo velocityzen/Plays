@@ -236,7 +236,7 @@ fn picture(width: u32, height: u32, time: f64) -> Thumbnail {
 #[test]
 fn pictures_are_kept_within_a_bound_the_least_lately_shown_going_first() {
     let mut kept = Kept::default();
-    let own = Tone::Own;
+    let own = Tone::Auto;
     // Eight of 4 MiB fill it.
     for frame in 0..8 {
         kept.keep(0, own, 0.04, picture(1024, 1024, f64::from(frame) * 0.04));

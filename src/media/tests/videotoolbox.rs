@@ -436,7 +436,21 @@ fn drawing((width, height): (u32, u32)) -> gpui::OffscreenSurfaces {
 fn drawn_by(
     drawing: &mut gpui::OffscreenSurfaces,
     surfaces: &[&Surface],
+    size: (u32, u32),
+) -> Vec<[f32; 3]> {
+    let reinhard = hdr::ToneMapping {
+        own: false,
+        curve: hdr::ToneCurve::Reinhard,
+    };
+    drawn_as(drawing, surfaces, size, reinhard)
+}
+
+/// As `drawn_by`, tone mapped as `tone` says.
+fn drawn_as(
+    drawing: &mut gpui::OffscreenSurfaces,
+    surfaces: &[&Surface],
     (width, height): (u32, u32),
+    tone: hdr::ToneMapping,
 ) -> Vec<[f32; 3]> {
     use gpui::{Bounds, point, px, size};
 
@@ -452,11 +466,7 @@ fn drawn_by(
                 point(px((at as u32 * width) as f32), px(0.)),
                 size(px(width as f32), px(height as f32)),
             );
-            let buffer = surface.for_drawing(hdr::ToneMapping {
-                own: false,
-                curve: hdr::ToneCurve::Reinhard,
-            });
-            (bounds, buffer)
+            (bounds, surface.for_drawing(tone))
         })
         .collect();
     let gamma = picture::gamma(true);
@@ -617,6 +627,36 @@ fn the_gpu_develops_the_prores_raw_sample_as_the_cpu_does() {
     let mosaic = on_the_gpu(&frame);
     let gpu = drawn(&mosaic, (4096, 2160));
     assert_alike(&gpu, &on_the_cpu(&frame), 4096, "the sample");
+}
+
+/// The credits on black of a Dolby Vision profile 7 sample, whose shots'
+/// level 1 says they're no brighter than 0.008 nits, under the 100 nits
+/// Dolby's tools give a shot's brightest at least, decoded on the GPU and
+/// drawn for an SDR screen: by the video's own curves as by BT.2390's,
+/// their text bright.
+#[test]
+fn credits_on_black_whose_shots_level_1_is_too_dim_draw_as_by_bt2390() {
+    use crate::media::picture::Picture;
+    use crate::media::tests::first_frame;
+    use gpui::{DevicePixels, size};
+
+    let Some(path) = crate::testing::ignored("titles-on-black-dv-p7.mkv") else {
+        return;
+    };
+    let Picture::Frame(surface) = first_frame(&path, true) else {
+        panic!("HDR frames go to the GPU");
+    };
+    let at = (960, 540);
+    let mut sdr = gpui::OffscreenSurfaces::new(size(DevicePixels(960), DevicePixels(540)), 1.0);
+    let tone = |own| hdr::ToneMapping {
+        own,
+        curve: hdr::ToneCurve::Bt2390,
+    };
+    let own = drawn_as(&mut sdr, &[&surface], at, tone(true));
+    let bt2390 = drawn_as(&mut sdr, &[&surface], at, tone(false));
+    assert!(own == bt2390, "not as by BT.2390");
+    let brightest = own.iter().flatten().fold(0.0, |a: f32, &b| a.max(b));
+    assert!(brightest > 0.8, "the brightest is {brightest} of SDR white");
 }
 
 /// `surface` drawn alone at `size`, as a window draws it, scaled up as

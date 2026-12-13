@@ -15,7 +15,7 @@ fn the_tone_reel_lists_the_videos_own_then_plays_curves() {
     assert_eq!(
         labels(&reel),
         [
-            "Video (Dolby Vision)",
+            "Auto (Dolby Vision)",
             "BT.2390",
             "Dolby static",
             "Dolby static, 203 nits",
@@ -30,12 +30,12 @@ fn the_tone_reel_lists_the_videos_own_then_plays_curves() {
 /// once, saying so.
 #[test]
 fn the_tone_reel_says_where_a_video_has_no_curves_of_its_own() {
-    for tone in [Tone::Own, Tone::Curve(ToneCurve::Bt2390)] {
+    for tone in [Tone::Auto, Tone::Curve(ToneCurve::Bt2390)] {
         let reel = tone_reel(tone, Offered::Hdr, Roll::Forward).unwrap();
         assert_eq!(
             labels(&reel),
             [
-                "Video (none, so BT.2390)",
+                "Auto (none, so BT.2390)",
                 "Dolby static",
                 "Dolby static, 203 nits",
                 "Reinhard"
@@ -47,7 +47,7 @@ fn the_tone_reel_says_where_a_video_has_no_curves_of_its_own() {
 
 #[test]
 fn sdr_has_no_tone_reel() {
-    assert!(tone_reel(Tone::Own, Offered::Sdr, Roll::Still).is_none());
+    assert!(tone_reel(Tone::Auto, Offered::Sdr, Roll::Still).is_none());
 }
 
 /// X and C roll a reel of what they go round: as the file is, then each

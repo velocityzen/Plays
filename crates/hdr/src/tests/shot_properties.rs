@@ -125,9 +125,20 @@ fn on_a_trims_own_display_the_trims_are_its_own(tc: TestCase) {
     }
 }
 
+/// Any shot's level 1 in order whose brightest is 100 nits or more.
+fn kept_level1(tc: &TestCase) -> [u16; 3] {
+    let codes = |least: u16, most: u16| gs::integers::<u16>().min_value(least).max_value(most);
+    let brightest = tc.draw(codes(2081, 4095));
+    let average = tc.draw(codes(0, brightest));
+    [tc.draw(codes(0, average)), average, brightest]
+}
+
 #[hegel::test]
 fn a_frame_gives_back_any_curve_put_on_it(tc: TestCase) {
-    let curve = curve(&tc);
+    let curve = ShotCurve {
+        level1: kept_level1(&tc),
+        ..curve(&tc)
+    };
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
     frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
     assert!(curve.attach(&mut frame));

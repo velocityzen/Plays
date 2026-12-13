@@ -1932,7 +1932,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Tone Mapping
 
-`block.video.next_tone_mapping`: Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.
+`block.video.next_tone_mapping`: Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.
 
 - Acts on a block.
 - Keys: B
@@ -1942,7 +1942,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Tone Mapping
 
-`block.video.previous_tone_mapping`: Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.
+`block.video.previous_tone_mapping`: Fit HDR to the screen by the curve before: Plays' in turn back to Auto.
 
 - Acts on a block.
 - Keys: ⇧B
@@ -1956,7 +1956,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 - Acts on a block.
 - Arguments:
-  - `curve` (one of video, bt2390, dolby-static, dolby-static-203, reinhard): `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
 - Returns: nothing.
 - Events: none.
 
@@ -2207,7 +2207,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 - Acts on every block in a window.
 - Arguments:
-  - `curve` (one of video, bt2390, dolby-static, dolby-static-203, reinhard): `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
 - Returns: nothing.
 - Events: none.
 
@@ -2458,7 +2458,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 - Acts on every block in every window.
 - Arguments:
-  - `curve` (one of video, bt2390, dolby-static, dolby-static-203, reinhard): `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
 - Returns: nothing.
 - Events: none.
 

@@ -4,7 +4,9 @@
 //! taken to a screen's as Dolby's US 9,961,237 places them; then the
 //! colorist's trims for that screen (levels 2 and 8), interpolated between
 //! the displays they were made for, as Dolby's US 12,573,352 applies them;
-//! then their saturation, as ST 2094-10's equation 9. A screen's SDR white
+//! then their saturation, as ST 2094-10's equation 9. A level 1 out of
+//! order, or whose brightest is under the least Dolby's tools give it,
+//! makes no curve: the frame is fitted as one without. A screen's SDR white
 //! is the 100 nits Dolby's trims are graded for. vendor/gpui fits it again
 //! on the GPU's side (`ShotCurve` there), under the headroom it draws with.
 
@@ -36,6 +38,10 @@ const STEP: f64 = 1.0 / 4095.0;
 
 /// A 12-bit code that leaves a trim or offset as it is.
 const NEUTRAL: u16 = 2048;
+
+/// The least Dolby Vision's tools give a shot's brightest, a 12-bit PQ
+/// code: 100 nits, as dovi_tool clamps the levels it makes.
+const BRIGHTEST_AT_LEAST: u16 = 2081;
 
 /// Steps in a fitted curve's table, over PQ signals.
 const TABLE_STEPS: usize = 4096;
@@ -122,17 +128,19 @@ impl ShotCurve {
         }
     }
 
-    /// `frame`'s, as its RPU gives it, if it gives a shot's level 1 and
-    /// the frame isn't HLG, which Dolby Vision's curves aren't for. Level
-    /// 2's trims come before level 8's for the same display, whose peak
-    /// level 8 names by number: a preset's, else as a level 10 of that
-    /// number says.
+    /// `frame`'s, as its RPU gives it, if it gives a shot's level 1 that
+    /// keeps the rules (`keeps_the_rules`) and the frame isn't HLG, which
+    /// Dolby Vision's curves aren't for. Level 2's trims come before level
+    /// 8's for the same display, whose peak level 8 names by number: a
+    /// preset's, else as a level 10 of that number says.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         if Transfer::of(frame) == Some(Transfer::Hlg) {
             return None;
         }
         let rpu = ffmpeg_safe::rpu(frame)?;
-        let level1 = rpu.level1?;
+        let level1 = rpu
+            .level1
+            .filter(|l1| keeps_the_rules([l1.min_pq, l1.avg_pq, l1.max_pq]))?;
         let level3 = rpu
             .block::<sys::DmLevel3>()
             .map_or([NEUTRAL; 3], |offsets| {
@@ -252,6 +260,13 @@ impl ShotCurve {
         }));
         attach_rpu(frame, &header, &mapping, &color, &blocks)
     }
+}
+
+/// Whether a shot's level 1, its darkest, average and brightest as 12-bit PQ
+/// codes, is in order, its brightest no less than Dolby Vision's tools give
+/// it; a shot's curve isn't made of one that isn't.
+fn keeps_the_rules([darkest, average, brightest]: [u16; 3]) -> bool {
+    darkest <= average && average <= brightest && (BRIGHTEST_AT_LEAST..=4095).contains(&brightest)
 }
 
 /// A shot's curve fitted to a screen, from a PQ signal of a pixel's

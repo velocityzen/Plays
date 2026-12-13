@@ -133,6 +133,54 @@ fn a_frame_without_a_shots_level_1_or_in_hlg_gives_none() {
     );
 }
 
+/// A frame with an RPU of profile 5's parts and a shot's darkest, average
+/// and brightest as these 12-bit codes.
+fn shot_frame([min_pq, avg_pq, max_pq]: [u16; 3]) -> frame::Video {
+    let shot = Block::L1(sys::DmLevel1 {
+        min_pq,
+        max_pq,
+        avg_pq,
+    });
+    rpu_frame(TransferCharacteristic::SMPTE2084, &[shot])
+}
+
+/// A shot's level 1 in order whose brightest is 100 nits or more gives its
+/// curve: those of the profile 7 sample's later shots whose darkest is
+/// above 12 or whose average is far down among them, which dovi_tool would
+/// clamp.
+#[test]
+fn a_shots_level_1_in_order_bright_enough_gives_its_curve() {
+    for level1 in [
+        [0, 1229, 2774],
+        [0, 0, 2081],
+        [2081, 2081, 2081],
+        [0, 4095, 4095],
+        [2, 5, 2709],
+        [52, 1802, 2867],
+        [69, 1580, 2965],
+    ] {
+        let curve = ShotCurve::of(&shot_frame(level1));
+        assert_eq!(curve.map(|c| c.level1), Some(level1), "{level1:?}");
+    }
+}
+
+/// A shot's level 1 out of order, or whose brightest is under the 100 nits
+/// Dolby Vision's tools give it at least, gives no curve, so the frame is
+/// fitted as one without: the credits on black of a profile 7 sample,
+/// which it says are no brighter than 0.008 nits, among them.
+#[test]
+fn a_shots_level_1_out_of_order_or_too_dim_gives_no_curve() {
+    for level1 in [
+        [0, 1229, 2080],
+        [0, 2775, 2774],
+        [1230, 1229, 2774],
+        [0, 0, 0],
+        [0, 29, 70],
+    ] {
+        assert_eq!(ShotCurve::of(&shot_frame(level1)), None, "{level1:?}");
+    }
+}
+
 #[test]
 fn a_curve_put_on_a_frame_is_as_big_as_ffmpegs_rpu() {
     let mut frame = frame_of(TransferCharacteristic::SMPTE2084);
@@ -407,7 +455,9 @@ fn first_picture(name: &str) -> Option<frame::Video> {
 /// for 100 again left out; profile 5's level 2 with chroma and saturation
 /// trims; profile 20's level 8 for the display its level 10 numbers;
 /// profile 7's mastered at 4,000 nits. Profile 8.1's in `DV8_TEST.mp4`
-/// gives trims but no shot's level 1, so none.
+/// gives trims but no shot's level 1, so none; the credits on black in
+/// `titles-on-black-dv-p7.mkv`, profile 7's, a level 1 whose brightest is
+/// under 100 nits, so none.
 #[test]
 fn dolby_vision_samples_give_their_first_shots_curve() {
     let neutral = [NEUTRAL; 3];
@@ -441,6 +491,7 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
             )),
         ),
         ("DV8_TEST.mp4", None),
+        ("titles-on-black-dv-p7.mkv", None),
     ] {
         let Some(picture) = first_picture(name) else {
             continue;

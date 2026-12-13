@@ -124,7 +124,7 @@ fn hdr_is_tone_mapped_by_the_videos_own_curves_or_each_of_plays_as_asked() {
         image::open(out).unwrap().to_rgb8()
     };
     let curves = [
-        "video",
+        "auto",
         "bt2390",
         "dolby-static",
         "dolby-static-203",
@@ -140,6 +140,39 @@ fn hdr_is_tone_mapped_by_the_videos_own_curves_or_each_of_plays_as_asked() {
         }
     }
     assert!(take("default", &[]) == taken[0], "not the video's own");
+}
+
+/// The credits on black of a Dolby Vision profile 7 sample, whose shots'
+/// level 1 says they're no brighter than 0.008 nits, under the 100 nits
+/// Dolby's tools give a shot's brightest at least: tone mapped by the
+/// video's own curves as by BT.2390's, their text bright.
+#[test]
+fn credits_on_black_whose_shots_level_1_is_too_dim_show_as_by_bt2390() {
+    let Some(file) = ignored("titles-on-black-dv-p7.mkv") else {
+        return;
+    };
+    let folder = folder("cli-screenshot-credits-on-black");
+    for at in ["0.5", "2"] {
+        let take = |curve: &str| {
+            let out = folder.join(format!("{curve}-{at}.png"));
+            let args = [
+                "--at",
+                at,
+                "--sdr",
+                "--tone-mapping",
+                curve,
+                "-o",
+                path(&out),
+            ];
+            let ran = screenshot(&file, &args);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
+            image::open(out).unwrap().to_luma8()
+        };
+        let (auto, bt2390) = (take("auto"), take("bt2390"));
+        assert!(auto == bt2390, "at {at} s, not as by BT.2390");
+        let brightest = auto.pixels().map(|pixel| pixel[0]).max().unwrap();
+        assert!(brightest >= 250, "at {at} s, the brightest is {brightest}");
+    }
 }
 
 #[test]

@@ -156,7 +156,7 @@ pub enum Tone {
     /// By its video's own curves (Dolby Vision's for each shot, else
     /// HDR10+'s for each scene), where it gives them, else by BT.2390's.
     #[default]
-    Own,
+    Auto,
     /// By one of Plays' curves.
     Curve(ToneCurve),
 }
@@ -165,16 +165,16 @@ impl Tone {
     /// How it fits pictures now.
     pub fn mapping(self) -> ToneMapping {
         match self {
-            Self::Own => ToneMapping::default(),
+            Self::Auto => ToneMapping::default(),
             Self::Curve(curve) => ToneMapping { own: false, curve },
         }
     }
 
-    /// The video's own, or a curve's key (`ToneCurve::key`), as commands
-    /// and settings name it.
+    /// Auto's, or a curve's key (`ToneCurve::key`), as commands and
+    /// settings name it.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Own => "video",
+            Self::Auto => "auto",
             Self::Curve(curve) => curve.key(),
         }
     }
@@ -182,14 +182,14 @@ impl Tone {
     /// The one `key` names.
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "video" => Some(Self::Own),
+            "auto" => Some(Self::Auto),
             key => ToneCurve::from_key(key).map(Self::Curve),
         }
     }
 
     /// Every one, the video's own first, then Plays' curves in turn.
     pub fn all() -> impl Iterator<Item = Self> {
-        std::iter::once(Self::Own).chain(ToneCurve::ALL.map(Self::Curve))
+        std::iter::once(Self::Auto).chain(ToneCurve::ALL.map(Self::Curve))
     }
 
     /// The ones H goes through for pictures `offered` as they are, in
@@ -212,7 +212,7 @@ impl Tone {
         let found = |tone: Self| cycle.iter().position(|&each| each == tone);
         found(self).or_else(|| {
             (self == Self::Curve(ToneCurve::default()))
-                .then(|| found(Self::Own))
+                .then(|| found(Self::Auto))
                 .flatten()
         })
     }
@@ -233,14 +233,14 @@ impl Tone {
     pub fn label(self, offered: Offered) -> String {
         match (self, offered.own_curves()) {
             (Self::Curve(curve), _) => curve.name().to_owned(),
-            (Self::Own, Some(whose)) => format!("Video ({whose})"),
-            (Self::Own, None) => format!("Video (none, so {})", ToneCurve::default().name()),
+            (Self::Auto, Some(whose)) => format!("Auto ({whose})"),
+            (Self::Auto, None) => format!("Auto (none, so {})", ToneCurve::default().name()),
         }
     }
 
     fn bits(self) -> u8 {
         match self {
-            Self::Own => 0,
+            Self::Auto => 0,
             Self::Curve(curve) => curve_bits(curve) + 1,
         }
     }
@@ -248,7 +248,7 @@ impl Tone {
     fn of_bits(bits: u8) -> Self {
         bits.checked_sub(1)
             .and_then(curve_of_bits)
-            .map_or(Self::Own, Self::Curve)
+            .map_or(Self::Auto, Self::Curve)
     }
 }
 

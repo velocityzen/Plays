@@ -60,6 +60,36 @@ fn highlights_stay_apart_up_to_a_known_peak() {
     }
 }
 
+/// A scene of titles on black as HDR10+ gives it, its brightest 110 nits,
+/// made for a 400-nit display, its knee at black and its anchors along a
+/// straight line, fits its titles to an SDR screen no darker than BT.2390
+/// fits them.
+#[test]
+fn an_hdr10_plus_scene_of_titles_on_black_shows_its_titles() {
+    let code = |nits: f32| (nits_to_pq(nits) * 65535.0).round() as u16;
+    let anchors: Vec<f32> = (1..=9).map(|a| a as f32 / 10.0).collect();
+    let made = SceneCurve::new(400.0, 110.1, [0.0; 2], &anchors).unwrap();
+    let mut frame = ffmpeg_next::frame::Video::new(ffmpeg_next::format::Pixel::YUV420P10LE, 2, 2);
+    assert!(made.attach(&mut frame));
+    let curve = SceneCurve::of(&frame).expect("the scene's curve");
+    let mapper = |curve: Option<&SceneCurve>| {
+        let mut mapper = ToneMapper::new(Transfer::Pq);
+        mapper.set_peak(Some(1000.0));
+        mapper.set_curve(curve);
+        mapper.set_tone_curve(ToneCurve::Bt2390);
+        mapper
+    };
+    let (by_scene, by_bt2390) = (mapper(Some(&curve)), mapper(None));
+    for nits in [1.0, 20.0, 110.0] {
+        let [_, shown, ..] = by_scene.pixel([code(nits); 3]);
+        let [_, bt2390, ..] = by_bt2390.pixel([code(nits); 3]);
+        assert!(
+            shown >= bt2390 && shown > 0,
+            "{nits} nits: {shown}, BT.2390's {bt2390}"
+        );
+    }
+}
+
 #[test]
 fn applies_gamma_after_tone_mapping() {
     let mut mapper = ToneMapper::new(Transfer::Pq);

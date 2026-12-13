@@ -956,7 +956,7 @@ fn deblocking_menu(deblocking: &Value, state: &MenuState) -> Menu {
 }
 
 /// The ways to tone map HDR, the block in front's, `tone` (by key),
-/// checked: the video's own curves, then Plays'; then Next and Previous
+/// checked: Auto, the video's own curves, then Plays'; then Next and Previous
 /// Tone Mapping.
 fn tone_menu(tone: &Value, state: &MenuState) -> Menu {
     Menu {
@@ -964,7 +964,7 @@ fn tone_menu(tone: &Value, state: &MenuState) -> Menu {
         items: Tone::all()
             .map(|each| {
                 let name = match each {
-                    Tone::Own => "Video",
+                    Tone::Auto => "Auto",
                     Tone::Curve(ToneCurve::Bt2390) => "BT.2390",
                     Tone::Curve(ToneCurve::DolbyStatic) => "Dolby Static",
                     Tone::Curve(ToneCurve::DolbyStatic203) => "Dolby Static, 203 Nits",

@@ -221,7 +221,7 @@ pub enum Command {
 pub enum ToneMapping {
     /// The video's own, Dolby Vision's or HDR10+'s, where it has them;
     /// else BT.2390's.
-    Video,
+    Auto,
     /// ITU-R BT.2390's.
     Bt2390,
     /// SMPTE ST 2094-10's, Dolby Vision's without its metadata, with 100
@@ -238,7 +238,7 @@ impl ToneMapping {
     /// As a block tone maps.
     pub fn tone(self) -> Tone {
         match self {
-            Self::Video => Tone::Own,
+            Self::Auto => Tone::Auto,
             Self::Bt2390 => Tone::Curve(ToneCurve::Bt2390),
             Self::DolbyStatic => Tone::Curve(ToneCurve::DolbyStatic),
             Self::DolbyStatic203 => Tone::Curve(ToneCurve::DolbyStatic203),

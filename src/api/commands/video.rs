@@ -166,7 +166,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.next_tone_mapping",
         "Next Tone Mapping",
-        "Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.",
+        "Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.",
         |player, _, cx| player.next_tone_mapping(cx),
     )
     .keywords(TONE_MAPPING)
@@ -174,7 +174,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.previous_tone_mapping",
         "Previous Tone Mapping",
-        "Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.",
+        "Fit HDR to the screen by the curve before: Plays' in turn back to Auto.",
         |player, _, cx| player.previous_tone_mapping(cx),
     )
     .keywords(TONE_MAPPING)
@@ -701,7 +701,7 @@ const DEBLOCK: &[Arg] = &[Arg::required(
 const TONE: &[Arg] = &[Arg::required(
     "curve",
     Kind::Choice(|| Tone::all().map(Tone::key).collect()),
-    "`video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.",
+    "`auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.",
 )];
 
 #[derive(Deserialize)]

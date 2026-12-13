@@ -312,6 +312,21 @@ fn video_decodes_at_full_resolution_unless_a_limit_is_picked() {
 }
 
 #[test]
+fn tone_mapping_starts_at_auto_and_a_name_it_doesnt_know_is_auto_too() {
+    assert_eq!(Settings::default().tone_mapping, Tone::Auto);
+    let auto = file("tone-mapping-auto", r#"{ "tone_mapping": "auto" }"#);
+    assert_eq!(Settings::load_from(&auto).tone_mapping, Tone::Auto);
+    // Auto's old name is read as no other.
+    let old = file("tone-mapping-video", r#"{ "tone_mapping": "video" }"#);
+    assert_eq!(Settings::load_from(&old).tone_mapping, Tone::Auto);
+    let picked = file("tone-mapping-picked", r#"{ "tone_mapping": "reinhard" }"#);
+    assert_eq!(
+        Settings::load_from(&picked).tone_mapping,
+        Tone::Curve(::hdr::ToneCurve::Reinhard)
+    );
+}
+
+#[test]
 fn the_screensaver_starts_after_five_minutes_and_a_minute_at_least() {
     let settings = Settings::default();
     assert!(settings.screensaver);
