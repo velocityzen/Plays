@@ -1,6 +1,6 @@
 use gpui::{App, Pixels, Size, Window, px, size};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSView, NSWindow};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSView, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -31,13 +31,13 @@ pub fn room(window: &Window) -> Option<Size<Pixels>> {
 }
 
 /// Whether it could: centered where the window was, then moved
-/// back inside the screen's visible part, animated.
+/// back inside the screen's visible part, animated while the main thread
+/// goes on, so its videos' frames show as they come while it grows.
 ///
-/// Animating runs right through, and AppKit tells gpui each size on
-/// the way, which gpui can't take while the window is being updated
-/// (it would keep laying the window out at its old size). So, as
-/// gpui's own `Window::resize` does, this resizes it once the update
-/// is over.
+/// AppKit tells gpui each size on the way, which gpui can't take while
+/// the window is being updated (it would keep laying the window out at
+/// its old size). So, as gpui's own `Window::resize` does, this resizes
+/// it once the update is over.
 pub fn set_content_size(window: &Window, content: Size<Pixels>, cx: &App) -> bool {
     let Some(ns_window) = ns_window(window) else {
         return false;
@@ -54,26 +54,40 @@ pub fn set_content_size(window: &Window, content: Size<Pixels>, cx: &App) -> boo
 }
 
 /// Animate `ns_window` to `content`, centered where it was, inside the
-/// screen's visible part.
+/// screen's visible part: through its animator, which steps it from the
+/// main run loop, where `setFrame:display:animate:` held the main thread
+/// till it was done, and the frames shown with it.
 fn animate_to(ns_window: &NSWindow, content: Size<Pixels>) {
     let Some(visible) = visible(ns_window) else {
         return;
     };
-    let old = ns_window.frame();
     let wanted = NSRect::new(
         NSPoint::ZERO,
         NSSize::new(f64::from(content.width), f64::from(content.height)),
     );
-    let mut frame = ns_window.frameRectForContentRect(wanted);
-    frame.size.width = frame.size.width.min(visible.size.width);
-    frame.size.height = frame.size.height.min(visible.size.height);
-    frame.origin.x = (old.origin.x + (old.size.width - frame.size.width) / 2.).clamp(
-        visible.origin.x,
-        visible.origin.x + visible.size.width - frame.size.width,
-    );
-    frame.origin.y = (old.origin.y + (old.size.height - frame.size.height) / 2.).clamp(
-        visible.origin.y,
-        visible.origin.y + visible.size.height - frame.size.height,
-    );
-    ns_window.setFrame_display_animate(frame, true, true);
+    let size = ns_window.frameRectForContentRect(wanted).size;
+    let frame = fitted(ns_window.frame(), size, visible);
+    ns_window.animator().setFrame_display(frame, true);
 }
+
+/// A window's frame `size` at most, centered on its frame `old`, then
+/// moved inside `visible`.
+fn fitted(old: NSRect, size: NSSize, visible: NSRect) -> NSRect {
+    let size = NSSize::new(
+        size.width.min(visible.size.width),
+        size.height.min(visible.size.height),
+    );
+    let x = (old.origin.x + (old.size.width - size.width) / 2.).clamp(
+        visible.origin.x,
+        visible.origin.x + visible.size.width - size.width,
+    );
+    let y = (old.origin.y + (old.size.height - size.height) / 2.).clamp(
+        visible.origin.y,
+        visible.origin.y + visible.size.height - size.height,
+    );
+    NSRect::new(NSPoint::new(x, y), size)
+}
+
+#[cfg(test)]
+#[path = "tests/fit+macos.rs"]
+mod tests;

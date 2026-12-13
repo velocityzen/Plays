@@ -61,6 +61,10 @@ const HELD_UP: Duration = Duration::from_millis(600);
 pub static LAUNCHED: OnceLock<Instant> = OnceLock::new();
 /// How often a scenario timing something looks.
 const TIMING: Duration = Duration::from_millis(2);
+/// The longest the main thread may go without looking while a file opens
+/// and its window fits it, a few frames: on macOS, where the window grows
+/// animated, and Xvfb's drawing, done on the CPU, isn't timed.
+const OPENING_HELD_UP: Duration = Duration::from_millis(100);
 /// Where a file is left to resume, as a share of it: clip.mp4's 2 s at
 /// 1.5, between its keyframes.
 const LEFT_AT: f64 = 0.75;
@@ -80,7 +84,8 @@ const MACHINE_ERRORS: &[(&str, &str)] = if cfg!(target_os = "linux") {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scenario {
-    /// A video opened into the empty window, which fits it.
+    /// A video opened into the empty window, which fits it, its first
+    /// picture showing as the window grows, the main thread going on.
     FirstOpen,
     /// Two videos and a sound in one window.
     Several,
@@ -410,7 +415,30 @@ fn finish(scenario: Scenario, started: Instant, result: Result<(), String>) -> !
 }
 
 async fn first_open(cx: &mut AsyncApp) -> Result<(), String> {
-    open(cx, &["clip.mp4"]).await?;
+    let opened = open_watched(cx, &fixture("clip.mp4")).await?;
+    let ms = |took: Duration| took.as_secs_f64() * 1000.0;
+    println!(
+        "smoke first-open: first picture {:.0} ms after opening, the window resized till {:.0} \
+         ms, the main thread held up {:.0} ms at most",
+        ms(opened.shown),
+        ms(opened.resized),
+        ms(opened.held_up),
+    );
+    if cfg!(target_os = "macos") && opened.held_up > OPENING_HELD_UP {
+        return Err(format!(
+            "the main thread was held up {:.0} ms as the window fitted the video",
+            ms(opened.held_up)
+        ));
+    }
+    // On Linux gpui resizes it at once.
+    if cfg!(target_os = "macos") && opened.shown > opened.resized {
+        return Err(format!(
+            "its first picture showed {:.0} ms after opening, once the window had resized, at \
+             {:.0} ms",
+            ms(opened.shown),
+            ms(opened.resized)
+        ));
+    }
     let fitted = settle(cx).await?;
     // At its smallest, as the 160×120 video is smaller still.
     let expected = size(
@@ -475,6 +503,69 @@ async fn resume(cx: &mut AsyncApp) -> Result<(), String> {
         return Err(format!("resumed at {at:.3}s, it first showed {shown:.3}s"));
     }
     Ok(())
+}
+
+/// How opening a file into the window went, from when it was asked to.
+struct Opened {
+    /// When its first picture showed.
+    shown: Duration,
+    /// When the window last changed size, fitting it; none if it didn't.
+    resized: Duration,
+    /// The longest the main thread went without looking.
+    held_up: Duration,
+}
+
+/// Open `path` into the window, looking every `TIMING` till its first
+/// picture shows and the window has fitted it and held still `SETTLED`.
+async fn open_watched(cx: &mut AsyncApp, path: &Path) -> Result<Opened, String> {
+    let (mut size, _) = sizes(cx)?;
+    let asked = Instant::now();
+    let source = Source::from_arg(path.to_path_buf());
+    cx.update(|cx| {
+        in_front(cx)?
+            .update(cx, |player_window, _, cx| {
+                player_window.open_sources(vec![source], cx)
+            })
+            .map_err(|_| "the window went away".to_string())
+    })
+    .map_err(|_| "the app went away")??;
+    let mut opened = Opened {
+        shown: Duration::ZERO,
+        resized: Duration::ZERO,
+        held_up: Duration::ZERO,
+    };
+    let (mut shown, mut looked) = (false, Instant::now());
+    loop {
+        sleep(cx, TIMING).await;
+        let now = Instant::now();
+        opened.held_up = opened.held_up.max(now - looked);
+        looked = now;
+        let (fitting, showing) = cx
+            .update(|cx| {
+                let fitting =
+                    in_front(cx).is_ok_and(|window| window.read(cx).is_ok_and(|w| w.is_fitting()));
+                (fitting, frame_time(cx).is_some())
+            })
+            .map_err(|_| "the app went away")?;
+        if showing && !shown {
+            shown = true;
+            opened.shown = now - asked;
+        }
+        let (now_size, _) = sizes(cx)?;
+        if now_size != size {
+            size = now_size;
+            opened.resized = now - asked;
+        }
+        let still = now - asked - opened.resized;
+        if shown && !fitting && still >= SETTLED {
+            return Ok(opened);
+        }
+        if now - asked > WAIT {
+            return Err(format!(
+                "waited {WAIT:?} for its first picture and the window to fit it"
+            ));
+        }
+    }
 }
 
 /// Open `path` into the window, and wait for its first picture: how long
