@@ -1038,6 +1038,13 @@ impl Player {
         self.shared.waits()
     }
 
+    /// Have picking the subtitles it opens with take `by` at least, once
+    /// it's found they aren't chosen, for tests.
+    #[cfg(test)]
+    pub(in crate::media) fn slow_picking(&self, by: Duration) {
+        self.shared.slow_picking(by);
+    }
+
     /// How many of its pictures were made apart from where their frames
     /// decoded, for tests.
     #[cfg(test)]

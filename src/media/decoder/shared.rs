@@ -170,6 +170,10 @@ pub struct Shared {
     /// How making its pictures goes, for tests.
     #[cfg(test)]
     converting: Mutex<Converting>,
+    /// How long picking the subtitles it opens with takes at least, once
+    /// it's found they aren't chosen, for tests.
+    #[cfg(test)]
+    picking: Mutex<Duration>,
 }
 
 /// How making a player's pictures goes, for tests.
@@ -240,6 +244,8 @@ impl Shared {
             slowed: Mutex::new(Duration::ZERO),
             #[cfg(test)]
             converting: Mutex::default(),
+            #[cfg(test)]
+            picking: Mutex::new(Duration::ZERO),
         }
     }
 
@@ -284,6 +290,19 @@ impl Shared {
     #[cfg(test)]
     pub fn panic_converting(&self) {
         self.converting.lock().panics = true;
+    }
+
+    /// Have picking the subtitles it opens with take `by` at least, once
+    /// it's found they aren't chosen, for tests.
+    #[cfg(test)]
+    pub fn slow_picking(&self, by: Duration) {
+        *self.picking.lock() = by;
+    }
+
+    /// How long picking the subtitles it opens with takes at least.
+    #[cfg(test)]
+    pub(super) fn slowed_picking(&self) -> Duration {
+        *self.picking.lock()
     }
 
     /// Whether making its pictures apart panics.
@@ -467,14 +486,21 @@ impl Shared {
 
     /// Say track `index` plays for `kind`, unless it does already or what
     /// the file holds isn't known yet. The pick's number if it changed, to
-    /// send the decode thread with (see `played`).
+    /// send the decode thread with (see `played`). Subtitles chosen while
+    /// it picks those it opens with are a pick however they compare with
+    /// what's said to show: what it picked may be said only after.
     pub fn select_track(&self, kind: TrackKind, index: Option<usize>) -> Option<u64> {
         let mut info = self.info.lock();
-        if kind == TrackKind::Subtitle && info.is_some() {
+        let subtitles = kind == TrackKind::Subtitle && info.is_some();
+        if subtitles {
             self.subtitles_chosen.store(true, Ordering::Relaxed);
         }
-        let info = info.as_mut().filter(|info| info.selected(kind) != index)?;
-        Arc::make_mut(info).select(kind, index);
+        let info = info.as_mut()?;
+        if info.selected(kind) != index {
+            Arc::make_mut(info).select(kind, index);
+        } else if !subtitles || self.subtitles_settled() {
+            return None;
+        }
         Some(self.picks[pick_slot(kind)].fetch_add(1, Ordering::Relaxed) + 1)
     }
 

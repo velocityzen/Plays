@@ -342,6 +342,48 @@ fn subtitles_turned_off_while_it_looks_for_the_files_beside_it_stay_off() {
 }
 
 #[test]
+fn subtitles_turned_off_as_it_picks_from_the_files_beside_it_stay_off() {
+    let video = crate::testing::fixture("clip-languages.mkv");
+    let beside = [(
+        "clip-languages.fr.srt",
+        "1\n00:00:00,200 --> 00:00:01,000\nÀ côté\n",
+    )];
+    let path = in_own_folder(&video, "off-as-it-picks", &beside);
+    let file = path.with_file_name(beside[0].0);
+    external::slow::TO_OPEN
+        .lock()
+        .unwrap()
+        .push((file, Duration::from_secs(1)));
+    let french = Wanted {
+        subtitle_languages: vec!["fre".to_owned()],
+        ..Wanted::default()
+    };
+
+    let (mut player, _) = first_frame(&path, french, false);
+    let listed = |player: &Player| player.info().unwrap().tracks(TrackKind::Subtitle).count();
+    assert_eq!(listed(&player), 2, "the file beside it not found yet");
+    player.slow_picking(Duration::from_secs(1));
+    // Found, the French file beside it being picked.
+    let found = wait_until(COMES, || {
+        player.tick();
+        listed(&player) == 3
+    });
+    assert!(found, "the file's listed");
+    assert!(!player.subtitles_settled(), "being picked");
+    player.select_track(TrackKind::Subtitle, None);
+    settled(&mut player);
+    for _ in 0..10 {
+        player.tick();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        player.info().unwrap().subtitle_track,
+        None,
+        "French shown after all"
+    );
+}
+
+#[test]
 fn captions_found_before_the_files_beside_it_are_numbered_after_them() {
     let video = crate::testing::fixture("clip-eia608.mp4");
     let beside = [(

@@ -174,6 +174,8 @@ fn the_first_failure_is_the_one_kept() {
 fn what_the_decode_thread_says_of_an_earlier_pick_doesnt_hide_a_later_one() {
     let shared = Shared::new(None, 1.0);
     shared.set_info(MediaInfo::default());
+    // The subtitles it opens with picked.
+    shared.settle_subtitles();
     let kind = TrackKind::Subtitle;
     let shown = || shared.info().unwrap().selected(kind);
     let picked = shared.select_track(kind, Some(2)).expect("a change");
@@ -190,6 +192,29 @@ fn what_the_decode_thread_says_of_an_earlier_pick_doesnt_hide_a_later_one() {
     shared.played(kind, Some(2), again);
     assert_eq!(shown(), None, "as last picked");
     shared.played(kind, None, last);
+    assert_eq!(shown(), None);
+    assert_eq!(shared.select_track(kind, None), None, "no change");
+}
+
+/// Subtitles turned off as the decode thread picks those it opens with,
+/// which it says it shows only after: the choice is sent though none were
+/// said to show, and they stay off. Once it's picked them, what shows
+/// chosen again is no change, as the same sound or picture always is.
+#[test]
+fn subtitles_chosen_as_it_picks_those_it_opens_with_are_sent_and_stay() {
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let kind = TrackKind::Subtitle;
+    let shown = || shared.info().unwrap().selected(kind);
+    let off = shared
+        .select_track(kind, None)
+        .expect("sent while it picks its own");
+    assert_eq!(shared.select_track(TrackKind::Audio, None), None);
+    // Its own pick, said after.
+    shared.played_subtitles(Some(2), false, 0);
+    assert_eq!(shown(), None);
+    shared.played_subtitles(None, false, off);
+    shared.settle_subtitles();
     assert_eq!(shown(), None);
     assert_eq!(shared.select_track(kind, None), None, "no change");
 }
