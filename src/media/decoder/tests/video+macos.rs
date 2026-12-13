@@ -228,37 +228,6 @@ fn decoding_apart(shared: &Arc<Shared>) -> Option<(VideoDecoder, Session<'_>, Ve
 }
 
 #[test]
-fn frames_decoded_on_the_gpu_come_out_as_often_as_the_slower_of_decoding_and_converting_takes() {
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
-        return;
-    };
-    // Its converter set up, and its pool.
-    for packet in &packets[..4] {
-        decoder.decode(packet, &session);
-    }
-    decoder.converted();
-    let each = Duration::from_millis(40);
-    shared.slow_decoding(each);
-    shared.slow_converting(each);
-    let started = Instant::now();
-    for packet in &packets[4..20] {
-        decoder.decode(packet, &session);
-    }
-    decoder.converted();
-    let took = started.elapsed();
-    let times: Vec<i64> = (shared.frames().unwrap().iter())
-        .map(|frame| (frame.pts * 25.0).round() as i64)
-        .collect();
-    // Some held back by the decoder, the rest in order, each once.
-    assert!(times.len() >= 16, "{times:?}");
-    assert_eq!(times, (0..times.len() as i64).collect::<Vec<_>>());
-    // 16 packets' decoding and the last frame's converting, 17 steps, not
-    // each frame's converting too, 34.
-    assert!(took < each * 25, "{took:?} for {} frames", times.len());
-}
-
-#[test]
 fn a_frame_on_the_gpu_that_fails_to_convert_apart_is_copied_from_it_and_so_are_the_rest() {
     use core_video::pixel_buffer::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
 
@@ -676,3 +645,6 @@ fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_r
     decoder.held.push_back(Out::Ended);
     assert!(!decoder.all_out(), "one held");
 }
+
+#[path = "video_hardware+macos.rs"]
+mod hardware;

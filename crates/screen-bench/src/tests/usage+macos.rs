@@ -1,5 +1,7 @@
 use std::process::Command;
 
+use skipped::Need;
+
 use super::*;
 
 /// A process that has come and gone.
@@ -40,11 +42,15 @@ fn a_process_running_is_accounted_for_and_its_cpu_time_grows() {
         "{before:?} {after:?}"
     );
     assert!(after.performance_seconds <= after.cpu_seconds + 1e-6);
+    assert!(after.wakeups >= before.wakeups);
+    if after.energy_joules == 0.0 {
+        skipped::skip(Need::Energy, "no energy counted for a busy process");
+        return;
+    }
     assert!(
         after.energy_joules > before.energy_joules,
         "{before:?} {after:?}"
     );
-    assert!(after.wakeups >= before.wakeups);
 }
 
 #[test]

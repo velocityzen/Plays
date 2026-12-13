@@ -65,7 +65,8 @@ fn what_is_required_is_named_by_commas_or_all() {
             "shell",
             "unprivileged",
             "network",
-            "keychain"
+            "keychain",
+            "energy"
         ]
     );
 }

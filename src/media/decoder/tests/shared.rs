@@ -363,32 +363,6 @@ fn it_rests_once_it_has_had_nothing_to_do_for_long_enough_and_till_it_wakes() {
 }
 
 #[test]
-fn stirred_or_busy_it_starts_counting_again_and_kept_awake_it_never_rests() {
-    let shared = Shared::new(None, 1.0);
-    shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
-    let mut still = None;
-    // A stir each round, as playing and pausing faster than it rests.
-    let stirred = (0..20).any(|_| {
-        assert!(!shared.stir());
-        std::thread::sleep(Duration::from_millis(10));
-        shared.rests_now(&mut still, false, QUICK, LASTING)
-    });
-    assert!(!stirred, "rested though stirred");
-    // Busy every few rounds.
-    let busy: Vec<bool> = (0..20).map(|round| round % 3 == 0).collect();
-    assert_eq!(rests_at(&shared, &mut still, &busy), None);
-
-    shared.stay_awake(true);
-    assert_eq!(
-        rests_at(&shared, &mut still, &[false; 20]),
-        None,
-        "kept awake"
-    );
-    shared.stay_awake(false);
-    assert!(rests_at(&shared, &mut still, &[false; 20]).is_some());
-}
-
-#[test]
 fn where_waking_takes_longer_than_half_the_frames_queued_last_or_isnt_known_it_never_rests() {
     let shared = Shared::new(None, 1.0);
     shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
@@ -498,3 +472,6 @@ fn a_refresh_noted_out_of_turn_is_passed_over_and_those_after_it_count_from_the_
     let refresh = shared.refresh().unwrap();
     assert!((refresh - 0.008_333).abs() < 1e-5, "{refresh}");
 }
+
+#[path = "shared_hardware.rs"]
+mod hardware;

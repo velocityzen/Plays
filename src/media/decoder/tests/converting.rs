@@ -53,25 +53,6 @@ fn frames_given_come_out_in_order_each_once_with_what_they_show_by() {
 }
 
 #[test]
-fn a_frame_comes_out_as_often_as_the_slower_of_decoding_and_making_its_picture_takes() {
-    let shared = shared();
-    let converting = spawned(&shared);
-    let each = Duration::from_millis(30);
-    shared.slow_converting(each);
-    let started = Instant::now();
-    for &pts in &times(10) {
-        // Decoding it.
-        std::thread::sleep(each);
-        assert!(converting.convert(job(pts, shared.serial())));
-    }
-    converting.wait();
-    let took = started.elapsed();
-    // 11 steps of 30 ms, not 20.
-    assert!(took < each * 15, "{took:?}");
-    assert_eq!(queued(&shared), times(10));
-}
-
-#[test]
 fn the_frame_being_made_counts_as_queued_till_it_is() {
     let shared = shared();
     let converting = spawned(&shared);
@@ -168,3 +149,6 @@ fn it_says_what_it_converts_to_the_block_its_decoder_thread_follows() {
     assert_eq!(queued(&shared), [0.0]);
     assert_eq!(block.offered(), Offered::Hdr);
 }
+
+#[path = "converting_hardware.rs"]
+mod hardware;

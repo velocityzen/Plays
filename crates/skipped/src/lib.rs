@@ -31,11 +31,14 @@ pub enum Need {
     /// A keychain to keep secrets in, unlocked: macOS's, or the Secret
     /// Service on Linux.
     Keychain,
+    /// Counts of the energy a process uses, as a Mac keeps. A virtual
+    /// machine, as a CI runner's, counts none.
+    Energy,
 }
 
 impl Need {
     /// Every need, in order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Assets,
         Self::Encoder,
         Self::Fonts,
@@ -45,6 +48,7 @@ impl Need {
         Self::Unprivileged,
         Self::Network,
         Self::Keychain,
+        Self::Energy,
     ];
 
     /// Its name, in `PLAYS_REQUIRE` and the list.
@@ -59,6 +63,7 @@ impl Need {
             Self::Unprivileged => "unprivileged",
             Self::Network => "network",
             Self::Keychain => "keychain",
+            Self::Energy => "energy",
         }
     }
 }
