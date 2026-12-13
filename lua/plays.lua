@@ -755,94 +755,94 @@ function plays.exec.start(argv, options) end
 ---| "cli.install" # Install Command Line Tool
 
 ---@alias plays.EventType
----| "app.command_run" # A command is about to run: told before anything it changes.
----| "app.client_connected" # A client connected to the socket, as the command line does.
----| "app.client_left" # A client went from the socket.
----| "app.ui.on" # A panel showed over the video in every window, as Settings have them, where none did.
----| "app.ui.off" # Every panel over the video in every window, as Settings have them, hid.
----| "app.controls.on" # The seek bar and buttons at the bottom of every block, as Settings have them, showed.
----| "app.controls.off" # The seek bar and buttons at the bottom of every block, as Settings have them, hid.
----| "app.top_bar.on" # The file's name and buttons at the top of every block, as Settings have them, showed.
----| "app.top_bar.off" # The file's name and buttons at the top of every block, as Settings have them, hid.
----| "app.track_switcher.on" # Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.
----| "app.track_switcher.off" # Every block, as Settings have it, picks without the reel.
----| "app.notes.on" # Every block, as Settings have it, shows notes on what a shortcut changed.
----| "app.notes.off" # Every block, as Settings have it, shows no notes on what a shortcut changed.
----| "app.quit" # Plays is quitting: told last, after each window still open is told closing.
+---| "app.command_run" # A command is about to run. Plays sends this event before the command changes anything.
+---| "app.client_connected" # A client, such as the command line, connected to the socket.
+---| "app.client_left" # A client disconnected from the socket.
+---| "app.ui.on" # A panel over the video showed in every window, as Settings set it. Before, no panel showed.
+---| "app.ui.off" # Every panel over the video in every window hid, as Settings set them.
+---| "app.controls.on" # The seek bar and buttons at the bottom of every block showed, as Settings set them.
+---| "app.controls.off" # The seek bar and buttons at the bottom of every block hid, as Settings set them.
+---| "app.top_bar.on" # The file's name and buttons at the top of every block showed, as Settings set them.
+---| "app.top_bar.off" # The file's name and buttons at the top of every block hid, as Settings set them.
+---| "app.track_switcher.on" # Every block now shows the reel that rolls to what a shortcut picks, as Settings set it.
+---| "app.track_switcher.off" # Shortcuts in every block now pick without the reel, as Settings set it.
+---| "app.notes.on" # Every block now shows notes on what a shortcut changed, as Settings set it.
+---| "app.notes.off" # Every block now shows no notes on what a shortcut changed, as Settings set it.
+---| "app.quit" # Plays is quitting. This event comes last, after the closing event of each window that is still open.
 ---| "window.created" # A player window opened.
----| "window.closed" # A player window closed: told after each of its blocks is told closed.
----| "window.label_changed" # A window was labeled, or its label taken away.
----| "window.active_changed" # Another player window came to the front, or none is in front: its `window_id` and `window_title` are none then.
----| "window.video_only.on" # A window began to show its video only, no panel over it nor its own buttons.
----| "window.video_only.off" # A window showed its panels and its own buttons as they're set to again, after its video only.
+---| "window.closed" # A player window closed. Plays tells this after it tells that each of its blocks closed.
+---| "window.label_changed" # A window got a label, or lost its label.
+---| "window.active_changed" # Another player window came to the front, or no window is in front. If no window is in front, its `window_id` and `window_title` are none.
+---| "window.video_only.on" # A window began to show only its video, with no panel over it and without its own buttons.
+---| "window.video_only.off" # A window showed its panels and its own buttons again, as they are set to show, after it showed only its video.
 ---| "window.full_screen.on" # A window went full screen.
 ---| "window.full_screen.off" # A window came back from full screen.
 ---| "window.float_on_top.on" # Player windows began to float above other apps' windows.
 ---| "window.float_on_top.off" # Player windows stopped floating above other apps' windows.
 ---| "window.float_on_top_while_playing.on" # Player windows began to float above other apps' windows while a file in them plays.
 ---| "window.float_on_top_while_playing.off" # Player windows stopped floating above other apps' windows while a file in them plays.
----| "window.ui.on" # A panel showed over the video in a window's blocks, and those opened in it, where none did.
----| "window.ui.off" # Every panel over the video in a window's blocks, and those opened in it, hid.
----| "window.controls.on" # The seek bar and buttons at the bottom of a window's blocks, and those opened in it, showed.
----| "window.controls.off" # The seek bar and buttons at the bottom of a window's blocks, and those opened in it, hid.
----| "window.top_bar.on" # The file's name and buttons at the top of a window's blocks, and those opened in it, showed.
----| "window.top_bar.off" # The file's name and buttons at the top of a window's blocks, and those opened in it, hid.
----| "window.track_switcher.on" # A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.
----| "window.track_switcher.off" # A window's blocks, and those opened in it, pick without the reel.
----| "window.notes.on" # A window's blocks, and those opened in it, show notes on what a shortcut changed.
----| "window.notes.off" # A window's blocks, and those opened in it, show no notes on what a shortcut changed.
----| "window.layout_changed" # Blocks came into a window, went, changed places or were put beside each other, or one filled it or stopped filling it.
+---| "window.ui.on" # A panel showed over the video in a window's blocks and blocks opened in it, which showed no panel before.
+---| "window.ui.off" # Every panel over the video in a window's blocks, and in blocks opened in it, hid.
+---| "window.controls.on" # The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, showed.
+---| "window.controls.off" # The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, hid.
+---| "window.top_bar.on" # The file's name and buttons at the top of a window's blocks, and of blocks opened in it, showed.
+---| "window.top_bar.off" # The file's name and buttons at the top of a window's blocks, and of blocks opened in it, hid.
+---| "window.track_switcher.on" # A window's blocks, and blocks opened in it, show the reel, which rolls to what a shortcut picks.
+---| "window.track_switcher.off" # A window's blocks, and blocks opened in it, pick without the reel.
+---| "window.notes.on" # A window's blocks, and blocks opened in it, show notes on what a shortcut changed.
+---| "window.notes.off" # A window's blocks, and blocks opened in it, show no notes on what a shortcut changed.
+---| "window.layout_changed" # Blocks came into a window, left it, changed places or moved beside each other. Or one block filled the window or stopped filling it.
 ---| "block.created" # A block came into a window, for a file to play in.
----| "block.moved" # A block moved to another window: those listening to the window it left hear it too.
----| "block.closed" # A block closed, and the file in it.
----| "block.label_changed" # A block was labeled, or its label taken away.
----| "block.active_changed" # Keys go to another block in a window, or to none.
----| "block.picture_in_picture.on" # A block began playing in a small window floating above every app's.
+---| "block.moved" # A block moved to another window. Those who listen to the window that it left also hear this event.
+---| "block.closed" # A block closed, and the file in it closed too.
+---| "block.label_changed" # A block got a label, or lost its label.
+---| "block.active_changed" # Keys now go to another block in a window, or to no block.
+---| "block.picture_in_picture.on" # A block began to play in a small window that floats above the windows of every app.
 ---| "block.picture_in_picture.off" # A block plays in its block again, not in the small window.
----| "block.console.on" # What a block's file is and how it plays showed over its picture.
----| "block.console.off" # What a block's file is and how it plays hid.
+---| "block.console.on" # A block's console showed over its picture. The console tells what its file is and how it plays.
+---| "block.console.off" # A block's console hid. The console tells what its file is and how it plays.
 ---| "block.console.window.on" # A block's console window opened.
----| "block.console.window.off" # A block's console window closed, while the block stays.
----| "block.ui.on" # A panel showed over a block's video, where none did.
+---| "block.console.window.off" # A block's console window closed, but the block did not close.
+---| "block.ui.on" # A panel showed over a block's video, which showed no panel before.
 ---| "block.ui.off" # Every panel over a block's video hid.
 ---| "block.controls.on" # The seek bar and buttons at the bottom of a block showed.
 ---| "block.controls.off" # The seek bar and buttons at the bottom of a block hid.
 ---| "block.top_bar.on" # The file's name and buttons at the top of a block showed.
 ---| "block.top_bar.off" # The file's name and buttons at the top of a block hid.
----| "block.track_switcher.on" # A block shows the reel as a shortcut rolls to what it picks.
+---| "block.track_switcher.on" # A block shows the reel, which rolls to what a shortcut picks.
 ---| "block.track_switcher.off" # A block picks without the reel.
 ---| "block.notes.on" # A block shows notes on what a shortcut changed.
----| "block.notes.off" # A block shows no notes on what a shortcut changed; notes on what's wrong still show.
----| "block.playback.loop.on" # A block's file is set to play again from the start at its end.
----| "block.playback.loop.off" # A block's file is set to stop at its end.
----| "block.playback.opened" # A file opened in a block, paused at its start.
----| "block.playback.open_failed" # A file couldn't be opened.
----| "block.playback.failed" # A file stopped playing on an error.
----| "block.playback.playing" # A file began playing: told once it moves, not as it's set to play while what it plays from isn't there yet, as just after it opens or a seek.
+---| "block.notes.off" # A block shows no notes on what a shortcut changed. Notes on what is wrong still show.
+---| "block.playback.loop.on" # A block's file now plays again from the start at its end.
+---| "block.playback.loop.off" # A block's file now stops at its end.
+---| "block.playback.opened" # A file opened in a block, and it is paused at its start.
+---| "block.playback.open_failed" # A file failed to open.
+---| "block.playback.failed" # A file stopped playing because of an error.
+---| "block.playback.playing" # A file began to play. This event comes once the file moves. It does not come while the file is set to play but waits for data, such as just after it opens or after a seek.
 ---| "block.playback.paused" # A file paused.
----| "block.playback.seeked" # A file was sought to another time, here or on the device it's cast to: where it went.
+---| "block.playback.seeked" # A seek moved a file to another time, here or on the device that it is cast to. The payload tells where it went.
 ---| "block.playback.ended" # A file played to its end, and stopped there.
----| "block.playback.position" # Where a file is as it plays: told only to those who ask for positions, at most once a second, and only once it has moved.
+---| "block.playback.position" # Where a file is as it plays. Only listeners who ask for positions get this event, at most once a second, and only after the file moves.
 ---| "block.playback.speed_changed" # A block's file plays faster or slower.
----| "block.playback.chapter_changed" # A file is in another chapter.
----| "block.playback.track_changed" # Another of a file's tracks plays, or none of its kind.
----| "block.playlist.changed" # A block's playlist changed: a file in it played, or one moved, added or taken out.
+---| "block.playback.chapter_changed" # A file is now in another chapter.
+---| "block.playback.track_changed" # Another track of a file plays, or no track of its kind plays.
+---| "block.playlist.changed" # A block's playlist changed. A file in it played, or a file was moved, added or taken out.
 ---| "block.playlist.window.on" # A block's playlist window opened.
----| "block.playlist.window.off" # A block's playlist window closed, while the block stays.
+---| "block.playlist.window.off" # A block's playlist window closed, and the block stays open.
 ---| "block.audio.volume_changed" # A block's volume changed.
 ---| "block.audio.mute.on" # A block was muted.
 ---| "block.audio.mute.off" # A block was unmuted.
----| "block.subtitles.on" # A block's subtitles show: a subtitle track was picked where none was.
----| "block.subtitles.off" # A block's subtitles hid: no subtitle track is picked now.
----| "block.subtitles.forced.on" # A block's bitmap subtitles show their forced events alone.
----| "block.subtitles.forced.off" # A block's subtitles show all their events, where they showed their forced ones alone.
----| "block.video.deinterlace.on" # A block is set to show its video a frame each field.
----| "block.video.deinterlace.off" # A block is set to show each frame of its video as it is.
----| "cast.devices_changed" # TVs or speakers to cast to were found on the network, or went.
----| "cast.started" # A block began playing on a TV or speaker.
+---| "block.subtitles.on" # A block's subtitles show. Before, no subtitle track was picked, and now one is.
+---| "block.subtitles.off" # A block's subtitles hid. No subtitle track is picked now.
+---| "block.subtitles.forced.on" # A block's bitmap subtitles show only their forced events.
+---| "block.subtitles.forced.off" # A block's subtitles show all their events. Before, they showed only their forced events.
+---| "block.video.deinterlace.on" # A block starts to show its video as one frame for each field.
+---| "block.video.deinterlace.off" # A block starts to show each frame of its video as it is.
+---| "cast.devices_changed" # TVs or speakers to cast to appeared on the network, or left it.
+---| "cast.started" # A block started to play on a TV or speaker.
 ---| "cast.ended" # A block stopped playing on a TV or speaker.
 ---| "output.devices_changed" # Outputs were connected or disconnected.
----| "output.route_changed" # The app's sound goes elsewhere.
+---| "output.route_changed" # The sound of the app now goes somewhere else.
 ---| "app.settings.changed" # Settings changed.
 ---| "app.settings.keymap_changed" # The keys that run commands changed.
 ---| string # A cue: `block.<block>.position@120.5s`, `…@345f`, `…@end`, `…@-5s`, `…@-120f`, `…@+10s` or `…@+300f`.
@@ -865,92 +865,92 @@ do
 
   ---**Inspect Plays**
   ---
-  ---Say what Plays is: its version, its player windows, and where the sound goes.
+  ---Get the version of Plays, its player windows, and where the sound goes.
   ---@return plays.app.inspect.Result? result {version, windows: [as window.ls], output: as output.ls}.
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
   ---**List Formats**
   ---
-  ---List the formats Plays opens, video and audio.
-  ---@return plays.app.formats.Item[]? result [{name, kind, extensions}]: what each is called, video or audio, and the extensions of its files, lowercase.
+  ---List the video and audio formats that Plays can open.
+  ---@return plays.app.formats.Item[]? result [{name, kind, extensions}]: for each format, its name, its kind (video or audio), and the extensions of its files in lowercase.
   ---@return string? why Why not, if it failed.
   function node.formats() end
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one. The first opened in a window is in front there, keys going to it.
+  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
   ---@param args plays.app.open.Args
-  ---@return plays.app.open.Result? result {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
+  ---@return plays.app.open.Result? result {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
   ---@return string? why Why not, if it failed.
   function node.open(args) end
 
   ---**Clear Recent Files**
   ---
-  ---Forget the files played lately, which File → Open Recent and Go to… offer.
+  ---Forget the recently played files that File → Open Recent and Go to… list.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.clear_recent_files() end
 
   ---**About Plays**
   ---
-  ---Show Plays' version, and what it's made with.
+  ---Show the version of Plays and what it is made with.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.about() end
 
   ---**Make Plays the Default Player…**
   ---
-  ---Open Settings at Default Player, to pick the formats Plays opens when their files are opened: from Finder or a file manager, say.
+  ---Open Settings at Default Player to pick the formats that Plays opens for files that you open, for example from Finder or a file manager.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.default_player() end
 
   ---**Check for Updates…**
   ---
-  ---Open Settings at About, and check for a newer Plays: one found downloads in the background, to install as Plays restarts or quits.
+  ---Open Settings at About and check for a newer version of Plays. If there is one, it downloads in the background and installs when Plays restarts or quits.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.check_for_updates() end
 
   ---**Restart to Update**
   ---
-  ---Install the update downloaded, and start Plays again to run it.
+  ---Install the downloaded update, and start Plays again to run it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.restart_to_update() end
 
   ---**Copy Version Info**
   ---
-  ---Copy Plays' version and the day it was built.
-  ---@return any? result What it copied, such as Plays 0.1.0 (18 November 2026).
+  ---Copy the version of Plays and the day it was built.
+  ---@return any? result The text that it copied, for example Plays 0.1.0 (18 November 2026).
   ---@return string? why Why not, if it failed.
   function node.copy_version_info() end
 
   ---**Copy Debug Info**
   ---
-  ---Copy what a bug report needs: Plays' version, the system, FFmpeg's version, where the sound goes, the windows and blocks, and the settings changed.
-  ---@return any? result What it copied, a line for each thing.
+  ---Copy what a bug report needs: the version of Plays, the system, the version of FFmpeg, where the sound goes, the windows and blocks, and the changed settings.
+  ---@return any? result The text that it copied, with one line for each item.
   ---@return string? why Why not, if it failed.
   function node.copy_debug_info() end
 
   ---**Sponsor Plays**
   ---
-  ---Open Plays' GitHub Sponsors page in the browser, to support its making.
+  ---Open the GitHub Sponsors page of Plays in the browser, to support its development.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.sponsor() end
 
   ---**Plays on GitHub**
   ---
-  ---Open Plays' repository in the browser: its code, issues and releases.
+  ---Open the repository of Plays in the browser, with its code, issues and releases.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_repository() end
 
   ---**Quit Plays**
   ---
-  ---Quit, keeping where each file got to and stopping the devices cast to.
+  ---Quit Plays. It remembers how far each file played, and stops the devices that it casts to.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.quit() end
@@ -963,21 +963,21 @@ do
 
   ---**Volume Up in Every Window**
   ---
-  ---Turn every file in every window up, each from its own volume, unmuting it.
+  ---Turn up the volume of every file in every window, and unmute each one. Each volume goes up from its own level.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.volume_up() end
 
   ---**Volume Down in Every Window**
   ---
-  ---Turn every file in every window down, each from its own volume.
+  ---Turn down the volume of every file in every window. Each volume goes down from its own level.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.volume_down() end
 
   ---**Set Volume in Every Window**
   ---
-  ---Set the volume of every file in every window, unmuting them unless it's none.
+  ---Set the volume of every file in every window. If the volume is more than 0, also unmute the files.
   ---@param args plays.app.audio.set_volume.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -985,21 +985,21 @@ do
 
   ---**Next Audio Track in Every Window**
   ---
-  ---Play the next audio track of every file in every window, the first after the last.
+  ---Play the next audio track of every file in every window. From the last track, go to the first.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Audio Track in Every Window**
   ---
-  ---Play the audio track before this one of every file in every window, the last before the first.
+  ---Play the previous audio track of every file in every window. From the first track, go to the last.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
 
   ---**Pick Audio Track in Every Window**
   ---
-  ---Play an audio track of every file in every window that has it.
+  ---Play an audio track in every file in every window that has that track.
   ---@param args plays.app.audio.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1033,7 +1033,7 @@ do
 
   ---**Mute/Unmute in Every Window**
   ---
-  ---Mute every file in every window if any plays its sound, else unmute them all.
+  ---If any of the files in every window plays its sound, mute them all. If not, unmute them all.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -1059,21 +1059,21 @@ do
 
   ---**Show/Hide Controls in Every Window**
   ---
-  ---Show the seek bar and buttons at the bottom of every block in every window, and those opened later, or hide them, as Settings → Appearance does.
+  ---Show or hide the seek bar and buttons at the bottom of every block in every window, and of blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Controls in Every Window**
   ---
-  ---Show the seek bar and buttons at the bottom of every block in every window, and those opened later, as Settings → Appearance does.
+  ---Show the seek bar and buttons at the bottom of every block in every window, and of blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Controls in Every Window**
   ---
-  ---Hide the seek bar and buttons at the bottom of every block in every window, and those opened later, as Settings → Appearance does.
+  ---Hide the seek bar and buttons at the bottom of every block in every window, and of blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1082,14 +1082,14 @@ end
 do
   ---**Fit or Fill in Every Window**
   ---
-  ---Fit the whole picture of every file in every window in its block, or fill each block with it, cropping its edges.
+  ---Fit the whole picture of every file in every window in its block, or fill each block with its picture and crop the edges.
   ---@class plays.app.fit
   ---@overload fun(args: plays.app.fit.Args): true?, string?
   local node = {}
 
   ---**Fit/Fill in Every Window**
   ---
-  ---Fill every block in every window with its picture, cropping its edges, unless all do already; else show each whole.
+  ---Fill every block in every window with its picture and crop the edges, unless all blocks do so already. If they do, show each picture whole.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -1101,21 +1101,21 @@ do
 
   ---**Show/Hide Next Episode Countdown**
   ---
-  ---Count down a video's last seconds before its next episode, or the next file in its playlist, plays, or go on to it showing nothing, as Settings → Playback does.
+  ---Count down the last seconds of a video before its next episode, or the next file in its playlist, plays. Or go on to it with no countdown. Settings → Playback does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Next Episode Countdown**
   ---
-  ---Count down a video's last seconds before its next episode, or the next file in its playlist, plays, as Settings → Playback does.
+  ---Count down the last seconds of a video before its next episode, or the next file in its playlist, plays. Settings → Playback does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Next Episode Countdown**
   ---
-  ---Go on from a video to its next episode, or the next file in its playlist, showing nothing over its last seconds, as Settings → Playback does. Stay on This File still calls going on off.
+  ---Go on from a video to its next episode, or to the next file in its playlist, and show nothing over its last seconds. Settings → Playback does the same. Stay on This File still cancels going on.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1127,21 +1127,21 @@ do
 
   ---**Show/Hide Notes in Every Window**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over every block in every window, and those opened later, or not, as Settings → Appearance does. Notes on what's wrong still show.
+  ---Show or hide notes on what a shortcut changed, such as the volume. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same. Notes on what is wrong still show.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Notes in Every Window**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over every block in every window, and those opened later, as Settings → Appearance does.
+  ---Show notes on what a shortcut changed, such as the volume. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Notes in Every Window**
   ---
-  ---Hide notes on what a shortcut changed over every block in every window, and those opened later, as Settings → Appearance does. Notes on what's wrong still show.
+  ---Hide notes on what a shortcut changed. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same. Notes on what is wrong still show.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1154,7 +1154,7 @@ do
 
   ---**Play/Pause in Every Window**
   ---
-  ---Pause every file in every window if any plays, else play them all.
+  ---If any of the files in every window plays, pause them all. If not, play them all.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.play_pause() end
@@ -1175,7 +1175,7 @@ do
 
   ---**Seek To in Every Window**
   ---
-  ---Play every file in every window from a time in it.
+  ---Play every file in every window from a time in the file.
   ---@param args plays.app.playback.seek.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1218,14 +1218,14 @@ do
 
   ---**Previous Chapter in Every Window**
   ---
-  ---Play every file in every window from the start of its chapter, or of the one before near its start.
+  ---Play every file in every window from the start of its chapter. If a file is near the start of its chapter, play it from the start of the chapter before.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_chapter() end
 
   ---**Go to Chapter in Every Window**
   ---
-  ---Play every file in every window that has a chapter from its start.
+  ---Play each file in every window that has the chapter, from the start of that chapter.
   ---@param args plays.app.playback.go_to_chapter.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1247,21 +1247,21 @@ do
 
   ---**Previous File in Every Window**
   ---
-  ---Play the file before each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+  ---For every file in every window, play the file before it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_file() end
 
   ---**Next File in Every Window**
   ---
-  ---Play the file after each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+  ---For every file in every window, play the file after it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_file() end
 
   ---**Play File Instead in Every Window**
   ---
-  ---Play another file instead of every file in every window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+  ---Play another file instead of every file in every window. In each block, the new file plays at the volume of the old file, muted and looping as the old file is. It plays in the languages picked in the old file, and with the delays of the old file, unless it has delays of its own. If the old file plays, the new file plays too.
   ---@param args plays.app.playback.play_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1269,14 +1269,14 @@ do
 
   ---**Faster in Every Window**
   ---
-  ---Play every file in every window at the next speed up from its own, its sound at the same pitch.
+  ---Play every file in every window at the next higher speed from its current one, with its sound at the same pitch.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.faster() end
 
   ---**Slower in Every Window**
   ---
-  ---Play every file in every window at the next speed down from its own, its sound at the same pitch.
+  ---Play every file in every window at the next lower speed from its current one, with its sound at the same pitch.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.slower() end
@@ -1290,7 +1290,7 @@ do
 
   ---**Speed in Every Window**
   ---
-  ---Play every file in every window faster or slower, its sound at the same pitch.
+  ---Play every file in every window faster or slower, with its sound at the same pitch.
   ---@param args plays.app.playback.set_speed.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1303,7 +1303,7 @@ do
 
   ---**Loop in Every Window**
   ---
-  ---Play every file in every window again from the start at its end, unless all do already; else stop them all at their end.
+  ---Play every file in every window again from the start at its end, unless all of them loop already. If they do, stop them all at their end.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -1336,8 +1336,8 @@ do
 
   ---**List Settings**
   ---
-  ---List every setting: its key, what Settings calls it and the pane it's on, what it takes, and its value.
-  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, screens (a choice for each, by its name: default, never or always), keys or languages (a list, by name or code, kept by code).
+  ---List every setting with its key, its name in Settings, its pane, the kind of value it takes, and its value.
+  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default}], in the order that Settings shows them. The kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -1345,44 +1345,44 @@ do
   ---
   ---Read a setting by its key, such as subtitles.size.
   ---@param args plays.app.settings.get.Args
-  ---@return any? result Its value, as the settings file keeps it.
+  ---@return any? result The value of the setting, as the settings file keeps it.
   ---@return string? why Why not, if it failed.
   function node.get(args) end
 
   ---**List Shortcuts**
   ---
-  ---List each command keys can run, with the keys that run it now, as Settings → Hotkeys has them.
-  ---@return plays.app.settings.keymap.Item[]? result [{command, title, keys, shown}]: each command's id and title, its keys as the settings file keeps them, and as the menus show them; none for a command with no keys.
+  ---List each command that keys can run, with the keys that run it now, as Settings → Hotkeys shows them.
+  ---@return plays.app.settings.keymap.Item[]? result [{command, title, keys, shown}]: the id and title of each command, its keys as the settings file keeps them, and its keys as the menus show them. For a command with no keys, both lists are empty.
   ---@return string? why Why not, if it failed.
   function node.keymap() end
 
   ---**Change Setting**
   ---
-  ---Change a setting by its key, to a value Settings offers, and save it.
+  ---Change a setting by its key to a value that Settings offers, and save it.
   ---@param args plays.app.settings.set.Args
-  ---@return any? result Its value now.
+  ---@return any? result The new value of the setting.
   ---@return string? why Why not, if it failed.
   function node.set(args) end
 
   ---**Reset Setting**
   ---
-  ---Put a setting back as Plays starts it out, and save it.
+  ---Put a setting back to its default value, and save it.
   ---@param args plays.app.settings.reset.Args
-  ---@return any? result Its value now.
+  ---@return any? result The new value of the setting.
   ---@return string? why Why not, if it failed.
   function node.reset(args) end
 
   ---**Show Settings File**
   ---
-  ---Show the settings file where the system shows files, saving it first if it isn't there yet.
-  ---@return any? result The file's path.
+  ---Show the settings file in the file manager of the system. If the file does not exist yet, save it first.
+  ---@return any? result The path of the file.
   ---@return string? why Why not, if it failed.
   function node.reveal_file() end
 
   ---**Reload Settings**
   ---
-  ---Read the settings file again, after it was changed by hand.
-  ---@return any[]? result [key]: the settings the file changed.
+  ---Read the settings file again, after you change it by hand.
+  ---@return any[]? result [key]: the keys of the settings that the file changed.
   ---@return string? why Why not, if it failed.
   function node.reload() end
 end
@@ -1394,21 +1394,21 @@ do
 
   ---**Next Subtitles in Every Window**
   ---
-  ---Show the next subtitles of every file in every window, and none after the last.
+  ---Show the next subtitles of every file in every window. After the last subtitles, show none.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Subtitles in Every Window**
   ---
-  ---Show the subtitles before these of every file in every window, the last after none.
+  ---Show the previous subtitles of every file in every window. If none show, show the last subtitles.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
 
   ---**Pick Subtitles in Every Window**
   ---
-  ---Show subtitles of every file in every window that has them, or none.
+  ---Show subtitles in every file in every window that has them, or show none.
   ---@param args? plays.app.subtitles.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1416,14 +1416,14 @@ do
 
   ---**Show/Hide Subtitles in Every Window**
   ---
-  ---Hide the subtitles of every file in every window if each that has some shows them, else show them in all.
+  ---If each of the files in every window that has subtitles shows them, hide the subtitles in all of them. If not, show the subtitles in all of them.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Subtitles in Every Window**
   ---
-  ---Show the subtitles hidden, or the first, of every file in every window.
+  ---Show the hidden subtitles, or the first subtitles, of every file in every window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
@@ -1463,21 +1463,21 @@ do
 
   ---**Forced Subtitles Only in Every Window**
   ---
-  ---Show only the forced events of the bitmap subtitles showing in every file in every window if each shows all of them, else all of them in each.
+  ---If each of the files in every window shows all events of its bitmap subtitles, show only the forced events in all of them. If not, show all events in each one.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Forced Subtitles Only in Every Window**
   ---
-  ---Show only the forced events of the bitmap subtitles showing in every file in every window.
+  ---Show only the forced events of the bitmap subtitles that show in every file in every window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Show All Subtitles in Every Window**
   ---
-  ---Show all the events of the bitmap subtitles showing in every file in every window.
+  ---Show all events of the bitmap subtitles that show in every file in every window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1489,21 +1489,21 @@ do
 
   ---**Show/Hide Top Bar in Every Window**
   ---
-  ---Show the file's name and buttons at the top of every block in every window, and those opened later, or hide them, as Settings → Appearance does.
+  ---Show or hide the file's name and buttons at the top of every block in every window, and of blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Top Bar in Every Window**
   ---
-  ---Show the file's name and buttons at the top of every block in every window, and those opened later, as Settings → Appearance does.
+  ---Show the file's name and buttons at the top of every block in every window, and of blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Top Bar in Every Window**
   ---
-  ---Hide the file's name and buttons at the top of every block in every window, and those opened later, as Settings → Appearance does.
+  ---Hide the file's name and buttons at the top of every block in every window, and of blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1515,21 +1515,21 @@ do
 
   ---**Show/Hide Switcher in Every Window**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, or pick without it, as Settings → Appearance does.
+  ---Show or hide the reel that rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Switcher in Every Window**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, as Settings → Appearance does.
+  ---Show the reel that rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Switcher in Every Window**
   ---
-  ---Pick without the reel in every block in every window, and those opened later, as Settings → Appearance does.
+  ---Hide the reel, so that shortcuts pick without it. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1541,21 +1541,21 @@ do
 
   ---**Show/Hide All in Every Window**
   ---
-  ---Hide every panel over the video in every window while Settings show any, else show them all.
+  ---If Settings show any panel over the video, hide every panel in every window. If not, show them all.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show All in Every Window**
   ---
-  ---Show every panel over the video in every window, and those opened later.
+  ---Show every panel over the video in every window, and in windows that open later.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide All in Every Window**
   ---
-  ---Hide every panel over the video in every window, and those opened later.
+  ---Hide every panel over the video in every window, and in windows that open later.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1568,21 +1568,21 @@ do
 
   ---**Next Video Track in Every Window**
   ---
-  ---Show the next video track of every file in every window, the first after the last.
+  ---Show the next video track of every file in every window. From the last track, go to the first track.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Video Track in Every Window**
   ---
-  ---Show the video track before this one of every file in every window, the last before the first.
+  ---Show the previous video track of every file in every window. From the first track, go to the last track.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
 
   ---**Pick Video Track in Every Window**
   ---
-  ---Show a video track of every file in every window that has it.
+  ---Show a video track in every file in every window that has that track.
   ---@param args plays.app.video.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1611,28 +1611,28 @@ do
 
   ---**Flip Vertically in Every Window**
   ---
-  ---Turn the picture of every file in every window upside down, mirrored.
+  ---Turn the picture of every file in every window upside down as a mirror image.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.flip_vertically() end
 
   ---**Next Aspect Ratio in Every Window**
   ---
-  ---Show the picture of every file in every window at its next aspect ratio, then as the file is.
+  ---Show the picture of every file in every window at its next aspect ratio. From the last one, go to the aspect ratio of the file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio() end
 
   ---**Previous Aspect Ratio in Every Window**
   ---
-  ---Show the picture of every file in every window at the aspect ratio before its own, as the file is before the first.
+  ---Show the picture of every file in every window at its previous aspect ratio. From the first one, go to the aspect ratio of the file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_aspect_ratio() end
 
   ---**Aspect Ratio in Every Window**
   ---
-  ---Show the picture of every file in every window at an aspect ratio, or as the file is.
+  ---Show the picture of every file in every window at an aspect ratio, or at the aspect ratio of the file.
   ---@param args? plays.app.video.set_aspect_ratio.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1640,21 +1640,21 @@ do
 
   ---**Next Crop in Every Window**
   ---
-  ---Crop the picture of every file in every window to its next shape, then not at all.
+  ---Crop the picture of every file in every window to its next shape. From the last shape, remove the crop.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop() end
 
   ---**Previous Crop in Every Window**
   ---
-  ---Crop the picture of every file in every window to the shape before its own, not at all before the first.
+  ---Crop the picture of every file in every window to its previous shape. From the first shape, remove the crop.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_crop() end
 
   ---**Crop in Every Window**
   ---
-  ---Crop the picture of every file in every window to a shape, or not at all.
+  ---Crop the picture of every file in every window to a shape, or remove the crop.
   ---@param args? plays.app.video.set_crop.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1662,35 +1662,35 @@ do
 
   ---**Reset Picture in Every Window**
   ---
-  ---Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
+  ---Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
 
   ---**Take Screenshot in Every Window**
   ---
-  ---Save the frame showing in every file in every window as a file, and say where each went.
+  ---Save the frame that shows now in every file in every window as a file, and tell where each file is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
 
   ---**Next Tone Mapping in Every Window**
   ---
-  ---Fit the HDR of every file in every window to the screen by its next curve.
+  ---Fit the HDR of every file in every window to the screen with its next curve.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_tone_mapping() end
 
   ---**Previous Tone Mapping in Every Window**
   ---
-  ---Fit the HDR of every file in every window to the screen by its curve before.
+  ---Fit the HDR of every file in every window to the screen with its previous curve.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_tone_mapping() end
 
   ---**Tone Mapping in Every Window**
   ---
-  ---Fit the HDR of every file in every window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---Fit the HDR of every file in every window to the screen. Use the curves that its video has, or one of the curves in Plays.
   ---@param args plays.app.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1698,21 +1698,21 @@ do
 
   ---**Next Upscaling in Every Window**
   ---
-  ---Scale the picture of every file in every window up its next way.
+  ---Scale up the picture of every file in every window the next way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_upscaling() end
 
   ---**Previous Upscaling in Every Window**
   ---
-  ---Scale the picture of every file in every window up its way before.
+  ---Scale up the picture of every file in every window the previous way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_upscaling() end
 
   ---**Upscaling in Every Window**
   ---
-  ---Scale the picture of every file in every window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+  ---When a picture in every window shows larger than its video, scale it up smoothly, or show each video pixel as a block.
   ---@param args plays.app.video.set_upscaling.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1720,21 +1720,21 @@ do
 
   ---**Next Deblocking in Every Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in every window its next way.
+  ---Smooth the edges of the blocks in the video of every file in every window the next way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_deblocking() end
 
   ---**Previous Deblocking in Every Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in every window its way before.
+  ---Smooth the edges of the blocks in the video of every file in every window the previous way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_deblocking() end
 
   ---**Deblocking in Every Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in every window, lightly or strongly, or not at all.
+  ---Smooth the edges of the blocks in the video of every file in every window: lightly, strongly, or not at all.
   ---@param args plays.app.video.set_deblocking.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1747,14 +1747,14 @@ do
 
   ---**Deinterlace in Every Window**
   ---
-  ---Show the video of every file in every window a frame each field, unless all do already; else each frame as it is.
+  ---Show the video of every file in every window as one frame for each field, unless all files show it that way already. If they do, show each frame as it is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Start Deinterlacing in Every Window**
   ---
-  ---Show the video of every file in every window a frame each field.
+  ---Show the video of every file in every window as one frame for each field.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
@@ -1789,23 +1789,23 @@ do
 
   ---**List Blocks**
   ---
-  ---List the blocks in the window, in the grid's order.
+  ---List the blocks in the window, in the order of the grid.
   ---@param args? plays.OnWindow
-  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, front}]: each block's id and label (or null), its file's name, the file's path or the stream's URL (without a user, password or query; the other null), whether it plays, whether its file has opened, why it couldn't open or play on (or null: still opening, if it hasn't opened), its place from 1, and whether keys go to it.
+  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, and whether keys go to it.
   ---@return string? why Why not, if it failed.
   function node.ls(args) end
 
   ---**Inspect Block**
   ---
-  ---Say all about the block: what it plays, where it is, and how it's set to play.
+  ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, the subtitles' speed by the frame rates they were timed for and the video's, null as they're timed, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
   ---**Close Block**
   ---
-  ---Close the block's file. The window stays, empty after the last, unless Plays runs on with no window, as Settings say: then it closes with the last.
+  ---Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1813,7 +1813,7 @@ do
 
   ---**Close All Files**
   ---
-  ---Close every file in the window. The window stays, empty, unless Plays runs on with no window, as Settings say: then it closes too.
+  ---Close every file in the window. The window stays open and empty. If Settings let Plays keep running with no window open, the window closes too.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1821,7 +1821,7 @@ do
 
   ---**Close Other Files**
   ---
-  ---Close every file in the window but the block's.
+  ---Close every file in the window except the block's file.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1829,7 +1829,7 @@ do
 
   ---**Go Back One Block**
   ---
-  ---Send keys to the block clicked or gone to before the one they go to; again, the one before that, and so on, until something else is done.
+  ---Send keys to the block that you clicked or went to before the one that they go to now. Run it again to go to the one before that, and so on, until you do something else.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1837,7 +1837,7 @@ do
 
   ---**Go to Recent Block**
   ---
-  ---Send keys to the block clicked or gone to last but the one they go to; again, back to that one.
+  ---Send keys to the last block that you clicked or went to before the one that they go to now. Run it again to switch back.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1845,7 +1845,7 @@ do
 
   ---**Maximize Block**
   ---
-  ---Fill the window with the block, or show every block again; a window's only block fills the screen instead.
+  ---Fill the window with the block, or show every block again. If the block is the only one in its window, it fills the screen instead.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1853,7 +1853,7 @@ do
 
   ---**Rename Block…**
   ---
-  ---Label the block: its header shows the label in place of the file's name, and it can be named by it. A blank one takes the label away; with none given, the window asks for one.
+  ---Label the block. Its header shows the label in place of the file's name, and you can name the block by it. A blank label removes the label, and no label at all makes the window ask for one.
   ---@param args? plays.block.rename.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1861,7 +1861,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on a side of another, in its window or another, splitting that one's cell, as dragging it near that one's edge does. The blocks are arranged so from then on: a file opened in the window splits the last block's cell along its longer side, and the rest take a block's room once it's gone. Each block has a cell as big as every other's, at least, however often they're moved.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
   ---@param args plays.block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1869,7 +1869,7 @@ do
 
   ---**Swap Block With**
   ---
-  ---Put the block in another's place, and that one in its, in its window or another, as dragging it onto the middle of that one does.
+  ---Put the block in the place of another block, and that block in its place, in its window or another window. Dragging the block onto the middle of the other block does the same.
   ---@param args plays.block.swap.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1877,7 +1877,7 @@ do
 
   ---**Move Block to Window**
   ---
-  ---Move the block to another window, last there, where it plays on.
+  ---Move the block to the last place in another window, where it continues to play.
   ---@param args plays.block.move_to_window.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1885,7 +1885,7 @@ do
 
   ---**Move Block to New Window**
   ---
-  ---Move the block to a window of its own beside this one, where it plays on.
+  ---Move the block to a window of its own beside this one, where it continues to play.
   ---@param args? plays.OnBlock
   ---@return plays.block.move_to_new_window.Result? result {window}: the new window's id.
   ---@return string? why Why not, if it failed.
@@ -1893,23 +1893,23 @@ do
 
   ---**Copy File Path**
   ---
-  ---Copy the path of the block's file, or the URL of its stream; hands back what was copied.
+  ---Copy the path of the block's file, or the URL of its stream, and return it.
   ---@param args? plays.OnBlock
-  ---@return any? result The path or URL copied.
+  ---@return any? result The copied path or URL.
   ---@return string? why Why not, if it failed.
   function node.copy_path(args) end
 
   ---**Copy Current Time**
   ---
-  ---Copy where the block's file is, as its bar shows it, such as 1:23:45; hands back what was copied.
+  ---Copy the time of the block's file as its bar shows it, such as 1:23:45, and return it.
   ---@param args? plays.OnBlock
-  ---@return any? result The time copied, such as 1:23:45.
+  ---@return any? result The copied time, such as 1:23:45.
   ---@return string? why Why not, if it failed.
   function node.copy_time(args) end
 
   ---**Show Panels**
   ---
-  ---Show the panels named over the block's video, and hide the rest.
+  ---Show the named panels over the block's video, and hide the other panels.
   ---@param args plays.block.set_ui.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1923,7 +1923,7 @@ do
 
   ---**Volume Up**
   ---
-  ---Turn the block's volume up, unmuting it.
+  ---Turn up the volume of the block, and unmute it.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1939,7 +1939,7 @@ do
 
   ---**Set Volume**
   ---
-  ---Set the block's volume, unmuting it unless it's none.
+  ---Set the volume of the block. If the volume is more than 0, also unmute the block.
   ---@param args plays.block.audio.set_volume.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1947,7 +1947,7 @@ do
 
   ---**Next Audio Track**
   ---
-  ---Play the file's next audio track, the first after the last.
+  ---Play the next audio track of the file. From the last track, go to the first.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1955,7 +1955,7 @@ do
 
   ---**Previous Audio Track**
   ---
-  ---Play the file's audio track before this one, the last before the first.
+  ---Play the previous audio track of the file. From the first track, go to the last.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1971,7 +1971,7 @@ do
 
   ---**Add Audio File…**
   ---
-  ---Play the sound of another file, wherever it is and whatever it's called, with the file's picture: a track of its own after the file's, picked. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---Play the sound of another file with the picture of this file. The other file can have any name and be in any folder. Its sound is a new track after the tracks of the file, and Plays picks it. Plays keeps it with the file, and adds it again each time the file opens. With no path, Plays asks for one.
   ---@param args? plays.block.audio.add_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2016,7 +2016,7 @@ do
 
   ---**Mute**
   ---
-  ---Mute the block, unless it's muted already.
+  ---Mute the block, unless it is muted already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2038,7 +2038,7 @@ do
 
   ---**Show/Hide Console**
   ---
-  ---Show what the block's file is and how it plays, over its picture, or hide it.
+  ---Show the console over the block's picture, or hide it. The console tells what the file is and how it plays.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2046,7 +2046,7 @@ do
 
   ---**Show Console**
   ---
-  ---Show what the block's file is and how it plays, over its picture, unless it shows already.
+  ---Show the console over the block's picture, unless it shows already. The console tells what the file is and how it plays.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2054,7 +2054,7 @@ do
 
   ---**Hide Console**
   ---
-  ---Hide what the block's file is and how it plays, unless it's hidden already.
+  ---Hide the console, which tells what the block's file is and how it plays, unless it is hidden already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2067,7 +2067,7 @@ do
 
   ---**Show/Hide Console Window**
   ---
-  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; or close it.
+  ---Show the block's console window beside the window that the block is in, or close it. It tells what the file is and how it plays, and you can change its tracks, picture and delays there.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2075,7 +2075,7 @@ do
 
   ---**Show Console Window**
   ---
-  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; one open comes to the front.
+  ---Show the block's console window beside the window that the block is in. It tells what the file is and how it plays, and you can change its tracks, picture and delays there. If it is open already, it comes to the front.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2083,7 +2083,7 @@ do
 
   ---**Close Console Window**
   ---
-  ---Close the block's console window, unless it's closed already.
+  ---Close the block's console window, unless it is closed already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2112,7 +2112,7 @@ do
 
   ---**Hide Controls**
   ---
-  ---Hide the seek bar and buttons at the bottom of the block, unless they're hidden already.
+  ---Hide the seek bar and buttons at the bottom of the block, unless they are hidden already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2122,14 +2122,14 @@ end
 do
   ---**Fit or Fill**
   ---
-  ---Fit the whole picture in the block, or fill the block with it, cropping its edges.
+  ---Fit the whole picture in the block, or fill the block with the picture and crop its edges.
   ---@class plays.block.fit
   ---@overload fun(args: plays.block.fit.Args): true?, string?
   local node = {}
 
   ---**Fit/Fill**
   ---
-  ---Fill the block with the picture, cropping its edges, if it shows it whole; else show it whole.
+  ---If the block shows the whole picture, fill the block with it and crop its edges. If not, show the whole picture.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2139,14 +2139,14 @@ end
 do
   ---**Go to Block**
   ---
-  ---Put the block in front, keys going to it, and bring its window to the front.
+  ---Put the block in front so that keys go to it, and bring its window to the front.
   ---@class plays.block.focus
   ---@overload fun(args?: plays.OnBlock): true?, string?
   local node = {}
 
   ---**Focus Block to the Left**
   ---
-  ---Send keys to the block left of the one they go to.
+  ---Send keys to the block to the left of the one that they go to now.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2154,7 +2154,7 @@ do
 
   ---**Focus Block to the Right**
   ---
-  ---Send keys to the block right of the one they go to.
+  ---Send keys to the block to the right of the one that they go to now.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2162,7 +2162,7 @@ do
 
   ---**Focus Block Above**
   ---
-  ---Send keys to the block above the one they go to.
+  ---Send keys to the block above the one that they go to now.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2170,7 +2170,7 @@ do
 
   ---**Focus Block Below**
   ---
-  ---Send keys to the block below the one they go to.
+  ---Send keys to the block below the one that they go to now.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2178,7 +2178,7 @@ do
 
   ---**Focus Previous Block**
   ---
-  ---Send keys to the block before the one they go to, the last before the first.
+  ---Send keys to the block before the one that they go to now. From the first block, keys go to the last one.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2186,7 +2186,7 @@ do
 
   ---**Focus Next Block**
   ---
-  ---Send keys to the block after the one they go to, the first after the last.
+  ---Send keys to the block after the one that they go to now. From the last block, keys go to the first one.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2196,14 +2196,14 @@ end
 do
   ---**Move Block To**
   ---
-  ---Put the block in another place in its window's grid, the blocks between moving over.
+  ---Put the block in another place in its window's grid. The blocks between move over.
   ---@class plays.block.move
   ---@overload fun(args: plays.block.move.Args): true?, string?
   local node = {}
 
   ---**Move Block Left**
   ---
-  ---Swap the block keys go to with the one to its left.
+  ---Swap the block that keys go to with the one to its left.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2211,7 +2211,7 @@ do
 
   ---**Move Block Right**
   ---
-  ---Swap the block keys go to with the one to its right.
+  ---Swap the block that keys go to with the one to its right.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2219,7 +2219,7 @@ do
 
   ---**Move Block Up**
   ---
-  ---Swap the block keys go to with the one above it.
+  ---Swap the block that keys go to with the one above it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2227,7 +2227,7 @@ do
 
   ---**Move Block Down**
   ---
-  ---Swap the block keys go to with the one below it.
+  ---Swap the block that keys go to with the one below it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2240,7 +2240,7 @@ do
 
   ---**Show/Hide Notes**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over the block, or not. Notes on what's wrong still show.
+  ---Show notes on what a shortcut changed, such as the volume, over the block, or hide them. Notes on what is wrong still show.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2248,7 +2248,7 @@ do
 
   ---**Show Notes**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over the block, unless they show already.
+  ---Show notes on what a shortcut changed, such as the volume, over the block, unless they show already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2256,7 +2256,7 @@ do
 
   ---**Hide Notes**
   ---
-  ---Hide notes on what a shortcut changed over the block, unless they're hidden already. Notes on what's wrong still show.
+  ---Hide notes on what a shortcut changed over the block, unless they are hidden already. Notes on what is wrong still show.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2269,7 +2269,7 @@ do
 
   ---**Picture in Picture**
   ---
-  ---Play the block in a small window floating above every app's, or in its block again.
+  ---Play the block in a small window that floats above the windows of every app, or in its block again.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2277,7 +2277,7 @@ do
 
   ---**Enter Picture in Picture**
   ---
-  ---Play the block in a small window floating above every app's, unless it does already.
+  ---Play the block in a small window that floats above the windows of every app, unless it plays there already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2285,7 +2285,7 @@ do
 
   ---**Exit Picture in Picture**
   ---
-  ---Play the block in its block again, unless it does already.
+  ---Play the block in its block again, unless it plays there already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2299,7 +2299,7 @@ do
 
   ---**Play/Pause**
   ---
-  ---Pause the block if it plays, else play it.
+  ---If the block plays, pause it. If not, play it.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2307,7 +2307,7 @@ do
 
   ---**Play**
   ---
-  ---Play the block, unless it plays already; from the start if it played to its end.
+  ---Play the block, unless it plays already. If it played to its end, play it from the start.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2315,7 +2315,7 @@ do
 
   ---**Pause**
   ---
-  ---Pause the block, unless it's paused already.
+  ---Pause the block, unless it is paused already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2323,7 +2323,7 @@ do
 
   ---**Seek To**
   ---
-  ---Play from a time in the file, here or on the device it's cast to.
+  ---Play from a time in the file, here or on the device that it is cast to.
   ---@param args plays.block.playback.seek.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2371,7 +2371,7 @@ do
 
   ---**Previous Chapter**
   ---
-  ---Play from the start of this chapter, or of the one before near its start.
+  ---Play from the start of this chapter. If the file is near the start of this chapter, play from the start of the chapter before.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2379,7 +2379,7 @@ do
 
   ---**Skip Intro or Credits**
   ---
-  ---Play on past the intro or credits playing, as its chapters mark them; past credits a video ends with, or over its last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
+  ---Skip past the intro or the credits that play, as the chapters mark them. In the credits that end a video, or in its last seconds while the countdown to it shows, play its next episode instead. That is the file after it in its playlist, or else the file in its folder with a number one higher.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2387,7 +2387,7 @@ do
 
   ---**Stay on This File**
   ---
-  ---Stop at the end of the file rather than play on to the next in its playlist, or its next episode, as the cross on the countdown to it does: its last seconds show Next Episode to play it by hand instead. For this file only.
+  ---Stop at the end of the file instead of going on to the next file in its playlist or its next episode. The cross on the countdown does the same. In the last seconds, Next Episode shows instead, so that you can play it by hand. This applies to this file only.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2411,7 +2411,7 @@ do
 
   ---**Go Live**
   ---
-  ---Play a live stream from where it is now, if it plays behind.
+  ---If a live stream plays behind, play it from where the stream is now.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2419,7 +2419,7 @@ do
 
   ---**Previous File**
   ---
-  ---Play the file before this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
+  ---Play the file before this one in its playlist, or else in its folder, instead. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2427,7 +2427,7 @@ do
 
   ---**Next File**
   ---
-  ---Play the file after this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
+  ---Play the file after this one in its playlist, or else in its folder, instead. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2435,7 +2435,7 @@ do
 
   ---**Play File Instead**
   ---
-  ---Play another file in the block instead, one in its folder say, at the same volume, muted and looping as this one is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+  ---Play another file in the block instead, for example a file in its folder. The new file plays at the same volume, muted and looping as this file is. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own. If this file plays, the new file plays too.
   ---@param args plays.block.playback.play_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2443,7 +2443,7 @@ do
 
   ---**Faster**
   ---
-  ---Play the block at the next speed up, its sound at the same pitch.
+  ---Play the block at the next higher speed, with its sound at the same pitch.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2451,7 +2451,7 @@ do
 
   ---**Slower**
   ---
-  ---Play the block at the next speed down, its sound at the same pitch.
+  ---Play the block at the next lower speed, with its sound at the same pitch.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2467,7 +2467,7 @@ do
 
   ---**Speed**
   ---
-  ---Play the block faster or slower, its sound at the same pitch.
+  ---Play the block faster or slower, with its sound at the same pitch.
   ---@param args plays.block.playback.set_speed.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2475,7 +2475,7 @@ do
 
   ---**Sync All to This Block**
   ---
-  ---Bring every file in every window to where the block is, playing or paused as it is.
+  ---Bring every file in every window to the same time as the block, and make each play or pause as the block does.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2496,7 +2496,7 @@ do
 
   ---**Start Looping**
   ---
-  ---Play the file again from the start at its end, unless it does already.
+  ---Play the file again from the start at its end, unless it loops already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2504,7 +2504,7 @@ do
 
   ---**Stop Looping**
   ---
-  ---Stop the file at its end, unless it does already.
+  ---Stop the file at its end, unless it stops there already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2518,15 +2518,15 @@ do
 
   ---**List Playlist**
   ---
-  ---List the files the block plays one after another: its playlist, or the one it plays.
+  ---List the files that the block plays one after another. This is its playlist, or the one file that it plays.
   ---@param args? plays.OnBlock
-  ---@return plays.block.playlist.ls.Result? result {items: [{number, title, file, url}], playing, next}: the files in order, each by its place from 1, its name, and its path or its stream's URL (without a user, password or query; the other null); the place of the one it plays, null if it was taken out of it as it played; and the place of the one it plays next, null at its end. Without a playlist, the one it plays.
+  ---@return plays.block.playlist.ls.Result? result {items: [{number, title, file, url}], playing, next}: the files in order. Each item has its place from 1, its name, and its path or the URL of its stream, with null for the other. A URL has no user, password or query. The playing field is the place of the file that plays now. If that file was taken out of the playlist as it played, it is null. The next field is the place of the file that plays next, and it is null at the end. Without a playlist, items has only the file that plays.
   ---@return string? why Why not, if it failed.
   function node.ls(args) end
 
   ---**Play from Playlist**
   ---
-  ---Play the file at a place in the block's playlist instead, playing if this one is: in the languages picked in this one, and with its delays, unless it has its own. Nothing, if it plays it already.
+  ---Play the file at a place in the block's playlist instead of this one. If this one plays, the new one plays too. It gets the languages picked in this one and the delays of this one, unless it has its own. If the block plays it already, nothing happens.
   ---@param args plays.block.playlist.play.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2542,7 +2542,7 @@ do
 
   ---**Add to Playlist…**
   ---
-  ---Add files to the block's playlist, the media files in folders and what playlist files list, and streams; a block playing one file alone plays them after it. With none, it asks for them.
+  ---Add files, the media files in folders, the files that playlist files list, and streams to the block's playlist. A block that plays one file alone plays them after it. With no paths, Plays asks for them.
   ---@param args? plays.block.playlist.add.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2550,7 +2550,7 @@ do
 
   ---**Take Out of Playlist**
   ---
-  ---Take a file out of the block's playlist. The one it plays plays on, out of it, and the playlist goes on from where it was once it ends.
+  ---Take a file out of the block's playlist. If it is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
   ---@param args plays.block.playlist.remove.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2558,7 +2558,7 @@ do
 
   ---**Save Playlist…**
   ---
-  ---Save the block's playlist, or the one it plays, as an M3U playlist file, to open later: each file by its path from the playlist's folder, where it's on the same disk, each stream by its URL. With no path, it asks where.
+  ---Save the block's playlist, or the one file that it plays, as an M3U playlist file to open later. A file on the same disk is kept by its path from the folder of the playlist file. A stream is kept by its URL. With no path, Plays asks where to save it.
   ---@param args? plays.block.playlist.save.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2571,7 +2571,7 @@ do
 
   ---**Show/Hide Playlist Window**
   ---
-  ---Show the files the block plays one after another in a window of its own, beside the one it's in, to play one, move them, add files, take them out and save them; or close it.
+  ---Show the files that the block plays one after another in a separate window beside its own window, or close that window. There, you can play a file, move files, add files, take them out and save them.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2579,7 +2579,7 @@ do
 
   ---**Show Playlist Window**
   ---
-  ---Show the files the block plays one after another in a window of its own, beside the one it's in; one open comes to the front.
+  ---Show the files that the block plays one after another in a separate window beside its own window. If that window is open already, bring it to the front.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2587,7 +2587,7 @@ do
 
   ---**Close Playlist Window**
   ---
-  ---Close the block's playlist window, unless it's closed already.
+  ---Close the block's playlist window, unless it is closed already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2601,7 +2601,7 @@ do
 
   ---**Next Subtitles**
   ---
-  ---Show the file's next subtitles, and none after the last.
+  ---Show the next subtitles of the file. After the last subtitles, show none.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2609,7 +2609,7 @@ do
 
   ---**Previous Subtitles**
   ---
-  ---Show the file's subtitles before these, the last after none.
+  ---Show the previous subtitles of the file. If none show, show the last subtitles.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2625,7 +2625,7 @@ do
 
   ---**Add Subtitle File…**
   ---
-  ---Show the subtitles of another file, wherever it is and whatever it's called: a track of its own after the file's, picked, named as its name says, as those beside a file are. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---Show the subtitles of another file. The other file can have any name and be in any folder. Its subtitles are a new track after the tracks of the file, and Plays picks it. Plays names the track from the name of the file, as it does for subtitle files beside a file. Plays keeps it with the file, and adds it again each time the file opens. With no path, Plays asks for one.
   ---@param args? plays.block.subtitles.add_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2633,7 +2633,7 @@ do
 
   ---**Show/Hide Subtitles**
   ---
-  ---Hide the subtitles showing, or show the ones hidden.
+  ---Hide the subtitles that show, or show the hidden ones.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2641,7 +2641,7 @@ do
 
   ---**Show Subtitles**
   ---
-  ---Show the subtitles hidden, or the file's first, unless some show already.
+  ---Show the hidden subtitles, or the first subtitles of the file, unless some show already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2649,7 +2649,7 @@ do
 
   ---**Hide Subtitles**
   ---
-  ---Hide the subtitles showing, unless none show.
+  ---Hide the subtitles that show, unless none show.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2705,7 +2705,7 @@ do
 
   ---**Reset Subtitle Delay**
   ---
-  ---Show the block's subtitles at their own times again, as they're timed and with no delay.
+  ---Show the block's subtitles at their own times again, as they are timed and with no delay.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2713,9 +2713,9 @@ do
 
   ---**Sync Subtitles to Sound**
   ---
-  ---Fit the block's subtitles showing to where people speak in its sound: sped up or slowed down where they were timed for a video of another frame rate, then as much later or earlier as they're off, as their delay. It hears all of the sound, which takes a while. A file's subtitles, not a stream's, and not captions. Reset Subtitle Delay puts them back.
+  ---Fit the subtitles that show in the block to the speech in its sound. If they were timed for a video of another frame rate, Plays speeds them up or slows them down. Then Plays moves them later or earlier by as much as they are off, as their delay. Plays listens to all of the sound, which takes a while. This works for the subtitles of a file, not of a stream, and not for captions. Reset Subtitle Delay puts them back.
   ---@param args? plays.OnBlock
-  ---@return plays.block.subtitles.sync.Result? result {speed: {from, to} or null, delay}: where it shows them, once it's done: the frame rates they were timed for and the video's, or null as they're timed, and the delay in seconds.
+  ---@return plays.block.subtitles.sync.Result? result {speed: {from, to} or null, delay}: the new timing of the subtitles, which Plays sends once it is done. The speed has the frame rate that they were timed for and the frame rate of the video. It is null for subtitles shown as they are timed. The delay is in seconds.
   ---@return string? why Why not, if it failed.
   function node.sync(args) end
 end
@@ -2726,7 +2726,7 @@ do
 
   ---**Forced Subtitles Only**
   ---
-  ---Show only the forced events of the bitmap subtitles showing, such as a film's foreign lines, or all of them again.
+  ---Show only the forced events of the bitmap subtitles that show, such as the foreign lines of a film, or show all events again.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2734,7 +2734,7 @@ do
 
   ---**Show Forced Subtitles Only**
   ---
-  ---Show only the forced events of the bitmap subtitles showing, unless only those show already.
+  ---Show only the forced events of the bitmap subtitles that show, unless only those show already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2742,7 +2742,7 @@ do
 
   ---**Show All Subtitles**
   ---
-  ---Show all the events of the bitmap subtitles showing, unless all show already.
+  ---Show all events of the bitmap subtitles that show, unless all show already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2771,7 +2771,7 @@ do
 
   ---**Hide Top Bar**
   ---
-  ---Hide the file's name and buttons at the top of the block, unless they're hidden already.
+  ---Hide the file's name and buttons at the top of the block, unless they are hidden already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2784,7 +2784,7 @@ do
 
   ---**Show/Hide Switcher**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, or pick without it.
+  ---Show the reel over the block, or pick without it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2792,7 +2792,7 @@ do
 
   ---**Show Switcher**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, unless it shows already.
+  ---Show the reel over the block, unless it shows already. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2800,7 +2800,7 @@ do
 
   ---**Hide Switcher**
   ---
-  ---Pick without the reel over the block, unless it's hidden already.
+  ---Pick without the reel over the block, unless it is hidden already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2813,7 +2813,7 @@ do
 
   ---**Show/Hide All**
   ---
-  ---Hide every panel over the block's video while any shows, else show them all.
+  ---If any panel shows over the block's video, hide every panel. If not, show every panel.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2843,7 +2843,7 @@ do
 
   ---**Next Video Track**
   ---
-  ---Show the file's next video track, the first after the last.
+  ---Show the next video track of the file. From the last track, go to the first track.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2851,7 +2851,7 @@ do
 
   ---**Previous Video Track**
   ---
-  ---Show the file's video track before this one, the last before the first.
+  ---Show the previous video track of the file. From the first track, go to the last track.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2859,7 +2859,7 @@ do
 
   ---**Pick Video Track**
   ---
-  ---Show one of the file's video tracks.
+  ---Show one of the video tracks of the file.
   ---@param args plays.block.video.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2891,7 +2891,7 @@ do
 
   ---**Flip Vertically**
   ---
-  ---Turn the picture upside down, mirrored.
+  ---Turn the picture upside down as a mirror image.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2899,7 +2899,7 @@ do
 
   ---**Next Aspect Ratio**
   ---
-  ---Show the picture at the next aspect ratio, then as the file is.
+  ---Show the picture at the next aspect ratio. From the last one, go to the aspect ratio of the file.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2907,7 +2907,7 @@ do
 
   ---**Previous Aspect Ratio**
   ---
-  ---Show the picture at the aspect ratio before this one, as the file is before the first.
+  ---Show the picture at the previous aspect ratio. From the first one, go to the aspect ratio of the file.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2915,7 +2915,7 @@ do
 
   ---**Aspect Ratio**
   ---
-  ---Show the picture at an aspect ratio, or as the file is.
+  ---Show the picture at an aspect ratio, or at the aspect ratio of the file.
   ---@param args? plays.block.video.set_aspect_ratio.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2923,7 +2923,7 @@ do
 
   ---**Next Crop**
   ---
-  ---Crop the picture to the next shape, then not at all.
+  ---Crop the picture to the next shape. From the last shape, remove the crop.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2931,7 +2931,7 @@ do
 
   ---**Previous Crop**
   ---
-  ---Crop the picture to the shape before this one, not at all before the first.
+  ---Crop the picture to the previous shape. From the first shape, remove the crop.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2939,7 +2939,7 @@ do
 
   ---**Crop**
   ---
-  ---Crop the picture to a shape, or not at all.
+  ---Crop the picture to a shape, or remove the crop.
   ---@param args? plays.block.video.set_crop.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2947,7 +2947,7 @@ do
 
   ---**Reset Picture**
   ---
-  ---Show the picture as the file is: not turned, flipped, reshaped or cropped, and fitted or filling the block as Settings say.
+  ---Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2955,7 +2955,7 @@ do
 
   ---**Take Screenshot**
   ---
-  ---Save the frame showing as a file, and say where it went.
+  ---Save the frame that shows now as a file, and tell where the file is.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2963,7 +2963,7 @@ do
 
   ---**Next Tone Mapping**
   ---
-  ---Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.
+  ---Fit HDR to the screen with the next curve: Auto, then each curve in Plays in turn.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2971,7 +2971,7 @@ do
 
   ---**Previous Tone Mapping**
   ---
-  ---Fit HDR to the screen by the curve before: Plays' in turn back to Auto.
+  ---Fit HDR to the screen with the previous curve: each curve in Plays in reverse order, then Auto.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2979,7 +2979,7 @@ do
 
   ---**Tone Mapping**
   ---
-  ---Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+  ---Fit HDR to the screen with the curves that the video has, or with one of the curves in Plays.
   ---@param args plays.block.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2987,7 +2987,7 @@ do
 
   ---**Next Upscaling**
   ---
-  ---Scale the picture up the next way where it's drawn bigger than the video: smooth, sharp, then nearest, smooth again after.
+  ---When the picture shows larger than the video, scale it up the next way: smooth, sharp, then nearest, then smooth again.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2995,7 +2995,7 @@ do
 
   ---**Previous Upscaling**
   ---
-  ---Scale the picture up the way before where it's drawn bigger than the video: nearest, sharp, then smooth, nearest again after.
+  ---When the picture shows larger than the video, scale it up the previous way: nearest, sharp, then smooth, then nearest again.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3003,7 +3003,7 @@ do
 
   ---**Upscaling**
   ---
-  ---Scale the picture up where it's drawn bigger than the video: smoothly, or each of its pixels a block, as pixel art wants.
+  ---When the picture shows larger than the video, scale it up smoothly, or show each video pixel as a block for pixel art.
   ---@param args plays.block.video.set_upscaling.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3011,7 +3011,7 @@ do
 
   ---**Next Deblocking**
   ---
-  ---Smooth the edges of the video's blocks the next way: off, light, then strong, off again after.
+  ---Smooth the edges of the blocks in the video the next way: off, light, then strong, then off again.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3019,7 +3019,7 @@ do
 
   ---**Previous Deblocking**
   ---
-  ---Smooth the edges of the video's blocks the way before: strong, light, then off, strong again after.
+  ---Smooth the edges of the blocks in the video the previous way: strong, light, then off, then strong again.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3027,7 +3027,7 @@ do
 
   ---**Deblocking**
   ---
-  ---Smooth the edges of the blocks older video shows at low bitrates, lightly or strongly, or not at all.
+  ---Smooth the edges of the blocks that older video shows at low bitrates: lightly, strongly, or not at all.
   ---@param args plays.block.video.set_deblocking.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3040,7 +3040,7 @@ do
 
   ---**Deinterlace**
   ---
-  ---Show video made for TV a frame each field, as it moves, without combed lines; or each frame as it is.
+  ---Show video made for TV as one frame for each field, so that it moves without combed lines. Or show each frame as it is.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3048,7 +3048,7 @@ do
 
   ---**Start Deinterlacing**
   ---
-  ---Show video made for TV a frame each field, unless it shows so already.
+  ---Show video made for TV as one frame for each field, unless it shows that way already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3056,7 +3056,7 @@ do
 
   ---**Stop Deinterlacing**
   ---
-  ---Show each frame of the video as it is, unless it shows so already.
+  ---Show each frame of the video as it is, unless it shows that way already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3069,14 +3069,14 @@ do
 
   ---**List Devices**
   ---
-  ---List the TVs and speakers found on the network to play on, by how they're reached.
-  ---@return plays.cast.ls.Result? result {Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: each protocol's devices found, by name, shows being video for a TV and sound for a speaker; a protocol with none found isn't there.
+  ---List the TVs and speakers that Plays found on the network to play on, by how Plays reaches them.
+  ---@return plays.cast.ls.Result? result {Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A protocol with no devices found is not there.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
   ---**Play On**
   ---
-  ---Play the block on a TV or speaker found on the network, from where it is.
+  ---Play the block on a TV or speaker that Plays found on the network, from its current position.
   ---@param args plays.cast.to.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3084,7 +3084,7 @@ do
 
   ---**Play Here**
   ---
-  ---Stop casting the block, and play it here from where the device got to.
+  ---Stop casting the block, and play it here from the position that the device reached.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3092,7 +3092,7 @@ do
 
   ---**Pair and Play On**
   ---
-  ---Pair with a TV that shows a PIN to type, such as an Apple TV, then play the block on it.
+  ---Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block on it.
   ---@param args plays.cast.pair.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3105,8 +3105,8 @@ do
 
   ---**Install Command Line Tool**
   ---
-  ---Link plays into /usr/local/bin, so a terminal can run it: to open files, run commands and hear what changes.
-  ---@return any? result The link's path.
+  ---Link plays into /usr/local/bin, so that a terminal can run it. Then you can open files, run commands and hear what changes.
+  ---@return any? result The path of the link.
   ---@return string? why Why not, if it failed.
   function node.install() end
 end
@@ -3117,14 +3117,14 @@ do
 
   ---**List Outputs**
   ---
-  ---List the outputs connected, the one picked, and where the sound goes now.
-  ---@return plays.output.ls.Result? result {outputs: [{id, name, kind}], device: {id, name} or null, route}: the outputs connected (kind AirPlay for a speaker on the network, else null), the one picked (null for the system's default), and the route: {playing: {device, rate, channels, instead_of}} (instead_of naming the one picked, when the system's default stands in for it), {waiting: name}, {opening: name} or {unavailable: why}.
+  ---List the connected outputs, the picked output, and where the sound goes now.
+  ---@return plays.output.ls.Result? result {outputs: [{id, name, kind}], device: {id, name} or null, route}: the connected outputs, the picked output, and the route. The kind is AirPlay for a speaker on the network, and null for other outputs. The device is null for the default output of the system. The route is {playing: {device, rate, channels, instead_of}}, {waiting: name}, {opening: name} or {unavailable: why}. While the default output of the system plays in place of the picked output, instead_of names the picked output.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
   ---**Output Device**
   ---
-  ---Play the app's sound through an output, or the system's default. A Bluetooth one paired and not connected is connected.
+  ---Play the sound of the app through an output, or through the default output of the system. If a Bluetooth output is paired but not connected, Plays connects it.
   ---@param args? plays.output.set_device.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3132,7 +3132,7 @@ do
 
   ---**Block Output Device**
   ---
-  ---Play the block's sound through an output of its own, or through the app's again.
+  ---Play the sound of the block through its own output, or through the output of the app again.
   ---@param args? plays.output.set_block_device.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3145,8 +3145,8 @@ do
 
   ---**List Screens**
   ---
-  ---List the screens connected, in the system's order.
-  ---@return plays.screen.ls.Item[]? result [{id, name, bounds: {x, y, width, height}}]: each screen's id, as window.show_on_screen and window.inspect have it, its name, and where it is, in points.
+  ---List the connected screens, in the order of the system.
+  ---@return plays.screen.ls.Item[]? result [{id, name, bounds: {x, y, width, height}}]: for each screen, its id as window.show_on_screen and window.inspect use it, its name, and where it is, in points.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 end
@@ -3173,29 +3173,29 @@ do
 
   ---**List Windows**
   ---
-  ---List the player windows, in the order ⌘1 to ⌘9 number them.
-  ---@return plays.window.ls.Item[]? result [{id, label, title, number, front, blocks}]: each window's id, label (or null) and title, as its title bar shows it, its number from 1, whether it's in front, and how many blocks it has.
+  ---List the player windows, in the order that ⌘1 to ⌘9 number them.
+  ---@return plays.window.ls.Item[]? result [{id, label, title, number, front, blocks}]: for each window, its id, its label (or null), and its title as its title bar shows it. Then its number from 1, whether it is in front, and how many blocks it has.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
   ---**Inspect Window**
   ---
-  ---Say all about the window: where it is, how it shows and its blocks.
+  ---Tell all about the window: where it is, how it shows, and its blocks.
   ---@param args? plays.OnWindow
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, how they were put beside each other (a block's id, {row: [...]} of those side by side or {column: [...]} of those one over another, null for room left; none while they're in rows as Settings' columns say), where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
   ---**New Window**
   ---
-  ---Open an empty player window, in front, numbered after the others.
+  ---Open an empty player window in front. Its number comes after the numbers of the other windows.
   ---@return plays.window.new.Result? result {window}: the new window's id.
   ---@return string? why Why not, if it failed.
   function node.new() end
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window, a new one if there's none.
+  ---Choose files or folders to play in the window. If there is no window, they play in a new one.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3203,7 +3203,7 @@ do
 
   ---**Open URL…**
   ---
-  ---Type the URL of a stream to play in the window, a new one if there's none.
+  ---Type the URL of a stream to play in the window. If there is no window, it plays in a new one.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3211,7 +3211,7 @@ do
 
   ---**Command Palette…**
   ---
-  ---List every command that can run in the window, to find one by name and run it, picking or typing what it takes.
+  ---List every command that can run in the window, to find one by name and run it. You pick or type what it takes.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3219,7 +3219,7 @@ do
 
   ---**Go to…**
   ---
-  ---List the windows, their blocks, the files in the front block's folder and those played lately, to find one by name and go there: bring it to the front, play the file in the block, or open it.
+  ---List the windows, their blocks, the files in the front block's folder and the files played lately. Find one by name to go there: bring it to the front, play the file in the block, or open it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3227,7 +3227,7 @@ do
 
   ---**Close Window**
   ---
-  ---Close the window and the files in it; with none named, the window in front, Settings, About and a block's console window too.
+  ---Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About or a block's console window.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3235,7 +3235,7 @@ do
 
   ---**Close Other Windows**
   ---
-  ---Close every player window but this one, and the files in them.
+  ---Close every player window except this one, and the files in them.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3243,7 +3243,7 @@ do
 
   ---**Rename Window…**
   ---
-  ---Label the window: its title shows the label, and it can be named by it. A blank one takes the label away; with none given, the window asks for one.
+  ---Label the window. Its title shows the label, and you can name the window by it. A blank label removes the label, and no label at all makes the window ask for one.
   ---@param args? plays.window.rename.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3251,7 +3251,7 @@ do
 
   ---**Go to Window**
   ---
-  ---Bring the window to the front. ⌘1 to ⌘9 go to the first nine, by their numbers.
+  ---Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3259,35 +3259,35 @@ do
 
   ---**Next Window**
   ---
-  ---Bring the window after the one in front to the front: the first after the last.
+  ---Bring the window after the one in front to the front. From the last window, the first one comes to the front.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next() end
 
   ---**Previous Window**
   ---
-  ---Bring the window before the one in front to the front: the last before the first.
+  ---Bring the window before the one in front to the front. From the first window, the last one comes to the front.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous() end
 
   ---**Go Back One Window**
   ---
-  ---Bring back the player window in front before this one; again, the one before that, and so on, until something else is done.
+  ---Bring back the player window that was in front before this one. Run it again to bring back the one before that, and so on, until you do something else.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.back() end
 
   ---**Go to Recent Window**
   ---
-  ---Bring back the player window in front last; again, the one in front first.
+  ---Bring back the last player window that was in front before this one. Run it again to switch back.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.recent() end
 
   ---**Match Video Size**
   ---
-  ---Size the window for its videos to show at their own size, as far as the screen allows.
+  ---Size the window so that its videos show at their own size, as far as the screen allows.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3295,7 +3295,7 @@ do
 
   ---**Show on Screen**
   ---
-  ---Show the window full screen on a screen, coming back where it was once it leaves full screen there.
+  ---Show the window full screen on a screen. After it leaves full screen there, it comes back to where it was.
   ---@param args plays.window.show_on_screen.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3303,7 +3303,7 @@ do
 
   ---**Show Panels in Window**
   ---
-  ---Show the panels named over the video in each block in the window, and those opened in it, and hide the rest.
+  ---Show the named panels over the video in each block in the window, and in blocks opened in it. Hide the other panels.
   ---@param args plays.window.set_ui.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3317,7 +3317,7 @@ do
 
   ---**Volume Up in Window**
   ---
-  ---Turn every file in the window up, each from its own volume, unmuting it.
+  ---Turn up the volume of every file in the window, and unmute each one. Each volume goes up from its own level.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3325,7 +3325,7 @@ do
 
   ---**Volume Down in Window**
   ---
-  ---Turn every file in the window down, each from its own volume.
+  ---Turn down the volume of every file in the window. Each volume goes down from its own level.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3333,7 +3333,7 @@ do
 
   ---**Set Volume in Window**
   ---
-  ---Set the volume of every file in the window, unmuting them unless it's none.
+  ---Set the volume of every file in the window. If the volume is more than 0, also unmute the files.
   ---@param args plays.window.audio.set_volume.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3341,7 +3341,7 @@ do
 
   ---**Next Audio Track in Window**
   ---
-  ---Play the next audio track of every file in the window, the first after the last.
+  ---Play the next audio track of every file in the window. From the last track, go to the first.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3349,7 +3349,7 @@ do
 
   ---**Previous Audio Track in Window**
   ---
-  ---Play the audio track before this one of every file in the window, the last before the first.
+  ---Play the previous audio track of every file in the window. From the first track, go to the last.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3357,7 +3357,7 @@ do
 
   ---**Pick Audio Track in Window**
   ---
-  ---Play an audio track of every file in the window that has it.
+  ---Play an audio track in every file in the window that has that track.
   ---@param args plays.window.audio.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3394,7 +3394,7 @@ do
 
   ---**Mute/Unmute in Window**
   ---
-  ---Mute every file in the window if any plays its sound, else unmute them all.
+  ---If any of the files in the window plays its sound, mute them all. If not, unmute them all.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3423,7 +3423,7 @@ do
 
   ---**Show/Hide Controls in Window**
   ---
-  ---Show the seek bar and buttons at the bottom of each block in the window, and those opened in it, or hide them.
+  ---Show the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it, or hide them.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3431,7 +3431,7 @@ do
 
   ---**Show Controls in Window**
   ---
-  ---Show the seek bar and buttons at the bottom of each block in the window, and those opened in it.
+  ---Show the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3439,7 +3439,7 @@ do
 
   ---**Hide Controls in Window**
   ---
-  ---Hide the seek bar and buttons at the bottom of each block in the window, and those opened in it.
+  ---Hide the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3449,14 +3449,14 @@ end
 do
   ---**Fit or Fill in Window**
   ---
-  ---Fit the whole picture of every file in the window in its block, or fill each block with it, cropping its edges.
+  ---Fit the whole picture of every file in the window in its block, or fill each block with its picture and crop the edges.
   ---@class plays.window.fit
   ---@overload fun(args: plays.window.fit.Args): true?, string?
   local node = {}
 
   ---**Fit/Fill in Window**
   ---
-  ---Fill every block in the window with its picture, cropping its edges, unless all do already; else show each whole.
+  ---Fill every block in the window with its picture and crop the edges, unless all blocks do so already. If they do, show each picture whole.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3476,14 +3476,14 @@ do
 
   ---**Start Floating on Top**
   ---
-  ---Keep player windows above other apps' windows, unless they are already.
+  ---Keep player windows above other apps' windows, unless they float on top already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Stop Floating on Top**
   ---
-  ---Stop keeping player windows above other apps' windows, unless they float on top while playing.
+  ---Stop keeping player windows above other apps' windows, unless they float on top while a file in them plays.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -3502,14 +3502,14 @@ do
 
   ---**Start Floating on Top While Playing**
   ---
-  ---Keep player windows above other apps' windows while a file in them plays, unless they are already.
+  ---Keep player windows above other apps' windows while a file in them plays, unless they do so already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Stop Floating on Top While Playing**
   ---
-  ---Stop keeping player windows above other apps' windows while a file in them plays, unless they float on top always.
+  ---Stop keeping player windows above other apps' windows while a file in them plays, unless they always float on top.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -3521,7 +3521,7 @@ do
 
   ---**Full Screen**
   ---
-  ---Show the window full screen, or as it was again.
+  ---Show the window full screen, or show it as it was before.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3547,14 +3547,14 @@ end
 do
   ---**Move Window To**
   ---
-  ---Give the window another number, from 1, which ⌘1 to ⌘9 go to it by: the windows between move up or down one.
+  ---Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the windows between move up or down by one.
   ---@class plays.window.move
   ---@overload fun(args: plays.window.move.Args): true?, string?
   local node = {}
 
   ---**Move Window Backward**
   ---
-  ---Give the window the number before its own, the window there taking its own.
+  ---Give the window the number before its own. The window with that number takes its old number.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3562,7 +3562,7 @@ do
 
   ---**Move Window Forward**
   ---
-  ---Give the window the number after its own, the window there taking its own.
+  ---Give the window the number after its own. The window with that number takes its old number.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3575,7 +3575,7 @@ do
 
   ---**Show/Hide Notes in Window**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over each block in the window, and those opened in it, or not. Notes on what's wrong still show.
+  ---Show notes on what a shortcut changed, such as the volume, over each block in the window and blocks opened in it, or hide them. Notes on what is wrong still show.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3583,7 +3583,7 @@ do
 
   ---**Show Notes in Window**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over each block in the window, and those opened in it.
+  ---Show notes on what a shortcut changed, such as the volume, over each block in the window and blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3591,7 +3591,7 @@ do
 
   ---**Hide Notes in Window**
   ---
-  ---Hide notes on what a shortcut changed over each block in the window, and those opened in it. Notes on what's wrong still show.
+  ---Hide notes on what a shortcut changed over each block in the window and blocks opened in it. Notes on what is wrong still show.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3605,7 +3605,7 @@ do
 
   ---**Play/Pause in Window**
   ---
-  ---Pause every file in the window if any plays, else play them all.
+  ---If any of the files in the window plays, pause them all. If not, play them all.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3629,7 +3629,7 @@ do
 
   ---**Seek To in Window**
   ---
-  ---Play every file in the window from a time in it.
+  ---Play every file in the window from a time in the file.
   ---@param args plays.window.playback.seek.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3677,7 +3677,7 @@ do
 
   ---**Previous Chapter in Window**
   ---
-  ---Play every file in the window from the start of its chapter, or of the one before near its start.
+  ---Play every file in the window from the start of its chapter. If a file is near the start of its chapter, play it from the start of the chapter before.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3685,7 +3685,7 @@ do
 
   ---**Go to Chapter in Window**
   ---
-  ---Play every file in the window that has a chapter from its start.
+  ---Play each file in the window that has the chapter, from the start of that chapter.
   ---@param args plays.window.playback.go_to_chapter.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3709,7 +3709,7 @@ do
 
   ---**Previous File in Window**
   ---
-  ---Play the file before each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+  ---For every file in the window, play the file before it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3717,7 +3717,7 @@ do
 
   ---**Next File in Window**
   ---
-  ---Play the file after each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+  ---For every file in the window, play the file after it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3725,7 +3725,7 @@ do
 
   ---**Play File Instead in Window**
   ---
-  ---Play another file instead of every file in the window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+  ---Play another file instead of every file in the window. In each block, the new file plays at the volume of the old file, muted and looping as the old file is. It plays in the languages picked in the old file, and with the delays of the old file, unless it has delays of its own. If the old file plays, the new file plays too.
   ---@param args plays.window.playback.play_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3733,7 +3733,7 @@ do
 
   ---**Faster in Window**
   ---
-  ---Play every file in the window at the next speed up from its own, its sound at the same pitch.
+  ---Play every file in the window at the next higher speed from its current one, with its sound at the same pitch.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3741,7 +3741,7 @@ do
 
   ---**Slower in Window**
   ---
-  ---Play every file in the window at the next speed down from its own, its sound at the same pitch.
+  ---Play every file in the window at the next lower speed from its current one, with its sound at the same pitch.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3757,7 +3757,7 @@ do
 
   ---**Speed in Window**
   ---
-  ---Play every file in the window faster or slower, its sound at the same pitch.
+  ---Play every file in the window faster or slower, with its sound at the same pitch.
   ---@param args plays.window.playback.set_speed.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3770,7 +3770,7 @@ do
 
   ---**Loop in Window**
   ---
-  ---Play every file in the window again from the start at its end, unless all do already; else stop them all at their end.
+  ---Play every file in the window again from the start at its end, unless all of them loop already. If they do, stop them all at their end.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3800,7 +3800,7 @@ do
 
   ---**Next Subtitles in Window**
   ---
-  ---Show the next subtitles of every file in the window, and none after the last.
+  ---Show the next subtitles of every file in the window. After the last subtitles, show none.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3808,7 +3808,7 @@ do
 
   ---**Previous Subtitles in Window**
   ---
-  ---Show the subtitles before these of every file in the window, the last after none.
+  ---Show the previous subtitles of every file in the window. If none show, show the last subtitles.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3816,7 +3816,7 @@ do
 
   ---**Pick Subtitles in Window**
   ---
-  ---Show subtitles of every file in the window that has them, or none.
+  ---Show subtitles in every file in the window that has them, or show none.
   ---@param args? plays.window.subtitles.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3824,7 +3824,7 @@ do
 
   ---**Show/Hide Subtitles in Window**
   ---
-  ---Hide the subtitles of every file in the window if each that has some shows them, else show them in all.
+  ---If each of the files in the window that has subtitles shows them, hide the subtitles in all of them. If not, show the subtitles in all of them.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3832,7 +3832,7 @@ do
 
   ---**Show Subtitles in Window**
   ---
-  ---Show the subtitles hidden, or the first, of every file in the window.
+  ---Show the hidden subtitles, or the first subtitles, of every file in the window.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3877,7 +3877,7 @@ do
 
   ---**Forced Subtitles Only in Window**
   ---
-  ---Show only the forced events of the bitmap subtitles showing in every file in the window if each shows all of them, else all of them in each.
+  ---If each of the files in the window shows all events of its bitmap subtitles, show only the forced events in all of them. If not, show all events in each one.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3885,7 +3885,7 @@ do
 
   ---**Show Forced Subtitles Only in Window**
   ---
-  ---Show only the forced events of the bitmap subtitles showing in every file in the window.
+  ---Show only the forced events of the bitmap subtitles that show in every file in the window.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3893,7 +3893,7 @@ do
 
   ---**Show All Subtitles in Window**
   ---
-  ---Show all the events of the bitmap subtitles showing in every file in the window.
+  ---Show all events of the bitmap subtitles that show in every file in the window.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3906,7 +3906,7 @@ do
 
   ---**Show/Hide Top Bar in Window**
   ---
-  ---Show the file's name and buttons at the top of each block in the window, and those opened in it, or hide them.
+  ---Show the file's name and buttons at the top of each block in the window, and of blocks opened in it, or hide them.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3914,7 +3914,7 @@ do
 
   ---**Show Top Bar in Window**
   ---
-  ---Show the file's name and buttons at the top of each block in the window, and those opened in it.
+  ---Show the file's name and buttons at the top of each block in the window, and of blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3922,7 +3922,7 @@ do
 
   ---**Hide Top Bar in Window**
   ---
-  ---Hide the file's name and buttons at the top of each block in the window, and those opened in it.
+  ---Hide the file's name and buttons at the top of each block in the window, and of blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3935,7 +3935,7 @@ do
 
   ---**Show/Hide Switcher in Window**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it, or pick without it.
+  ---Show the reel over each block in the window, and over blocks opened in it, or pick without it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3943,7 +3943,7 @@ do
 
   ---**Show Switcher in Window**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it.
+  ---Show the reel over each block in the window, and over blocks opened in it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3951,7 +3951,7 @@ do
 
   ---**Hide Switcher in Window**
   ---
-  ---Pick without the reel in each block in the window, and those opened in it.
+  ---Pick without the reel in each block in the window, and in blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3964,7 +3964,7 @@ do
 
   ---**Show/Hide All in Window**
   ---
-  ---Hide every panel over the video in each block in the window while the window shows any, else show them all.
+  ---If the window shows any panel over the video, hide every panel over the video in each of its blocks. If not, show them all.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3972,7 +3972,7 @@ do
 
   ---**Show All in Window**
   ---
-  ---Show every panel over the video in each block in the window, and those opened in it.
+  ---Show every panel over the video in each block in the window, and in blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3980,7 +3980,7 @@ do
 
   ---**Hide All in Window**
   ---
-  ---Hide every panel over the video in each block in the window, and those opened in it.
+  ---Hide every panel over the video in each block in the window, and in blocks opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3994,7 +3994,7 @@ do
 
   ---**Next Video Track in Window**
   ---
-  ---Show the next video track of every file in the window, the first after the last.
+  ---Show the next video track of every file in the window. From the last track, go to the first track.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4002,7 +4002,7 @@ do
 
   ---**Previous Video Track in Window**
   ---
-  ---Show the video track before this one of every file in the window, the last before the first.
+  ---Show the previous video track of every file in the window. From the first track, go to the last track.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4010,7 +4010,7 @@ do
 
   ---**Pick Video Track in Window**
   ---
-  ---Show a video track of every file in the window that has it.
+  ---Show a video track in every file in the window that has that track.
   ---@param args plays.window.video.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4042,7 +4042,7 @@ do
 
   ---**Flip Vertically in Window**
   ---
-  ---Turn the picture of every file in the window upside down, mirrored.
+  ---Turn the picture of every file in the window upside down as a mirror image.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4050,7 +4050,7 @@ do
 
   ---**Next Aspect Ratio in Window**
   ---
-  ---Show the picture of every file in the window at its next aspect ratio, then as the file is.
+  ---Show the picture of every file in the window at its next aspect ratio. From the last one, go to the aspect ratio of the file.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4058,7 +4058,7 @@ do
 
   ---**Previous Aspect Ratio in Window**
   ---
-  ---Show the picture of every file in the window at the aspect ratio before its own, as the file is before the first.
+  ---Show the picture of every file in the window at its previous aspect ratio. From the first one, go to the aspect ratio of the file.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4066,7 +4066,7 @@ do
 
   ---**Aspect Ratio in Window**
   ---
-  ---Show the picture of every file in the window at an aspect ratio, or as the file is.
+  ---Show the picture of every file in the window at an aspect ratio, or at the aspect ratio of the file.
   ---@param args? plays.window.video.set_aspect_ratio.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4074,7 +4074,7 @@ do
 
   ---**Next Crop in Window**
   ---
-  ---Crop the picture of every file in the window to its next shape, then not at all.
+  ---Crop the picture of every file in the window to its next shape. From the last shape, remove the crop.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4082,7 +4082,7 @@ do
 
   ---**Previous Crop in Window**
   ---
-  ---Crop the picture of every file in the window to the shape before its own, not at all before the first.
+  ---Crop the picture of every file in the window to its previous shape. From the first shape, remove the crop.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4090,7 +4090,7 @@ do
 
   ---**Crop in Window**
   ---
-  ---Crop the picture of every file in the window to a shape, or not at all.
+  ---Crop the picture of every file in the window to a shape, or remove the crop.
   ---@param args? plays.window.video.set_crop.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4098,7 +4098,7 @@ do
 
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
+  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4106,7 +4106,7 @@ do
 
   ---**Take Screenshot in Window**
   ---
-  ---Save the frame showing in every file in the window as a file, and say where each went.
+  ---Save the frame that shows now in every file in the window as a file, and tell where each file is.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4114,7 +4114,7 @@ do
 
   ---**Next Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its next curve.
+  ---Fit the HDR of every file in the window to the screen with its next curve.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4122,7 +4122,7 @@ do
 
   ---**Previous Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its curve before.
+  ---Fit the HDR of every file in the window to the screen with its previous curve.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4130,7 +4130,7 @@ do
 
   ---**Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---Fit the HDR of every file in the window to the screen. Use the curves that its video has, or one of the curves in Plays.
   ---@param args plays.window.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4138,7 +4138,7 @@ do
 
   ---**Next Upscaling in Window**
   ---
-  ---Scale the picture of every file in the window up its next way.
+  ---Scale up the picture of every file in the window the next way.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4146,7 +4146,7 @@ do
 
   ---**Previous Upscaling in Window**
   ---
-  ---Scale the picture of every file in the window up its way before.
+  ---Scale up the picture of every file in the window the previous way.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4154,7 +4154,7 @@ do
 
   ---**Upscaling in Window**
   ---
-  ---Scale the picture of every file in the window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+  ---When a picture in the window shows larger than its video, scale it up smoothly, or show each video pixel as a block.
   ---@param args plays.window.video.set_upscaling.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4162,7 +4162,7 @@ do
 
   ---**Next Deblocking in Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in the window its next way.
+  ---Smooth the edges of the blocks in the video of every file in the window the next way.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4170,7 +4170,7 @@ do
 
   ---**Previous Deblocking in Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in the window its way before.
+  ---Smooth the edges of the blocks in the video of every file in the window the previous way.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4178,7 +4178,7 @@ do
 
   ---**Deblocking in Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in the window, lightly or strongly, or not at all.
+  ---Smooth the edges of the blocks in the video of every file in the window: lightly, strongly, or not at all.
   ---@param args plays.window.video.set_deblocking.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4191,7 +4191,7 @@ do
 
   ---**Deinterlace in Window**
   ---
-  ---Show the video of every file in the window a frame each field, unless all do already; else each frame as it is.
+  ---Show the video of every file in the window as one frame for each field, unless all files show it that way already. If they do, show each frame as it is.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4199,7 +4199,7 @@ do
 
   ---**Start Deinterlacing in Window**
   ---
-  ---Show the video of every file in the window a frame each field.
+  ---Show the video of every file in the window as one frame for each field.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4220,7 +4220,7 @@ do
 
   ---**Video Only**
   ---
-  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize; or show them again, and give that height back.
+  ---Show only the window's video, or show the rest again. This hides every panel over the video, the window's own buttons whatever they are set to show, and any toolbar. If the window is free to resize, it gets shorter by the height of the toolbar, and gets that height back with the rest.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4228,7 +4228,7 @@ do
 
   ---**Show Video Only**
   ---
-  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize.
+  ---Show only the window's video, unless it does so already. This hides every panel over the video, the window's own buttons whatever they are set to show, and any toolbar. If the window is free to resize, it gets shorter by the height of the toolbar.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4236,7 +4236,7 @@ do
 
   ---**Show More Than Video**
   ---
-  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only, and a toolbar, giving back the height it took.
+  ---After Video Only, show the panels over the window's video, its own buttons as they are set to show, and any toolbar again. The window gets back the height that the toolbar took.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4250,7 +4250,7 @@ do
 
   ---**Volume Up**
   ---
-  ---Turn the block's volume up, unmuting it.
+  ---Turn up the volume of the block, and unmute it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.volume_up() end
@@ -4264,7 +4264,7 @@ do
 
   ---**Set Volume**
   ---
-  ---Set the block's volume, unmuting it unless it's none.
+  ---Set the volume of the block. If the volume is more than 0, also unmute the block.
   ---@param args plays.Block.audio.set_volume.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4272,14 +4272,14 @@ do
 
   ---**Next Audio Track**
   ---
-  ---Play the file's next audio track, the first after the last.
+  ---Play the next audio track of the file. From the last track, go to the first.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Audio Track**
   ---
-  ---Play the file's audio track before this one, the last before the first.
+  ---Play the previous audio track of the file. From the first track, go to the last.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
@@ -4294,7 +4294,7 @@ do
 
   ---**Add Audio File…**
   ---
-  ---Play the sound of another file, wherever it is and whatever it's called, with the file's picture: a track of its own after the file's, picked. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---Play the sound of another file with the picture of this file. The other file can have any name and be in any folder. Its sound is a new track after the tracks of the file, and Plays picks it. Plays keeps it with the file, and adds it again each time the file opens. With no path, Plays asks for one.
   ---@param args? plays.Block.audio.add_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4335,7 +4335,7 @@ do
 
   ---**Mute**
   ---
-  ---Mute the block, unless it's muted already.
+  ---Mute the block, unless it is muted already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
@@ -4354,7 +4354,7 @@ do
 
   ---**Play On**
   ---
-  ---Play the block on a TV or speaker found on the network, from where it is.
+  ---Play the block on a TV or speaker that Plays found on the network, from its current position.
   ---@param args plays.Block.cast.to.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4362,14 +4362,14 @@ do
 
   ---**Play Here**
   ---
-  ---Stop casting the block, and play it here from where the device got to.
+  ---Stop casting the block, and play it here from the position that the device reached.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.stop() end
 
   ---**Pair and Play On**
   ---
-  ---Pair with a TV that shows a PIN to type, such as an Apple TV, then play the block on it.
+  ---Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block on it.
   ---@param args plays.Block.cast.pair.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4383,21 +4383,21 @@ do
 
   ---**Show/Hide Console**
   ---
-  ---Show what the block's file is and how it plays, over its picture, or hide it.
+  ---Show the console over the block's picture, or hide it. The console tells what the file is and how it plays.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Console**
   ---
-  ---Show what the block's file is and how it plays, over its picture, unless it shows already.
+  ---Show the console over the block's picture, unless it shows already. The console tells what the file is and how it plays.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Console**
   ---
-  ---Hide what the block's file is and how it plays, unless it's hidden already.
+  ---Hide the console, which tells what the block's file is and how it plays, unless it is hidden already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4409,21 +4409,21 @@ do
 
   ---**Show/Hide Console Window**
   ---
-  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; or close it.
+  ---Show the block's console window beside the window that the block is in, or close it. It tells what the file is and how it plays, and you can change its tracks, picture and delays there.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Console Window**
   ---
-  ---Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; one open comes to the front.
+  ---Show the block's console window beside the window that the block is in. It tells what the file is and how it plays, and you can change its tracks, picture and delays there. If it is open already, it comes to the front.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Close Console Window**
   ---
-  ---Close the block's console window, unless it's closed already.
+  ---Close the block's console window, unless it is closed already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4449,7 +4449,7 @@ do
 
   ---**Hide Controls**
   ---
-  ---Hide the seek bar and buttons at the bottom of the block, unless they're hidden already.
+  ---Hide the seek bar and buttons at the bottom of the block, unless they are hidden already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4458,14 +4458,14 @@ end
 do
   ---**Fit or Fill**
   ---
-  ---Fit the whole picture in the block, or fill the block with it, cropping its edges.
+  ---Fit the whole picture in the block, or fill the block with the picture and crop its edges.
   ---@class plays.Block.fit
   ---@overload fun(args: plays.Block.fit.Args): true?, string?
   local node = {}
 
   ---**Fit/Fill**
   ---
-  ---Fill the block with the picture, cropping its edges, if it shows it whole; else show it whole.
+  ---If the block shows the whole picture, fill the block with it and crop its edges. If not, show the whole picture.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -4477,21 +4477,21 @@ do
 
   ---**Show/Hide Notes**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over the block, or not. Notes on what's wrong still show.
+  ---Show notes on what a shortcut changed, such as the volume, over the block, or hide them. Notes on what is wrong still show.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Notes**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over the block, unless they show already.
+  ---Show notes on what a shortcut changed, such as the volume, over the block, unless they show already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Notes**
   ---
-  ---Hide notes on what a shortcut changed over the block, unless they're hidden already. Notes on what's wrong still show.
+  ---Hide notes on what a shortcut changed over the block, unless they are hidden already. Notes on what is wrong still show.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4503,7 +4503,7 @@ do
 
   ---**Block Output Device**
   ---
-  ---Play the block's sound through an output of its own, or through the app's again.
+  ---Play the sound of the block through its own output, or through the output of the app again.
   ---@param args? plays.Block.output.set_block_device.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4516,21 +4516,21 @@ do
 
   ---**Picture in Picture**
   ---
-  ---Play the block in a small window floating above every app's, or in its block again.
+  ---Play the block in a small window that floats above the windows of every app, or in its block again.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Enter Picture in Picture**
   ---
-  ---Play the block in a small window floating above every app's, unless it does already.
+  ---Play the block in a small window that floats above the windows of every app, unless it plays there already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Exit Picture in Picture**
   ---
-  ---Play the block in its block again, unless it does already.
+  ---Play the block in its block again, unless it plays there already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4543,28 +4543,28 @@ do
 
   ---**Play/Pause**
   ---
-  ---Pause the block if it plays, else play it.
+  ---If the block plays, pause it. If not, play it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.play_pause() end
 
   ---**Play**
   ---
-  ---Play the block, unless it plays already; from the start if it played to its end.
+  ---Play the block, unless it plays already. If it played to its end, play it from the start.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.play() end
 
   ---**Pause**
   ---
-  ---Pause the block, unless it's paused already.
+  ---Pause the block, unless it is paused already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.pause() end
 
   ---**Seek To**
   ---
-  ---Play from a time in the file, here or on the device it's cast to.
+  ---Play from a time in the file, here or on the device that it is cast to.
   ---@param args plays.Block.playback.seek.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4607,21 +4607,21 @@ do
 
   ---**Previous Chapter**
   ---
-  ---Play from the start of this chapter, or of the one before near its start.
+  ---Play from the start of this chapter. If the file is near the start of this chapter, play from the start of the chapter before.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_chapter() end
 
   ---**Skip Intro or Credits**
   ---
-  ---Play on past the intro or credits playing, as its chapters mark them; past credits a video ends with, or over its last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
+  ---Skip past the intro or the credits that play, as the chapters mark them. In the credits that end a video, or in its last seconds while the countdown to it shows, play its next episode instead. That is the file after it in its playlist, or else the file in its folder with a number one higher.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.skip() end
 
   ---**Stay on This File**
   ---
-  ---Stop at the end of the file rather than play on to the next in its playlist, or its next episode, as the cross on the countdown to it does: its last seconds show Next Episode to play it by hand instead. For this file only.
+  ---Stop at the end of the file instead of going on to the next file in its playlist or its next episode. The cross on the countdown does the same. In the last seconds, Next Episode shows instead, so that you can play it by hand. This applies to this file only.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.stay() end
@@ -4643,28 +4643,28 @@ do
 
   ---**Go Live**
   ---
-  ---Play a live stream from where it is now, if it plays behind.
+  ---If a live stream plays behind, play it from where the stream is now.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.go_live() end
 
   ---**Previous File**
   ---
-  ---Play the file before this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
+  ---Play the file before this one in its playlist, or else in its folder, instead. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_file() end
 
   ---**Next File**
   ---
-  ---Play the file after this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
+  ---Play the file after this one in its playlist, or else in its folder, instead. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_file() end
 
   ---**Play File Instead**
   ---
-  ---Play another file in the block instead, one in its folder say, at the same volume, muted and looping as this one is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+  ---Play another file in the block instead, for example a file in its folder. The new file plays at the same volume, muted and looping as this file is. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own. If this file plays, the new file plays too.
   ---@param args plays.Block.playback.play_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4672,14 +4672,14 @@ do
 
   ---**Faster**
   ---
-  ---Play the block at the next speed up, its sound at the same pitch.
+  ---Play the block at the next higher speed, with its sound at the same pitch.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.faster() end
 
   ---**Slower**
   ---
-  ---Play the block at the next speed down, its sound at the same pitch.
+  ---Play the block at the next lower speed, with its sound at the same pitch.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.slower() end
@@ -4693,7 +4693,7 @@ do
 
   ---**Speed**
   ---
-  ---Play the block faster or slower, its sound at the same pitch.
+  ---Play the block faster or slower, with its sound at the same pitch.
   ---@param args plays.Block.playback.set_speed.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4701,7 +4701,7 @@ do
 
   ---**Sync All to This Block**
   ---
-  ---Bring every file in every window to where the block is, playing or paused as it is.
+  ---Bring every file in every window to the same time as the block, and make each play or pause as the block does.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.sync_all() end
@@ -4720,14 +4720,14 @@ do
 
   ---**Start Looping**
   ---
-  ---Play the file again from the start at its end, unless it does already.
+  ---Play the file again from the start at its end, unless it loops already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Stop Looping**
   ---
-  ---Stop the file at its end, unless it does already.
+  ---Stop the file at its end, unless it stops there already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4740,14 +4740,14 @@ do
 
   ---**List Playlist**
   ---
-  ---List the files the block plays one after another: its playlist, or the one it plays.
-  ---@return plays.block.playlist.ls.Result? result {items: [{number, title, file, url}], playing, next}: the files in order, each by its place from 1, its name, and its path or its stream's URL (without a user, password or query; the other null); the place of the one it plays, null if it was taken out of it as it played; and the place of the one it plays next, null at its end. Without a playlist, the one it plays.
+  ---List the files that the block plays one after another. This is its playlist, or the one file that it plays.
+  ---@return plays.block.playlist.ls.Result? result {items: [{number, title, file, url}], playing, next}: the files in order. Each item has its place from 1, its name, and its path or the URL of its stream, with null for the other. A URL has no user, password or query. The playing field is the place of the file that plays now. If that file was taken out of the playlist as it played, it is null. The next field is the place of the file that plays next, and it is null at the end. Without a playlist, items has only the file that plays.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
   ---**Play from Playlist**
   ---
-  ---Play the file at a place in the block's playlist instead, playing if this one is: in the languages picked in this one, and with its delays, unless it has its own. Nothing, if it plays it already.
+  ---Play the file at a place in the block's playlist instead of this one. If this one plays, the new one plays too. It gets the languages picked in this one and the delays of this one, unless it has its own. If the block plays it already, nothing happens.
   ---@param args plays.Block.playlist.play.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4763,7 +4763,7 @@ do
 
   ---**Add to Playlist…**
   ---
-  ---Add files to the block's playlist, the media files in folders and what playlist files list, and streams; a block playing one file alone plays them after it. With none, it asks for them.
+  ---Add files, the media files in folders, the files that playlist files list, and streams to the block's playlist. A block that plays one file alone plays them after it. With no paths, Plays asks for them.
   ---@param args? plays.Block.playlist.add.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4771,7 +4771,7 @@ do
 
   ---**Take Out of Playlist**
   ---
-  ---Take a file out of the block's playlist. The one it plays plays on, out of it, and the playlist goes on from where it was once it ends.
+  ---Take a file out of the block's playlist. If it is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
   ---@param args plays.Block.playlist.remove.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4779,7 +4779,7 @@ do
 
   ---**Save Playlist…**
   ---
-  ---Save the block's playlist, or the one it plays, as an M3U playlist file, to open later: each file by its path from the playlist's folder, where it's on the same disk, each stream by its URL. With no path, it asks where.
+  ---Save the block's playlist, or the one file that it plays, as an M3U playlist file to open later. A file on the same disk is kept by its path from the folder of the playlist file. A stream is kept by its URL. With no path, Plays asks where to save it.
   ---@param args? plays.Block.playlist.save.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4792,21 +4792,21 @@ do
 
   ---**Show/Hide Playlist Window**
   ---
-  ---Show the files the block plays one after another in a window of its own, beside the one it's in, to play one, move them, add files, take them out and save them; or close it.
+  ---Show the files that the block plays one after another in a separate window beside its own window, or close that window. There, you can play a file, move files, add files, take them out and save them.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Playlist Window**
   ---
-  ---Show the files the block plays one after another in a window of its own, beside the one it's in; one open comes to the front.
+  ---Show the files that the block plays one after another in a separate window beside its own window. If that window is open already, bring it to the front.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Close Playlist Window**
   ---
-  ---Close the block's playlist window, unless it's closed already.
+  ---Close the block's playlist window, unless it is closed already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4819,14 +4819,14 @@ do
 
   ---**Next Subtitles**
   ---
-  ---Show the file's next subtitles, and none after the last.
+  ---Show the next subtitles of the file. After the last subtitles, show none.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Subtitles**
   ---
-  ---Show the file's subtitles before these, the last after none.
+  ---Show the previous subtitles of the file. If none show, show the last subtitles.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
@@ -4841,7 +4841,7 @@ do
 
   ---**Add Subtitle File…**
   ---
-  ---Show the subtitles of another file, wherever it is and whatever it's called: a track of its own after the file's, picked, named as its name says, as those beside a file are. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---Show the subtitles of another file. The other file can have any name and be in any folder. Its subtitles are a new track after the tracks of the file, and Plays picks it. Plays names the track from the name of the file, as it does for subtitle files beside a file. Plays keeps it with the file, and adds it again each time the file opens. With no path, Plays asks for one.
   ---@param args? plays.Block.subtitles.add_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4849,21 +4849,21 @@ do
 
   ---**Show/Hide Subtitles**
   ---
-  ---Hide the subtitles showing, or show the ones hidden.
+  ---Hide the subtitles that show, or show the hidden ones.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Subtitles**
   ---
-  ---Show the subtitles hidden, or the file's first, unless some show already.
+  ---Show the hidden subtitles, or the first subtitles of the file, unless some show already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Subtitles**
   ---
-  ---Hide the subtitles showing, unless none show.
+  ---Hide the subtitles that show, unless none show.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4912,15 +4912,15 @@ do
 
   ---**Reset Subtitle Delay**
   ---
-  ---Show the block's subtitles at their own times again, as they're timed and with no delay.
+  ---Show the block's subtitles at their own times again, as they are timed and with no delay.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_delay() end
 
   ---**Sync Subtitles to Sound**
   ---
-  ---Fit the block's subtitles showing to where people speak in its sound: sped up or slowed down where they were timed for a video of another frame rate, then as much later or earlier as they're off, as their delay. It hears all of the sound, which takes a while. A file's subtitles, not a stream's, and not captions. Reset Subtitle Delay puts them back.
-  ---@return plays.block.subtitles.sync.Result? result {speed: {from, to} or null, delay}: where it shows them, once it's done: the frame rates they were timed for and the video's, or null as they're timed, and the delay in seconds.
+  ---Fit the subtitles that show in the block to the speech in its sound. If they were timed for a video of another frame rate, Plays speeds them up or slows them down. Then Plays moves them later or earlier by as much as they are off, as their delay. Plays listens to all of the sound, which takes a while. This works for the subtitles of a file, not of a stream, and not for captions. Reset Subtitle Delay puts them back.
+  ---@return plays.block.subtitles.sync.Result? result {speed: {from, to} or null, delay}: the new timing of the subtitles, which Plays sends once it is done. The speed has the frame rate that they were timed for and the frame rate of the video. It is null for subtitles shown as they are timed. The delay is in seconds.
   ---@return string? why Why not, if it failed.
   function node.sync() end
 end
@@ -4931,21 +4931,21 @@ do
 
   ---**Forced Subtitles Only**
   ---
-  ---Show only the forced events of the bitmap subtitles showing, such as a film's foreign lines, or all of them again.
+  ---Show only the forced events of the bitmap subtitles that show, such as the foreign lines of a film, or show all events again.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Forced Subtitles Only**
   ---
-  ---Show only the forced events of the bitmap subtitles showing, unless only those show already.
+  ---Show only the forced events of the bitmap subtitles that show, unless only those show already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Show All Subtitles**
   ---
-  ---Show all the events of the bitmap subtitles showing, unless all show already.
+  ---Show all events of the bitmap subtitles that show, unless all show already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4971,7 +4971,7 @@ do
 
   ---**Hide Top Bar**
   ---
-  ---Hide the file's name and buttons at the top of the block, unless they're hidden already.
+  ---Hide the file's name and buttons at the top of the block, unless they are hidden already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4983,21 +4983,21 @@ do
 
   ---**Show/Hide Switcher**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, or pick without it.
+  ---Show the reel over the block, or pick without it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Switcher**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, unless it shows already.
+  ---Show the reel over the block, unless it shows already. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Switcher**
   ---
-  ---Pick without the reel over the block, unless it's hidden already.
+  ---Pick without the reel over the block, unless it is hidden already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -5009,7 +5009,7 @@ do
 
   ---**Show/Hide All**
   ---
-  ---Hide every panel over the block's video while any shows, else show them all.
+  ---If any panel shows over the block's video, hide every panel. If not, show every panel.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -5036,21 +5036,21 @@ do
 
   ---**Next Video Track**
   ---
-  ---Show the file's next video track, the first after the last.
+  ---Show the next video track of the file. From the last track, go to the first track.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Video Track**
   ---
-  ---Show the file's video track before this one, the last before the first.
+  ---Show the previous video track of the file. From the first track, go to the last track.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
 
   ---**Pick Video Track**
   ---
-  ---Show one of the file's video tracks.
+  ---Show one of the video tracks of the file.
   ---@param args plays.Block.video.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5079,28 +5079,28 @@ do
 
   ---**Flip Vertically**
   ---
-  ---Turn the picture upside down, mirrored.
+  ---Turn the picture upside down as a mirror image.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.flip_vertically() end
 
   ---**Next Aspect Ratio**
   ---
-  ---Show the picture at the next aspect ratio, then as the file is.
+  ---Show the picture at the next aspect ratio. From the last one, go to the aspect ratio of the file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio() end
 
   ---**Previous Aspect Ratio**
   ---
-  ---Show the picture at the aspect ratio before this one, as the file is before the first.
+  ---Show the picture at the previous aspect ratio. From the first one, go to the aspect ratio of the file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_aspect_ratio() end
 
   ---**Aspect Ratio**
   ---
-  ---Show the picture at an aspect ratio, or as the file is.
+  ---Show the picture at an aspect ratio, or at the aspect ratio of the file.
   ---@param args? plays.Block.video.set_aspect_ratio.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5108,21 +5108,21 @@ do
 
   ---**Next Crop**
   ---
-  ---Crop the picture to the next shape, then not at all.
+  ---Crop the picture to the next shape. From the last shape, remove the crop.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop() end
 
   ---**Previous Crop**
   ---
-  ---Crop the picture to the shape before this one, not at all before the first.
+  ---Crop the picture to the previous shape. From the first shape, remove the crop.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_crop() end
 
   ---**Crop**
   ---
-  ---Crop the picture to a shape, or not at all.
+  ---Crop the picture to a shape, or remove the crop.
   ---@param args? plays.Block.video.set_crop.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5130,35 +5130,35 @@ do
 
   ---**Reset Picture**
   ---
-  ---Show the picture as the file is: not turned, flipped, reshaped or cropped, and fitted or filling the block as Settings say.
+  ---Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
 
   ---**Take Screenshot**
   ---
-  ---Save the frame showing as a file, and say where it went.
+  ---Save the frame that shows now as a file, and tell where the file is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
 
   ---**Next Tone Mapping**
   ---
-  ---Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.
+  ---Fit HDR to the screen with the next curve: Auto, then each curve in Plays in turn.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_tone_mapping() end
 
   ---**Previous Tone Mapping**
   ---
-  ---Fit HDR to the screen by the curve before: Plays' in turn back to Auto.
+  ---Fit HDR to the screen with the previous curve: each curve in Plays in reverse order, then Auto.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_tone_mapping() end
 
   ---**Tone Mapping**
   ---
-  ---Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+  ---Fit HDR to the screen with the curves that the video has, or with one of the curves in Plays.
   ---@param args plays.Block.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5166,21 +5166,21 @@ do
 
   ---**Next Upscaling**
   ---
-  ---Scale the picture up the next way where it's drawn bigger than the video: smooth, sharp, then nearest, smooth again after.
+  ---When the picture shows larger than the video, scale it up the next way: smooth, sharp, then nearest, then smooth again.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_upscaling() end
 
   ---**Previous Upscaling**
   ---
-  ---Scale the picture up the way before where it's drawn bigger than the video: nearest, sharp, then smooth, nearest again after.
+  ---When the picture shows larger than the video, scale it up the previous way: nearest, sharp, then smooth, then nearest again.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_upscaling() end
 
   ---**Upscaling**
   ---
-  ---Scale the picture up where it's drawn bigger than the video: smoothly, or each of its pixels a block, as pixel art wants.
+  ---When the picture shows larger than the video, scale it up smoothly, or show each video pixel as a block for pixel art.
   ---@param args plays.Block.video.set_upscaling.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5188,21 +5188,21 @@ do
 
   ---**Next Deblocking**
   ---
-  ---Smooth the edges of the video's blocks the next way: off, light, then strong, off again after.
+  ---Smooth the edges of the blocks in the video the next way: off, light, then strong, then off again.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_deblocking() end
 
   ---**Previous Deblocking**
   ---
-  ---Smooth the edges of the video's blocks the way before: strong, light, then off, strong again after.
+  ---Smooth the edges of the blocks in the video the previous way: strong, light, then off, then strong again.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_deblocking() end
 
   ---**Deblocking**
   ---
-  ---Smooth the edges of the blocks older video shows at low bitrates, lightly or strongly, or not at all.
+  ---Smooth the edges of the blocks that older video shows at low bitrates: lightly, strongly, or not at all.
   ---@param args plays.Block.video.set_deblocking.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5215,21 +5215,21 @@ do
 
   ---**Deinterlace**
   ---
-  ---Show video made for TV a frame each field, as it moves, without combed lines; or each frame as it is.
+  ---Show video made for TV as one frame for each field, so that it moves without combed lines. Or show each frame as it is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Start Deinterlacing**
   ---
-  ---Show video made for TV a frame each field, unless it shows so already.
+  ---Show video made for TV as one frame for each field, unless it shows that way already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Stop Deinterlacing**
   ---
-  ---Show each frame of the video as it is, unless it shows so already.
+  ---Show each frame of the video as it is, unless it shows that way already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -5313,42 +5313,42 @@ do
 
   ---**Inspect Block**
   ---
-  ---Say all about the block: what it plays, where it is, and how it's set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, the subtitles' speed by the frame rates they were timed for and the video's, null as they're timed, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---Tell all about the block: what it plays, where it is, and how it is set to play.
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
   ---**Go to Block**
   ---
-  ---Put the block in front, keys going to it, and bring its window to the front.
+  ---Put the block in front so that keys go to it, and bring its window to the front.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.focus() end
 
   ---**Close Block**
   ---
-  ---Close the block's file. The window stays, empty after the last, unless Plays runs on with no window, as Settings say: then it closes with the last.
+  ---Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close() end
 
   ---**Close Other Files**
   ---
-  ---Close every file in the window but the block's.
+  ---Close every file in the window except the block's file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close_others() end
 
   ---**Maximize Block**
   ---
-  ---Fill the window with the block, or show every block again; a window's only block fills the screen instead.
+  ---Fill the window with the block, or show every block again. If the block is the only one in its window, it fills the screen instead.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.zoom() end
 
   ---**Rename Block…**
   ---
-  ---Label the block: its header shows the label in place of the file's name, and it can be named by it. A blank one takes the label away; with none given, the window asks for one.
+  ---Label the block. Its header shows the label in place of the file's name, and you can name the block by it. A blank label removes the label, and no label at all makes the window ask for one.
   ---@param args? plays.Block.rename.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5356,7 +5356,7 @@ do
 
   ---**Move Block To**
   ---
-  ---Put the block in another place in its window's grid, the blocks between moving over.
+  ---Put the block in another place in its window's grid. The blocks between move over.
   ---@param args plays.Block.move.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5364,7 +5364,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on a side of another, in its window or another, splitting that one's cell, as dragging it near that one's edge does. The blocks are arranged so from then on: a file opened in the window splits the last block's cell along its longer side, and the rest take a block's room once it's gone. Each block has a cell as big as every other's, at least, however often they're moved.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
   ---@param args plays.Block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5372,7 +5372,7 @@ do
 
   ---**Swap Block With**
   ---
-  ---Put the block in another's place, and that one in its, in its window or another, as dragging it onto the middle of that one does.
+  ---Put the block in the place of another block, and that block in its place, in its window or another window. Dragging the block onto the middle of the other block does the same.
   ---@param args plays.Block.swap.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5380,7 +5380,7 @@ do
 
   ---**Move Block to Window**
   ---
-  ---Move the block to another window, last there, where it plays on.
+  ---Move the block to the last place in another window, where it continues to play.
   ---@param args plays.Block.move_to_window.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5388,28 +5388,28 @@ do
 
   ---**Move Block to New Window**
   ---
-  ---Move the block to a window of its own beside this one, where it plays on.
+  ---Move the block to a window of its own beside this one, where it continues to play.
   ---@return plays.block.move_to_new_window.Result? result {window}: the new window's id.
   ---@return string? why Why not, if it failed.
   function node.move_to_new_window() end
 
   ---**Copy File Path**
   ---
-  ---Copy the path of the block's file, or the URL of its stream; hands back what was copied.
-  ---@return any? result The path or URL copied.
+  ---Copy the path of the block's file, or the URL of its stream, and return it.
+  ---@return any? result The copied path or URL.
   ---@return string? why Why not, if it failed.
   function node.copy_path() end
 
   ---**Copy Current Time**
   ---
-  ---Copy where the block's file is, as its bar shows it, such as 1:23:45; hands back what was copied.
-  ---@return any? result The time copied, such as 1:23:45.
+  ---Copy the time of the block's file as its bar shows it, such as 1:23:45, and return it.
+  ---@return any? result The copied time, such as 1:23:45.
   ---@return string? why Why not, if it failed.
   function node.copy_time() end
 
   ---**Show Panels**
   ---
-  ---Show the panels named over the block's video, and hide the rest.
+  ---Show the named panels over the block's video, and hide the other panels.
   ---@param args plays.Block.set_ui.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5471,9 +5471,9 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one. The first opened in a window is in front there, keys going to it.
+  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
   ---@param args plays.Window.app.open.Args
-  ---@return plays.app.open.Result? result {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
+  ---@return plays.app.open.Result? result {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
   ---@return string? why Why not, if it failed.
   function node.open(args) end
 end
@@ -5485,21 +5485,21 @@ do
 
   ---**Volume Up in Window**
   ---
-  ---Turn every file in the window up, each from its own volume, unmuting it.
+  ---Turn up the volume of every file in the window, and unmute each one. Each volume goes up from its own level.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.volume_up() end
 
   ---**Volume Down in Window**
   ---
-  ---Turn every file in the window down, each from its own volume.
+  ---Turn down the volume of every file in the window. Each volume goes down from its own level.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.volume_down() end
 
   ---**Set Volume in Window**
   ---
-  ---Set the volume of every file in the window, unmuting them unless it's none.
+  ---Set the volume of every file in the window. If the volume is more than 0, also unmute the files.
   ---@param args plays.Window.audio.set_volume.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5507,21 +5507,21 @@ do
 
   ---**Next Audio Track in Window**
   ---
-  ---Play the next audio track of every file in the window, the first after the last.
+  ---Play the next audio track of every file in the window. From the last track, go to the first.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Audio Track in Window**
   ---
-  ---Play the audio track before this one of every file in the window, the last before the first.
+  ---Play the previous audio track of every file in the window. From the first track, go to the last.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
 
   ---**Pick Audio Track in Window**
   ---
-  ---Play an audio track of every file in the window that has it.
+  ---Play an audio track in every file in the window that has that track.
   ---@param args plays.Window.audio.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5555,7 +5555,7 @@ do
 
   ---**Mute/Unmute in Window**
   ---
-  ---Mute every file in the window if any plays its sound, else unmute them all.
+  ---If any of the files in the window plays its sound, mute them all. If not, unmute them all.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -5583,28 +5583,28 @@ do
 
   ---**List Blocks**
   ---
-  ---List the blocks in the window, in the grid's order.
-  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, front}]: each block's id and label (or null), its file's name, the file's path or the stream's URL (without a user, password or query; the other null), whether it plays, whether its file has opened, why it couldn't open or play on (or null: still opening, if it hasn't opened), its place from 1, and whether keys go to it.
+  ---List the blocks in the window, in the order of the grid.
+  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, and whether keys go to it.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
   ---**Close All Files**
   ---
-  ---Close every file in the window. The window stays, empty, unless Plays runs on with no window, as Settings say: then it closes too.
+  ---Close every file in the window. The window stays open and empty. If Settings let Plays keep running with no window open, the window closes too.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close_all() end
 
   ---**Go Back One Block**
   ---
-  ---Send keys to the block clicked or gone to before the one they go to; again, the one before that, and so on, until something else is done.
+  ---Send keys to the block that you clicked or went to before the one that they go to now. Run it again to go to the one before that, and so on, until you do something else.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.back() end
 
   ---**Go to Recent Block**
   ---
-  ---Send keys to the block clicked or gone to last but the one they go to; again, back to that one.
+  ---Send keys to the last block that you clicked or went to before the one that they go to now. Run it again to switch back.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.recent() end
@@ -5616,42 +5616,42 @@ do
 
   ---**Focus Block to the Left**
   ---
-  ---Send keys to the block left of the one they go to.
+  ---Send keys to the block to the left of the one that they go to now.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.left() end
 
   ---**Focus Block to the Right**
   ---
-  ---Send keys to the block right of the one they go to.
+  ---Send keys to the block to the right of the one that they go to now.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.right() end
 
   ---**Focus Block Above**
   ---
-  ---Send keys to the block above the one they go to.
+  ---Send keys to the block above the one that they go to now.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.up() end
 
   ---**Focus Block Below**
   ---
-  ---Send keys to the block below the one they go to.
+  ---Send keys to the block below the one that they go to now.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.down() end
 
   ---**Focus Previous Block**
   ---
-  ---Send keys to the block before the one they go to, the last before the first.
+  ---Send keys to the block before the one that they go to now. From the first block, keys go to the last one.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous() end
 
   ---**Focus Next Block**
   ---
-  ---Send keys to the block after the one they go to, the first after the last.
+  ---Send keys to the block after the one that they go to now. From the last block, keys go to the first one.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next() end
@@ -5663,28 +5663,28 @@ do
 
   ---**Move Block Left**
   ---
-  ---Swap the block keys go to with the one to its left.
+  ---Swap the block that keys go to with the one to its left.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.left() end
 
   ---**Move Block Right**
   ---
-  ---Swap the block keys go to with the one to its right.
+  ---Swap the block that keys go to with the one to its right.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.right() end
 
   ---**Move Block Up**
   ---
-  ---Swap the block keys go to with the one above it.
+  ---Swap the block that keys go to with the one above it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.up() end
 
   ---**Move Block Down**
   ---
-  ---Swap the block keys go to with the one below it.
+  ---Swap the block that keys go to with the one below it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.down() end
@@ -5696,21 +5696,21 @@ do
 
   ---**Show/Hide Controls in Window**
   ---
-  ---Show the seek bar and buttons at the bottom of each block in the window, and those opened in it, or hide them.
+  ---Show the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it, or hide them.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Controls in Window**
   ---
-  ---Show the seek bar and buttons at the bottom of each block in the window, and those opened in it.
+  ---Show the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Controls in Window**
   ---
-  ---Hide the seek bar and buttons at the bottom of each block in the window, and those opened in it.
+  ---Hide the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -5719,14 +5719,14 @@ end
 do
   ---**Fit or Fill in Window**
   ---
-  ---Fit the whole picture of every file in the window in its block, or fill each block with it, cropping its edges.
+  ---Fit the whole picture of every file in the window in its block, or fill each block with its picture and crop the edges.
   ---@class plays.Window.fit
   ---@overload fun(args: plays.Window.fit.Args): true?, string?
   local node = {}
 
   ---**Fit/Fill in Window**
   ---
-  ---Fill every block in the window with its picture, cropping its edges, unless all do already; else show each whole.
+  ---Fill every block in the window with its picture and crop the edges, unless all blocks do so already. If they do, show each picture whole.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -5738,7 +5738,7 @@ do
 
   ---**Full Screen**
   ---
-  ---Show the window full screen, or as it was again.
+  ---Show the window full screen, or show it as it was before.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -5761,21 +5761,21 @@ end
 do
   ---**Move Window To**
   ---
-  ---Give the window another number, from 1, which ⌘1 to ⌘9 go to it by: the windows between move up or down one.
+  ---Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the windows between move up or down by one.
   ---@class plays.Window.move
   ---@overload fun(args: plays.Window.move.Args): true?, string?
   local node = {}
 
   ---**Move Window Backward**
   ---
-  ---Give the window the number before its own, the window there taking its own.
+  ---Give the window the number before its own. The window with that number takes its old number.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.backward() end
 
   ---**Move Window Forward**
   ---
-  ---Give the window the number after its own, the window there taking its own.
+  ---Give the window the number after its own. The window with that number takes its old number.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.forward() end
@@ -5787,21 +5787,21 @@ do
 
   ---**Show/Hide Notes in Window**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over each block in the window, and those opened in it, or not. Notes on what's wrong still show.
+  ---Show notes on what a shortcut changed, such as the volume, over each block in the window and blocks opened in it, or hide them. Notes on what is wrong still show.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Notes in Window**
   ---
-  ---Show notes on what a shortcut changed, like the volume, over each block in the window, and those opened in it.
+  ---Show notes on what a shortcut changed, such as the volume, over each block in the window and blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Notes in Window**
   ---
-  ---Hide notes on what a shortcut changed over each block in the window, and those opened in it. Notes on what's wrong still show.
+  ---Hide notes on what a shortcut changed over each block in the window and blocks opened in it. Notes on what is wrong still show.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -5814,7 +5814,7 @@ do
 
   ---**Play/Pause in Window**
   ---
-  ---Pause every file in the window if any plays, else play them all.
+  ---If any of the files in the window plays, pause them all. If not, play them all.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.play_pause() end
@@ -5835,7 +5835,7 @@ do
 
   ---**Seek To in Window**
   ---
-  ---Play every file in the window from a time in it.
+  ---Play every file in the window from a time in the file.
   ---@param args plays.Window.playback.seek.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5878,14 +5878,14 @@ do
 
   ---**Previous Chapter in Window**
   ---
-  ---Play every file in the window from the start of its chapter, or of the one before near its start.
+  ---Play every file in the window from the start of its chapter. If a file is near the start of its chapter, play it from the start of the chapter before.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_chapter() end
 
   ---**Go to Chapter in Window**
   ---
-  ---Play every file in the window that has a chapter from its start.
+  ---Play each file in the window that has the chapter, from the start of that chapter.
   ---@param args plays.Window.playback.go_to_chapter.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5907,21 +5907,21 @@ do
 
   ---**Previous File in Window**
   ---
-  ---Play the file before each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+  ---For every file in the window, play the file before it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_file() end
 
   ---**Next File in Window**
   ---
-  ---Play the file after each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+  ---For every file in the window, play the file after it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_file() end
 
   ---**Play File Instead in Window**
   ---
-  ---Play another file instead of every file in the window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+  ---Play another file instead of every file in the window. In each block, the new file plays at the volume of the old file, muted and looping as the old file is. It plays in the languages picked in the old file, and with the delays of the old file, unless it has delays of its own. If the old file plays, the new file plays too.
   ---@param args plays.Window.playback.play_file.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5929,14 +5929,14 @@ do
 
   ---**Faster in Window**
   ---
-  ---Play every file in the window at the next speed up from its own, its sound at the same pitch.
+  ---Play every file in the window at the next higher speed from its current one, with its sound at the same pitch.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.faster() end
 
   ---**Slower in Window**
   ---
-  ---Play every file in the window at the next speed down from its own, its sound at the same pitch.
+  ---Play every file in the window at the next lower speed from its current one, with its sound at the same pitch.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.slower() end
@@ -5950,7 +5950,7 @@ do
 
   ---**Speed in Window**
   ---
-  ---Play every file in the window faster or slower, its sound at the same pitch.
+  ---Play every file in the window faster or slower, with its sound at the same pitch.
   ---@param args plays.Window.playback.set_speed.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5963,7 +5963,7 @@ do
 
   ---**Loop in Window**
   ---
-  ---Play every file in the window again from the start at its end, unless all do already; else stop them all at their end.
+  ---Play every file in the window again from the start at its end, unless all of them loop already. If they do, stop them all at their end.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -5990,21 +5990,21 @@ do
 
   ---**Next Subtitles in Window**
   ---
-  ---Show the next subtitles of every file in the window, and none after the last.
+  ---Show the next subtitles of every file in the window. After the last subtitles, show none.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Subtitles in Window**
   ---
-  ---Show the subtitles before these of every file in the window, the last after none.
+  ---Show the previous subtitles of every file in the window. If none show, show the last subtitles.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
 
   ---**Pick Subtitles in Window**
   ---
-  ---Show subtitles of every file in the window that has them, or none.
+  ---Show subtitles in every file in the window that has them, or show none.
   ---@param args? plays.Window.subtitles.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6012,14 +6012,14 @@ do
 
   ---**Show/Hide Subtitles in Window**
   ---
-  ---Hide the subtitles of every file in the window if each that has some shows them, else show them in all.
+  ---If each of the files in the window that has subtitles shows them, hide the subtitles in all of them. If not, show the subtitles in all of them.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Subtitles in Window**
   ---
-  ---Show the subtitles hidden, or the first, of every file in the window.
+  ---Show the hidden subtitles, or the first subtitles, of every file in the window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
@@ -6059,21 +6059,21 @@ do
 
   ---**Forced Subtitles Only in Window**
   ---
-  ---Show only the forced events of the bitmap subtitles showing in every file in the window if each shows all of them, else all of them in each.
+  ---If each of the files in the window shows all events of its bitmap subtitles, show only the forced events in all of them. If not, show all events in each one.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Forced Subtitles Only in Window**
   ---
-  ---Show only the forced events of the bitmap subtitles showing in every file in the window.
+  ---Show only the forced events of the bitmap subtitles that show in every file in the window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Show All Subtitles in Window**
   ---
-  ---Show all the events of the bitmap subtitles showing in every file in the window.
+  ---Show all events of the bitmap subtitles that show in every file in the window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -6085,21 +6085,21 @@ do
 
   ---**Show/Hide Top Bar in Window**
   ---
-  ---Show the file's name and buttons at the top of each block in the window, and those opened in it, or hide them.
+  ---Show the file's name and buttons at the top of each block in the window, and of blocks opened in it, or hide them.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Top Bar in Window**
   ---
-  ---Show the file's name and buttons at the top of each block in the window, and those opened in it.
+  ---Show the file's name and buttons at the top of each block in the window, and of blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Top Bar in Window**
   ---
-  ---Hide the file's name and buttons at the top of each block in the window, and those opened in it.
+  ---Hide the file's name and buttons at the top of each block in the window, and of blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -6111,21 +6111,21 @@ do
 
   ---**Show/Hide Switcher in Window**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it, or pick without it.
+  ---Show the reel over each block in the window, and over blocks opened in it, or pick without it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Switcher in Window**
   ---
-  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it.
+  ---Show the reel over each block in the window, and over blocks opened in it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide Switcher in Window**
   ---
-  ---Pick without the reel in each block in the window, and those opened in it.
+  ---Pick without the reel in each block in the window, and in blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -6137,21 +6137,21 @@ do
 
   ---**Show/Hide All in Window**
   ---
-  ---Hide every panel over the video in each block in the window while the window shows any, else show them all.
+  ---If the window shows any panel over the video, hide every panel over the video in each of its blocks. If not, show them all.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show All in Window**
   ---
-  ---Show every panel over the video in each block in the window, and those opened in it.
+  ---Show every panel over the video in each block in the window, and in blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Hide All in Window**
   ---
-  ---Hide every panel over the video in each block in the window, and those opened in it.
+  ---Hide every panel over the video in each block in the window, and in blocks opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -6164,21 +6164,21 @@ do
 
   ---**Next Video Track in Window**
   ---
-  ---Show the next video track of every file in the window, the first after the last.
+  ---Show the next video track of every file in the window. From the last track, go to the first track.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
   ---**Previous Video Track in Window**
   ---
-  ---Show the video track before this one of every file in the window, the last before the first.
+  ---Show the previous video track of every file in the window. From the first track, go to the last track.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_track() end
 
   ---**Pick Video Track in Window**
   ---
-  ---Show a video track of every file in the window that has it.
+  ---Show a video track in every file in the window that has that track.
   ---@param args plays.Window.video.select_track.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6207,28 +6207,28 @@ do
 
   ---**Flip Vertically in Window**
   ---
-  ---Turn the picture of every file in the window upside down, mirrored.
+  ---Turn the picture of every file in the window upside down as a mirror image.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.flip_vertically() end
 
   ---**Next Aspect Ratio in Window**
   ---
-  ---Show the picture of every file in the window at its next aspect ratio, then as the file is.
+  ---Show the picture of every file in the window at its next aspect ratio. From the last one, go to the aspect ratio of the file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio() end
 
   ---**Previous Aspect Ratio in Window**
   ---
-  ---Show the picture of every file in the window at the aspect ratio before its own, as the file is before the first.
+  ---Show the picture of every file in the window at its previous aspect ratio. From the first one, go to the aspect ratio of the file.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_aspect_ratio() end
 
   ---**Aspect Ratio in Window**
   ---
-  ---Show the picture of every file in the window at an aspect ratio, or as the file is.
+  ---Show the picture of every file in the window at an aspect ratio, or at the aspect ratio of the file.
   ---@param args? plays.Window.video.set_aspect_ratio.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6236,21 +6236,21 @@ do
 
   ---**Next Crop in Window**
   ---
-  ---Crop the picture of every file in the window to its next shape, then not at all.
+  ---Crop the picture of every file in the window to its next shape. From the last shape, remove the crop.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop() end
 
   ---**Previous Crop in Window**
   ---
-  ---Crop the picture of every file in the window to the shape before its own, not at all before the first.
+  ---Crop the picture of every file in the window to its previous shape. From the first shape, remove the crop.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_crop() end
 
   ---**Crop in Window**
   ---
-  ---Crop the picture of every file in the window to a shape, or not at all.
+  ---Crop the picture of every file in the window to a shape, or remove the crop.
   ---@param args? plays.Window.video.set_crop.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6258,35 +6258,35 @@ do
 
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
+  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
 
   ---**Take Screenshot in Window**
   ---
-  ---Save the frame showing in every file in the window as a file, and say where each went.
+  ---Save the frame that shows now in every file in the window as a file, and tell where each file is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
 
   ---**Next Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its next curve.
+  ---Fit the HDR of every file in the window to the screen with its next curve.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_tone_mapping() end
 
   ---**Previous Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its curve before.
+  ---Fit the HDR of every file in the window to the screen with its previous curve.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_tone_mapping() end
 
   ---**Tone Mapping in Window**
   ---
-  ---Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---Fit the HDR of every file in the window to the screen. Use the curves that its video has, or one of the curves in Plays.
   ---@param args plays.Window.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6294,21 +6294,21 @@ do
 
   ---**Next Upscaling in Window**
   ---
-  ---Scale the picture of every file in the window up its next way.
+  ---Scale up the picture of every file in the window the next way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_upscaling() end
 
   ---**Previous Upscaling in Window**
   ---
-  ---Scale the picture of every file in the window up its way before.
+  ---Scale up the picture of every file in the window the previous way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_upscaling() end
 
   ---**Upscaling in Window**
   ---
-  ---Scale the picture of every file in the window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+  ---When a picture in the window shows larger than its video, scale it up smoothly, or show each video pixel as a block.
   ---@param args plays.Window.video.set_upscaling.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6316,21 +6316,21 @@ do
 
   ---**Next Deblocking in Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in the window its next way.
+  ---Smooth the edges of the blocks in the video of every file in the window the next way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_deblocking() end
 
   ---**Previous Deblocking in Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in the window its way before.
+  ---Smooth the edges of the blocks in the video of every file in the window the previous way.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.previous_deblocking() end
 
   ---**Deblocking in Window**
   ---
-  ---Smooth the edges of the blocks of every file's video in the window, lightly or strongly, or not at all.
+  ---Smooth the edges of the blocks in the video of every file in the window: lightly, strongly, or not at all.
   ---@param args plays.Window.video.set_deblocking.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6343,14 +6343,14 @@ do
 
   ---**Deinterlace in Window**
   ---
-  ---Show the video of every file in the window a frame each field, unless all do already; else each frame as it is.
+  ---Show the video of every file in the window as one frame for each field, unless all files show it that way already. If they do, show each frame as it is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Start Deinterlacing in Window**
   ---
-  ---Show the video of every file in the window a frame each field.
+  ---Show the video of every file in the window as one frame for each field.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
@@ -6369,21 +6369,21 @@ do
 
   ---**Video Only**
   ---
-  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize; or show them again, and give that height back.
+  ---Show only the window's video, or show the rest again. This hides every panel over the video, the window's own buttons whatever they are set to show, and any toolbar. If the window is free to resize, it gets shorter by the height of the toolbar, and gets that height back with the rest.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Video Only**
   ---
-  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize.
+  ---Show only the window's video, unless it does so already. This hides every panel over the video, the window's own buttons whatever they are set to show, and any toolbar. If the window is free to resize, it gets shorter by the height of the toolbar.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Show More Than Video**
   ---
-  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only, and a toolbar, giving back the height it took.
+  ---After Video Only, show the panels over the window's video, its own buttons as they are set to show, and any toolbar again. The window gets back the height that the toolbar took.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -6444,56 +6444,56 @@ do
 
   ---**Inspect Window**
   ---
-  ---Say all about the window: where it is, how it shows and its blocks.
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, how they were put beside each other (a block's id, {row: [...]} of those side by side or {column: [...]} of those one over another, null for room left; none while they're in rows as Settings' columns say), where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---Tell all about the window: where it is, how it shows, and its blocks.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window, a new one if there's none.
+  ---Choose files or folders to play in the window. If there is no window, they play in a new one.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_files() end
 
   ---**Open URL…**
   ---
-  ---Type the URL of a stream to play in the window, a new one if there's none.
+  ---Type the URL of a stream to play in the window. If there is no window, it plays in a new one.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_url() end
 
   ---**Command Palette…**
   ---
-  ---List every command that can run in the window, to find one by name and run it, picking or typing what it takes.
+  ---List every command that can run in the window, to find one by name and run it. You pick or type what it takes.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.command_palette() end
 
   ---**Go to…**
   ---
-  ---List the windows, their blocks, the files in the front block's folder and those played lately, to find one by name and go there: bring it to the front, play the file in the block, or open it.
+  ---List the windows, their blocks, the files in the front block's folder and the files played lately. Find one by name to go there: bring it to the front, play the file in the block, or open it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.go_to() end
 
   ---**Close Window**
   ---
-  ---Close the window and the files in it; with none named, the window in front, Settings, About and a block's console window too.
+  ---Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About or a block's console window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close() end
 
   ---**Close Other Windows**
   ---
-  ---Close every player window but this one, and the files in them.
+  ---Close every player window except this one, and the files in them.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close_others() end
 
   ---**Rename Window…**
   ---
-  ---Label the window: its title shows the label, and it can be named by it. A blank one takes the label away; with none given, the window asks for one.
+  ---Label the window. Its title shows the label, and you can name the window by it. A blank label removes the label, and no label at all makes the window ask for one.
   ---@param args? plays.Window.rename.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6501,21 +6501,21 @@ do
 
   ---**Go to Window**
   ---
-  ---Bring the window to the front. ⌘1 to ⌘9 go to the first nine, by their numbers.
+  ---Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.focus() end
 
   ---**Match Video Size**
   ---
-  ---Size the window for its videos to show at their own size, as far as the screen allows.
+  ---Size the window so that its videos show at their own size, as far as the screen allows.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.match_video_size() end
 
   ---**Show on Screen**
   ---
-  ---Show the window full screen on a screen, coming back where it was once it leaves full screen there.
+  ---Show the window full screen on a screen. After it leaves full screen there, it comes back to where it was.
   ---@param args plays.Window.show_on_screen.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6523,7 +6523,7 @@ do
 
   ---**Show Panels in Window**
   ---
-  ---Show the panels named over the video in each block in the window, and those opened in it, and hide the rest.
+  ---Show the named panels over the video in each block in the window, and in blocks opened in it. Hide the other panels.
   ---@param args plays.Window.set_ui.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6770,23 +6770,23 @@ end
 ---@field shown any
 
 ---@class plays.Window.app.open.Args
----@field urls string[] Each a file's or folder's path, a file:// URL, or a stream's URL. From where the script runs, or from `~`.
----@field autoplay? boolean Whether each plays as it opens, or opens paused: as Settings say if not given.
----@field several_files? "together"|"playlist"|"windows" Several, or a folder's, each in a block of its own (together), in one playing them one after another (playlist), or each in a window of its own (windows): as Settings say if not given.
----@field kind? "video"|"audio" Only the video files in folders, or only the sound files: all their media files if not given.
+---@field urls string[] Each is the path of a file or folder, a file:// URL, or the URL of a stream. From where the script runs, or from `~`.
+---@field autoplay? boolean Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
+---@field several_files? "together"|"playlist"|"windows" How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+---@field kind? "video"|"audio" Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
 
 ---@class plays.app.open.Args: plays.Window.app.open.Args, plays.OnWindow
 
 ---@class plays.app.fit.Args
----@field fit "fit"|"fill" `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+---@field fit "fit"|"fill" `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
 
 ---@class plays.Window.rename.Args
----@field label? string What to call it; no two windows are called the same.
+---@field label? string The label, which no other window can have.
 
 ---@class plays.window.rename.Args: plays.Window.rename.Args, plays.OnWindow
 
 ---@class plays.Window.move.Args
----@field position integer Its number. At least 1.
+---@field position integer The new number of the window. At least 1.
 
 ---@class plays.window.move.Args: plays.Window.move.Args, plays.OnWindow
 
@@ -6796,58 +6796,58 @@ end
 ---@class plays.window.show_on_screen.Args: plays.Window.show_on_screen.Args, plays.OnWindow
 
 ---@class plays.Window.set_ui.Args
----@field visible ("controls"|"top_bar"|"track_switcher"|"notes")[] The panels to show; those not named hide.
+---@field visible ("controls"|"top_bar"|"track_switcher"|"notes")[] The panels to show. The panels that you do not name hide.
 
 ---@class plays.window.set_ui.Args: plays.Window.set_ui.Args, plays.OnWindow
 
 ---@class plays.Window.fit.Args
----@field fit "fit"|"fill" `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+---@field fit "fit"|"fill" `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
 
 ---@class plays.window.fit.Args: plays.Window.fit.Args, plays.OnWindow
 
 ---@class plays.Block.rename.Args
----@field label? string What to call it; no two blocks are called the same, in whichever windows.
+---@field label? string The label, which no other block in any window can have.
 
 ---@class plays.block.rename.Args: plays.Block.rename.Args, plays.OnBlock
 
 ---@class plays.Block.move.Args
----@field position integer Where, from 1, the first block's place. At least 1.
+---@field position integer The place to put it, where 1 is the place of the first block. At least 1.
 
 ---@class plays.block.move.Args: plays.Block.move.Args, plays.OnBlock
 
 ---@class plays.Block.place.Args
----@field beside string The block: its id or label, in whichever window, or its place, from 1, in the window in front.
----@field side "left"|"right"|"above"|"below" Which side of it.
+---@field beside string The block, by its id or label in any window, or by its place from 1 in the window in front.
+---@field side "left"|"right"|"above"|"below" The side of that block.
 
 ---@class plays.block.place.Args: plays.Block.place.Args, plays.OnBlock
 
 ---@class plays.Block.swap.Args
----@field with string The other block: its id or label, in whichever window, or its place, from 1, in the window in front.
+---@field with string The other block, by its id or label in any window, or by its place from 1 in the window in front.
 
 ---@class plays.block.swap.Args: plays.Block.swap.Args, plays.OnBlock
 
 ---@class plays.Block.move_to_window.Args
----@field window string The window's id, its label, or its number, from 1.
+---@field window string The id or label of the window, or its number from 1.
 
 ---@class plays.block.move_to_window.Args: plays.Block.move_to_window.Args, plays.OnBlock
 
 ---@class plays.Block.set_ui.Args
----@field visible ("controls"|"top_bar"|"track_switcher"|"notes")[] The panels to show; those not named hide.
+---@field visible ("controls"|"top_bar"|"track_switcher"|"notes")[] The panels to show. The panels that you do not name hide.
 
 ---@class plays.block.set_ui.Args: plays.Block.set_ui.Args, plays.OnBlock
 
 ---@class plays.Block.fit.Args
----@field fit "fit"|"fill" `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+---@field fit "fit"|"fill" `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
 
 ---@class plays.block.fit.Args: plays.Block.fit.Args, plays.OnBlock
 
 ---@class plays.Block.playback.seek.Args
----@field time number Seconds from the start; past the end is the end. At least 0.
+---@field time number Seconds from the start, where a time past the end means the end. At least 0.
 
 ---@class plays.block.playback.seek.Args: plays.Block.playback.seek.Args, plays.OnBlock
 
 ---@class plays.Block.playback.go_to_chapter.Args
----@field number integer Which chapter, from 1. At least 1.
+---@field number integer The number of the chapter, from 1. At least 1.
 
 ---@class plays.block.playback.go_to_chapter.Args: plays.Block.playback.go_to_chapter.Args, plays.OnBlock
 
@@ -6857,17 +6857,17 @@ end
 ---@class plays.block.playback.play_file.Args: plays.Block.playback.play_file.Args, plays.OnBlock
 
 ---@class plays.Block.playback.set_speed.Args
----@field speed number How fast: 1 at its own speed, 2 twice as fast, 0.5 half. From 0.25 to 4.
+---@field speed number How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast. From 0.25 to 4.
 
 ---@class plays.block.playback.set_speed.Args: plays.Block.playback.set_speed.Args, plays.OnBlock
 
 ---@class plays.Window.playback.seek.Args
----@field time number Seconds from the start; past the end is the end. At least 0.
+---@field time number Seconds from the start, where a time past the end means the end. At least 0.
 
 ---@class plays.window.playback.seek.Args: plays.Window.playback.seek.Args, plays.OnWindow
 
 ---@class plays.Window.playback.go_to_chapter.Args
----@field number integer Which chapter, from 1. At least 1.
+---@field number integer The number of the chapter, from 1. At least 1.
 
 ---@class plays.window.playback.go_to_chapter.Args: plays.Window.playback.go_to_chapter.Args, plays.OnWindow
 
@@ -6877,284 +6877,284 @@ end
 ---@class plays.window.playback.play_file.Args: plays.Window.playback.play_file.Args, plays.OnWindow
 
 ---@class plays.Window.playback.set_speed.Args
----@field speed number How fast: 1 at its own speed, 2 twice as fast, 0.5 half. From 0.25 to 4.
+---@field speed number How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast. From 0.25 to 4.
 
 ---@class plays.window.playback.set_speed.Args: plays.Window.playback.set_speed.Args, plays.OnWindow
 
 ---@class plays.app.playback.seek.Args
----@field time number Seconds from the start; past the end is the end. At least 0.
+---@field time number Seconds from the start, where a time past the end means the end. At least 0.
 
 ---@class plays.app.playback.go_to_chapter.Args
----@field number integer Which chapter, from 1. At least 1.
+---@field number integer The number of the chapter, from 1. At least 1.
 
 ---@class plays.app.playback.play_file.Args
 ---@field path string The file's full path, or its file:// URL. From where the script runs, or from `~`.
 
 ---@class plays.app.playback.set_speed.Args
----@field speed number How fast: 1 at its own speed, 2 twice as fast, 0.5 half. From 0.25 to 4.
+---@field speed number How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast. From 0.25 to 4.
 
 ---@class plays.Block.playlist.play.Args
----@field number integer Its place, from 1. At least 1.
+---@field number integer The place of the file, from 1. At least 1.
 
 ---@class plays.block.playlist.play.Args: plays.Block.playlist.play.Args, plays.OnBlock
 
 ---@class plays.Block.playlist.move.Args
----@field from integer Its place, from 1. At least 1.
----@field to integer The place it's to be in, from 1, once moved. At least 1.
+---@field from integer The place of the file, from 1. At least 1.
+---@field to integer The place of the file after the move, from 1. At least 1.
 
 ---@class plays.block.playlist.move.Args: plays.Block.playlist.move.Args, plays.OnBlock
 
 ---@class plays.Block.playlist.add.Args
----@field paths? string[] Each a file's or folder's path, a file:// URL, or a stream's URL; none, to pick them in a dialog. From where the script runs, or from `~`.
----@field at? integer The place the first is to be in, from 1: after the rest if not given. At least 1.
+---@field paths? string[] Each is the path of a file or folder, a file:// URL, or the URL of a stream. With none, you pick them in a dialog. From where the script runs, or from `~`.
+---@field at? integer The place of the first one, from 1. If it is not given, they go after the other files. At least 1.
 
 ---@class plays.block.playlist.add.Args: plays.Block.playlist.add.Args, plays.OnBlock
 
 ---@class plays.Block.playlist.remove.Args
----@field number integer Its place, from 1. At least 1.
+---@field number integer The place of the file, from 1. At least 1.
 
 ---@class plays.block.playlist.remove.Args: plays.Block.playlist.remove.Args, plays.OnBlock
 
 ---@class plays.Block.playlist.save.Args
----@field path? string Where to save it, a `.m3u8` file's path; none, to pick it in a dialog. From where the script runs, or from `~`.
+---@field path? string Where to save it, as the path of a `.m3u8` file. With none, you pick it in a dialog. From where the script runs, or from `~`.
 
 ---@class plays.block.playlist.save.Args: plays.Block.playlist.save.Args, plays.OnBlock
 
 ---@class plays.Block.audio.set_volume.Args
----@field volume number How loud, from 0 to 100. From 0 to 100.
+---@field volume number How loud the sound is, from 0 to 100. From 0 to 100.
 
 ---@class plays.block.audio.set_volume.Args: plays.Block.audio.set_volume.Args, plays.OnBlock
 
 ---@class plays.Block.audio.select_track.Args
----@field number integer Which, from 1, as the tracks menu lists them. At least 1.
+---@field number integer The number of the track, from 1, in the order of the tracks menu. At least 1.
 
 ---@class plays.block.audio.select_track.Args: plays.Block.audio.select_track.Args, plays.OnBlock
 
 ---@class plays.Block.audio.add_file.Args
----@field path? string The file's path; none, to pick it in a dialog. From where the script runs, or from `~`.
+---@field path? string The path of the file. With none, you pick the file in a dialog. From where the script runs, or from `~`.
 
 ---@class plays.block.audio.add_file.Args: plays.Block.audio.add_file.Args, plays.OnBlock
 
 ---@class plays.Window.audio.set_volume.Args
----@field volume number How loud, from 0 to 100. From 0 to 100.
+---@field volume number How loud the sound is, from 0 to 100. From 0 to 100.
 
 ---@class plays.window.audio.set_volume.Args: plays.Window.audio.set_volume.Args, plays.OnWindow
 
 ---@class plays.Window.audio.select_track.Args
----@field number integer Which, from 1, as the tracks menu lists them. At least 1.
+---@field number integer The number of the track, from 1, in the order of the tracks menu. At least 1.
 
 ---@class plays.window.audio.select_track.Args: plays.Window.audio.select_track.Args, plays.OnWindow
 
 ---@class plays.app.audio.set_volume.Args
----@field volume number How loud, from 0 to 100. From 0 to 100.
+---@field volume number How loud the sound is, from 0 to 100. From 0 to 100.
 
 ---@class plays.app.audio.select_track.Args
----@field number integer Which, from 1, as the tracks menu lists them. At least 1.
+---@field number integer The number of the track, from 1, in the order of the tracks menu. At least 1.
 
 ---@class plays.Block.subtitles.select_track.Args
----@field number? integer Which, from 1, as the tracks menu lists them; none for no subtitles. At least 1.
+---@field number? integer The number of the track, from 1, in the order of the tracks menu. Without a number, no subtitles show. At least 1.
 
 ---@class plays.block.subtitles.select_track.Args: plays.Block.subtitles.select_track.Args, plays.OnBlock
 
 ---@class plays.Block.subtitles.add_file.Args
----@field path? string The file's path; none, to pick it in a dialog. From where the script runs, or from `~`.
+---@field path? string The path of the file. With none, you pick the file in a dialog. From where the script runs, or from `~`.
 
 ---@class plays.block.subtitles.add_file.Args: plays.Block.subtitles.add_file.Args, plays.OnBlock
 
 ---@class plays.Window.subtitles.select_track.Args
----@field number? integer Which, from 1, as the tracks menu lists them; none for no subtitles. At least 1.
+---@field number? integer The number of the track, from 1, in the order of the tracks menu. Without a number, no subtitles show. At least 1.
 
 ---@class plays.window.subtitles.select_track.Args: plays.Window.subtitles.select_track.Args, plays.OnWindow
 
 ---@class plays.app.subtitles.select_track.Args
----@field number? integer Which, from 1, as the tracks menu lists them; none for no subtitles. At least 1.
+---@field number? integer The number of the track, from 1, in the order of the tracks menu. Without a number, no subtitles show. At least 1.
 
 ---@class plays.Block.video.select_track.Args
----@field number integer Which, from 1, as the tracks menu lists them. At least 1.
+---@field number integer The number of the track, from 1, in the order of the tracks menu. At least 1.
 
 ---@class plays.block.video.select_track.Args: plays.Block.video.select_track.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_aspect_ratio.Args
----@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio; none for the file's own.
+---@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio. With none, the picture has the aspect ratio of the file.
 
 ---@class plays.block.video.set_aspect_ratio.Args: plays.Block.video.set_aspect_ratio.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_crop.Args
----@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape; none for no crop.
+---@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.block.video.set_crop.Args: plays.Block.video.set_crop.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_tone_mapping.Args
----@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
+---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 
 ---@class plays.block.video.set_tone_mapping.Args: plays.Block.video.set_tone_mapping.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_upscaling.Args
----@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+---@field upscaling "smooth"|"sharp"|"nearest" `smooth` mixes the pixels of the video softly. `sharp` shows blocks whose edges span one screen pixel, so that they look even at any size. `nearest` shows blocks with hard edges.
 
 ---@class plays.block.video.set_upscaling.Args: plays.Block.video.set_upscaling.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_deblocking.Args
----@field deblocking "off"|"light"|"strong" `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+---@field deblocking "off"|"light"|"strong" `off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.
 
 ---@class plays.block.video.set_deblocking.Args: plays.Block.video.set_deblocking.Args, plays.OnBlock
 
 ---@class plays.Window.video.select_track.Args
----@field number integer Which, from 1, as the tracks menu lists them. At least 1.
+---@field number integer The number of the track, from 1, in the order of the tracks menu. At least 1.
 
 ---@class plays.window.video.select_track.Args: plays.Window.video.select_track.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_aspect_ratio.Args
----@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio; none for the file's own.
+---@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio. With none, the picture has the aspect ratio of the file.
 
 ---@class plays.window.video.set_aspect_ratio.Args: plays.Window.video.set_aspect_ratio.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_crop.Args
----@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape; none for no crop.
+---@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.window.video.set_crop.Args: plays.Window.video.set_crop.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_tone_mapping.Args
----@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
+---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 
 ---@class plays.window.video.set_tone_mapping.Args: plays.Window.video.set_tone_mapping.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_upscaling.Args
----@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+---@field upscaling "smooth"|"sharp"|"nearest" `smooth` mixes the pixels of the video softly. `sharp` shows blocks whose edges span one screen pixel, so that they look even at any size. `nearest` shows blocks with hard edges.
 
 ---@class plays.window.video.set_upscaling.Args: plays.Window.video.set_upscaling.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_deblocking.Args
----@field deblocking "off"|"light"|"strong" `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+---@field deblocking "off"|"light"|"strong" `off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.
 
 ---@class plays.window.video.set_deblocking.Args: plays.Window.video.set_deblocking.Args, plays.OnWindow
 
 ---@class plays.app.video.select_track.Args
----@field number integer Which, from 1, as the tracks menu lists them. At least 1.
+---@field number integer The number of the track, from 1, in the order of the tracks menu. At least 1.
 
 ---@class plays.app.video.set_aspect_ratio.Args
----@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio; none for the file's own.
+---@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio. With none, the picture has the aspect ratio of the file.
 
 ---@class plays.app.video.set_crop.Args
----@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape; none for no crop.
+---@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.app.video.set_tone_mapping.Args
----@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
+---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 
 ---@class plays.app.video.set_upscaling.Args
----@field upscaling "smooth"|"sharp"|"nearest" `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+---@field upscaling "smooth"|"sharp"|"nearest" `smooth` mixes the pixels of the video softly. `sharp` shows blocks whose edges span one screen pixel, so that they look even at any size. `nearest` shows blocks with hard edges.
 
 ---@class plays.app.video.set_deblocking.Args
----@field deblocking "off"|"light"|"strong" `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+---@field deblocking "off"|"light"|"strong" `off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.
 
 ---@class plays.Block.cast.to.Args
----@field device string The device's id.
----@field kind? string How it's reached, such as Chromecast, AirPlay or DLNA, for an id two share.
+---@field device string The id of the device.
+---@field kind? string How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
 
 ---@class plays.cast.to.Args: plays.Block.cast.to.Args, plays.OnBlock
 
 ---@class plays.Block.cast.pair.Args
----@field device string The device's id.
----@field kind? string How it's reached, such as Chromecast, AirPlay or DLNA, for an id two share.
+---@field device string The id of the device.
+---@field kind? string How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
 
 ---@class plays.cast.pair.Args: plays.Block.cast.pair.Args, plays.OnBlock
 
 ---@class plays.output.set_device.Args
----@field id? string The output's id; none for the system's default, or for a block, the app's output.
----@field name? string What it's called, for an output not connected now, which is waited for.
+---@field id? string The id of the output. Without it, Plays uses the default output of the system, or for a block, the output of the app.
+---@field name? string The name of the output. Give it for an output that is not connected now, and Plays waits for it.
 
 ---@class plays.Block.output.set_block_device.Args
----@field id? string The output's id; none for the system's default, or for a block, the app's output.
----@field name? string What it's called, for an output not connected now, which is waited for.
+---@field id? string The id of the output. Without it, Plays uses the default output of the system, or for a block, the output of the app.
+---@field name? string The name of the output. Give it for an output that is not connected now, and Plays waits for it.
 
 ---@class plays.output.set_block_device.Args: plays.Block.output.set_block_device.Args, plays.OnBlock
 
 ---@class plays.app.settings.get.Args
----@field key string The setting's key, its path in the settings file: autoplay, subtitles.size.
+---@field key string The key of the setting, which is its path in the settings file, for example autoplay or subtitles.size.
 
 ---@class plays.app.settings.set.Args
----@field key string The setting's key, its path in the settings file: autoplay, subtitles.size.
----@field value any What to set it to, as the settings file keeps it: true, 0.5, "dark".
+---@field key string The key of the setting, which is its path in the settings file, for example autoplay or subtitles.size.
+---@field value any The new value, as the settings file keeps it, for example true, 0.5 or "dark".
 
 ---@class plays.app.settings.reset.Args
----@field key string The setting's key, its path in the settings file: autoplay, subtitles.size.
+---@field key string The key of the setting, which is its path in the settings file, for example autoplay or subtitles.size.
 
----A command is about to run: told before anything it changes.
+---A command is about to run. Plays sends this event before the command changes anything.
 ---@class plays.Event.app.command_run
----@field command any Its id.
----@field source any Where it was run from: action (a key, a menu item, or a control that sends one), ui (a control that runs it itself), palette, or cli.
----@field args? any The arguments it was given, if any.
----@field target? any The window and the block it was aimed at, by name, if either was.
+---@field command any The id of the command.
+---@field source any Where the command was run from: action (a key, a menu item, or a control that sends an action), ui (a control that runs the command itself), palette, or cli.
+---@field args? any The arguments that the command got. Without arguments, this field is not there.
+---@field target? any The window and the block that the command was aimed at, by name. Without a window or a block, this field is not there.
 
----A client connected to the socket, as the command line does.
+---A client, such as the command line, connected to the socket.
 ---@class plays.Event.app.client_connected
----@field client_id any A number for it, which its `app.client_left` has too.
+---@field client_id any A number for the client. Its `app.client_left` event has the same number.
 
----A client went from the socket.
+---A client disconnected from the socket.
 ---@class plays.Event.app.client_left
----@field client_id any The number its `app.client_connected` had.
+---@field client_id any The same number that its `app.client_connected` event had.
 
----A panel showed over the video in every window, as Settings have them, where none did.
+---A panel over the video showed in every window, as Settings set it. Before, no panel showed.
 ---@class plays.Event.app.ui.on
 
----Every panel over the video in every window, as Settings have them, hid.
+---Every panel over the video in every window hid, as Settings set them.
 ---@class plays.Event.app.ui.off
 
----The seek bar and buttons at the bottom of every block, as Settings have them, showed.
+---The seek bar and buttons at the bottom of every block showed, as Settings set them.
 ---@class plays.Event.app.controls.on
 
----The seek bar and buttons at the bottom of every block, as Settings have them, hid.
+---The seek bar and buttons at the bottom of every block hid, as Settings set them.
 ---@class plays.Event.app.controls.off
 
----The file's name and buttons at the top of every block, as Settings have them, showed.
+---The file's name and buttons at the top of every block showed, as Settings set them.
 ---@class plays.Event.app.top_bar.on
 
----The file's name and buttons at the top of every block, as Settings have them, hid.
+---The file's name and buttons at the top of every block hid, as Settings set them.
 ---@class plays.Event.app.top_bar.off
 
----Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.
+---Every block now shows the reel that rolls to what a shortcut picks, as Settings set it.
 ---@class plays.Event.app.track_switcher.on
 
----Every block, as Settings have it, picks without the reel.
+---Shortcuts in every block now pick without the reel, as Settings set it.
 ---@class plays.Event.app.track_switcher.off
 
----Every block, as Settings have it, shows notes on what a shortcut changed.
+---Every block now shows notes on what a shortcut changed, as Settings set it.
 ---@class plays.Event.app.notes.on
 
----Every block, as Settings have it, shows no notes on what a shortcut changed.
+---Every block now shows no notes on what a shortcut changed, as Settings set it.
 ---@class plays.Event.app.notes.off
 
----Plays is quitting: told last, after each window still open is told closing.
+---Plays is quitting. This event comes last, after the closing event of each window that is still open.
 ---@class plays.Event.app.quit
 
 ---A player window opened.
 ---@class plays.Event.window.created
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
----@field label any Its label; none without one.
+---@field label any Its label, or none for a window without one.
 
----A player window closed: told after each of its blocks is told closed.
+---A player window closed. Plays tells this after it tells that each of its blocks closed.
 ---@class plays.Event.window.closed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window was labeled, or its label taken away.
+---A window got a label, or lost its label.
 ---@class plays.Event.window.label_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
----@field label any Its label; none once it's taken away.
+---@field label any Its label, or none after the window loses its label.
 
----Another player window came to the front, or none is in front: its `window_id` and `window_title` are none then.
+---Another player window came to the front, or no window is in front. If no window is in front, its `window_id` and `window_title` are none.
 ---@class plays.Event.window.active_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window began to show its video only, no panel over it nor its own buttons.
+---A window began to show only its video, with no panel over it and without its own buttons.
 ---@class plays.Event.window.video_only.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window showed its panels and its own buttons as they're set to again, after its video only.
+---A window showed its panels and its own buttons again, as they are set to show, after it showed only its video.
 ---@class plays.Event.window.video_only.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
@@ -7181,63 +7181,63 @@ end
 ---Player windows stopped floating above other apps' windows while a file in them plays.
 ---@class plays.Event.window.float_on_top_while_playing.off
 
----A panel showed over the video in a window's blocks, and those opened in it, where none did.
+---A panel showed over the video in a window's blocks and blocks opened in it, which showed no panel before.
 ---@class plays.Event.window.ui.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----Every panel over the video in a window's blocks, and those opened in it, hid.
+---Every panel over the video in a window's blocks, and in blocks opened in it, hid.
 ---@class plays.Event.window.ui.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----The seek bar and buttons at the bottom of a window's blocks, and those opened in it, showed.
+---The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, showed.
 ---@class plays.Event.window.controls.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----The seek bar and buttons at the bottom of a window's blocks, and those opened in it, hid.
+---The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, hid.
 ---@class plays.Event.window.controls.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----The file's name and buttons at the top of a window's blocks, and those opened in it, showed.
+---The file's name and buttons at the top of a window's blocks, and of blocks opened in it, showed.
 ---@class plays.Event.window.top_bar.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----The file's name and buttons at the top of a window's blocks, and those opened in it, hid.
+---The file's name and buttons at the top of a window's blocks, and of blocks opened in it, hid.
 ---@class plays.Event.window.top_bar.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.
+---A window's blocks, and blocks opened in it, show the reel, which rolls to what a shortcut picks.
 ---@class plays.Event.window.track_switcher.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window's blocks, and those opened in it, pick without the reel.
+---A window's blocks, and blocks opened in it, pick without the reel.
 ---@class plays.Event.window.track_switcher.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window's blocks, and those opened in it, show notes on what a shortcut changed.
+---A window's blocks, and blocks opened in it, show notes on what a shortcut changed.
 ---@class plays.Event.window.notes.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window's blocks, and those opened in it, show no notes on what a shortcut changed.
+---A window's blocks, and blocks opened in it, show no notes on what a shortcut changed.
 ---@class plays.Event.window.notes.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----Blocks came into a window, went, changed places or were put beside each other, or one filled it or stopped filling it.
+---Blocks came into a window, left it, changed places or moved beside each other. Or one block filled the window or stopped filling it.
 ---@class plays.Event.window.layout_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
----@field blocks any The ids of its blocks, in the order its grid shows them.
----@field arranged any How they were put beside each other, as window.inspect says; none while they're in rows.
----@field maximized any The id of the block filling it; none if none does.
+---@field blocks any The ids of its blocks, in the order that its grid shows them.
+---@field arranged any How you put the blocks beside each other, as window.inspect tells it, or none while they are in rows.
+---@field maximized any The id of the block that fills it, or none.
 
 ---A block came into a window, for a file to play in.
 ---@class plays.Event.block.created
@@ -7245,40 +7245,40 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field label any Its label; none without one.
+---@field label any Its label, or none for a block without one.
 
----A block moved to another window: those listening to the window it left hear it too.
+---A block moved to another window. Those who listen to the window that it left also hear this event.
 ---@class plays.Event.block.moved
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field from_window_id any The id of the window it left.
----@field from_window_title any That window's title.
+---@field from_window_id any The id of the window that it left.
+---@field from_window_title any The title of that window.
 
----A block closed, and the file in it.
+---A block closed, and the file in it closed too.
 ---@class plays.Event.block.closed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block was labeled, or its label taken away.
+---A block got a label, or lost its label.
 ---@class plays.Event.block.label_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field label any Its label; none once it's taken away.
+---@field label any Its label, or none after the block loses its label.
 
----Keys go to another block in a window, or to none.
+---Keys now go to another block in a window, or to no block.
 ---@class plays.Event.block.active_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
----@field block_id any The block's id; none if keys go to none.
----@field block_title any Its title, as its header shows it; none without a block.
+---@field block_id any The id of the block that keys go to, or none.
+---@field block_title any Its title, as its header shows it, or none without a block.
 
----A block began playing in a small window floating above every app's.
+---A block began to play in a small window that floats above the windows of every app.
 ---@class plays.Event.block.picture_in_picture.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
@@ -7292,14 +7292,14 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----What a block's file is and how it plays showed over its picture.
+---A block's console showed over its picture. The console tells what its file is and how it plays.
 ---@class plays.Event.block.console.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----What a block's file is and how it plays hid.
+---A block's console hid. The console tells what its file is and how it plays.
 ---@class plays.Event.block.console.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
@@ -7313,14 +7313,14 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's console window closed, while the block stays.
+---A block's console window closed, but the block did not close.
 ---@class plays.Event.block.console.window.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A panel showed over a block's video, where none did.
+---A panel showed over a block's video, which showed no panel before.
 ---@class plays.Event.block.ui.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
@@ -7362,7 +7362,7 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block shows the reel as a shortcut rolls to what it picks.
+---A block shows the reel, which rolls to what a shortcut picks.
 ---@class plays.Event.block.track_switcher.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
@@ -7383,63 +7383,63 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block shows no notes on what a shortcut changed; notes on what's wrong still show.
+---A block shows no notes on what a shortcut changed. Notes on what is wrong still show.
 ---@class plays.Event.block.notes.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's file is set to play again from the start at its end.
+---A block's file now plays again from the start at its end.
 ---@class plays.Event.block.playback.loop.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's file is set to stop at its end.
+---A block's file now stops at its end.
 ---@class plays.Event.block.playback.loop.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A file opened in a block, paused at its start.
+---A file opened in a block, and it is paused at its start.
 ---@class plays.Event.block.playback.opened
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field title any What its header shows without a label: the file's name, or the stream's.
----@field file any Its path; none for a stream.
----@field url any The stream's URL; none for a file.
----@field duration any How long it plays, in seconds; none for a live stream.
+---@field title any What its header shows without a label: the name of the file or of the stream.
+---@field file any Its path, or none for a stream.
+---@field url any The URL of the stream, or none for a file.
+---@field duration any How long it plays, in seconds, or none for a live stream.
 
----A file couldn't be opened.
+---A file failed to open.
 ---@class plays.Event.block.playback.open_failed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field error any Why.
+---@field error any The reason.
 
----A file stopped playing on an error.
+---A file stopped playing because of an error.
 ---@class plays.Event.block.playback.failed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field error any Why.
+---@field error any The reason.
 
----A file began playing: told once it moves, not as it's set to play while what it plays from isn't there yet, as just after it opens or a seek.
+---A file began to play. This event comes once the file moves. It does not come while the file is set to play but waits for data, such as just after it opens or after a seek.
 ---@class plays.Event.block.playback.playing
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field position any How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+---@field position any How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
 ---@field time any Where it is, in seconds.
----@field frame any The number of the frame showing then, from 0; none for sound alone.
+---@field frame any The number of the frame that shows at that time, from 0, or none for sound alone.
 
 ---A file paused.
 ---@class plays.Event.block.playback.paused
@@ -7447,19 +7447,19 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field position any How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+---@field position any How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
 ---@field time any Where it is, in seconds.
----@field frame any The number of the frame showing then, from 0; none for sound alone.
+---@field frame any The number of the frame that shows at that time, from 0, or none for sound alone.
 
----A file was sought to another time, here or on the device it's cast to: where it went.
+---A seek moved a file to another time, here or on the device that it is cast to. The payload tells where it went.
 ---@class plays.Event.block.playback.seeked
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field position any How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+---@field position any How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
 ---@field time any Where it is, in seconds.
----@field frame any The number of the frame showing then, from 0; none for sound alone.
+---@field frame any The number of the frame that shows at that time, from 0, or none for sound alone.
 
 ---A file played to its end, and stopped there.
 ---@class plays.Event.block.playback.ended
@@ -7467,20 +7467,20 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field position any How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+---@field position any How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
 ---@field time any Where it is, in seconds.
----@field frame any The number of the frame showing then, from 0; none for sound alone.
+---@field frame any The number of the frame that shows at that time, from 0, or none for sound alone.
 
----Where a file is as it plays: told only to those who ask for positions, at most once a second, and only once it has moved.
+---Where a file is as it plays. Only listeners who ask for positions get this event, at most once a second, and only after the file moves.
 ---@class plays.Event.block.playback.position
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field position any How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+---@field position any How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
 ---@field time any Where it is, in seconds.
----@field frame any The number of the frame showing then, from 0; none for sound alone.
----@field duration any How long it plays, in seconds; none for a live stream.
+---@field frame any The number of the frame that shows at that time, from 0, or none for sound alone.
+---@field duration any How long it plays, in seconds, or none for a live stream.
 
 ---A block's file plays faster or slower.
 ---@class plays.Event.block.playback.speed_changed
@@ -7488,34 +7488,34 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field speed any How fast it plays: 1 at its own speed, as `block.playback.set_speed` takes it.
+---@field speed any How fast it plays, as `block.playback.set_speed` takes it, where 1 is its own speed.
 
----A file is in another chapter.
+---A file is now in another chapter.
 ---@class plays.Event.block.playback.chapter_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field chapter any The chapter, from 1; none before the first.
+---@field chapter any The chapter, from 1, or none before the first chapter.
 
----Another of a file's tracks plays, or none of its kind.
+---Another track of a file plays, or no track of its kind plays.
 ---@class plays.Event.block.playback.track_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field kind any The track's: video, audio or subtitles.
----@field track any The one playing, from 1 among its kind's, as the tracks menu lists them; none for none.
+---@field kind any The kind of track: video, audio or subtitles.
+---@field track any The track that plays, from 1 among the tracks of its kind as the tracks menu lists them, or none for no track.
 
----A block's playlist changed: a file in it played, or one moved, added or taken out.
+---A block's playlist changed. A file in it played, or a file was moved, added or taken out.
 ---@class plays.Event.block.playlist.changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field items any Its files, as block.playlist.ls lists them.
----@field playing any The place of the one it plays, from 1, or null.
----@field next any The place of the one it plays next, or null.
+---@field items any The files in the playlist, as block.playlist.ls lists them.
+---@field playing any The place of the file that plays now, from 1, or null.
+---@field next any The place of the file that plays next, or null.
 
 ---A block's playlist window opened.
 ---@class plays.Event.block.playlist.window.on
@@ -7524,7 +7524,7 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's playlist window closed, while the block stays.
+---A block's playlist window closed, and the block stays open.
 ---@class plays.Event.block.playlist.window.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
@@ -7537,7 +7537,7 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field volume any Its volume, in percent, as `block.audio.set_volume` takes it.
+---@field volume any The volume of the block, in percent, as `block.audio.set_volume` takes it.
 
 ---A block was muted.
 ---@class plays.Event.block.audio.mute.on
@@ -7553,59 +7553,59 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's subtitles show: a subtitle track was picked where none was.
+---A block's subtitles show. Before, no subtitle track was picked, and now one is.
 ---@class plays.Event.block.subtitles.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's subtitles hid: no subtitle track is picked now.
+---A block's subtitles hid. No subtitle track is picked now.
 ---@class plays.Event.block.subtitles.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's bitmap subtitles show their forced events alone.
+---A block's bitmap subtitles show only their forced events.
 ---@class plays.Event.block.subtitles.forced.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block's subtitles show all their events, where they showed their forced ones alone.
+---A block's subtitles show all their events. Before, they showed only their forced events.
 ---@class plays.Event.block.subtitles.forced.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block is set to show its video a frame each field.
+---A block starts to show its video as one frame for each field.
 ---@class plays.Event.block.video.deinterlace.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block is set to show each frame of its video as it is.
+---A block starts to show each frame of its video as it is.
 ---@class plays.Event.block.video.deinterlace.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----TVs or speakers to cast to were found on the network, or went.
+---TVs or speakers to cast to appeared on the network, or left it.
 ---@class plays.Event.cast.devices_changed
----@field devices any Those found now, as `cast.ls` lists them.
+---@field devices any The devices found now, as `cast.ls` lists them.
 
----A block began playing on a TV or speaker.
+---A block started to play on a TV or speaker.
 ---@class plays.Event.cast.started
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field device any The device: its id, kind and name.
+---@field device any The device, with its id, kind and name.
 
 ---A block stopped playing on a TV or speaker.
 ---@class plays.Event.cast.ended
@@ -7613,19 +7613,19 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
----@field device any The device it played on: its id, kind and name.
+---@field device any The device that the block played on, with its id, kind and name.
 
 ---Outputs were connected or disconnected.
 ---@class plays.Event.output.devices_changed
----@field outputs any Those connected now, as `output.ls` lists them.
+---@field outputs any The outputs connected now, as `output.ls` lists them.
 
----The app's sound goes elsewhere.
+---The sound of the app now goes somewhere else.
 ---@class plays.Event.output.route_changed
----@field route any Where it goes now, as `output.ls` says.
+---@field route any Where the sound goes now, as `output.ls` says.
 
 ---Settings changed.
 ---@class plays.Event.app.settings.changed
----@field keys any The keys of those that changed, as `app.settings.get` takes them.
+---@field keys any The keys of the settings that changed, as `app.settings.get` takes them.
 
 ---The keys that run commands changed.
 ---@class plays.Event.app.settings.keymap_changed

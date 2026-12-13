@@ -1,7 +1,8 @@
 # Events in Lua scripts
 
-A script's handlers run as things happen in Plays, each for an event of
-its type, once its first run is over ([lua.md](lua.md)).
+The handlers of a script run as things happen in Plays. Each handler runs
+for the events of its type. Handlers run only after the first run of the
+script is over ([lua.md](lua.md)).
 
 ```lua
 -- solo.lua: as a block plays, the others in its window pause
@@ -20,27 +21,31 @@ plays do solo.lua   # listening: 1 handler; Ctrl-C to stop
 
 ## Handlers
 
-- `plays.on(event, function(ctx, event))`: registered as the script first
-  runs; `plays.on` in a handler is an error.
-- Run once the first run is over, one at a time, for each event heard
-  from the script's first call or wait on, or else from then, in order.
-- `ctx.window_id`, `ctx.block_id`: the event's; calls in a handler act on
-  them. `event`: its payload.
-- A wait or a sleep in a handler holds the others; a timer doesn't (see
-  [Timers in handlers](#timers-in-handlers)).
+- `plays.on(event, function(ctx, event))`: it registers a handler during the
+  first run of the script. `plays.on` in a handler is an error.
+- Handlers run after the first run is over, one at a time. They run in order
+  for each event that the script hears from its first call or wait. If there
+  is no call or wait, they run for each event from the end of the first run.
+- `ctx.window_id`, `ctx.block_id`: the window and the block of the event.
+  Calls in a handler act on them. `event`: the payload of the event.
+- A wait or a sleep in a handler holds back the other handlers. A timer does
+  not (see [Timers in handlers](#timers-in-handlers)).
 
 ## Events
 
-- Every event in [commands.md](commands.md#events), by its type, as
-  `block.playback.ended` or `window.closed`, and the fields of its payload.
-- A feature's `.on` and `.off`, as `window.full_screen.on`: told as it
-  turns on or off, whatever turned it, a command, a click or Settings.
-- Types aren't checked: a handler for one misspelled never runs.
-- `block.playback.position`, where a file is as it plays, is heard once a wait
-  or a handler is for it, at most once a second.
-- Cues, a block reaching a time or a frame, by their names (see
+- Every event in [commands.md](commands.md#events), by its type, for example
+  `block.playback.ended` or `window.closed`, with the fields of its payload.
+- The `.on` and `.off` events of a feature, for example
+  `window.full_screen.on`. Plays sends them as the feature turns on or off,
+  whatever turned it: a command, a click, or Settings.
+- A misspelled type gives no error. A handler for it never runs.
+- `block.playback.position` tells where a file is as it plays. A script
+  hears it at most once a second, and only from the time that a wait or a
+  handler is for it.
+- Cues, by their names. A cue is a block reaching a time or a frame (see
   [Cues](#cues)).
-- Everything's events; with `-w`, that window's.
+- A script hears all events. With `-w`, it hears only the events of that
+  window.
 
 ## Cues
 
@@ -57,36 +62,45 @@ end)
 plays -b 2 do stop-at.lua frame=345
 ```
 
-- `block.<block>.position@120.5s`, or `…@345f`: a block reaching a time,
-  in seconds, or a frame, from 0, as `frame` counts them. The block by
-  id, label or number, as `-b` names it. Wherever an event's type goes:
-  `plays.wait`, `plays.on`, `plays wait`, `plays events --cue`.
-- Heard once, in whatever window, as the block plays on to it or past it,
-  or lands on it, within a frame: a seek, a step, the next loop. Not a
-  seek past it. Set past it, once the block is back before it, playing on.
-- `…@end`, `…@-5s` or `…@-120f`: a time or a frame counted back from the
-  end of the block's file, `…@end` and `…@-1f` its last frame. Reached
-  each time round a loop, as a time or a frame is.
-- `…@+10s`, or `…@+300f`: the block playing so much more, from where it
-  is as it's set. What it plays on counts; what a seek, a step or a loop
-  jumps over doesn't.
-- Its payload: `block.playback.position`'s, told as the block ticks there, not
-  once a second.
-- A handler for one runs once, then is gone; as its block closes, it's
-  gone unrun, said on stderr. A wait for one fails as its block closes.
-- Refused: a block that isn't there, a frame in sound alone, and a place
-  from the end in a live stream.
+- `block.<block>.position@120.5s`, or `…@345f`: a block reaching a time, in
+  seconds, or a frame. Frames count from 0, as `frame` counts them.
+  `<block>` names the block by id, label, or number, as `-b` names it. A cue
+  goes wherever an event type goes: `plays.wait`, `plays.on`, `plays wait`,
+  `plays events --cue`.
+- A script hears a cue once, in any window, as the block plays to it or past
+  it. It also hears the cue as the block lands on it, to within a frame, by
+  a seek, a step, or the next loop. A seek past it does not count. If the
+  block is already past the cue as the script sets it, the cue waits. The
+  script hears it after the block goes back before it and plays on to it.
+- `…@end`, `…@-5s` or `…@-120f`: a time or a frame, counted back from the
+  end of the file in the block. `…@end` and `…@-1f` are its last frame. The
+  block reaches them each time around a loop, as it reaches a time or a
+  frame.
+- `…@+10s`, or `…@+300f`: the block playing that much more, from where it
+  is as the script sets the cue. What the block plays counts. What a seek, a
+  step, or a loop jumps over does not count.
+- The payload of a cue is the payload of `block.playback.position`. Plays
+  sends it as the block reaches the cue, not once a second.
+- A handler for a cue runs once, and then it is gone. If its block closes
+  before the handler runs, the handler is gone, and a line on stderr says
+  so. If its block closes, a wait for a cue fails.
+- Plays refuses a cue for a block that does not exist, for a frame in a file
+  that has only sound, and for a place from the end in a live stream.
 
 ## Running on
 
-- A script with handlers or timers runs on once its first run is over,
-  until `plays.stop`, `--for` is up, counted from the script's start
-  ([lua.md](lua.md#running-a-script)), Ctrl-C (exit status 130), or, with
-  no handlers, no timer is left. With handlers, until Plays quits or the
-  window `-w` names closes too.
-- `plays.on_stop(fn)` runs as it stops ([lua.md](lua.md#stopping)).
-- Says what it runs on stderr: `listening: 2 handlers, running: 1 timer;
-  Ctrl-C to stop`.
+- A script with handlers or timers continues to run after its first run is
+  over. It runs until one of these things happens:
+  - The script calls `plays.stop`.
+  - The `--for` time is up, counted from the start of the script
+    ([lua.md](lua.md#running-a-script)).
+  - You press Ctrl-C (exit status 130).
+  - The script has no handlers, and no timer is left.
+  - The script has handlers, and Plays quits or the window that `-w` names
+    closes.
+- `plays.on_stop(fn)` runs as the script stops ([lua.md](lua.md#stopping)).
+- The script says on stderr what it runs:
+  `listening: 2 handlers, running: 1 timer; Ctrl-C to stop`.
 
 ```lua
 -- failed.lua: at the first file that fails, why, and exit status 1
@@ -98,16 +112,18 @@ end)
 
 ## Failures
 
-- A handler, a timer or a program's function failing is said on stderr,
-  and the script goes on; with `--fail-fast` it ends, exit status 1.
-- A call that fails isn't one: it hands back nil and why
+- If a handler, a timer, or a function that gets the output of a program
+  fails, the script says so on stderr and continues. With `--fail-fast`, the
+  script ends with exit status 1.
+- A call that fails is not such a failure. It returns nil and the reason
   ([lua.md](lua.md#calling-plays)).
 
 ## Handlers or waits
 
-- `plays.wait`: one event, as the script goes on from it: open a file,
-  then wait for its end.
-- `plays.on`: every event of a type, for as long as the script runs on.
+- `plays.wait`: one event, and the script continues from it. For example,
+  open a file, then wait for its end.
+- `plays.on`: every event of a type, for as long as the script continues to
+  run.
 
 ## Timers in handlers
 
@@ -124,10 +140,11 @@ plays.on("window.layout_changed", function(ctx, event)
 end)
 ```
 
-- `plays.after` in a handler: once events settle, not at each; the
-  handler goes on at once.
-- Calls in a timer act on the script's window and block, though a
-  handler started it: name the event's, as `{window_id = ctx.window_id}`.
+- `plays.after` in a handler: the timer runs once the events settle, not at
+  each event. The handler continues at once.
+- Calls in a timer act on the window and the block of the script, even for a
+  timer that a handler started. To act on the window or the block of the
+  event, name it, for example `{window_id = ctx.window_id}`.
 
 ## Examples
 

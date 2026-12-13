@@ -7,7 +7,7 @@ Plays updates itself from a feed signed with minisign. `updater`, in
 cargo run -p updater -- --help
 ```
 
-Below, `updater` stands for `cargo run -p updater --`.
+On this page, `updater` stands for `cargo run -p updater --`.
 
 ## Once: the key pair
 
@@ -15,10 +15,10 @@ Below, `updater` stands for `cargo run -p updater --`.
 updater keygen ~/plays-release-keys
 ```
 
-- `updates.key`: the secret key, encrypted with a password, asked for on
-  the terminal or taken from `UPDATER_PASSWORD`. Keep it, and its
-  password, out of the repo.
-- `updates.pub`: its public key, which goes in `resources/updates.json`:
+- `updates.key`: the secret key, encrypted with a password. `updater` asks
+  for the password on the terminal, or takes it from `UPDATER_PASSWORD`.
+  Keep the key and its password out of the repo.
+- `updates.pub`: the public key. It goes in `resources/updates.json`:
 
 ```json
 {
@@ -27,13 +27,15 @@ updater keygen ~/plays-release-keys
 }
 ```
 
-- `keys`: a `.pub` file's text, or its key line alone (`RW…`).
-- `"feed": null`: Plays doesn't update itself.
-- Built in: a change takes effect from the next build.
+- `keys`: the text of a `.pub` file, or only its key line (`RW…`).
+- `"feed": null`: Plays does not update itself.
+- The build includes this file, so a change takes effect from the next
+  build.
 
 ## Each release
 
-For 0.2.0, with 0.1.0 before it, on Apple silicon:
+This example is for 0.2.0, with 0.1.0 as the release before it, on Apple
+silicon:
 
 ```bash
 updater pack --version 0.2.0 target/release/Plays.app Plays-0.2.0-macos-aarch64.update
@@ -53,102 +55,112 @@ updater feed feed.jsonl --notes notes.md --key ~/plays-release-keys/updates.key 
 updater verify feed.jsonl --key ~/plays-release-keys/updates.pub
 ```
 
-- `pack`: the install as it ships, at the version in `Cargo.toml`:
-  `Plays.app` on macOS, the `plays` binary or the AppImage on Linux,
-  `plays.exe` on Windows.
-- macOS: Plays takes an update only if it passes `codesign --verify
-  --strict --deep`, and is signed by the running app's team, if that has
-  one. Pack the app once it's signed, notarized and stapled.
-- Platforms are `OS-ARCH`: `macos-aarch64`, `macos-x86_64`,
+- `pack`: packs the install as it ships, at the version in `Cargo.toml`.
+  That is `Plays.app` on macOS, the `plays` binary or the AppImage on
+  Linux, and `plays.exe` on Windows.
+- On macOS, Plays takes only an update that passes
+  `codesign --verify --strict --deep`. If the running app has a team, the
+  update must also have a signature from that team. Sign, notarize and
+  staple the app before you pack it.
+- Platforms have the form `OS-ARCH`: `macos-aarch64`, `macos-x86_64`,
   `linux-x86_64`, `linux-aarch64`, `windows-x86_64`. Give one `--update`
-  per platform. Give one `--delta` per platform and earlier version.
-- `delta`: from an earlier release's whole update to this one's, so keep
-  each release's whole updates. A Plays with no delta from its version
-  downloads the whole update.
-- `feed`: makes the feed if there's none (`--app plays`), then puts the
-  release first and signs it and the header. The other releases' lines
-  stay as they are. It refuses a version that isn't newer than the
-  latest.
-- `--notes`: a Markdown file. About shows the notes of every release
-  since the running one.
+  for each platform. Give one `--delta` for each platform and earlier
+  version.
+- `delta`: makes a delta from the whole update of an earlier release to
+  the whole update of this release. So keep the whole updates of each
+  release. If no delta exists from its version, a Plays downloads the
+  whole update.
+- `feed`: if no feed exists, it makes one (`--app plays`). Then it puts the
+  release first, and signs the release and the header. The lines of the
+  other releases stay as they are. It refuses a version that is not newer
+  than the latest.
+- `--notes`: a Markdown file. About shows the notes of every release since
+  the running one.
 - `--built-by OWNER/REPO/PATH@COMMIT`: `feed` signs an update file only
-  once `gh attestation verify` says that workflow built it on that commit,
-  on GitHub's own runners.
-- The feed names each update file as it's named, beside the feed or under
-  `--url`. Names need the version and platform in them.
-- Upload the update files first and the feed last.
-- A release needn't be for every platform. Each platform updates to its
-  own newest release, and is shown the notes of its own releases alone.
+  after `gh attestation verify` says that the workflow built it on that
+  commit, on runners that GitHub hosts.
+- The feed points to each update file by its name, beside the feed or
+  under `--url`. Each name must contain the version and the platform.
+- Upload the update files first. Upload the feed last.
+- A release does not need to be for every platform. Each platform updates
+  to its own newest release. Plays shows only the notes of the releases
+  for its own platform.
 
 ## On GitHub
 
-The update files go in a GitHub release, built by Actions. The feed goes
-on the `gh-pages` branch, served by Pages. The secret key stays on your
-machine.
+The update files go in a GitHub release, which Actions builds. The feed
+goes on the `gh-pages` branch, which Pages serves. The secret key stays on
+your machine.
 
-Once:
+Do this once:
 
-- Settings → Pages: deploy from the `gh-pages` branch, its root.
+- In Settings → Pages, deploy from the root of the `gh-pages` branch.
 - In `resources/updates.json`, set `"feed"` to
   `https://OWNER.github.io/REPO/feed.jsonl`.
 
-Each release:
+For each release:
 
-1. Write the release's notes in `release.md`.
-2. On `main`, with the version as it is, such as `0.2.1`:
+1. Write the notes of the release in `release.md`.
+2. On `main`, run this command. Give the version as it is, such as
+   `0.2.1`:
 
    ```bash
    script/release VERSION
    ```
 
-   It sets `version` in `Cargo.toml`, `Cargo.lock` and `flake.nix`,
-   commits them with `release.md`, runs `script/check` on the commit (in
-   a worktree of it), tags it only if that passes, and pushes `main` and
-   the tag once you say so, for every OS. A tag of a release that failed
-   is moved. Or Actions → Release → Run workflow, on that commit, with the
-   tag and the OS: `all`, `macos` or `linux`. The workflow:
-   - fails if the tag isn't `Cargo.toml`'s and `Cargo.lock`'s version,
-     is released already, or `release.md` is missing or empty
-   - builds each of the OS's platforms: `macos-aarch64`, `linux-x86_64`,
+   The script sets `version` in `Cargo.toml`, `Cargo.lock` and
+   `flake.nix`, and commits them with `release.md`. It runs `script/check`
+   on the commit, in a worktree of it. The script tags the commit only
+   after the check passes. After you say so, it pushes `main` and the tag,
+   for every OS. The script moves the tag of a release that failed.
+   Instead, you can run Actions → Release → Run workflow on that commit,
+   with the tag and the OS: `all`, `macos` or `linux`. The workflow:
+   - fails in these cases: the tag is not the version in `Cargo.toml` and
+     `Cargo.lock`, the tag is released already, or `release.md` is missing
+     or empty
+   - builds each platform of the OS: `macos-aarch64`, `linux-x86_64`,
      `linux-aarch64`
    - makes their update files and downloads with `script/release-files`,
-     with deltas from each platform's last 2 releases
-   - attests its files were built there, then publishes the release with
-     `release.md` as its notes, tagging the commit if it's run by hand
-3. Once the release is published:
+     with deltas from the last 2 releases of each platform
+   - attests that it built its files, then publishes the release with
+     `release.md` as its notes. If you run the workflow by hand, it also
+     tags the commit
+3. After the workflow publishes the release:
 
 ```bash
 script/feed add VERSION
 ```
 
-`script/feed add` downloads the release's update files and notes, checks
-that the Release workflow built and attested each file on the release's
-commit, and puts the release first in the feed, pointing at the release. It signs the
-feed, checks it with the keys in `resources/updates.json`, lists the URL
-and SHA-256 of each file in a release signed anew, and pushes it to
-`gh-pages` once you say so. Once Pages serves it, the Site workflow calls
-the deploy hook in the `SITE_DEPLOY_HOOK` secret, so playsonplays.com
-builds again from the release.
+`script/feed add` downloads the update files and notes of the release. It
+makes sure that the Release workflow built and attested each file on the
+commit of the release. Then it puts the release first in the feed, with
+links to the release. It signs the feed, and makes sure that the keys in
+`resources/updates.json` accept its signatures. It lists the URL and
+SHA-256 of each file in a release with a new signature. After you say so,
+it pushes the feed to `gh-pages`. When Pages serves the feed, the Site
+workflow calls the deploy hook in the `SITE_DEPLOY_HOOK` secret. Then
+playsonplays.com builds again from the release.
 
-A fix for one OS is a release for that OS alone:
+A fix for one OS is a release for that OS only:
 
-- The feed has downloads for its platforms alone.
-- The GitHub release isn't marked the latest, so the latest still has an
-  install for every platform.
-- Each platform's deltas come from its own earlier releases, so Linux's
-  next delta is from its last release, not from a macOS fix.
+- The feed has downloads only for the platforms of that OS.
+- The GitHub release does not become the latest release. This way, the
+  latest release still has an install for every platform.
+- The deltas of each platform come from its own earlier releases. So the
+  next delta for Linux is from the last Linux release, not from a macOS
+  fix.
 
-Every week, the Feed workflow runs `script/feed check 14`, which fails
-when the published feed has fewer than 14 days left. Then:
+Every week, the Feed workflow runs `script/feed check 14`. If the published
+feed has fewer than 14 days left, this command fails. In that case, run:
 
 ```bash
 script/feed sign
 ```
 
-- `script/feed` signs for 30 days (`FEED_DAYS`), with
+- `script/feed` signs the feed for 30 days (`FEED_DAYS`), with
   `~/plays-release-keys/updates.key` (`UPDATER_KEY`).
-- In a public repo, GitHub turns scheduled workflows off after 60 days
-  with no activity, emailing first.
+- In a public repo, GitHub turns off scheduled workflows after 60 days with
+  no activity. It sends an email first.
 
 ## Before the feed expires
 
@@ -156,68 +168,73 @@ script/feed sign
 updater sign feed.jsonl --key ~/plays-release-keys/updates.key
 ```
 
-- Plays refuses a feed past its expiry, so a stale mirror can't hold it on
-  an old release.
-- `sign` signs the header again; the releases' lines stay as they are.
-- `feed` and `sign` sign a line another key signed again only if a
-  `--trusted` public key did, and refuse the feed otherwise.
-  `script/feed` gives the keys in `keys`.
-- `feed` and `sign` take `--days`; the default is 30.
-- Sign it again and upload it before then.
-- `updater verify --at-least 14` fails when the feed has fewer than 14
-  days left.
-- `updater verify --published OLD.jsonl` lists the URL and SHA-256 of
-  each file in a release signed anew since `OLD.jsonl`. `script/feed`
-  passes the feed from `gh-pages` and shows the list before it asks to
+- Plays refuses a feed after its expiry. This way, a stale mirror cannot
+  keep Plays on an old release.
+- `sign` signs the header again. The lines of the releases stay as they
+  are.
+- If another key signed a line, `feed` and `sign` sign that line again only
+  on one condition: a `--trusted` public key signed it. Otherwise, they
+  refuse the feed. `script/feed` gives them the keys in `keys`.
+- `feed` and `sign` take `--days`. The default is 30.
+- Before the feed expires, sign it again. Then upload it.
+- If the feed has fewer than 14 days left, `updater verify --at-least 14`
+  fails.
+- `updater verify --published OLD.jsonl` lists the URL and SHA-256 of each
+  file in a release with a new signature since `OLD.jsonl`. `script/feed`
+  gives it the feed from `gh-pages`, and shows the list before it asks to
   push.
 
 ## A new key
 
-1. `keygen` into another folder.
-2. Add the new public key to `keys`, beside the old, and release that
-   build with the feed still signed with the old key.
-3. Once that build is out, `sign` with the new key, `--trusted` the old
-   public key, which signs the lines the old key signed again, and take
-   the old key out of `keys`.
+1. Make a new key pair with `keygen` in another folder.
+2. Add the new public key to `keys`, beside the old one. Then release that
+   build, with the feed still signed with the old key.
+3. After that build is out, run `sign` with the new key and with the old
+   public key as `--trusted`. This signs the lines of the old key again.
+   Then remove the old key from `keys`.
 
 ## What Plays does
 
-- It checks a minute after starting, then once a day, while Settings →
-  About → Check for updates automatically is on. Plays → Check for
-  Updates… checks now.
-- It reads the feed as it comes, and stops at the running version.
-- It takes the feed only if:
-  - each line is signed with one of `keys`, for `plays`
+- While Settings → About → Check for updates automatically is on, Plays
+  checks for updates a minute after it starts, then once a day. Plays →
+  Check for Updates… checks now.
+- It reads the feed as it arrives, and stops at the running version.
+- It takes the feed only on these conditions:
+  - each line has a signature from one of `keys`, for `plays`
   - it names `plays`
-  - it hasn't expired
-  - it was published no earlier than the newest it read before, so one
-    held back is refused; when that was is kept in Plays' own folder, not
-    the cache, so clearing the cache doesn't undo it
+  - it is not past its expiry
+  - it was published no earlier than the newest feed that it read before.
+    This way, Plays refuses a feed that is held back. Plays keeps the
+    publication time of that newest feed in its own folder, not in the
+    cache. So clearing the cache does not undo it
   - it came over HTTPS (HTTP only from this machine)
-- It downloads the delta from the running version if there is one, and
-  the whole update otherwise. Each file is checked against its SHA-256,
-  and a delta that doesn't apply falls back to the whole update.
+- If a delta from the running version exists, Plays downloads it.
+  Otherwise, it downloads the whole update. Plays compares each file with
+  its SHA-256. If a delta does not apply, Plays uses the whole update
+  instead.
 - It puts the update together beside the install. Restart to Update swaps
-  it in, or Plays swaps it in as it quits.
-- Off when:
-  - it's run from Cargo's `target`
-  - it's installed under `/usr`, `/nix` or `/gnu`
-  - it's in a Flatpak or Snap, or from the Microsoft Store
-  - macOS runs it from a translocated copy
-- Run from a translocated copy, a note says it can't update itself where
-  it was downloaded, with Not Now and Move to Applications, as does
-  About. Moving it:
-  - moves it from where it was downloaded to `/Applications`, or to
-    `~/Applications` where that can't be written to; across volumes it's
-    copied, and the download removed where it can be
-  - puts a Plays already there in the Trash
-  - takes macOS's download quarantine off it, or macOS would run it from a
-    copy again
-  - starts it again from there
-- Once an update is ready, a note over the block keys go to, or at the
-  top of an empty window, says so until it's dismissed, with Dismiss and
-  Restart Now: none while notes are hidden.
-- About says why it doesn't update, or why an update failed.
+  it in. Otherwise, Plays swaps it in as it quits.
+- Updates are off in these cases:
+  - Plays runs from the `target` folder of Cargo
+  - Plays is installed under `/usr`, `/nix` or `/gnu`
+  - Plays is in a Flatpak or Snap, or comes from the Microsoft Store
+  - macOS runs Plays from a translocated copy
+- If macOS runs Plays from a translocated copy, a note says that Plays
+  cannot update itself in the place where it was downloaded. The note has
+  Not Now and Move to Applications, and About does the same. Move to
+  Applications:
+  - moves Plays from where it was downloaded to `/Applications`. If it
+    cannot write to `/Applications`, it moves Plays to `~/Applications`.
+    Across volumes, it copies Plays and removes the download where it can
+  - puts a Plays that is already there in the Trash
+  - removes the download quarantine of macOS from it. Without this step,
+    macOS runs it from a copy again
+  - starts it again from its new place
+- When an update is ready, a note says so. The note shows over the block
+  that your key presses go to, or at the top of an empty window. It stays
+  until you dismiss it, and has Dismiss and Restart Now. No note shows
+  while notes are hidden.
+- About says why Plays does not update, or why an update failed.
 
 ## Trying it here
 
@@ -226,41 +243,42 @@ script/try-updates tests/fixtures/clip.mp4
 ```
 
 - The debug build updates a stand-in for its install, from a feed served
-  on `127.0.0.1`, with a key of its own: Settings → About, the notes, the
-  download's progress, the note that says it's ready, and Restart to
-  Update.
-- In `target/try-updates`: the stand-in at `Cargo.toml`'s version, two
-  newer versions with deltas, their feed, and `try.json`, which
-  `PLAYS_TRY_UPDATES` names. Release builds don't read it.
-- The newest's notes are `release.md`'s, if there's one.
+  on `127.0.0.1`, with its own key. It covers Settings → About, the notes,
+  the progress of the download, the note that says that the update is
+  ready, and Restart to Update.
+- `target/try-updates` holds the stand-in at the version in `Cargo.toml`,
+  two newer versions with deltas, their feed, and `try.json`, which
+  `PLAYS_TRY_UPDATES` names. Release builds do not read it.
+- If `release.md` exists, the newest version uses it as its notes.
 - `RATE` (bytes a second), `FIRST_CHECK` (seconds), `PORT`.
-- The files open in it.
+- The files that you give the script open in it.
 - It runs beside another Plays.
 
 ## Trying a release
 
 1. In `resources/updates.json`, set `"feed": "http://localhost:8000/feed.jsonl"`
    and the public key.
-2. Build the earlier version, and copy it out of `target`.
-3. Pack the newer version and make its feed in a folder.
+2. Build the earlier version. Then copy it out of `target`.
+3. Pack the newer version into a folder. Make its feed in that folder.
 4. Serve that folder: `python3 -m http.server 8000`.
-5. Open the copy, then Plays → Check for Updates….
+5. Open the copy. Then choose Plays → Check for Updates….
 
 ## Formats
 
-- The feed is JSON Lines; [feed.rs](../crates/updater/src/feed.rs) has it
-  line by line.
+- The feed is JSON Lines. [feed.rs](../crates/updater/src/feed.rs)
+  describes it line by line.
 
 | Line | What it is |
 | --- | --- |
 | 1 | `{"signature": …, "header": …}`: `app`, `latest`, `published`, `expires` (seconds since 1970) |
 | 2… | `{"signature": …, "release": …}`, newest first: `version`, `published`, `notes`, `downloads` by platform |
 
-- Each `signature` is minisign's, of the record's JSON as it is in the
-  line, its trusted comment the app.
-- The first release is the header's `latest`, and each after is older. A
-  release left out hides only its notes.
+- Each `signature` is a minisign signature of the JSON of the record, as it
+  is in the line. Its trusted comment is the app.
+- The first release is the `latest` of the header, and each release after
+  it is older. Leaving out a release hides only its notes.
 
-- An update file is `UPDATER1`, its header's length, the header as JSON,
-  then zstd frames. Each file is kept, patched from the installed one, or
-  whole; [package.rs](../crates/updater/src/package.rs) has the details.
+- An update file holds `UPDATER1`, the length of its header, the header as
+  JSON, then zstd frames. Each file in it is kept, patched from the
+  installed one, or whole. [package.rs](../crates/updater/src/package.rs)
+  has the details.

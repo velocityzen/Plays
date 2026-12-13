@@ -30,7 +30,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.next_track",
         "Next Subtitles",
-        "Show the file's next subtitles, and none after the last.",
+        "Show the next subtitles of the file. After the last subtitles, show none.",
         |player, _, cx| player.next_track(TrackKind::Subtitle, cx),
     )
     .tells(&[
@@ -43,7 +43,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.previous_track",
         "Previous Subtitles",
-        "Show the file's subtitles before these, the last after none.",
+        "Show the previous subtitles of the file. If none show, show the last subtitles.",
         |player, _, cx| player.previous_track(TrackKind::Subtitle, cx),
     )
     .tells(&[
@@ -67,15 +67,18 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["captions", "language", "track", "off"])
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.picked(TrackKind::Subtitle)))
+        target::read_block(target, cx, |player, _| {
+            json!(player.picked(TrackKind::Subtitle))
+        })
     }),
     Spec::block_with(
         "block.subtitles.add_file",
         "Add Subtitle File…",
-        "Show the subtitles of another file, wherever it is and whatever it's called: a \
-         track of its own after the file's, picked, named as its name says, as those beside \
-         a file are. It's kept with the file, and added again as the file opens again. With \
-         no path, it asks for one.",
+        "Show the subtitles of another file. The other file can have any name and be in any \
+         folder. Its subtitles are a new track after the tracks of the file, and Plays picks it. \
+         Plays names the track from the name of the file, as it does for subtitle files beside a \
+         file. Plays keeps it with the file, and adds it again each time the file opens. With no \
+         path, Plays asks for one.",
         ADD_FILE,
         |args, player, _, cx| add_file(args, TrackKind::Subtitle, player, cx),
     )
@@ -84,7 +87,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.toggle",
         "Show/Hide Subtitles",
-        "Hide the subtitles showing, or show the ones hidden.",
+        "Hide the subtitles that show, or show the hidden ones.",
         |player, _, cx| player.turn_subtitles(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&[
@@ -100,7 +103,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.on",
         "Show Subtitles",
-        "Show the subtitles hidden, or the file's first, unless some show already.",
+        "Show the hidden subtitles, or the first subtitles of the file, unless some show already.",
         |player, _, cx| player.turn_subtitles(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.on", "block.playback.track_changed"])
@@ -108,7 +111,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.off",
         "Hide Subtitles",
-        "Hide the subtitles showing, unless none show.",
+        "Hide the subtitles that show, unless none show.",
         |player, _, cx| player.turn_subtitles(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.off", "block.playback.track_changed"])
@@ -116,7 +119,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.forced.toggle",
         "Forced Subtitles Only",
-        "Show only the forced events of the bitmap subtitles showing, such as a film's foreign lines, or all of them again.",
+        "Show only the forced events of the bitmap subtitles that show, such as the foreign lines \
+         of a film, or show all events again.",
         |player, _, cx| player.turn_forced(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
@@ -127,7 +131,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.forced.on",
         "Show Forced Subtitles Only",
-        "Show only the forced events of the bitmap subtitles showing, unless only those show already.",
+        "Show only the forced events of the bitmap subtitles that show, unless only those show \
+         already.",
         |player, _, cx| player.turn_forced(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on"])
@@ -135,7 +140,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.forced.off",
         "Show All Subtitles",
-        "Show all the events of the bitmap subtitles showing, unless all show already.",
+        "Show all events of the bitmap subtitles that show, unless all show already.",
         |player, _, cx| player.turn_forced(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.off"])
@@ -195,7 +200,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.reset_delay",
         "Reset Subtitle Delay",
-        "Show the block's subtitles at their own times again, as they're timed and with no \
+        "Show the block's subtitles at their own times again, as they are timed and with no \
          delay.",
         |player, _, cx| player.reset_subtitle_sync(cx),
     )
@@ -204,24 +209,33 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.subtitles.sync",
         "Sync Subtitles to Sound",
-        "Fit the block's subtitles showing to where people speak in its sound: sped up or \
-         slowed down where they were timed for a video of another frame rate, then as much \
-         later or earlier as they're off, as their delay. It hears all of the sound, which \
-         takes a while. A file's subtitles, not a stream's, and not captions. Reset \
-         Subtitle Delay puts them back.",
+        "Fit the subtitles that show in the block to the speech in its sound. If they were timed \
+         for a video of another frame rate, Plays speeds them up or slows them down. Then Plays \
+         moves them later or earlier by as much as they are off, as their delay. Plays listens to \
+         all of the sound, which takes a while. This works for the subtitles of a file, not of a \
+         stream, and not for captions. Reset Subtitle Delay puts them back.",
         &[],
         |_, player, _, cx| sync(player, cx),
     )
     .returns(
-        "{speed: {from, to} or null, delay}: where it shows them, once it's done: the frame \
-         rates they were timed for and the video's, or null as they're timed, and the delay \
-         in seconds.",
+        "{speed: {from, to} or null, delay}: the new timing of the subtitles, which Plays sends \
+         once it is done. The speed has the frame rate that they were timed for and the frame rate \
+         of the video. It is null for subtitles shown as they are timed. The delay is in seconds.",
     )
-    .keywords(&["captions", "delay", "offset", "speed", "frame rate", "drift", "automatic"]),
+    .keywords(&[
+        "captions",
+        "delay",
+        "offset",
+        "speed",
+        "frame rate",
+        "drift",
+        "automatic",
+    ]),
     Spec::blocks(
         "window.subtitles.next_track",
         "Next Subtitles in Window",
-        "Show the next subtitles of every file in the window, and none after the last.",
+        "Show the next subtitles of every file in the window. After the last subtitles, show \
+         none.",
         |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Subtitle, cx)),
     )
     .tells(&[
@@ -233,7 +247,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.previous_track",
         "Previous Subtitles in Window",
-        "Show the subtitles before these of every file in the window, the last after none.",
+        "Show the previous subtitles of every file in the window. If none show, show the last \
+         subtitles.",
         |players, cx| {
             players.each(cx, |player, cx| {
                 player.previous_track(TrackKind::Subtitle, cx)
@@ -249,7 +264,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks_with(
         "window.subtitles.select_track",
         "Pick Subtitles in Window",
-        "Show subtitles of every file in the window that has them, or none.",
+        "Show subtitles in every file in the window that has them, or show none.",
         TRACK,
         |args, players, cx| select_tracks(args, TrackKind::Subtitle, players, cx),
     )
@@ -262,7 +277,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.toggle",
         "Show/Hide Subtitles in Window",
-        "Hide the subtitles of every file in the window if each that has some shows them, else show them in all.",
+        "If each of the files in the window that has subtitles shows them, hide the subtitles in \
+         all of them. If not, show the subtitles in all of them.",
         |players, cx| players.turn_subtitles(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&[
@@ -274,13 +290,10 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.on",
         "Show Subtitles in Window",
-        "Show the subtitles hidden, or the first, of every file in the window.",
+        "Show the hidden subtitles, or the first subtitles, of every file in the window.",
         |players, cx| players.turn_subtitles(|on| Switch::On.turn(on), cx),
     )
-    .tells(&[
-        "block.subtitles.on",
-        "block.playback.track_changed",
-    ])
+    .tells(&["block.subtitles.on", "block.playback.track_changed"])
     .keywords(&["every", "all", "captions", "on"]),
     Spec::blocks(
         "window.subtitles.off",
@@ -288,15 +301,13 @@ pub const COMMANDS: &[Spec] = &[
         "Hide the subtitles of every file in the window.",
         |players, cx| players.turn_subtitles(|on| Switch::Off.turn(on), cx),
     )
-    .tells(&[
-        "block.subtitles.off",
-        "block.playback.track_changed",
-    ])
+    .tells(&["block.subtitles.off", "block.playback.track_changed"])
     .keywords(&["every", "all", "captions", "off", "none"]),
     Spec::blocks(
         "window.subtitles.forced.toggle",
         "Forced Subtitles Only in Window",
-        "Show only the forced events of the bitmap subtitles showing in every file in the window if each shows all of them, else all of them in each.",
+        "If each of the files in the window shows all events of its bitmap subtitles, show only \
+         the forced events in all of them. If not, show all events in each one.",
         |players, cx| players.turn_forced(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
@@ -304,7 +315,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.forced.on",
         "Show Forced Subtitles Only in Window",
-        "Show only the forced events of the bitmap subtitles showing in every file in the window.",
+        "Show only the forced events of the bitmap subtitles that show in every file in the \
+         window.",
         |players, cx| players.turn_forced(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on"])
@@ -312,7 +324,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.forced.off",
         "Show All Subtitles in Window",
-        "Show all the events of the bitmap subtitles showing in every file in the window.",
+        "Show all events of the bitmap subtitles that show in every file in the window.",
         |players, cx| players.turn_forced(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.off"])
@@ -344,29 +356,30 @@ pub const COMMANDS: &[Spec] = &[
 const TRACK: &[Arg] = &[Arg::optional(
     "number",
     Kind::Integer { min: 1 },
-    "Which, from 1, as the tracks menu lists them; none for no subtitles.",
+    "The number of the track, from 1, in the order of the tracks menu. Without a number, no \
+     subtitles show.",
 )];
 
 /// The blocks' events about their subtitles.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.subtitles.on",
-        "A block's subtitles show: a subtitle track was picked where none was.",
+        "A block's subtitles show. Before, no subtitle track was picked, and now one is.",
         &[],
     ),
     EventKind::block(
         "block.subtitles.off",
-        "A block's subtitles hid: no subtitle track is picked now.",
+        "A block's subtitles hid. No subtitle track is picked now.",
         &[],
     ),
     EventKind::block(
         "block.subtitles.forced.on",
-        "A block's bitmap subtitles show their forced events alone.",
+        "A block's bitmap subtitles show only their forced events.",
         &[],
     ),
     EventKind::block(
         "block.subtitles.forced.off",
-        "A block's subtitles show all their events, where they showed their forced ones alone.",
+        "A block's subtitles show all their events. Before, they showed only their forced events.",
         &[],
     ),
 ];

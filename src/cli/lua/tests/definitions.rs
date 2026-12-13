@@ -156,7 +156,7 @@ fn what_a_command_hands_back_is_typed_as_its_reference_sketches_it() {
         "[…] as the field before: {devices}"
     );
     assert!(text.contains("---@return plays.block.ls.Item[]? result "));
-    assert!(text.contains("---@return any? result The path or URL copied."));
+    assert!(text.contains("---@return any? result The copied path or URL."));
 }
 
 #[test]

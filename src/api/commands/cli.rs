@@ -37,7 +37,7 @@ fn folder() -> PathBuf {
 pub const COMMANDS: &[Spec] = &[Spec::app_with(
     "cli.install",
     "Install Command Line Tool",
-    "Link plays into /usr/local/bin, so a terminal can run it: to open files, run \
+    "Link plays into /usr/local/bin, so that a terminal can run it. Then you can open files, run \
      commands and hear what changes.",
     &[],
     |args, cx| {
@@ -52,7 +52,7 @@ pub const COMMANDS: &[Spec] = &[Spec::app_with(
 .keywords(&["terminal", "shell", "path", "command line"])
 // Elsewhere, Plays is installed where the system keeps programs.
 .only_if(|| cfg!(target_os = "macos"))
-.returns("The link's path.")];
+.returns("The path of the link.")];
 
 /// Why the command line can't be linked.
 #[derive(Clone, Debug, PartialEq)]

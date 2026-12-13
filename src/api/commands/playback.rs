@@ -24,7 +24,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.play_pause",
         "Play/Pause",
-        "Pause the block if it plays, else play it.",
+        "If the block plays, pause it. If not, play it.",
         |player, _, cx| player.play_pause(cx),
     )
     .tells(&["block.playback.playing", "block.playback.paused"])
@@ -33,7 +33,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.play",
         "Play",
-        "Play the block, unless it plays already; from the start if it played to its end.",
+        "Play the block, unless it plays already. If it played to its end, play it from the start.",
         |player, _, cx| {
             player.play();
             cx.notify();
@@ -44,7 +44,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.pause",
         "Pause",
-        "Pause the block, unless it's paused already.",
+        "Pause the block, unless it is paused already.",
         |player, _, cx| {
             player.pause();
             cx.notify();
@@ -55,7 +55,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playback.seek",
         "Seek To",
-        "Play from a time in the file, here or on the device it's cast to.",
+        "Play from a time in the file, here or on the device that it is cast to.",
         TIME,
         |args, player, _, cx| {
             let Seek { time } = args.read()?;
@@ -127,7 +127,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.previous_chapter",
         "Previous Chapter",
-        "Play from the start of this chapter, or of the one before near its start.",
+        "Play from the start of this chapter. If the file is near the start of this chapter, play \
+         from the start of the chapter before.",
         |player, _, cx| player.previous_chapter(cx),
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
@@ -136,10 +137,10 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.skip",
         "Skip Intro or Credits",
-        "Play on past the intro or credits playing, as its chapters mark them; past credits \
-         a video ends with, or over its last seconds as the countdown to it shows, play its \
-         next episode instead: the file after it in its playlist, or else the one in its \
-         folder numbered one more.",
+        "Skip past the intro or the credits that play, as the chapters mark them. In the credits \
+         that end a video, or in its last seconds while the countdown to it shows, play its next \
+         episode instead. That is the file after it in its playlist, or else the file in its \
+         folder with a number one higher.",
         |player, _, cx| player.skip(cx),
     )
     .tells(&[
@@ -152,19 +153,27 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.stay",
         "Stay on This File",
-        "Stop at the end of the file rather than play on to the next in its playlist, or its \
-         next episode, as the cross on the countdown to it does: its last seconds show Next \
-         Episode to play it by hand instead. For this file only.",
+        "Stop at the end of the file instead of going on to the next file in its playlist or its \
+         next episode. The cross on the countdown does the same. In the last seconds, Next Episode \
+         shows instead, so that you can play it by hand. This applies to this file only.",
         |player, _, cx| player.stay(cx),
     )
-    .keywords(&["cancel", "next", "episode", "countdown", "autoplay", "up next", "stop"])
+    .keywords(&[
+        "cancel",
+        "next",
+        "episode",
+        "countdown",
+        "autoplay",
+        "up next",
+        "stop",
+    ])
     // Whether going on to the next file at its end is called off.
     .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.stays()))),
     Spec::app(
         "app.next_episode_countdown.toggle",
         "Show/Hide Next Episode Countdown",
-        "Count down a video's last seconds before its next episode, or the next file in its \
-         playlist, plays, or go on to it showing nothing, as Settings → Playback does.",
+        "Count down the last seconds of a video before its next episode, or the next file in its \
+         playlist, plays. Or go on to it with no countdown. Settings → Playback does the same.",
         |cx| switch_countdown(Switch::Toggle, cx),
     )
     .tells(&["app.settings.changed"])
@@ -173,8 +182,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.next_episode_countdown.on",
         "Show Next Episode Countdown",
-        "Count down a video's last seconds before its next episode, or the next file in its \
-         playlist, plays, as Settings → Playback does.",
+        "Count down the last seconds of a video before its next episode, or the next file in its \
+         playlist, plays. Settings → Playback does the same.",
         |cx| switch_countdown(Switch::On, cx),
     )
     .tells(&["app.settings.changed"])
@@ -182,9 +191,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.next_episode_countdown.off",
         "Hide Next Episode Countdown",
-        "Go on from a video to its next episode, or the next file in its playlist, showing \
-         nothing over its last seconds, as Settings → Playback does. Stay on This File still \
-         calls going on off.",
+        "Go on from a video to its next episode, or to the next file in its playlist, and show \
+         nothing over its last seconds. Settings → Playback does the same. Stay on This File still \
+         cancels going on.",
         |cx| switch_countdown(Switch::Off, cx),
     )
     .tells(&["app.settings.changed"])
@@ -225,7 +234,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.go_live",
         "Go Live",
-        "Play a live stream from where it is now, if it plays behind.",
+        "If a live stream plays behind, play it from where the stream is now.",
         |player, _, cx| player.go_live(cx),
     )
     .keywords(&["live", "edge", "now", "stream", "catch up"])
@@ -233,8 +242,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.previous_file",
         "Previous File",
-        "Play the file before this one in its playlist, or else its folder, instead: in the \
-         languages picked in this one, and with its delays, unless it has its own.",
+        "Play the file before this one in its playlist, or else in its folder, instead. It plays \
+         in the languages picked in this file, and with the delays of this file, unless it has \
+         delays of its own.",
         |player, _, cx| player.open_neighbor(-1, cx),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
@@ -243,8 +253,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.next_file",
         "Next File",
-        "Play the file after this one in its playlist, or else its folder, instead: in the \
-         languages picked in this one, and with its delays, unless it has its own.",
+        "Play the file after this one in its playlist, or else in its folder, instead. It plays in \
+         the languages picked in this file, and with the delays of this file, unless it has delays \
+         of its own.",
         |player, _, cx| player.open_neighbor(1, cx),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
@@ -253,9 +264,10 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playback.play_file",
         "Play File Instead",
-        "Play another file in the block instead, one in its folder say, at the same volume, \
-         muted and looping as this one is, in the languages picked in it and with its delays \
-         unless it has its own, and playing if it is.",
+        "Play another file in the block instead, for example a file in its folder. The new file \
+         plays at the same volume, muted and looping as this file is. It plays in the languages \
+         picked in this file, and with the delays of this file, unless it has delays of its own. \
+         If this file plays, the new file plays too.",
         FILE,
         |args, player, _, cx| {
             player.play_instead(file(args)?, cx);
@@ -277,7 +289,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.loop.on",
         "Start Looping",
-        "Play the file again from the start at its end, unless it does already.",
+        "Play the file again from the start at its end, unless it loops already.",
         |player, _, cx| player.turn_loop(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.playback.loop.on"])
@@ -285,7 +297,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.loop.off",
         "Stop Looping",
-        "Stop the file at its end, unless it does already.",
+        "Stop the file at its end, unless it stops there already.",
         |player, _, cx| player.turn_loop(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.playback.loop.off"])
@@ -293,7 +305,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.faster",
         "Faster",
-        "Play the block at the next speed up, its sound at the same pitch.",
+        "Play the block at the next higher speed, with its sound at the same pitch.",
         |player, _, cx| player.change_speed(true, cx),
     )
     .tells(&["block.playback.speed_changed"])
@@ -302,7 +314,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.slower",
         "Slower",
-        "Play the block at the next speed down, its sound at the same pitch.",
+        "Play the block at the next lower speed, with its sound at the same pitch.",
         |player, _, cx| player.change_speed(false, cx),
     )
     .tells(&["block.playback.speed_changed"])
@@ -320,7 +332,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playback.set_speed",
         "Speed",
-        "Play the block faster or slower, its sound at the same pitch.",
+        "Play the block faster or slower, with its sound at the same pitch.",
         SPEED,
         |args, player, _, cx| {
             player.set_speed(speed(args)?, cx);
@@ -334,8 +346,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.playback.sync_all",
         "Sync All to This Block",
-        "Bring every file in every window to where the block is, playing or paused as \
-         it is.",
+        "Bring every file in every window to the same time as the block, and make each play or \
+         pause as the block does.",
         Scope::Block,
         |_, target, cx| {
             let (_, block) = target::block(target, cx)?;
@@ -353,13 +365,10 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.playback.play_pause",
         "Play/Pause in Window",
-        "Pause every file in the window if any plays, else play them all.",
+        "If any of the files in the window plays, pause them all. If not, play them all.",
         |players, cx| players.play_pause(cx),
     )
-    .tells(&[
-        "block.playback.playing",
-        "block.playback.paused",
-    ])
+    .tells(&["block.playback.playing", "block.playback.paused"])
     .keywords(&["every", "all", "play", "pause"])
     .every_window_keys(&["shift-space"]),
     Spec::blocks(
@@ -381,7 +390,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks_with(
         "window.playback.seek",
         "Seek To in Window",
-        "Play every file in the window from a time in it.",
+        "Play every file in the window from a time in the file.",
         TIME,
         seek_each,
     )
@@ -416,10 +425,7 @@ pub const COMMANDS: &[Spec] = &[
             players.each(cx, |player, cx| player.seek_by(-step, cx));
         },
     )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
+    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "rewind", "jump"])
     .every_window_keys(&["shift-left"]),
     Spec::blocks(
@@ -428,10 +434,7 @@ pub const COMMANDS: &[Spec] = &[
         "Pause every file in the window and show its next frame.",
         |players, cx| players.each(cx, |player, cx| player.step_frame(1.0, cx)),
     )
-    .tells(&[
-        "block.playback.paused",
-        "block.playback.seeked",
-    ])
+    .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["every", "all", "step"])
     .every_window_keys(&["alt-shift-right"]),
     Spec::blocks(
@@ -440,10 +443,7 @@ pub const COMMANDS: &[Spec] = &[
         "Pause every file in the window and show the frame before.",
         |players, cx| players.each(cx, |player, cx| player.step_frame(-1.0, cx)),
     )
-    .tells(&[
-        "block.playback.paused",
-        "block.playback.seeked",
-    ])
+    .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["every", "all", "step", "back"])
     .every_window_keys(&["alt-shift-left"]),
     Spec::blocks(
@@ -452,33 +452,25 @@ pub const COMMANDS: &[Spec] = &[
         "Play every file in the window from the start of its next chapter.",
         |players, cx| players.each(cx, Block::next_chapter),
     )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
+    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "skip"]),
     Spec::blocks(
         "window.playback.previous_chapter",
         "Previous Chapter in Window",
-        "Play every file in the window from the start of its chapter, or of the one before near its start.",
+        "Play every file in the window from the start of its chapter. If a file is near the start \
+         of its chapter, play it from the start of the chapter before.",
         |players, cx| players.each(cx, Block::previous_chapter),
     )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
+    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "back"]),
     Spec::blocks_with(
         "window.playback.go_to_chapter",
         "Go to Chapter in Window",
-        "Play every file in the window that has a chapter from its start.",
+        "Play each file in the window that has the chapter, from the start of that chapter.",
         CHAPTER,
         go_to_chapter_in_each,
     )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
+    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "chapters", "jump"]),
     Spec::blocks(
         "window.playback.restart",
@@ -486,10 +478,7 @@ pub const COMMANDS: &[Spec] = &[
         "Play every file in the window from the start.",
         |players, cx| players.each(cx, Block::restart),
     )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
+    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "beginning", "rewind"])
     .every_window_keys(&["shift-home"]),
     Spec::blocks(
@@ -503,47 +492,43 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.playback.previous_file",
         "Previous File in Window",
-        "Play the file before each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
+        "For every file in the window, play the file before it in its playlist, or else in its \
+         folder, instead. Each new file plays in the languages picked in the old file. It also \
+         takes the delays of the old file, unless it has delays of its own.",
         |players, cx| players.each(cx, |player, cx| player.open_neighbor(-1, cx)),
     )
-    .tells(&[
-        "block.playback.opened",
-        "block.playback.playing",
-    ])
+    .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["every", "all", "folder", "episode", "back"]),
     Spec::blocks(
         "window.playback.next_file",
         "Next File in Window",
-        "Play the file after each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
+        "For every file in the window, play the file after it in its playlist, or else in its \
+         folder, instead. Each new file plays in the languages picked in the old file. It also \
+         takes the delays of the old file, unless it has delays of its own.",
         |players, cx| players.each(cx, |player, cx| player.open_neighbor(1, cx)),
     )
-    .tells(&[
-        "block.playback.opened",
-        "block.playback.playing",
-    ])
+    .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["every", "all", "folder", "episode", "skip"]),
     Spec::blocks_with(
         "window.playback.play_file",
         "Play File Instead in Window",
-        "Play another file instead of every file in the window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.",
+        "Play another file instead of every file in the window. In each block, the new file plays \
+         at the volume of the old file, muted and looping as the old file is. It plays in the \
+         languages picked in the old file, and with the delays of the old file, unless it has \
+         delays of its own. If the old file plays, the new file plays too.",
         FILE,
         play_file_in_each,
     )
-    .tells(&[
-        "block.playback.opened",
-        "block.playback.playing",
-    ])
+    .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["every", "all", "open", "switch", "replace"]),
     Spec::blocks(
         "window.playback.loop.toggle",
         "Loop in Window",
-        "Play every file in the window again from the start at its end, unless all do already; else stop them all at their end.",
+        "Play every file in the window again from the start at its end, unless all of them loop \
+         already. If they do, stop them all at their end.",
         |players, cx| players.turn_loop(|on| Switch::Toggle.turn(on), cx),
     )
-    .tells(&[
-        "block.playback.loop.on",
-        "block.playback.loop.off",
-    ])
+    .tells(&["block.playback.loop.on", "block.playback.loop.off"])
     .keywords(&["every", "all", "repeat"]),
     Spec::blocks(
         "window.playback.loop.on",
@@ -564,7 +549,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.playback.faster",
         "Faster in Window",
-        "Play every file in the window at the next speed up from its own, its sound at the same pitch.",
+        "Play every file in the window at the next higher speed from its current one, with its \
+         sound at the same pitch.",
         |players, cx| players.each(cx, |player, cx| player.change_speed(true, cx)),
     )
     .tells(&["block.playback.speed_changed"])
@@ -572,7 +558,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.playback.slower",
         "Slower in Window",
-        "Play every file in the window at the next speed down from its own, its sound at the same pitch.",
+        "Play every file in the window at the next lower speed from its current one, with its \
+         sound at the same pitch.",
         |players, cx| players.each(cx, |player, cx| player.change_speed(false, cx)),
     )
     .tells(&["block.playback.speed_changed"])
@@ -588,7 +575,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks_with(
         "window.playback.set_speed",
         "Speed in Window",
-        "Play every file in the window faster or slower, its sound at the same pitch.",
+        "Play every file in the window faster or slower, with its sound at the same pitch.",
         SPEED,
         set_speed_of_each,
     )
@@ -598,20 +585,20 @@ pub const COMMANDS: &[Spec] = &[
 
 /// What opens a file, and plays it, other than a command: a playlist or
 /// a folder's episodes going on.
-const NEXT: &str = "a playlist going on to its next file, or a folder to its next \
-                    episode, once one plays to its end";
+const NEXT: &str = "a playlist going on to its next file, or a folder going on to its next \
+                    episode, after a file plays to its end";
 
 /// Where a file is, as the events of how it plays say.
 const PLAYHEAD: &[EventField] = &[
     EventField::new(
         "position",
-        "How far through the file it is, from 0 to 1; none while its duration isn't known, \
-         as a live stream's.",
+        "How far through the file it is, from 0 to 1. It is none while the duration is not known, \
+         as for a live stream.",
     ),
     EventField::new("time", "Where it is, in seconds."),
     EventField::new(
         "frame",
-        "The number of the frame showing then, from 0; none for sound alone.",
+        "The number of the frame that shows at that time, from 0, or none for sound alone.",
     ),
 ];
 
@@ -619,54 +606,55 @@ const PLAYHEAD: &[EventField] = &[
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.playback.loop.on",
-        "A block's file is set to play again from the start at its end.",
+        "A block's file now plays again from the start at its end.",
         &[],
     ),
     EventKind::block(
         "block.playback.loop.off",
-        "A block's file is set to stop at its end.",
+        "A block's file now stops at its end.",
         &[],
     ),
     EventKind::block(
         "block.playback.opened",
-        "A file opened in a block, paused at its start.",
+        "A file opened in a block, and it is paused at its start.",
         &[
             EventField::new(
                 "title",
-                "What its header shows without a label: the file's name, or the stream's.",
+                "What its header shows without a label: the name of the file or of the stream.",
             ),
-            EventField::new("file", "Its path; none for a stream."),
-            EventField::new("url", "The stream's URL; none for a file."),
+            EventField::new("file", "Its path, or none for a stream."),
+            EventField::new("url", "The URL of the stream, or none for a file."),
             EventField::new(
                 "duration",
-                "How long it plays, in seconds; none for a live stream.",
+                "How long it plays, in seconds, or none for a live stream.",
             ),
         ],
     )
     .causes(&[super::DROPPED, NEXT]),
     EventKind::block(
         "block.playback.open_failed",
-        "A file couldn't be opened.",
-        &[EventField::new("error", "Why.")],
+        "A file failed to open.",
+        &[EventField::new("error", "The reason.")],
     )
-    .causes(&["a file Plays can't play or a stream it can't reach"]),
+    .causes(&["a file that Plays cannot play, or a stream that it cannot reach"]),
     EventKind::block(
         "block.playback.failed",
-        "A file stopped playing on an error.",
-        &[EventField::new("error", "Why.")],
+        "A file stopped playing because of an error.",
+        &[EventField::new("error", "The reason.")],
     )
-    .causes(&["a file that's damaged or a stream that went"]),
+    .causes(&["a damaged file, or a stream that went away"]),
     EventKind::block(
         "block.playback.playing",
-        "A file began playing: told once it moves, not as it's set to play while what it \
-         plays from isn't there yet, as just after it opens or a seek.",
+        "A file began to play. This event comes once the file moves. It does not come while the \
+         file is set to play but waits for data, such as just after it opens or after a seek.",
         PLAYHEAD,
     )
-    .causes(&["a file opening while Autoplay is on", NEXT]),
+    .causes(&["a file that opens while Autoplay is on", NEXT]),
     EventKind::block("block.playback.paused", "A file paused.", PLAYHEAD),
     EventKind::block(
         "block.playback.seeked",
-        "A file was sought to another time, here or on the device it's cast to: where it went.",
+        "A seek moved a file to another time, here or on the device that it is cast to. The \
+         payload tells where it went.",
         PLAYHEAD,
     ),
     EventKind::block(
@@ -677,22 +665,22 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&["a file playing to its end"]),
     EventKind::block(
         "block.playback.position",
-        "Where a file is as it plays: told only to those who ask for positions, at most once \
-         a second, and only once it has moved.",
+        "Where a file is as it plays. Only listeners who ask for positions get this event, at most \
+         once a second, and only after the file moves.",
         &[
             EventField::new(
                 "position",
-                "How far through the file it is, from 0 to 1; none while its duration isn't \
-                 known, as a live stream's.",
+                "How far through the file it is, from 0 to 1. It is none while the duration is not \
+                 known, as for a live stream.",
             ),
             EventField::new("time", "Where it is, in seconds."),
             EventField::new(
                 "frame",
-                "The number of the frame showing then, from 0; none for sound alone.",
+                "The number of the frame that shows at that time, from 0, or none for sound alone.",
             ),
             EventField::new(
                 "duration",
-                "How long it plays, in seconds; none for a live stream.",
+                "How long it plays, in seconds, or none for a live stream.",
             ),
         ],
     )
@@ -702,28 +690,28 @@ pub const EVENTS: &[EventKind] = &[
         "A block's file plays faster or slower.",
         &[EventField::new(
             "speed",
-            "How fast it plays: 1 at its own speed, as `block.playback.set_speed` takes it.",
+            "How fast it plays, as `block.playback.set_speed` takes it, where 1 is its own speed.",
         )],
     )
-    .causes(&["a cast starting, which plays at its own speed"]),
+    .causes(&["the start of a cast, which plays at its own speed"]),
     EventKind::block(
         "block.playback.chapter_changed",
-        "A file is in another chapter.",
+        "A file is now in another chapter.",
         &[EventField::new(
             "chapter",
-            "The chapter, from 1; none before the first.",
+            "The chapter, from 1, or none before the first chapter.",
         )],
     )
     .causes(&["a file playing into its next chapter"]),
     EventKind::block(
         "block.playback.track_changed",
-        "Another of a file's tracks plays, or none of its kind.",
+        "Another track of a file plays, or no track of its kind plays.",
         &[
-            EventField::new("kind", "The track's: video, audio or subtitles."),
+            EventField::new("kind", "The kind of track: video, audio or subtitles."),
             EventField::new(
                 "track",
-                "The one playing, from 1 among its kind's, as the tracks menu lists them; \
-                 none for none.",
+                "The track that plays, from 1 among the tracks of its kind as the tracks menu \
+                 lists them, or none for no track.",
             ),
         ],
     ),
@@ -736,7 +724,7 @@ const TIME: &[Arg] = &[Arg::required(
         min: 0.0,
         max: None,
     },
-    "Seconds from the start; past the end is the end.",
+    "Seconds from the start, where a time past the end means the end.",
 )];
 
 /// How fast to play.
@@ -746,14 +734,14 @@ const SPEED: &[Arg] = &[Arg::required(
         min: MIN_SPEED,
         max: Some(MAX_SPEED),
     },
-    "How fast: 1 at its own speed, 2 twice as fast, 0.5 half.",
+    "How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast.",
 )];
 
 /// A chapter to play from.
 const CHAPTER: &[Arg] = &[Arg::required(
     "number",
     Kind::Integer { min: 1 },
-    "Which chapter, from 1.",
+    "The number of the chapter, from 1.",
 )];
 
 /// A file to play instead.

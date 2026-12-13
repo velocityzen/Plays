@@ -21,18 +21,19 @@ use crate::block::{Block, PlaylistRow};
 const WINDOW: &[&str] = &["playlist", "queue", "files", "list", "window"];
 
 /// What `block.playlist.ls` hands back, and `block.playlist.changed` tells.
-const LISTED: &str = "{items: [{number, title, file, url}], playing, next}: the files in \
-     order, each by its place from 1, its name, and its path or its stream's URL (without \
-     a user, password or query; the other null); the place of the one it plays, null if \
-     it was taken out of it as it played; and the place of the one it plays next, null \
-     at its end. Without a playlist, the one it plays.";
+const LISTED: &str = "{items: [{number, title, file, url}], playing, next}: the files in order. \
+     Each item has its place from 1, its name, and its path or the URL of its stream, with null \
+     for the other. A URL has no user, password or query. The playing field is the place of the \
+     file that plays now. If that file was taken out of the playlist as it played, it is null. The \
+     next field is the place of the file that plays next, and it is null at the end. Without a \
+     playlist, items has only the file that plays.";
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "block.playlist.ls",
         "List Playlist",
-        "List the files the block plays one after another: its playlist, or the one it \
-         plays.",
+        "List the files that the block plays one after another. This is its playlist, or the one \
+         file that it plays.",
         Scope::Block,
         LISTED,
         |_, target, cx| target::read_block(target, cx, |block, _| listed(block)),
@@ -41,9 +42,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.playlist.window.toggle",
         "Show/Hide Playlist Window",
-        "Show the files the block plays one after another in a window of its own, beside \
-         the one it's in, to play one, move them, add files, take them out and save them; \
-         or close it.",
+        "Show the files that the block plays one after another in a separate window beside its own \
+         window, or close that window. There, you can play a file, move files, add files, take \
+         them out and save them.",
         Scope::Block,
         |_, target, cx| turn_window(Switch::Toggle, target, cx),
     )
@@ -56,8 +57,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.playlist.window.on",
         "Show Playlist Window",
-        "Show the files the block plays one after another in a window of its own, beside \
-         the one it's in; one open comes to the front.",
+        "Show the files that the block plays one after another in a separate window beside its own \
+         window. If that window is open already, bring it to the front.",
         Scope::Block,
         |_, target, cx| turn_window(Switch::On, target, cx),
     )
@@ -66,7 +67,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.playlist.window.off",
         "Close Playlist Window",
-        "Close the block's playlist window, unless it's closed already.",
+        "Close the block's playlist window, unless it is closed already.",
         Scope::Block,
         |_, target, cx| turn_window(Switch::Off, target, cx),
     )
@@ -75,9 +76,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playlist.play",
         "Play from Playlist",
-        "Play the file at a place in the block's playlist instead, playing if this one is: \
-         in the languages picked in this one, and with its delays, unless it has its own. \
-         Nothing, if it plays it already.",
+        "Play the file at a place in the block's playlist instead of this one. If this one plays, \
+         the new one plays too. It gets the languages picked in this one and the delays of this \
+         one, unless it has its own. If the block plays it already, nothing happens.",
         NUMBER,
         |args, block, _, cx| {
             let Number { number } = args.read()?;
@@ -94,11 +95,15 @@ pub const COMMANDS: &[Spec] = &[
         "Move in Playlist",
         "Move a file in the block's playlist to another place.",
         &[
-            Arg::required("from", Kind::Integer { min: 1 }, "Its place, from 1."),
+            Arg::required(
+                "from",
+                Kind::Integer { min: 1 },
+                "The place of the file, from 1.",
+            ),
             Arg::required(
                 "to",
                 Kind::Integer { min: 1 },
-                "The place it's to be in, from 1, once moved.",
+                "The place of the file after the move, from 1.",
             ),
         ],
         |args, block, _, cx| {
@@ -114,21 +119,22 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playlist.add",
         "Add to Playlist…",
-        "Add files to the block's playlist, the media files in folders and what playlist \
-         files list, and streams; a block playing one file alone plays them after it. With \
-         none, it asks for them.",
+        "Add files, the media files in folders, the files that playlist files list, and streams to \
+         the block's playlist. A block that plays one file alone plays them after it. With no \
+         paths, Plays asks for them.",
         &[
             Arg::optional(
                 "paths",
                 Kind::Texts,
-                "Each a file's or folder's path, a file:// URL, or a stream's URL; none, to \
-                 pick them in a dialog.",
+                "Each is the path of a file or folder, a file:// URL, or the URL of a stream. With \
+                 none, you pick them in a dialog.",
             )
             .path(),
             Arg::optional(
                 "at",
                 Kind::Integer { min: 1 },
-                "The place the first is to be in, from 1: after the rest if not given.",
+                "The place of the first one, from 1. If it is not given, they go after the other \
+                 files.",
             ),
         ],
         |args, block, _, cx| {
@@ -149,8 +155,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playlist.remove",
         "Take Out of Playlist",
-        "Take a file out of the block's playlist. The one it plays plays on, out of it, and \
-         the playlist goes on from where it was once it ends.",
+        "Take a file out of the block's playlist. If it is the file that plays, it plays on \
+         outside the playlist. Once it ends, the playlist goes on from where that file was.",
         NUMBER,
         |args, block, _, cx| {
             let Number { number } = args.read()?;
@@ -165,13 +171,13 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playlist.save",
         "Save Playlist…",
-        "Save the block's playlist, or the one it plays, as an M3U playlist file, to open \
-         later: each file by its path from the playlist's folder, where it's on the same \
-         disk, each stream by its URL. With no path, it asks where.",
+        "Save the block's playlist, or the one file that it plays, as an M3U playlist file to open \
+         later. A file on the same disk is kept by its path from the folder of the playlist file. \
+         A stream is kept by its URL. With no path, Plays asks where to save it.",
         &[Arg::optional(
             "path",
             Kind::Text,
-            "Where to save it, a `.m3u8` file's path; none, to pick it in a dialog.",
+            "Where to save it, as the path of a `.m3u8` file. With none, you pick it in a dialog.",
         )
         .path()],
         |args, block, _, cx| {
@@ -198,16 +204,24 @@ pub const COMMANDS: &[Spec] = &[
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.playlist.changed",
-        "A block's playlist changed: a file in it played, or one moved, added or taken out.",
+        "A block's playlist changed. A file in it played, or a file was moved, added or taken \
+         out.",
         &[
-            EventField::new("items", "Its files, as block.playlist.ls lists them."),
-            EventField::new("playing", "The place of the one it plays, from 1, or null."),
-            EventField::new("next", "The place of the one it plays next, or null."),
+            EventField::new(
+                "items",
+                "The files in the playlist, as block.playlist.ls lists them.",
+            ),
+            EventField::new(
+                "playing",
+                "The place of the file that plays now, from 1, or null.",
+            ),
+            EventField::new("next", "The place of the file that plays next, or null."),
         ],
     )
     .causes(&[
-        "a file in it playing on from the one before, or picked in its window",
-        "a file playing as Previous File or Next File, or Play File Instead",
+        "a file in it that plays on from the file before, or that is picked in the playlist \
+         window",
+        "a file that plays by Previous File or Next File, or by Play File Instead",
     ]),
     EventKind::block(
         "block.playlist.window.on",
@@ -216,7 +230,7 @@ pub const EVENTS: &[EventKind] = &[
     ),
     EventKind::block(
         "block.playlist.window.off",
-        "A block's playlist window closed, while the block stays.",
+        "A block's playlist window closed, and the block stays open.",
         &[],
     )
     .causes(&["the window's own close button"]),
@@ -226,7 +240,7 @@ pub const EVENTS: &[EventKind] = &[
 const NUMBER: &[Arg] = &[Arg::required(
     "number",
     Kind::Integer { min: 1 },
-    "Its place, from 1.",
+    "The place of the file, from 1.",
 )];
 
 #[derive(Deserialize)]

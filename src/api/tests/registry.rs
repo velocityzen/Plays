@@ -32,7 +32,7 @@ fn a_windows_command_for_its_blocks_has_its_twin_for_every_window() {
     assert_eq!(twin.title, "Play/Pause in Every Window");
     assert_eq!(
         twin.description,
-        "Pause every file in every window if any plays, else play them all."
+        "If any of the files in every window plays, pause them all. If not, play them all."
     );
     assert_eq!(twin.scope, Scope::EveryBlock);
     assert_eq!(twin.namespace(), "app.playback");

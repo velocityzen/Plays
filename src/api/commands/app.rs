@@ -28,7 +28,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "app.inspect",
         "Inspect Plays",
-        "Say what Plays is: its version, its player windows, and where the sound goes.",
+        "Get the version of Plays, its player windows, and where the sound goes.",
         Scope::App,
         "{version, windows: [as window.ls], output: as output.ls}.",
         |_, _, cx| {
@@ -43,46 +43,47 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "app.formats",
         "List Formats",
-        "List the formats Plays opens, video and audio.",
+        "List the video and audio formats that Plays can open.",
         Scope::App,
-        "[{name, kind, extensions}]: what each is called, video or audio, and the \
-         extensions of its files, lowercase.",
+        "[{name, kind, extensions}]: for each format, its name, its kind (video or audio), and the \
+         extensions of its files in lowercase.",
         |_, _, _| Ok(formats()),
     )
     .keywords(&["formats", "extensions", "file types", "video", "audio"]),
     Spec::custom_with(
         "app.open",
         "Open Paths or URLs",
-        "Play files, the media files in folders, what playlist files list, and streams, \
-         in the window named, or the one in front, or a new one if none is open: each in \
-         a block, one after another in one, or each in a window of its own, as Settings \
-         say; a playlist file's one after another in one. The first opened in a window is \
-         in front there, keys going to it.",
+        "Play files, the media files in folders, the files that playlist files list, and streams, \
+         in the named window or the window in front. If no window is open, open a new one. As \
+         Settings say, each plays in its own block, all play one after another in one block, or \
+         each plays in its own window. The files of a playlist file play one after another in one \
+         block. The first one to open in a window is in front there, and keys go to it.",
         Scope::Window,
         &[
             Arg::required(
                 "urls",
                 Kind::Texts,
-                "Each a file's or folder's path, a file:// URL, or a stream's URL.",
+                "Each is the path of a file or folder, a file:// URL, or the URL of a stream.",
             )
             .path(),
             Arg::optional(
                 "autoplay",
                 Kind::Toggle,
-                "Whether each plays as it opens, or opens paused: as Settings say if not given.",
+                "Whether each one plays as it opens, or opens paused. If it is not given, \
+                 Settings decide.",
             ),
             Arg::optional(
                 "several_files",
                 Kind::Choice(|| vec!["together", "playlist", "windows"]),
-                "Several, or a folder's, each in a block of its own (together), in one \
-                 playing them one after another (playlist), or each in a window of its own \
-                 (windows): as Settings say if not given.",
+                "How to open several files, or the files of a folder: each in its own block \
+                 (together), one after another in one block (playlist), or each in its own window \
+                 (windows). If it is not given, Settings decide.",
             ),
             Arg::optional(
                 "kind",
                 Kind::Choice(|| vec!["video", "audio"]),
-                "Only the video files in folders, or only the sound files: all their media \
-                 files if not given.",
+                "Open only the video files in folders, or only the sound files. If it is not \
+                 given, open all their media files.",
             ),
         ],
         open,
@@ -97,28 +98,29 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["file", "folder", "stream", "url", "play", "add"])
     .returns(
-        "{window, blocks}: the ids of the window they open in and of the blocks made there, \
-         in order, none if nothing was found to open; once they're made.",
+        "{window, blocks}: the id of the window that they open in, and the ids of the blocks made \
+         there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends \
+         this answer after it makes the blocks.",
     ),
     Spec::app(
         "app.clear_recent_files",
         "Clear Recent Files",
-        "Forget the files played lately, which File → Open Recent and Go to… offer.",
+        "Forget the recently played files that File → Open Recent and Go to… list.",
         |cx| recents::FILES.clear(cx),
     )
     .keywords(&["recent", "history", "forget", "open recent"]),
     Spec::app(
         "app.about",
         "About Plays",
-        "Show Plays' version, and what it's made with.",
+        "Show the version of Plays and what it is made with.",
         AboutView::open_window,
     )
     .keywords(&["version", "credits", "licenses"]),
     Spec::app(
         "app.default_player",
         "Make Plays the Default Player…",
-        "Open Settings at Default Player, to pick the formats Plays opens when their files \
-         are opened: from Finder or a file manager, say.",
+        "Open Settings at Default Player to pick the formats that Plays opens for files that you \
+         open, for example from Finder or a file manager.",
         |cx| SettingsView::open_at(DEFAULT_PLAYER, cx),
     )
     .keywords(&[
@@ -131,8 +133,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.check_for_updates",
         "Check for Updates…",
-        "Open Settings at About, and check for a newer Plays: one found downloads in the \
-         background, to install as Plays restarts or quits.",
+        "Open Settings at About and check for a newer version of Plays. If there is one, it \
+         downloads in the background and installs when Plays restarts or quits.",
         |cx| {
             SettingsView::open_at(ABOUT, cx);
             updates::check(cx);
@@ -142,7 +144,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app_with(
         "app.restart_to_update",
         "Restart to Update",
-        "Install the update downloaded, and start Plays again to run it.",
+        "Install the downloaded update, and start Plays again to run it.",
         &[],
         |_, cx| {
             updates::restart(cx).map_err(|why| Error::failed(capitalized(&why)))?;
@@ -153,17 +155,17 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app_with(
         "app.copy_version_info",
         "Copy Version Info",
-        "Copy Plays' version and the day it was built.",
+        "Copy the version of Plays and the day it was built.",
         &[],
         |_, cx| Ok(json!(copy(version_info(), cx))),
     )
     .keywords(&["version", "about", "clipboard"])
-    .returns("What it copied, such as Plays 0.1.0 (18 November 2026)."),
+    .returns("The text that it copied, for example Plays 0.1.0 (18 November 2026)."),
     Spec::app_with(
         "app.copy_debug_info",
         "Copy Debug Info",
-        "Copy what a bug report needs: Plays' version, the system, FFmpeg's version, \
-         where the sound goes, the windows and blocks, and the settings changed.",
+        "Copy what a bug report needs: the version of Plays, the system, the version of FFmpeg, \
+         where the sound goes, the windows and blocks, and the changed settings.",
         &[],
         |_, cx| {
             let info = debug_info(cx)?;
@@ -171,18 +173,18 @@ pub const COMMANDS: &[Spec] = &[
         },
     )
     .keywords(&["bug", "report", "diagnostics", "clipboard", "system"])
-    .returns("What it copied, a line for each thing."),
+    .returns("The text that it copied, with one line for each item."),
     Spec::app(
         "app.sponsor",
         "Sponsor Plays",
-        "Open Plays' GitHub Sponsors page in the browser, to support its making.",
+        "Open the GitHub Sponsors page of Plays in the browser, to support its development.",
         |cx| cx.open_url(about::SPONSORS),
     )
     .keywords(&["sponsor", "donate", "support", "fund", "github"]),
     Spec::app(
         "app.open_repository",
         "Plays on GitHub",
-        "Open Plays' repository in the browser: its code, issues and releases.",
+        "Open the repository of Plays in the browser, with its code, issues and releases.",
         |cx| cx.open_url(about::REPOSITORY),
     )
     .keywords(&[
@@ -206,8 +208,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.ui.toggle",
         "Show/Hide All in Every Window",
-        "Hide every panel over the video in every window while Settings show any, else \
-         show them all.",
+        "If Settings show any panel over the video, hide every panel in every window. If not, show \
+         them all.",
         |cx| switch_panel(Switch::Toggle, None, cx),
     )
     .tells(&TELLS_ALL)
@@ -215,7 +217,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.ui.on",
         "Show All in Every Window",
-        "Show every panel over the video in every window, and those opened later.",
+        "Show every panel over the video in every window, and in windows that open later.",
         |cx| switch_panel(Switch::On, None, cx),
     )
     .tells(&TELLS_ALL_ON)
@@ -223,7 +225,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.ui.off",
         "Hide All in Every Window",
-        "Hide every panel over the video in every window, and those opened later.",
+        "Hide every panel over the video in every window, and in windows that open later.",
         |cx| switch_panel(Switch::Off, None, cx),
     )
     .tells(&TELLS_ALL_OFF)
@@ -231,8 +233,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.controls.toggle",
         "Show/Hide Controls in Every Window",
-        "Show the seek bar and buttons at the bottom of every block in every window, \
-         and those opened later, or hide them, as Settings → Appearance does.",
+        "Show or hide the seek bar and buttons at the bottom of every block in every window, and \
+         of blocks that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::Toggle, Some(Panel::Controls), cx),
     )
     .tells(&[
@@ -249,8 +251,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.controls.on",
         "Show Controls in Every Window",
-        "Show the seek bar and buttons at the bottom of every block in every window, \
-         and those opened later, as Settings → Appearance does.",
+        "Show the seek bar and buttons at the bottom of every block in every window, and of blocks \
+         that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::On, Some(Panel::Controls), cx),
     )
     .tells(&[
@@ -263,8 +265,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.controls.off",
         "Hide Controls in Every Window",
-        "Hide the seek bar and buttons at the bottom of every block in every window, \
-         and those opened later, as Settings → Appearance does.",
+        "Hide the seek bar and buttons at the bottom of every block in every window, and of blocks \
+         that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::Off, Some(Panel::Controls), cx),
     )
     .tells(&[
@@ -277,8 +279,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.top_bar.toggle",
         "Show/Hide Top Bar in Every Window",
-        "Show the file's name and buttons at the top of every block in every window, \
-         and those opened later, or hide them, as Settings → Appearance does.",
+        "Show or hide the file's name and buttons at the top of every block in every window, and \
+         of blocks that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::Toggle, Some(Panel::TopBar), cx),
     )
     .tells(&[
@@ -295,8 +297,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.top_bar.on",
         "Show Top Bar in Every Window",
-        "Show the file's name and buttons at the top of every block in every window, \
-         and those opened later, as Settings → Appearance does.",
+        "Show the file's name and buttons at the top of every block in every window, and of blocks \
+         that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::On, Some(Panel::TopBar), cx),
     )
     .tells(&[
@@ -309,8 +311,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.top_bar.off",
         "Hide Top Bar in Every Window",
-        "Hide the file's name and buttons at the top of every block in every window, \
-         and those opened later, as Settings → Appearance does.",
+        "Hide the file's name and buttons at the top of every block in every window, and of blocks \
+         that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::Off, Some(Panel::TopBar), cx),
     )
     .tells(&[
@@ -323,9 +325,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.track_switcher.toggle",
         "Show/Hide Switcher in Every Window",
-        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
-         mapping picked, over every block in every window, and those opened later, or pick \
-         without it, as Settings → Appearance does.",
+        "Show or hide the reel that rolls to the track, speed, aspect ratio, crop or tone mapping \
+         that a shortcut picks. This applies to every block in every window, and to blocks that \
+         open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::Toggle, Some(Panel::TrackSwitcher), cx),
     )
     .tells(&[
@@ -342,9 +344,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.track_switcher.on",
         "Show Switcher in Every Window",
-        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
-         mapping picked, over every block in every window, and those opened later, as \
-         Settings → Appearance does.",
+        "Show the reel that rolls to the track, speed, aspect ratio, crop or tone mapping that a \
+         shortcut picks. This applies to every block in every window, and to blocks that open \
+         later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::On, Some(Panel::TrackSwitcher), cx),
     )
     .tells(&[
@@ -357,8 +359,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.track_switcher.off",
         "Hide Switcher in Every Window",
-        "Pick without the reel in every block in every window, and those opened \
-         later, as Settings → Appearance does.",
+        "Hide the reel, so that shortcuts pick without it. This applies to every block in every \
+         window, and to blocks that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::Off, Some(Panel::TrackSwitcher), cx),
     )
     .tells(&[
@@ -371,9 +373,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.notes.toggle",
         "Show/Hide Notes in Every Window",
-        "Show notes on what a shortcut changed, like the volume, over every block in \
-         every window, and those opened later, or not, as Settings → Appearance does. \
-         Notes on what's wrong still show.",
+        "Show or hide notes on what a shortcut changed, such as the volume. This applies to every \
+         block in every window, and to blocks that open later. Settings → Appearance does the \
+         same. Notes on what is wrong still show.",
         |cx| switch_panel(Switch::Toggle, Some(Panel::Notes), cx),
     )
     .tells(&[
@@ -390,8 +392,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.notes.on",
         "Show Notes in Every Window",
-        "Show notes on what a shortcut changed, like the volume, over every block in \
-         every window, and those opened later, as Settings → Appearance does.",
+        "Show notes on what a shortcut changed, such as the volume. This applies to every block in \
+         every window, and to blocks that open later. Settings → Appearance does the same.",
         |cx| switch_panel(Switch::On, Some(Panel::Notes), cx),
     )
     .tells(&[
@@ -404,8 +406,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.notes.off",
         "Hide Notes in Every Window",
-        "Hide notes on what a shortcut changed over every block in every window, and \
-         those opened later, as Settings → Appearance does. Notes on what's wrong \
+        "Hide notes on what a shortcut changed. This applies to every block in every window, and \
+         to blocks that open later. Settings → Appearance does the same. Notes on what is wrong \
          still show.",
         |cx| switch_panel(Switch::Off, Some(Panel::Notes), cx),
     )
@@ -419,7 +421,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.quit",
         "Quit Plays",
-        "Quit, keeping where each file got to and stopping the devices cast to.",
+        "Quit Plays. It remembers how far each file played, and stops the devices that it \
+         casts to.",
         |cx| cx.quit(),
     )
     .tells(&[
@@ -462,105 +465,112 @@ const TELLS_ALL_OFF: [&str; 16] = panels_told(
 pub const EVENTS: &[EventKind] = &[
     EventKind::app(
         "app.command_run",
-        "A command is about to run: told before anything it changes.",
+        "A command is about to run. Plays sends this event before the command changes anything.",
         &[
-            EventField::new("command", "Its id."),
+            EventField::new("command", "The id of the command."),
             EventField::new(
                 "source",
-                "Where it was run from: action (a key, a menu item, or a control that sends one), \
-                 ui (a control that runs it itself), palette, or cli.",
+                "Where the command was run from: action (a key, a menu item, or a control that \
+                 sends an action), ui (a control that runs the command itself), palette, or cli.",
             ),
-            EventField::optional("args", "The arguments it was given, if any."),
+            EventField::optional(
+                "args",
+                "The arguments that the command got. Without arguments, this field is not there.",
+            ),
             EventField::optional(
                 "target",
-                "The window and the block it was aimed at, by name, if either was.",
+                "The window and the block that the command was aimed at, by name. Without a window \
+                 or a block, this field is not there.",
             ),
         ],
     )
-    .causes(&["every command, as it runs"]),
+    .causes(&["every command as it runs"]),
     EventKind::app(
         "app.client_connected",
-        "A client connected to the socket, as the command line does.",
+        "A client, such as the command line, connected to the socket.",
         &[EventField::new(
             "client_id",
-            "A number for it, which its `app.client_left` has too.",
+            "A number for the client. Its `app.client_left` event has the same number.",
         )],
     )
     .causes(&["a client connecting"]),
     EventKind::app(
         "app.client_left",
-        "A client went from the socket.",
+        "A client disconnected from the socket.",
         &[EventField::new(
             "client_id",
-            "The number its `app.client_connected` had.",
+            "The same number that its `app.client_connected` event had.",
         )],
     )
     .causes(&[
-        "a client going or being cut off, as when control from the command line is turned off",
+        "a client leaving, or Plays cutting it off, for example because you turned off control \
+         from the command line",
     ]),
     EventKind::app(
         "app.ui.on",
-        "A panel showed over the video in every window, as Settings have them, where none did.",
+        "A panel over the video showed in every window, as Settings set it. Before, no panel \
+         showed.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.ui.off",
-        "Every panel over the video in every window, as Settings have them, hid.",
+        "Every panel over the video in every window hid, as Settings set them.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.controls.on",
-        "The seek bar and buttons at the bottom of every block, as Settings have them, showed.",
+        "The seek bar and buttons at the bottom of every block showed, as Settings set them.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.controls.off",
-        "The seek bar and buttons at the bottom of every block, as Settings have them, hid.",
+        "The seek bar and buttons at the bottom of every block hid, as Settings set them.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.top_bar.on",
-        "The file's name and buttons at the top of every block, as Settings have them, showed.",
+        "The file's name and buttons at the top of every block showed, as Settings set them.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.top_bar.off",
-        "The file's name and buttons at the top of every block, as Settings have them, hid.",
+        "The file's name and buttons at the top of every block hid, as Settings set them.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.track_switcher.on",
-        "Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.",
+        "Every block now shows the reel that rolls to what a shortcut picks, as Settings set it.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.track_switcher.off",
-        "Every block, as Settings have it, picks without the reel.",
+        "Shortcuts in every block now pick without the reel, as Settings set it.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.notes.on",
-        "Every block, as Settings have it, shows notes on what a shortcut changed.",
+        "Every block now shows notes on what a shortcut changed, as Settings set it.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.notes.off",
-        "Every block, as Settings have it, shows no notes on what a shortcut changed.",
+        "Every block now shows no notes on what a shortcut changed, as Settings set it.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::to_everyone(
         "app.quit",
-        "Plays is quitting: told last, after each window still open is told closing.",
+        "Plays is quitting. This event comes last, after the closing event of each window that is \
+         still open.",
         &[],
     )
     .causes(&["Plays quitting from the Dock or with the system"]),

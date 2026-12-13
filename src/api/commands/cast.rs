@@ -16,11 +16,12 @@ use crate::cast::{Casting, Device, Protocol, Shows};
 
 /// Which device: its id, and how it's reached for an id two share.
 const DEVICE: &[Arg] = &[
-    Arg::required("device", Kind::Text, "The device's id."),
+    Arg::required("device", Kind::Text, "The id of the device."),
     Arg::optional(
         "kind",
         Kind::Text,
-        "How it's reached, such as Chromecast, AirPlay or DLNA, for an id two share.",
+        "How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that \
+         two devices share.",
     ),
 ];
 
@@ -28,12 +29,12 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "cast.ls",
         "List Devices",
-        "List the TVs and speakers found on the network to play on, by how they're \
-         reached.",
+        "List the TVs and speakers that Plays found on the network to play on, by how Plays \
+         reaches them.",
         Scope::App,
-        "{Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: each protocol's \
-         devices found, by name, shows being video for a TV and sound for a speaker; a \
-         protocol with none found isn't there.",
+        "{Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: the devices found for each \
+         protocol, in order of name. The shows field is video for a TV and sound for a speaker. A \
+         protocol with no devices found is not there.",
         |_, _, cx| Ok(found(cx)),
     )
     .keywords(&[
@@ -49,7 +50,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "cast.to",
         "Play On",
-        "Play the block on a TV or speaker found on the network, from where it is.",
+        "Play the block on a TV or speaker that Plays found on the network, from its current \
+         position.",
         DEVICE,
         |args, player, _, cx| {
             let device = find(args, player.casting(), cx)?;
@@ -80,7 +82,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "cast.stop",
         "Play Here",
-        "Stop casting the block, and play it here from where the device got to.",
+        "Stop casting the block, and play it here from the position that the device reached.",
         |player, _, cx| player.cast_to(None, cx),
     )
     .tells(&["cast.ended"])
@@ -88,8 +90,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "cast.pair",
         "Pair and Play On",
-        "Pair with a TV that shows a PIN to type, such as an Apple TV, then play the \
-         block on it.",
+        "Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block \
+         on it.",
         Scope::Block,
         DEVICE,
         pair_with,
@@ -101,28 +103,28 @@ pub const COMMANDS: &[Spec] = &[
 pub const EVENTS: &[EventKind] = &[
     EventKind::app(
         "cast.devices_changed",
-        "TVs or speakers to cast to were found on the network, or went.",
+        "TVs or speakers to cast to appeared on the network, or left it.",
         &[EventField::new(
             "devices",
-            "Those found now, as `cast.ls` lists them.",
+            "The devices found now, as `cast.ls` lists them.",
         )],
     )
-    .causes(&["devices found on the network or gone from it"]),
+    .causes(&["devices that appear on the network or leave it"]),
     EventKind::block(
         "cast.started",
-        "A block began playing on a TV or speaker.",
+        "A block started to play on a TV or speaker.",
         &[EventField::new(
             "device",
-            "The device: its id, kind and name.",
+            "The device, with its id, kind and name.",
         )],
     )
-    .causes(&["a TV paired with `cast.pair` once its PIN is typed"]),
+    .causes(&["a TV paired with `cast.pair`, after you type its PIN"]),
     EventKind::block(
         "cast.ended",
         "A block stopped playing on a TV or speaker.",
         &[EventField::new(
             "device",
-            "The device it played on: its id, kind and name.",
+            "The device that the block played on, with its id, kind and name.",
         )],
     )
     .causes(&["the device stopping or leaving the network"]),

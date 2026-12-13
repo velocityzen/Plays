@@ -252,10 +252,11 @@ pub fn reference() -> String {
     let (anchors, functions) = anchored();
     let mut text = String::from(
         "# Commands and events\n\n\
-         Every command Plays has and every event it tells, by what they're about, as \
-         `plays actions --markdown` writes them.\n\n\
+         This page lists every command that Plays has and every event that it sends, grouped \
+         by topic. `plays actions --markdown` writes this page.\n\n\
          ## Contents\n\n\
-         - [Commands](#commands) and [Events](#events): running the one, hearing the other\n",
+         - [Commands](#commands) and [Events](#events): how to run commands and how to hear \
+         events\n",
     );
     for function in &functions {
         let parts: Vec<String> = function
@@ -274,28 +275,36 @@ pub fn reference() -> String {
     }
     text.push_str(
         "\n## Commands\n\n\
-         A terminal runs one with `plays do ID [KEY=VALUE…]`, naming the window or block it \
-         acts on with `-w` and `-b`; keys run those that have them, and Settings → Hotkeys \
-         changes those. The keys here are macOS's: elsewhere Ctrl stands for ⌘, and Alt for \
-         ⌥. A command for a window, or for every window, does to each block in it what the \
-         block's does, its title ending in Window, or in Every Window. Each lists its \
-         arguments, given as `KEY=VALUE`, a path among them from where it runs or from `~`; \
-         what it returns, as `plays api call` prints it; and the events it causes.\n\n\
+         To run a command in a terminal, use `plays do ID [KEY=VALUE…]`. To name the window \
+         or the block that the command acts on, use `-w` and `-b`. If a command has keys, \
+         the keys also run it. You can change the keys in Settings → Hotkeys. The keys on \
+         this page are the macOS keys. On other systems, Ctrl stands for ⌘, and Alt stands \
+         for ⌥. A command for a window, or for every window, does to each block in it what \
+         the command for a block does. The title of such a command ends in Window, or in \
+         Every Window. Each command lists its arguments, which you give as `KEY=VALUE`. You \
+         can give a path from the folder where you run the command, or from `~`. Each \
+         command also lists what it returns, as `plays api call` prints it, and the events \
+         that it causes.\n\n\
          ## Events\n\n\
-         What changes in Plays, its windows and their blocks: `plays events` prints each as \
-         it comes, and `plays wait` waits for one. Each is a JSON object, `{type, payload}`. \
-         The payload of one about a window starts with `window_id` and `window_title`, as its \
-         title bar shows it; of one about a block, with `block_id` and `block_title` too, as \
-         its header shows it. A listener hears the app's, one window's, or all of them. \
-         Readers ignore events and fields they don't know. An event is heard, not run: it \
-         has a payload, not arguments or a return value. Each lists who hears it, its \
-         payload, and what causes it.\n\n\
-         A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or \
-         `…@345f`, the block by id, label or number; or counted back from its file's end, \
-         `…@end`, its last frame, `…@-5s` or `…@-120f`, each time round; or playing so much \
-         more from where it is, `…@+10s` or `…@+300f`, what it jumps over not counted. \
-         `plays wait` waits for one and `plays events --cue` hears them: each once, the cue \
-         its type, with `block.playback.position`'s payload.\n",
+         Events tell what changes in Plays, in its windows, and in their blocks. \
+         `plays events` prints each event as it comes, and `plays wait` waits for one. Each \
+         event is a JSON object, `{type, payload}`. For an event about a window, the payload \
+         starts with `window_id` and `window_title`. The title is the one that the title bar \
+         of the window shows. For an event about a block, the payload starts with these two \
+         fields and with `block_id` and `block_title`. This title is the one that the header \
+         of the block shows. A listener hears the events of the app, the events of one \
+         window, or all events. Readers ignore events and fields that they do not know. You \
+         hear an event, but you do not run it. An event has a payload, but no arguments and \
+         no return value. Each event lists who hears it, its payload, and what causes it.\n\n\
+         A cue marks a time or a frame that a block reaches, for example \
+         `block.<block>.position@120.5s` or `…@345f`. You name the block by its id, its \
+         label, or its number. A cue can also count back from the end of the file: `…@end` \
+         is the last frame, and `…@-5s` and `…@-120f` count back from the end. The block \
+         reaches these cues each time round a loop. A cue can also be an amount of play \
+         from where the block is: `…@+10s` or `…@+300f`. What the block jumps over does \
+         not count. `plays wait` waits for a cue, and `plays events --cue` hears cues. Each \
+         cue comes once. Its type is the cue, and its payload is the payload of \
+         `block.playback.position`.\n",
     );
     for function in &functions {
         writeln!(text, "\n## {}", function.title).ok();
@@ -337,9 +346,11 @@ pub(super) fn commands() -> impl Iterator<Item = &'static Spec> {
 fn event(text: &mut String, kind: &EventKind, anchors: &Anchors) {
     writeln!(text, "\n#### {}\n\n{}\n", kind.name, kind.description).ok();
     let heard = match kind.heard {
-        Heard::App => "those listening to the app's events",
-        Heard::AppAndWindow => "those listening to the app's events, and to its window's",
-        Heard::Window | Heard::Block => "those listening to its window's events",
+        Heard::App => "listeners to the events of the app",
+        Heard::AppAndWindow => {
+            "listeners to the events of the app, and listeners to the events of its window"
+        }
+        Heard::Window | Heard::Block => "listeners to the events of its window",
         Heard::Everyone => "every listener",
     };
     writeln!(text, "- Heard by {heard}.").ok();
@@ -352,9 +363,9 @@ fn event(text: &mut String, kind: &EventKind, anchors: &Anchors) {
     if !ids.is_empty() {
         let names: Vec<String> = ids.iter().map(|id| format!("`{id}`")).collect();
         let whose = if kind.heard == Heard::Block {
-            "its window's and its block's"
+            "the values for its window and its block"
         } else {
-            "its window's"
+            "the values for its window"
         };
         writeln!(text, "  - {}: {whose}.", names.join(", ")).ok();
     }
@@ -425,7 +436,7 @@ fn command(text: &mut String, spec: &Spec, anchors: &Anchors) {
 fn acts_on(scope: Scope) -> &'static str {
     match scope {
         Scope::App => "the app",
-        Scope::AnyWindow => "a window, Settings and About too",
+        Scope::AnyWindow => "a window, including Settings and About",
         Scope::Window => "a player window",
         Scope::Blocks => "every block in a window",
         Scope::EveryBlock => "every block in every window",
@@ -446,7 +457,10 @@ fn kind(arg: &Arg) -> String {
         Kind::Texts => "a list of text".to_owned(),
         Kind::Toggle => "true or false".to_owned(),
         Kind::Choice(choices) => format!("one of {}", choices().join(", ")),
-        Kind::Choices(choices) => format!("a list of any of {}, none too", choices().join(", ")),
+        Kind::Choices(choices) => format!(
+            "a list of any of {}, or an empty list",
+            choices().join(", ")
+        ),
         Kind::Any => "any value".to_owned(),
     };
     if arg.required {

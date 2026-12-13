@@ -1,19 +1,22 @@
 # AirPlay
 
-What AirPlay does, by version, and what of it Plays does, as a sender:
-✓ the version has it; ✅ Plays does it, ⬜ it doesn't. Apple publishes no
-specification: this follows the [references](#references), which name
-some bits differently; the `airplay` crate names bits 38 and 48 otherwise.
+This page lists what AirPlay does in each version, and which of these
+features Plays does as a sender. ✓ means that the version has the feature.
+✅ means that Plays does it, and ⬜ means that Plays does not. Apple
+publishes no specification. This page follows the
+[references](#references), which name some bits differently. The `airplay`
+crate gives bits 38 and 48 other names.
 
-- **AirPlay 1**: sound by RAOP (`_raop._tcp`), video and photos by HTTP
-  (`_airplay._tcp`), mirroring on port 7100.
-- **AirPlay 2 legacy**: AirPlay 2's session, set up with property lists,
-  its sound in realtime and timed by NTP, paired by legacy pairing and
-  FairPlay: UxPlay's "Legacy Protocol", and what senders fall back to
-  where a receiver doesn't buffer.
-- **AirPlay 2 modern**: buffered sound timed by PTP, which several speakers
-  in step need; HomeKit pairing and access; a remote-control stream with a
-  play queue for video, the only way tvOS 18 and later take a URL.
+- AirPlay 1: sound by RAOP (`_raop._tcp`), video and photos by HTTP
+  (`_airplay._tcp`), and mirroring on port 7100.
+- AirPlay 2 legacy: the AirPlay 2 session, set up with property lists. Its
+  sound is in realtime and timed by NTP. It pairs by legacy pairing and
+  FairPlay. UxPlay calls it the "Legacy Protocol". For a receiver that does
+  not buffer, senders fall back to it.
+- AirPlay 2 modern: buffered sound timed by PTP, which several speakers need
+  to play in step. HomeKit pairing and access. A remote-control stream with
+  a play queue for video. This stream is the only way that tvOS 18 and later
+  take a URL.
 
 ## Finding receivers
 
@@ -22,130 +25,131 @@ some bits differently; the `airplay` crate names bits 38 and 48 otherwise.
 | Speakers                 | mDNS `_raop._tcp`, `MAC@name`: `cn`, `et`, `md`, `pw`, `sr`, `ss`, `ch`, `tp`, `am`, `sf`, `ft`, `pk` | ✓   | ✓        | ✓        | ✅     |
 | Receivers                | mDNS `_airplay._tcp`: `deviceid`, `features`, `flags`, `model`, `pk`, `srcvers`                       | ✓   | ✓        | ✓        | ✅     |
 | What it does             | `features`, `ft`: 64 bits, as `0xLOW,0xHIGH`                                                          | ✓   | ✓        | ✓        | ✅     |
-| What it wants            | `flags`, `sf`: 3 a PIN, 7 a password, 9 pairing once                                                  | ✓   | ✓        | ✓        | ✅     |
+| What it wants            | `flags`, `sf`: 3 for a PIN, 7 for a password, 9 for pairing once                                      | ✓   | ✓        | ✓        | ✅     |
 | Who it is                | `GET /server-info`                                                                                    | ✓   |          |          | ⬜     |
 | Its screen               | `GET /info`: `displays`, their size, HDR and Dolby Vision codecs                                      |     | ✓        | ✓        | ✅     |
-| Its group                | `gid`, `igl`, `gcgl`, `pgid`, `pgcgl`, `gpn`; its Home, `hgid`, `hmid`                                |     |          | ✓        | ⬜     |
+| Its group                | `gid`, `igl`, `gcgl`, `pgid`, `pgcgl`, `gpn`. Its Home: `hgid`, `hmid`                                |     |          | ✓        | ⬜     |
 | Without a shared network | Peer-to-peer over AWDL                                                                                | ✓   | ✓        | ✓        | ⬜     |
 
 ## Pairing and encryption
 
-| Feature                               | How                                                                                                                                                              | 1   | 2 legacy | 2 modern | Plays |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
-| None                                  | It plays what it's sent                                                                                                                                          | ✓   |          |          | ✅     |
-| A password                            | `pw`, flag 7; HTTP Digest (1)                                                                                                                                    | ✓   | ✓        | ✓        | ⬜     |
-| Legacy pairing with a PIN             | Bit 27; `/pair-pin-start`, `/pair-setup-pin` (SRP-6a), `/pair-verify` (Curve25519, Ed25519); tvOS 10.2 on                                                        | ✓   | ✓        |          | ⬜     |
-| FairPlay                              | `/fp-setup`; bits 12, 14                                                                                                                                         | ✓   | ✓        | ✓        | ⬜     |
-| MFi                                   | `/auth-setup`: the receiver's MFi certificate; bit 51                                                                                                            | ✓   | ✓        | ✓        | ⬜     |
-| HomeKit pairing with the PIN it shows | Bit 46; `/pair-pin-start`, `/pair-setup` M1 to M6, TLV8, SRP-6a 3072-bit with SHA-512, Ed25519, `X-Apple-HKP: 3`; kept, and verified with `/pair-verify`, X25519 |     |          | ✓        | ✅     |
-| Transient pairing                     | Bit 48; `/pair-setup` M1 to M4 with PIN 3939, `X-Apple-HKP: 4`                                                                                                   |     |          | ✓        | ✅     |
-| System pairing                        | Bit 43, `psi`: devices of one Apple Account                                                                                                                      |     |          | ✓        | ⬜     |
-| Only its Home                         | Flag 10, `acl`; others turned away, 403                                                                                                                          |     |          | ✓        | ⬜     |
-| Encrypted control connection          | Bit 38; ChaCha20-Poly1305 frames, keys by HKDF-SHA-512 from pairing's secret                                                                                     |     |          | ✓        | ✅     |
-| Encrypted event connection            | As the control connection's, `Events-Salt`                                                                                                                       |     |          | ✓        | ✅     |
+| Feature                               | How                                                                                                                                                                             | 1   | 2 legacy | 2 modern | Plays |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
+| None                                  | The receiver plays what it gets                                                                                                                                                 | ✓   |          |          | ✅     |
+| A password                            | `pw`, flag 7. HTTP Digest (1)                                                                                                                                                   | ✓   | ✓        | ✓        | ⬜     |
+| Legacy pairing with a PIN             | Bit 27. `/pair-pin-start`, `/pair-setup-pin` (SRP-6a), `/pair-verify` (Curve25519, Ed25519). tvOS 10.2 and later                                                                | ✓   | ✓        |          | ⬜     |
+| FairPlay                              | `/fp-setup`. Bits 12, 14                                                                                                                                                        | ✓   | ✓        | ✓        | ⬜     |
+| MFi                                   | `/auth-setup`: the MFi certificate of the receiver. Bit 51                                                                                                                      | ✓   | ✓        | ✓        | ⬜     |
+| HomeKit pairing with the PIN it shows | Bit 46. `/pair-pin-start`, `/pair-setup` M1 to M6, TLV8, SRP-6a 3072-bit with SHA-512, Ed25519, `X-Apple-HKP: 3`. The pairing is kept, and verified with `/pair-verify`, X25519 |     |          | ✓        | ✅     |
+| Transient pairing                     | Bit 48. `/pair-setup` M1 to M4 with PIN 3939, `X-Apple-HKP: 4`                                                                                                                  |     |          | ✓        | ✅     |
+| System pairing                        | Bit 43, `psi`: devices of one Apple Account                                                                                                                                     |     |          | ✓        | ⬜     |
+| Only its Home                         | Flag 10, `acl`. The receiver turns others away with 403                                                                                                                         |     |          | ✓        | ⬜     |
+| Encrypted control connection          | Bit 38. ChaCha20-Poly1305 frames, with keys by HKDF-SHA-512 from the secret of the pairing                                                                                      |     |          | ✓        | ✅     |
+| Encrypted event connection            | As for the control connection, with `Events-Salt`                                                                                                                               |     |          | ✓        | ✅     |
 
 ## Sound
 
-| Feature                  | How                                                                                                                                          | 1   | 2 legacy | 2 modern | Plays |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
-| RTSP session             | `OPTIONS`, `ANNOUNCE` with SDP, `SETUP` with `Transport`, `RECORD`, `FLUSH`, `TEARDOWN`                                                      | ✓   |          |          | ✅     |
-| AirPlay 2 session        | `SETUP` with property lists: the session's (`sessionUUID`, `timingProtocol`, `eventPort`), then each stream's; `RECORD`, `FLUSH`, `TEARDOWN` |     | ✓        | ✓        | ✅     |
-| Kept alive               | `OPTIONS` (1), `POST /feedback` every 2 s (2)                                                                                                | ✓   | ✓        | ✓        | ✅     |
-| The receiver's events    | The event connection, to `eventPort`                                                                                                         |     | ✓        | ✓        | ✅     |
-| Realtime                 | RTP over UDP: audio 96, sync 84; stream type 96                                                                                              | ✓   | ✓        | ✓        | ✅     |
-| Resent when lost         | Resend requests 85, replies 86                                                                                                               | ✓   | ✓        | ✓        | ✅     |
-| Redundant packets        | Bit 11; RFC 2198, bit 61                                                                                                                     | ✓   | ✓        | ✓        | ⬜     |
-| Timed by NTP             | Timing requests 82, replies 83; bit 45 (2)                                                                                                   | ✓   | ✓        |          | ✅     |
-| The receiver's latency   | `Audio-Latency` (1); `latencyMin`, `latencyMax` (2)                                                                                          | ✓   | ✓        | ✓        | ✅     |
-| Buffered                 | Bit 40; stream type 103 over TCP, sent ahead                                                                                                 |     |          | ✓        | ⬜     |
-| Timed by PTP             | Bit 41; `timingPeerInfo`, `SETPEERS`, `SETPEERSX` (bit 52)                                                                                   |     |          | ✓        | ⬜     |
-| Playing from a time      | `SETRATEANCHORTIME`, on the PTP clock                                                                                                        |     |          | ✓        | ⬜     |
-| Flushing a range         | `FLUSHBUFFERED`                                                                                                                              |     |          | ✓        | ⬜     |
-| Several speakers in step | Buffered and PTP, a group's `groupUUID`                                                                                                      |     |          | ✓        | ⬜     |
-| From Apple's servers     | Bit 34, flag 6: the receiver fetches it                                                                                                      |     | ✓        | ✓        | ⬜     |
+| Feature                  | How                                                                                                                                                    | 1   | 2 legacy | 2 modern | Plays |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --- | -------- | -------- | ----- |
+| RTSP session             | `OPTIONS`, `ANNOUNCE` with SDP, `SETUP` with `Transport`, `RECORD`, `FLUSH`, `TEARDOWN`                                                                | ✓   |          |          | ✅     |
+| AirPlay 2 session        | `SETUP` with property lists: first for the session (`sessionUUID`, `timingProtocol`, `eventPort`), then for each stream. `RECORD`, `FLUSH`, `TEARDOWN` |     | ✓        | ✓        | ✅     |
+| Kept alive               | `OPTIONS` (1), `POST /feedback` every 2 s (2)                                                                                                          | ✓   | ✓        | ✓        | ✅     |
+| The receiver's events    | The event connection, to `eventPort`                                                                                                                   |     | ✓        | ✓        | ✅     |
+| Realtime                 | RTP over UDP: audio 96, sync 84. Stream type 96                                                                                                        | ✓   | ✓        | ✓        | ✅     |
+| Lost packets sent again  | Resend requests 85, replies 86                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
+| Redundant packets        | Bit 11. RFC 2198, bit 61                                                                                                                               | ✓   | ✓        | ✓        | ⬜     |
+| Timed by NTP             | Timing requests 82, replies 83. Bit 45 (2)                                                                                                             | ✓   | ✓        |          | ✅     |
+| The receiver's latency   | `Audio-Latency` (1). `latencyMin`, `latencyMax` (2)                                                                                                    | ✓   | ✓        | ✓        | ✅     |
+| Buffered                 | Bit 40. Stream type 103 over TCP, sent ahead                                                                                                           |     |          | ✓        | ⬜     |
+| Timed by PTP             | Bit 41. `timingPeerInfo`, `SETPEERS`, `SETPEERSX` (bit 52)                                                                                             |     |          | ✓        | ⬜     |
+| Playing from a time      | `SETRATEANCHORTIME`, on the PTP clock                                                                                                                  |     |          | ✓        | ⬜     |
+| Flushing a range         | `FLUSHBUFFERED`                                                                                                                                        |     |          | ✓        | ⬜     |
+| Several speakers in step | Buffered and PTP, with the `groupUUID` of a group                                                                                                      |     |          | ✓        | ⬜     |
+| From Apple's servers     | Bit 34, flag 6: the receiver fetches it                                                                                                                |     | ✓        | ✓        | ⬜     |
 
 ### Encryption
 
-| Feature                         | How                                                                          | 1   | 2 legacy | 2 modern | Plays |
-| ------------------------------- | ---------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
-| Plain                           | `et` 0                                                                       | ✓   |          |          | ✅     |
-| AES, its key wrapped by RSA     | `et` 1, bit 23: AES-128 CBC, `a=rsaaeskey`, `a=aesiv`, as an AirPort Express | ✓   |          |          | ✅     |
-| Proving it's an AirPort         | `Apple-Challenge`, `Apple-Response`                                          | ✓   |          |          | ⬜     |
-| FairPlay                        | `et` 3, 5: `a=fpaeskey`; `ekey`, `eiv` (2)                                   | ✓   | ✓        |          | ⬜     |
-| MFi-SAP                         | `et` 4                                                                       | ✓   |          |          | ⬜     |
-| Sealed with a key sent in SETUP | `shk`: each packet in ChaCha20-Poly1305                                      |     |          | ✓        | ✅     |
+| Feature                         | How                                                                               | 1   | 2 legacy | 2 modern | Plays |
+| ------------------------------- | --------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
+| Plain                           | `et` 0                                                                            | ✓   |          |          | ✅     |
+| AES, its key wrapped by RSA     | `et` 1, bit 23: AES-128 CBC, `a=rsaaeskey`, `a=aesiv`, as an AirPort Express does | ✓   |          |          | ✅     |
+| Proving it is an AirPort        | `Apple-Challenge`, `Apple-Response`                                               | ✓   |          |          | ⬜     |
+| FairPlay                        | `et` 3, 5: `a=fpaeskey`. `ekey`, `eiv` (2)                                        | ✓   | ✓        |          | ⬜     |
+| MFi-SAP                         | `et` 4                                                                            | ✓   |          |          | ⬜     |
+| Sealed with a key sent in SETUP | `shk`: each packet in ChaCha20-Poly1305                                           |     |          | ✓        | ✅     |
 
 ### Formats
 
-Named by `cn` in AirPlay 1, by a bit of `audioFormat` and by `ct` in AirPlay 2.
+AirPlay 1 names a format by `cn`. AirPlay 2 names it by a bit of
+`audioFormat` and by `ct`.
 
 | Feature                                        | How                                   | 1   | 2 legacy | 2 modern | Plays |
 | ---------------------------------------------- | ------------------------------------- | --- | -------- | -------- | ----- |
-| PCM, 16-bit stereo, 44.1 kHz                   | `cn` 0; bit 11, `ct` 1                | ✓   | ✓        | ✓        | ✅     |
+| PCM, 16-bit stereo, 44.1 kHz                   | `cn` 0. Bit 11, `ct` 1                | ✓   | ✓        | ✓        | ✅     |
 | PCM, 8 to 48 kHz, 16 or 24-bit, mono or stereo | Bits 2 to 17                          |     | ✓        | ✓        | ⬜     |
-| ALAC, 16-bit stereo, 44.1 kHz                  | `cn` 1; bit 18, `ct` 2                | ✓   | ✓        | ✓        | ⬜     |
+| ALAC, 16-bit stereo, 44.1 kHz                  | `cn` 1. Bit 18, `ct` 2                | ✓   | ✓        | ✓        | ⬜     |
 | ALAC, 48 kHz or 24-bit                         | Bits 19 to 21                         |     |          | ✓        | ⬜     |
-| AAC-LC, stereo, 44.1 or 48 kHz                 | `cn` 2; bits 22, 23, `ct` 4           | ✓   |          | ✓        | ⬜     |
+| AAC-LC, stereo, 44.1 or 48 kHz                 | `cn` 2. Bits 22, 23, `ct` 4           | ✓   |          | ✓        | ⬜     |
 | AAC, 5.1 and 7.1                               | Buffered                              |     |          | ✓        | ⬜     |
-| AAC-ELD, mirroring's                           | `cn` 3; bits 24 to 27, 31, 32, `ct` 8 | ✓   | ✓        | ✓        | ⬜     |
-| Opus, mono                                     | `cn` 4; bits 28 to 30                 |     | ✓        | ✓        | ⬜     |
+| AAC-ELD, as in mirroring                       | `cn` 3. Bits 24 to 27, 31, 32, `ct` 8 | ✓   | ✓        | ✓        | ⬜     |
+| Opus, mono                                     | `cn` 4. Bits 28 to 30                 |     | ✓        | ✓        | ⬜     |
 
 ### Volume, metadata and remote control
 
 | Feature                          | How                                                                        | 1   | 2 legacy | 2 modern | Plays |
 | -------------------------------- | -------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
-| Volume                           | `SET_PARAMETER` `volume:`, dB from -30 to 0, -144 silent                   | ✓   | ✓        | ✓        | ✅     |
-| Volume asked                     | `GET_PARAMETER` `volume`                                                   | ✓   | ✓        | ✓        | ✅     |
+| Volume                           | `SET_PARAMETER` `volume:`, dB from -30 to 0, -144 for silent               | ✓   | ✓        | ✓        | ✅     |
+| Asking for the volume            | `GET_PARAMETER` `volume`                                                   | ✓   | ✓        | ✓        | ✅     |
 | Volume by the sender             | `sv`, `sm`: the sender scales the samples                                  | ✓   |          |          | ⬜     |
-| Track, artist, album             | `SET_PARAMETER`, DMAP; `md` 0, bit 17                                      | ✓   | ✓        | ✓        | ⬜     |
-| Artwork                          | `SET_PARAMETER`, an image; `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ⬜     |
-| Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time; `md` 2, bit 16 | ✓   | ✓        | ✓        | ⬜     |
-| Now playing                      | A property list; bit 50                                                    |     |          | ✓        | ⬜     |
+| Track, artist, album             | `SET_PARAMETER`, DMAP. `md` 0, bit 17                                      | ✓   | ✓        | ✓        | ⬜     |
+| Artwork                          | `SET_PARAMETER`, an image. `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ⬜     |
+| Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time. `md` 2, bit 16 | ✓   | ✓        | ✓        | ⬜     |
+| Now playing                      | A property list. Bit 50                                                    |     |          | ✓        | ⬜     |
 | Driven from the speaker          | DACP: `DACP-ID`, `Active-Remote`, `_dacp._tcp`, `/ctrl-int/1/…`            | ✓   | ✓        | ✓        | ⬜     |
-| Driven and asked by Media Remote | MRP on a remote-control stream (type 130); relay, flag 11                  |     |          | ✓        | ⬜     |
+| Driven and asked by Media Remote | MRP on a remote-control stream (type 130). Relay, flag 11                  |     |          | ✓        | ⬜     |
 
 ## Video
 
-A URL the receiver plays itself.
+A URL that the receiver plays itself.
 
 | Feature                           | How                                                                                                                                                                           | 1   | 2 legacy | 2 modern | Plays |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
-| Told with `/play` alone           | `POST /play` (`Content-Location`, `Start-Position` a fraction), `/rate`, `/scrub`, `/stop`, `/playback-info`, with no session                                                 | ✓   |          |          | ⬜     |
-| Told with `/play` on a session    | Paired, after the session's `SETUP`: `POST /play` (`Start-Position-Seconds`), `/rate`, `/scrub`, `/stop`, `/playback-info`, `PUT /setProperty`; tvOS 17 and earlier           |     | ✓        |          | ✅     |
-| Queued on a remote-control stream | Bit 33; stream type 130, `POST /command`: `insertPlayQueueItem`, `removePlayQueueItem`, `setRate`, `seek`, `setProperty`, and `playbackInfo` answered on the event connection |     |          | ✓        | ✅     |
-| Where it's at                     | `/playback-info`, `playbackInfo`: position, duration, rate, ready, buffer empty, its error                                                                                    | ✓   | ✓        | ✓        | ✅     |
-| What it's loaded                  | `loadedTimeRanges`, `seekableTimeRanges`                                                                                                                                      | ✓   | ✓        |          | ⬜     |
+| Told with `/play` alone           | `POST /play` (`Content-Location`, `Start-Position` as a fraction), `/rate`, `/scrub`, `/stop`, `/playback-info`, with no session                                              | ✓   |          |          | ⬜     |
+| Told with `/play` on a session    | Paired, after the `SETUP` of the session: `POST /play` (`Start-Position-Seconds`), `/rate`, `/scrub`, `/stop`, `/playback-info`, `PUT /setProperty`. tvOS 17 and earlier      |     | ✓        |          | ✅     |
+| Queued on a remote-control stream | Bit 33. Stream type 130, `POST /command`: `insertPlayQueueItem`, `removePlayQueueItem`, `setRate`, `seek`, `setProperty`, and `playbackInfo` answered on the event connection |     |          | ✓        | ✅     |
+| Where it is                       | `/playback-info`, `playbackInfo`: position, duration, rate, ready, buffer empty, its error                                                                                    | ✓   | ✓        | ✓        | ✅     |
+| What it loaded                    | `loadedTimeRanges`, `seekableTimeRanges`                                                                                                                                      | ✓   | ✓        |          | ⬜     |
 | Its logs                          | `/getProperty` `playbackAccessLog`, `playbackErrorLog`                                                                                                                        | ✓   | ✓        |          | ⬜     |
-| Told what it's doing              | Reverse HTTP, `/reverse`: `POST /event` loading, playing, paused, stopped                                                                                                     | ✓   |          |          | ⬜     |
-| A file as it is                   | MP4, downloaded as it plays; bit 0                                                                                                                                            | ✓   | ✓        | ✓        | ⬜     |
+| Told what it is doing             | Reverse HTTP, `/reverse`: `POST /event` loading, playing, paused, stopped                                                                                                     | ✓   |          |          | ⬜     |
+| A file, unchanged                 | MP4, downloaded as it plays. Bit 0                                                                                                                                            | ✓   | ✓        | ✓        | ⬜     |
 | HLS                               | Bit 4                                                                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
 | Subtitles                         | WebVTT in the HLS playlist                                                                                                                                                    | ✓   | ✓        | ✓        | ✅     |
 | HEVC, up to 4K                    | HLS of fragmented MP4                                                                                                                                                         |     | ✓        | ✓        | ✅     |
 | HDR10, HLG, Dolby Vision          | HLS of fragmented MP4, `VIDEO-RANGE`                                                                                                                                          |     | ✓        | ✓        | ✅     |
 | TVs with AirPlay built in         | Bit 49                                                                                                                                                                        |     | ✓        | ✓        | ✅     |
-| Volume                            | Bit 3; `SET_PARAMETER` on the session                                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
+| Volume                            | Bit 3. `SET_PARAMETER` on the session                                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
 | FairPlay Streaming                | Bit 2                                                                                                                                                                         | ✓   | ✓        | ✓        | ⬜     |
 
 ### Photos
 
 | Feature           | How                                                                               | 1   | 2 legacy | 2 modern | Plays |
 | ----------------- | --------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
-| A photo           | Bit 1; `PUT /photo`, JPEG, with a transition                                      | ✓   |          |          | ⬜     |
-| Photos sent ahead | Bit 13; `cacheOnly`, `displayCached`                                              | ✓   |          |          | ⬜     |
-| Slideshows        | Bit 5; `/slideshow-features`, `PUT /slideshows/1`, photos fetched by reverse HTTP | ✓   |          |          | ⬜     |
+| A photo           | Bit 1. `PUT /photo`, JPEG, with a transition                                      | ✓   |          |          | ⬜     |
+| Photos sent ahead | Bit 13. `cacheOnly`, `displayCached`                                              | ✓   |          |          | ⬜     |
+| Slideshows        | Bit 5. `/slideshow-features`, `PUT /slideshows/1`, photos fetched by reverse HTTP | ✓   |          |          | ⬜     |
 
 ### Screen mirroring
 
-A TV mirrored to by macOS is a screen Plays plays on; Plays itself mirrors
-nothing.
+A TV that macOS mirrors to is a screen that Plays plays on. Plays itself
+mirrors nothing.
 
 | Feature                  | How                                                                                                       | 1   | 2 legacy | 2 modern | Plays |
 | ------------------------ | --------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
-| Mirroring                | Bit 7; port 7100, `/stream.xml`, `POST /stream`: H.264, its key wrapped by FairPlay, NTP on 7010 and 7011 | ✓   |          |          | ⬜     |
+| Mirroring                | Bit 7. Port 7100, `/stream.xml`, `POST /stream`: H.264, its key wrapped by FairPlay, NTP on 7010 and 7011 | ✓   |          |          | ⬜     |
 | Mirroring on the session | Stream type 110                                                                                           |     | ✓        | ✓        | ⬜     |
 | HEVC, up to 4K           | Bit 42                                                                                                    |     | ✓        | ✓        | ⬜     |
 | Its sound                | AAC-ELD, realtime                                                                                         | ✓   | ✓        | ✓        | ⬜     |
-| Turned                   | Bit 8                                                                                                     | ✓   | ✓        | ✓        | ⬜     |
+| Rotated                  | Bit 8                                                                                                     | ✓   | ✓        | ✓        | ⬜     |
 
 ## References
 

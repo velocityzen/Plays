@@ -23,34 +23,36 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "window.ls",
         "List Windows",
-        "List the player windows, in the order ⌘1 to ⌘9 number them.",
+        "List the player windows, in the order that ⌘1 to ⌘9 number them.",
         Scope::App,
-        "[{id, label, title, number, front, blocks}]: each window's id, label (or null) \
-         and title, as its title bar shows it, its number from 1, whether it's in front, \
-         and how many blocks it has.",
+        "[{id, label, title, number, front, blocks}]: for each window, its id, its label (or \
+         null), and its title as its title bar shows it. Then its number from 1, whether it is in \
+         front, and how many blocks it has.",
         |_, _, cx| Ok(Value::from(summaries(cx)?)),
     )
     .keywords(&["list", "ls", "windows"]),
     Spec::query(
         "window.inspect",
         "Inspect Window",
-        "Say all about the window: where it is, how it shows and its blocks.",
+        "Tell all about the window: where it is, how it shows, and its blocks.",
         Scope::Window,
-        "{id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, \
-         width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls \
-         says, its blocks as block.ls lists them, how they were put beside each other (a \
-         block's id, {row: [...]} of those side by side or {column: [...]} of those one over \
-         another, null for room left; none while they're in rows as Settings' columns say), \
-         where it is in points, the id of the screen it's on, whether it's full screen, \
-         shows video only and floats on top, and the panels over the video it shows in \
-         blocks opened in it, of controls, top_bar, track_switcher and notes.",
+        "{id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, \
+         height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and \
+         its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each \
+         other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of \
+         blocks one over another, or null for room left. It is none while the blocks are in rows, \
+         as Columns in Settings lays them out. Then where the window is in points, and the id of \
+         the screen that it is on. Then whether it is full screen, shows video only and floats on \
+         top. Last, the panels over the video that it shows in blocks opened in it, from controls, \
+         top_bar, track_switcher and notes.",
         inspect,
     )
     .keywords(&["info", "details", "describe"]),
     Spec::app_with(
         "window.new",
         "New Window",
-        "Open an empty player window, in front, numbered after the others.",
+        "Open an empty player window in front. Its number comes after the numbers of the other \
+         windows.",
         &[],
         new_window,
     )
@@ -61,7 +63,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.open_files",
         "Open…",
-        "Choose files or folders to play in the window, a new one if there's none.",
+        "Choose files or folders to play in the window. If there is no window, they play in a new \
+         one.",
         |player_window, window, cx| {
             window.activate_window();
             player_window.prompt_open(window, cx);
@@ -75,7 +78,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.open_url",
         "Open URL…",
-        "Type the URL of a stream to play in the window, a new one if there's none.",
+        "Type the URL of a stream to play in the window. If there is no window, it plays in a new \
+         one.",
         |player_window, window, cx| {
             window.activate_window();
             player_window.show_open_url(cx);
@@ -88,8 +92,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         palette::COMMAND,
         "Command Palette…",
-        "List every command that can run in the window, to find one by name and run it, \
-         picking or typing what it takes.",
+        "List every command that can run in the window, to find one by name and run it. You pick \
+         or type what it takes.",
         Scope::Window,
         show_palette,
     )
@@ -100,9 +104,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         palette::GO_TO,
         "Go to…",
-        "List the windows, their blocks, the files in the front block's folder and those \
-         played lately, to find one by name and go there: bring it to the front, play \
-         the file in the block, or open it.",
+        "List the windows, their blocks, the files in the front block's folder and the files \
+         played lately. Find one by name to go there: bring it to the front, play the file in the \
+         block, or open it.",
         Scope::Window,
         show_go_to,
     )
@@ -121,8 +125,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "window.close",
         "Close Window",
-        "Close the window and the files in it; with none named, the window in front, \
-         Settings, About and a block's console window too.",
+        "Close the window and the files in it. If you name no window, close the window in front, \
+         which can also be Settings, About or a block's console window.",
         Scope::AnyWindow,
         close,
     )
@@ -137,7 +141,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "window.close_others",
         "Close Other Windows",
-        "Close every player window but this one, and the files in them.",
+        "Close every player window except this one, and the files in them.",
         Scope::Window,
         close_others,
     )
@@ -146,12 +150,12 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window_with(
         "window.rename",
         "Rename Window…",
-        "Label the window: its title shows the label, and it can be named by it. A blank \
-         one takes the label away; with none given, the window asks for one.",
+        "Label the window. Its title shows the label, and you can name the window by it. A blank \
+         label removes the label, and no label at all makes the window ask for one.",
         &[Arg::optional(
             "label",
             Kind::Text,
-            "What to call it; no two windows are called the same.",
+            "The label, which no other window can have.",
         )],
         |args, player_window, window, cx| {
             let Rename { label } = args.read()?;
@@ -172,8 +176,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.focus",
         "Go to Window",
-        "Bring the window to the front. ⌘1 to ⌘9 go to the first nine, by their \
-         numbers.",
+        "Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.",
         |_, window, _| window.activate_window(),
     )
     .tells(&["window.active_changed"])
@@ -183,7 +186,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.next",
         "Next Window",
-        "Bring the window after the one in front to the front: the first after the last.",
+        "Bring the window after the one in front to the front. From the last window, the first one \
+         comes to the front.",
         |cx| step_window(1, cx),
     )
     .tells(&["window.active_changed"])
@@ -192,7 +196,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.previous",
         "Previous Window",
-        "Bring the window before the one in front to the front: the last before the first.",
+        "Bring the window before the one in front to the front. From the first window, the last \
+         one comes to the front.",
         |cx| step_window(-1, cx),
     )
     .tells(&["window.active_changed"])
@@ -201,8 +206,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.back",
         "Go Back One Window",
-        "Bring back the player window in front before this one; again, the one before \
-         that, and so on, until something else is done.",
+        "Bring back the player window that was in front before this one. Run it again to bring \
+         back the one before that, and so on, until you do something else.",
         back_window,
     )
     .tells(&["window.active_changed"])
@@ -210,7 +215,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.recent",
         "Go to Recent Window",
-        "Bring back the player window in front last; again, the one in front first.",
+        "Bring back the last player window that was in front before this one. Run it again to \
+         switch back.",
         recent_window,
     )
     .tells(&["window.active_changed"])
@@ -219,13 +225,13 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "window.move",
         "Move Window To",
-        "Give the window another number, from 1, which ⌘1 to ⌘9 go to it by: the windows \
-         between move up or down one.",
+        "Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the \
+         windows between move up or down by one.",
         Scope::Window,
         &[Arg::required(
             "position",
             Kind::Integer { min: 1 },
-            "Its number.",
+            "The new number of the window.",
         )],
         move_to_number,
     )
@@ -234,7 +240,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "window.move.backward",
         "Move Window Backward",
-        "Give the window the number before its own, the window there taking its own.",
+        "Give the window the number before its own. The window with that number takes its old \
+         number.",
         Scope::Window,
         |_, target, cx| step_number(target, -1, cx),
     )
@@ -242,7 +249,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "window.move.forward",
         "Move Window Forward",
-        "Give the window the number after its own, the window there taking its own.",
+        "Give the window the number after its own. The window with that number takes its old \
+         number.",
         Scope::Window,
         |_, target, cx| step_number(target, 1, cx),
     )
@@ -250,7 +258,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.full_screen.toggle",
         "Full Screen",
-        "Show the window full screen, or as it was again.",
+        "Show the window full screen, or show it as it was before.",
         |_, window, _| switch_full_screen(Switch::Toggle, window),
     )
     .tells(&["window.full_screen.on", "window.full_screen.off"])
@@ -278,8 +286,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.match_video_size",
         "Match Video Size",
-        "Size the window for its videos to show at their own size, as far as the screen \
-         allows.",
+        "Size the window so that its videos show at their own size, as far as the screen allows.",
         |player_window, window, cx| player_window.match_video_size(window, cx),
     )
     .keywords(&["fit", "resize", "actual size"])
@@ -300,7 +307,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.float_on_top.on",
         "Start Floating on Top",
-        "Keep player windows above other apps' windows, unless they are already.",
+        "Keep player windows above other apps' windows, unless they float on top already.",
         |cx| switch_float_on_top(FloatOnTop::Always, Switch::On, cx),
     )
     .tells(&["app.settings.changed", "window.float_on_top.on"])
@@ -308,8 +315,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.float_on_top.off",
         "Stop Floating on Top",
-        "Stop keeping player windows above other apps' windows, unless they float on top \
-         while playing.",
+        "Stop keeping player windows above other apps' windows, unless they float on top while a \
+         file in them plays.",
         |cx| switch_float_on_top(FloatOnTop::Always, Switch::Off, cx),
     )
     .tells(&["app.settings.changed", "window.float_on_top.off"])
@@ -330,8 +337,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.float_on_top_while_playing.on",
         "Start Floating on Top While Playing",
-        "Keep player windows above other apps' windows while a file in them plays, unless \
-         they are already.",
+        "Keep player windows above other apps' windows while a file in them plays, unless they do \
+         so already.",
         |cx| switch_float_on_top(FloatOnTop::WhilePlaying, Switch::On, cx),
     )
     .tells(&[
@@ -342,8 +349,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "window.float_on_top_while_playing.off",
         "Stop Floating on Top While Playing",
-        "Stop keeping player windows above other apps' windows while a file in them \
-         plays, unless they float on top always.",
+        "Stop keeping player windows above other apps' windows while a file in them plays, unless \
+         they always float on top.",
         |cx| switch_float_on_top(FloatOnTop::WhilePlaying, Switch::Off, cx),
     )
     .tells(&[
@@ -354,8 +361,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window_with(
         "window.show_on_screen",
         "Show on Screen",
-        "Show the window full screen on a screen, coming back where it was once it \
-         leaves full screen there.",
+        "Show the window full screen on a screen. After it leaves full screen there, it comes back \
+         to where it was.",
         &[Arg::required(
             "screen",
             Kind::Integer { min: 0 },
@@ -372,9 +379,10 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.video_only.toggle",
         "Video Only",
-        "Show the window's video and nothing else: no panel over it, nor the window's own \
-         buttons, whatever they're set to show, nor a toolbar, its height taken off the window \
-         where it's free to resize; or show them again, and give that height back.",
+        "Show only the window's video, or show the rest again. This hides every panel over the \
+         video, the window's own buttons whatever they are set to show, and any toolbar. If the \
+         window is free to resize, it gets shorter by the height of the toolbar, and gets that \
+         height back with the rest.",
         |player_window, window, cx| switch_video_only(Switch::Toggle, player_window, window, cx),
     )
     .tells(&["window.video_only.on", "window.video_only.off"])
@@ -388,9 +396,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.video_only.on",
         "Show Video Only",
-        "Show the window's video and nothing else, unless it does already: no panel over \
-         it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its \
-         height taken off the window where it's free to resize.",
+        "Show only the window's video, unless it does so already. This hides every panel over the \
+         video, the window's own buttons whatever they are set to show, and any toolbar. If the \
+         window is free to resize, it gets shorter by the height of the toolbar.",
         |player_window, window, cx| switch_video_only(Switch::On, player_window, window, cx),
     )
     .tells(&["window.video_only.on"])
@@ -398,8 +406,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.video_only.off",
         "Show More Than Video",
-        "Show the panels over the window's video and its own buttons as they're set to \
-         show again, after Video Only, and a toolbar, giving back the height it took.",
+        "After Video Only, show the panels over the window's video, its own buttons as they are \
+         set to show, and any toolbar again. The window gets back the height that the toolbar \
+         took.",
         |player_window, window, cx| switch_video_only(Switch::Off, player_window, window, cx),
     )
     .tells(&["window.video_only.off"])
@@ -407,8 +416,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.ui.toggle",
         "Show/Hide All in Window",
-        "Hide every panel over the video in each block in the window while the window \
-         shows any, else show them all.",
+        "If the window shows any panel over the video, hide every panel over the video in each of \
+         its blocks. If not, show them all.",
         |player_window, _, cx| switch_panel(Switch::Toggle, None, player_window, cx),
     )
     .tells(&TELLS_ALL)
@@ -416,8 +425,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.ui.on",
         "Show All in Window",
-        "Show every panel over the video in each block in the window, and those opened \
-         in it.",
+        "Show every panel over the video in each block in the window, and in blocks opened in it.",
         |player_window, _, cx| switch_panel(Switch::On, None, player_window, cx),
     )
     .tells(&TELLS_ALL_ON)
@@ -425,8 +433,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.ui.off",
         "Hide All in Window",
-        "Hide every panel over the video in each block in the window, and those opened \
-         in it.",
+        "Hide every panel over the video in each block in the window, and in blocks opened in it.",
         |player_window, _, cx| switch_panel(Switch::Off, None, player_window, cx),
     )
     .tells(&TELLS_ALL_OFF)
@@ -434,8 +441,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window_with(
         "window.set_ui",
         "Show Panels in Window",
-        "Show the panels named over the video in each block in the window, and those \
-         opened in it, and hide the rest.",
+        "Show the named panels over the video in each block in the window, and in blocks opened in \
+         it. Hide the other panels.",
         &[PANELS_SHOWN],
         |args, player_window, _, cx| {
             let ShowPanels { visible } = args.read()?;
@@ -453,8 +460,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.controls.toggle",
         "Show/Hide Controls in Window",
-        "Show the seek bar and buttons at the bottom of each block in the window, and \
-         those opened in it, or hide them.",
+        "Show the seek bar and buttons at the bottom of each block in the window, and of blocks \
+         opened in it, or hide them.",
         |player_window, _, cx| {
             switch_panel(Switch::Toggle, Some(Panel::Controls), player_window, cx)
         },
@@ -470,8 +477,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.controls.on",
         "Show Controls in Window",
-        "Show the seek bar and buttons at the bottom of each block in the window, and \
-         those opened in it.",
+        "Show the seek bar and buttons at the bottom of each block in the window, and of blocks \
+         opened in it.",
         |player_window, _, cx| switch_panel(Switch::On, Some(Panel::Controls), player_window, cx),
     )
     .tells(&["window.controls.on", "block.controls.on"])
@@ -479,8 +486,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.controls.off",
         "Hide Controls in Window",
-        "Hide the seek bar and buttons at the bottom of each block in the window, and \
-         those opened in it.",
+        "Hide the seek bar and buttons at the bottom of each block in the window, and of blocks \
+         opened in it.",
         |player_window, _, cx| switch_panel(Switch::Off, Some(Panel::Controls), player_window, cx),
     )
     .tells(&["window.controls.off", "block.controls.off"])
@@ -488,8 +495,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.top_bar.toggle",
         "Show/Hide Top Bar in Window",
-        "Show the file's name and buttons at the top of each block in the window, and \
-         those opened in it, or hide them.",
+        "Show the file's name and buttons at the top of each block in the window, and of blocks \
+         opened in it, or hide them.",
         |player_window, _, cx| switch_panel(Switch::Toggle, Some(Panel::TopBar), player_window, cx),
     )
     .tells(&[
@@ -503,8 +510,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.top_bar.on",
         "Show Top Bar in Window",
-        "Show the file's name and buttons at the top of each block in the window, and \
-         those opened in it.",
+        "Show the file's name and buttons at the top of each block in the window, and of blocks \
+         opened in it.",
         |player_window, _, cx| switch_panel(Switch::On, Some(Panel::TopBar), player_window, cx),
     )
     .tells(&["window.top_bar.on", "block.top_bar.on"])
@@ -512,8 +519,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.top_bar.off",
         "Hide Top Bar in Window",
-        "Hide the file's name and buttons at the top of each block in the window, and \
-         those opened in it.",
+        "Hide the file's name and buttons at the top of each block in the window, and of blocks \
+         opened in it.",
         |player_window, _, cx| switch_panel(Switch::Off, Some(Panel::TopBar), player_window, cx),
     )
     .tells(&["window.top_bar.off", "block.top_bar.off"])
@@ -521,9 +528,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.track_switcher.toggle",
         "Show/Hide Switcher in Window",
-        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
-         mapping picked, over each block in the window, and those opened in it, or pick \
-         without it.",
+        "Show the reel over each block in the window, and over blocks opened in it, or pick \
+         without it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a \
+         shortcut picks.",
         |player_window, _, cx| {
             switch_panel(
                 Switch::Toggle,
@@ -544,8 +551,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.track_switcher.on",
         "Show Switcher in Window",
-        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
-         mapping picked, over each block in the window, and those opened in it.",
+        "Show the reel over each block in the window, and over blocks opened in it. The reel rolls \
+         to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.",
         |player_window, _, cx| {
             switch_panel(Switch::On, Some(Panel::TrackSwitcher), player_window, cx)
         },
@@ -555,7 +562,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.track_switcher.off",
         "Hide Switcher in Window",
-        "Pick without the reel in each block in the window, and those opened in it.",
+        "Pick without the reel in each block in the window, and in blocks opened in it.",
         |player_window, _, cx| {
             switch_panel(Switch::Off, Some(Panel::TrackSwitcher), player_window, cx)
         },
@@ -565,8 +572,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.notes.toggle",
         "Show/Hide Notes in Window",
-        "Show notes on what a shortcut changed, like the volume, over each block in the \
-         window, and those opened in it, or not. Notes on what's wrong still show.",
+        "Show notes on what a shortcut changed, such as the volume, over each block in the window \
+         and blocks opened in it, or hide them. Notes on what is wrong still show.",
         |player_window, _, cx| switch_panel(Switch::Toggle, Some(Panel::Notes), player_window, cx),
     )
     .tells(&[
@@ -580,8 +587,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.notes.on",
         "Show Notes in Window",
-        "Show notes on what a shortcut changed, like the volume, over each block in the \
-         window, and those opened in it.",
+        "Show notes on what a shortcut changed, such as the volume, over each block in the window \
+         and blocks opened in it.",
         |player_window, _, cx| switch_panel(Switch::On, Some(Panel::Notes), player_window, cx),
     )
     .tells(&["window.notes.on", "block.notes.on"])
@@ -589,8 +596,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.notes.off",
         "Hide Notes in Window",
-        "Hide notes on what a shortcut changed over each block in the window, and those \
-         opened in it. Notes on what's wrong still show.",
+        "Hide notes on what a shortcut changed over each block in the window and blocks opened in \
+         it. Notes on what is wrong still show.",
         |player_window, _, cx| switch_panel(Switch::Off, Some(Panel::Notes), player_window, cx),
     )
     .tells(&["window.notes.off", "block.notes.off"])
@@ -626,7 +633,7 @@ const TELLS_ALL_OFF: [&str; 10] = panels_told(&[], &[&WINDOW_PANELS, &BLOCK_PANE
 pub const PANELS_SHOWN: Arg = Arg::required(
     "visible",
     Kind::Choices(|| Panel::ALL.map(Panel::key).to_vec()),
-    "The panels to show; those not named hide.",
+    "The panels to show. The panels that you do not name hide.",
 );
 
 #[derive(Deserialize)]
@@ -640,38 +647,41 @@ pub const EVENTS: &[EventKind] = &[
     EventKind::of_window(
         "window.created",
         "A player window opened.",
-        &[EventField::new("label", "Its label; none without one.")],
+        &[EventField::new(
+            "label",
+            "Its label, or none for a window without one.",
+        )],
     ),
     EventKind::of_window(
         "window.closed",
-        "A player window closed: told after each of its blocks is told closed.",
+        "A player window closed. Plays tells this after it tells that each of its blocks closed.",
         &[],
     )
     .causes(&["Plays quitting"]),
     EventKind::of_window(
         "window.label_changed",
-        "A window was labeled, or its label taken away.",
+        "A window got a label, or lost its label.",
         &[EventField::new(
             "label",
-            "Its label; none once it's taken away.",
+            "Its label, or none after the window loses its label.",
         )],
     ),
     EventKind::of_window(
         "window.active_changed",
-        "Another player window came to the front, or none is in front: its `window_id` and \
-         `window_title` are none then.",
+        "Another player window came to the front, or no window is in front. If no window is in \
+         front, its `window_id` and `window_title` are none.",
         &[],
     )
     .causes(&["a click on another window"]),
     EventKind::window(
         "window.video_only.on",
-        "A window began to show its video only, no panel over it nor its own buttons.",
+        "A window began to show only its video, with no panel over it and without its own buttons.",
         &[],
     ),
     EventKind::window(
         "window.video_only.off",
-        "A window showed its panels and its own buttons as they're set to again, after \
-         its video only.",
+        "A window showed its panels and its own buttons again, as they are set to show, after it \
+         showed only its video.",
         &[],
     ),
     EventKind::window("window.full_screen.on", "A window went full screen.", &[])
@@ -708,82 +718,85 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[FLOAT_SET]),
     EventKind::window(
         "window.ui.on",
-        "A panel showed over the video in a window's blocks, and those opened in it, where none did.",
+        "A panel showed over the video in a window's blocks and blocks opened in it, which showed \
+         no panel before.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.ui.off",
-        "Every panel over the video in a window's blocks, and those opened in it, hid.",
+        "Every panel over the video in a window's blocks, and in blocks opened in it, hid.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.controls.on",
-        "The seek bar and buttons at the bottom of a window's blocks, and those opened in it, showed.",
+        "The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, \
+         showed.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.controls.off",
-        "The seek bar and buttons at the bottom of a window's blocks, and those opened in it, hid.",
+        "The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, \
+         hid.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.top_bar.on",
-        "The file's name and buttons at the top of a window's blocks, and those opened in it, showed.",
+        "The file's name and buttons at the top of a window's blocks, and of blocks opened in it, \
+         showed.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.top_bar.off",
-        "The file's name and buttons at the top of a window's blocks, and those opened in it, hid.",
+        "The file's name and buttons at the top of a window's blocks, and of blocks opened in it, \
+         hid.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.track_switcher.on",
-        "A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.",
+        "A window's blocks, and blocks opened in it, show the reel, which rolls to what a shortcut \
+         picks.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.track_switcher.off",
-        "A window's blocks, and those opened in it, pick without the reel.",
+        "A window's blocks, and blocks opened in it, pick without the reel.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.notes.on",
-        "A window's blocks, and those opened in it, show notes on what a shortcut changed.",
+        "A window's blocks, and blocks opened in it, show notes on what a shortcut changed.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.notes.off",
-        "A window's blocks, and those opened in it, show no notes on what a shortcut changed.",
+        "A window's blocks, and blocks opened in it, show no notes on what a shortcut changed.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.layout_changed",
-        "Blocks came into a window, went, changed places or were put beside each other, or \
-         one filled it or stopped filling it.",
+        "Blocks came into a window, left it, changed places or moved beside each other. Or one \
+         block filled the window or stopped filling it.",
         &[
             EventField::new(
                 "blocks",
-                "The ids of its blocks, in the order its grid shows them.",
+                "The ids of its blocks, in the order that its grid shows them.",
             ),
             EventField::new(
                 "arranged",
-                "How they were put beside each other, as window.inspect says; none while \
-                 they're in rows.",
+                "How you put the blocks beside each other, as window.inspect tells it, or none \
+                 while they are in rows.",
             ),
-            EventField::new(
-                "maximized",
-                "The id of the block filling it; none if none does.",
-            ),
+            EventField::new("maximized", "The id of the block that fills it, or none."),
         ],
     )
     .causes(&[super::DROPPED]),
@@ -961,8 +974,8 @@ fn close(_: Args, target: &Target, cx: &mut App) -> Outcome {
 
 /// What floats player windows on top, or stops them, other than a
 /// command: events' cause.
-const FLOAT_SET: &str = "Settings → Appearance floating player windows on top, importing a \
-     settings file or resetting every setting";
+const FLOAT_SET: &str = "a change to floating on top in Settings → Appearance, importing a \
+                         settings file, or resetting every setting";
 
 /// Show `player_window`'s video only, or what it's set to show again, as
 /// `switch` says.

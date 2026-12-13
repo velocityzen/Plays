@@ -9,11 +9,10 @@ use crate::screens;
 pub const COMMANDS: &[Spec] = &[Spec::query(
     "screen.ls",
     "List Screens",
-    "List the screens connected, in the system's order.",
+    "List the connected screens, in the order of the system.",
     Scope::App,
-    "[{id, name, bounds: {x, y, width, height}}]: each screen's id, as \
-     window.show_on_screen and window.inspect have it, its name, and where it is, in \
-     points.",
+    "[{id, name, bounds: {x, y, width, height}}]: for each screen, its id as window.show_on_screen \
+     and window.inspect use it, its name, and where it is, in points.",
     |_, _, cx| Ok(listing(cx)),
 )
 .keywords(&["list", "ls", "screens", "monitors"])];

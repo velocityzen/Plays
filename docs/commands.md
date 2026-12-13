@@ -1,10 +1,10 @@
 # Commands and events
 
-Every command Plays has and every event it tells, by what they're about, as `plays actions --markdown` writes them.
+This page lists every command that Plays has and every event that it sends, grouped by topic. `plays actions --markdown` writes this page.
 
 ## Contents
 
-- [Commands](#commands) and [Events](#events): running the one, hearing the other
+- [Commands](#commands) and [Events](#events): how to run commands and how to hear events
 - [Playback](#playback): [in a block](#playback-in-a-block), [in a window](#playback-in-a-window), [in every window](#playback-in-every-window), [events](#playback-events)
 - [Audio](#audio): [in a block](#audio-in-a-block), [in a window](#audio-in-a-window), [in every window](#audio-in-every-window), [events](#audio-events)
 - [Subtitles](#subtitles): [in a block](#subtitles-in-a-block), [in a window](#subtitles-in-a-window), [in every window](#subtitles-in-every-window), [events](#subtitles-events)
@@ -21,13 +21,13 @@ Every command Plays has and every event it tells, by what they're about, as `pla
 
 ## Commands
 
-A terminal runs one with `plays do ID [KEY=VALUE…]`, naming the window or block it acts on with `-w` and `-b`; keys run those that have them, and Settings → Hotkeys changes those. The keys here are macOS's: elsewhere Ctrl stands for ⌘, and Alt for ⌥. A command for a window, or for every window, does to each block in it what the block's does, its title ending in Window, or in Every Window. Each lists its arguments, given as `KEY=VALUE`, a path among them from where it runs or from `~`; what it returns, as `plays api call` prints it; and the events it causes.
+To run a command in a terminal, use `plays do ID [KEY=VALUE…]`. To name the window or the block that the command acts on, use `-w` and `-b`. If a command has keys, the keys also run it. You can change the keys in Settings → Hotkeys. The keys on this page are the macOS keys. On other systems, Ctrl stands for ⌘, and Alt stands for ⌥. A command for a window, or for every window, does to each block in it what the command for a block does. The title of such a command ends in Window, or in Every Window. Each command lists its arguments, which you give as `KEY=VALUE`. You can give a path from the folder where you run the command, or from `~`. Each command also lists what it returns, as `plays api call` prints it, and the events that it causes.
 
 ## Events
 
-What changes in Plays, its windows and their blocks: `plays events` prints each as it comes, and `plays wait` waits for one. Each is a JSON object, `{type, payload}`. The payload of one about a window starts with `window_id` and `window_title`, as its title bar shows it; of one about a block, with `block_id` and `block_title` too, as its header shows it. A listener hears the app's, one window's, or all of them. Readers ignore events and fields they don't know. An event is heard, not run: it has a payload, not arguments or a return value. Each lists who hears it, its payload, and what causes it.
+Events tell what changes in Plays, in its windows, and in their blocks. `plays events` prints each event as it comes, and `plays wait` waits for one. Each event is a JSON object, `{type, payload}`. For an event about a window, the payload starts with `window_id` and `window_title`. The title is the one that the title bar of the window shows. For an event about a block, the payload starts with these two fields and with `block_id` and `block_title`. This title is the one that the header of the block shows. A listener hears the events of the app, the events of one window, or all events. Readers ignore events and fields that they do not know. You hear an event, but you do not run it. An event has a payload, but no arguments and no return value. Each event lists who hears it, its payload, and what causes it.
 
-A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or `…@345f`, the block by id, label or number; or counted back from its file's end, `…@end`, its last frame, `…@-5s` or `…@-120f`, each time round; or playing so much more from where it is, `…@+10s` or `…@+300f`, what it jumps over not counted. `plays wait` waits for one and `plays events --cue` hears them: each once, the cue its type, with `block.playback.position`'s payload.
+A cue marks a time or a frame that a block reaches, for example `block.<block>.position@120.5s` or `…@345f`. You name the block by its id, its label, or its number. A cue can also count back from the end of the file: `…@end` is the last frame, and `…@-5s` and `…@-120f` count back from the end. The block reaches these cues each time round a loop. A cue can also be an amount of play from where the block is: `…@+10s` or `…@+300f`. What the block jumps over does not count. `plays wait` waits for a cue, and `plays events --cue` hears cues. Each cue comes once. Its type is the cue, and its payload is the payload of `block.playback.position`.
 
 ## Playback
 
@@ -35,7 +35,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play/Pause
 
-`block.playback.play_pause`: Pause the block if it plays, else play it.
+`block.playback.play_pause`: If the block plays, pause it. If not, play it.
 
 - Acts on a block.
 - Keys: Space, P
@@ -45,7 +45,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play
 
-`block.playback.play`: Play the block, unless it plays already; from the start if it played to its end.
+`block.playback.play`: Play the block, unless it plays already. If it played to its end, play it from the start.
 
 - Acts on a block.
 - Arguments: none.
@@ -54,7 +54,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Pause
 
-`block.playback.pause`: Pause the block, unless it's paused already.
+`block.playback.pause`: Pause the block, unless it is paused already.
 
 - Acts on a block.
 - Arguments: none.
@@ -63,11 +63,11 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Seek To
 
-`block.playback.seek`: Play from a time in the file, here or on the device it's cast to.
+`block.playback.seek`: Play from a time in the file, here or on the device that it is cast to.
 
 - Acts on a block.
 - Arguments:
-  - `time` (a number, at least 0): Seconds from the start; past the end is the end.
+  - `time` (a number, at least 0): Seconds from the start, where a time past the end means the end.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
@@ -123,7 +123,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous Chapter
 
-`block.playback.previous_chapter`: Play from the start of this chapter, or of the one before near its start.
+`block.playback.previous_chapter`: Play from the start of this chapter. If the file is near the start of this chapter, play from the start of the chapter before.
 
 - Acts on a block.
 - Keys: ⇞
@@ -133,7 +133,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Skip Intro or Credits
 
-`block.playback.skip`: Play on past the intro or credits playing, as its chapters mark them; past credits a video ends with, or over its last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
+`block.playback.skip`: Skip past the intro or the credits that play, as the chapters mark them. In the credits that end a video, or in its last seconds while the countdown to it shows, play its next episode instead. That is the file after it in its playlist, or else the file in its folder with a number one higher.
 
 - Acts on a block.
 - Arguments: none.
@@ -142,7 +142,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Stay on This File
 
-`block.playback.stay`: Stop at the end of the file rather than play on to the next in its playlist, or its next episode, as the cross on the countdown to it does: its last seconds show Next Episode to play it by hand instead. For this file only.
+`block.playback.stay`: Stop at the end of the file instead of going on to the next file in its playlist or its next episode. The cross on the countdown does the same. In the last seconds, Next Episode shows instead, so that you can play it by hand. This applies to this file only.
 
 - Acts on a block.
 - Arguments: none.
@@ -155,7 +155,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 - Acts on a block.
 - Arguments:
-  - `number` (a whole number, at least 1): Which chapter, from 1.
+  - `number` (a whole number, at least 1): The number of the chapter, from 1.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
@@ -171,7 +171,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Go Live
 
-`block.playback.go_live`: Play a live stream from where it is now, if it plays behind.
+`block.playback.go_live`: If a live stream plays behind, play it from where the stream is now.
 
 - Acts on a block.
 - Keys: ↘
@@ -181,7 +181,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous File
 
-`block.playback.previous_file`: Play the file before this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
+`block.playback.previous_file`: Play the file before this one in its playlist, or else in its folder, instead. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own.
 
 - Acts on a block.
 - Keys: ⌘←
@@ -191,7 +191,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Next File
 
-`block.playback.next_file`: Play the file after this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
+`block.playback.next_file`: Play the file after this one in its playlist, or else in its folder, instead. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own.
 
 - Acts on a block.
 - Keys: ⌘→
@@ -201,7 +201,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play File Instead
 
-`block.playback.play_file`: Play another file in the block instead, one in its folder say, at the same volume, muted and looping as this one is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+`block.playback.play_file`: Play another file in the block instead, for example a file in its folder. The new file plays at the same volume, muted and looping as this file is. It plays in the languages picked in this file, and with the delays of this file, unless it has delays of its own. If this file plays, the new file plays too.
 
 - Acts on a block.
 - Arguments:
@@ -221,7 +221,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Start Looping
 
-`block.playback.loop.on`: Play the file again from the start at its end, unless it does already.
+`block.playback.loop.on`: Play the file again from the start at its end, unless it loops already.
 
 - Acts on a block.
 - Arguments: none.
@@ -230,7 +230,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Stop Looping
 
-`block.playback.loop.off`: Stop the file at its end, unless it does already.
+`block.playback.loop.off`: Stop the file at its end, unless it stops there already.
 
 - Acts on a block.
 - Arguments: none.
@@ -239,7 +239,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Faster
 
-`block.playback.faster`: Play the block at the next speed up, its sound at the same pitch.
+`block.playback.faster`: Play the block at the next higher speed, with its sound at the same pitch.
 
 - Acts on a block.
 - Keys: ]
@@ -249,7 +249,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Slower
 
-`block.playback.slower`: Play the block at the next speed down, its sound at the same pitch.
+`block.playback.slower`: Play the block at the next lower speed, with its sound at the same pitch.
 
 - Acts on a block.
 - Keys: [
@@ -269,17 +269,17 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Speed
 
-`block.playback.set_speed`: Play the block faster or slower, its sound at the same pitch.
+`block.playback.set_speed`: Play the block faster or slower, with its sound at the same pitch.
 
 - Acts on a block.
 - Arguments:
-  - `speed` (a number from 0.25 to 4): How fast: 1 at its own speed, 2 twice as fast, 0.5 half.
+  - `speed` (a number from 0.25 to 4): How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast.
 - Returns: nothing.
 - Events: [`block.playback.speed_changed`](#blockplaybackspeed_changed).
 
 #### Sync All to This Block
 
-`block.playback.sync_all`: Bring every file in every window to where the block is, playing or paused as it is.
+`block.playback.sync_all`: Bring every file in every window to the same time as the block, and make each play or pause as the block does.
 
 - Acts on a block.
 - Keys: J
@@ -291,7 +291,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play/Pause in Window
 
-`window.playback.play_pause`: Pause every file in the window if any plays, else play them all.
+`window.playback.play_pause`: If any of the files in the window plays, pause them all. If not, play them all.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -318,11 +318,11 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Seek To in Window
 
-`window.playback.seek`: Play every file in the window from a time in it.
+`window.playback.seek`: Play every file in the window from a time in the file.
 
 - Acts on every block in a window.
 - Arguments:
-  - `time` (a number, at least 0): Seconds from the start; past the end is the end.
+  - `time` (a number, at least 0): Seconds from the start, where a time past the end means the end.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
@@ -373,7 +373,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous Chapter in Window
 
-`window.playback.previous_chapter`: Play every file in the window from the start of its chapter, or of the one before near its start.
+`window.playback.previous_chapter`: Play every file in the window from the start of its chapter. If a file is near the start of its chapter, play it from the start of the chapter before.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -382,11 +382,11 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Go to Chapter in Window
 
-`window.playback.go_to_chapter`: Play every file in the window that has a chapter from its start.
+`window.playback.go_to_chapter`: Play each file in the window that has the chapter, from the start of that chapter.
 
 - Acts on every block in a window.
 - Arguments:
-  - `number` (a whole number, at least 1): Which chapter, from 1.
+  - `number` (a whole number, at least 1): The number of the chapter, from 1.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
@@ -410,7 +410,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous File in Window
 
-`window.playback.previous_file`: Play the file before each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+`window.playback.previous_file`: For every file in the window, play the file before it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -419,7 +419,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Next File in Window
 
-`window.playback.next_file`: Play the file after each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+`window.playback.next_file`: For every file in the window, play the file after it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -428,7 +428,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play File Instead in Window
 
-`window.playback.play_file`: Play another file instead of every file in the window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+`window.playback.play_file`: Play another file instead of every file in the window. In each block, the new file plays at the volume of the old file, muted and looping as the old file is. It plays in the languages picked in the old file, and with the delays of the old file, unless it has delays of its own. If the old file plays, the new file plays too.
 
 - Acts on every block in a window.
 - Arguments:
@@ -438,7 +438,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Loop in Window
 
-`window.playback.loop.toggle`: Play every file in the window again from the start at its end, unless all do already; else stop them all at their end.
+`window.playback.loop.toggle`: Play every file in the window again from the start at its end, unless all of them loop already. If they do, stop them all at their end.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -465,7 +465,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Faster in Window
 
-`window.playback.faster`: Play every file in the window at the next speed up from its own, its sound at the same pitch.
+`window.playback.faster`: Play every file in the window at the next higher speed from its current one, with its sound at the same pitch.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -474,7 +474,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Slower in Window
 
-`window.playback.slower`: Play every file in the window at the next speed down from its own, its sound at the same pitch.
+`window.playback.slower`: Play every file in the window at the next lower speed from its current one, with its sound at the same pitch.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -492,11 +492,11 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Speed in Window
 
-`window.playback.set_speed`: Play every file in the window faster or slower, its sound at the same pitch.
+`window.playback.set_speed`: Play every file in the window faster or slower, with its sound at the same pitch.
 
 - Acts on every block in a window.
 - Arguments:
-  - `speed` (a number from 0.25 to 4): How fast: 1 at its own speed, 2 twice as fast, 0.5 half.
+  - `speed` (a number from 0.25 to 4): How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast.
 - Returns: nothing.
 - Events: [`block.playback.speed_changed`](#blockplaybackspeed_changed).
 
@@ -504,7 +504,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play/Pause in Every Window
 
-`app.playback.play_pause`: Pause every file in every window if any plays, else play them all.
+`app.playback.play_pause`: If any of the files in every window plays, pause them all. If not, play them all.
 
 - Acts on every block in every window.
 - Keys: ⇧Space
@@ -532,11 +532,11 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Seek To in Every Window
 
-`app.playback.seek`: Play every file in every window from a time in it.
+`app.playback.seek`: Play every file in every window from a time in the file.
 
 - Acts on every block in every window.
 - Arguments:
-  - `time` (a number, at least 0): Seconds from the start; past the end is the end.
+  - `time` (a number, at least 0): Seconds from the start, where a time past the end means the end.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
@@ -591,7 +591,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous Chapter in Every Window
 
-`app.playback.previous_chapter`: Play every file in every window from the start of its chapter, or of the one before near its start.
+`app.playback.previous_chapter`: Play every file in every window from the start of its chapter. If a file is near the start of its chapter, play it from the start of the chapter before.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -600,11 +600,11 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Go to Chapter in Every Window
 
-`app.playback.go_to_chapter`: Play every file in every window that has a chapter from its start.
+`app.playback.go_to_chapter`: Play each file in every window that has the chapter, from the start of that chapter.
 
 - Acts on every block in every window.
 - Arguments:
-  - `number` (a whole number, at least 1): Which chapter, from 1.
+  - `number` (a whole number, at least 1): The number of the chapter, from 1.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
@@ -630,7 +630,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous File in Every Window
 
-`app.playback.previous_file`: Play the file before each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+`app.playback.previous_file`: For every file in every window, play the file before it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -639,7 +639,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Next File in Every Window
 
-`app.playback.next_file`: Play the file after each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
+`app.playback.next_file`: For every file in every window, play the file after it in its playlist, or else in its folder, instead. Each new file plays in the languages picked in the old file. It also takes the delays of the old file, unless it has delays of its own.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -648,7 +648,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play File Instead in Every Window
 
-`app.playback.play_file`: Play another file instead of every file in every window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
+`app.playback.play_file`: Play another file instead of every file in every window. In each block, the new file plays at the volume of the old file, muted and looping as the old file is. It plays in the languages picked in the old file, and with the delays of the old file, unless it has delays of its own. If the old file plays, the new file plays too.
 
 - Acts on every block in every window.
 - Arguments:
@@ -658,7 +658,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Loop in Every Window
 
-`app.playback.loop.toggle`: Play every file in every window again from the start at its end, unless all do already; else stop them all at their end.
+`app.playback.loop.toggle`: Play every file in every window again from the start at its end, unless all of them loop already. If they do, stop them all at their end.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -685,7 +685,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Faster in Every Window
 
-`app.playback.faster`: Play every file in every window at the next speed up from its own, its sound at the same pitch.
+`app.playback.faster`: Play every file in every window at the next higher speed from its current one, with its sound at the same pitch.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -694,7 +694,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Slower in Every Window
 
-`app.playback.slower`: Play every file in every window at the next speed down from its own, its sound at the same pitch.
+`app.playback.slower`: Play every file in every window at the next lower speed from its current one, with its sound at the same pitch.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -712,11 +712,11 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Speed in Every Window
 
-`app.playback.set_speed`: Play every file in every window faster or slower, its sound at the same pitch.
+`app.playback.set_speed`: Play every file in every window faster or slower, with its sound at the same pitch.
 
 - Acts on every block in every window.
 - Arguments:
-  - `speed` (a number from 0.25 to 4): How fast: 1 at its own speed, 2 twice as fast, 0.5 half.
+  - `speed` (a number from 0.25 to 4): How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast.
 - Returns: nothing.
 - Events: [`block.playback.speed_changed`](#blockplaybackspeed_changed).
 
@@ -724,145 +724,145 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### block.playback.loop.on
 
-A block's file is set to play again from the start at its end.
+A block's file now plays again from the start at its end.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.playback.loop.toggle`](#loop), [`block.playback.loop.on`](#start-looping), [`window.playback.loop.toggle`](#loop-in-window), [`window.playback.loop.on`](#start-looping-in-window), [`app.playback.loop.toggle`](#loop-in-every-window), or [`app.playback.loop.on`](#start-looping-in-every-window).
 
 #### block.playback.loop.off
 
-A block's file is set to stop at its end.
+A block's file now stops at its end.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.playback.loop.toggle`](#loop), [`block.playback.loop.off`](#stop-looping), [`window.playback.loop.toggle`](#loop-in-window), [`window.playback.loop.off`](#stop-looping-in-window), [`app.playback.loop.toggle`](#loop-in-every-window), or [`app.playback.loop.off`](#stop-looping-in-every-window).
 
 #### block.playback.opened
 
-A file opened in a block, paused at its start.
+A file opened in a block, and it is paused at its start.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `title`: What its header shows without a label: the file's name, or the stream's.
-  - `file`: Its path; none for a stream.
-  - `url`: The stream's URL; none for a file.
-  - `duration`: How long it plays, in seconds; none for a live stream.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), [`block.playlist.play`](#play-from-playlist), files dropped on a window or picked when `window.open_files` or `window.open_url` asks, or a playlist going on to its next file, or a folder to its next episode, once one plays to its end.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `title`: What its header shows without a label: the name of the file or of the stream.
+  - `file`: Its path, or none for a stream.
+  - `url`: The URL of the stream, or none for a file.
+  - `duration`: How long it plays, in seconds, or none for a live stream.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), [`block.playlist.play`](#play-from-playlist), files that you drop on a window or pick after `window.open_files` or `window.open_url` asks for them, or a playlist going on to its next file, or a folder going on to its next episode, after a file plays to its end.
 
 #### block.playback.open_failed
 
-A file couldn't be opened.
+A file failed to open.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `error`: Why.
-- Caused by: a file Plays can't play or a stream it can't reach.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `error`: The reason.
+- Caused by: a file that Plays cannot play, or a stream that it cannot reach.
 
 #### block.playback.failed
 
-A file stopped playing on an error.
+A file stopped playing because of an error.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `error`: Why.
-- Caused by: a file that's damaged or a stream that went.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `error`: The reason.
+- Caused by: a damaged file, or a stream that went away.
 
 #### block.playback.playing
 
-A file began playing: told once it moves, not as it's set to play while what it plays from isn't there yet, as just after it opens or a seek.
+A file began to play. This event comes once the file moves. It does not come while the file is set to play but waits for data, such as just after it opens or after a seek.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `position`: How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
-  - `frame`: The number of the frame showing then, from 0; none for sound alone.
-- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.play`](#play), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.play`](#play-in-window), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.play`](#play-in-every-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), a file opening while Autoplay is on, or a playlist going on to its next file, or a folder to its next episode, once one plays to its end.
+  - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
+- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.play`](#play), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.play`](#play-in-window), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.play`](#play-in-every-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), a file that opens while Autoplay is on, or a playlist going on to its next file, or a folder going on to its next episode, after a file plays to its end.
 
 #### block.playback.paused
 
 A file paused.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `position`: How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
-  - `frame`: The number of the frame showing then, from 0; none for sound alone.
+  - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
 - Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.pause`](#pause), [`block.playback.next_frame`](#next-frame), [`block.playback.previous_frame`](#previous-frame), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.pause`](#pause-in-window), [`window.playback.next_frame`](#next-frame-in-window), [`window.playback.previous_frame`](#previous-frame-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.pause`](#pause-in-every-window), [`app.playback.next_frame`](#next-frame-in-every-window), or [`app.playback.previous_frame`](#previous-frame-in-every-window).
 
 #### block.playback.seeked
 
-A file was sought to another time, here or on the device it's cast to: where it went.
+A seek moved a file to another time, here or on the device that it is cast to. The payload tells where it went.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `position`: How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
-  - `frame`: The number of the frame showing then, from 0; none for sound alone.
+  - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
 - Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_forward`](#seek-forward), [`block.playback.seek_backward`](#seek-backward), [`block.playback.next_frame`](#next-frame), [`block.playback.previous_frame`](#previous-frame), [`block.playback.next_chapter`](#next-chapter), [`block.playback.previous_chapter`](#previous-chapter), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.go_to_chapter`](#go-to-chapter), [`block.playback.restart`](#restart), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`window.playback.seek_backward`](#seek-backward-in-window), [`window.playback.next_frame`](#next-frame-in-window), [`window.playback.previous_frame`](#previous-frame-in-window), [`window.playback.next_chapter`](#next-chapter-in-window), [`window.playback.previous_chapter`](#previous-chapter-in-window), [`window.playback.go_to_chapter`](#go-to-chapter-in-window), [`window.playback.restart`](#restart-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), [`app.playback.seek_backward`](#seek-backward-in-every-window), [`app.playback.next_frame`](#next-frame-in-every-window), [`app.playback.previous_frame`](#previous-frame-in-every-window), [`app.playback.next_chapter`](#next-chapter-in-every-window), [`app.playback.previous_chapter`](#previous-chapter-in-every-window), [`app.playback.go_to_chapter`](#go-to-chapter-in-every-window), or [`app.playback.restart`](#restart-in-every-window).
 
 #### block.playback.ended
 
 A file played to its end, and stopped there.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `position`: How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
-  - `frame`: The number of the frame showing then, from 0; none for sound alone.
+  - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
 - Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_forward`](#seek-forward), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), or a file playing to its end.
 
 #### block.playback.position
 
-Where a file is as it plays: told only to those who ask for positions, at most once a second, and only once it has moved.
+Where a file is as it plays. Only listeners who ask for positions get this event, at most once a second, and only after the file moves.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `position`: How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
-  - `frame`: The number of the frame showing then, from 0; none for sound alone.
-  - `duration`: How long it plays, in seconds; none for a live stream.
+  - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
+  - `duration`: How long it plays, in seconds, or none for a live stream.
 - Caused by: a file playing.
 
 #### block.playback.speed_changed
 
 A block's file plays faster or slower.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `speed`: How fast it plays: 1 at its own speed, as `block.playback.set_speed` takes it.
-- Caused by: [`block.playback.faster`](#faster), [`block.playback.slower`](#slower), [`block.playback.normal_speed`](#normal-speed), [`block.playback.set_speed`](#speed), [`window.playback.faster`](#faster-in-window), [`window.playback.slower`](#slower-in-window), [`window.playback.normal_speed`](#normal-speed-in-window), [`window.playback.set_speed`](#speed-in-window), [`app.playback.faster`](#faster-in-every-window), [`app.playback.slower`](#slower-in-every-window), [`app.playback.normal_speed`](#normal-speed-in-every-window), [`app.playback.set_speed`](#speed-in-every-window), or a cast starting, which plays at its own speed.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `speed`: How fast it plays, as `block.playback.set_speed` takes it, where 1 is its own speed.
+- Caused by: [`block.playback.faster`](#faster), [`block.playback.slower`](#slower), [`block.playback.normal_speed`](#normal-speed), [`block.playback.set_speed`](#speed), [`window.playback.faster`](#faster-in-window), [`window.playback.slower`](#slower-in-window), [`window.playback.normal_speed`](#normal-speed-in-window), [`window.playback.set_speed`](#speed-in-window), [`app.playback.faster`](#faster-in-every-window), [`app.playback.slower`](#slower-in-every-window), [`app.playback.normal_speed`](#normal-speed-in-every-window), [`app.playback.set_speed`](#speed-in-every-window), or the start of a cast, which plays at its own speed.
 
 #### block.playback.chapter_changed
 
-A file is in another chapter.
+A file is now in another chapter.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `chapter`: The chapter, from 1; none before the first.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `chapter`: The chapter, from 1, or none before the first chapter.
 - Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_forward`](#seek-forward), [`block.playback.seek_backward`](#seek-backward), [`block.playback.next_chapter`](#next-chapter), [`block.playback.previous_chapter`](#previous-chapter), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.go_to_chapter`](#go-to-chapter), [`block.playback.restart`](#restart), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`window.playback.seek_backward`](#seek-backward-in-window), [`window.playback.next_chapter`](#next-chapter-in-window), [`window.playback.previous_chapter`](#previous-chapter-in-window), [`window.playback.go_to_chapter`](#go-to-chapter-in-window), [`window.playback.restart`](#restart-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), [`app.playback.seek_backward`](#seek-backward-in-every-window), [`app.playback.next_chapter`](#next-chapter-in-every-window), [`app.playback.previous_chapter`](#previous-chapter-in-every-window), [`app.playback.go_to_chapter`](#go-to-chapter-in-every-window), [`app.playback.restart`](#restart-in-every-window), or a file playing into its next chapter.
 
 #### block.playback.track_changed
 
-Another of a file's tracks plays, or none of its kind.
+Another track of a file plays, or no track of its kind plays.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `kind`: The track's: video, audio or subtitles.
-  - `track`: The one playing, from 1 among its kind's, as the tracks menu lists them; none for none.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `kind`: The kind of track: video, audio or subtitles.
+  - `track`: The track that plays, from 1 among the tracks of its kind as the tracks menu lists them, or none for no track.
 - Caused by: [`block.audio.next_track`](#next-audio-track), [`block.audio.previous_track`](#previous-audio-track), [`block.audio.select_track`](#pick-audio-track), [`block.audio.add_file`](#add-audio-file), [`window.audio.next_track`](#next-audio-track-in-window), [`window.audio.previous_track`](#previous-audio-track-in-window), [`window.audio.select_track`](#pick-audio-track-in-window), [`app.audio.next_track`](#next-audio-track-in-every-window), [`app.audio.previous_track`](#previous-audio-track-in-every-window), [`app.audio.select_track`](#pick-audio-track-in-every-window), [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#show-subtitles), [`block.subtitles.off`](#hide-subtitles), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), [`app.subtitles.on`](#show-subtitles-in-every-window), [`app.subtitles.off`](#hide-subtitles-in-every-window), [`block.video.next_track`](#next-video-track), [`block.video.previous_track`](#previous-video-track), [`block.video.select_track`](#pick-video-track), [`window.video.next_track`](#next-video-track-in-window), [`window.video.previous_track`](#previous-video-track-in-window), [`window.video.select_track`](#pick-video-track-in-window), [`app.video.next_track`](#next-video-track-in-every-window), [`app.video.previous_track`](#previous-video-track-in-every-window), or [`app.video.select_track`](#pick-video-track-in-every-window).
 
 ## Audio
@@ -871,7 +871,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Volume Up
 
-`block.audio.volume_up`: Turn the block's volume up, unmuting it.
+`block.audio.volume_up`: Turn up the volume of the block, and unmute it.
 
 - Acts on a block.
 - Keys: ↑
@@ -891,11 +891,11 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Set Volume
 
-`block.audio.set_volume`: Set the block's volume, unmuting it unless it's none.
+`block.audio.set_volume`: Set the volume of the block. If the volume is more than 0, also unmute the block.
 
 - Acts on a block.
 - Arguments:
-  - `volume` (a number from 0 to 100): How loud, from 0 to 100.
+  - `volume` (a number from 0 to 100): How loud the sound is, from 0 to 100.
 - Returns: nothing.
 - Events: [`block.audio.volume_changed`](#blockaudiovolume_changed).
 
@@ -911,7 +911,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Mute
 
-`block.audio.mute.on`: Mute the block, unless it's muted already.
+`block.audio.mute.on`: Mute the block, unless it is muted already.
 
 - Acts on a block.
 - Arguments: none.
@@ -929,7 +929,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Next Audio Track
 
-`block.audio.next_track`: Play the file's next audio track, the first after the last.
+`block.audio.next_track`: Play the next audio track of the file. From the last track, go to the first.
 
 - Acts on a block.
 - Keys: W
@@ -939,7 +939,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Previous Audio Track
 
-`block.audio.previous_track`: Play the file's audio track before this one, the last before the first.
+`block.audio.previous_track`: Play the previous audio track of the file. From the first track, go to the last.
 
 - Acts on a block.
 - Keys: ⇧W
@@ -953,17 +953,17 @@ Another of a file's tracks plays, or none of its kind.
 
 - Acts on a block.
 - Arguments:
-  - `number` (a whole number, at least 1): Which, from 1, as the tracks menu lists them.
+  - `number` (a whole number, at least 1): The number of the track, from 1, in the order of the tracks menu.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
 #### Add Audio File…
 
-`block.audio.add_file`: Play the sound of another file, wherever it is and whatever it's called, with the file's picture: a track of its own after the file's, picked. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+`block.audio.add_file`: Play the sound of another file with the picture of this file. The other file can have any name and be in any folder. Its sound is a new track after the tracks of the file, and Plays picks it. Plays keeps it with the file, and adds it again each time the file opens. With no path, Plays asks for one.
 
 - Acts on a block.
 - Arguments:
-  - `path` (text, optional): The file's path; none, to pick it in a dialog.
+  - `path` (text, optional): The path of the file. With none, you pick the file in a dialog.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
@@ -1001,7 +1001,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Volume Up in Window
 
-`window.audio.volume_up`: Turn every file in the window up, each from its own volume, unmuting it.
+`window.audio.volume_up`: Turn up the volume of every file in the window, and unmute each one. Each volume goes up from its own level.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1010,7 +1010,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Volume Down in Window
 
-`window.audio.volume_down`: Turn every file in the window down, each from its own volume.
+`window.audio.volume_down`: Turn down the volume of every file in the window. Each volume goes down from its own level.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1019,17 +1019,17 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Set Volume in Window
 
-`window.audio.set_volume`: Set the volume of every file in the window, unmuting them unless it's none.
+`window.audio.set_volume`: Set the volume of every file in the window. If the volume is more than 0, also unmute the files.
 
 - Acts on every block in a window.
 - Arguments:
-  - `volume` (a number from 0 to 100): How loud, from 0 to 100.
+  - `volume` (a number from 0 to 100): How loud the sound is, from 0 to 100.
 - Returns: nothing.
 - Events: [`block.audio.volume_changed`](#blockaudiovolume_changed).
 
 #### Mute/Unmute in Window
 
-`window.audio.mute.toggle`: Mute every file in the window if any plays its sound, else unmute them all.
+`window.audio.mute.toggle`: If any of the files in the window plays its sound, mute them all. If not, unmute them all.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1056,7 +1056,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Next Audio Track in Window
 
-`window.audio.next_track`: Play the next audio track of every file in the window, the first after the last.
+`window.audio.next_track`: Play the next audio track of every file in the window. From the last track, go to the first.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1065,7 +1065,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Previous Audio Track in Window
 
-`window.audio.previous_track`: Play the audio track before this one of every file in the window, the last before the first.
+`window.audio.previous_track`: Play the previous audio track of every file in the window. From the first track, go to the last.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1074,11 +1074,11 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Pick Audio Track in Window
 
-`window.audio.select_track`: Play an audio track of every file in the window that has it.
+`window.audio.select_track`: Play an audio track in every file in the window that has that track.
 
 - Acts on every block in a window.
 - Arguments:
-  - `number` (a whole number, at least 1): Which, from 1, as the tracks menu lists them.
+  - `number` (a whole number, at least 1): The number of the track, from 1, in the order of the tracks menu.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
@@ -1113,7 +1113,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Volume Up in Every Window
 
-`app.audio.volume_up`: Turn every file in every window up, each from its own volume, unmuting it.
+`app.audio.volume_up`: Turn up the volume of every file in every window, and unmute each one. Each volume goes up from its own level.
 
 - Acts on every block in every window.
 - Keys: ⇧↑
@@ -1123,7 +1123,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Volume Down in Every Window
 
-`app.audio.volume_down`: Turn every file in every window down, each from its own volume.
+`app.audio.volume_down`: Turn down the volume of every file in every window. Each volume goes down from its own level.
 
 - Acts on every block in every window.
 - Keys: ⇧↓
@@ -1133,17 +1133,17 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Set Volume in Every Window
 
-`app.audio.set_volume`: Set the volume of every file in every window, unmuting them unless it's none.
+`app.audio.set_volume`: Set the volume of every file in every window. If the volume is more than 0, also unmute the files.
 
 - Acts on every block in every window.
 - Arguments:
-  - `volume` (a number from 0 to 100): How loud, from 0 to 100.
+  - `volume` (a number from 0 to 100): How loud the sound is, from 0 to 100.
 - Returns: nothing.
 - Events: [`block.audio.volume_changed`](#blockaudiovolume_changed).
 
 #### Mute/Unmute in Every Window
 
-`app.audio.mute.toggle`: Mute every file in every window if any plays its sound, else unmute them all.
+`app.audio.mute.toggle`: If any of the files in every window plays its sound, mute them all. If not, unmute them all.
 
 - Acts on every block in every window.
 - Keys: ⇧M
@@ -1171,7 +1171,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Next Audio Track in Every Window
 
-`app.audio.next_track`: Play the next audio track of every file in every window, the first after the last.
+`app.audio.next_track`: Play the next audio track of every file in every window. From the last track, go to the first.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1180,7 +1180,7 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Previous Audio Track in Every Window
 
-`app.audio.previous_track`: Play the audio track before this one of every file in every window, the last before the first.
+`app.audio.previous_track`: Play the previous audio track of every file in every window. From the first track, go to the last.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1189,11 +1189,11 @@ Another of a file's tracks plays, or none of its kind.
 
 #### Pick Audio Track in Every Window
 
-`app.audio.select_track`: Play an audio track of every file in every window that has it.
+`app.audio.select_track`: Play an audio track in every file in every window that has that track.
 
 - Acts on every block in every window.
 - Arguments:
-  - `number` (a whole number, at least 1): Which, from 1, as the tracks menu lists them.
+  - `number` (a whole number, at least 1): The number of the track, from 1, in the order of the tracks menu.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
@@ -1230,29 +1230,29 @@ Another of a file's tracks plays, or none of its kind.
 
 A block's volume changed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `volume`: Its volume, in percent, as `block.audio.set_volume` takes it.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `volume`: The volume of the block, in percent, as `block.audio.set_volume` takes it.
 - Caused by: [`block.audio.volume_up`](#volume-up), [`block.audio.volume_down`](#volume-down), [`block.audio.set_volume`](#set-volume), [`window.audio.volume_up`](#volume-up-in-window), [`window.audio.volume_down`](#volume-down-in-window), [`window.audio.set_volume`](#set-volume-in-window), [`app.audio.volume_up`](#volume-up-in-every-window), [`app.audio.volume_down`](#volume-down-in-every-window), or [`app.audio.set_volume`](#set-volume-in-every-window).
 
 #### block.audio.mute.on
 
 A block was muted.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.on`](#mute), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.on`](#mute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), or [`app.audio.mute.on`](#mute-in-every-window).
 
 #### block.audio.mute.off
 
 A block was unmuted.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.off`](#unmute), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.off`](#unmute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), [`app.audio.mute.off`](#unmute-in-every-window), or its volume turned up.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.off`](#unmute), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.off`](#unmute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), [`app.audio.mute.off`](#unmute-in-every-window), or its volume going up.
 
 ## Subtitles
 
@@ -1260,7 +1260,7 @@ A block was unmuted.
 
 #### Next Subtitles
 
-`block.subtitles.next_track`: Show the file's next subtitles, and none after the last.
+`block.subtitles.next_track`: Show the next subtitles of the file. After the last subtitles, show none.
 
 - Acts on a block.
 - Keys: S
@@ -1270,7 +1270,7 @@ A block was unmuted.
 
 #### Previous Subtitles
 
-`block.subtitles.previous_track`: Show the file's subtitles before these, the last after none.
+`block.subtitles.previous_track`: Show the previous subtitles of the file. If none show, show the last subtitles.
 
 - Acts on a block.
 - Keys: ⇧S
@@ -1284,23 +1284,23 @@ A block was unmuted.
 
 - Acts on a block.
 - Arguments:
-  - `number` (a whole number, at least 1, optional): Which, from 1, as the tracks menu lists them; none for no subtitles.
+  - `number` (a whole number, at least 1, optional): The number of the track, from 1, in the order of the tracks menu. Without a number, no subtitles show.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
 
 #### Add Subtitle File…
 
-`block.subtitles.add_file`: Show the subtitles of another file, wherever it is and whatever it's called: a track of its own after the file's, picked, named as its name says, as those beside a file are. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+`block.subtitles.add_file`: Show the subtitles of another file. The other file can have any name and be in any folder. Its subtitles are a new track after the tracks of the file, and Plays picks it. Plays names the track from the name of the file, as it does for subtitle files beside a file. Plays keeps it with the file, and adds it again each time the file opens. With no path, Plays asks for one.
 
 - Acts on a block.
 - Arguments:
-  - `path` (text, optional): The file's path; none, to pick it in a dialog.
+  - `path` (text, optional): The path of the file. With none, you pick the file in a dialog.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson).
 
 #### Show/Hide Subtitles
 
-`block.subtitles.toggle`: Hide the subtitles showing, or show the ones hidden.
+`block.subtitles.toggle`: Hide the subtitles that show, or show the hidden ones.
 
 - Acts on a block.
 - Keys: ⌘S
@@ -1310,7 +1310,7 @@ A block was unmuted.
 
 #### Show Subtitles
 
-`block.subtitles.on`: Show the subtitles hidden, or the file's first, unless some show already.
+`block.subtitles.on`: Show the hidden subtitles, or the first subtitles of the file, unless some show already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1319,7 +1319,7 @@ A block was unmuted.
 
 #### Hide Subtitles
 
-`block.subtitles.off`: Hide the subtitles showing, unless none show.
+`block.subtitles.off`: Hide the subtitles that show, unless none show.
 
 - Acts on a block.
 - Arguments: none.
@@ -1328,7 +1328,7 @@ A block was unmuted.
 
 #### Forced Subtitles Only
 
-`block.subtitles.forced.toggle`: Show only the forced events of the bitmap subtitles showing, such as a film's foreign lines, or all of them again.
+`block.subtitles.forced.toggle`: Show only the forced events of the bitmap subtitles that show, such as the foreign lines of a film, or show all events again.
 
 - Acts on a block.
 - Arguments: none.
@@ -1337,7 +1337,7 @@ A block was unmuted.
 
 #### Show Forced Subtitles Only
 
-`block.subtitles.forced.on`: Show only the forced events of the bitmap subtitles showing, unless only those show already.
+`block.subtitles.forced.on`: Show only the forced events of the bitmap subtitles that show, unless only those show already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1346,7 +1346,7 @@ A block was unmuted.
 
 #### Show All Subtitles
 
-`block.subtitles.forced.off`: Show all the events of the bitmap subtitles showing, unless all show already.
+`block.subtitles.forced.off`: Show all events of the bitmap subtitles that show, unless all show already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1415,7 +1415,7 @@ A block was unmuted.
 
 #### Reset Subtitle Delay
 
-`block.subtitles.reset_delay`: Show the block's subtitles at their own times again, as they're timed and with no delay.
+`block.subtitles.reset_delay`: Show the block's subtitles at their own times again, as they are timed and with no delay.
 
 - Acts on a block.
 - Keys: ⇧⌫
@@ -1425,18 +1425,18 @@ A block was unmuted.
 
 #### Sync Subtitles to Sound
 
-`block.subtitles.sync`: Fit the block's subtitles showing to where people speak in its sound: sped up or slowed down where they were timed for a video of another frame rate, then as much later or earlier as they're off, as their delay. It hears all of the sound, which takes a while. A file's subtitles, not a stream's, and not captions. Reset Subtitle Delay puts them back.
+`block.subtitles.sync`: Fit the subtitles that show in the block to the speech in its sound. If they were timed for a video of another frame rate, Plays speeds them up or slows them down. Then Plays moves them later or earlier by as much as they are off, as their delay. Plays listens to all of the sound, which takes a while. This works for the subtitles of a file, not of a stream, and not for captions. Reset Subtitle Delay puts them back.
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {speed: {from, to} or null, delay}: where it shows them, once it's done: the frame rates they were timed for and the video's, or null as they're timed, and the delay in seconds.
+- Returns: {speed: {from, to} or null, delay}: the new timing of the subtitles, which Plays sends once it is done. The speed has the frame rate that they were timed for and the frame rate of the video. It is null for subtitles shown as they are timed. The delay is in seconds.
 - Events: none.
 
 ### Subtitles in a window
 
 #### Next Subtitles in Window
 
-`window.subtitles.next_track`: Show the next subtitles of every file in the window, and none after the last.
+`window.subtitles.next_track`: Show the next subtitles of every file in the window. After the last subtitles, show none.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1445,7 +1445,7 @@ A block was unmuted.
 
 #### Previous Subtitles in Window
 
-`window.subtitles.previous_track`: Show the subtitles before these of every file in the window, the last after none.
+`window.subtitles.previous_track`: Show the previous subtitles of every file in the window. If none show, show the last subtitles.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1454,17 +1454,17 @@ A block was unmuted.
 
 #### Pick Subtitles in Window
 
-`window.subtitles.select_track`: Show subtitles of every file in the window that has them, or none.
+`window.subtitles.select_track`: Show subtitles in every file in the window that has them, or show none.
 
 - Acts on every block in a window.
 - Arguments:
-  - `number` (a whole number, at least 1, optional): Which, from 1, as the tracks menu lists them; none for no subtitles.
+  - `number` (a whole number, at least 1, optional): The number of the track, from 1, in the order of the tracks menu. Without a number, no subtitles show.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
 
 #### Show/Hide Subtitles in Window
 
-`window.subtitles.toggle`: Hide the subtitles of every file in the window if each that has some shows them, else show them in all.
+`window.subtitles.toggle`: If each of the files in the window that has subtitles shows them, hide the subtitles in all of them. If not, show the subtitles in all of them.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1473,7 +1473,7 @@ A block was unmuted.
 
 #### Show Subtitles in Window
 
-`window.subtitles.on`: Show the subtitles hidden, or the first, of every file in the window.
+`window.subtitles.on`: Show the hidden subtitles, or the first subtitles, of every file in the window.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1491,7 +1491,7 @@ A block was unmuted.
 
 #### Forced Subtitles Only in Window
 
-`window.subtitles.forced.toggle`: Show only the forced events of the bitmap subtitles showing in every file in the window if each shows all of them, else all of them in each.
+`window.subtitles.forced.toggle`: If each of the files in the window shows all events of its bitmap subtitles, show only the forced events in all of them. If not, show all events in each one.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1500,7 +1500,7 @@ A block was unmuted.
 
 #### Show Forced Subtitles Only in Window
 
-`window.subtitles.forced.on`: Show only the forced events of the bitmap subtitles showing in every file in the window.
+`window.subtitles.forced.on`: Show only the forced events of the bitmap subtitles that show in every file in the window.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1509,7 +1509,7 @@ A block was unmuted.
 
 #### Show All Subtitles in Window
 
-`window.subtitles.forced.off`: Show all the events of the bitmap subtitles showing in every file in the window.
+`window.subtitles.forced.off`: Show all events of the bitmap subtitles that show in every file in the window.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1547,7 +1547,7 @@ A block was unmuted.
 
 #### Next Subtitles in Every Window
 
-`app.subtitles.next_track`: Show the next subtitles of every file in every window, and none after the last.
+`app.subtitles.next_track`: Show the next subtitles of every file in every window. After the last subtitles, show none.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1556,7 +1556,7 @@ A block was unmuted.
 
 #### Previous Subtitles in Every Window
 
-`app.subtitles.previous_track`: Show the subtitles before these of every file in every window, the last after none.
+`app.subtitles.previous_track`: Show the previous subtitles of every file in every window. If none show, show the last subtitles.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1565,17 +1565,17 @@ A block was unmuted.
 
 #### Pick Subtitles in Every Window
 
-`app.subtitles.select_track`: Show subtitles of every file in every window that has them, or none.
+`app.subtitles.select_track`: Show subtitles in every file in every window that has them, or show none.
 
 - Acts on every block in every window.
 - Arguments:
-  - `number` (a whole number, at least 1, optional): Which, from 1, as the tracks menu lists them; none for no subtitles.
+  - `number` (a whole number, at least 1, optional): The number of the track, from 1, in the order of the tracks menu. Without a number, no subtitles show.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
 
 #### Show/Hide Subtitles in Every Window
 
-`app.subtitles.toggle`: Hide the subtitles of every file in every window if each that has some shows them, else show them in all.
+`app.subtitles.toggle`: If each of the files in every window that has subtitles shows them, hide the subtitles in all of them. If not, show the subtitles in all of them.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1584,7 +1584,7 @@ A block was unmuted.
 
 #### Show Subtitles in Every Window
 
-`app.subtitles.on`: Show the subtitles hidden, or the first, of every file in every window.
+`app.subtitles.on`: Show the hidden subtitles, or the first subtitles, of every file in every window.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1602,7 +1602,7 @@ A block was unmuted.
 
 #### Forced Subtitles Only in Every Window
 
-`app.subtitles.forced.toggle`: Show only the forced events of the bitmap subtitles showing in every file in every window if each shows all of them, else all of them in each.
+`app.subtitles.forced.toggle`: If each of the files in every window shows all events of its bitmap subtitles, show only the forced events in all of them. If not, show all events in each one.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1611,7 +1611,7 @@ A block was unmuted.
 
 #### Show Forced Subtitles Only in Every Window
 
-`app.subtitles.forced.on`: Show only the forced events of the bitmap subtitles showing in every file in every window.
+`app.subtitles.forced.on`: Show only the forced events of the bitmap subtitles that show in every file in every window.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1620,7 +1620,7 @@ A block was unmuted.
 
 #### Show All Subtitles in Every Window
 
-`app.subtitles.forced.off`: Show all the events of the bitmap subtitles showing in every file in every window.
+`app.subtitles.forced.off`: Show all events of the bitmap subtitles that show in every file in every window.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1658,38 +1658,38 @@ A block was unmuted.
 
 #### block.subtitles.on
 
-A block's subtitles show: a subtitle track was picked where none was.
+A block's subtitles show. Before, no subtitle track was picked, and now one is.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#show-subtitles), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.on`](#show-subtitles-in-every-window).
 
 #### block.subtitles.off
 
-A block's subtitles hid: no subtitle track is picked now.
+A block's subtitles hid. No subtitle track is picked now.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.off`](#hide-subtitles), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.off`](#hide-subtitles-in-every-window).
 
 #### block.subtitles.forced.on
 
-A block's bitmap subtitles show their forced events alone.
+A block's bitmap subtitles show only their forced events.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.on`](#show-forced-subtitles-only), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.on`](#show-forced-subtitles-only-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.on`](#show-forced-subtitles-only-in-every-window).
 
 #### block.subtitles.forced.off
 
-A block's subtitles show all their events, where they showed their forced ones alone.
+A block's subtitles show all their events. Before, they showed only their forced events.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.off`](#show-all-subtitles), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.off`](#show-all-subtitles-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.off`](#show-all-subtitles-in-every-window).
 
 ## Video
@@ -1698,7 +1698,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Picture in Picture
 
-`block.picture_in_picture.toggle`: Play the block in a small window floating above every app's, or in its block again.
+`block.picture_in_picture.toggle`: Play the block in a small window that floats above the windows of every app, or in its block again.
 
 - Acts on a block.
 - Keys: ⌃⌘P
@@ -1708,7 +1708,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Enter Picture in Picture
 
-`block.picture_in_picture.on`: Play the block in a small window floating above every app's, unless it does already.
+`block.picture_in_picture.on`: Play the block in a small window that floats above the windows of every app, unless it plays there already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1717,7 +1717,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Exit Picture in Picture
 
-`block.picture_in_picture.off`: Play the block in its block again, unless it does already.
+`block.picture_in_picture.off`: Play the block in its block again, unless it plays there already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1726,7 +1726,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Show/Hide Console
 
-`block.console.toggle`: Show what the block's file is and how it plays, over its picture, or hide it.
+`block.console.toggle`: Show the console over the block's picture, or hide it. The console tells what the file is and how it plays.
 
 - Acts on a block.
 - Keys: ~, `
@@ -1736,7 +1736,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Show Console
 
-`block.console.on`: Show what the block's file is and how it plays, over its picture, unless it shows already.
+`block.console.on`: Show the console over the block's picture, unless it shows already. The console tells what the file is and how it plays.
 
 - Acts on a block.
 - Arguments: none.
@@ -1745,7 +1745,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Hide Console
 
-`block.console.off`: Hide what the block's file is and how it plays, unless it's hidden already.
+`block.console.off`: Hide the console, which tells what the block's file is and how it plays, unless it is hidden already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1754,7 +1754,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Show/Hide Console Window
 
-`block.console.window.toggle`: Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; or close it.
+`block.console.window.toggle`: Show the block's console window beside the window that the block is in, or close it. It tells what the file is and how it plays, and you can change its tracks, picture and delays there.
 
 - Acts on a block.
 - Keys: ⌥~, ⌥`
@@ -1764,7 +1764,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Show Console Window
 
-`block.console.window.on`: Show what the block's file is and how it plays in a window of its own, beside the one it's in, where its tracks, picture and delays change too; one open comes to the front.
+`block.console.window.on`: Show the block's console window beside the window that the block is in. It tells what the file is and how it plays, and you can change its tracks, picture and delays there. If it is open already, it comes to the front.
 
 - Acts on a block.
 - Arguments: none.
@@ -1773,7 +1773,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Close Console Window
 
-`block.console.window.off`: Close the block's console window, unless it's closed already.
+`block.console.window.off`: Close the block's console window, unless it is closed already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1782,7 +1782,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Video Track
 
-`block.video.next_track`: Show the file's next video track, the first after the last.
+`block.video.next_track`: Show the next video track of the file. From the last track, go to the first track.
 
 - Acts on a block.
 - Keys: V
@@ -1792,7 +1792,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Video Track
 
-`block.video.previous_track`: Show the file's video track before this one, the last before the first.
+`block.video.previous_track`: Show the previous video track of the file. From the first track, go to the last track.
 
 - Acts on a block.
 - Keys: ⇧V
@@ -1802,11 +1802,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Pick Video Track
 
-`block.video.select_track`: Show one of the file's video tracks.
+`block.video.select_track`: Show one of the video tracks of the file.
 
 - Acts on a block.
 - Arguments:
-  - `number` (a whole number, at least 1): Which, from 1, as the tracks menu lists them.
+  - `number` (a whole number, at least 1): The number of the track, from 1, in the order of the tracks menu.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
@@ -1842,7 +1842,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Flip Vertically
 
-`block.video.flip_vertically`: Turn the picture upside down, mirrored.
+`block.video.flip_vertically`: Turn the picture upside down as a mirror image.
 
 - Acts on a block.
 - Keys: ⇧⌘V
@@ -1852,7 +1852,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Aspect Ratio
 
-`block.video.next_aspect_ratio`: Show the picture at the next aspect ratio, then as the file is.
+`block.video.next_aspect_ratio`: Show the picture at the next aspect ratio. From the last one, go to the aspect ratio of the file.
 
 - Acts on a block.
 - Keys: X
@@ -1862,7 +1862,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Aspect Ratio
 
-`block.video.previous_aspect_ratio`: Show the picture at the aspect ratio before this one, as the file is before the first.
+`block.video.previous_aspect_ratio`: Show the picture at the previous aspect ratio. From the first one, go to the aspect ratio of the file.
 
 - Acts on a block.
 - Keys: ⇧X
@@ -1872,17 +1872,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Aspect Ratio
 
-`block.video.set_aspect_ratio`: Show the picture at an aspect ratio, or as the file is.
+`block.video.set_aspect_ratio`: Show the picture at an aspect ratio, or at the aspect ratio of the file.
 
 - Acts on a block.
 - Arguments:
-  - `ratio` (one of 1:1, 4:3, 16:10, 16:9, 1.85:1, 2.35:1, optional): The aspect ratio; none for the file's own.
+  - `ratio` (one of 1:1, 4:3, 16:10, 16:9, 1.85:1, 2.35:1, optional): The aspect ratio. With none, the picture has the aspect ratio of the file.
 - Returns: nothing.
 - Events: none.
 
 #### Next Crop
 
-`block.video.next_crop`: Crop the picture to the next shape, then not at all.
+`block.video.next_crop`: Crop the picture to the next shape. From the last shape, remove the crop.
 
 - Acts on a block.
 - Keys: C
@@ -1892,7 +1892,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Crop
 
-`block.video.previous_crop`: Crop the picture to the shape before this one, not at all before the first.
+`block.video.previous_crop`: Crop the picture to the previous shape. From the first shape, remove the crop.
 
 - Acts on a block.
 - Keys: ⇧C
@@ -1902,17 +1902,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Crop
 
-`block.video.set_crop`: Crop the picture to a shape, or not at all.
+`block.video.set_crop`: Crop the picture to a shape, or remove the crop.
 
 - Acts on a block.
 - Arguments:
-  - `crop` (one of 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape; none for no crop.
+  - `crop` (one of 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
 - Returns: nothing.
 - Events: none.
 
 #### Reset Picture
 
-`block.video.reset_picture`: Show the picture as the file is: not turned, flipped, reshaped or cropped, and fitted or filling the block as Settings say.
+`block.video.reset_picture`: Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.
 
 - Acts on a block.
 - Keys: ⌘0
@@ -1922,7 +1922,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Take Screenshot
 
-`block.video.take_screenshot`: Save the frame showing as a file, and say where it went.
+`block.video.take_screenshot`: Save the frame that shows now as a file, and tell where the file is.
 
 - Acts on a block.
 - Keys: Z
@@ -1932,7 +1932,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Tone Mapping
 
-`block.video.next_tone_mapping`: Fit HDR to the screen by the next curve: Auto, then each of Plays' in turn.
+`block.video.next_tone_mapping`: Fit HDR to the screen with the next curve: Auto, then each curve in Plays in turn.
 
 - Acts on a block.
 - Keys: B
@@ -1942,7 +1942,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Tone Mapping
 
-`block.video.previous_tone_mapping`: Fit HDR to the screen by the curve before: Plays' in turn back to Auto.
+`block.video.previous_tone_mapping`: Fit HDR to the screen with the previous curve: each curve in Plays in reverse order, then Auto.
 
 - Acts on a block.
 - Keys: ⇧B
@@ -1952,17 +1952,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Tone Mapping
 
-`block.video.set_tone_mapping`: Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+`block.video.set_tone_mapping`: Fit HDR to the screen with the curves that the video has, or with one of the curves in Plays.
 
 - Acts on a block.
 - Arguments:
-  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 - Returns: nothing.
 - Events: none.
 
 #### Next Upscaling
 
-`block.video.next_upscaling`: Scale the picture up the next way where it's drawn bigger than the video: smooth, sharp, then nearest, smooth again after.
+`block.video.next_upscaling`: When the picture shows larger than the video, scale it up the next way: smooth, sharp, then nearest, then smooth again.
 
 - Acts on a block.
 - Arguments: none.
@@ -1971,7 +1971,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Upscaling
 
-`block.video.previous_upscaling`: Scale the picture up the way before where it's drawn bigger than the video: nearest, sharp, then smooth, nearest again after.
+`block.video.previous_upscaling`: When the picture shows larger than the video, scale it up the previous way: nearest, sharp, then smooth, then nearest again.
 
 - Acts on a block.
 - Arguments: none.
@@ -1980,17 +1980,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Upscaling
 
-`block.video.set_upscaling`: Scale the picture up where it's drawn bigger than the video: smoothly, or each of its pixels a block, as pixel art wants.
+`block.video.set_upscaling`: When the picture shows larger than the video, scale it up smoothly, or show each video pixel as a block for pixel art.
 
 - Acts on a block.
 - Arguments:
-  - `upscaling` (one of smooth, sharp, nearest): `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+  - `upscaling` (one of smooth, sharp, nearest): `smooth` mixes the pixels of the video softly. `sharp` shows blocks whose edges span one screen pixel, so that they look even at any size. `nearest` shows blocks with hard edges.
 - Returns: nothing.
 - Events: none.
 
 #### Deinterlace
 
-`block.video.deinterlace.toggle`: Show video made for TV a frame each field, as it moves, without combed lines; or each frame as it is.
+`block.video.deinterlace.toggle`: Show video made for TV as one frame for each field, so that it moves without combed lines. Or show each frame as it is.
 
 - Acts on a block.
 - Arguments: none.
@@ -1999,7 +1999,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Start Deinterlacing
 
-`block.video.deinterlace.on`: Show video made for TV a frame each field, unless it shows so already.
+`block.video.deinterlace.on`: Show video made for TV as one frame for each field, unless it shows that way already.
 
 - Acts on a block.
 - Arguments: none.
@@ -2008,7 +2008,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Stop Deinterlacing
 
-`block.video.deinterlace.off`: Show each frame of the video as it is, unless it shows so already.
+`block.video.deinterlace.off`: Show each frame of the video as it is, unless it shows that way already.
 
 - Acts on a block.
 - Arguments: none.
@@ -2017,7 +2017,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Deblocking
 
-`block.video.next_deblocking`: Smooth the edges of the video's blocks the next way: off, light, then strong, off again after.
+`block.video.next_deblocking`: Smooth the edges of the blocks in the video the next way: off, light, then strong, then off again.
 
 - Acts on a block.
 - Arguments: none.
@@ -2026,7 +2026,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Deblocking
 
-`block.video.previous_deblocking`: Smooth the edges of the video's blocks the way before: strong, light, then off, strong again after.
+`block.video.previous_deblocking`: Smooth the edges of the blocks in the video the previous way: strong, light, then off, then strong again.
 
 - Acts on a block.
 - Arguments: none.
@@ -2035,11 +2035,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Deblocking
 
-`block.video.set_deblocking`: Smooth the edges of the blocks older video shows at low bitrates, lightly or strongly, or not at all.
+`block.video.set_deblocking`: Smooth the edges of the blocks that older video shows at low bitrates: lightly, strongly, or not at all.
 
 - Acts on a block.
 - Arguments:
-  - `deblocking` (one of off, light, strong): `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+  - `deblocking` (one of off, light, strong): `off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.
 - Returns: nothing.
 - Events: none.
 
@@ -2047,7 +2047,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Video Track in Window
 
-`window.video.next_track`: Show the next video track of every file in the window, the first after the last.
+`window.video.next_track`: Show the next video track of every file in the window. From the last track, go to the first track.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2056,7 +2056,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Video Track in Window
 
-`window.video.previous_track`: Show the video track before this one of every file in the window, the last before the first.
+`window.video.previous_track`: Show the previous video track of every file in the window. From the first track, go to the last track.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2065,11 +2065,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Pick Video Track in Window
 
-`window.video.select_track`: Show a video track of every file in the window that has it.
+`window.video.select_track`: Show a video track in every file in the window that has that track.
 
 - Acts on every block in a window.
 - Arguments:
-  - `number` (a whole number, at least 1): Which, from 1, as the tracks menu lists them.
+  - `number` (a whole number, at least 1): The number of the track, from 1, in the order of the tracks menu.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
@@ -2102,7 +2102,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Flip Vertically in Window
 
-`window.video.flip_vertically`: Turn the picture of every file in the window upside down, mirrored.
+`window.video.flip_vertically`: Turn the picture of every file in the window upside down as a mirror image.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2111,7 +2111,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Aspect Ratio in Window
 
-`window.video.next_aspect_ratio`: Show the picture of every file in the window at its next aspect ratio, then as the file is.
+`window.video.next_aspect_ratio`: Show the picture of every file in the window at its next aspect ratio. From the last one, go to the aspect ratio of the file.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2120,7 +2120,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Aspect Ratio in Window
 
-`window.video.previous_aspect_ratio`: Show the picture of every file in the window at the aspect ratio before its own, as the file is before the first.
+`window.video.previous_aspect_ratio`: Show the picture of every file in the window at its previous aspect ratio. From the first one, go to the aspect ratio of the file.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2129,17 +2129,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Aspect Ratio in Window
 
-`window.video.set_aspect_ratio`: Show the picture of every file in the window at an aspect ratio, or as the file is.
+`window.video.set_aspect_ratio`: Show the picture of every file in the window at an aspect ratio, or at the aspect ratio of the file.
 
 - Acts on every block in a window.
 - Arguments:
-  - `ratio` (one of 1:1, 4:3, 16:10, 16:9, 1.85:1, 2.35:1, optional): The aspect ratio; none for the file's own.
+  - `ratio` (one of 1:1, 4:3, 16:10, 16:9, 1.85:1, 2.35:1, optional): The aspect ratio. With none, the picture has the aspect ratio of the file.
 - Returns: nothing.
 - Events: none.
 
 #### Next Crop in Window
 
-`window.video.next_crop`: Crop the picture of every file in the window to its next shape, then not at all.
+`window.video.next_crop`: Crop the picture of every file in the window to its next shape. From the last shape, remove the crop.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2148,7 +2148,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Crop in Window
 
-`window.video.previous_crop`: Crop the picture of every file in the window to the shape before its own, not at all before the first.
+`window.video.previous_crop`: Crop the picture of every file in the window to its previous shape. From the first shape, remove the crop.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2157,17 +2157,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Crop in Window
 
-`window.video.set_crop`: Crop the picture of every file in the window to a shape, or not at all.
+`window.video.set_crop`: Crop the picture of every file in the window to a shape, or remove the crop.
 
 - Acts on every block in a window.
 - Arguments:
-  - `crop` (one of 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape; none for no crop.
+  - `crop` (one of 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
 - Returns: nothing.
 - Events: none.
 
 #### Reset Picture in Window
 
-`window.video.reset_picture`: Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
+`window.video.reset_picture`: Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2176,7 +2176,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Take Screenshot in Window
 
-`window.video.take_screenshot`: Save the frame showing in every file in the window as a file, and say where each went.
+`window.video.take_screenshot`: Save the frame that shows now in every file in the window as a file, and tell where each file is.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2185,7 +2185,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Tone Mapping in Window
 
-`window.video.next_tone_mapping`: Fit the HDR of every file in the window to the screen by its next curve.
+`window.video.next_tone_mapping`: Fit the HDR of every file in the window to the screen with its next curve.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2194,7 +2194,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Tone Mapping in Window
 
-`window.video.previous_tone_mapping`: Fit the HDR of every file in the window to the screen by its curve before.
+`window.video.previous_tone_mapping`: Fit the HDR of every file in the window to the screen with its previous curve.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2203,17 +2203,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Tone Mapping in Window
 
-`window.video.set_tone_mapping`: Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+`window.video.set_tone_mapping`: Fit the HDR of every file in the window to the screen. Use the curves that its video has, or one of the curves in Plays.
 
 - Acts on every block in a window.
 - Arguments:
-  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 - Returns: nothing.
 - Events: none.
 
 #### Next Upscaling in Window
 
-`window.video.next_upscaling`: Scale the picture of every file in the window up its next way.
+`window.video.next_upscaling`: Scale up the picture of every file in the window the next way.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2222,7 +2222,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Upscaling in Window
 
-`window.video.previous_upscaling`: Scale the picture of every file in the window up its way before.
+`window.video.previous_upscaling`: Scale up the picture of every file in the window the previous way.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2231,17 +2231,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Upscaling in Window
 
-`window.video.set_upscaling`: Scale the picture of every file in the window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+`window.video.set_upscaling`: When a picture in the window shows larger than its video, scale it up smoothly, or show each video pixel as a block.
 
 - Acts on every block in a window.
 - Arguments:
-  - `upscaling` (one of smooth, sharp, nearest): `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+  - `upscaling` (one of smooth, sharp, nearest): `smooth` mixes the pixels of the video softly. `sharp` shows blocks whose edges span one screen pixel, so that they look even at any size. `nearest` shows blocks with hard edges.
 - Returns: nothing.
 - Events: none.
 
 #### Deinterlace in Window
 
-`window.video.deinterlace.toggle`: Show the video of every file in the window a frame each field, unless all do already; else each frame as it is.
+`window.video.deinterlace.toggle`: Show the video of every file in the window as one frame for each field, unless all files show it that way already. If they do, show each frame as it is.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2250,7 +2250,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Start Deinterlacing in Window
 
-`window.video.deinterlace.on`: Show the video of every file in the window a frame each field.
+`window.video.deinterlace.on`: Show the video of every file in the window as one frame for each field.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2268,7 +2268,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Deblocking in Window
 
-`window.video.next_deblocking`: Smooth the edges of the blocks of every file's video in the window its next way.
+`window.video.next_deblocking`: Smooth the edges of the blocks in the video of every file in the window the next way.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2277,7 +2277,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Deblocking in Window
 
-`window.video.previous_deblocking`: Smooth the edges of the blocks of every file's video in the window its way before.
+`window.video.previous_deblocking`: Smooth the edges of the blocks in the video of every file in the window the previous way.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2286,11 +2286,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Deblocking in Window
 
-`window.video.set_deblocking`: Smooth the edges of the blocks of every file's video in the window, lightly or strongly, or not at all.
+`window.video.set_deblocking`: Smooth the edges of the blocks in the video of every file in the window: lightly, strongly, or not at all.
 
 - Acts on every block in a window.
 - Arguments:
-  - `deblocking` (one of off, light, strong): `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+  - `deblocking` (one of off, light, strong): `off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.
 - Returns: nothing.
 - Events: none.
 
@@ -2298,7 +2298,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Video Track in Every Window
 
-`app.video.next_track`: Show the next video track of every file in every window, the first after the last.
+`app.video.next_track`: Show the next video track of every file in every window. From the last track, go to the first track.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2307,7 +2307,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Video Track in Every Window
 
-`app.video.previous_track`: Show the video track before this one of every file in every window, the last before the first.
+`app.video.previous_track`: Show the previous video track of every file in every window. From the first track, go to the last track.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2316,11 +2316,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Pick Video Track in Every Window
 
-`app.video.select_track`: Show a video track of every file in every window that has it.
+`app.video.select_track`: Show a video track in every file in every window that has that track.
 
 - Acts on every block in every window.
 - Arguments:
-  - `number` (a whole number, at least 1): Which, from 1, as the tracks menu lists them.
+  - `number` (a whole number, at least 1): The number of the track, from 1, in the order of the tracks menu.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
@@ -2353,7 +2353,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Flip Vertically in Every Window
 
-`app.video.flip_vertically`: Turn the picture of every file in every window upside down, mirrored.
+`app.video.flip_vertically`: Turn the picture of every file in every window upside down as a mirror image.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2362,7 +2362,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Aspect Ratio in Every Window
 
-`app.video.next_aspect_ratio`: Show the picture of every file in every window at its next aspect ratio, then as the file is.
+`app.video.next_aspect_ratio`: Show the picture of every file in every window at its next aspect ratio. From the last one, go to the aspect ratio of the file.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2371,7 +2371,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Aspect Ratio in Every Window
 
-`app.video.previous_aspect_ratio`: Show the picture of every file in every window at the aspect ratio before its own, as the file is before the first.
+`app.video.previous_aspect_ratio`: Show the picture of every file in every window at its previous aspect ratio. From the first one, go to the aspect ratio of the file.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2380,17 +2380,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Aspect Ratio in Every Window
 
-`app.video.set_aspect_ratio`: Show the picture of every file in every window at an aspect ratio, or as the file is.
+`app.video.set_aspect_ratio`: Show the picture of every file in every window at an aspect ratio, or at the aspect ratio of the file.
 
 - Acts on every block in every window.
 - Arguments:
-  - `ratio` (one of 1:1, 4:3, 16:10, 16:9, 1.85:1, 2.35:1, optional): The aspect ratio; none for the file's own.
+  - `ratio` (one of 1:1, 4:3, 16:10, 16:9, 1.85:1, 2.35:1, optional): The aspect ratio. With none, the picture has the aspect ratio of the file.
 - Returns: nothing.
 - Events: none.
 
 #### Next Crop in Every Window
 
-`app.video.next_crop`: Crop the picture of every file in every window to its next shape, then not at all.
+`app.video.next_crop`: Crop the picture of every file in every window to its next shape. From the last shape, remove the crop.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2399,7 +2399,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Crop in Every Window
 
-`app.video.previous_crop`: Crop the picture of every file in every window to the shape before its own, not at all before the first.
+`app.video.previous_crop`: Crop the picture of every file in every window to its previous shape. From the first shape, remove the crop.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2408,17 +2408,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Crop in Every Window
 
-`app.video.set_crop`: Crop the picture of every file in every window to a shape, or not at all.
+`app.video.set_crop`: Crop the picture of every file in every window to a shape, or remove the crop.
 
 - Acts on every block in every window.
 - Arguments:
-  - `crop` (one of 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape; none for no crop.
+  - `crop` (one of 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
 - Returns: nothing.
 - Events: none.
 
 #### Reset Picture in Every Window
 
-`app.video.reset_picture`: Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
+`app.video.reset_picture`: Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2427,7 +2427,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Take Screenshot in Every Window
 
-`app.video.take_screenshot`: Save the frame showing in every file in every window as a file, and say where each went.
+`app.video.take_screenshot`: Save the frame that shows now in every file in every window as a file, and tell where each file is.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2436,7 +2436,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Tone Mapping in Every Window
 
-`app.video.next_tone_mapping`: Fit the HDR of every file in every window to the screen by its next curve.
+`app.video.next_tone_mapping`: Fit the HDR of every file in every window to the screen with its next curve.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2445,7 +2445,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Tone Mapping in Every Window
 
-`app.video.previous_tone_mapping`: Fit the HDR of every file in every window to the screen by its curve before.
+`app.video.previous_tone_mapping`: Fit the HDR of every file in every window to the screen with its previous curve.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2454,17 +2454,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Tone Mapping in Every Window
 
-`app.video.set_tone_mapping`: Fit the HDR of every file in every window to the screen by its video's own curves, where it has them, or by one of Plays'.
+`app.video.set_tone_mapping`: Fit the HDR of every file in every window to the screen. Use the curves that its video has, or one of the curves in Plays.
 
 - Acts on every block in every window.
 - Arguments:
-  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): `auto` for the video's own curves, Dolby Vision's or HDR10+'s, where it has them, else BT.2390's; or one of Plays' curves.
+  - `curve` (one of auto, bt2390, dolby-static, dolby-static-203, reinhard): If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 - Returns: nothing.
 - Events: none.
 
 #### Next Upscaling in Every Window
 
-`app.video.next_upscaling`: Scale the picture of every file in every window up its next way.
+`app.video.next_upscaling`: Scale up the picture of every file in every window the next way.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2473,7 +2473,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Upscaling in Every Window
 
-`app.video.previous_upscaling`: Scale the picture of every file in every window up its way before.
+`app.video.previous_upscaling`: Scale up the picture of every file in every window the previous way.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2482,17 +2482,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Upscaling in Every Window
 
-`app.video.set_upscaling`: Scale the picture of every file in every window up where it's drawn bigger than the video: smoothly, or each of its pixels a block.
+`app.video.set_upscaling`: When a picture in every window shows larger than its video, scale it up smoothly, or show each video pixel as a block.
 
 - Acts on every block in every window.
 - Arguments:
-  - `upscaling` (one of smooth, sharp, nearest): `smooth` to mix the video's pixels softly, `sharp` for blocks edged over a screen pixel, so they look even at any size, `nearest` for hard-edged blocks.
+  - `upscaling` (one of smooth, sharp, nearest): `smooth` mixes the pixels of the video softly. `sharp` shows blocks whose edges span one screen pixel, so that they look even at any size. `nearest` shows blocks with hard edges.
 - Returns: nothing.
 - Events: none.
 
 #### Deinterlace in Every Window
 
-`app.video.deinterlace.toggle`: Show the video of every file in every window a frame each field, unless all do already; else each frame as it is.
+`app.video.deinterlace.toggle`: Show the video of every file in every window as one frame for each field, unless all files show it that way already. If they do, show each frame as it is.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2501,7 +2501,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Start Deinterlacing in Every Window
 
-`app.video.deinterlace.on`: Show the video of every file in every window a frame each field.
+`app.video.deinterlace.on`: Show the video of every file in every window as one frame for each field.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2519,7 +2519,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Next Deblocking in Every Window
 
-`app.video.next_deblocking`: Smooth the edges of the blocks of every file's video in every window its next way.
+`app.video.next_deblocking`: Smooth the edges of the blocks in the video of every file in every window the next way.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2528,7 +2528,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Previous Deblocking in Every Window
 
-`app.video.previous_deblocking`: Smooth the edges of the blocks of every file's video in every window its way before.
+`app.video.previous_deblocking`: Smooth the edges of the blocks in the video of every file in every window the previous way.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2537,11 +2537,11 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Deblocking in Every Window
 
-`app.video.set_deblocking`: Smooth the edges of the blocks of every file's video in every window, lightly or strongly, or not at all.
+`app.video.set_deblocking`: Smooth the edges of the blocks in the video of every file in every window: lightly, strongly, or not at all.
 
 - Acts on every block in every window.
 - Arguments:
-  - `deblocking` (one of off, light, strong): `off` to show the blocks' edges as they are, `light` to nudge the samples either side together, `strong` to average three either side where both are flat.
+  - `deblocking` (one of off, light, strong): `off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.
 - Returns: nothing.
 - Events: none.
 
@@ -2549,74 +2549,74 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### block.picture_in_picture.on
 
-A block began playing in a small window floating above every app's.
+A block began to play in a small window that floats above the windows of every app.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.picture_in_picture.toggle`](#picture-in-picture), or [`block.picture_in_picture.on`](#enter-picture-in-picture).
 
 #### block.picture_in_picture.off
 
 A block plays in its block again, not in the small window.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.picture_in_picture.toggle`](#picture-in-picture), [`block.picture_in_picture.off`](#exit-picture-in-picture), or the small window's own buttons.
 
 #### block.console.on
 
-What a block's file is and how it plays showed over its picture.
+A block's console showed over its picture. The console tells what its file is and how it plays.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.console.toggle`](#showhide-console), or [`block.console.on`](#show-console).
 
 #### block.console.off
 
-What a block's file is and how it plays hid.
+A block's console hid. The console tells what its file is and how it plays.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.console.toggle`](#showhide-console), or [`block.console.off`](#hide-console).
 
 #### block.console.window.on
 
 A block's console window opened.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.console.window.toggle`](#showhide-console-window), or [`block.console.window.on`](#show-console-window).
 
 #### block.console.window.off
 
-A block's console window closed, while the block stays.
+A block's console window closed, but the block did not close.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`window.close`](#close-window), [`block.console.window.toggle`](#showhide-console-window), [`block.console.window.off`](#close-console-window), or the window's own close button.
 
 #### block.video.deinterlace.on
 
-A block is set to show its video a frame each field.
+A block starts to show its video as one frame for each field.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.on`](#start-deinterlacing), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.on`](#start-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.on`](#start-deinterlacing-in-every-window).
 
 #### block.video.deinterlace.off
 
-A block is set to show each frame of its video as it is.
+A block starts to show each frame of its video as it is.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.video.deinterlace.toggle`](#deinterlace), [`block.video.deinterlace.off`](#stop-deinterlacing), [`window.video.deinterlace.toggle`](#deinterlace-in-window), [`window.video.deinterlace.off`](#stop-deinterlacing-in-window), [`app.video.deinterlace.toggle`](#deinterlace-in-every-window), or [`app.video.deinterlace.off`](#stop-deinterlacing-in-every-window).
 
 ## Interface
@@ -2625,7 +2625,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide All
 
-`block.ui.toggle`: Hide every panel over the block's video while any shows, else show them all.
+`block.ui.toggle`: If any panel shows over the block's video, hide every panel. If not, show every panel.
 
 - Acts on a block.
 - Arguments: none.
@@ -2670,7 +2670,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Controls
 
-`block.controls.off`: Hide the seek bar and buttons at the bottom of the block, unless they're hidden already.
+`block.controls.off`: Hide the seek bar and buttons at the bottom of the block, unless they are hidden already.
 
 - Acts on a block.
 - Arguments: none.
@@ -2697,7 +2697,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Top Bar
 
-`block.top_bar.off`: Hide the file's name and buttons at the top of the block, unless they're hidden already.
+`block.top_bar.off`: Hide the file's name and buttons at the top of the block, unless they are hidden already.
 
 - Acts on a block.
 - Arguments: none.
@@ -2706,7 +2706,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Switcher
 
-`block.track_switcher.toggle`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, or pick without it.
+`block.track_switcher.toggle`: Show the reel over the block, or pick without it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
 
 - Acts on a block.
 - Arguments: none.
@@ -2715,7 +2715,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Switcher
 
-`block.track_switcher.on`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, unless it shows already.
+`block.track_switcher.on`: Show the reel over the block, unless it shows already. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
 
 - Acts on a block.
 - Arguments: none.
@@ -2724,7 +2724,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Switcher
 
-`block.track_switcher.off`: Pick without the reel over the block, unless it's hidden already.
+`block.track_switcher.off`: Pick without the reel over the block, unless it is hidden already.
 
 - Acts on a block.
 - Arguments: none.
@@ -2733,7 +2733,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Notes
 
-`block.notes.toggle`: Show notes on what a shortcut changed, like the volume, over the block, or not. Notes on what's wrong still show.
+`block.notes.toggle`: Show notes on what a shortcut changed, such as the volume, over the block, or hide them. Notes on what is wrong still show.
 
 - Acts on a block.
 - Arguments: none.
@@ -2742,7 +2742,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Notes
 
-`block.notes.on`: Show notes on what a shortcut changed, like the volume, over the block, unless they show already.
+`block.notes.on`: Show notes on what a shortcut changed, such as the volume, over the block, unless they show already.
 
 - Acts on a block.
 - Arguments: none.
@@ -2751,7 +2751,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Notes
 
-`block.notes.off`: Hide notes on what a shortcut changed over the block, unless they're hidden already. Notes on what's wrong still show.
+`block.notes.off`: Hide notes on what a shortcut changed over the block, unless they are hidden already. Notes on what is wrong still show.
 
 - Acts on a block.
 - Arguments: none.
@@ -2762,7 +2762,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide All in Window
 
-`window.ui.toggle`: Hide every panel over the video in each block in the window while the window shows any, else show them all.
+`window.ui.toggle`: If the window shows any panel over the video, hide every panel over the video in each of its blocks. If not, show them all.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2771,7 +2771,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show All in Window
 
-`window.ui.on`: Show every panel over the video in each block in the window, and those opened in it.
+`window.ui.on`: Show every panel over the video in each block in the window, and in blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2780,7 +2780,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide All in Window
 
-`window.ui.off`: Hide every panel over the video in each block in the window, and those opened in it.
+`window.ui.off`: Hide every panel over the video in each block in the window, and in blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2789,7 +2789,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Controls in Window
 
-`window.controls.toggle`: Show the seek bar and buttons at the bottom of each block in the window, and those opened in it, or hide them.
+`window.controls.toggle`: Show the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it, or hide them.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2798,7 +2798,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Controls in Window
 
-`window.controls.on`: Show the seek bar and buttons at the bottom of each block in the window, and those opened in it.
+`window.controls.on`: Show the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2807,7 +2807,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Controls in Window
 
-`window.controls.off`: Hide the seek bar and buttons at the bottom of each block in the window, and those opened in it.
+`window.controls.off`: Hide the seek bar and buttons at the bottom of each block in the window, and of blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2816,7 +2816,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Top Bar in Window
 
-`window.top_bar.toggle`: Show the file's name and buttons at the top of each block in the window, and those opened in it, or hide them.
+`window.top_bar.toggle`: Show the file's name and buttons at the top of each block in the window, and of blocks opened in it, or hide them.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2825,7 +2825,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Top Bar in Window
 
-`window.top_bar.on`: Show the file's name and buttons at the top of each block in the window, and those opened in it.
+`window.top_bar.on`: Show the file's name and buttons at the top of each block in the window, and of blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2834,7 +2834,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Top Bar in Window
 
-`window.top_bar.off`: Hide the file's name and buttons at the top of each block in the window, and those opened in it.
+`window.top_bar.off`: Hide the file's name and buttons at the top of each block in the window, and of blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2843,7 +2843,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Switcher in Window
 
-`window.track_switcher.toggle`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it, or pick without it.
+`window.track_switcher.toggle`: Show the reel over each block in the window, and over blocks opened in it, or pick without it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2852,7 +2852,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Switcher in Window
 
-`window.track_switcher.on`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it.
+`window.track_switcher.on`: Show the reel over each block in the window, and over blocks opened in it. The reel rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2861,7 +2861,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Switcher in Window
 
-`window.track_switcher.off`: Pick without the reel in each block in the window, and those opened in it.
+`window.track_switcher.off`: Pick without the reel in each block in the window, and in blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2870,7 +2870,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Notes in Window
 
-`window.notes.toggle`: Show notes on what a shortcut changed, like the volume, over each block in the window, and those opened in it, or not. Notes on what's wrong still show.
+`window.notes.toggle`: Show notes on what a shortcut changed, such as the volume, over each block in the window and blocks opened in it, or hide them. Notes on what is wrong still show.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2879,7 +2879,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Notes in Window
 
-`window.notes.on`: Show notes on what a shortcut changed, like the volume, over each block in the window, and those opened in it.
+`window.notes.on`: Show notes on what a shortcut changed, such as the volume, over each block in the window and blocks opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2888,7 +2888,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Notes in Window
 
-`window.notes.off`: Hide notes on what a shortcut changed over each block in the window, and those opened in it. Notes on what's wrong still show.
+`window.notes.off`: Hide notes on what a shortcut changed over each block in the window and blocks opened in it. Notes on what is wrong still show.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2899,7 +2899,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide All in Every Window
 
-`app.ui.toggle`: Hide every panel over the video in every window while Settings show any, else show them all.
+`app.ui.toggle`: If Settings show any panel over the video, hide every panel in every window. If not, show them all.
 
 - Acts on the app.
 - Arguments: none.
@@ -2908,7 +2908,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show All in Every Window
 
-`app.ui.on`: Show every panel over the video in every window, and those opened later.
+`app.ui.on`: Show every panel over the video in every window, and in windows that open later.
 
 - Acts on the app.
 - Arguments: none.
@@ -2917,7 +2917,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide All in Every Window
 
-`app.ui.off`: Hide every panel over the video in every window, and those opened later.
+`app.ui.off`: Hide every panel over the video in every window, and in windows that open later.
 
 - Acts on the app.
 - Arguments: none.
@@ -2926,7 +2926,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Controls in Every Window
 
-`app.controls.toggle`: Show the seek bar and buttons at the bottom of every block in every window, and those opened later, or hide them, as Settings → Appearance does.
+`app.controls.toggle`: Show or hide the seek bar and buttons at the bottom of every block in every window, and of blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2935,7 +2935,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Controls in Every Window
 
-`app.controls.on`: Show the seek bar and buttons at the bottom of every block in every window, and those opened later, as Settings → Appearance does.
+`app.controls.on`: Show the seek bar and buttons at the bottom of every block in every window, and of blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2944,7 +2944,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Controls in Every Window
 
-`app.controls.off`: Hide the seek bar and buttons at the bottom of every block in every window, and those opened later, as Settings → Appearance does.
+`app.controls.off`: Hide the seek bar and buttons at the bottom of every block in every window, and of blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2953,7 +2953,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Top Bar in Every Window
 
-`app.top_bar.toggle`: Show the file's name and buttons at the top of every block in every window, and those opened later, or hide them, as Settings → Appearance does.
+`app.top_bar.toggle`: Show or hide the file's name and buttons at the top of every block in every window, and of blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2962,7 +2962,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Top Bar in Every Window
 
-`app.top_bar.on`: Show the file's name and buttons at the top of every block in every window, and those opened later, as Settings → Appearance does.
+`app.top_bar.on`: Show the file's name and buttons at the top of every block in every window, and of blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2971,7 +2971,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Top Bar in Every Window
 
-`app.top_bar.off`: Hide the file's name and buttons at the top of every block in every window, and those opened later, as Settings → Appearance does.
+`app.top_bar.off`: Hide the file's name and buttons at the top of every block in every window, and of blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2980,7 +2980,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Switcher in Every Window
 
-`app.track_switcher.toggle`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, or pick without it, as Settings → Appearance does.
+`app.track_switcher.toggle`: Show or hide the reel that rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2989,7 +2989,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Switcher in Every Window
 
-`app.track_switcher.on`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, as Settings → Appearance does.
+`app.track_switcher.on`: Show the reel that rolls to the track, speed, aspect ratio, crop or tone mapping that a shortcut picks. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -2998,7 +2998,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Switcher in Every Window
 
-`app.track_switcher.off`: Pick without the reel in every block in every window, and those opened later, as Settings → Appearance does.
+`app.track_switcher.off`: Hide the reel, so that shortcuts pick without it. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -3007,7 +3007,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show/Hide Notes in Every Window
 
-`app.notes.toggle`: Show notes on what a shortcut changed, like the volume, over every block in every window, and those opened later, or not, as Settings → Appearance does. Notes on what's wrong still show.
+`app.notes.toggle`: Show or hide notes on what a shortcut changed, such as the volume. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same. Notes on what is wrong still show.
 
 - Acts on the app.
 - Arguments: none.
@@ -3016,7 +3016,7 @@ A block is set to show each frame of its video as it is.
 
 #### Show Notes in Every Window
 
-`app.notes.on`: Show notes on what a shortcut changed, like the volume, over every block in every window, and those opened later, as Settings → Appearance does.
+`app.notes.on`: Show notes on what a shortcut changed, such as the volume. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -3025,7 +3025,7 @@ A block is set to show each frame of its video as it is.
 
 #### Hide Notes in Every Window
 
-`app.notes.off`: Hide notes on what a shortcut changed over every block in every window, and those opened later, as Settings → Appearance does. Notes on what's wrong still show.
+`app.notes.off`: Hide notes on what a shortcut changed. This applies to every block in every window, and to blocks that open later. Settings → Appearance does the same. Notes on what is wrong still show.
 
 - Acts on the app.
 - Arguments: none.
@@ -3036,263 +3036,263 @@ A block is set to show each frame of its video as it is.
 
 #### app.ui.on
 
-A panel showed over the video in every window, as Settings have them, where none did.
+A panel over the video showed in every window, as Settings set it. Before, no panel showed.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.ui.off
 
-Every panel over the video in every window, as Settings have them, hid.
+Every panel over the video in every window hid, as Settings set them.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.controls.on
 
-The seek bar and buttons at the bottom of every block, as Settings have them, showed.
+The seek bar and buttons at the bottom of every block showed, as Settings set them.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.controls.off
 
-The seek bar and buttons at the bottom of every block, as Settings have them, hid.
+The seek bar and buttons at the bottom of every block hid, as Settings set them.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.top_bar.on
 
-The file's name and buttons at the top of every block, as Settings have them, showed.
+The file's name and buttons at the top of every block showed, as Settings set them.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.top_bar.off
 
-The file's name and buttons at the top of every block, as Settings have them, hid.
+The file's name and buttons at the top of every block hid, as Settings set them.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.track_switcher.on
 
-Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.
+Every block now shows the reel that rolls to what a shortcut picks, as Settings set it.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.track_switcher.off
 
-Every block, as Settings have it, picks without the reel.
+Shortcuts in every block now pick without the reel, as Settings set it.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.notes.on
 
-Every block, as Settings have it, shows notes on what a shortcut changed.
+Every block now shows notes on what a shortcut changed, as Settings set it.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.settings.reset`](#reset-setting), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### app.notes.off
 
-Every block, as Settings have it, shows no notes on what a shortcut changed.
+Every block now shows no notes on what a shortcut changed, as Settings set it.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.ui.on
 
-A panel showed over the video in a window's blocks, and those opened in it, where none did.
+A panel showed over the video in a window's blocks and blocks opened in it, which showed no panel before.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.ui.off
 
-Every panel over the video in a window's blocks, and those opened in it, hid.
+Every panel over the video in a window's blocks, and in blocks opened in it, hid.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.controls.on
 
-The seek bar and buttons at the bottom of a window's blocks, and those opened in it, showed.
+The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, showed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#show-controls-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#show-controls-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.controls.off
 
-The seek bar and buttons at the bottom of a window's blocks, and those opened in it, hid.
+The seek bar and buttons at the bottom of a window's blocks, and of blocks opened in it, hid.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#hide-controls-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#hide-controls-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.top_bar.on
 
-The file's name and buttons at the top of a window's blocks, and those opened in it, showed.
+The file's name and buttons at the top of a window's blocks, and of blocks opened in it, showed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#show-top-bar-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#show-top-bar-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.top_bar.off
 
-The file's name and buttons at the top of a window's blocks, and those opened in it, hid.
+The file's name and buttons at the top of a window's blocks, and of blocks opened in it, hid.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#hide-top-bar-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#hide-top-bar-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.track_switcher.on
 
-A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.
+A window's blocks, and blocks opened in it, show the reel, which rolls to what a shortcut picks.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#show-switcher-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#show-switcher-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.track_switcher.off
 
-A window's blocks, and those opened in it, pick without the reel.
+A window's blocks, and blocks opened in it, pick without the reel.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#hide-switcher-in-window), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#hide-switcher-in-window), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.notes.on
 
-A window's blocks, and those opened in it, show notes on what a shortcut changed.
+A window's blocks, and blocks opened in it, show notes on what a shortcut changed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#show-notes-in-window), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#show-notes-in-window), [`app.settings.reset`](#reset-setting), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### window.notes.off
 
-A window's blocks, and those opened in it, show no notes on what a shortcut changed.
+A window's blocks, and blocks opened in it, show no notes on what a shortcut changed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#hide-notes-in-window), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`: the values for its window.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#hide-notes-in-window), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.ui.on
 
-A panel showed over a block's video, where none did.
+A panel showed over a block's video, which showed no panel before.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.ui.off
 
 Every panel over a block's video hid.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.controls.on
 
 The seek bar and buttons at the bottom of a block showed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#show-controls-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.controls.toggle`](#showhide-controls), [`block.controls.on`](#show-controls), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.on`](#show-controls-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.controls.toggle`](#showhide-controls), [`block.controls.on`](#show-controls), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.controls.off
 
 The seek bar and buttons at the bottom of a block hid.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#hide-controls-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.controls.toggle`](#showhide-controls), [`block.controls.off`](#hide-controls), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.controls.toggle`](#showhide-controls-in-window), [`window.controls.off`](#hide-controls-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.controls.toggle`](#showhide-controls), [`block.controls.off`](#hide-controls), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.top_bar.on
 
 The file's name and buttons at the top of a block showed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#show-top-bar-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.on`](#show-top-bar), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.on`](#show-top-bar-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.on`](#show-top-bar), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.top_bar.off
 
 The file's name and buttons at the top of a block hid.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#hide-top-bar-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.off`](#hide-top-bar), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.top_bar.toggle`](#showhide-top-bar-in-window), [`window.top_bar.off`](#hide-top-bar-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.top_bar.toggle`](#showhide-top-bar), [`block.top_bar.off`](#hide-top-bar), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.track_switcher.on
 
-A block shows the reel as a shortcut rolls to what it picks.
+A block shows the reel, which rolls to what a shortcut picks.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#show-switcher-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.on`](#show-switcher), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#show-switcher-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.on`](#show-switcher), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.track_switcher.off
 
 A block picks without the reel.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#hide-switcher-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.off`](#hide-switcher), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#hide-switcher-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.set_ui`](#show-panels), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.off`](#hide-switcher), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.notes.on
 
 A block shows notes on what a shortcut changed.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#show-notes-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.notes.toggle`](#showhide-notes), [`block.notes.on`](#show-notes), [`app.settings.reset`](#reset-setting), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#show-all-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.on`](#show-notes-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#show-all), [`block.notes.toggle`](#showhide-notes), [`block.notes.on`](#show-notes), [`app.settings.reset`](#reset-setting), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 #### block.notes.off
 
-A block shows no notes on what a shortcut changed; notes on what's wrong still show.
+A block shows no notes on what a shortcut changed. Notes on what is wrong still show.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#hide-notes-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.notes.toggle`](#showhide-notes), [`block.notes.off`](#hide-notes), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#hide-all-in-window), [`window.set_ui`](#show-panels-in-window), [`window.notes.toggle`](#showhide-notes-in-window), [`window.notes.off`](#hide-notes-in-window), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#hide-all), [`block.notes.toggle`](#showhide-notes), [`block.notes.off`](#hide-notes), [`app.settings.set`](#change-setting), [`app.settings.reload`](#reload-settings), or an action in Settings that turns a panel over the video on or off, imports a settings file or resets every setting.
 
 ## Blocks
 
@@ -3300,25 +3300,25 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### List Blocks
 
-`block.ls`: List the blocks in the window, in the grid's order.
+`block.ls`: List the blocks in the window, in the order of the grid.
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: [{id, label, title, file, url, playing, opened, error, number, front}]: each block's id and label (or null), its file's name, the file's path or the stream's URL (without a user, password or query; the other null), whether it plays, whether its file has opened, why it couldn't open or play on (or null: still opening, if it hasn't opened), its place from 1, and whether keys go to it.
+- Returns: [{id, label, title, file, url, playing, opened, error, number, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, and whether keys go to it.
 - Events: none.
 
 #### Inspect Block
 
-`block.inspect`: Say all about the block: what it plays, where it is, and how it's set to play.
+`block.inspect`: Tell all about the block: what it plays, where it is, and how it is set to play.
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, the subtitles' speed by the frame rates they were timed for and the video's, null as they're timed, quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as block.video.set_upscaling takes it, the tone mapping as block.video.set_tone_mapping takes its curve, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
 - Events: none.
 
 #### Go to Block
 
-`block.focus`: Put the block in front, keys going to it, and bring its window to the front.
+`block.focus`: Put the block in front so that keys go to it, and bring its window to the front.
 
 - Acts on a block.
 - Arguments: none.
@@ -3327,7 +3327,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Close Block
 
-`block.close`: Close the block's file. The window stays, empty after the last, unless Plays runs on with no window, as Settings say: then it closes with the last.
+`block.close`: Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file.
 
 - Acts on a block.
 - Keys: ⌘W
@@ -3337,7 +3337,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Close All Files
 
-`block.close_all`: Close every file in the window. The window stays, empty, unless Plays runs on with no window, as Settings say: then it closes too.
+`block.close_all`: Close every file in the window. The window stays open and empty. If Settings let Plays keep running with no window open, the window closes too.
 
 - Acts on every block in a window.
 - Keys: ⇧⌘W
@@ -3347,7 +3347,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Close Other Files
 
-`block.close_others`: Close every file in the window but the block's.
+`block.close_others`: Close every file in the window except the block's file.
 
 - Acts on a block.
 - Arguments: none.
@@ -3356,7 +3356,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Focus Block to the Left
 
-`block.focus.left`: Send keys to the block left of the one they go to.
+`block.focus.left`: Send keys to the block to the left of the one that they go to now.
 
 - Acts on a player window.
 - Keys: ⌥⌘←
@@ -3366,7 +3366,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Focus Block to the Right
 
-`block.focus.right`: Send keys to the block right of the one they go to.
+`block.focus.right`: Send keys to the block to the right of the one that they go to now.
 
 - Acts on a player window.
 - Keys: ⌥⌘→
@@ -3376,7 +3376,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Focus Block Above
 
-`block.focus.up`: Send keys to the block above the one they go to.
+`block.focus.up`: Send keys to the block above the one that they go to now.
 
 - Acts on a player window.
 - Keys: ⌥⌘↑
@@ -3386,7 +3386,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Focus Block Below
 
-`block.focus.down`: Send keys to the block below the one they go to.
+`block.focus.down`: Send keys to the block below the one that they go to now.
 
 - Acts on a player window.
 - Keys: ⌥⌘↓
@@ -3396,7 +3396,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Focus Previous Block
 
-`block.focus.previous`: Send keys to the block before the one they go to, the last before the first.
+`block.focus.previous`: Send keys to the block before the one that they go to now. From the first block, keys go to the last one.
 
 - Acts on a player window.
 - Keys: ⌘[
@@ -3406,7 +3406,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Focus Next Block
 
-`block.focus.next`: Send keys to the block after the one they go to, the first after the last.
+`block.focus.next`: Send keys to the block after the one that they go to now. From the last block, keys go to the first one.
 
 - Acts on a player window.
 - Keys: ⌘]
@@ -3416,7 +3416,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Go Back One Block
 
-`block.back`: Send keys to the block clicked or gone to before the one they go to; again, the one before that, and so on, until something else is done.
+`block.back`: Send keys to the block that you clicked or went to before the one that they go to now. Run it again to go to the one before that, and so on, until you do something else.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3425,7 +3425,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Go to Recent Block
 
-`block.recent`: Send keys to the block clicked or gone to last but the one they go to; again, back to that one.
+`block.recent`: Send keys to the last block that you clicked or went to before the one that they go to now. Run it again to switch back.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3434,7 +3434,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Move Block Left
 
-`block.move.left`: Swap the block keys go to with the one to its left.
+`block.move.left`: Swap the block that keys go to with the one to its left.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘←
@@ -3444,7 +3444,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Move Block Right
 
-`block.move.right`: Swap the block keys go to with the one to its right.
+`block.move.right`: Swap the block that keys go to with the one to its right.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘→
@@ -3454,7 +3454,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Move Block Up
 
-`block.move.up`: Swap the block keys go to with the one above it.
+`block.move.up`: Swap the block that keys go to with the one above it.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘↑
@@ -3464,7 +3464,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Move Block Down
 
-`block.move.down`: Swap the block keys go to with the one below it.
+`block.move.down`: Swap the block that keys go to with the one below it.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘↓
@@ -3474,7 +3474,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Maximize Block
 
-`block.zoom`: Fill the window with the block, or show every block again; a window's only block fills the screen instead.
+`block.zoom`: Fill the window with the block, or show every block again. If the block is the only one in its window, it fills the screen instead.
 
 - Acts on a block.
 - Keys: ⇧⌘↩
@@ -3484,58 +3484,58 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Rename Block…
 
-`block.rename`: Label the block: its header shows the label in place of the file's name, and it can be named by it. A blank one takes the label away; with none given, the window asks for one.
+`block.rename`: Label the block. Its header shows the label in place of the file's name, and you can name the block by it. A blank label removes the label, and no label at all makes the window ask for one.
 
 - Acts on a block.
 - Arguments:
-  - `label` (text, optional): What to call it; no two blocks are called the same, in whichever windows.
+  - `label` (text, optional): The label, which no other block in any window can have.
 - Returns: nothing.
 - Events: [`block.label_changed`](#blocklabel_changed).
 
 #### Move Block To
 
-`block.move`: Put the block in another place in its window's grid, the blocks between moving over.
+`block.move`: Put the block in another place in its window's grid. The blocks between move over.
 
 - Acts on a block.
 - Arguments:
-  - `position` (a whole number, at least 1): Where, from 1, the first block's place.
+  - `position` (a whole number, at least 1): The place to put it, where 1 is the place of the first block.
 - Returns: nothing.
 - Events: [`window.layout_changed`](#windowlayout_changed).
 
 #### Put Block Beside
 
-`block.place`: Put the block on a side of another, in its window or another, splitting that one's cell, as dragging it near that one's edge does. The blocks are arranged so from then on: a file opened in the window splits the last block's cell along its longer side, and the rest take a block's room once it's gone. Each block has a cell as big as every other's, at least, however often they're moved.
+`block.place`: Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
 
 - Acts on a block.
 - Arguments:
-  - `beside` (text): The block: its id or label, in whichever window, or its place, from 1, in the window in front.
-  - `side` (one of left, right, above, below): Which side of it.
+  - `beside` (text): The block, by its id or label in any window, or by its place from 1 in the window in front.
+  - `side` (one of left, right, above, below): The side of that block.
 - Returns: nothing.
 - Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
 
 #### Swap Block With
 
-`block.swap`: Put the block in another's place, and that one in its, in its window or another, as dragging it onto the middle of that one does.
+`block.swap`: Put the block in the place of another block, and that block in its place, in its window or another window. Dragging the block onto the middle of the other block does the same.
 
 - Acts on a block.
 - Arguments:
-  - `with` (text): The other block: its id or label, in whichever window, or its place, from 1, in the window in front.
+  - `with` (text): The other block, by its id or label in any window, or by its place from 1 in the window in front.
 - Returns: nothing.
 - Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
 
 #### Move Block to Window
 
-`block.move_to_window`: Move the block to another window, last there, where it plays on.
+`block.move_to_window`: Move the block to the last place in another window, where it continues to play.
 
 - Acts on a block.
 - Arguments:
-  - `window` (text): The window's id, its label, or its number, from 1.
+  - `window` (text): The id or label of the window, or its number from 1.
 - Returns: nothing.
 - Events: [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed).
 
 #### Move Block to New Window
 
-`block.move_to_new_window`: Move the block to a window of its own beside this one, where it plays on.
+`block.move_to_new_window`: Move the block to a window of its own beside this one, where it continues to play.
 
 - Acts on a block.
 - Arguments: none.
@@ -3544,46 +3544,46 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Copy File Path
 
-`block.copy_path`: Copy the path of the block's file, or the URL of its stream; hands back what was copied.
+`block.copy_path`: Copy the path of the block's file, or the URL of its stream, and return it.
 
 - Acts on a block.
 - Keys: ⌥⌘C
 - Arguments: none.
-- Returns: The path or URL copied.
+- Returns: The copied path or URL.
 - Events: none.
 
 #### Copy Current Time
 
-`block.copy_time`: Copy where the block's file is, as its bar shows it, such as 1:23:45; hands back what was copied.
+`block.copy_time`: Copy the time of the block's file as its bar shows it, such as 1:23:45, and return it.
 
 - Acts on a block.
 - Arguments: none.
-- Returns: The time copied, such as 1:23:45.
+- Returns: The copied time, such as 1:23:45.
 - Events: none.
 
 #### Show Panels
 
-`block.set_ui`: Show the panels named over the block's video, and hide the rest.
+`block.set_ui`: Show the named panels over the block's video, and hide the other panels.
 
 - Acts on a block.
 - Arguments:
-  - `visible` (a list of any of controls, top_bar, track_switcher, notes, none too): The panels to show; those not named hide.
+  - `visible` (a list of any of controls, top_bar, track_switcher, notes, or an empty list): The panels to show. The panels that you do not name hide.
 - Returns: nothing.
 - Events: [`block.controls.off`](#blockcontrolsoff), [`block.top_bar.off`](#blocktop_baroff), [`block.track_switcher.off`](#blocktrack_switcheroff).
 
 #### Fit or Fill
 
-`block.fit`: Fit the whole picture in the block, or fill the block with it, cropping its edges.
+`block.fit`: Fit the whole picture in the block, or fill the block with the picture and crop its edges.
 
 - Acts on a block.
 - Arguments:
-  - `fit` (one of fit, fill): `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+  - `fit` (one of fit, fill): `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
 - Returns: nothing.
 - Events: none.
 
 #### Fit/Fill
 
-`block.fit.toggle`: Fill the block with the picture, cropping its edges, if it shows it whole; else show it whole.
+`block.fit.toggle`: If the block shows the whole picture, fill the block with it and crop its edges. If not, show the whole picture.
 
 - Acts on a block.
 - Keys: ⌃\\
@@ -3593,16 +3593,16 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### List Playlist
 
-`block.playlist.ls`: List the files the block plays one after another: its playlist, or the one it plays.
+`block.playlist.ls`: List the files that the block plays one after another. This is its playlist, or the one file that it plays.
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {items: [{number, title, file, url}], playing, next}: the files in order, each by its place from 1, its name, and its path or its stream's URL (without a user, password or query; the other null); the place of the one it plays, null if it was taken out of it as it played; and the place of the one it plays next, null at its end. Without a playlist, the one it plays.
+- Returns: {items: [{number, title, file, url}], playing, next}: the files in order. Each item has its place from 1, its name, and its path or the URL of its stream, with null for the other. A URL has no user, password or query. The playing field is the place of the file that plays now. If that file was taken out of the playlist as it played, it is null. The next field is the place of the file that plays next, and it is null at the end. Without a playlist, items has only the file that plays.
 - Events: none.
 
 #### Show/Hide Playlist Window
 
-`block.playlist.window.toggle`: Show the files the block plays one after another in a window of its own, beside the one it's in, to play one, move them, add files, take them out and save them; or close it.
+`block.playlist.window.toggle`: Show the files that the block plays one after another in a separate window beside its own window, or close that window. There, you can play a file, move files, add files, take them out and save them.
 
 - Acts on a block.
 - Keys: ⇧P
@@ -3612,7 +3612,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Show Playlist Window
 
-`block.playlist.window.on`: Show the files the block plays one after another in a window of its own, beside the one it's in; one open comes to the front.
+`block.playlist.window.on`: Show the files that the block plays one after another in a separate window beside its own window. If that window is open already, bring it to the front.
 
 - Acts on a block.
 - Arguments: none.
@@ -3621,7 +3621,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Close Playlist Window
 
-`block.playlist.window.off`: Close the block's playlist window, unless it's closed already.
+`block.playlist.window.off`: Close the block's playlist window, unless it is closed already.
 
 - Acts on a block.
 - Arguments: none.
@@ -3630,11 +3630,11 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Play from Playlist
 
-`block.playlist.play`: Play the file at a place in the block's playlist instead, playing if this one is: in the languages picked in this one, and with its delays, unless it has its own. Nothing, if it plays it already.
+`block.playlist.play`: Play the file at a place in the block's playlist instead of this one. If this one plays, the new one plays too. It gets the languages picked in this one and the delays of this one, unless it has its own. If the block plays it already, nothing happens.
 
 - Acts on a block.
 - Arguments:
-  - `number` (a whole number, at least 1): Its place, from 1.
+  - `number` (a whole number, at least 1): The place of the file, from 1.
 - Returns: nothing.
 - Events: [`block.playback.opened`](#blockplaybackopened), [`block.playlist.changed`](#blockplaylistchanged).
 
@@ -3644,39 +3644,39 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 - Acts on a block.
 - Arguments:
-  - `from` (a whole number, at least 1): Its place, from 1.
-  - `to` (a whole number, at least 1): The place it's to be in, from 1, once moved.
+  - `from` (a whole number, at least 1): The place of the file, from 1.
+  - `to` (a whole number, at least 1): The place of the file after the move, from 1.
 - Returns: nothing.
 - Events: [`block.playlist.changed`](#blockplaylistchanged).
 
 #### Add to Playlist…
 
-`block.playlist.add`: Add files to the block's playlist, the media files in folders and what playlist files list, and streams; a block playing one file alone plays them after it. With none, it asks for them.
+`block.playlist.add`: Add files, the media files in folders, the files that playlist files list, and streams to the block's playlist. A block that plays one file alone plays them after it. With no paths, Plays asks for them.
 
 - Acts on a block.
 - Arguments:
-  - `paths` (a list of text, optional): Each a file's or folder's path, a file:// URL, or a stream's URL; none, to pick them in a dialog.
-  - `at` (a whole number, at least 1, optional): The place the first is to be in, from 1: after the rest if not given.
+  - `paths` (a list of text, optional): Each is the path of a file or folder, a file:// URL, or the URL of a stream. With none, you pick them in a dialog.
+  - `at` (a whole number, at least 1, optional): The place of the first one, from 1. If it is not given, they go after the other files.
 - Returns: nothing.
 - Events: [`block.playlist.changed`](#blockplaylistchanged).
 
 #### Take Out of Playlist
 
-`block.playlist.remove`: Take a file out of the block's playlist. The one it plays plays on, out of it, and the playlist goes on from where it was once it ends.
+`block.playlist.remove`: Take a file out of the block's playlist. If it is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
 
 - Acts on a block.
 - Arguments:
-  - `number` (a whole number, at least 1): Its place, from 1.
+  - `number` (a whole number, at least 1): The place of the file, from 1.
 - Returns: nothing.
 - Events: [`block.playlist.changed`](#blockplaylistchanged).
 
 #### Save Playlist…
 
-`block.playlist.save`: Save the block's playlist, or the one it plays, as an M3U playlist file, to open later: each file by its path from the playlist's folder, where it's on the same disk, each stream by its URL. With no path, it asks where.
+`block.playlist.save`: Save the block's playlist, or the one file that it plays, as an M3U playlist file to open later. A file on the same disk is kept by its path from the folder of the playlist file. A stream is kept by its URL. With no path, Plays asks where to save it.
 
 - Acts on a block.
 - Arguments:
-  - `path` (text, optional): Where to save it, a `.m3u8` file's path; none, to pick it in a dialog.
+  - `path` (text, optional): Where to save it, as the path of a `.m3u8` file. With none, you pick it in a dialog.
 - Returns: nothing.
 - Events: none.
 
@@ -3686,81 +3686,81 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 A block came into a window, for a file to play in.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `label`: Its label; none without one.
-- Caused by: [`app.open`](#open-paths-or-urls), or files dropped on a window or picked when `window.open_files` or `window.open_url` asks.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `label`: Its label, or none for a block without one.
+- Caused by: [`app.open`](#open-paths-or-urls), or files that you drop on a window or pick after `window.open_files` or `window.open_url` asks for them.
 
 #### block.moved
 
-A block moved to another window: those listening to the window it left hear it too.
+A block moved to another window. Those who listen to the window that it left also hear this event.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `from_window_id`: The id of the window it left.
-  - `from_window_title`: That window's title.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `from_window_id`: The id of the window that it left.
+  - `from_window_title`: The title of that window.
 - Caused by: [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), or [`block.move_to_new_window`](#move-block-to-new-window).
 
 #### block.closed
 
-A block closed, and the file in it.
+A block closed, and the file in it closed too.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), or Plays quitting.
 
 #### block.label_changed
 
-A block was labeled, or its label taken away.
+A block got a label, or lost its label.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `label`: Its label; none once it's taken away.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `label`: Its label, or none after the block loses its label.
 - Caused by: [`block.rename`](#rename-block).
 
 #### block.active_changed
 
-Keys go to another block in a window, or to none.
+Keys now go to another block in a window, or to no block.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-  - `block_id`: The block's id; none if keys go to none.
-  - `block_title`: Its title, as its header shows it; none without a block.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block or the mouse going to one.
+  - `window_id`, `window_title`: the values for its window.
+  - `block_id`: The id of the block that keys go to, or none.
+  - `block_title`: Its title, as its header shows it, or none without a block.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block, or the mouse moving onto a block.
 
 #### block.playlist.changed
 
-A block's playlist changed: a file in it played, or one moved, added or taken out.
+A block's playlist changed. A file in it played, or a file was moved, added or taken out.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `items`: Its files, as block.playlist.ls lists them.
-  - `playing`: The place of the one it plays, from 1, or null.
-  - `next`: The place of the one it plays next, or null.
-- Caused by: [`block.playlist.play`](#play-from-playlist), [`block.playlist.move`](#move-in-playlist), [`block.playlist.add`](#add-to-playlist), [`block.playlist.remove`](#take-out-of-playlist), a file in it playing on from the one before, or picked in its window, or a file playing as Previous File or Next File, or Play File Instead.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `items`: The files in the playlist, as block.playlist.ls lists them.
+  - `playing`: The place of the file that plays now, from 1, or null.
+  - `next`: The place of the file that plays next, or null.
+- Caused by: [`block.playlist.play`](#play-from-playlist), [`block.playlist.move`](#move-in-playlist), [`block.playlist.add`](#add-to-playlist), [`block.playlist.remove`](#take-out-of-playlist), a file in it that plays on from the file before, or that is picked in the playlist window, or a file that plays by Previous File or Next File, or by Play File Instead.
 
 #### block.playlist.window.on
 
 A block's playlist window opened.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.playlist.window.toggle`](#showhide-playlist-window), or [`block.playlist.window.on`](#show-playlist-window).
 
 #### block.playlist.window.off
 
-A block's playlist window closed, while the block stays.
+A block's playlist window closed, and the block stays open.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.playlist.window.toggle`](#showhide-playlist-window), [`block.playlist.window.off`](#close-playlist-window), or the window's own close button.
 
 ## Windows
@@ -3769,25 +3769,25 @@ A block's playlist window closed, while the block stays.
 
 #### List Windows
 
-`window.ls`: List the player windows, in the order ⌘1 to ⌘9 number them.
+`window.ls`: List the player windows, in the order that ⌘1 to ⌘9 number them.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{id, label, title, number, front, blocks}]: each window's id, label (or null) and title, as its title bar shows it, its number from 1, whether it's in front, and how many blocks it has.
+- Returns: [{id, label, title, number, front, blocks}]: for each window, its id, its label (or null), and its title as its title bar shows it. Then its number from 1, whether it is in front, and how many blocks it has.
 - Events: none.
 
 #### Inspect Window
 
-`window.inspect`: Say all about the window: where it is, how it shows and its blocks.
+`window.inspect`: Tell all about the window: where it is, how it shows, and its blocks.
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, how they were put beside each other (a block's id, {row: [...]} of those side by side or {column: [...]} of those one over another, null for room left; none while they're in rows as Settings' columns say), where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+- Returns: {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
 - Events: none.
 
 #### New Window
 
-`window.new`: Open an empty player window, in front, numbered after the others.
+`window.new`: Open an empty player window in front. Its number comes after the numbers of the other windows.
 
 - Acts on the app.
 - Keys: ⌘N
@@ -3797,7 +3797,7 @@ A block's playlist window closed, while the block stays.
 
 #### Open…
 
-`window.open_files`: Choose files or folders to play in the window, a new one if there's none.
+`window.open_files`: Choose files or folders to play in the window. If there is no window, they play in a new one.
 
 - Acts on a player window.
 - Keys: ⌘O
@@ -3807,7 +3807,7 @@ A block's playlist window closed, while the block stays.
 
 #### Open URL…
 
-`window.open_url`: Type the URL of a stream to play in the window, a new one if there's none.
+`window.open_url`: Type the URL of a stream to play in the window. If there is no window, it plays in a new one.
 
 - Acts on a player window.
 - Keys: ⇧⌘O
@@ -3817,7 +3817,7 @@ A block's playlist window closed, while the block stays.
 
 #### Command Palette…
 
-`window.command_palette`: List every command that can run in the window, to find one by name and run it, picking or typing what it takes.
+`window.command_palette`: List every command that can run in the window, to find one by name and run it. You pick or type what it takes.
 
 - Acts on a player window.
 - Keys: ⇧⌘P
@@ -3827,7 +3827,7 @@ A block's playlist window closed, while the block stays.
 
 #### Go to…
 
-`window.go_to`: List the windows, their blocks, the files in the front block's folder and those played lately, to find one by name and go there: bring it to the front, play the file in the block, or open it.
+`window.go_to`: List the windows, their blocks, the files in the front block's folder and the files played lately. Find one by name to go there: bring it to the front, play the file in the block, or open it.
 
 - Acts on a player window.
 - Keys: ⌘P
@@ -3837,9 +3837,9 @@ A block's playlist window closed, while the block stays.
 
 #### Close Window
 
-`window.close`: Close the window and the files in it; with none named, the window in front, Settings, About and a block's console window too.
+`window.close`: Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About or a block's console window.
 
-- Acts on a window, Settings and About too.
+- Acts on a window, including Settings and About.
 - Keys: ⌥⌘W, ⌘W
 - Arguments: none.
 - Returns: nothing.
@@ -3847,7 +3847,7 @@ A block's playlist window closed, while the block stays.
 
 #### Close Other Windows
 
-`window.close_others`: Close every player window but this one, and the files in them.
+`window.close_others`: Close every player window except this one, and the files in them.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3856,17 +3856,17 @@ A block's playlist window closed, while the block stays.
 
 #### Rename Window…
 
-`window.rename`: Label the window: its title shows the label, and it can be named by it. A blank one takes the label away; with none given, the window asks for one.
+`window.rename`: Label the window. Its title shows the label, and you can name the window by it. A blank label removes the label, and no label at all makes the window ask for one.
 
 - Acts on a player window.
 - Arguments:
-  - `label` (text, optional): What to call it; no two windows are called the same.
+  - `label` (text, optional): The label, which no other window can have.
 - Returns: nothing.
 - Events: [`window.label_changed`](#windowlabel_changed).
 
 #### Go to Window
 
-`window.focus`: Bring the window to the front. ⌘1 to ⌘9 go to the first nine, by their numbers.
+`window.focus`: Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3875,7 +3875,7 @@ A block's playlist window closed, while the block stays.
 
 #### Next Window
 
-`window.next`: Bring the window after the one in front to the front: the first after the last.
+`window.next`: Bring the window after the one in front to the front. From the last window, the first one comes to the front.
 
 - Acts on the app.
 - Keys: ⌃⇥
@@ -3885,7 +3885,7 @@ A block's playlist window closed, while the block stays.
 
 #### Previous Window
 
-`window.previous`: Bring the window before the one in front to the front: the last before the first.
+`window.previous`: Bring the window before the one in front to the front. From the first window, the last one comes to the front.
 
 - Acts on the app.
 - Keys: ⌃⇧⇥
@@ -3895,7 +3895,7 @@ A block's playlist window closed, while the block stays.
 
 #### Go Back One Window
 
-`window.back`: Bring back the player window in front before this one; again, the one before that, and so on, until something else is done.
+`window.back`: Bring back the player window that was in front before this one. Run it again to bring back the one before that, and so on, until you do something else.
 
 - Acts on the app.
 - Arguments: none.
@@ -3904,7 +3904,7 @@ A block's playlist window closed, while the block stays.
 
 #### Go to Recent Window
 
-`window.recent`: Bring back the player window in front last; again, the one in front first.
+`window.recent`: Bring back the last player window that was in front before this one. Run it again to switch back.
 
 - Acts on the app.
 - Keys: ⌘'
@@ -3914,17 +3914,17 @@ A block's playlist window closed, while the block stays.
 
 #### Move Window To
 
-`window.move`: Give the window another number, from 1, which ⌘1 to ⌘9 go to it by: the windows between move up or down one.
+`window.move`: Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the windows between move up or down by one.
 
 - Acts on a player window.
 - Arguments:
-  - `position` (a whole number, at least 1): Its number.
+  - `position` (a whole number, at least 1): The new number of the window.
 - Returns: nothing.
 - Events: none.
 
 #### Move Window Backward
 
-`window.move.backward`: Give the window the number before its own, the window there taking its own.
+`window.move.backward`: Give the window the number before its own. The window with that number takes its old number.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3933,7 +3933,7 @@ A block's playlist window closed, while the block stays.
 
 #### Move Window Forward
 
-`window.move.forward`: Give the window the number after its own, the window there taking its own.
+`window.move.forward`: Give the window the number after its own. The window with that number takes its old number.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3942,7 +3942,7 @@ A block's playlist window closed, while the block stays.
 
 #### Full Screen
 
-`window.full_screen.toggle`: Show the window full screen, or as it was again.
+`window.full_screen.toggle`: Show the window full screen, or show it as it was before.
 
 - Acts on a player window.
 - Keys: ⌃⌘F, \\
@@ -3971,7 +3971,7 @@ A block's playlist window closed, while the block stays.
 
 #### Match Video Size
 
-`window.match_video_size`: Size the window for its videos to show at their own size, as far as the screen allows.
+`window.match_video_size`: Size the window so that its videos show at their own size, as far as the screen allows.
 
 - Acts on a player window.
 - Keys: ⌥⌘0
@@ -3990,7 +3990,7 @@ A block's playlist window closed, while the block stays.
 
 #### Start Floating on Top
 
-`window.float_on_top.on`: Keep player windows above other apps' windows, unless they are already.
+`window.float_on_top.on`: Keep player windows above other apps' windows, unless they float on top already.
 
 - Acts on the app.
 - Arguments: none.
@@ -3999,7 +3999,7 @@ A block's playlist window closed, while the block stays.
 
 #### Stop Floating on Top
 
-`window.float_on_top.off`: Stop keeping player windows above other apps' windows, unless they float on top while playing.
+`window.float_on_top.off`: Stop keeping player windows above other apps' windows, unless they float on top while a file in them plays.
 
 - Acts on the app.
 - Arguments: none.
@@ -4017,7 +4017,7 @@ A block's playlist window closed, while the block stays.
 
 #### Start Floating on Top While Playing
 
-`window.float_on_top_while_playing.on`: Keep player windows above other apps' windows while a file in them plays, unless they are already.
+`window.float_on_top_while_playing.on`: Keep player windows above other apps' windows while a file in them plays, unless they do so already.
 
 - Acts on the app.
 - Arguments: none.
@@ -4026,7 +4026,7 @@ A block's playlist window closed, while the block stays.
 
 #### Stop Floating on Top While Playing
 
-`window.float_on_top_while_playing.off`: Stop keeping player windows above other apps' windows while a file in them plays, unless they float on top always.
+`window.float_on_top_while_playing.off`: Stop keeping player windows above other apps' windows while a file in them plays, unless they always float on top.
 
 - Acts on the app.
 - Arguments: none.
@@ -4035,7 +4035,7 @@ A block's playlist window closed, while the block stays.
 
 #### Show on Screen
 
-`window.show_on_screen`: Show the window full screen on a screen, coming back where it was once it leaves full screen there.
+`window.show_on_screen`: Show the window full screen on a screen. After it leaves full screen there, it comes back to where it was.
 
 - Acts on a player window.
 - Arguments:
@@ -4045,7 +4045,7 @@ A block's playlist window closed, while the block stays.
 
 #### Video Only
 
-`window.video_only.toggle`: Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize; or show them again, and give that height back.
+`window.video_only.toggle`: Show only the window's video, or show the rest again. This hides every panel over the video, the window's own buttons whatever they are set to show, and any toolbar. If the window is free to resize, it gets shorter by the height of the toolbar, and gets that height back with the rest.
 
 - Acts on a player window.
 - Keys: H
@@ -4055,7 +4055,7 @@ A block's playlist window closed, while the block stays.
 
 #### Show Video Only
 
-`window.video_only.on`: Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize.
+`window.video_only.on`: Show only the window's video, unless it does so already. This hides every panel over the video, the window's own buttons whatever they are set to show, and any toolbar. If the window is free to resize, it gets shorter by the height of the toolbar.
 
 - Acts on a player window.
 - Arguments: none.
@@ -4064,7 +4064,7 @@ A block's playlist window closed, while the block stays.
 
 #### Show More Than Video
 
-`window.video_only.off`: Show the panels over the window's video and its own buttons as they're set to show again, after Video Only, and a toolbar, giving back the height it took.
+`window.video_only.off`: After Video Only, show the panels over the window's video, its own buttons as they are set to show, and any toolbar again. The window gets back the height that the toolbar took.
 
 - Acts on a player window.
 - Arguments: none.
@@ -4073,27 +4073,27 @@ A block's playlist window closed, while the block stays.
 
 #### Show Panels in Window
 
-`window.set_ui`: Show the panels named over the video in each block in the window, and those opened in it, and hide the rest.
+`window.set_ui`: Show the named panels over the video in each block in the window, and in blocks opened in it. Hide the other panels.
 
 - Acts on a player window.
 - Arguments:
-  - `visible` (a list of any of controls, top_bar, track_switcher, notes, none too): The panels to show; those not named hide.
+  - `visible` (a list of any of controls, top_bar, track_switcher, notes, or an empty list): The panels to show. The panels that you do not name hide.
 - Returns: nothing.
 - Events: [`window.ui.off`](#windowuioff), [`window.controls.off`](#windowcontrolsoff), [`window.top_bar.off`](#windowtop_baroff), [`window.track_switcher.off`](#windowtrack_switcheroff), [`window.notes.off`](#windownotesoff), [`block.ui.off`](#blockuioff), [`block.controls.off`](#blockcontrolsoff), [`block.top_bar.off`](#blocktop_baroff), [`block.track_switcher.off`](#blocktrack_switcheroff), [`block.notes.off`](#blocknotesoff).
 
 #### Fit or Fill in Window
 
-`window.fit`: Fit the whole picture of every file in the window in its block, or fill each block with it, cropping its edges.
+`window.fit`: Fit the whole picture of every file in the window in its block, or fill each block with its picture and crop the edges.
 
 - Acts on every block in a window.
 - Arguments:
-  - `fit` (one of fit, fill): `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+  - `fit` (one of fit, fill): `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
 - Returns: nothing.
 - Events: none.
 
 #### Fit/Fill in Window
 
-`window.fit.toggle`: Fill every block in the window with its picture, cropping its edges, unless all do already; else show each whole.
+`window.fit.toggle`: Fill every block in the window with its picture and crop the edges, unless all blocks do so already. If they do, show each picture whole.
 
 - Acts on every block in a window.
 - Keys: ⌃|
@@ -4107,119 +4107,119 @@ A block's playlist window closed, while the block stays.
 
 A player window opened.
 
-- Heard by those listening to the app's events, and to its window's.
+- Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-  - `label`: Its label; none without one.
+  - `window_id`, `window_title`: the values for its window.
+  - `label`: Its label, or none for a window without one.
 - Caused by: [`app.open`](#open-paths-or-urls), [`window.new`](#new-window), or [`block.move_to_new_window`](#move-block-to-new-window).
 
 #### window.closed
 
-A player window closed: told after each of its blocks is told closed.
+A player window closed. Plays tells this after it tells that each of its blocks closed.
 
-- Heard by those listening to the app's events, and to its window's.
+- Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
+  - `window_id`, `window_title`: the values for its window.
 - Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), or Plays quitting.
 
 #### window.label_changed
 
-A window was labeled, or its label taken away.
+A window got a label, or lost its label.
 
-- Heard by those listening to the app's events, and to its window's.
+- Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-  - `label`: Its label; none once it's taken away.
+  - `window_id`, `window_title`: the values for its window.
+  - `label`: Its label, or none after the window loses its label.
 - Caused by: [`window.rename`](#rename-window).
 
 #### window.active_changed
 
-Another player window came to the front, or none is in front: its `window_id` and `window_title` are none then.
+Another player window came to the front, or no window is in front. If no window is in front, its `window_id` and `window_title` are none.
 
-- Heard by those listening to the app's events, and to its window's.
+- Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
+  - `window_id`, `window_title`: the values for its window.
 - Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#quit-plays), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), or a click on another window.
 
 #### window.video_only.on
 
-A window began to show its video only, no panel over it nor its own buttons.
+A window began to show only its video, with no panel over it and without its own buttons.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
+  - `window_id`, `window_title`: the values for its window.
 - Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.on`](#show-video-only).
 
 #### window.video_only.off
 
-A window showed its panels and its own buttons as they're set to again, after its video only.
+A window showed its panels and its own buttons again, as they are set to show, after it showed only its video.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
+  - `window_id`, `window_title`: the values for its window.
 - Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.off`](#show-more-than-video).
 
 #### window.full_screen.on
 
 A window went full screen.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
+  - `window_id`, `window_title`: the values for its window.
 - Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.on`](#enter-full-screen), [`window.show_on_screen`](#show-on-screen), [`block.zoom`](#maximize-block), or the window's own full screen button.
 
 #### window.full_screen.off
 
 A window came back from full screen.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
+  - `window_id`, `window_title`: the values for its window.
 - Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.off`](#exit-full-screen), or the window's own full screen button.
 
 #### window.float_on_top.on
 
 Player windows began to float above other apps' windows.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
 
 #### window.float_on_top.off
 
 Player windows stopped floating above other apps' windows.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.off`](#stop-floating-on-top), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.off`](#stop-floating-on-top), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
 
 #### window.float_on_top_while_playing.on
 
 Player windows began to float above other apps' windows while a file in them plays.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
 
 #### window.float_on_top_while_playing.off
 
 Player windows stopped floating above other apps' windows while a file in them plays.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), or Settings → Appearance floating player windows on top, importing a settings file or resetting every setting.
+- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
 
 #### window.layout_changed
 
-Blocks came into a window, went, changed places or were put beside each other, or one filled it or stopped filling it.
+Blocks came into a window, left it, changed places or moved beside each other. Or one block filled the window or stopped filling it.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`: its window's.
-  - `blocks`: The ids of its blocks, in the order its grid shows them.
-  - `arranged`: How they were put beside each other, as window.inspect says; none while they're in rows.
-  - `maximized`: The id of the block filling it; none if none does.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or files dropped on a window or picked when `window.open_files` or `window.open_url` asks.
+  - `window_id`, `window_title`: the values for its window.
+  - `blocks`: The ids of its blocks, in the order that its grid shows them.
+  - `arranged`: How you put the blocks beside each other, as window.inspect tells it, or none while they are in rows.
+  - `maximized`: The id of the block that fills it, or none.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or files that you drop on a window or pick after `window.open_files` or `window.open_url` asks for them.
 
 ## Casting
 
@@ -4227,27 +4227,27 @@ Blocks came into a window, went, changed places or were put beside each other, o
 
 #### List Devices
 
-`cast.ls`: List the TVs and speakers found on the network to play on, by how they're reached.
+`cast.ls`: List the TVs and speakers that Plays found on the network to play on, by how Plays reaches them.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: {Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: each protocol's devices found, by name, shows being video for a TV and sound for a speaker; a protocol with none found isn't there.
+- Returns: {Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A protocol with no devices found is not there.
 - Events: none.
 
 #### Play On
 
-`cast.to`: Play the block on a TV or speaker found on the network, from where it is.
+`cast.to`: Play the block on a TV or speaker that Plays found on the network, from its current position.
 
 - Acts on a block.
 - Arguments:
-  - `device` (text): The device's id.
-  - `kind` (text, optional): How it's reached, such as Chromecast, AirPlay or DLNA, for an id two share.
+  - `device` (text): The id of the device.
+  - `kind` (text, optional): How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
 - Returns: nothing.
 - Events: [`cast.started`](#caststarted).
 
 #### Play Here
 
-`cast.stop`: Stop casting the block, and play it here from where the device got to.
+`cast.stop`: Stop casting the block, and play it here from the position that the device reached.
 
 - Acts on a block.
 - Arguments: none.
@@ -4256,12 +4256,12 @@ Blocks came into a window, went, changed places or were put beside each other, o
 
 #### Pair and Play On
 
-`cast.pair`: Pair with a TV that shows a PIN to type, such as an Apple TV, then play the block on it.
+`cast.pair`: Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block on it.
 
 - Acts on a block.
 - Arguments:
-  - `device` (text): The device's id.
-  - `kind` (text, optional): How it's reached, such as Chromecast, AirPlay or DLNA, for an id two share.
+  - `device` (text): The id of the device.
+  - `kind` (text, optional): How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
 - Returns: nothing.
 - Events: none.
 
@@ -4269,31 +4269,31 @@ Blocks came into a window, went, changed places or were put beside each other, o
 
 #### cast.devices_changed
 
-TVs or speakers to cast to were found on the network, or went.
+TVs or speakers to cast to appeared on the network, or left it.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
-  - `devices`: Those found now, as `cast.ls` lists them.
-- Caused by: devices found on the network or gone from it.
+  - `devices`: The devices found now, as `cast.ls` lists them.
+- Caused by: devices that appear on the network or leave it.
 
 #### cast.started
 
-A block began playing on a TV or speaker.
+A block started to play on a TV or speaker.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `device`: The device: its id, kind and name.
-- Caused by: [`cast.to`](#play-on), or a TV paired with `cast.pair` once its PIN is typed.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `device`: The device, with its id, kind and name.
+- Caused by: [`cast.to`](#play-on), or a TV paired with `cast.pair`, after you type its PIN.
 
 #### cast.ended
 
 A block stopped playing on a TV or speaker.
 
-- Heard by those listening to its window's events.
+- Heard by listeners to the events of its window.
 - Payload:
-  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-  - `device`: The device it played on: its id, kind and name.
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `device`: The device that the block played on, with its id, kind and name.
 - Caused by: [`cast.stop`](#play-here), or the device stopping or leaving the network.
 
 ## Audio output
@@ -4302,32 +4302,32 @@ A block stopped playing on a TV or speaker.
 
 #### List Outputs
 
-`output.ls`: List the outputs connected, the one picked, and where the sound goes now.
+`output.ls`: List the connected outputs, the picked output, and where the sound goes now.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: {outputs: [{id, name, kind}], device: {id, name} or null, route}: the outputs connected (kind AirPlay for a speaker on the network, else null), the one picked (null for the system's default), and the route: {playing: {device, rate, channels, instead_of}} (instead_of naming the one picked, when the system's default stands in for it), {waiting: name}, {opening: name} or {unavailable: why}.
+- Returns: {outputs: [{id, name, kind}], device: {id, name} or null, route}: the connected outputs, the picked output, and the route. The kind is AirPlay for a speaker on the network, and null for other outputs. The device is null for the default output of the system. The route is {playing: {device, rate, channels, instead_of}}, {waiting: name}, {opening: name} or {unavailable: why}. While the default output of the system plays in place of the picked output, instead_of names the picked output.
 - Events: none.
 
 #### Output Device
 
-`output.set_device`: Play the app's sound through an output, or the system's default. A Bluetooth one paired and not connected is connected.
+`output.set_device`: Play the sound of the app through an output, or through the default output of the system. If a Bluetooth output is paired but not connected, Plays connects it.
 
 - Acts on the app.
 - Arguments:
-  - `id` (text, optional): The output's id; none for the system's default, or for a block, the app's output.
-  - `name` (text, optional): What it's called, for an output not connected now, which is waited for.
+  - `id` (text, optional): The id of the output. Without it, Plays uses the default output of the system, or for a block, the output of the app.
+  - `name` (text, optional): The name of the output. Give it for an output that is not connected now, and Plays waits for it.
 - Returns: nothing.
 - Events: [`output.route_changed`](#outputroute_changed), [`app.settings.changed`](#appsettingschanged).
 
 #### Block Output Device
 
-`output.set_block_device`: Play the block's sound through an output of its own, or through the app's again.
+`output.set_block_device`: Play the sound of the block through its own output, or through the output of the app again.
 
 - Acts on a block.
 - Arguments:
-  - `id` (text, optional): The output's id; none for the system's default, or for a block, the app's output.
-  - `name` (text, optional): What it's called, for an output not connected now, which is waited for.
+  - `id` (text, optional): The id of the output. Without it, Plays uses the default output of the system, or for a block, the output of the app.
+  - `name` (text, optional): The name of the output. Give it for an output that is not connected now, and Plays waits for it.
 - Returns: nothing.
 - Events: none.
 
@@ -4337,18 +4337,18 @@ A block stopped playing on a TV or speaker.
 
 Outputs were connected or disconnected.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
-  - `outputs`: Those connected now, as `output.ls` lists them.
+  - `outputs`: The outputs connected now, as `output.ls` lists them.
 - Caused by: an output connected or disconnected.
 
 #### output.route_changed
 
-The app's sound goes elsewhere.
+The sound of the app now goes somewhere else.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
-  - `route`: Where it goes now, as `output.ls` says.
+  - `route`: Where the sound goes now, as `output.ls` says.
 - Caused by: [`output.set_device`](#output-device), or the system's own output changing.
 
 ## Screens
@@ -4357,11 +4357,11 @@ The app's sound goes elsewhere.
 
 #### List Screens
 
-`screen.ls`: List the screens connected, in the system's order.
+`screen.ls`: List the connected screens, in the order of the system.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{id, name, bounds: {x, y, width, height}}]: each screen's id, as window.show_on_screen and window.inspect have it, its name, and where it is, in points.
+- Returns: [{id, name, bounds: {x, y, width, height}}]: for each screen, its id as window.show_on_screen and window.inspect use it, its name, and where it is, in points.
 - Events: none.
 
 ## Settings
@@ -4380,11 +4380,11 @@ The app's sound goes elsewhere.
 
 #### List Settings
 
-`app.settings.ls`: List every setting: its key, what Settings calls it and the pane it's on, what it takes, and its value.
+`app.settings.ls`: List every setting with its key, its name in Settings, its pane, the kind of value it takes, and its value.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, screens (a choice for each, by its name: default, never or always), keys or languages (a list, by name or code, kept by code).
+- Returns: [{key, title, pane, kind, value, default}], in the order that Settings shows them. The kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
 - Events: none.
 
 #### Get Setting
@@ -4393,56 +4393,56 @@ The app's sound goes elsewhere.
 
 - Acts on the app.
 - Arguments:
-  - `key` (text): The setting's key, its path in the settings file: autoplay, subtitles.size.
-- Returns: Its value, as the settings file keeps it.
+  - `key` (text): The key of the setting, which is its path in the settings file, for example autoplay or subtitles.size.
+- Returns: The value of the setting, as the settings file keeps it.
 - Events: none.
 
 #### List Shortcuts
 
-`app.settings.keymap`: List each command keys can run, with the keys that run it now, as Settings → Hotkeys has them.
+`app.settings.keymap`: List each command that keys can run, with the keys that run it now, as Settings → Hotkeys shows them.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{command, title, keys, shown}]: each command's id and title, its keys as the settings file keeps them, and as the menus show them; none for a command with no keys.
+- Returns: [{command, title, keys, shown}]: the id and title of each command, its keys as the settings file keeps them, and its keys as the menus show them. For a command with no keys, both lists are empty.
 - Events: none.
 
 #### Change Setting
 
-`app.settings.set`: Change a setting by its key, to a value Settings offers, and save it.
+`app.settings.set`: Change a setting by its key to a value that Settings offers, and save it.
 
 - Acts on the app.
 - Arguments:
-  - `key` (text): The setting's key, its path in the settings file: autoplay, subtitles.size.
-  - `value` (any value): What to set it to, as the settings file keeps it: true, 0.5, "dark".
-- Returns: Its value now.
+  - `key` (text): The key of the setting, which is its path in the settings file, for example autoplay or subtitles.size.
+  - `value` (any value): The new value, as the settings file keeps it, for example true, 0.5 or "dark".
+- Returns: The new value of the setting.
 - Events: [`app.settings.changed`](#appsettingschanged), [`app.settings.keymap_changed`](#appsettingskeymap_changed), [`app.notes.off`](#appnotesoff), [`window.notes.off`](#windownotesoff), [`block.notes.off`](#blocknotesoff).
 
 #### Reset Setting
 
-`app.settings.reset`: Put a setting back as Plays starts it out, and save it.
+`app.settings.reset`: Put a setting back to its default value, and save it.
 
 - Acts on the app.
 - Arguments:
-  - `key` (text): The setting's key, its path in the settings file: autoplay, subtitles.size.
-- Returns: Its value now.
+  - `key` (text): The key of the setting, which is its path in the settings file, for example autoplay or subtitles.size.
+- Returns: The new value of the setting.
 - Events: [`app.settings.changed`](#appsettingschanged), [`app.settings.keymap_changed`](#appsettingskeymap_changed), [`app.notes.on`](#appnoteson), [`window.notes.on`](#windownoteson), [`block.notes.on`](#blocknoteson).
 
 #### Show Settings File
 
-`app.settings.reveal_file`: Show the settings file where the system shows files, saving it first if it isn't there yet.
+`app.settings.reveal_file`: Show the settings file in the file manager of the system. If the file does not exist yet, save it first.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: The file's path.
+- Returns: The path of the file.
 - Events: none.
 
 #### Reload Settings
 
-`app.settings.reload`: Read the settings file again, after it was changed by hand.
+`app.settings.reload`: Read the settings file again, after you change it by hand.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [key]: the settings the file changed.
+- Returns: [key]: the keys of the settings that the file changed.
 - Events: [`app.settings.changed`](#appsettingschanged), [`app.settings.keymap_changed`](#appsettingskeymap_changed), [`app.notes.off`](#appnotesoff), [`window.notes.off`](#windownotesoff), [`block.notes.off`](#blocknotesoff).
 
 ### Settings events
@@ -4451,16 +4451,16 @@ The app's sound goes elsewhere.
 
 Settings changed.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
-  - `keys`: The keys of those that changed, as `app.settings.get` takes them.
+  - `keys`: The keys of the settings that changed, as `app.settings.get` takes them.
 - Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 
 The keys that run commands changed.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
   - `commands`: The ids of the commands whose keys changed.
 - Caused by: [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings importing a settings file or resetting every setting.
@@ -4471,7 +4471,7 @@ The keys that run commands changed.
 
 #### Inspect Plays
 
-`app.inspect`: Say what Plays is: its version, its player windows, and where the sound goes.
+`app.inspect`: Get the version of Plays, its player windows, and where the sound goes.
 
 - Acts on the app.
 - Arguments: none.
@@ -4480,29 +4480,29 @@ The keys that run commands changed.
 
 #### List Formats
 
-`app.formats`: List the formats Plays opens, video and audio.
+`app.formats`: List the video and audio formats that Plays can open.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{name, kind, extensions}]: what each is called, video or audio, and the extensions of its files, lowercase.
+- Returns: [{name, kind, extensions}]: for each format, its name, its kind (video or audio), and the extensions of its files in lowercase.
 - Events: none.
 
 #### Open Paths or URLs
 
-`app.open`: Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one. The first opened in a window is in front there, keys going to it.
+`app.open`: Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
 
 - Acts on a player window.
 - Arguments:
-  - `urls` (a list of text): Each a file's or folder's path, a file:// URL, or a stream's URL.
-  - `autoplay` (true or false, optional): Whether each plays as it opens, or opens paused: as Settings say if not given.
-  - `several_files` (one of together, playlist, windows, optional): Several, or a folder's, each in a block of its own (together), in one playing them one after another (playlist), or each in a window of its own (windows): as Settings say if not given.
-  - `kind` (one of video, audio, optional): Only the video files in folders, or only the sound files: all their media files if not given.
-- Returns: {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
+  - `urls` (a list of text): Each is the path of a file or folder, a file:// URL, or the URL of a stream.
+  - `autoplay` (true or false, optional): Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
+  - `several_files` (one of together, playlist, windows, optional): How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+  - `kind` (one of video, audio, optional): Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
+- Returns: {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
 - Events: [`window.created`](#windowcreated), [`window.active_changed`](#windowactive_changed), [`block.created`](#blockcreated), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`block.playback.opened`](#blockplaybackopened).
 
 #### Clear Recent Files
 
-`app.clear_recent_files`: Forget the files played lately, which File → Open Recent and Go to… offer.
+`app.clear_recent_files`: Forget the recently played files that File → Open Recent and Go to… list.
 
 - Acts on the app.
 - Arguments: none.
@@ -4511,7 +4511,7 @@ The keys that run commands changed.
 
 #### About Plays
 
-`app.about`: Show Plays' version, and what it's made with.
+`app.about`: Show the version of Plays and what it is made with.
 
 - Acts on the app.
 - Arguments: none.
@@ -4520,7 +4520,7 @@ The keys that run commands changed.
 
 #### Make Plays the Default Player…
 
-`app.default_player`: Open Settings at Default Player, to pick the formats Plays opens when their files are opened: from Finder or a file manager, say.
+`app.default_player`: Open Settings at Default Player to pick the formats that Plays opens for files that you open, for example from Finder or a file manager.
 
 - Acts on the app.
 - Arguments: none.
@@ -4529,7 +4529,7 @@ The keys that run commands changed.
 
 #### Check for Updates…
 
-`app.check_for_updates`: Open Settings at About, and check for a newer Plays: one found downloads in the background, to install as Plays restarts or quits.
+`app.check_for_updates`: Open Settings at About and check for a newer version of Plays. If there is one, it downloads in the background and installs when Plays restarts or quits.
 
 - Acts on the app.
 - Arguments: none.
@@ -4538,7 +4538,7 @@ The keys that run commands changed.
 
 #### Restart to Update
 
-`app.restart_to_update`: Install the update downloaded, and start Plays again to run it.
+`app.restart_to_update`: Install the downloaded update, and start Plays again to run it.
 
 - Acts on the app.
 - Arguments: none.
@@ -4547,25 +4547,25 @@ The keys that run commands changed.
 
 #### Copy Version Info
 
-`app.copy_version_info`: Copy Plays' version and the day it was built.
+`app.copy_version_info`: Copy the version of Plays and the day it was built.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: What it copied, such as Plays 0.1.0 (18 November 2026).
+- Returns: The text that it copied, for example Plays 0.1.0 (18 November 2026).
 - Events: none.
 
 #### Copy Debug Info
 
-`app.copy_debug_info`: Copy what a bug report needs: Plays' version, the system, FFmpeg's version, where the sound goes, the windows and blocks, and the settings changed.
+`app.copy_debug_info`: Copy what a bug report needs: the version of Plays, the system, the version of FFmpeg, where the sound goes, the windows and blocks, and the changed settings.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: What it copied, a line for each thing.
+- Returns: The text that it copied, with one line for each item.
 - Events: none.
 
 #### Sponsor Plays
 
-`app.sponsor`: Open Plays' GitHub Sponsors page in the browser, to support its making.
+`app.sponsor`: Open the GitHub Sponsors page of Plays in the browser, to support its development.
 
 - Acts on the app.
 - Arguments: none.
@@ -4574,7 +4574,7 @@ The keys that run commands changed.
 
 #### Plays on GitHub
 
-`app.open_repository`: Open Plays' repository in the browser: its code, issues and releases.
+`app.open_repository`: Open the repository of Plays in the browser, with its code, issues and releases.
 
 - Acts on the app.
 - Arguments: none.
@@ -4583,7 +4583,7 @@ The keys that run commands changed.
 
 #### Quit Plays
 
-`app.quit`: Quit, keeping where each file got to and stopping the devices cast to.
+`app.quit`: Quit Plays. It remembers how far each file played, and stops the devices that it casts to.
 
 - Acts on the app.
 - Keys: ⌘Q
@@ -4593,17 +4593,17 @@ The keys that run commands changed.
 
 #### Fit or Fill in Every Window
 
-`app.fit`: Fit the whole picture of every file in every window in its block, or fill each block with it, cropping its edges.
+`app.fit`: Fit the whole picture of every file in every window in its block, or fill each block with its picture and crop the edges.
 
 - Acts on every block in every window.
 - Arguments:
-  - `fit` (one of fit, fill): `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+  - `fit` (one of fit, fill): `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
 - Returns: nothing.
 - Events: none.
 
 #### Fit/Fill in Every Window
 
-`app.fit.toggle`: Fill every block in every window with its picture, cropping its edges, unless all do already; else show each whole.
+`app.fit.toggle`: Fill every block in every window with its picture and crop the edges, unless all blocks do so already. If they do, show each picture whole.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -4612,7 +4612,7 @@ The keys that run commands changed.
 
 #### Show/Hide Next Episode Countdown
 
-`app.next_episode_countdown.toggle`: Count down a video's last seconds before its next episode, or the next file in its playlist, plays, or go on to it showing nothing, as Settings → Playback does.
+`app.next_episode_countdown.toggle`: Count down the last seconds of a video before its next episode, or the next file in its playlist, plays. Or go on to it with no countdown. Settings → Playback does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -4621,7 +4621,7 @@ The keys that run commands changed.
 
 #### Show Next Episode Countdown
 
-`app.next_episode_countdown.on`: Count down a video's last seconds before its next episode, or the next file in its playlist, plays, as Settings → Playback does.
+`app.next_episode_countdown.on`: Count down the last seconds of a video before its next episode, or the next file in its playlist, plays. Settings → Playback does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -4630,7 +4630,7 @@ The keys that run commands changed.
 
 #### Hide Next Episode Countdown
 
-`app.next_episode_countdown.off`: Go on from a video to its next episode, or the next file in its playlist, showing nothing over its last seconds, as Settings → Playback does. Stay on This File still calls going on off.
+`app.next_episode_countdown.off`: Go on from a video to its next episode, or to the next file in its playlist, and show nothing over its last seconds. Settings → Playback does the same. Stay on This File still cancels going on.
 
 - Acts on the app.
 - Arguments: none.
@@ -4641,37 +4641,37 @@ The keys that run commands changed.
 
 #### app.command_run
 
-A command is about to run: told before anything it changes.
+A command is about to run. Plays sends this event before the command changes anything.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
-  - `command`: Its id.
-  - `source`: Where it was run from: action (a key, a menu item, or a control that sends one), ui (a control that runs it itself), palette, or cli.
-  - `args`, only sometimes: The arguments it was given, if any.
-  - `target`, only sometimes: The window and the block it was aimed at, by name, if either was.
-- Caused by: every command, as it runs.
+  - `command`: The id of the command.
+  - `source`: Where the command was run from: action (a key, a menu item, or a control that sends an action), ui (a control that runs the command itself), palette, or cli.
+  - `args`, only sometimes: The arguments that the command got. Without arguments, this field is not there.
+  - `target`, only sometimes: The window and the block that the command was aimed at, by name. Without a window or a block, this field is not there.
+- Caused by: every command as it runs.
 
 #### app.client_connected
 
-A client connected to the socket, as the command line does.
+A client, such as the command line, connected to the socket.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
-  - `client_id`: A number for it, which its `app.client_left` has too.
+  - `client_id`: A number for the client. Its `app.client_left` event has the same number.
 - Caused by: a client connecting.
 
 #### app.client_left
 
-A client went from the socket.
+A client disconnected from the socket.
 
-- Heard by those listening to the app's events.
+- Heard by listeners to the events of the app.
 - Payload:
-  - `client_id`: The number its `app.client_connected` had.
-- Caused by: a client going or being cut off, as when control from the command line is turned off.
+  - `client_id`: The same number that its `app.client_connected` event had.
+- Caused by: a client leaving, or Plays cutting it off, for example because you turned off control from the command line.
 
 #### app.quit
 
-Plays is quitting: told last, after each window still open is told closing.
+Plays is quitting. This event comes last, after the closing event of each window that is still open.
 
 - Heard by every listener.
 - Payload: none.
@@ -4683,9 +4683,9 @@ Plays is quitting: told last, after each window still open is told closing.
 
 #### Install Command Line Tool
 
-`cli.install`: Link plays into /usr/local/bin, so a terminal can run it: to open files, run commands and hear what changes.
+`cli.install`: Link plays into /usr/local/bin, so that a terminal can run it. Then you can open files, run commands and hear what changes.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: The link's path.
+- Returns: The path of the link.
 - Events: none.

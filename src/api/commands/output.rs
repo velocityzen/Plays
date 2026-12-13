@@ -22,12 +22,14 @@ const DEVICE: &[Arg] = &[
     Arg::optional(
         "id",
         Kind::Text,
-        "The output's id; none for the system's default, or for a block, the app's output.",
+        "The id of the output. Without it, Plays uses the default output of the system, or for a \
+         block, the output of the app.",
     ),
     Arg::optional(
         "name",
         Kind::Text,
-        "What it's called, for an output not connected now, which is waited for.",
+        "The name of the output. Give it for an output that is not connected now, and Plays waits \
+         for it.",
     ),
 ];
 
@@ -35,14 +37,14 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "output.ls",
         "List Outputs",
-        "List the outputs connected, the one picked, and where the sound goes now.",
+        "List the connected outputs, the picked output, and where the sound goes now.",
         Scope::App,
-        "{outputs: [{id, name, kind}], device: {id, name} or null, route}: the outputs \
-         connected (kind AirPlay for a speaker on the network, else null), the one \
-         picked (null for the system's default), and the route: {playing: {device, \
-         rate, channels, instead_of}} (instead_of naming the one picked, when the \
-         system's default stands in for it), {waiting: name}, {opening: name} or \
-         {unavailable: why}.",
+        "{outputs: [{id, name, kind}], device: {id, name} or null, route}: the connected outputs, \
+         the picked output, and the route. The kind is AirPlay for a speaker on the network, and \
+         null for other outputs. The device is null for the default output of the system. The \
+         route is {playing: {device, rate, channels, instead_of}}, {waiting: name}, {opening: \
+         name} or {unavailable: why}. While the default output of the system plays in place of the \
+         picked output, instead_of names the picked output.",
         |_, _, cx| Ok(listing(cx)),
     )
     .keywords(&[
@@ -56,8 +58,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app_with(
         "output.set_device",
         "Output Device",
-        "Play the app's sound through an output, or the system's default. A Bluetooth \
-         one paired and not connected is connected.",
+        "Play the sound of the app through an output, or through the default output of the system. \
+         If a Bluetooth output is paired but not connected, Plays connects it.",
         DEVICE,
         |args, cx| {
             let device = device(args, cx)?;
@@ -84,7 +86,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "output.set_block_device",
         "Block Output Device",
-        "Play the block's sound through an output of its own, or through the app's again.",
+        "Play the sound of the block through its own output, or through the output of the app \
+         again.",
         Scope::Block,
         DEVICE,
         pick_block_device,
@@ -125,16 +128,16 @@ pub const EVENTS: &[EventKind] = &[
         "Outputs were connected or disconnected.",
         &[EventField::new(
             "outputs",
-            "Those connected now, as `output.ls` lists them.",
+            "The outputs connected now, as `output.ls` lists them.",
         )],
     )
     .causes(&["an output connected or disconnected"]),
     EventKind::app(
         "output.route_changed",
-        "The app's sound goes elsewhere.",
+        "The sound of the app now goes somewhere else.",
         &[EventField::new(
             "route",
-            "Where it goes now, as `output.ls` says.",
+            "Where the sound goes now, as `output.ls` says.",
         )],
     )
     .causes(&["the system's own output changing"]),

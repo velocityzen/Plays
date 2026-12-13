@@ -61,8 +61,8 @@ pub const EVENTS: [(&str, &[EventKind]); 11] = [
 ];
 
 /// What opens files in a window, other than a command: events' cause.
-const DROPPED: &str =
-    "files dropped on a window or picked when `window.open_files` or `window.open_url` asks";
+const DROPPED: &str = "files that you drop on a window or pick after `window.open_files` or \
+     `window.open_url` asks for them";
 
 /// The namespaces, in the order Settings → Hotkeys lists their commands,
 /// each with its title there.
@@ -91,8 +91,8 @@ pub const NAMESPACES: [(&str, &str); 20] = [
 
 /// What shows or hides a panel over the video, other than a command:
 /// events' cause.
-const PANELS_SET: &str = "Settings turning a panel over the video on or off, importing a \
-     settings file or resetting every setting";
+const PANELS_SET: &str = "an action in Settings that turns a panel over the video on or off, \
+     imports a settings file or resets every setting";
 
 /// What a feature's commands do with it: `<feature>.toggle`, `.on` and
 /// `.off`.
@@ -212,7 +212,7 @@ struct AddFile {
 const ADD_FILE: &[Arg] = &[Arg::optional(
     "path",
     Kind::Text,
-    "The file's path; none, to pick it in a dialog.",
+    "The path of the file. With none, you pick the file in a dialog.",
 )
 .path()];
 

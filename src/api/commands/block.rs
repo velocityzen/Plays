@@ -21,13 +21,14 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "block.ls",
         "List Blocks",
-        "List the blocks in the window, in the grid's order.",
+        "List the blocks in the window, in the order of the grid.",
         Scope::Window,
-        "[{id, label, title, file, url, playing, opened, error, number, front}]: each \
-         block's id and label (or null), its file's name, the file's path or the stream's \
-         URL (without a user, password or query; the other null), whether it plays, \
-         whether its file has opened, why it couldn't open or play on (or null: still \
-         opening, if it hasn't opened), its place from 1, and whether keys go to it.",
+        "[{id, label, title, file, url, playing, opened, error, number, front}]: for each block, \
+         its id, its label (or null) and the name of its file. Then the path of the file or the \
+         URL of the stream, and null for the other. The URL has no user, password or query. Then \
+         whether the block plays and whether its file opened. Then why it did not open or why it \
+         stopped playing, or null. If this is null and the file did not open yet, the file is \
+         still opening. Last, its place from 1, and whether keys go to it.",
         |_, target, cx| {
             let window = target::window(target, cx)?;
             Ok(Value::from(target::read(window, cx)?.blocks_listed(cx)))
@@ -37,29 +38,32 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "block.inspect",
         "Inspect Block",
-        "Say all about the block: what it plays, where it is, and how it's set to play.",
+        "Tell all about the block: what it plays, where it is, and how it is set to play.",
         Scope::Block,
-        "{as block.ls, window, window_title, position, duration, frame_rate, ended, \
-         buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, \
-         language, title, codec, format, default, forced, hearing_impaired, file}]}, \
-         picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
-         subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], \
-         casting: {id, kind, name} or null, output: {id, name} or null, visible, \
-         skip: {label, to} or {label, countdown} or null, stays}: its window's id and \
-         title, times in seconds (duration null for a live stream), frames \
-         a second (null for sound alone), whether it waits for data to play from (just \
-         opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters \
-         numbered from 1, the tracks picked and the chapter by number or null, whether the \
-         subtitles showing show their forced events alone, delays in seconds, the subtitles' \
-         speed by the frame rates they were timed for and the video's, null as they're timed, \
-         quarter turns clockwise, fit or fill as block.fit takes it, the upscaling as \
-         block.video.set_upscaling takes it, the tone mapping as \
-         block.video.set_tone_mapping takes its curve, the output it plays through of its own, \
-         the panels over its video it shows, of controls, top_bar, track_switcher and \
-         notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro \
-         or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of \
-         the countdown to it, or null while it doesn't count down; and whether going on \
-         to the next file is called off (block.playback.stay).",
+        "{as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, \
+         volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, \
+         title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, \
+         subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or \
+         null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, \
+         chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
+         output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, \
+         stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, \
+         and the duration is null for a live stream. The frame rate is in frames a second, or null \
+         for sound alone. `buffering` tells whether the block waits for data to play from. It does \
+         so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 \
+         to 100. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked \
+         tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles \
+         on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives \
+         the frame rate that the subtitles were timed for, and the frame rate of the video. It is \
+         null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is \
+         fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it, \
+         and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the \
+         output of its own that the block plays through. `visible` lists the panels over its video \
+         that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its \
+         button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip \
+         Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in \
+         the countdown to it. `countdown` is null while it does not count down. Last, `stays` \
+         tells whether going on to the next file is canceled (block.playback.stay).",
         |_, target, cx| {
             let (window, block) = target::block(target, cx)?;
             target::read(window, cx)?
@@ -71,7 +75,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.focus",
         "Go to Block",
-        "Put the block in front, keys going to it, and bring its window to the front.",
+        "Put the block in front so that keys go to it, and bring its window to the front.",
         Scope::Block,
         focus,
     )
@@ -82,8 +86,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.close",
         "Close Block",
-        "Close the block's file. The window stays, empty after the last, unless Plays \
-         runs on with no window, as Settings say: then it closes with the last.",
+        "Close the block's file. The window stays open, and it is empty after its last file \
+         closes. If Settings let Plays keep running with no window open, the window closes with \
+         its last file.",
         Scope::Block,
         close,
     )
@@ -100,8 +105,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.close_all",
         "Close All Files",
-        "Close every file in the window. The window stays, empty, unless Plays runs on \
-         with no window, as Settings say: then it closes too.",
+        "Close every file in the window. The window stays open and empty. If Settings let Plays \
+         keep running with no window open, the window closes too.",
         Scope::Blocks,
         |_, target, cx| {
             target::in_window(target, cx, |player_window, _, cx| {
@@ -121,7 +126,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.close_others",
         "Close Other Files",
-        "Close every file in the window but the block's.",
+        "Close every file in the window except the block's file.",
         Scope::Block,
         close_others,
     )
@@ -130,7 +135,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.focus.left",
         "Focus Block to the Left",
-        "Send keys to the block left of the one they go to.",
+        "Send keys to the block to the left of the one that they go to now.",
         |player_window, _, cx| player_window.focus_block(Toward::Left, cx),
     )
     .tells(&["block.active_changed"])
@@ -138,7 +143,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.focus.right",
         "Focus Block to the Right",
-        "Send keys to the block right of the one they go to.",
+        "Send keys to the block to the right of the one that they go to now.",
         |player_window, _, cx| player_window.focus_block(Toward::Right, cx),
     )
     .tells(&["block.active_changed"])
@@ -146,7 +151,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.focus.up",
         "Focus Block Above",
-        "Send keys to the block above the one they go to.",
+        "Send keys to the block above the one that they go to now.",
         |player_window, _, cx| player_window.focus_block(Toward::Up, cx),
     )
     .tells(&["block.active_changed"])
@@ -154,7 +159,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.focus.down",
         "Focus Block Below",
-        "Send keys to the block below the one they go to.",
+        "Send keys to the block below the one that they go to now.",
         |player_window, _, cx| player_window.focus_block(Toward::Down, cx),
     )
     .tells(&["block.active_changed"])
@@ -162,7 +167,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.focus.previous",
         "Focus Previous Block",
-        "Send keys to the block before the one they go to, the last before the first.",
+        "Send keys to the block before the one that they go to now. From the first block, keys go \
+         to the last one.",
         |player_window, _, cx| player_window.focus_block(Toward::Previous, cx),
     )
     .tells(&["block.active_changed"])
@@ -170,7 +176,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.focus.next",
         "Focus Next Block",
-        "Send keys to the block after the one they go to, the first after the last.",
+        "Send keys to the block after the one that they go to now. From the last block, keys go to \
+         the first one.",
         |player_window, _, cx| player_window.focus_block(Toward::Next, cx),
     )
     .tells(&["block.active_changed"])
@@ -178,8 +185,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.back",
         "Go Back One Block",
-        "Send keys to the block clicked or gone to before the one they go to; again, the \
-         one before that, and so on, until something else is done.",
+        "Send keys to the block that you clicked or went to before the one that they go to now. \
+         Run it again to go to the one before that, and so on, until you do something else.",
         |player_window, _, cx| player_window.back_block(cx),
     )
     .tells(&["block.active_changed"])
@@ -187,8 +194,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.recent",
         "Go to Recent Block",
-        "Send keys to the block clicked or gone to last but the one they go to; again, \
-         back to that one.",
+        "Send keys to the last block that you clicked or went to before the one that they go to \
+         now. Run it again to switch back.",
         |player_window, _, cx| player_window.recent_block(cx),
     )
     .tells(&["block.active_changed"])
@@ -196,7 +203,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.left",
         "Move Block Left",
-        "Swap the block keys go to with the one to its left.",
+        "Swap the block that keys go to with the one to its left.",
         |player_window, _, cx| player_window.move_front_block(Toward::Left, cx),
     )
     .tells(&["window.layout_changed"])
@@ -204,7 +211,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.right",
         "Move Block Right",
-        "Swap the block keys go to with the one to its right.",
+        "Swap the block that keys go to with the one to its right.",
         |player_window, _, cx| player_window.move_front_block(Toward::Right, cx),
     )
     .tells(&["window.layout_changed"])
@@ -212,7 +219,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.up",
         "Move Block Up",
-        "Swap the block keys go to with the one above it.",
+        "Swap the block that keys go to with the one above it.",
         |player_window, _, cx| player_window.move_front_block(Toward::Up, cx),
     )
     .tells(&["window.layout_changed"])
@@ -220,7 +227,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.down",
         "Move Block Down",
-        "Swap the block keys go to with the one below it.",
+        "Swap the block that keys go to with the one below it.",
         |player_window, _, cx| player_window.move_front_block(Toward::Down, cx),
     )
     .tells(&["window.layout_changed"])
@@ -228,8 +235,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.zoom",
         "Maximize Block",
-        "Fill the window with the block, or show every block again; a window's only \
-         block fills the screen instead.",
+        "Fill the window with the block, or show every block again. If the block is the only one \
+         in its window, it fills the screen instead.",
         Scope::Block,
         zoom,
     )
@@ -239,14 +246,14 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "block.rename",
         "Rename Block…",
-        "Label the block: its header shows the label in place of the file's name, and it \
-         can be named by it. A blank one takes the label away; with none given, the \
-         window asks for one.",
+        "Label the block. Its header shows the label in place of the file's name, and you can name \
+         the block by it. A blank label removes the label, and no label at all makes the window \
+         ask for one.",
         Scope::Block,
         &[Arg::optional(
             "label",
             Kind::Text,
-            "What to call it; no two blocks are called the same, in whichever windows.",
+            "The label, which no other block in any window can have.",
         )],
         rename,
     )
@@ -255,13 +262,12 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "block.move",
         "Move Block To",
-        "Put the block in another place in its window's grid, the blocks between moving \
-         over.",
+        "Put the block in another place in its window's grid. The blocks between move over.",
         Scope::Block,
         &[Arg::required(
             "position",
             Kind::Integer { min: 1 },
-            "Where, from 1, the first block's place.",
+            "The place to put it, where 1 is the place of the first block.",
         )],
         put,
     )
@@ -271,23 +277,24 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "block.place",
         "Put Block Beside",
-        "Put the block on a side of another, in its window or another, splitting that \
-         one's cell, as dragging it near that one's edge does. The blocks are arranged so \
-         from then on: a file opened in the window splits the last block's cell along its \
-         longer side, and the rest take a block's room once it's gone. Each block has a \
-         cell as big as every other's, at least, however often they're moved.",
+        "Put the block on one side of another block, in its window or another window. This splits \
+         the cell of that block, as dragging the block near an edge of that block does. From then \
+         on, the window keeps this arrangement: a file that opens in the window splits the cell of \
+         the last block along its longer side. After a block leaves, the other blocks take its \
+         room. Each block has a cell at least as big as every other block's cell, however often \
+         the blocks move.",
         Scope::Block,
         &[
             Arg::required(
                 "beside",
                 Kind::Text,
-                "The block: its id or label, in whichever window, or its place, from 1, in \
-                 the window in front.",
+                "The block, by its id or label in any window, or by its place from 1 in the window \
+                 in front.",
             ),
             Arg::required(
                 "side",
                 Kind::Choice(|| Side::NAMED.iter().map(|&(_, name)| name).collect()),
-                "Which side of it.",
+                "The side of that block.",
             ),
         ],
         place,
@@ -301,14 +308,14 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "block.swap",
         "Swap Block With",
-        "Put the block in another's place, and that one in its, in its window or another, \
-         as dragging it onto the middle of that one does.",
+        "Put the block in the place of another block, and that block in its place, in its window \
+         or another window. Dragging the block onto the middle of the other block does the same.",
         Scope::Block,
         &[Arg::required(
             "with",
             Kind::Text,
-            "The other block: its id or label, in whichever window, or its place, from 1, \
-             in the window in front.",
+            "The other block, by its id or label in any window, or by its place from 1 in the \
+             window in front.",
         )],
         swap,
     )
@@ -321,12 +328,12 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "block.move_to_window",
         "Move Block to Window",
-        "Move the block to another window, last there, where it plays on.",
+        "Move the block to the last place in another window, where it continues to play.",
         Scope::Block,
         &[Arg::required(
             "window",
             Kind::Text,
-            "The window's id, its label, or its number, from 1.",
+            "The id or label of the window, or its number from 1.",
         )],
         send_to_window,
     )
@@ -339,7 +346,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.move_to_new_window",
         "Move Block to New Window",
-        "Move the block to a window of its own beside this one, where it plays on.",
+        "Move the block to a window of its own beside this one, where it continues to play.",
         Scope::Block,
         move_to_new_window,
     )
@@ -354,28 +361,27 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.copy_path",
         "Copy File Path",
-        "Copy the path of the block's file, or the URL of its stream; hands back what was \
-         copied.",
+        "Copy the path of the block's file, or the URL of its stream, and return it.",
         &[],
         |_, player, _, cx| Ok(json!(player.copy_path(cx))),
     )
     .keywords(&["clipboard", "url", "location", "address"])
-    .returns("The path or URL copied.")
+    .returns("The copied path or URL.")
     .keys(&["secondary-alt-c"]),
     Spec::block_with(
         "block.copy_time",
         "Copy Current Time",
-        "Copy where the block's file is, as its bar shows it, such as 1:23:45; hands back \
-         what was copied.",
+        "Copy the time of the block's file as its bar shows it, such as 1:23:45, and return it.",
         &[],
         |_, player, _, cx| Ok(json!(player.copy_time(cx))),
     )
     .keywords(&["clipboard", "position", "timestamp"])
-    .returns("The time copied, such as 1:23:45."),
+    .returns("The copied time, such as 1:23:45."),
     Spec::block(
         "block.picture_in_picture.toggle",
         "Picture in Picture",
-        "Play the block in a small window floating above every app's, or in its block again.",
+        "Play the block in a small window that floats above the windows of every app, or in its \
+         block again.",
         |player, _, cx| {
             player.turn_picture_in_picture(|on| Switch::Toggle.turn(on), cx);
         },
@@ -390,7 +396,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.picture_in_picture.on",
         "Enter Picture in Picture",
-        "Play the block in a small window floating above every app's, unless it does already.",
+        "Play the block in a small window that floats above the windows of every app, unless it \
+         plays there already.",
         |player, _, cx| player.turn_picture_in_picture(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.picture_in_picture.on"])
@@ -399,7 +406,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.picture_in_picture.off",
         "Exit Picture in Picture",
-        "Play the block in its block again, unless it does already.",
+        "Play the block in its block again, unless it plays there already.",
         |player, _, cx| {
             player.turn_picture_in_picture(|on| Switch::Off.turn(on), cx);
         },
@@ -410,7 +417,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.ui.toggle",
         "Show/Hide All",
-        "Hide every panel over the block's video while any shows, else show them all.",
+        "If any panel shows over the block's video, hide every panel. If not, show every panel.",
         |player, _, cx| switch_panel(Switch::Toggle, None, player, cx),
     )
     .tells(&TELLS_ALL)
@@ -434,7 +441,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.set_ui",
         "Show Panels",
-        "Show the panels named over the block's video, and hide the rest.",
+        "Show the named panels over the block's video, and hide the other panels.",
         &[PANELS_SHOWN],
         |args, player, _, cx| {
             let ShowPanels { visible } = args.read()?;
@@ -471,8 +478,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.controls.off",
         "Hide Controls",
-        "Hide the seek bar and buttons at the bottom of the block, unless they're hidden \
-         already.",
+        "Hide the seek bar and buttons at the bottom of the block, unless they are hidden already.",
         |player, _, cx| switch_panel(Switch::Off, Some(Panel::Controls), player, cx),
     )
     .tells(&["block.controls.off"])
@@ -497,8 +503,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.top_bar.off",
         "Hide Top Bar",
-        "Hide the file's name and buttons at the top of the block, unless they're hidden \
-         already.",
+        "Hide the file's name and buttons at the top of the block, unless they are hidden already.",
         |player, _, cx| switch_panel(Switch::Off, Some(Panel::TopBar), player, cx),
     )
     .tells(&["block.top_bar.off"])
@@ -506,8 +511,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.track_switcher.toggle",
         "Show/Hide Switcher",
-        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
-         mapping picked, over the block, or pick without it.",
+        "Show the reel over the block, or pick without it. The reel rolls to the track, speed, \
+         aspect ratio, crop or tone mapping that a shortcut picks.",
         |player, _, cx| switch_panel(Switch::Toggle, Some(Panel::TrackSwitcher), player, cx),
     )
     .tells(&["block.track_switcher.on", "block.track_switcher.off"])
@@ -516,8 +521,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.track_switcher.on",
         "Show Switcher",
-        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
-         mapping picked, over the block, unless it shows already.",
+        "Show the reel over the block, unless it shows already. The reel rolls to the track, \
+         speed, aspect ratio, crop or tone mapping that a shortcut picks.",
         |player, _, cx| switch_panel(Switch::On, Some(Panel::TrackSwitcher), player, cx),
     )
     .tells(&["block.track_switcher.on"])
@@ -525,7 +530,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.track_switcher.off",
         "Hide Switcher",
-        "Pick without the reel over the block, unless it's hidden already.",
+        "Pick without the reel over the block, unless it is hidden already.",
         |player, _, cx| switch_panel(Switch::Off, Some(Panel::TrackSwitcher), player, cx),
     )
     .tells(&["block.track_switcher.off"])
@@ -533,8 +538,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.notes.toggle",
         "Show/Hide Notes",
-        "Show notes on what a shortcut changed, like the volume, over the block, or \
-         not. Notes on what's wrong still show.",
+        "Show notes on what a shortcut changed, such as the volume, over the block, or hide them. \
+         Notes on what is wrong still show.",
         |player, _, cx| switch_panel(Switch::Toggle, Some(Panel::Notes), player, cx),
     )
     .tells(&["block.notes.on", "block.notes.off"])
@@ -543,8 +548,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.notes.on",
         "Show Notes",
-        "Show notes on what a shortcut changed, like the volume, over the block, unless \
-         they show already.",
+        "Show notes on what a shortcut changed, such as the volume, over the block, unless they \
+         show already.",
         |player, _, cx| switch_panel(Switch::On, Some(Panel::Notes), player, cx),
     )
     .tells(&["block.notes.on"])
@@ -552,8 +557,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.notes.off",
         "Hide Notes",
-        "Hide notes on what a shortcut changed over the block, unless they're hidden \
-         already. Notes on what's wrong still show.",
+        "Hide notes on what a shortcut changed over the block, unless they are hidden already. \
+         Notes on what is wrong still show.",
         |player, _, cx| switch_panel(Switch::Off, Some(Panel::Notes), player, cx),
     )
     .tells(&["block.notes.off"])
@@ -561,7 +566,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.console.toggle",
         "Show/Hide Console",
-        "Show what the block's file is and how it plays, over its picture, or hide it.",
+        "Show the console over the block's picture, or hide it. The console tells what the file is \
+         and how it plays.",
         |player, _, cx| player.turn_console(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.console.on", "block.console.off"])
@@ -571,8 +577,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.console.on",
         "Show Console",
-        "Show what the block's file is and how it plays, over its picture, unless it \
-         shows already.",
+        "Show the console over the block's picture, unless it shows already. The console tells \
+         what the file is and how it plays.",
         |player, _, cx| player.turn_console(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.console.on"])
@@ -580,7 +586,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.console.off",
         "Hide Console",
-        "Hide what the block's file is and how it plays, unless it's hidden already.",
+        "Hide the console, which tells what the block's file is and how it plays, unless it is \
+         hidden already.",
         |player, _, cx| player.turn_console(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.console.off"])
@@ -588,8 +595,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.console.window.toggle",
         "Show/Hide Console Window",
-        "Show what the block's file is and how it plays in a window of its own, beside the \
-         one it's in, where its tracks, picture and delays change too; or close it.",
+        "Show the block's console window beside the window that the block is in, or close it. It \
+         tells what the file is and how it plays, and you can change its tracks, picture and \
+         delays there.",
         Scope::Block,
         |_, target, cx| turn_console_window(Switch::Toggle, target, cx),
     )
@@ -602,9 +610,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.console.window.on",
         "Show Console Window",
-        "Show what the block's file is and how it plays in a window of its own, beside the \
-         one it's in, where its tracks, picture and delays change too; one open comes to the \
-         front.",
+        "Show the block's console window beside the window that the block is in. It tells what the \
+         file is and how it plays, and you can change its tracks, picture and delays there. If it \
+         is open already, it comes to the front.",
         Scope::Block,
         |_, target, cx| turn_console_window(Switch::On, target, cx),
     )
@@ -613,7 +621,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.console.window.off",
         "Close Console Window",
-        "Close the block's console window, unless it's closed already.",
+        "Close the block's console window, unless it is closed already.",
         Scope::Block,
         |_, target, cx| turn_console_window(Switch::Off, target, cx),
     )
@@ -628,42 +636,50 @@ pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.created",
         "A block came into a window, for a file to play in.",
-        &[EventField::new("label", "Its label; none without one.")],
+        &[EventField::new(
+            "label",
+            "Its label, or none for a block without one.",
+        )],
     )
     .causes(&[super::DROPPED]),
     EventKind::block(
         "block.moved",
-        "A block moved to another window: those listening to the window it left hear it too.",
+        "A block moved to another window. Those who listen to the window that it left also hear \
+         this event.",
         &[
-            EventField::new("from_window_id", "The id of the window it left."),
-            EventField::new("from_window_title", "That window's title."),
+            EventField::new("from_window_id", "The id of the window that it left."),
+            EventField::new("from_window_title", "The title of that window."),
         ],
     ),
-    EventKind::block("block.closed", "A block closed, and the file in it.", &[])
-        .causes(&["Plays quitting"]),
+    EventKind::block(
+        "block.closed",
+        "A block closed, and the file in it closed too.",
+        &[],
+    )
+    .causes(&["Plays quitting"]),
     EventKind::block(
         "block.label_changed",
-        "A block was labeled, or its label taken away.",
+        "A block got a label, or lost its label.",
         &[EventField::new(
             "label",
-            "Its label; none once it's taken away.",
+            "Its label, or none after the block loses its label.",
         )],
     ),
     EventKind::window(
         "block.active_changed",
-        "Keys go to another block in a window, or to none.",
+        "Keys now go to another block in a window, or to no block.",
         &[
-            EventField::new("block_id", "The block's id; none if keys go to none."),
+            EventField::new("block_id", "The id of the block that keys go to, or none."),
             EventField::new(
                 "block_title",
-                "Its title, as its header shows it; none without a block.",
+                "Its title, as its header shows it, or none without a block.",
             ),
         ],
     )
-    .causes(&["a click on a block or the mouse going to one"]),
+    .causes(&["a click on a block, or the mouse moving onto a block"]),
     EventKind::block(
         "block.picture_in_picture.on",
-        "A block began playing in a small window floating above every app's.",
+        "A block began to play in a small window that floats above the windows of every app.",
         &[],
     )
     .only_if(crate::pip::supported),
@@ -676,12 +692,13 @@ pub const EVENTS: &[EventKind] = &[
     .only_if(crate::pip::supported),
     EventKind::block(
         "block.console.on",
-        "What a block's file is and how it plays showed over its picture.",
+        "A block's console showed over its picture. The console tells what its file is and how it \
+         plays.",
         &[],
     ),
     EventKind::block(
         "block.console.off",
-        "What a block's file is and how it plays hid.",
+        "A block's console hid. The console tells what its file is and how it plays.",
         &[],
     ),
     EventKind::block(
@@ -691,13 +708,13 @@ pub const EVENTS: &[EventKind] = &[
     ),
     EventKind::block(
         "block.console.window.off",
-        "A block's console window closed, while the block stays.",
+        "A block's console window closed, but the block did not close.",
         &[],
     )
     .causes(&["the window's own close button"]),
     EventKind::block(
         "block.ui.on",
-        "A panel showed over a block's video, where none did.",
+        "A panel showed over a block's video, which showed no panel before.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
@@ -729,7 +746,7 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[super::PANELS_SET]),
     EventKind::block(
         "block.track_switcher.on",
-        "A block shows the reel as a shortcut rolls to what it picks.",
+        "A block shows the reel, which rolls to what a shortcut picks.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
@@ -747,7 +764,7 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[super::PANELS_SET]),
     EventKind::block(
         "block.notes.off",
-        "A block shows no notes on what a shortcut changed; notes on what's wrong still show.",
+        "A block shows no notes on what a shortcut changed. Notes on what is wrong still show.",
         &[],
     )
     .causes(&[super::PANELS_SET]),

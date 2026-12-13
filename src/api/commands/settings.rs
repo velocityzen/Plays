@@ -20,7 +20,8 @@ use crate::settings::{Save, Settings};
 const KEY: Arg = Arg::required(
     "key",
     Kind::Text,
-    "The setting's key, its path in the settings file: autoplay, subtitles.size.",
+    "The key of the setting, which is its path in the settings file, for example autoplay or \
+     subtitles.size.",
 );
 
 const SET: &[Arg] = &[
@@ -28,7 +29,7 @@ const SET: &[Arg] = &[
     Arg::required(
         "value",
         Kind::Any,
-        "What to set it to, as the settings file keeps it: true, 0.5, \"dark\".",
+        "The new value, as the settings file keeps it, for example true, 0.5 or \"dark\".",
     ),
 ];
 
@@ -44,14 +45,14 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "app.settings.ls",
         "List Settings",
-        "List every setting: its key, what Settings calls it and the pane it's on, what \
-         it takes, and its value.",
+        "List every setting with its key, its name in Settings, its pane, the kind of value it \
+         takes, and its value.",
         Scope::App,
-        "[{key, title, pane, kind, value, default}], in the order Settings has them: \
-         kind is toggle, choice (with choices: [{value, label}]), number (with min and \
-         max), font, folder, output, screens (a choice for each, by its name: \
-         default, never or always), keys or languages (a list, by name or code, kept \
-         by code).",
+        "[{key, title, pane, kind, value, default}], in the order that Settings shows them. The \
+         kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, \
+         folder, output, screens, keys or languages. A screens setting has a choice for each \
+         screen, by its name: default, never or always. A languages setting is a list, by name or \
+         code, and Plays keeps it by code.",
         |_, _, cx| Ok(listing(cx)),
     )
     .keywords(&["list", "ls", "preferences", "options"]),
@@ -61,7 +62,7 @@ pub const COMMANDS: &[Spec] = &[
         "Read a setting by its key, such as subtitles.size.",
         Scope::App,
         &[KEY],
-        "Its value, as the settings file keeps it.",
+        "The value of the setting, as the settings file keeps it.",
         |args, _, cx| {
             let field = field(args, cx)?;
             Ok(fields::get(cx.global::<Settings>(), &field.key))
@@ -71,19 +72,19 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "app.settings.keymap",
         "List Shortcuts",
-        "List each command keys can run, with the keys that run it now, as Settings → \
-         Hotkeys has them.",
+        "List each command that keys can run, with the keys that run it now, as Settings → Hotkeys \
+         shows them.",
         Scope::App,
-        "[{command, title, keys, shown}]: each command's id and title, its keys as the \
-         settings file keeps them, and as the menus show them; none for a command with \
-         no keys.",
+        "[{command, title, keys, shown}]: the id and title of each command, its keys as the \
+         settings file keeps them, and its keys as the menus show them. For a command with no \
+         keys, both lists are empty.",
         |_, _, cx| Ok(keymap(cx)),
     )
     .keywords(&["keys", "hotkeys", "shortcuts", "bindings", "keymap"]),
     Spec::app_with(
         "app.settings.set",
         "Change Setting",
-        "Change a setting by its key, to a value Settings offers, and save it.",
+        "Change a setting by its key to a value that Settings offers, and save it.",
         SET,
         set,
     )
@@ -95,11 +96,11 @@ pub const COMMANDS: &[Spec] = &[
         "block.notes.off",
     ])
     .keywords(&["preferences", "options"])
-    .returns("Its value now."),
+    .returns("The new value of the setting."),
     Spec::app_with(
         "app.settings.reset",
         "Reset Setting",
-        "Put a setting back as Plays starts it out, and save it.",
+        "Put a setting back to its default value, and save it.",
         &[KEY],
         reset,
     )
@@ -111,21 +112,21 @@ pub const COMMANDS: &[Spec] = &[
         "block.notes.on",
     ])
     .keywords(&["preferences", "options", "default", "restore"])
-    .returns("Its value now."),
+    .returns("The new value of the setting."),
     Spec::app_with(
         "app.settings.reveal_file",
         "Show Settings File",
-        "Show the settings file where the system shows files, saving it first if it \
-         isn't there yet.",
+        "Show the settings file in the file manager of the system. If the file does not exist yet, \
+         save it first.",
         &[],
         reveal,
     )
     .keywords(&["preferences", "json", "finder", "reveal"])
-    .returns("The file's path."),
+    .returns("The path of the file."),
     Spec::app_with(
         "app.settings.reload",
         "Reload Settings",
-        "Read the settings file again, after it was changed by hand.",
+        "Read the settings file again, after you change it by hand.",
         &[],
         reload,
     )
@@ -137,7 +138,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.notes.off",
     ])
     .keywords(&["preferences", "json", "refresh"])
-    .returns("[key]: the settings the file changed."),
+    .returns("[key]: the keys of the settings that the file changed."),
 ];
 
 /// The settings' events.
@@ -147,7 +148,7 @@ pub const EVENTS: &[EventKind] = &[
         "Settings changed.",
         &[EventField::new(
             "keys",
-            "The keys of those that changed, as `app.settings.get` takes them.",
+            "The keys of the settings that changed, as `app.settings.get` takes them.",
         )],
     )
     .causes(&["Settings moving a slider, importing a settings file or resetting every setting"]),

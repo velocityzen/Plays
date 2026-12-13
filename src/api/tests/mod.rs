@@ -156,7 +156,7 @@ fn describes_each_command() {
                 "type": "integer",
                 "min": 1,
                 "required": true,
-                "description": "Which chapter, from 1.",
+                "description": "The number of the chapter, from 1.",
             }],
             "state": true,
             "returns": null,
