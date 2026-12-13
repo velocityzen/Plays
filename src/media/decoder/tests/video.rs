@@ -904,3 +904,157 @@ fn a_seek_or_a_frame_queued_lets_go_of_the_frame_kept_short_of_the_one_before() 
     assert!(!shared.frames().unwrap().is_empty());
     assert!(decoder.short.is_none());
 }
+
+/// The frames of `clip.mp4` a decoder queues, by number, its clock
+/// running at `speed` from `at` s: each taken off the queue once its
+/// packet's decoded, as a player keeping up takes them.
+fn queued_running(speed: f64, at: f64) -> Vec<i64> {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    shared.clock().set(at);
+    shared.clock().set_rate(speed);
+    shared.clock().start();
+    let session = session(&shared);
+    let mut queued = Vec::new();
+    let mut take = || {
+        let frames = shared.frames().unwrap().drain(..).collect::<Vec<_>>();
+        queued.extend(frames.iter().map(|frame| (frame.pts * 25.0).round() as i64));
+    };
+    for packet in &packets {
+        decoder.decode(packet, &session);
+        take();
+    }
+    while !decoder.finished {
+        decoder.finish(&session);
+        take();
+    }
+    queued
+}
+
+#[test]
+fn played_faster_than_real_time_the_frames_none_refer_to_due_already_are_not_decoded() {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let keyframes = Keyframes::of(&stream.parameters).unwrap();
+    let number = |packet: &Packet| {
+        (packet.pts().unwrap() as f64 * f64::from(stream.time_base) * 25.0).round() as i64
+    };
+    let unreferred: Vec<i64> = (packets.iter())
+        .filter(|packet| !keyframes.referred_to(packet.data().unwrap()))
+        .map(number)
+        .collect();
+    assert_eq!(unreferred.len(), 10);
+    // Each frame due already, the clock 10 s on: at 1× those none refer
+    // to are decoded as the others are, late frames shown while none's
+    // queued; at 4× they're left out.
+    let at_1 = queued_running(1.0, 10.0);
+    assert!(unreferred.iter().filter(|&n| at_1.contains(n)).count() >= 9);
+    let at_4 = queued_running(4.0, 10.0);
+    let expected: Vec<i64> = (at_1.iter())
+        .filter(|n| !unreferred.contains(n))
+        .copied()
+        .collect();
+    assert_eq!(at_4, expected);
+    // At 4× with none due yet, every frame.
+    assert_eq!(queued_running(4.0, -10.0), (0..50).collect::<Vec<_>>());
+}
+
+#[test]
+fn playing_on_hardware_that_decodes_a_frame_at_a_time_it_takes_one_thread_and_in_software_more() {
+    let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = session(&shared);
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.hardware.is_none() {
+        return;
+    }
+    // VideoToolbox decodes a frame at a time.
+    let on_hardware = |decoder: &VideoDecoder| {
+        if cfg!(target_os = "macos") {
+            assert_eq!(decoder.threads(), 1);
+        } else {
+            assert!(decoder.threads() > 1);
+        }
+    };
+    on_hardware(&decoder);
+    // Opened again on the GPU, as at an open GOP's keyframe.
+    decoder.reopen();
+    on_hardware(&decoder);
+    // In software, where the GPU keeps failing: more.
+    decoder.errors = HARDWARE_ERROR_LIMIT - 1;
+    assert!(decoder.failed(&session));
+    assert!(decoder.threads() > 1);
+}
+
+#[test]
+fn it_goes_on_to_a_keyframe_only_behind_the_clock_and_not_again_till_a_frame_of_that_one_is_out() {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = session(&shared);
+    // Nothing out yet: it may.
+    assert!(decoder.may_pass(0.0));
+    decoder.pass_to_keyframe();
+    assert!(!decoder.may_pass(10.0));
+    // From its keyframe at 1 s, frame 25, till that frame's out.
+    let key = (packets.iter())
+        .position(|packet| packet.is_key() && packet.pts() > Some(0))
+        .unwrap();
+    let mut out = None;
+    for packet in &packets[key..] {
+        assert!(!decoder.may_pass(10.0));
+        decoder.decode(packet, &session);
+        out = shared.frames().unwrap().front().map(|frame| frame.pts);
+        if out.is_some() {
+            break;
+        }
+    }
+    assert_eq!(out.map(|pts| (pts * 25.0).round() as i64), Some(25));
+    // Its frame due already, at the clock or before it, it may again; its
+    // frame ahead of the clock, not.
+    assert!(decoder.may_pass(10.0));
+    assert!(decoder.may_pass(1.0));
+    assert!(!decoder.may_pass(0.99));
+    // Sought before a frame's out, it may go on again.
+    decoder.pass_to_keyframe();
+    decoder.reset();
+    assert!(decoder.may_pass(0.0));
+}
+
+#[test]
+fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
+    let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    assert_eq!(decoder.latency(), Duration::ZERO);
+    let ago = |ms| Instant::now() - Duration::from_millis(ms);
+    decoder
+        .in_flight
+        .extend([(1.0, ago(300)), (1.04, ago(200))]);
+    decoder.came_out(1.0);
+    assert!((300..1000).contains(&decoder.latency().as_millis()));
+    assert_eq!(decoder.in_flight.len(), 1);
+    // Out past those left out, which never come out: they're forgotten.
+    decoder.in_flight.extend([(1.08, ago(100)), (1.2, ago(50))]);
+    decoder.came_out(1.2);
+    assert!((50..200).contains(&decoder.latency().as_millis()));
+    assert!(decoder.in_flight.is_empty());
+    // A frame whose packet wasn't noted leaves it as it was.
+    let latency = decoder.latency();
+    decoder.came_out(5.0);
+    assert_eq!(decoder.latency(), latency);
+    // Decoded, each packet's frame comes out and goes from those noted.
+    let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
+    let mut decoder = VideoDecoder::on(&stream, None, false, Threading::One).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = session(&shared);
+    for packet in &packets[..10] {
+        decoder.decode(packet, &session);
+        shared.frames().unwrap().clear();
+    }
+    assert!(decoder.in_flight.is_empty(), "{:?}", decoder.in_flight);
+    assert!(decoder.latency() > Duration::ZERO);
+}

@@ -71,3 +71,31 @@ fn the_mixer_nudges_a_clock_at_a_rate_only_off_that_rate() {
     assert!((inner.base - (base + 2.0)).abs() < 1e-9);
     assert_eq!(inner.anchor, Some(at));
 }
+
+#[test]
+fn it_runs_fast_only_running_faster_than_the_medias_own_speed() {
+    let clock = Clock::new();
+    clock.set_rate(4.0);
+    assert!(!clock.runs_fast(), "paused");
+    clock.start();
+    assert!(clock.runs_fast());
+    for rate in [1.0, 0.5] {
+        clock.set_rate(rate);
+        assert!(!clock.runs_fast(), "at {rate}");
+    }
+    clock.set_rate(2.0);
+    assert!(clock.runs_fast());
+    clock.pause();
+    assert!(!clock.runs_fast(), "paused again");
+}
+
+#[test]
+fn after_a_while_it_reads_as_far_on_as_it_runs_and_paused_where_it_is() {
+    let clock = Clock::new();
+    clock.set(3.0);
+    assert_eq!(clock.after(Duration::from_secs(5)), 3.0, "paused");
+    clock.set_rate(2.0);
+    clock.start();
+    let later = clock.after(Duration::from_secs(1));
+    assert!((5.0..5.1).contains(&later), "{later}");
+}

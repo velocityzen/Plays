@@ -58,6 +58,9 @@ const MOST_WAITING: usize = 12;
 /// How many of the packets decoded last it knows the cost of (`Spent`):
 /// seconds of them.
 const SPENT_KEPT: usize = 1024;
+/// The most packets noted as in the decoder, their frames not out: more
+/// are those left out, made into none.
+const MOST_IN_FLIGHT: usize = 64;
 
 pub(super) struct VideoDecoder {
     pub(super) index: usize,
@@ -141,6 +144,16 @@ pub(super) struct VideoDecoder {
     /// Woken after resting, the frames to this time are queued already:
     /// decoded on to as a seek's are, not queued again.
     pub(super) skip_to: Option<f64>,
+    /// The packets given to the decoder whose frames haven't come out, by
+    /// their time, with when each was given: those left out among them
+    /// that others refer to come out too.
+    in_flight: VecDeque<(f64, Instant)>,
+    /// How long the last frame out took to come out after its packet went
+    /// in.
+    latency: Duration,
+    /// Gone on to a keyframe further on (`pass_to_keyframe`), none of its
+    /// frames out yet.
+    passing: bool,
 }
 
 /// What decoding took from the keyframe before each of the packets
@@ -292,6 +305,10 @@ pub(in crate::media) enum Threading {
     /// keeps tables of its own for the pictures it decodes, which the
     /// allocator holds on to once they're let go of.
     One,
+    /// As many as keep up, even on hardware that decodes a frame at a
+    /// time: its frames held back while Dolby Vision's enhancement layer,
+    /// decoded apart, catches up with them, for a scrub's to be composed.
+    Layered,
 }
 
 /// Open a decoder for the stream, on the GPU when asked and possible.
@@ -343,9 +360,12 @@ fn open_video_on(
     // On the GPU, a codec whose frames stand alone takes one: a frame it
     // can't decode fails as it's given, not threads later, to be given to
     // the software decoder in its place, even at the end (as frames are
-    // decoded on the GPU one at a time anyway).
+    // decoded on the GPU one at a time anyway). Any does on hardware that
+    // decodes a frame at a time, whose frames threads would hold back.
     let threads = if threading == Threading::One
-        || (api.is_some() && ffmpeg_safe::Described::of(parameters.id()).intra_only)
+        || (api.is_some()
+            && ((hwaccel::ONE_AT_A_TIME && threading == Threading::Playback)
+                || ffmpeg_safe::Described::of(parameters.id()).intra_only))
     {
         1
     } else {
@@ -494,6 +514,9 @@ impl VideoDecoder {
             spent: Spent::default(),
             decoding: Duration::ZERO,
             skip_to: None,
+            in_flight: VecDeque::new(),
+            latency: Duration::ZERO,
+            passing: false,
         })
     }
 
@@ -533,6 +556,14 @@ impl VideoDecoder {
     pub(super) fn with_layers(mut self, stream: &StreamInfo, streams: &[StreamInfo]) -> Self {
         let streams: Vec<_> = streams.iter().map(StreamInfo::as_layer).collect();
         self.layers = Layers::of(stream.as_layer(), self.frame_duration, &streams);
+        if self.layers.is_some()
+            && self.hardware.is_some()
+            && hwaccel::ONE_AT_A_TIME
+            && self.threading == Threading::Playback
+        {
+            self.threading = Threading::Layered;
+            self.reopen();
+        }
         self
     }
 
@@ -612,7 +643,43 @@ impl VideoDecoder {
         self.made_to = None;
         self.start = Start::Keyframe;
         self.skip_to = None;
+        self.in_flight.clear();
+        self.passing = false;
         self.retarget();
+    }
+
+    /// Go on from a keyframe further on than the packets it was given,
+    /// those between passed over (`Demuxer::pass_to_keyframe`).
+    pub(super) fn pass_to_keyframe(&mut self) {
+        self.reset();
+        self.passing = true;
+    }
+
+    /// Whether it can go on to a keyframe further on, the clock at `now`:
+    /// only behind, the frame out last due already, and not while the one
+    /// it went on to last has no frame out, which would come out no sooner
+    /// for it.
+    pub(super) fn may_pass(&self, now: f64) -> bool {
+        !self.passing && self.position.is_none_or(|time| time <= now)
+    }
+
+    /// How long a frame takes to come out of the decoder after its packet
+    /// goes in, as the last one did.
+    pub(super) fn latency(&self) -> Duration {
+        self.latency
+    }
+
+    /// Note a frame out at `pts`: what it took to come out, and that those
+    /// before it, left out, never will.
+    fn came_out(&mut self, pts: f64) {
+        self.passing = false;
+        let half = self.frame_duration / 2.0;
+        if let Some(&(_, given)) =
+            (self.in_flight.iter()).find(|&&(time, _)| (time - pts).abs() < half)
+        {
+            self.latency = given.elapsed();
+        }
+        self.in_flight.retain(|&(time, _)| time >= pts + half);
     }
 
     /// At the first keyframe after a seek, `packet`: the decoder flushed
@@ -701,23 +768,36 @@ impl VideoDecoder {
         }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
+        // Nor, played faster than real time, those due already, which
+        // would show late if at all, and keep the frames after them later.
         let time = packet_time(packet, self.time_base).map(|time| time - session.start_offset());
         let before_target = (session.seek_target.into_iter().chain(self.skip_to))
             .any(|target| time.is_some_and(|time| time + 2.0 * self.frame_duration <= target));
-        if !before_target && let Some(time) = time {
+        let clock = session.shared.clock();
+        let late = !session.scrub
+            && clock.runs_fast()
+            && time.is_some_and(|time| time + self.frame_duration < clock.now());
+        let left_out = before_target || late;
+        if !left_out && let Some(time) = time {
             self.made_to = Some(self.made_to.map_or(time, |made| made.max(time)));
         }
-        self.decoder.skip_frame(if before_target {
+        self.decoder.skip_frame(if left_out {
             Discard::NonReference
         } else {
             Discard::Default
         });
+        if let Some(time) = time {
+            if self.in_flight.len() >= MOST_IN_FLIGHT {
+                self.in_flight.pop_front();
+            }
+            self.in_flight.push_back((time, Instant::now()));
+        }
         if let Err(err) = self.send(packet) {
             log::debug!("video decode error: {err}");
             // The decoder in its place starts with the packet this one
             // failed on: the first one decoded, when the GPU can't.
             if self.failed(session) {
-                self.decoder.skip_frame(if before_target {
+                self.decoder.skip_frame(if left_out {
                     Discard::NonReference
                 } else {
                     Discard::Default
@@ -920,6 +1000,7 @@ impl VideoDecoder {
                 .unwrap_or(self.next_pts);
             self.next_pts = pts + self.frame_duration;
             let after = self.position.replace(pts);
+            self.came_out(pts);
 
             // A scrub far past the keyframe it decodes from shows that
             // first, the first frame it decodes, while its own decodes.

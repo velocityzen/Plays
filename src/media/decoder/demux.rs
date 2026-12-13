@@ -426,6 +426,32 @@ impl Demuxer {
         }
     }
 
+    /// Pass over the picture's packets queued before the last keyframe
+    /// among them due by `due`, its time in the file, as their frames
+    /// would all show late: whether any were. Not where another stream's
+    /// packets come in its queue, Dolby Vision's enhancement layer, whose
+    /// packets of the keyframe can come before it.
+    pub(super) fn pass_to_keyframe(&self, serial: u64, due: f64) -> bool {
+        let mut packets = self.packets.lock();
+        if packets.serial != serial {
+            return false;
+        }
+        let Some(queue) = packets.video.as_mut().filter(|q| q.layer.is_none()) else {
+            return false;
+        };
+        let key = |packet: &Packet| {
+            packet.is_key() && packet_time(packet, queue.time_base).is_some_and(|time| time <= due)
+        };
+        let Some(at) = queue.packets.iter().rposition(key).filter(|&at| at > 0) else {
+            return false;
+        };
+        let gone: usize = queue.packets.drain(..at).map(|packet| packet.size()).sum();
+        packets.bytes -= gone;
+        self.publish(&packets);
+        self.wake.notify_one();
+        true
+    }
+
     /// Queue packets of another stream for a kind of track, or none.
     /// Subtitles start with the packets kept of them.
     pub(super) fn select(&self, kind: TrackKind, mut queue: Option<PacketQueue>) {

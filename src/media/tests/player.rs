@@ -3244,3 +3244,96 @@ fn paused_a_seek_to_the_end_past_where_its_frames_are_damaged_shows_none_before_
     assert_eq!(shown_till_landed(&mut player).last(), Some(&30));
     std::fs::remove_file(path).unwrap();
 }
+
+/// The frames `player` shows, by number, playing on till it's played out
+/// or `till` says to stop, each with where its clock was as it showed.
+fn shown_playing(player: &mut Player, till: impl Fn(i64) -> bool) -> Vec<(i64, f64)> {
+    let mut shown: Vec<(i64, f64)> = Vec::new();
+    let stopped = wait_until(Duration::from_secs(20), || {
+        player.tick();
+        if let Some(frame) = frame_number(player)
+            && shown.last().is_none_or(|&(last, _)| last != frame)
+        {
+            shown.push((frame, player.position()));
+        }
+        player.has_played_out() || shown.last().is_some_and(|&(frame, _)| till(frame))
+    });
+    assert!(stopped, "played on: {shown:?}");
+    shown
+}
+
+#[test]
+fn played_at_4x_the_frame_shown_is_the_one_due_by_the_clock() {
+    // 6 s at 25 fps, played on the clock alone.
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.set_speed(4.0);
+    player.play();
+    assert!(wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.position() >= 2.0
+    }));
+    // Each tick a millisecond apart, of 4 ms of the clip: the frame
+    // shown is the last due, a frame-time back at most.
+    let mut off = Vec::new();
+    while player.position() < 5.0 && !player.has_played_out() {
+        player.tick();
+        let shown = player.frame_pts().unwrap();
+        off.push(player.position() - shown);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let within = off
+        .iter()
+        .filter(|&&off| (-0.001..0.045).contains(&off))
+        .count();
+    assert!(off.len() >= 50, "{off:?}");
+    assert!(within * 10 >= off.len() * 9, "{off:?}");
+}
+
+#[test]
+fn played_at_4x_faster_than_it_decodes_the_picture_keeps_up_going_on_from_a_keyframe() {
+    // 2 s at 25 fps, its keyframes at 0 and 1 s, frames 0 and 25, decoded
+    // at 50 frames a second, half as fast as 4× shows them: played from
+    // the start, none decoded paused around it beforehand.
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(true, false));
+    player.slow_decoding(Duration::from_millis(20));
+    player.set_speed(4.0);
+    let shown = shown_playing(&mut player, |frame| frame >= 30);
+    let frames: Vec<i64> = shown.iter().map(|&(frame, _)| frame).collect();
+    assert!(frames.is_sorted(), "{shown:?}");
+    // The frames before the keyframe due as they decode are passed over,
+    // and it shows a little after it's due, not far behind.
+    let at = shown.iter().find(|&&(frame, _)| frame == 25);
+    assert!(at.is_some_and(|&(_, clock)| clock < 1.5), "{shown:?}");
+    let before = frames
+        .iter()
+        .filter(|&&frame| (1..25).contains(&frame))
+        .count();
+    assert!(before < 20, "{shown:?}");
+}
+
+#[test]
+fn played_at_1x_decoding_slower_than_it_plays_every_frame_shows_late() {
+    // Decoded at about 17 frames a second, slower than its 25, from the
+    // start.
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(true, false));
+    player.slow_decoding(Duration::from_millis(60));
+    let shown = shown_playing(&mut player, |frame| frame >= 26);
+    let frames: Vec<i64> = shown.iter().map(|&(frame, _)| frame).collect();
+    assert_eq!(frames[..27], (0..=26).collect::<Vec<_>>(), "{shown:?}");
+}
+
+#[test]
+fn played_at_2x_decoding_faster_than_it_plays_every_frame_shows() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.set_speed(2.0);
+    player.play();
+    let shown = shown_playing(&mut player, |_| false);
+    let frames: Vec<i64> = shown.iter().map(|&(frame, _)| frame).collect();
+    assert_eq!(frames, (0..50).collect::<Vec<_>>(), "{shown:?}");
+}

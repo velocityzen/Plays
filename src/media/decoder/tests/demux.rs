@@ -1075,3 +1075,69 @@ fn a_seek_past_where_the_picture_ends_goes_by_it_where_the_sound_follows_else_by
     let (_, seeks) = landed_past(picture(0, 2000, 1000), 2.0, 1.5);
     assert_eq!(seeks, [(1500, None)]);
 }
+
+/// The picture's queue of a packet each 40 ms to 600 ms, of 100 bytes,
+/// keyframes at 0, 200 and 400 ms.
+fn keyed_queue() -> PacketQueue {
+    let mut queue = PacketQueue::new(0, 1.0 / 1000.0);
+    for time in (0..600).step_by(40) {
+        let mut packet = Packet::copy(&[0; 100]);
+        packet.set_stream(0);
+        packet.set_pts(Some(time));
+        packet.set_dts(Some(time));
+        packet.set_duration(40);
+        queue
+            .packets
+            .push_back(if time % 200 == 0 { key(packet) } else { packet });
+    }
+    queue
+}
+
+/// A demuxer of `video`, its bytes counted, and the times of what it
+/// queues, in milliseconds, with the bytes queued.
+fn keyed_demuxer(video: PacketQueue) -> Demuxer {
+    let demuxer = demuxer_of(Some(video), None);
+    let mut packets = demuxer.packets.lock();
+    packets.bytes = (packets.video.iter())
+        .flat_map(|q| &q.packets)
+        .map(Packet::size)
+        .sum();
+    drop(packets);
+    demuxer
+}
+
+fn queued_times(demuxer: &Demuxer) -> (Vec<i64>, usize) {
+    let packets = demuxer.packets.lock();
+    let times = (packets.video.iter())
+        .flat_map(|q| &q.packets)
+        .map(|p| p.pts().unwrap());
+    (times.collect(), packets.bytes)
+}
+
+#[test]
+fn the_pictures_packets_before_the_last_keyframe_due_are_passed_over() {
+    let all: Vec<i64> = (0..600).step_by(40).collect();
+    let demuxer = keyed_demuxer(keyed_queue());
+    // None due past the first.
+    assert!(!demuxer.pass_to_keyframe(0, 0.199));
+    assert_eq!(queued_times(&demuxer), (all.clone(), 1500));
+    // Two due past the first: from the later one on.
+    assert!(demuxer.pass_to_keyframe(0, 0.45));
+    let from_400: Vec<i64> = (400..600).step_by(40).collect();
+    assert_eq!(queued_times(&demuxer), (from_400.clone(), 500));
+    // At it already, nothing more.
+    assert!(!demuxer.pass_to_keyframe(0, 10.0));
+    assert_eq!(queued_times(&demuxer), (from_400, 500));
+    // Another seek's packets, the demux thread not there yet: nothing.
+    let demuxer = keyed_demuxer(keyed_queue());
+    assert!(!demuxer.pass_to_keyframe(1, 10.0));
+    assert_eq!(queued_times(&demuxer), (all.clone(), 1500));
+    // Another stream's packets in its queue, an enhancement layer's,
+    // which can come before the keyframe's: nothing.
+    let layered = keyed_queue().with_layer(1, Rational(1, 1000), Rational(1, 1000));
+    let demuxer = keyed_demuxer(layered);
+    assert!(!demuxer.pass_to_keyframe(0, 10.0));
+    assert_eq!(queued_times(&demuxer), (all, 1500));
+    // No picture: nothing.
+    assert!(!demuxer_of(None, None).pass_to_keyframe(0, 10.0));
+}

@@ -30,6 +30,9 @@ mod os;
 /// Whether a hardware decoder keeps the frames it refers to itself, past a
 /// flush, so that it's opened again rather than flushed.
 pub use os::KEEPS_REFERENCES;
+/// Whether a hardware decoder decodes a frame at a time, so that it takes
+/// one thread.
+pub use os::ONE_AT_A_TIME;
 use os::{KINDS, decodes};
 
 /// A device context, created once and shared by every decoder of its type

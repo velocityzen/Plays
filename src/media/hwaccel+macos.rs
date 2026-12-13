@@ -11,6 +11,10 @@ pub const KINDS: &[Kind] = &[Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX];
 /// leaves it.
 pub const KEEPS_REFERENCES: bool = true;
 
+/// VideoToolbox decodes a frame at a time: more of FFmpeg's threads
+/// decode no faster and hold each frame back a packet each.
+pub const ONE_AT_A_TIME: bool = true;
+
 /// Whether the hardware of `kind` decodes `id`, where it says: VideoToolbox,
 /// of AV1. Said wrongly, the decoder finds out at its first frame and
 /// decodes in software.

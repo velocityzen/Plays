@@ -893,6 +893,22 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
                 && (shared.queued_frames() < v.max_queued_frames() || v.skip_to.is_some())
         });
     if video_room && let Some(v) = &mut decoders.video {
+        // Played faster than its frames decode, the frame out last due
+        // already, the packets before a keyframe due by the time its frame
+        // would come out are passed over, their frames all late: the
+        // picture keeps up with the clock, going on from there. Not again
+        // till a frame of that keyframe's out.
+        let clock = shared.clock();
+        if !session.scrub
+            && clock.runs_fast()
+            && v.may_pass(clock.now())
+            && demuxer.pass_to_keyframe(
+                session.serial,
+                clock.after(v.latency()) + session.start_offset(),
+            )
+        {
+            v.pass_to_keyframe();
+        }
         match demuxer.pop(TrackKind::Video, session.serial) {
             Next::Packet(packet) => {
                 session.start_offset = session

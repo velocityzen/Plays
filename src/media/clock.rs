@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
@@ -77,6 +77,22 @@ impl Clock {
     /// Whether it's running: started, not paused since.
     pub fn is_running(&self) -> bool {
         self.inner.lock().anchor.is_some()
+    }
+
+    /// The time it reads `wait` from now, running on as it is.
+    pub fn after(&self, wait: Duration) -> f64 {
+        let inner = self.inner.lock();
+        match inner.anchor {
+            Some(anchor) => inner.at(anchor, Instant::now() + wait),
+            None => inner.base,
+        }
+    }
+
+    /// Whether it's running faster than the media's own speed, as played
+    /// at 2× or 4×.
+    pub fn runs_fast(&self) -> bool {
+        let inner = self.inner.lock();
+        inner.anchor.is_some() && inner.rate > 1.0
     }
 
     /// Run at `rate` media seconds a second from now on.
