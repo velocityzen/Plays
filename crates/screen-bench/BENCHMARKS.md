@@ -11,10 +11,10 @@ the clip, and events and pictures are timed on the same host clock. Each
 row is the median of three runs, the player paused before each.
 
 Measured with MM-1417 playing, MM-1389 clicks and memory, MM-1414
-drags, and MM-1415 keys held, on an Apple M4 Max with a 120 Hz display,
-macOS 27.2, Rust 1.100, the Mac otherwise idle: the window 1600 × 900
-points, → seeking 1 s, keys repeating after 225 ms and then every 30
-ms, the fastest macOS allows.
+drags, MM-1415 → held, and MM-1448 `.` and `,` held, on an Apple M4
+Max with a 120 Hz display, macOS 27.2, Rust 1.100, the Mac otherwise
+idle: the window 1600 × 900 points, → seeking 1 s, keys repeating after
+225 ms and then every 30 ms, the fastest macOS allows.
 
 | Clip | | Keyframes |
 |-|-|-|
@@ -61,8 +61,8 @@ then; Settle: from letting go to the last new picture.
 
 ## Keys held
 
-`.` (Next Frame), `,` (Previous Frame) and → (Seek Forward) held 4 s, `,`
-from halfway along the seek bar, clicked there first. Updates/s: new
+`.` (Next Frame), `,` (Previous Frame) and → (Seek Forward) held 4 s, `.`
+and `,` from halfway along the seek bar, clicked there first. Updates/s: new
 pictures a second while held; First response: to the first; Settle: from
 letting go to the last; Advanced: how far the picture moved in the clip.
 → is held on the long clip only: on the others its 127 seeks would pass
@@ -70,20 +70,20 @@ the end.
 
 | Run | Clip | Key | Updates/s | First response | Longest freeze | Settle | Advanced |
 |---|---|---|--:|--:|--:|--:|--:|
-| Plays 1080p | Test Jellyfin 4K AVC 40M | step | 27.0 | 32 ms | 75 ms | 0 ms | 1.9 s |
-| Plays 1080p | Test Jellyfin 4K AVC 40M | back | 16.9 | 34 ms | 142 ms | 112 ms | -1.9 s |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | step | 27.2 | 21 ms | 67 ms | 0 ms | 1.9 s |
-| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | back | 18.2 | 33 ms | 117 ms | 86 ms | -1.9 s |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | step | 26.3 | 245 ms | 75 ms | 0 ms | 1.9 s |
+| Plays 1080p | Test Jellyfin 4K AVC 40M | back | 21.9 | 26 ms | 100 ms | 60 ms | -1.9 s |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | step | 26.7 | 245 ms | 75 ms | 0 ms | 1.9 s |
+| Plays 1080p | Test Jellyfin 4K HEVC 8bit 40M | back | 22.7 | 34 ms | 108 ms | 61 ms | -1.9 s |
 | Plays 1080p | bbb_sunflower_2160p_30fps_normal | seek | 10.5 | 310 ms | 208 ms | 48 ms | 202.8 s |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | step | 1.0 | 33 ms | 2707 ms | 0 ms | 4.3 s |
-| Plays 1080p | bbb_sunflower_2160p_30fps_normal | back | 9.7 | 32 ms | 433 ms | 205 ms | -3.7 s |
-| Plays Original | Test Jellyfin 4K AVC 40M | step | 26.9 | 21 ms | 67 ms | 0 ms | 1.9 s |
-| Plays Original | Test Jellyfin 4K AVC 40M | back | 10.7 | 37 ms | 142 ms | 107 ms | -1.9 s |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | step | 26.6 | 22 ms | 75 ms | 0 ms | 1.9 s |
-| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | back | 12.5 | 35 ms | 125 ms | 99 ms | -1.9 s |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | step | 27.1 | 30 ms | 100 ms | 0 ms | 3.8 s |
+| Plays 1080p | bbb_sunflower_2160p_30fps_normal | back | 9.7 | 32 ms | 425 ms | 159 ms | -3.7 s |
+| Plays Original | Test Jellyfin 4K AVC 40M | step | 26.4 | 37 ms | 75 ms | 0 ms | 1.9 s |
+| Plays Original | Test Jellyfin 4K AVC 40M | back | 17.7 | 37 ms | 108 ms | 87 ms | -1.8 s |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | step | 26.9 | 33 ms | 67 ms | 0 ms | 1.9 s |
+| Plays Original | Test Jellyfin 4K HEVC 8bit 40M | back | 19.9 | 34 ms | 92 ms | 72 ms | -1.9 s |
 | Plays Original | bbb_sunflower_2160p_30fps_normal | seek | 11.2 | 83 ms | 201 ms | 201 ms | 214.3 s |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | step | 1.0 | 21 ms | 2716 ms | 0 ms | 4.3 s |
-| Plays Original | bbb_sunflower_2160p_30fps_normal | back | 5.0 | 35 ms | 567 ms | 157 ms | -3.7 s |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | step | 26.9 | 34 ms | 100 ms | 0 ms | 3.7 s |
+| Plays Original | bbb_sunflower_2160p_30fps_normal | back | 5.0 | 31 ms | 550 ms | 162 ms | -3.7 s |
 
 Before MM-1388, `.` held showed 11.5 to 12.9 frames a second on the
 Jellyfin clips, the first 81 to 103 ms in, and 0.5 to 1.2 on the long
@@ -92,9 +92,17 @@ to 12.7 on the Jellyfin clips and 3.7 on the long clip, the first 102 to
 145 ms in. Before MM-1415, → held showed 0.2 a second, standing still
 3.8 s, and went 260 to 266 s: each repeat went on from the keyframe the
 seek before it landed on, where now the repeats pressed while one seek
-is on its way go on together. On the long clip, `.` held shows 17 to 18
-frames a second in some runs and about 1 in others, before MM-1415 too
-(MM-1448).
+is on its way go on together. Before MM-1448, `.` was held from where the
+clip paused, on the long clip 1.5 s or 4.5 s in as its window showed it
+sooner or later: from 4.5 s it read 17 to 18 frames a second, standing
+still 1.2 s through a fade; from 1.5 s about 1, standing still 2.7 s
+through a still shot and flat white frames the bench can't tell apart.
+Plays showed each frame either way, 114 steps in 4 s. Held from halfway,
+the Jellyfin clips' first step, frame 899, looks like 898 to the bench at
+1080p, so their first response reads at the first repeat, 245 ms, though
+Plays shows it at once. Measured again with MM-1417's build, `,` held
+shows 22 to 23 a second on the Jellyfin clips at 1080p and 18 to 20 at
+Original, where after MM-1415 it showed 17 to 18 and 11 to 13.
 
 ## Playing
 
@@ -195,13 +203,12 @@ paused.
 - → held shows where each seek lands, 10 to 11 a second on the long
   clip, the repeats pressed meanwhile going on together from there; it
   stands still up to 0.2 s.
-- `.` held shows the next frame at most repeats, 27 of its 33 a second,
-  and nothing is left to show once let go; on the long clip 17 to 18 a
-  second, standing still up to 1.2 s, in some runs, and about 1 a second,
-  standing still 2.7 s, in others (MM-1448).
-- `,` held shows the frames kept as they were decoded, the first 23 to
-  29 ms in: at 1080p, 17 to 18 a second on the Jellyfin clips and 10 on
-  the long clip; at Original, where fewer fit, 11 to 13 and 5, seeking
+- `.` held shows the next frame at most repeats, 26 to 27 of its 33 a
+  second, on the long clip too, standing still up to 0.1 s, and nothing
+  is left to show once let go.
+- `,` held shows the frames kept as they were decoded, the first 26 to
+  37 ms in: at 1080p, 22 to 23 a second on the Jellyfin clips and 10 on
+  the long clip; at Original, where fewer fit, 18 to 20 and 5, seeking
   from the keyframe before where none is kept.
 - Max Resolution at Original is slower than at 1080p, by up to a fifth on
   the long clip.

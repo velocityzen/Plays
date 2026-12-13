@@ -17,10 +17,11 @@ pub enum Scenario {
     Drag,
     /// The key that seeks forward, held.
     HoldSeek,
-    /// The key that steps a frame forward, held.
+    /// The key that steps a frame forward, held, from partway in
+    /// (`STEPS_FROM`).
     HoldStep,
     /// The key that steps a frame back, held, from partway in
-    /// (`BACK_FROM`).
+    /// (`STEPS_FROM`).
     HoldBack,
     /// Played from near the start at each speed, what's shown and what it
     /// uses measured.
@@ -58,6 +59,18 @@ impl Scenario {
             Self::Memory => "memory",
         }
     }
+
+    /// Where on the seek bar it's clicked first, as a part of its length,
+    /// a key held from there: the keys that step a frame
+    /// (`STEPS_FROM`); none for the rest.
+    pub fn held_from(self) -> Option<f64> {
+        match self {
+            Self::HoldStep | Self::HoldBack => Some(STEPS_FROM),
+            Self::Click | Self::Drag | Self::HoldSeek | Self::Play | Self::Hover | Self::Memory => {
+                None
+            }
+        }
+    }
 }
 
 /// Where the clicks land, as parts of the seek bar's length: spread over
@@ -91,10 +104,13 @@ pub const REPEAT_DELAY: f64 = 0.225;
 pub const REPEAT_EVERY: f64 = 0.030;
 /// Seconds left after a key is let go of for the picture to settle.
 pub const AFTER_HOLD: f64 = 2.5;
-/// Where the key that steps back is held from, as a part of the seek bar's
-/// length, clicked there first: a run pauses too near the start to step
-/// back through as long as it's held.
-pub const BACK_FROM: f64 = 0.5;
+/// Where the keys that step a frame are held from, as a part of the seek
+/// bar's length, clicked there first. A run pauses where it first sees the
+/// clip move: too near the start to step back through as long as it's
+/// held, and at another frame as the window shows the clip sooner or
+/// later, from which a step on may go through frames that can't be told
+/// apart, flat or still, and read as the picture standing still.
+pub const STEPS_FROM: f64 = 0.5;
 
 /// A speed played at, and how many presses of the key that plays faster
 /// take the player there from normal speed.

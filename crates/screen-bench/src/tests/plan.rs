@@ -209,3 +209,16 @@ fn a_speed_a_clip_is_too_short_for_has_no_stretch() {
     assert_eq!(still[0].from, PLAY_FROM);
     assert!(stretches(&speeds, &clip(0, 0)).is_empty());
 }
+
+#[test]
+fn the_keys_that_step_are_held_from_halfway_along_the_bar_the_rest_from_where_it_paused() {
+    for scenario in Scenario::ALL {
+        let from = scenario.held_from();
+        match scenario {
+            Scenario::HoldStep | Scenario::HoldBack => {
+                assert_eq!(from, Some(0.5), "{}", scenario.name());
+            }
+            _ => assert_eq!(from, None, "{}", scenario.name()),
+        }
+    }
+}

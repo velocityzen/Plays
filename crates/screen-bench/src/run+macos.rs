@@ -503,17 +503,17 @@ fn perform(
     // before using them.
     input.mouse(Mouse::Move, bar.at(0.5));
     wait(1.0);
+    if let Some(from) = scenario.held_from() {
+        click(&mut input, bar.at(from));
+        wait(plan::AFTER_RELEASE);
+    }
     let mut samples = Vec::new();
     match scenario {
         Scenario::Click => clicks(&mut input, bar),
         Scenario::Drag => drags(&mut input, bar),
         Scenario::HoldSeek => hold(&mut input, keys.seek),
         Scenario::HoldStep => hold(&mut input, keys.step),
-        Scenario::HoldBack => {
-            click(&mut input, bar.at(plan::BACK_FROM));
-            wait(plan::AFTER_RELEASE);
-            hold(&mut input, keys.back);
-        }
+        Scenario::HoldBack => hold(&mut input, keys.back),
         Scenario::Play => samples = play(&mut input, bar, keys, stretches, watched, false),
         Scenario::Hover => samples = play(&mut input, bar, keys, stretches, watched, true),
         Scenario::Memory => return Err("memory is measured from the clip opening".to_owned()),
