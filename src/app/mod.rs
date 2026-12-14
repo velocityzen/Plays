@@ -14,6 +14,8 @@ pub mod smoke;
 pub mod updates;
 mod windows;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -97,10 +99,21 @@ fn open_at_launch(sources: Vec<Source>, cx: &mut App) {
 }
 
 /// Closing the last player window quits, even if the Settings window is
-/// still open, as Settings say (`quit_with_last_window`).
+/// still open, as Settings say (`quit_with_last_window`). Closing any other
+/// window, as Settings, About, a playlist or a console, leaves it running,
+/// also with no player window open, as when Plays launches with none.
 fn quit_with_last_window(cx: &mut App) {
-    cx.on_window_closed(|cx| {
-        if cx.global::<Settings>().quit_with_last_window && api::front_window(cx).is_none() {
+    let players_open = Rc::new(Cell::new(api::front_window(cx).is_some()));
+    let opened = Rc::clone(&players_open);
+    cx.observe_new::<PlayerWindow>(move |_, window, _| {
+        if window.is_some() {
+            opened.set(true);
+        }
+    })
+    .detach();
+    cx.on_window_closed(move |cx| {
+        let were_open = players_open.replace(api::front_window(cx).is_some());
+        if were_open && !players_open.get() && cx.global::<Settings>().quit_with_last_window {
             cx.quit();
         }
     })

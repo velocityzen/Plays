@@ -127,6 +127,37 @@ fn closing_the_last_player_window_quits_as_settings_say(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn closing_settings_with_no_player_window_open_leaves_the_app_running(cx: &mut TestAppContext) {
+    cx.update(set_up_for_tests);
+    set(cx, |s| s.empty_window_at_launch = false);
+    cx.update(|cx| open_at_launch(Vec::new(), cx));
+    cx.update(quit_with_last_window);
+    cx.update(SettingsView::open_window);
+    cx.run_until_parked();
+    let settings = (cx.update(|cx| cx.windows()).into_iter())
+        .find(|&window| PlayerWindowHandle::of(window).is_none())
+        .expect("the Settings window");
+    settings
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.quits(), 0, "no player window closed");
+
+    let window = cx.update(|cx| PlayerWindow::open_window(WINDOW_SIZE, cx).unwrap());
+    close(window, cx);
+    assert_eq!(cx.quits(), 1, "the last player window closed");
+}
+
+#[gpui::test]
+fn closing_the_empty_window_opened_at_launch_quits(cx: &mut TestAppContext) {
+    cx.update(set_up_for_tests);
+    cx.update(|cx| open_at_launch(Vec::new(), cx));
+    cx.update(quit_with_last_window);
+    close_all(cx);
+    assert_eq!(cx.quits(), 1);
+}
+
+#[gpui::test]
 fn launched_again_with_no_window_open_it_opens_one(cx: &mut TestAppContext) {
     cx.update(set_up_for_tests);
     let launched_again = |cx: &mut TestAppContext| cx.update(|cx: &mut App| reopened(cx));
