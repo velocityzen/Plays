@@ -484,6 +484,32 @@ fn karaoke_syllables_are_sung_in_turn() {
 }
 
 #[test]
+fn karaoke_lengths_adding_up_past_an_i32_wrap_as_libass_times_do() {
+    let script = script();
+    let source = r"{\k200000000}a{\k200000000}b{\k200000000}c";
+    let text = line(&script, "Default", [0; 3], source);
+    let sung: Vec<(&str, Timed)> = looks(&text)
+        .into_iter()
+        .map(|(part, span)| {
+            let karaoke = span.look.unwrap().syllable();
+            (
+                part,
+                karaoke.map(|karaoke| (karaoke.at, karaoke.length, karaoke.effect)),
+            )
+        })
+        .collect();
+    let switch = KaraokeEffect::Switch;
+    assert_eq!(
+        sung,
+        [
+            ("a", Some((0, 2_000_000_000, switch))),
+            ("b", Some((2_000_000_000, 2_000_000_000, switch))),
+            ("c", Some((-294_967_296, 2_000_000_000, switch))),
+        ]
+    );
+}
+
+#[test]
 fn outlines_and_shadows_are_set_across_and_down_on_their_own() {
     let script = script();
     // The Default style's are 2 wide and 1.5 out.

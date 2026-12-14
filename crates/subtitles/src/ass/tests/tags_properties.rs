@@ -88,20 +88,40 @@ fn a_line_of_a_plain_script_reads_as_it_does_without_one(tc: TestCase) {
     assert!(bare.styled.is_some() && unstyled.styled.is_none());
 }
 
+/// Karaoke syllables, each as long as an `i32` of milliseconds holds,
+/// which together can be longer.
+#[hegel::composite]
+fn syllables(tc: &TestCase) -> String {
+    let syllable = hegel::tuples!(
+        gs::sampled_from(vec!["k", "K", "kf", "ko"]),
+        gs::integers::<i32>().min_value(0).max_value(i32::MAX / 10),
+        gs::from_regex("[a-z ]{1,3}").fullmatch(true),
+    );
+    let syllables = tc.draw(gs::vecs(syllable).max_size(6));
+    syllables
+        .into_iter()
+        .map(|(tag, length, text)| format!("{{\\{tag}{length}}}{text}"))
+        .collect()
+}
+
 #[hegel::test]
 fn karaoke_syllables_never_go_back(tc: TestCase) {
-    let source = tc.draw(ass());
-    // But for `\kt`, which sets when the next starts, and lengths less
-    // than none or past an `i32`.
-    let backwards = source.split('\\').skip(1).any(|tag| {
-        let length = ["kf", "ko", "k", "K"]
-            .iter()
-            .find_map(|name| tag.strip_prefix(name));
-        length.is_some_and(|length| {
-            let length = double(length.trim_start_matches('('));
-            length < 0.0 || length * 10.0 >= f64::from(i32::MAX)
+    let source = tc.draw(hegel::one_of!(ass(), syllables()));
+    // But for `\kt`, which sets when the next starts, lengths less than
+    // none, and lengths that add up past an `i32`, where times wrap as
+    // libass's do.
+    let lengths: Vec<f64> = source
+        .split('\\')
+        .skip(1)
+        .filter_map(|tag| {
+            let length = ["kf", "ko", "k", "K"]
+                .iter()
+                .find_map(|name| tag.strip_prefix(name))?;
+            Some(double(length.trim_start_matches('(')) * 10.0)
         })
-    });
+        .collect();
+    let backwards = lengths.iter().any(|&length| length < 0.0)
+        || lengths.iter().sum::<f64>() >= f64::from(i32::MAX);
     if source.contains(r"\kt") || backwards {
         return;
     }
