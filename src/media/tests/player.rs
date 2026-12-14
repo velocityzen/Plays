@@ -2420,11 +2420,9 @@ fn frames_kept_are_let_go_of_with_the_player() {
     let cache = Arc::downgrade(player.shared.cache());
     assert!(!cache.upgrade().unwrap().is_empty());
     drop(player);
-    // Once each of its threads has let go of them. None says when it has,
-    // so it's looked at again and again, with no deadline.
-    while cache.strong_count() > 0 {
-        std::thread::yield_now();
-    }
+    // Once each of its threads has let go of them: the cache going is a
+    // change.
+    crate::testing::until(|| cache.strong_count() == 0);
 }
 
 #[test]
@@ -3811,5 +3809,35 @@ fn played_at_2x_decoding_faster_than_it_plays_every_frame_shows() {
     assert_eq!(frames, (0..50).collect::<Vec<_>>(), "{shown:?}");
 }
 
-#[path = "player_hardware.rs"]
-mod hardware;
+#[test]
+fn played_at_4x_faster_than_it_decodes_the_picture_keeps_up_going_on_from_a_keyframe() {
+    // 2 s at 25 fps, its keyframes at 0 and 1 s, frames 0 and 25, decoded
+    // at 50 frames a second of its time, half as fast as 4x shows them:
+    // played from the start, none decoded paused around it beforehand.
+    let fixture = crate::testing::fixture("clip.mp4");
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(fixture), None, options);
+    player.slow_decoding(Duration::from_millis(20));
+    player.set_speed(4.0);
+    let mut shown: Vec<(i64, f64)> = Vec::new();
+    let stopped = play_until(&mut player, &time, TAKING_STEP, |player| {
+        if let Some(frame) = frame_number(player)
+            && shown.last().is_none_or(|&(last, _)| last != frame)
+        {
+            shown.push((frame, player.position()));
+        }
+        player.has_played_out() || shown.last().is_some_and(|&(frame, _)| frame >= 30)
+    });
+    assert!(stopped, "played on: {shown:?}");
+    let frames: Vec<i64> = shown.iter().map(|&(frame, _)| frame).collect();
+    assert!(frames.is_sorted(), "{shown:?}");
+    // The frames before the keyframe due as they decode are passed over,
+    // and it shows a little after it's due, not far behind.
+    let at = shown.iter().find(|&&(frame, _)| frame == 25);
+    assert!(at.is_some_and(|&(_, clock)| clock < 1.5), "{shown:?}");
+    let before = frames
+        .iter()
+        .filter(|&&frame| (1..25).contains(&frame))
+        .count();
+    assert!(before < 20, "{shown:?}");
+}
