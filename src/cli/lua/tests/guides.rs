@@ -227,6 +227,9 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     plays(&mut cx, &path, &["-b", "1", "do", "block.playback.play"]);
     plays(&mut cx, &path, &["-b", "2", "do", "block.playback.pause"]);
     assert_eq!(returned(&mut cx, &path, playing), json!([true, false]));
+    // Gone, so the next one's listening is its own: counted still, the
+    // script could listen only once the second plays, and never hear it.
+    listening(&mut cx, 0);
 
     // The second plays, once the script listens, as slow as the machine is
     // to start it: the first pauses.
