@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::media::audio::Mixer;
-use crate::media::player::Player;
+use crate::media::clock::Time;
+use crate::media::player::{Player, PlayerOptions};
 use crate::media::source::Source;
 use crate::media::tests::options;
 
@@ -48,11 +49,12 @@ const SETTLE: f64 = 0.1;
 const SPEED_OFF: f64 = 0.1;
 
 /// A player of the song and the mixer it plays to, mixed a buffer at a
-/// time: what was heard, and where the clock was when. Its clock reads
-/// the time the frames mixed take to hear, not the system's.
+/// time: what was heard, and where the clock was when. It reads the time
+/// the frames mixed take to hear, not the system's.
 struct Listener {
     player: Player,
     mixer: Arc<Mixer>,
+    time: Time,
     /// When its first frame is heard.
     opened: Instant,
     /// What was heard, both channels as one, a frame each.
@@ -68,17 +70,21 @@ impl Listener {
     fn open(autoplay: bool) -> Option<Self> {
         let path = crate::testing::ignored(SONG)?;
         let mixer = Mixer::patient(RATE);
+        // Read once, to step on from.
+        let opened = Instant::now();
+        let time = Time::stepped(opened);
         let player = Player::open(
             Source::File(path),
             Some(mixer.clone()),
-            options(autoplay, false),
+            PlayerOptions {
+                time: time.clone(),
+                ..options(autoplay, false)
+            },
         );
-        // Read once, to step on from.
-        let opened = Instant::now();
-        player.shared().clock().step_to(opened);
         let mut listener = Self {
             player,
             mixer,
+            time,
             opened,
             heard: Vec::new(),
             clock: Vec::new(),
@@ -130,7 +136,7 @@ impl Listener {
         let mut buffer = vec![0.0f32; BUFFER * 2];
         while self.heard.len() < until {
             let heard = self.at(self.heard.len());
-            self.player.shared().clock().step_to(heard);
+            self.time.step_to(heard);
             if self.player.is_playing() {
                 self.queued();
             }
@@ -138,8 +144,7 @@ impl Listener {
             self.mixer.mix(&mut buffer, 0.0, heard);
             let (frames, _) = buffer.as_chunks::<2>();
             self.heard.extend(frames.iter().map(|[l, r]| (l + r) / 2.0));
-            let read = self.at(self.heard.len());
-            self.player.shared().clock().step_to(read);
+            self.time.step_to(self.at(self.heard.len()));
             self.clock.push((self.heard.len(), self.player.position()));
         }
     }

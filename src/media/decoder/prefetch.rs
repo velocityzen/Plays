@@ -344,8 +344,11 @@ impl Prefetcher {
             let went = self.carry_out(task, plan, changes);
             self.control.busy.store(false, Ordering::Relaxed);
             #[cfg(test)]
-            if went != Went::Stopped {
-                *self.control.decoded_around.lock() = Some(around);
+            {
+                if went != Went::Stopped {
+                    *self.control.decoded_around.lock() = Some(around);
+                }
+                crate::testing::changed();
             }
             let refused = self.work.as_ref().and_then(Work::refused);
             if let Some(far) = refused {
@@ -391,6 +394,8 @@ impl Prefetcher {
     /// change from change `seen`.
     fn idle(&mut self, seen: u64) {
         self.work = None;
+        #[cfg(test)]
+        crate::testing::changed();
         self.control.wait_past(seen);
     }
 

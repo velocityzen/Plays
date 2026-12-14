@@ -583,21 +583,22 @@ fn reach(case: &Case, cx: &mut TestAppContext) -> Vec<String> {
 
 #[gpui::test]
 fn a_block_playing_on_while_others_are_run_on_is_seen_as_it_was(cx: &mut TestAppContext) {
-    // As long as it may be on a slow machine: past where its file would
-    // end at its own speed, and into its next chapter.
+    // Past where its file would end at its own speed, on the app's clock,
+    // and into its next chapter.
     let _ = testing::start(cx);
     let case = Case {
         feature: "playback",
         name: "pause",
     };
     let windows = world(&case, cx);
-    let played = Instant::now();
     let before = states(&case, &windows, cx);
     let chapters = cx.update(|cx| windows[0].read(cx).unwrap().players()[1].clone());
     // Longer than the file of chapters is, at its own speed.
     let long = Duration::from_secs_f64(2.1);
-    let on = testing::wait_until(cx, |cx| {
-        played.elapsed() > long && cx.update(|cx| chapters.read(cx).chapter() == Some(1))
+    let mut played = Duration::ZERO;
+    let on = testing::play_until(cx, |cx| {
+        played += testing::STEP;
+        played > long && cx.update(|cx| chapters.read(cx).chapter() == Some(1))
     });
     assert!(on, "the file of chapters played into its second chapter");
     let now = states(&case, &windows, cx);

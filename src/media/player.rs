@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use subtitles::Showing;
 
 use super::audio::Mixer;
+use super::clock::Time;
 use super::decoder::{
     self, Around, Command, DecodeOptions, MediaInfo, Prefetch, Preview, Previewing, SeekMode,
     Shared, VideoFrame,
@@ -69,6 +70,8 @@ pub struct PlayerOptions {
     /// Whether it makes pictures of its frames for where the pointer is
     /// along the seek bar, a file's (`Preview`).
     pub previews: bool,
+    /// Where it and its decoder read the time.
+    pub time: Time,
 }
 
 /// What the view needs to do after advancing the player.
@@ -254,12 +257,13 @@ impl Recent {
         self.dropped += u64::from(dropped);
     }
 
-    /// Frames a second and their mean lateness, over the last `RECENT`.
-    fn rate(&self) -> (f64, Option<f64>) {
+    /// Frames a second and their mean lateness, over the `RECENT` till
+    /// `now`.
+    fn rate(&self, now: Instant) -> (f64, Option<f64>) {
         let lately: Vec<f64> = self
             .shown
             .iter()
-            .filter(|(at, _)| at.elapsed() <= RECENT)
+            .filter(|(at, _)| now.saturating_duration_since(*at) <= RECENT)
             .map(|(_, lateness)| *lateness)
             .collect();
         let count = lately.len() as f64;
@@ -279,11 +283,12 @@ struct Stats {
 }
 
 impl Stats {
-    fn record(&mut self, lateness: f64, dropped: u32) {
+    /// Note a frame shown `at`.
+    fn record(&mut self, at: Instant, lateness: f64, dropped: u32) {
         self.shown += 1;
         self.dropped += dropped;
         self.lateness += lateness;
-        let elapsed = self.since.elapsed().as_secs_f64();
+        let elapsed = at.saturating_duration_since(self.since).as_secs_f64();
         if elapsed >= 5.0 {
             log::debug!(
                 "{}: {:.1} fps shown, {} dropped, video {:+.1} ms vs clock",
@@ -292,14 +297,15 @@ impl Stats {
                 self.dropped,
                 self.lateness / self.shown as f64 * 1000.0
             );
-            *self = Stats::new(std::mem::take(&mut self.name));
+            *self = Stats::new(std::mem::take(&mut self.name), at);
         }
     }
 
-    fn new(name: String) -> Self {
+    /// Counting from `since`.
+    fn new(name: String, since: Instant) -> Self {
         Self {
             name,
-            since: Instant::now(),
+            since,
             shown: 0,
             dropped: 0,
             lateness: 0.0,
@@ -310,10 +316,12 @@ impl Stats {
 impl Player {
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         let volume = options.volume.clamp(0.0, 1.0);
-        let shared = Arc::new(Shared::new(
+        let shared = Arc::new(Shared::on(
             mixer.as_ref().map(|mixer| mixer.sample_rate()),
             volume,
+            options.time.clone(),
         ));
+        let opened = options.time.now();
         if let (Some(mixer), Some(audio)) = (&mixer, shared.audio()) {
             mixer.add_source(audio.clone());
         }
@@ -328,7 +336,7 @@ impl Player {
         };
         let (tone, filters) = (options.tone.clone(), options.filters.clone());
         let preview = (options.previews && !network)
-            .then(|| Preview::new(source.clone(), decoding, tone.clone()));
+            .then(|| Preview::new(source.clone(), decoding, tone.clone(), options.time.clone()));
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
         #[cfg(target_os = "macos")]
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
@@ -340,7 +348,7 @@ impl Player {
             prefetch: None,
             prefetches: options.prefetch && !network,
             preview,
-            stats: Stats::new(name),
+            stats: Stats::new(name, opened),
             recent: Recent::default(),
             network,
             shared,
@@ -351,7 +359,7 @@ impl Player {
             on_screen,
             playing: options.autoplay,
             phase: Phase::Waiting {
-                since: Instant::now(),
+                since: opened,
                 ended: false,
             },
             started: false,
@@ -531,7 +539,8 @@ impl Player {
             return None;
         }
         let behind = self.live.edge().map_or(0.0, |(edge, at)| {
-            edge + at.elapsed().as_secs_f64() - self.position()
+            let now = self.shared.time().now();
+            edge + now.saturating_duration_since(at).as_secs_f64() - self.position()
         });
         Some(behind.max(0.0))
     }
@@ -810,7 +819,7 @@ impl Player {
             }
             if matches!(self.live, Live::AtEdge { .. }) {
                 self.live = Live::Behind {
-                    edge: (edge, Instant::now()),
+                    edge: (edge, self.shared.time().now()),
                 };
             }
             let forward = time > self.position();
@@ -850,7 +859,8 @@ impl Player {
         self.shared.clock().set(time);
         let sent = match kept {
             Some((_, found)) => {
-                self.on_screen.lock().show(found.shown(serial));
+                let now = self.shared.time().now();
+                self.on_screen.lock().show(found.shown(serial), now);
                 mode != SeekMode::Scrub
             }
             None => true,
@@ -1049,6 +1059,52 @@ impl Player {
         self.shared.waits()
     }
 
+    /// Whether its decoder has queued what's due now, or it failed: the
+    /// frame to show, and the sound to hear in the `next` of its time,
+    /// up to half a second of it; or the end of either. For a test, to
+    /// move its time on only once it has, however long the machine takes.
+    #[cfg(test)]
+    pub fn has_what_is_due(&self, next: std::time::Duration) -> bool {
+        if self.error().is_some() {
+            return true;
+        }
+        // Its server, a test's, holds the rest back: it has all it can
+        // until it's let go on, and runs dry, as a stream does.
+        if let Source::Url(url) = &self.source
+            && crate::testing::holds_back(url)
+        {
+            return true;
+        }
+        let Some(info) = self.info() else {
+            return false;
+        };
+        let shared = &self.shared;
+        let ended = shared.eof();
+        let video = !info.has_video
+            || ended
+            || shared.video_ended()
+            || (shared.queued_until()).is_some_and(|until| until >= shared.clock().now());
+        // As much as plays in it, at its speed.
+        let heard = (next.as_secs_f64() * shared.clock().rate().max(1.0)).min(0.5);
+        let audio = !info.has_audio
+            || shared.audio().is_none()
+            || ended
+            || shared.audio_ended()
+            || shared.queued_audio() >= heard.max(f64::MIN_POSITIVE);
+        video && audio
+    }
+
+    /// Once its decoder has looked again at all it has to do, or failed:
+    /// for a test that changed what it goes by, such as the time.
+    #[cfg(test)]
+    pub fn decoder_looked_again(&self) {
+        let from = self.shared.waits();
+        // The wait it's in ends, and it looks again after the one it may
+        // be looking in now.
+        self.shared.ring();
+        crate::testing::until(|| self.shared.waits() >= from + 2 || self.error().is_some());
+    }
+
     /// Have picking the subtitles it opens with take `by` at least, once
     /// it's found they aren't chosen, for tests.
     #[cfg(test)]
@@ -1166,7 +1222,8 @@ impl Player {
             self.preview = None;
         } else if self.preview.is_none() && !self.network {
             let tone = self.tone.clone();
-            self.preview = Some(Preview::new(self.source.clone(), self.decoding, tone));
+            let time = self.shared.time().clone();
+            self.preview = Some(Preview::new(self.source.clone(), self.decoding, tone, time));
         }
     }
 
@@ -1220,7 +1277,7 @@ impl Player {
         if off > FOLLOW_SEEK || (!self.is_playing() && off > FOLLOW_STILL) {
             self.seek(time);
         } else {
-            self.shared.clock().ease_to(time, Instant::now());
+            self.shared.clock().ease_to(time, self.shared.time().now());
         }
     }
 
@@ -1284,7 +1341,7 @@ impl Player {
     /// Hold the clock until enough data is ready again.
     fn start_buffering(&mut self) {
         self.phase = Phase::Waiting {
-            since: Instant::now(),
+            since: self.shared.time().now(),
             ended: self.phase.has_ended(),
         };
         self.apply_running();
@@ -1309,7 +1366,7 @@ impl Player {
     fn keep_live_edge(&mut self, running: bool) {
         if running && let Live::AtEdge { paused, .. } = self.live {
             self.live = Live::AtEdge {
-                edge: Some((self.position(), Instant::now())),
+                edge: Some((self.position(), self.shared.time().now())),
                 paused,
             };
         }
@@ -1425,12 +1482,12 @@ impl Player {
             shown,
             queued,
             gone,
-        } = on_screen.tick(&self.shared, &mut passed, Instant::now());
+        } = on_screen.tick(&self.shared, &mut passed, self.shared.time().now());
         drop(on_screen);
         drop(passed);
         drop(gone);
         for (at, lateness, dropped) in shown {
-            self.stats.record(lateness, dropped);
+            self.stats.record(at, lateness, dropped);
             self.recent.record(at, lateness, dropped);
         }
         tick.retired = retired;
@@ -1466,7 +1523,7 @@ impl Player {
         let read_ahead_ready = !self.network
             || eof
             || self.shared.read_ahead() >= STREAM_START_SECONDS
-            || since.elapsed() >= STREAM_MAX_WAIT;
+            || self.shared.time().now().saturating_duration_since(since) >= STREAM_MAX_WAIT;
         video_ready && audio_ready && read_ahead_ready
     }
 
@@ -1494,7 +1551,7 @@ impl Player {
 
     /// How playback is going, for the console.
     pub fn stats(&self) -> PlaybackStats {
-        let (shown_fps, lateness) = self.recent.rate();
+        let (shown_fps, lateness) = self.recent.rate(self.shared.time().now());
         let queued_frames = self.shared.frames().map_or(0, |frames| frames.len());
         let queued_audio = self.shared.queued_audio();
         PlaybackStats {
@@ -1689,9 +1746,9 @@ impl OnScreen {
         }
     }
 
-    /// Put `frame` on screen at once, as moving on between ticks does: the
-    /// one there taken off, unless it's the same picture.
-    fn show(&mut self, frame: VideoFrame) {
+    /// Put `frame` on screen at once, `now`, as moving on between ticks
+    /// does: the one there taken off, unless it's the same picture.
+    fn show(&mut self, frame: VideoFrame, now: Instant) {
         let same = (self.current.as_ref()).is_some_and(|f| f.picture.id() == frame.picture.id());
         let off = self.current.replace(frame).map(|f| f.picture);
         if !same {
@@ -1699,7 +1756,7 @@ impl OnScreen {
                 off,
                 ..Moved::default()
             };
-            self.note_between_ticks(moved, Instant::now());
+            self.note_between_ticks(moved, now);
         }
     }
 

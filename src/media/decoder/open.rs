@@ -139,11 +139,12 @@ pub(super) struct Looking {
 }
 
 impl Looking {
-    pub(super) fn new(found: Receiver<Vec<Track>>, wanted: Wanted) -> Self {
+    /// Picking by `PICK_WAIT` after `now`.
+    pub(super) fn new(found: Receiver<Vec<Track>>, wanted: Wanted, now: Instant) -> Self {
         Self {
             found,
             wanted,
-            pick_by: Some(Instant::now() + PICK_WAIT),
+            pick_by: Some(now + PICK_WAIT),
         }
     }
 
@@ -169,7 +170,7 @@ impl Looking {
             // It failed, finding nothing.
             Err(TryRecvError::Disconnected) => Vec::new(),
             Err(TryRecvError::Empty) => {
-                if self.pick_by.is_some_and(|by| Instant::now() >= by) {
+                if self.pick_by.is_some_and(|by| shared.time().now() >= by) {
                     log::info!(
                         "{name}: picking its subtitles before the subtitle files beside it are found"
                     );

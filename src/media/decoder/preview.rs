@@ -27,6 +27,7 @@ use super::demux::packet_time;
 use super::prefetch;
 use super::video::{KEYFRAME_FIRST, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
+use crate::media::clock::{Time, Wake};
 use crate::media::picture::{Picture, SharedTone, Tone};
 use crate::media::source::Source;
 use crate::media::still;
@@ -92,6 +93,8 @@ struct Control {
     options: DecodeOptions,
     tone: SharedTone,
     idle: Idle,
+    /// Where it reads the time, to tell how long nothing's been asked.
+    time: Time,
     state: Mutex<State>,
     changed: Condvar,
     stop: AtomicBool,
@@ -145,42 +148,59 @@ impl State {
     }
 }
 
+impl Wake for Control {
+    /// Have its thread look again at how long nothing's been asked.
+    fn wake(&self) {
+        let _state = self.state.lock();
+        self.changed.notify_all();
+    }
+}
+
 impl Preview {
     /// Previews of `source`, decoded as `options` say and converted as its
-    /// block's `tone` says, once one's asked for.
-    pub fn new(source: Source, options: DecodeOptions, tone: SharedTone) -> Self {
-        Self::idling(source, options, tone, IDLE)
+    /// block's `tone` says, once one's asked for; idle by `time`.
+    pub fn new(source: Source, options: DecodeOptions, tone: SharedTone, time: Time) -> Self {
+        Self::idling(source, options, tone, IDLE, time)
     }
 
     /// As `new`, letting go of what it holds after `idle`.
-    fn idling(source: Source, options: DecodeOptions, tone: SharedTone, idle: Idle) -> Self {
-        Self {
-            control: Arc::new(Control {
-                source,
-                options,
-                tone,
-                idle,
-                state: Mutex::new(State {
-                    asked: None,
-                    changes: 0,
-                    last: Instant::now(),
-                    result: None,
-                    kept: Kept::default(),
-                    running: false,
-                }),
-                changed: Condvar::new(),
-                stop: AtomicBool::new(false),
-                open: AtomicBool::new(false),
-                #[cfg(test)]
-                seeks: std::sync::atomic::AtomicUsize::new(0),
-                #[cfg(test)]
-                shown: Mutex::new(Vec::new()),
-                #[cfg(test)]
-                slowed: Mutex::new(Duration::ZERO),
-                #[cfg(test)]
-                furthest: Mutex::new(0.0),
+    fn idling(
+        source: Source,
+        options: DecodeOptions,
+        tone: SharedTone,
+        idle: Idle,
+        time: Time,
+    ) -> Self {
+        let last = time.now();
+        let control = Arc::new(Control {
+            source,
+            options,
+            tone,
+            idle,
+            time,
+            state: Mutex::new(State {
+                asked: None,
+                changes: 0,
+                last,
+                result: None,
+                kept: Kept::default(),
+                running: false,
             }),
-        }
+            changed: Condvar::new(),
+            stop: AtomicBool::new(false),
+            open: AtomicBool::new(false),
+            #[cfg(test)]
+            seeks: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            shown: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            slowed: Mutex::new(Duration::ZERO),
+            #[cfg(test)]
+            furthest: Mutex::new(0.0),
+        });
+        let waiting: Arc<dyn Wake> = control.clone();
+        control.time.wakes(Arc::downgrade(&waiting));
+        Self { control }
     }
 
     /// Previews of video stream `stream`, of media that `start`s there on
@@ -218,8 +238,9 @@ impl Previewing {
             start: self.start,
             end: self.end,
         };
+        let now = control.time.now();
         let mut state = control.state.lock();
-        state.last = Instant::now();
+        state.last = now;
         if state.asked != Some(ask) {
             state.asked = Some(ask);
             state.changes += 1;
@@ -327,6 +348,8 @@ impl Control {
             self.shown.lock().push((changes, previewed.clone()));
             state.result = Some((changes, previewed));
         }
+        #[cfg(test)]
+        crate::testing::changed();
     }
 }
 
@@ -451,6 +474,8 @@ impl Previewer {
         }
         self.work = None;
         self.control.open.store(false, Ordering::Relaxed);
+        #[cfg(test)]
+        crate::testing::changed();
     }
 
     /// The spot to show next, with its count: none once it stops, or
@@ -471,7 +496,7 @@ impl Previewer {
                     {
                         return Some((ask, state.changes));
                     }
-                    let idle = state.last.elapsed();
+                    let idle = control.time.now().saturating_duration_since(state.last);
                     if idle >= control.idle.pictures {
                         state.kept.clear();
                         state.result = None;
@@ -493,6 +518,8 @@ impl Previewer {
             // Let go of outside the lock, as closing a decoder takes a while.
             self.work = None;
             control.open.store(false, Ordering::Relaxed);
+            #[cfg(test)]
+            crate::testing::changed();
         }
     }
 

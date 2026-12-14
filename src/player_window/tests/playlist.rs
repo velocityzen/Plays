@@ -3,7 +3,6 @@
 //! previous and next buttons going through them.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -15,37 +14,6 @@ use crate::media::source::media_in;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
-
-/// The app's clock, a step on: the window ticks its blocks, which go on to
-/// the next file once one has played to its end.
-const STEP: Duration = Duration::from_millis(100);
-
-/// Let what plays play on until `done`, the app's clock moving with the
-/// time, a `STEP` at a time; whether it was done in time.
-fn play_until(
-    cx: &mut VisualTestContext,
-    mut done: impl FnMut(&mut VisualTestContext) -> bool,
-) -> bool {
-    for _ in 0..100 {
-        cx.executor().advance_clock(STEP);
-        cx.run_until_parked();
-        if done(cx) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
-}
-
-/// Let what plays play on for `steps` of the app's clock, a second all
-/// told for 10.
-fn play_on(cx: &mut VisualTestContext, steps: usize) {
-    for _ in 0..steps {
-        cx.executor().advance_clock(STEP);
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
 
 /// Have several files opened at once play one after another in a block.
 fn in_turn(cx: &mut VisualTestContext) {
@@ -204,7 +172,7 @@ fn several_files_play_in_turn_in_a_block_as_settings_say(cx: &mut TestAppContext
     // Settings say of files that open.
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     near_the_end(&block, &mut cx);
-    let next = play_until(&mut cx, |cx| {
+    let next = testing::play_until(&mut cx, |cx| {
         at(&block, cx).0 == "tone.m4a" && block.read_with(cx, |view, _| view.is_playing())
     });
     assert!(next, "the next file didn't play: {:?}", at(&block, &cx));
@@ -220,8 +188,11 @@ fn several_files_play_in_turn_in_a_block_as_settings_say(cx: &mut TestAppContext
 
     // The last one played to its end, the playlist is done.
     near_the_end(&block, &mut cx);
-    assert!(play_until(&mut cx, |cx| ended(&block, cx)), "it didn't end");
-    play_on(&mut cx, 10);
+    assert!(
+        testing::play_until(&mut cx, |cx| ended(&block, cx)),
+        "it didn't end"
+    );
+    testing::play_on(&mut cx, 10);
     assert_eq!(at(&block, &cx), playing("clip-subs.mkv", Some("3 of 3")));
     assert!(ended(&block, &cx), "it stays at its end");
 }
@@ -240,7 +211,7 @@ fn a_file_moved_to_its_end_while_paused_stays(cx: &mut TestAppContext) {
         let duration = view.duration().expect("its length");
         view.seek_to(duration, cx);
     });
-    play_on(&mut cx, 10);
+    testing::play_on(&mut cx, 10);
     assert!(ended(&block, &cx), "it's at its end");
     assert_eq!(at(&block, &cx), playing("clip.mp4", Some("1 of 2")));
 }

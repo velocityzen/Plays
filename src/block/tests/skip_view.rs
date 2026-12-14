@@ -332,14 +332,17 @@ pub(super) fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTe
 }
 
 /// Play `block` from just before its end, ticking it as its window does,
-/// till it has played out, and on a while: whether it played out.
+/// the app's clock a tenth of a second on each time once it has what's
+/// due, till it has played out, and on a while: whether it played out
+/// within 10 seconds of it.
 pub(super) fn play_out(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
         view.seek_to(duration - 0.2, cx);
         view.play();
     });
-    let ended = testing::wait_until(cx, |cx| {
+    let ended = (0..100).any(|_| {
+        testing::step_clock(cx, Duration::from_millis(100));
         block.update(cx, |view, cx| view.background_tick(cx));
         block.read_with(cx, |view, _| view.player().has_played_out())
     });

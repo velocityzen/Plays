@@ -49,15 +49,29 @@ const ENCODING_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 const LOOKBACK: f64 = 30.0;
 
 /// For tests: files that take this much longer to open (`Found::track`)
-/// or read (`SubtitleFile::open`), as on a share far away.
+/// or read (`SubtitleFile::open`), as on a share far away; or that a test
+/// holds shut till it lets them open.
 #[cfg(test)]
 pub(super) mod slow {
     use std::path::{Path, PathBuf};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    use crate::testing::Gate;
 
     pub static TO_OPEN: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
     pub static TO_READ: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
+    pub static HELD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+
+    /// Wait at the gate a test holds `path` shut at, if it does.
+    pub fn held(path: &Path) {
+        let gate = (HELD.lock().unwrap().iter())
+            .find(|(held, _)| held == path)
+            .map(|(_, gate)| gate.clone());
+        if let Some(gate) = gate {
+            gate.pass();
+        }
+    }
 
     /// Take as long as `files` say `path` takes.
     pub fn wait(files: &Mutex<Vec<(PathBuf, Duration)>>, path: &Path) {
@@ -339,7 +353,10 @@ impl Found {
     /// file's text is its one track, in the language it says.
     pub fn tracks(&self) -> Result<Vec<Track>> {
         #[cfg(test)]
-        slow::wait(&slow::TO_OPEN, &self.path);
+        {
+            slow::wait(&slow::TO_OPEN, &self.path);
+            slow::held(&self.path);
+        }
         if ttml::is_named(&self.path) {
             let bytes = fs::read(&self.path).context("reading it")?;
             let language = ttml::Document::language(&bytes).context("it isn't TTML")?;

@@ -11,6 +11,7 @@ use super::Playback;
 use crate::cast::fake::Call;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
+use crate::media::clock::Time;
 use crate::media::filtering::SharedFilters;
 use crate::media::picking::Wanted;
 use crate::media::picture::SharedTone;
@@ -39,6 +40,7 @@ fn opened(name: &str) -> Playback {
             filters: SharedFilters::default(),
             prefetch: false,
             previews: true,
+            time: Time::System,
         },
     )
 }
@@ -259,16 +261,22 @@ fn casting_keeps_the_player_here_awake_and_it_rests_again_once_the_cast_ends(
         block.read_with(cx, |block, _| block.player().is_resting())
     };
 
-    // Paused here, for longer than it rests after.
-    let start = Instant::now();
-    while start.elapsed() < rest * 5 {
+    // Paused here, for longer than it rests after, its decoder looking at
+    // the time each step.
+    let looked_again = |cx: &mut TestAppContext| {
+        block.read_with(cx, |block, _| block.player().decoder_looked_again());
+    };
+    for _ in 0..5 {
+        testing::step_clock(&mut cx, rest);
+        looked_again(&mut cx);
         assert!(!resting(&mut cx), "rested while it casts");
-        sleep(Duration::from_millis(10));
     }
     block.update(&mut cx, |block, cx| block.cast_to(None, cx));
-    let rested = testing::wait_until(&mut cx, |cx| {
-        block.update(cx, |block, _| block.pause());
-        resting(cx)
+    let rested = (0..5).any(|_| {
+        block.update(&mut cx, |block, _| block.pause());
+        testing::step_clock(&mut cx, rest);
+        looked_again(&mut cx);
+        resting(&mut cx)
     });
     assert!(rested, "never rested once the cast ended");
 }

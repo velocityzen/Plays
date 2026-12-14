@@ -70,7 +70,7 @@ impl VideoFeed for PlayerFeed {
         if moved.off.is_some() {
             self.moved_on.fetch_add(1, Ordering::Relaxed);
         }
-        let now = Instant::now();
+        let now = self.shared.time().now();
         on_screen.note_between_ticks(moved, now);
         let gone = on_screen.let_go_of_gone(now);
         let frame = match on_screen.current().map(|frame| &frame.picture) {

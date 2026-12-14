@@ -255,6 +255,10 @@ pub fn spawn(
             guarded(&shared, &source, || {
                 run(&source, &shared, options, &wanted, &commands)
             });
+            // It decodes no more, failed or done: a test waiting on it
+            // looks again.
+            #[cfg(test)]
+            crate::testing::changed();
         });
     started(spawned, &told, &name);
 }
@@ -475,7 +479,7 @@ fn run(
             add_files(found, &mut tracks, &mut decoders);
             None
         }
-        looking => looking.map(|found| Looking::new(found, wanted.clone())),
+        looking => looking.map(|found| Looking::new(found, wanted.clone(), shared.time().now())),
     };
     shared.number_tracks_from(decoders.streams.len() + decoders.files.len());
 
@@ -716,7 +720,7 @@ impl Rest {
             Some(Duration::ZERO) => Duration::MAX,
             _ => Duration::from_secs_f64((until - shown).max(0.0)),
         };
-        let now = Instant::now();
+        let now = shared.time().now();
         if shared.rests_now(now, &mut self.still, busy, waking, lasting) {
             decoders.rest(demuxer);
             self.rested = Some(now);

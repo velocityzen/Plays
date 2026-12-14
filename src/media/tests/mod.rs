@@ -16,6 +16,7 @@ use super::picking::{Picked, Subtitles, Wanted};
 use super::player::{Player, PlayerOptions};
 use super::source::Source;
 use super::tracks::TrackKind;
+use crate::testing::Gate;
 
 mod limits;
 pub(crate) mod made;
@@ -43,6 +44,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         filters: crate::media::filtering::SharedFilters::default(),
         prefetch: false,
         previews: true,
+        time: crate::media::clock::Time::System,
     }
 }
 
@@ -1023,7 +1025,7 @@ fn plays_on_in_time_with_no_device() {
         ],
     );
     // Plays nowhere until told where: nothing asks it for sound.
-    let mixer = output::mixer(1.0);
+    let mixer = output::mixer(1.0, crate::media::clock::Time::System);
     let _output = AudioOutput::with_mixer(mixer.clone());
     let mut player = Player::open(Source::File(path), Some(mixer), options(true, false));
     let start = Instant::now();
@@ -2155,14 +2157,16 @@ fn each_language_of_a_sami_file_beside_the_video_shows_its_own() {
     assert_eq!(subtitles_at(&mut player, 3.5, &["Bye"]), ["Bye"]);
 }
 
-/// A 10-second video, `clip.mkv`, with `files` beside it (name and what it
-/// says), in a folder of the test's own, `dir`.
-/// Have the subtitle file at `path` take `took` longer to open, as on a
-/// share far away.
-pub(crate) fn slow_to_open(path: PathBuf, took: Duration) {
-    external::slow::TO_OPEN.lock().unwrap().push((path, took));
+/// Have the subtitle file at `path` wait to open till the gate given is
+/// opened, as on a share slow to answer.
+pub(crate) fn held_open(path: PathBuf) -> Arc<Gate> {
+    let gate = Arc::new(Gate::default());
+    (external::slow::HELD.lock().unwrap()).push((path, gate.clone()));
+    gate
 }
 
+/// A 10-second video, `clip.mkv`, with `files` beside it (name and what it
+/// says), in a folder of the test's own, `dir`.
 pub(super) fn video_with_subtitle_files(dir: &str, files: &[(&str, &str)]) -> PathBuf {
     let clip = media(
         &format!("{dir}/clip.mkv"),
@@ -3520,6 +3524,8 @@ pub(crate) mod http {
         let _ = stream.write_all(first);
         if let Some(stall) = stall {
             let _ = stream.flush();
+            let address = stream.local_addr().map(|address| address.to_string());
+            let _holding = address.map(crate::testing::HoldingBack::new);
             std::thread::sleep(stall);
         }
         let _ = stream.write_all(rest);

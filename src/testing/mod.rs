@@ -7,8 +7,12 @@
 //! waiting for them takes real time. Media is made with the `ffmpeg` tool
 //! (`ffmpeg`), as the stream server's tests make theirs.
 
+mod changes;
 mod keys;
+mod tests;
 mod values;
+
+pub use changes::{Gate, HoldingBack, changed, changed_since, changes, holds_back, until};
 
 pub use keys::{lit, open_tabbed, ringed, tab_to};
 pub use stream_server::testing::ffmpeg;
@@ -261,6 +265,96 @@ pub fn all_started(window: PlayerWindowHandle, count: usize, cx: &mut TestAppCon
             players.len() == count && players.iter().all(|block| block.read(cx).has_started())
         })
         .unwrap()
+}
+
+/// The app's clock, a step on, as tests play: the app ticks its players,
+/// which play on once they have what they need.
+pub const STEP: Duration = Duration::from_millis(100);
+
+/// What a test moves the app's clock in: the app, or a window of it.
+pub trait Steps {
+    fn app(&mut self) -> &mut TestAppContext;
+}
+
+impl Steps for TestAppContext {
+    fn app(&mut self) -> &mut TestAppContext {
+        self
+    }
+}
+
+impl Steps for VisualTestContext {
+    fn app(&mut self) -> &mut TestAppContext {
+        self
+    }
+}
+
+/// Let what plays play on until `done`, the app's clock moving a `STEP`
+/// at a time once what plays has what's due (`step_clock`); whether it
+/// was done in 10 seconds of it.
+pub fn play_until<C: Steps>(cx: &mut C, mut done: impl FnMut(&mut C) -> bool) -> bool {
+    for _ in 0..100 {
+        step_clock(cx.app(), STEP);
+        if done(cx) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Let what plays play on for `steps` of the app's clock, a second all
+/// told for 10.
+pub fn play_on(cx: &mut TestAppContext, steps: usize) {
+    for _ in 0..steps {
+        step_clock(cx, STEP);
+    }
+}
+
+/// Move the app's clock on by `by`, as it moves between a display's
+/// frames, once every player in its windows has what's due now
+/// (`caught_up`): however long the machine takes to decode, none of it
+/// shows in what plays. Their decoders look again at the time, and the
+/// sound of `by` is mixed.
+pub fn step_clock(cx: &mut TestAppContext, by: Duration) {
+    caught_up(cx, by);
+    cx.executor().advance_clock(by);
+    crate::media::clock::executor_moved();
+    // Heard meanwhile, as an output playing nowhere hears it.
+    cx.update(|cx| crate::audio::AudioEngine::mix_for(by, cx));
+    cx.run_until_parked();
+}
+
+/// Once every player in the app's windows, and each one a block opened
+/// ahead, has what's due now and the sound of the `next` of the app's
+/// time, or failed, their blocks ticked meanwhile as their windows tick
+/// them.
+pub fn caught_up(cx: &mut TestAppContext, next: Duration) {
+    loop {
+        let seen = changes();
+        cx.run_until_parked();
+        let windows: Vec<_> = (cx.windows().into_iter())
+            .filter_map(PlayerWindowHandle::of)
+            .collect();
+        for window in &windows {
+            tick(*window, cx);
+        }
+        let due = windows.iter().all(|window| {
+            window
+                .read_with(cx, |player_window, cx| {
+                    (player_window.players().iter()).all(|block| {
+                        let block = block.read(cx);
+                        // And what it opened ahead, to go on to.
+                        block.player().has_what_is_due(next)
+                            && (block.opened_ahead())
+                                .is_none_or(|(_, ahead, _)| ahead.has_what_is_due(next))
+                    })
+                })
+                .unwrap()
+        });
+        if due {
+            return;
+        }
+        changed_since(seen);
+    }
 }
 
 /// Tick every block in `window`, as the window does while it doesn't

@@ -468,15 +468,22 @@ fn the_pointer_reaching_a_paused_blocks_controls_wakes_its_decoder_resting(
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
+    let rest = Duration::from_millis(200);
     block.read_with(&cx, |block, _| {
-        (block.player()).rest_after(Duration::from_millis(200), Duration::from_secs(60))
+        (block.player()).rest_after(rest, Duration::from_secs(60))
     });
     pause(window, &mut cx);
     let resting = |cx: &mut TestAppContext| {
         testing::tick(window, cx);
         block.read_with(cx, |block, _| block.player().is_resting())
     };
-    assert!(testing::wait_until(&mut cx, resting), "never rested");
+    // Its decoder looking at the time each step.
+    let rested = (0..5).any(|_| {
+        testing::step_clock(&mut cx, rest);
+        block.read_with(&cx, |block, _| block.player().decoder_looked_again());
+        resting(&mut cx)
+    });
+    assert!(rested, "never rested");
     let shown = block.read_with(&cx, |block, _| block.player().frame_pts());
 
     // Over the picture, its bars come in: it rests still.
@@ -763,13 +770,11 @@ fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
             })
             .unwrap()
     };
-    let start = Instant::now();
-    let mut stalled = false;
-    while !stalled && start.elapsed() < Duration::from_secs(20) {
-        std::thread::sleep(Duration::from_millis(20));
-        stalled = says(&mut cx) && played(&cx);
+    // It plays till the server stops, then says so, the app's clock moving
+    // on once it has what's due, as long as that takes.
+    while !(says(&mut cx) && played(&cx)) {
+        testing::step_clock(&mut cx, testing::STEP);
     }
-    assert!(stalled, "it plays till the server stops, then says so");
 
     pause(window, &mut cx);
     assert!(!says(&mut cx), "paused, it waits for nothing");
@@ -781,8 +786,11 @@ fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
     assert!(!says(&mut cx), "nor stepping a frame on");
     run(&mut cx, "block.playback.previous_frame");
     assert!(!says(&mut cx), "or back");
+    // Playing, it waits again, once it has played what came.
     run(&mut cx, "block.playback.play");
-    assert!(says(&mut cx), "playing, it waits again");
+    while !says(&mut cx) {
+        testing::step_clock(&mut cx, testing::STEP);
+    }
 }
 
 /// Two copies of tone.m4a in a folder of their own, a picture beside them
@@ -846,10 +854,9 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
         let duration = block.duration().expect("its length");
         block.seek_to(duration - 0.2, cx);
     });
-    let start = Instant::now();
-    loop {
-        cx.executor().advance_clock(Duration::from_millis(16));
-        cx.run_until_parked();
+    let mut next_plays = false;
+    for _ in 0..625 {
+        testing::step_clock(&mut cx, Duration::from_millis(16));
         let (next, known) = block.read_with(&cx, |block, _| {
             let player = block.player();
             let next = block.file().is_some_and(|file| file.ends_with("2.m4a"));
@@ -860,11 +867,11 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
         assert!(shows(&mut cx, "sound-title"), "its tags, not Opening…");
         assert_eq!(drawn(&mut cx), NONE, "the bars");
         if next && known {
+            next_plays = true;
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "the next plays");
-        std::thread::sleep(Duration::from_millis(2));
     }
+    assert!(next_plays, "the next plays, within 10 s of the app's clock");
     shows(&mut cx, "sound-cover-art");
     assert!(
         block.read_with(&cx, |block, _| block.held_cover().is_none()),

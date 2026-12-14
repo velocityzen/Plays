@@ -14,7 +14,7 @@ use subtitles::CueQueue;
 
 use super::MediaInfo;
 use crate::media::audio::AudioSource;
-use crate::media::clock::Clock;
+use crate::media::clock::{Clock, Time, Wake};
 use crate::media::frame_cache::{CACHE_BYTES, FrameCache};
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
@@ -75,6 +75,12 @@ struct Doorbell {
     waits: AtomicU64,
 }
 
+impl Wake for Doorbell {
+    fn wake(&self) {
+        self.ring();
+    }
+}
+
 impl Doorbell {
     fn ring(&self) {
         *self.rung.lock() = true;
@@ -85,7 +91,10 @@ impl Doorbell {
     /// ends the next wait at once.
     fn wait(&self, timeout: Duration) {
         #[cfg(test)]
-        self.waits.fetch_add(1, Ordering::Relaxed);
+        {
+            self.waits.fetch_add(1, Ordering::Relaxed);
+            crate::testing::changed();
+        }
         let mut rung = self.rung.lock();
         if !*rung {
             self.bell.wait_for(&mut rung, timeout);
@@ -142,8 +151,9 @@ pub struct Shared {
     /// asked to, for the clock.
     landed: Mutex<Option<(u64, f64)>>,
     /// Rung for the decode thread: by the player when it sends a command
-    /// or takes a frame, and by the demux thread when it reads.
-    wake: Doorbell,
+    /// or takes a frame, by the demux thread when it reads, and by a
+    /// stepped time as it steps.
+    wake: Arc<Doorbell>,
     /// How many tracks of each kind (`pick_slot`) have been picked, the
     /// last pick's number: changed and read with `info` locked.
     picks: [AtomicU64; 3],
@@ -230,7 +240,15 @@ impl Shared {
     /// to `sample_rate`, when there is a mixer to play it, and plays at
     /// `volume`.
     pub fn new(sample_rate: Option<u32>, volume: f32) -> Self {
-        let clock = Arc::new(Clock::new());
+        Self::on(sample_rate, volume, Time::System)
+    }
+
+    /// As `new`, its clock and its decoder reading the time from `time`.
+    pub fn on(sample_rate: Option<u32>, volume: f32, time: Time) -> Self {
+        let wake = Arc::new(Doorbell::default());
+        let waiting: Arc<dyn Wake> = wake.clone();
+        time.wakes(Arc::downgrade(&waiting));
+        let clock = Arc::new(Clock::on(time));
         let serial = Arc::new(AtomicU64::new(1));
         // The mixer checks what it plays against the serial itself, so the
         // sound has this same one.
@@ -259,7 +277,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             seek_waits: AtomicBool::new(false),
             landed: Mutex::new(None),
-            wake: Doorbell::default(),
+            wake,
             picks: Default::default(),
             next_track: AtomicUsize::new(0),
             subtitles_settled: AtomicBool::new(false),
@@ -490,7 +508,7 @@ impl Shared {
     }
 
     /// When the last frame queued shows, if one is.
-    pub(super) fn queued_until(&self) -> Option<f64> {
+    pub(in crate::media) fn queued_until(&self) -> Option<f64> {
         let queue = self.video.lock();
         queue.frames.back().map(|frame| frame.pts)
     }
@@ -520,6 +538,11 @@ impl Shared {
     /// The playback clock, which the picture follows and the sound nudges.
     pub fn clock(&self) -> &Clock {
         &self.clock
+    }
+
+    /// Where it and its decoder read the time.
+    pub fn time(&self) -> &Time {
+        self.clock.time()
     }
 
     /// The seek generation the UI wants.

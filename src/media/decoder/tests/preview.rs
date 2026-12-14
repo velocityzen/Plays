@@ -21,7 +21,13 @@ fn options(hardware: bool) -> DecodeOptions {
 /// of what it holds after `idle`.
 fn previewing_with(path: &Path, end: f64, hardware: bool, idle: Idle) -> (Preview, Previewing) {
     let source = Source::File(path.to_path_buf());
-    let preview = Preview::idling(source, options(hardware), SharedTone::default(), idle);
+    let preview = Preview::idling(
+        source,
+        options(hardware),
+        SharedTone::default(),
+        idle,
+        Time::System,
+    );
     let previewing = preview.of(0, 0.0, Some(end));
     (preview, previewing)
 }

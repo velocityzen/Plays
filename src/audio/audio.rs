@@ -30,6 +30,7 @@ use crate::api::{self, Target};
 use crate::cast::AppPairings;
 use crate::cast::pairing::StartPairing;
 use crate::cast::target::{Error as PairingError, Pairing};
+use crate::media::clock::Time;
 use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
 use crate::player_window::PlayerWindowHandle;
@@ -446,6 +447,7 @@ impl AudioEngine {
     /// open a device, and don't follow settings.
     #[cfg(test)]
     pub(crate) fn start_silent(cx: &mut App) {
+        let time = Time::Executor(cx.background_executor().clone());
         let settings = cx.global::<Settings>();
         let (events, _) = unbounded();
         cx.set_global(Self {
@@ -454,6 +456,7 @@ impl AudioEngine {
                 settings.audio_output.clone(),
                 "Silent in tests",
                 &events,
+                time,
             ),
             others: Vec::new(),
             generation: 0,
@@ -480,6 +483,7 @@ impl AudioEngine {
 
     /// `start`, with outputs from `devices`.
     pub(crate) fn start_with(devices: Devices, cx: &mut App) {
+        let time = Time::Executor(cx.background_executor().clone());
         let settings = cx.global::<Settings>();
         let (events, mut received) = unbounded();
         let engine = Self {
@@ -488,6 +492,7 @@ impl AudioEngine {
                 settings.audio_output.clone(),
                 "Not started",
                 &events,
+                time,
             ),
             others: Vec::new(),
             generation: 0,
@@ -754,6 +759,7 @@ impl AudioEngine {
             return None;
         }
         let settings = cx.global::<Settings>().clone();
+        let time = Time::Executor(cx.background_executor().clone());
         let engine = cx.global_mut::<Self>();
         engine.others.retain(|other| other.strong_count() > 0);
         let held = engine.others().find(|other| other.device.id == device.id);
@@ -771,7 +777,7 @@ impl AudioEngine {
                 };
                 let output = Arc::new(DeviceOutput {
                     device: device.clone(),
-                    output: Mutex::new(Output::new(&settings, wanted, why, &engine.events)),
+                    output: Mutex::new(Output::new(&settings, wanted, why, &engine.events, time)),
                 });
                 engine.others.push(Arc::downgrade(&output));
                 engine.route_other(&output, settings.audio_output.wait_for_device);
@@ -866,6 +872,19 @@ impl AudioEngine {
         Some(cx.try_global::<Self>()?.main.mixer.clone())
     }
 
+    /// For tests: mix what its outputs that play nowhere play in the `by`
+    /// the app's clock just moved on by.
+    #[cfg(test)]
+    pub fn mix_for(by: Duration, cx: &App) {
+        let Some(engine) = cx.try_global::<Self>() else {
+            return;
+        };
+        engine.main.mixer.mix_driven(by);
+        for other in engine.others() {
+            other.output.lock().mixer.mix_driven(by);
+        }
+    }
+
     /// The output devices, as last listed.
     pub fn devices(cx: &App) -> &[DeviceInfo] {
         cx.try_global::<Self>().map_or(&[], |engine| &engine.listed)
@@ -913,14 +932,16 @@ impl AudioEngine {
 impl Output {
     /// One playing nowhere until routed, at the master volume `settings`
     /// say, for `wanted`, with a device thread of its own, which says
-    /// through `events` where it routed it.
+    /// through `events` where it routed it. Playing nowhere, it keeps
+    /// `time`.
     fn new(
         settings: &Settings,
         wanted: AudioOutputSettings,
         why: &str,
         events: &UnboundedSender<Event>,
+        time: Time,
     ) -> Self {
-        let mixer = output::mixer(settings.master_volume());
+        let mixer = output::mixer(settings.master_volume(), time);
         let (device, requests) = mpsc::channel();
         // Without it, routing it says so.
         std::thread::Builder::new()

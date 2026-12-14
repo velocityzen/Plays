@@ -201,17 +201,20 @@ fn a_spot_that_wont_decode_shows_no_picture_not_the_one_before(cx: &mut TestAppC
     std::fs::remove_file(path).unwrap();
 }
 
-/// Draw till the picture `thumbnail` is dropped from gpui's atlas.
+/// A display's frame, on the app's clock.
+const FRAME: Duration = Duration::from_millis(8);
+
+/// Draw a display frame at a time, the app's clock moving on, till the
+/// picture `thumbnail` is dropped from gpui's atlas, within a second.
 #[track_caller]
 fn dropped(cx: &mut VisualTestContext, view: &Entity<BlockView>, thumbnail: &Thumbnail) {
     let id = thumbnail.image.id;
-    let start = std::time::Instant::now();
-    while start.elapsed() < testing::OPEN_WAIT {
+    for _ in 0..125 {
         testing::shows(cx, "block-0");
         if view.read_with(cx, |view, _| view.graveyard.dropped().contains(&id)) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(FRAME);
     }
     panic!("still in the atlas");
 }
@@ -229,12 +232,12 @@ fn a_picture_shown_again_before_it_goes_from_the_atlas_stays_in_it(cx: &mut Test
     drawn_till(&mut cx, &view, Some(12));
     let second = shown(&mut cx, &view).unwrap();
     assert_eq!(second.image.id, first.image.id);
-    // Drawn on past when it would have gone, it's still in the atlas,
-    // and the one turned back from goes.
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_millis(200) {
+    // Drawn on past when it would have gone, a display frame at a time
+    // of the app's clock, it's still in the atlas, and the one turned
+    // back from goes.
+    for _ in 0..25 {
         testing::shows(&mut cx, "seek-picture");
-        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(FRAME);
     }
     let (dropped, buried) = view.read_with(&cx, |view, _| {
         (view.graveyard.dropped(), view.graveyard.buried())

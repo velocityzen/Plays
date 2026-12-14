@@ -4,16 +4,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::Window;
+use gpui::{BackgroundExecutor, Window};
 
 use crate::media::Picture;
 
 /// Frames that were on screen wait here for a few display frames before they
 /// are released, so a frame still in flight on the GPU keeps its texture (or,
-/// for a surface, its buffer isn't refilled with a newer frame).
-#[derive(Clone, Default)]
+/// for a surface, its buffer isn't refilled with a newer frame). The time
+/// they wait is the UI's (`ui::now`), read from its executor.
+#[derive(Clone)]
 pub struct Graveyard {
     buried: Rc<RefCell<Vec<Buried>>>,
+    executor: BackgroundExecutor,
     /// The images dropped from gpui's atlas so far, for tests to see.
     #[cfg(test)]
     dropped: Rc<RefCell<Vec<gpui::ImageId>>>,
@@ -25,8 +27,19 @@ type Buried = (Picture, Instant);
 const RELEASE_DELAY: Duration = Duration::from_millis(60);
 
 impl Graveyard {
+    /// Empty, waiting as long as `executor`'s clock takes.
+    pub fn new(executor: BackgroundExecutor) -> Self {
+        Self {
+            buried: Rc::default(),
+            executor,
+            #[cfg(test)]
+            dropped: Rc::default(),
+        }
+    }
+
     pub fn bury(&self, picture: Picture) {
-        self.buried.borrow_mut().push((picture, Instant::now()));
+        let now = self.executor.now();
+        self.buried.borrow_mut().push((picture, now));
     }
 
     /// Keep `image` in gpui's atlas, buried but drawn again before it
@@ -39,9 +52,10 @@ impl Graveyard {
 
     /// Release frames that have been off screen long enough. Returns whether any are left.
     pub fn collect(&self, window: &mut Window) -> bool {
+        let now = self.executor.now();
         let mut pictures = self.buried.borrow_mut();
         pictures.retain(|(picture, buried)| {
-            let expired = buried.elapsed() >= RELEASE_DELAY;
+            let expired = now.saturating_duration_since(*buried) >= RELEASE_DELAY;
             // Images live in gpui's texture atlas until dropped from it;
             // surfaces only need their last reference to go.
             if expired && let Picture::Image(image) = picture {

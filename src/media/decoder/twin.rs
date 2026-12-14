@@ -258,6 +258,8 @@ impl Control {
             state.out.extend(out);
         }
         self.changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 
     fn generation(&self) -> u64 {
@@ -276,6 +278,8 @@ impl Drop for Gone<'_> {
         state.busy = false;
         state.jobs.clear();
         self.0.changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 }
 

@@ -22,6 +22,7 @@ use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
 use crate::id::Id;
 use crate::media::added::Added;
+use crate::media::clock::Time;
 use crate::media::decoder::MediaInfo;
 use crate::media::filtering::SharedFilters;
 use crate::media::fitting::Speed;
@@ -324,6 +325,7 @@ impl Block {
                 filters: filters.clone(),
                 prefetch: true,
                 previews: settings.seek_preview,
+                time: Time::Executor(cx.background_executor().clone()),
             },
         );
         Self {
@@ -657,6 +659,7 @@ impl Block {
             filters: self.filters.clone(),
             prefetch: true,
             previews: settings.seek_preview,
+            time: Time::Executor(cx.background_executor().clone()),
         }
     }
 

@@ -48,27 +48,6 @@ fn run(cx: &mut VisualTestContext, invocation: Invocation) -> Value {
     done
 }
 
-/// The app's clock, a step on: the app ticks its players, which play on
-/// once they have what they need, and looks for what changed.
-const STEP: Duration = Duration::from_millis(100);
-
-/// Let what plays play on until `done`, the app's clock moving with the
-/// time, a `STEP` at a time; whether it was done in time.
-fn play_until(
-    cx: &mut VisualTestContext,
-    mut done: impl FnMut(&mut VisualTestContext) -> bool,
-) -> bool {
-    for _ in 0..100 {
-        cx.executor().advance_clock(STEP);
-        cx.run_until_parked();
-        if done(cx) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
-}
-
 fn window_id(window: PlayerWindowHandle, cx: &VisualTestContext) -> Id {
     window
         .read_with(cx, |player_window, _| player_window.id())
@@ -389,7 +368,7 @@ fn how_a_file_plays_is_told_for_its_controls_and_commands(cx: &mut TestAppContex
     assert_eq!(back[0].payload["position"], start["position"]);
     assert_eq!(back[0].payload["time"], start["time"]);
     assert_eq!(back[0].payload["frame"], start["frame"]);
-    let shown = play_until(&mut cx, |cx| {
+    let shown = testing::play_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks()[0]
@@ -464,7 +443,7 @@ fn a_file_played_to_its_end_is_told_ended_not_paused(cx: &mut TestAppContext) {
         Invocation::new("block.playback.seek").with_args(json!({"time": duration - 0.5})),
     );
     run(&mut cx, Invocation::new("block.playback.play_pause"));
-    let ended = play_until(&mut cx, |cx| {
+    let ended = testing::play_until(&mut cx, |cx| {
         look(cx);
         let inspected =
             TestAppContext::update(cx, |cx| api::run(Invocation::new("block.inspect"), cx));
@@ -516,10 +495,10 @@ fn positions_are_told_only_to_those_who_ask_once_a_second_at_most(cx: &mut TestA
     // after the last, on the app's clock.
     let mut at = Vec::new();
     let mut steps = 0;
-    let played = play_until(&mut cx, |_| {
+    let played = testing::play_until(&mut cx, |_| {
         steps += 1;
         for position in positions(&mut asked) {
-            at.push((STEP * steps, position));
+            at.push((testing::STEP * steps, position));
         }
         at.len() == 2
     });
@@ -536,7 +515,7 @@ fn positions_are_told_only_to_those_who_ask_once_a_second_at_most(cx: &mut TestA
     // as the clip may have played to its end by now, and would play again.
     run(&mut cx, Invocation::new("block.playback.pause"));
     let mut after = Vec::new();
-    play_until(&mut cx, |_| {
+    testing::play_until(&mut cx, |_| {
         after.extend(positions(&mut asked));
         false
     });
@@ -659,7 +638,7 @@ fn tracks_and_a_file_opened_in_place_of_another_are_told_as_they_change(cx: &mut
     let inspect = |cx: &mut VisualTestContext| {
         TestAppContext::update(cx, |cx| api::run(Invocation::new("block.inspect"), cx)).unwrap()
     };
-    let next = play_until(&mut cx, |cx| {
+    let next = testing::play_until(&mut cx, |cx| {
         let inspected = inspect(cx);
         inspected["title"] != json!("clip-subs.mkv") && inspected["duration"].is_number()
     });
@@ -719,7 +698,7 @@ fn a_file_that_cant_open_is_told_so_and_where_it_is_isnt(cx: &mut TestAppContext
             player_window.open_paths(vec![broken.clone()], cx);
         })
         .unwrap();
-    let failed = play_until(&mut cx, |cx| {
+    let failed = testing::play_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window

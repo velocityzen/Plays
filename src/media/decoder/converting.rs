@@ -202,6 +202,8 @@ impl Control {
     fn done(&self) {
         self.slot.lock().busy = false;
         self.changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 }
 
@@ -216,6 +218,8 @@ impl Drop for Gone<'_> {
         slot.busy = false;
         slot.job = None;
         self.0.changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 }
 

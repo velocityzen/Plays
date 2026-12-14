@@ -1354,9 +1354,12 @@ fn bitmap_subtitles_leave_the_gpu_once_they_are_off_screen(cx: &mut TestAppConte
         cx.notify();
     });
 
-    // Drawn as it plays, then gone when it ends.
+    // Drawn as it plays, the app's clock a tenth of a second on each
+    // time once it has what's due, then gone when it ends.
     let mut drawn = Vec::new();
-    let ended = wait_until(&mut cx, |cx| {
+    let ended = (0..100).any(|_| {
+        let cx = &mut cx;
+        testing::step_clock(cx, std::time::Duration::from_millis(100));
         window.update(cx, |_, window, _| window.refresh()).unwrap();
         cx.run_until_parked();
         let showing = showing(cx);

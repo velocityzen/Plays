@@ -1,15 +1,120 @@
+#[cfg(test)]
+use std::sync::Arc;
+use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
+/// Where a player and its decoder read the time: the system's clock; the
+/// UI executor's, which is the system's as the app runs, and in a test
+/// moves on only as far as the test moves it; or, in a test, a time it
+/// steps. Copies read the same time.
+#[derive(Clone, Default)]
+pub enum Time {
+    #[default]
+    System,
+    Executor(gpui::BackgroundExecutor),
+    #[cfg(test)]
+    Stepped(Arc<Stepped>),
+}
+
+/// A thread that waits for a time to come, for as long as the system's
+/// clock takes to get there: woken as a stepped time steps, to look
+/// again.
+pub trait Wake: Send + Sync {
+    fn wake(&self);
+}
+
+/// Those waiting on an executor's time, woken as a test moves its clock
+/// (`executor_moved`).
+#[cfg(test)]
+static EXECUTOR_WAITING: Mutex<Vec<Weak<dyn Wake>>> = Mutex::new(Vec::new());
+
+/// Wake those waiting on an executor's time: a test moved its clock.
+#[cfg(test)]
+pub fn executor_moved() {
+    wake(&EXECUTOR_WAITING);
+}
+
+/// Wake those `waiting` still kept, and forget the rest.
+#[cfg(test)]
+fn wake(waiting: &Mutex<Vec<Weak<dyn Wake>>>) {
+    let waiting: Vec<Arc<dyn Wake>> = {
+        let mut waiting = waiting.lock();
+        waiting.retain(|waiting| waiting.strong_count() > 0);
+        waiting.iter().filter_map(Weak::upgrade).collect()
+    };
+    for waiting in waiting {
+        waiting.wake();
+    }
+}
+
+/// A time a test steps, and those to wake as it does.
+#[cfg(test)]
+pub struct Stepped {
+    at: Mutex<Instant>,
+    waiting: Mutex<Vec<Weak<dyn Wake>>>,
+}
+
+impl Time {
+    pub fn now(&self) -> Instant {
+        match self {
+            Self::System => Instant::now(),
+            Self::Executor(executor) => executor.now(),
+            #[cfg(test)]
+            Self::Stepped(stepped) => *stepped.at.lock(),
+        }
+    }
+
+    /// Wake `waiting` each time a test moves it on, while it's kept. The
+    /// system's clock moves on by itself.
+    pub fn wakes(&self, waiting: Weak<dyn Wake>) {
+        match self {
+            Self::System => {}
+            #[cfg(test)]
+            Self::Executor(_) => EXECUTOR_WAITING.lock().push(waiting),
+            #[cfg(not(test))]
+            Self::Executor(_) => drop(waiting),
+            #[cfg(test)]
+            Self::Stepped(stepped) => stepped.waiting.lock().push(waiting),
+        }
+    }
+
+    /// A time that stands at `at` until it's stepped on.
+    #[cfg(test)]
+    pub fn stepped(at: Instant) -> Self {
+        Self::Stepped(Arc::new(Stepped {
+            at: Mutex::new(at),
+            waiting: Mutex::new(Vec::new()),
+        }))
+    }
+
+    /// Step it to `at`, a stepped time, and wake those waiting on it.
+    #[cfg(test)]
+    pub fn step_to(&self, at: Instant) {
+        let Self::Stepped(stepped) = self else {
+            panic!("only a stepped time steps");
+        };
+        *stepped.at.lock() = at;
+        wake(&stepped.waiting);
+    }
+
+    /// Step it on by `by`, a stepped time.
+    #[cfg(test)]
+    pub fn step(&self, by: Duration) {
+        self.step_to(self.now() + by);
+    }
+}
+
 /// Playback clock for a single player.
 ///
-/// It runs on the system clock between updates, at the player's speed, and
-/// the audio mixer nudges it toward the position of the samples that are
-/// actually being heard. That makes audio the master when a file has sound
-/// and keeps video-only files on wall time.
+/// It runs on its time (`Time`) between updates, at the player's speed,
+/// and the audio mixer nudges it toward the position of the samples that
+/// are actually being heard. That makes audio the master when a file has
+/// sound and keeps video-only files on wall time.
 pub struct Clock {
     inner: Mutex<Inner>,
+    time: Time,
 }
 
 struct Inner {
@@ -19,25 +124,9 @@ struct Inner {
     anchor: Option<Instant>,
     /// Media seconds a second: 1 at the media's own speed.
     rate: f64,
-    /// The time it reads in place of the system's, as a test steps it.
-    #[cfg(test)]
-    stepped: Option<Instant>,
 }
 
 impl Inner {
-    /// The time now: the system's, or a test's.
-    fn instant(&self) -> Instant {
-        #[cfg(test)]
-        if let Some(at) = self.stepped {
-            return at;
-        }
-        Instant::now()
-    }
-
-    fn now(&self) -> f64 {
-        self.read_at(self.instant())
-    }
-
     /// The time it reads at `at`, running on as it is; what it read when
     /// it was last set or started, for a moment before that.
     fn read_at(&self, at: Instant) -> f64 {
@@ -59,45 +148,52 @@ const SNAP_THRESHOLD: f64 = 0.08;
 const EASE: f64 = 0.15;
 
 impl Clock {
+    /// On the system's time.
     pub fn new() -> Self {
+        Self::on(Time::System)
+    }
+
+    /// On `time`.
+    pub fn on(time: Time) -> Self {
         Self {
             inner: Mutex::new(Inner {
                 base: 0.0,
                 anchor: None,
                 rate: 1.0,
-                #[cfg(test)]
-                stepped: None,
             }),
+            time,
         }
     }
 
-    /// Read `at` as the time from now on, in place of the system's: for a
-    /// test, which steps it as it goes.
-    #[cfg(test)]
-    pub fn step_to(&self, at: Instant) {
-        self.inner.lock().stepped = Some(at);
+    /// The time it runs on.
+    pub fn time(&self) -> &Time {
+        &self.time
     }
 
     pub fn now(&self) -> f64 {
-        self.inner.lock().now()
+        let at = self.time.now();
+        self.inner.lock().read_at(at)
     }
 
     /// `now`, unless another thread has the clock this moment: for the
     /// audio mixer, which mustn't wait.
     pub fn try_now(&self) -> Option<f64> {
-        self.inner.try_lock().map(|inner| inner.now())
+        let at = self.time.now();
+        self.inner.try_lock().map(|inner| inner.read_at(at))
     }
 
     pub fn start(&self) {
+        let at = self.time.now();
         let mut inner = self.inner.lock();
         if inner.anchor.is_none() {
-            inner.anchor = Some(inner.instant());
+            inner.anchor = Some(at);
         }
     }
 
     pub fn pause(&self) {
+        let at = self.time.now();
         let mut inner = self.inner.lock();
-        inner.base = inner.now();
+        inner.base = inner.read_at(at);
         inner.anchor = None;
     }
 
@@ -108,8 +204,7 @@ impl Clock {
 
     /// The time it reads `wait` from now, running on as it is.
     pub fn after(&self, wait: Duration) -> f64 {
-        let inner = self.inner.lock();
-        inner.read_at(inner.instant() + wait)
+        self.at(self.time.now() + wait)
     }
 
     /// The time it reads at `at`, running on as it is; what it read when
@@ -132,19 +227,21 @@ impl Clock {
 
     /// Run at `rate` media seconds a second from now on.
     pub fn set_rate(&self, rate: f64) {
+        let at = self.time.now();
         let mut inner = self.inner.lock();
-        inner.base = inner.now();
+        inner.base = inner.read_at(at);
         if inner.anchor.is_some() {
-            inner.anchor = Some(inner.instant());
+            inner.anchor = Some(at);
         }
         inner.rate = rate;
     }
 
     pub fn set(&self, time: f64) {
+        let at = self.time.now();
         let mut inner = self.inner.lock();
         inner.base = time;
         if inner.anchor.is_some() {
-            inner.anchor = Some(inner.instant());
+            inner.anchor = Some(at);
         }
     }
 

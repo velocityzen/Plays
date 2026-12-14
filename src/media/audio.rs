@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
-use super::clock::Clock;
+use super::clock::{Clock, Time};
 use super::tempo::Stretch;
 
 /// Channels every source delivers (interleaved L/R).
@@ -435,6 +435,8 @@ impl AudioSource {
     fn changed(&self, queue: &AudioQueue) {
         self.publish(queue);
         self.queue_changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 
     /// Until `seconds` of sound are queued for the seek its player wants
@@ -553,16 +555,65 @@ pub struct Mixer {
     /// without it: `LOCK_REACH`, or for a test, which mustn't miss sound
     /// for a thread the system put to sleep, as long as it takes.
     reach: Option<Duration>,
+    /// The time it keeps playing nowhere by, as its players do.
+    time: Time,
+    /// Whether a test mixes it as it moves its time on (`mix_driven`),
+    /// nothing else mixing it.
+    #[cfg(test)]
+    driven: AtomicBool,
 }
 
 impl Mixer {
+    /// On the system's time.
     pub fn new(sample_rate: u32, master_volume: f32) -> Arc<Self> {
+        Self::on(sample_rate, master_volume, Time::System)
+    }
+
+    /// As `new`, playing nowhere by `time`.
+    pub fn on(sample_rate: u32, master_volume: f32, time: Time) -> Arc<Self> {
         Arc::new(Self {
             sample_rate: AtomicU32::new(sample_rate),
             sources: Mutex::new(Vec::with_capacity(SOURCES)),
             master_volume: AtomicF32::new(master_volume.clamp(0.0, 1.0)),
             reach: Some(LOCK_REACH),
+            time,
+            #[cfg(test)]
+            driven: AtomicBool::new(false),
         })
+    }
+
+    /// The time it plays nowhere by.
+    pub fn time(&self) -> &Time {
+        &self.time
+    }
+
+    /// Say whether a test mixes it from now on, nothing else mixing it.
+    #[cfg(test)]
+    pub fn set_driven(&self, driven: bool) {
+        self.driven.store(driven, Ordering::Relaxed);
+    }
+
+    /// Mix what plays in the `by` its time just moved on by, `PERIOD` at
+    /// a time, each mixed as it was heard, as an output playing nowhere
+    /// does: if a test mixes it (`set_driven`).
+    #[cfg(test)]
+    pub fn mix_driven(&self, by: Duration) {
+        /// How much is mixed at once.
+        const PERIOD: Duration = Duration::from_millis(10);
+        if !self.driven.load(Ordering::Relaxed) {
+            return;
+        }
+        let rate = f64::from(self.sample_rate());
+        let start = self.time.now() - by;
+        let mut mix = Vec::new();
+        let mut mixed = Duration::ZERO;
+        while mixed < by {
+            let period = PERIOD.min(by - mixed);
+            let frames = (period.as_secs_f64() * rate).round() as usize;
+            mix.resize(frames * SOURCE_CHANNELS, 0.0);
+            self.mix(&mut mix, 0.0, start + mixed);
+            mixed += period;
+        }
     }
 
     /// The rate it plays at, and players resample to.

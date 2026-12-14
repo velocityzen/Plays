@@ -186,7 +186,7 @@ fn bluetooth_as_windows_and_alsa_describe_it() {
 fn plays_through_the_devices_here() {
     let devices = devices();
     eprintln!("outputs: {devices:#?}");
-    let mixer = mixer(0.0);
+    let mixer = mixer(0.0, Time::System);
     let mut output = AudioOutput::with_mixer(mixer.clone());
     let playing = output
         .play_through(None, |_| {})

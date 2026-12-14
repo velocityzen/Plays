@@ -261,8 +261,9 @@ fn the_file_opened_next_previews_frames_over_the_seek_bar_as_settings_say(cx: &m
 }
 
 /// Play `block` from just before its end, ticking it as its window does,
-/// until `done`: whether it was, in time. A file it has just gone on to
-/// may not have said how long it is yet.
+/// the app's clock a `STEP` on each time once it has what's due, until
+/// `done`: whether it was, within 10 seconds of it. A file it has just
+/// gone on to may not have said how long it is yet.
 fn play_out_until(
     block: &Entity<Block>,
     cx: &mut VisualTestContext,
@@ -277,7 +278,8 @@ fn play_out_until(
         view.seek_to(duration - 0.2, cx);
         view.play();
     });
-    testing::wait_until(cx, |cx| {
+    (0..100).any(|_| {
+        testing::step_clock(cx, testing::STEP);
         block.update(cx, |view, cx| view.background_tick(cx));
         block.read_with(cx, |view, _| done(view))
     })
@@ -685,13 +687,15 @@ fn a_block_starts_fitting_as_settings_say_and_keeps_its_own_from_file_to_file(
     assert_eq!(fit(&cx), VideoFit::Fit, "kept for the next file");
 }
 
-/// Tick `block` as its window does, until `done`: whether it was, in time.
+/// Tick `block` as its window does, the app's clock moving a `STEP` at a
+/// time once it has what's due, until `done`: whether it was, in 10
+/// seconds of it.
 fn ticked_until(
     block: &Entity<Block>,
     cx: &mut VisualTestContext,
     mut done: impl FnMut(&Block) -> bool,
 ) -> bool {
-    testing::wait_until(cx, |cx| {
+    testing::play_until(cx, |cx| {
         block.update(cx, |view, cx| view.background_tick(cx));
         block.read_with(cx, |view, _| done(view))
     })
@@ -790,7 +794,7 @@ fn what_a_sound_file_runs_into_is_let_go_of_as_it_moves_away(cx: &mut TestAppCon
     let block = open_in(window, &BOTH, &mut cx);
     cued(&block, &mut cx);
     block.update(&mut cx, |view, _| view.play());
-    let ran_on = testing::wait_until(&mut cx, |cx| {
+    let ran_on = testing::play_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
             (view.opened_ahead()).is_some_and(|(_, player, _)| player.run_into_from().is_some())
         })
@@ -857,12 +861,9 @@ fn a_sound_file_runs_into_the_next_only_as_settings_and_the_block_say(cx: &mut T
 
     // Nor into a video, let go of once it's seen to be one.
     let block = open_in(window, &["tune.flac", "clip.mp4"], &mut cx);
-    let mut opened = false;
-    let let_go = ticked_until(&block, &mut cx, |view| {
-        opened |= view.opened_ahead().is_some();
-        opened && view.opened_ahead().is_none()
-    });
-    assert!(let_go, "opened ahead, then let go of");
+    assert!(ahead(&block, &mut cx).is_some(), "opened ahead");
+    let let_go = ticked_until(&block, &mut cx, |view| view.opened_ahead().is_none());
+    assert!(let_go, "then let go of");
     assert!(!played_on_to(&block, "clip.mp4", &mut cx));
     close_front(&mut cx);
 

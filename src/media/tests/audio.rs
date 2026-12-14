@@ -118,6 +118,24 @@ fn heard(mix: &[f32], frame: usize) -> f32 {
 }
 
 #[test]
+fn a_mixer_a_test_drives_mixes_the_sound_of_each_step_its_time_takes_and_no_more() {
+    let time = Time::stepped(Instant::now());
+    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let source = queued_in(&mixer, 4800, true);
+    let left = || source.queue.lock().buffered_frames;
+    // Driven, a step of 30 ms mixes 30 ms of it.
+    mixer.set_driven(true);
+    time.step(Duration::from_millis(30));
+    mixer.mix_driven(Duration::from_millis(30));
+    assert_eq!(left(), 4800 - 1440);
+    // Not driven, as once its output plays through a device, none.
+    mixer.set_driven(false);
+    time.step(Duration::from_millis(30));
+    mixer.mix_driven(Duration::from_millis(30));
+    assert_eq!(left(), 4800 - 1440);
+}
+
+#[test]
 fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
     // Whichever the mixer has first.
     for next_first in [false, true] {
