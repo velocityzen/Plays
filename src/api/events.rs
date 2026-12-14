@@ -415,7 +415,7 @@ pub fn quit(cx: &mut App) {
 /// Tell where each block that has opened is, to those who asked, at most
 /// once every `POSITION_EVERY`, and only once it has moved.
 fn positions(seen: &Seen, cx: &mut App) {
-    let now = cx.background_executor().now();
+    let now = crate::ui::now(cx);
     let events = cx.global_mut::<Events>();
     if !events.listening.iter().any(|listening| listening.positions) {
         events.told.clear();

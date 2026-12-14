@@ -21,6 +21,7 @@ use gpui::{
 
 use super::PlayerWindowView;
 use crate::settings::Settings;
+use crate::ui;
 use crate::ui::theme::screensaver::{COLOR_OPACITY, COLORS, FADE, RETURN, SPEED};
 
 /// Whether the logo rests in its place, bounces about, or flies back.
@@ -230,7 +231,7 @@ impl PlayerWindowView {
     /// a key was pressed. The logo, out, is drawn frame after frame, the
     /// next of them on its way back.
     pub(super) fn used(&mut self, cx: &App) {
-        self.empty.screensaver.used(cx.background_executor().now());
+        self.empty.screensaver.used(ui::now(cx));
     }
 
     /// Whether the window may rest: it is empty and in front, no URL is
@@ -245,7 +246,7 @@ impl PlayerWindowView {
 
     /// As it's drawn: wait for the window to rest, while it may.
     pub(super) fn tend_screensaver(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
+        let now = ui::now(cx);
         let may = self.may_rest(window, cx);
         let saver = &mut self.empty.screensaver;
         saver.allow(may, now);
@@ -274,10 +275,7 @@ impl PlayerWindowView {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> Frame {
-        let frame = self
-            .empty
-            .screensaver
-            .frame(logo, cx.background_executor().now());
+        let frame = self.empty.screensaver.frame(logo, ui::now(cx));
         if frame.logo_at.is_some() {
             window.request_animation_frame();
         }
@@ -292,10 +290,7 @@ fn watch_rest(window: &mut Window, cx: &mut Context<PlayerWindowView>) -> Task<(
         loop {
             let wait = this.update_in(cx, |this, _, cx| {
                 let after = cx.global::<Settings>().screensaver_after();
-                let wait = this
-                    .empty
-                    .screensaver
-                    .rest(after, cx.background_executor().now());
+                let wait = this.empty.screensaver.rest(after, ui::now(cx));
                 if wait.is_none() {
                     cx.notify();
                 }

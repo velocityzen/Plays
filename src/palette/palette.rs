@@ -557,6 +557,7 @@ impl Palette {
     }
 
     /// What it lists, while places are: each one's kind and name.
+    #[cfg(test)]
     pub fn places_listed(&self) -> Vec<(places::Kind, String)> {
         let Listing::Places(places) = &self.listing else {
             return Vec::new();
@@ -571,6 +572,7 @@ impl Palette {
     }
 
     /// The place picked, as `places_listed` names it, and where it is.
+    #[cfg(test)]
     pub fn picked_place(&self) -> Option<(places::Kind, String, Option<String>)> {
         let Listing::Places(places) = &self.listing else {
             return None;

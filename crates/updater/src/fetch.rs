@@ -1,6 +1,7 @@
 //! Fetching over HTTPS: the feed, read as it comes, and downloads into a
-//! file, no bigger than the feed says, hashed as they come. HTTP only to
-//! this machine, for tests; a redirect from HTTPS stays HTTPS.
+//! file, no bigger than the feed says, hashed as they come. Plain HTTP
+//! only to this machine, and only in tests and debug builds
+//! (`LOCAL_HTTP`); a redirect from HTTPS stays HTTPS.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
@@ -21,9 +22,15 @@ const RESPONSE: Duration = Duration::from_secs(30);
 /// The longest a download may go without a byte coming.
 const READ: Duration = Duration::from_secs(60);
 
+/// Whether plain HTTP to this machine is fetched: in tests, which serve
+/// what they fetch here, and in a debug build, for a try of updating from
+/// a feed served here. A release build fetches over HTTPS alone.
+const LOCAL_HTTP: bool = cfg!(any(test, debug_assertions));
+
 pub(crate) struct Client {
     https: Agent,
-    /// For HTTP to this machine.
+    /// For plain HTTP to this machine, where it's fetched.
+    #[cfg(any(test, debug_assertions))]
     local: Agent,
 }
 
@@ -32,6 +39,7 @@ impl Client {
     pub fn new(user_agent: &str) -> Self {
         Self {
             https: agent(true, user_agent),
+            #[cfg(any(test, debug_assertions))]
             local: agent(false, user_agent),
         }
     }
@@ -128,11 +136,30 @@ impl Client {
     }
 
     fn agent(&self, url: &Url) -> Result<&Agent> {
-        match url.scheme() {
-            "https" => Ok(&self.https),
-            "http" if is_local(url) => Ok(&self.local),
+        match over(url, LOCAL_HTTP) {
+            Some(Over::Https) => Ok(&self.https),
+            #[cfg(any(test, debug_assertions))]
+            Some(Over::Local) => Ok(&self.local),
             _ => Err(Error::Insecure(url.to_string())),
         }
+    }
+}
+
+/// What a URL is fetched over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Over {
+    Https,
+    /// Plain HTTP to this machine.
+    Local,
+}
+
+/// What `url` is fetched over: HTTPS, or plain HTTP to this machine where
+/// `local_http` says so; none for anything else.
+pub(crate) fn over(url: &Url, local_http: bool) -> Option<Over> {
+    match url.scheme() {
+        "https" => Some(Over::Https),
+        "http" if local_http && is_local(url) => Some(Over::Local),
+        _ => None,
     }
 }
 

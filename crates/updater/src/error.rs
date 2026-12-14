@@ -11,7 +11,8 @@ pub enum Error {
     Http { url: String, status: u16 },
     /// The server couldn't be reached, or stopped answering.
     Network { url: String, message: String },
-    /// A URL that isn't HTTPS, or HTTP to this machine.
+    /// A URL that isn't HTTPS, or, in a test or debug build, HTTP to this
+    /// machine.
     Insecure(String),
     /// More came than the feed, or the bounds for a feed, allow.
     TooBig { url: String, limit: u64 },

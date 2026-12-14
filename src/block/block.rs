@@ -412,6 +412,7 @@ impl Block {
 
     /// Play `sources`, the first of which it plays, one after another;
     /// none for fewer than two.
+    #[cfg(test)]
     pub fn set_playlist(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
         self.playlist = Playlist::new(sources);
         self.playlist_edits += 1;

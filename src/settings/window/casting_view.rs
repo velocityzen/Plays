@@ -152,18 +152,20 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
         .paired()
         .into_iter()
         .map(|(id, name)| {
-            let selector = format!("forget-{name}");
+            // Tests find its button by the TV's name: "forget-{name}",
+            // which only test builds make.
+            let forget = div().debug_selector(|| format!("forget-{name}")).child(
+                Button::new(SharedString::from(format!("forget-{id}")), "Forget").on_click(
+                    cx.listener(move |_, _, _, cx| {
+                        forget_receiver(&id, cx);
+                        cx.notify();
+                    }),
+                ),
+            );
             row(
                 name,
                 Some("AirPlay: asks for its PIN again once forgotten".into()),
-                div().debug_selector(move || selector).child(
-                    Button::new(SharedString::from(format!("forget-{id}")), "Forget").on_click(
-                        cx.listener(move |_, _, _, cx| {
-                            forget_receiver(&id, cx);
-                            cx.notify();
-                        }),
-                    ),
-                ),
+                forget,
             )
         })
         .collect()

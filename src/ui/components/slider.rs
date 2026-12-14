@@ -181,13 +181,12 @@ impl RenderOnce for Slider {
             .zip(tip.as_ref())
             .and_then(|(over_tip, &(at, _))| over_tip(at, window, cx));
 
-        // Tests find a slider by its id.
+        // Tests find a slider by its id, and its knob and tip by names
+        // made from it, which only test builds make.
         let selector = self.id.clone();
-        let tip_selector = format!("{}-tip", self.id);
-        let knob_selector = format!("{}-knob", self.id);
         div()
             .id(self.id)
-            .debug_selector(move || selector.to_string())
+            .debug_selector(|| selector.to_string())
             .relative()
             .flex()
             .items_center()
@@ -215,7 +214,7 @@ impl RenderOnce for Slider {
                     }))
                     .child(
                         div()
-                            .debug_selector(move || knob_selector)
+                            .debug_selector(|| format!("{selector}-knob"))
                             .absolute()
                             .top((height - knob) / 2.)
                             .left(relative(value))
@@ -228,7 +227,7 @@ impl RenderOnce for Slider {
                             }),
                     )
                     .when_some(tip, |this, (at, text)| {
-                        this.child(render_tip(text, over_tip, at, tip_selector))
+                        this.child(render_tip(text, over_tip, at, &selector))
                     }),
             )
             .child(drag_area(inset, dragging, mouse, on_change))
@@ -265,13 +264,13 @@ fn arrows(
 /// The tip over the point `at` along the track, from 0 to 1: a note
 /// centered over it, with what's `over` it, over everything else, kept
 /// inside the window. Its digits are as wide as each other, so it doesn't
-/// shift as they change.
+/// shift as they change. Tests find it by the `slider`'s id.
 fn render_tip(
     text: SharedString,
     over: Option<AnyElement>,
     at: f32,
-    selector: String,
-) -> impl IntoElement {
+    slider: &ElementId,
+) -> impl IntoElement + use<> {
     // As wide as nothing, so what's in it is centered over the point.
     div()
         .absolute()
@@ -293,7 +292,7 @@ fn render_tip(
                         .children(over)
                         .child(
                             div()
-                                .debug_selector(move || selector)
+                                .debug_selector(|| format!("{slider}-tip"))
                                 .text_figures_even()
                                 .child(Panel::note(text).with_size(ComponentSize::Small)),
                         ),

@@ -258,7 +258,8 @@ script/try-updates tests/fixtures/clip.mp4
 
 1. In `resources/updates.json`, set `"feed": "http://localhost:8000/feed.jsonl"`
    and the public key.
-2. Build the earlier version. Then copy it out of `target`.
+2. Build the earlier version with `cargo build`: a release build fetches
+   over HTTPS alone. Then copy it out of `target`.
 3. Pack the newer version into a folder. Make its feed in that folder.
 4. Serve that folder: `python3 -m http.server 8000`.
 5. Open the copy. Then choose Plays → Check for Updates….

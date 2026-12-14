@@ -14,6 +14,7 @@ use gpui::{
 use super::focus::mouse_brings_blocks;
 use super::{PlayerWindowView, TOOLBAR, toolbar_view};
 use crate::settings::{ControlsVisibility, Settings};
+use crate::ui;
 use crate::ui::fade::Fades;
 use crate::ui::theme::motion::MOUSE_IDLE;
 use crate::ui::traffic_lights;
@@ -54,7 +55,7 @@ impl PlayerWindowView {
     /// window in front: the controls show till it rests `MOUSE_IDLE`.
     pub(super) fn mouse_moved(&mut self, cx: &mut Context<Self>) {
         self.used(cx);
-        self.mouse.moved_at = cx.background_executor().now();
+        self.mouse.moved_at = ui::now(cx);
         // A ring the mouse takes away, where it brings blocks in front.
         let ring = self.player_window.read(cx).keyboard_focus() && mouse_brings_blocks(cx);
         if !self.mouse.inside || self.mouse.idle || ring || self.mouse.resizing {
@@ -114,7 +115,7 @@ impl PlayerWindowView {
             return;
         }
         self.mouse.resizing = true;
-        self.mouse.moved_at = cx.background_executor().now();
+        self.mouse.moved_at = ui::now(cx);
         if !self.mouse.watching_idle {
             self.mouse.watching_idle = true;
             self.watch_idle(cx);
@@ -130,10 +131,7 @@ impl PlayerWindowView {
             loop {
                 cx.background_executor().timer(wait).await;
                 let rested = this.update(cx, |this, cx| {
-                    let rested = cx
-                        .background_executor()
-                        .now()
-                        .saturating_duration_since(this.mouse.moved_at);
+                    let rested = ui::now(cx).saturating_duration_since(this.mouse.moved_at);
                     if rested < MOUSE_IDLE {
                         return Some(MOUSE_IDLE - rested);
                     }
