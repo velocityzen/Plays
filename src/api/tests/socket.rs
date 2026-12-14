@@ -418,6 +418,8 @@ fn a_plays_gone_as_it_started_a_program_leaves_the_socket_to_the_next() {
     };
     let copy = first.held._running.try_clone().unwrap();
     drop(first);
+    // So that it waits for the copy alone.
+    once_free(&path, LOCK);
     let (clock, next) = claiming(&path, RUNNING_WAIT);
     assert_eq!(clock.waited_on(), clock.started() + LOCK_POLL, "it waits");
     drop(copy);
