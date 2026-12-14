@@ -125,6 +125,9 @@ cargo run -p airplay --example airplay -- list
   import DMA-BUFs (Venus), `VK_DRIVER_FILES` names lavapipe's. Wayland
   tests use the compositor `WAYLAND_DISPLAY` names, such as headless Sway
   with two outputs.
+- A test waits for a state, not for time. `crates/test-timers` fails where
+  a test file has more sleeps, `.elapsed()`, timeouts or deadlines than
+  its `allowed` lists, or fewer.
 - Property and fuzz tests try 100 cases; `HEGEL_TEST_CASES` sets more, and
   `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` a million.
 

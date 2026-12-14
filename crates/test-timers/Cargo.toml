@@ -1,0 +1,10 @@
+[package]
+name = "test-timers"
+version = "0.1.0"
+edition = "2024"
+description = "The timers in the workspace's test files: each counted, so that no test gains one"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
