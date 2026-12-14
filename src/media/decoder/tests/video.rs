@@ -1,4 +1,6 @@
 use super::*;
+use decoders::keyframe::Keyframes;
+
 use crate::media::decoder::MediaInfo;
 use crate::media::decoder::shared::Shared;
 use crate::media::tests::made::media;
@@ -62,19 +64,15 @@ fn one_decoding_in_the_background_does_so_on_one_thread_opened_again_or_not() {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let playing = VideoDecoder::new(&stream, None, false).unwrap();
     assert!(playing.threads() > 1, "playback's on more");
-    let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
-    let session = session(&shared);
     for hardware in [false, true] {
         let mut decoder = VideoDecoder::on(&stream, None, hardware, Threading::One).unwrap();
         assert_eq!(decoder.threads(), 1);
         // Opened again on the GPU, as at an open GOP's keyframe.
-        decoder.reopen();
+        decoder.decoder.reopen();
         assert_eq!(decoder.threads(), 1);
         // In software, where the GPU keeps failing.
-        if decoder.hardware.is_some() {
-            decoder.errors = HARDWARE_ERROR_LIMIT - 1;
-            assert!(decoder.failed(&session));
+        if decoder.decoder.hardware().is_some() {
+            assert!(decoder.decoder.give_up_gpu());
             assert_eq!(decoder.threads(), 1);
         }
     }
@@ -122,6 +120,7 @@ fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
         cache.open(made);
         let mut keeping = Keeping::decoder(cache);
         keeping.keeper = prefetching.then_some(Keeper {
+            taker: 0,
             seek: session.serial,
             around: 0.29,
         });
@@ -323,60 +322,24 @@ fn a_decoder_takes_threads_for_the_size_of_its_pictures() {
     }
 }
 
-/// ProRes its container tags none for is tagged by its chroma, 4444's
-/// for 4:4:4 and 422 HQ's for 4:2:2; ProRes tagged keeps its own, and
-/// other codecs need none.
-#[test]
-fn untagged_prores_is_tagged_by_its_chroma() {
-    use ffi::AVPixelFormat::*;
-    let tag = |id: codec::Id, format: ffi::AVPixelFormat, tag: &[u8; 4]| {
-        let mut parameters = codec::Parameters::new();
-        // SAFETY: plain numbers of parameters of our own.
-        unsafe {
-            let raw = parameters.as_mut_ptr();
-            (*raw).codec_type = ffi::AVMediaType::AVMEDIA_TYPE_VIDEO;
-            (*raw).codec_id = id.into();
-            (*raw).format = format as i32;
-            (*raw).codec_tag = u32::from_le_bytes(*tag);
-        }
-        prores_tag(&parameters).map(u32::to_le_bytes)
-    };
-    let none = b"\0\0\0\0";
-    for format in [AV_PIX_FMT_YUV444P12LE, AV_PIX_FMT_YUVA444P12LE] {
-        assert_eq!(tag(codec::Id::PRORES, format, none), Some(*b"ap4h"));
-    }
-    assert_eq!(
-        tag(codec::Id::PRORES, AV_PIX_FMT_YUV422P10LE, none),
-        Some(*b"apch")
-    );
-    assert_eq!(tag(codec::Id::PRORES, AV_PIX_FMT_YUV411P, none), None);
-    assert_eq!(tag(codec::Id::PRORES, AV_PIX_FMT_NONE, none), None);
-    assert_eq!(
-        tag(codec::Id::PRORES, AV_PIX_FMT_YUV422P10LE, b"apcn"),
-        None,
-        "tagged by its container"
-    );
-    assert_eq!(tag(codec::Id::H264, AV_PIX_FMT_YUV422P10LE, none), None);
-}
-
 /// The API FFmpeg's own AV1 decoder, which decodes only on the GPU,
 /// decodes a frame of `packets` with here, if any: trying it, whatever the
 /// system says of its hardware.
 fn gpu_decodes_av1(stream: &StreamInfo, packets: &[Packet]) -> Option<&'static str> {
     let codec = ffmpeg::decoder::find_by_name("av1")?;
     let mut context = codec::context::Context::from_parameters(stream.parameters.clone()).ok()?;
-    let api = hwaccel::attach(&mut context, &codec)?;
+    let api = decoders::attach(&mut context, &codec)?;
     let mut decoder = context.decoder().open_as(codec).ok()?.video().ok()?;
     let mut frame = frame::Video::empty();
     for packet in packets {
         decoder.send_packet(packet).ok()?;
         if decoder.receive_frame(&mut frame).is_ok() {
-            return hwaccel::is_hardware_frame(&frame).then_some(api);
+            return decoders::is_hardware_frame(&frame).then_some(api);
         }
     }
     decoder.send_eof().ok()?;
     decoder.receive_frame(&mut frame).ok()?;
-    hwaccel::is_hardware_frame(&frame).then_some(api)
+    decoders::is_hardware_frame(&frame).then_some(api)
 }
 
 #[test]
@@ -384,12 +347,12 @@ fn av1_decodes_on_the_gpu_where_it_can() {
     let (stream, packets) = video(&av1_media());
     let default = ffmpeg::decoder::find(codec::Id::AV1).unwrap();
     // Where the system says the GPU decodes AV1, and where it does.
-    let said = hwaccel::instead_of(&default).is_some();
+    let said = decoders::instead_of(&default).is_some();
     let api = gpu_decodes_av1(&stream, &packets);
     assert!(said || api.is_none(), "{api:?} decodes AV1, unasked");
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
     assert_eq!(
-        decoder.hardware.map(|hardware| hardware.only),
+        decoder.decoder.hardware().map(|hardware| hardware.only),
         said.then_some(true)
     );
     assert_eq!(
@@ -404,61 +367,26 @@ fn av1_decodes_on_the_gpu_where_it_can() {
         Some(api.is_some()),
         "where its frames were"
     );
-    assert_eq!(decoder.hardware.is_some(), api.is_some());
+    assert_eq!(decoder.decoder.hardware().is_some(), api.is_some());
 
     // Not asked to, it doesn't.
     let decoder = VideoDecoder::new(&stream, None, false).unwrap();
     assert_eq!(decoder.decoder.codec().unwrap().name(), "libdav1d");
-    assert_eq!(decoder.hardware, None);
-}
-
-/// A decoder of `stream` that decodes only on a GPU it doesn't have:
-/// FFmpeg's own AV1 decoder, given none.
-fn without_its_gpu(stream: &StreamInfo, only: bool) -> VideoDecoder {
-    let mut decoder = VideoDecoder::new(stream, None, false).unwrap();
-    let context = codec::context::Context::from_parameters(stream.parameters.clone()).unwrap();
-    let own = ffmpeg::decoder::find_by_name("av1").unwrap();
-    decoder.decoder = context.decoder().open_as(own).unwrap().video().unwrap();
-    decoder.hardware = Some(Hardware {
-        api: "VideoToolbox",
-        only,
-    });
-    decoder
-}
-
-#[test]
-fn a_decoder_only_the_gpu_decodes_on_goes_to_software_at_its_first_error() {
-    let (stream, packets) = video(&av1_media());
-    let mut decoder = without_its_gpu(&stream, true);
-    assert_eq!(
-        shown(&mut decoder, &packets),
-        (tenths(10), None),
-        "the first frame too, from the CPU"
-    );
-    assert_eq!(decoder.hardware, None);
-    assert_eq!(decoder.decoder.codec().unwrap().name(), "libdav1d");
-
-    // One that decodes in software too gets a few tries, the frames up to
-    // the next keyframe lost meanwhile.
-    let mut decoder = without_its_gpu(&stream, false);
-    assert_eq!(shown(&mut decoder, &packets), (Vec::new(), None));
-    assert!(
-        (1..HARDWARE_ERROR_LIMIT).contains(&decoder.errors),
-        "{}",
-        decoder.errors
-    );
+    assert_eq!(decoder.decoder.hardware(), None);
 }
 
 #[test]
 fn frames_the_gpu_leaves_to_the_cpu_are_said_to_be_decoded_in_software() {
-    let (stream, packets) = video(&av1_media());
+    let (stream, _) = video(&av1_media());
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
-    decoder.hardware = Some(Hardware {
-        api: "VideoToolbox",
-        only: false,
-    });
-    assert_eq!(shown(&mut decoder, &packets), (tenths(10), None));
+    let shared = Arc::new(Shared::new(None, 1.0));
+    shared.set_info(MediaInfo::default());
+    let session = session(&shared);
+    decoder.report_from(true, Some("VideoToolbox"), &session);
+    assert_eq!(shared.info().unwrap().hardware, Some("VideoToolbox"));
+    decoder.report_from(false, Some("VideoToolbox"), &session);
     assert_eq!(decoder.reported, Some(false));
+    assert_eq!(shared.info().unwrap().hardware, None);
 }
 
 #[test]
@@ -649,10 +577,10 @@ fn a_seek_onto_an_open_gops_keyframe_decodes_from_it_alone() {
         let made = shown_after(&mut software, &packets[key..], Some(target));
         assert!(made.len() >= 12, "{} frames", made.len());
         software.reset();
-        assert_eq!(software.hardware, None, "not to the GPU unasked");
+        assert_eq!(software.decoder.hardware(), None, "not to the GPU unasked");
         for (before, from) in (0..=30).flat_map(|before| [(before, key), (before, key - 3)]) {
             let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-            let gpu = decoder.hardware;
+            let gpu = decoder.decoder.hardware();
             if before > 0 {
                 let shared = Arc::new(Shared::new(None, 1.0));
                 shared.set_info(MediaInfo::default());
@@ -672,7 +600,7 @@ fn a_seek_onto_an_open_gops_keyframe_decodes_from_it_alone() {
                     .fold(0.0, f64::max);
                 assert!(apart < 16.0, "{at}: {time}ms {apart:.1} levels apart");
             }
-            assert_eq!(decoder.hardware, gpu, "{at}: where it decodes");
+            assert_eq!(decoder.decoder.hardware(), gpu, "{at}: where it decodes");
         }
     }
 }
@@ -741,7 +669,7 @@ pub(super) fn seeks_show_their_own_frames(
         |at: usize, step: usize| key_time(at) + if step.is_multiple_of(2) { 0.0 } else { into };
     let mut made = std::collections::HashMap::new();
     let mut decoder = VideoDecoder::new(stream, None, true).unwrap();
-    let gpu = decoder.hardware;
+    let gpu = decoder.decoder.hardware();
     let mut kept = Vec::new();
     for (step, &at) in walk.iter().enumerate() {
         let made = made.entry((at, step % 2)).or_insert_with(|| {
@@ -767,7 +695,7 @@ pub(super) fn seeks_show_their_own_frames(
                 .fold(0.0, f64::max);
             assert!(apart < 16.0, "{to}: {time}ms {apart:.1} levels apart");
         }
-        assert_eq!(decoder.hardware, gpu, "{to}: where it decodes");
+        assert_eq!(decoder.decoder.hardware(), gpu, "{to}: where it decodes");
     }
     kept
 }
@@ -938,6 +866,8 @@ fn queued_by(
         shared.note_refresh(start);
         shared.note_refresh(start + Duration::from_secs_f64(refresh));
     }
+    // However long decoding takes, it's due as it was.
+    shared.clock().stand_still();
     shared.clock().set(at);
     shared.clock().set_rate(speed);
     shared.clock().start();
@@ -989,6 +919,7 @@ fn played_faster_than_real_time_the_frames_none_refer_to_due_already_are_not_dec
 /// by number, played at `speed` on a screen refreshing at `hz`.
 fn kept(fps: f64, speed: f64, hz: f64, count: usize) -> Vec<usize> {
     let clock = Clock::new();
+    clock.stand_still();
     clock.set(-10.0);
     clock.set_rate(speed);
     clock.start();
@@ -1028,6 +959,7 @@ fn as_fast_as_the_screen_refreshes_or_slower_or_paused_every_frame_shows() {
 #[test]
 fn decoded_behind_the_clock_every_frame_due_already_shows() {
     let clock = Clock::new();
+    clock.stand_still();
     clock.set(0.1);
     clock.set_rate(4.0);
     clock.start();
@@ -1093,11 +1025,8 @@ fn played_faster_than_its_screen_refreshes_frames_composed_of_two_layers_are_eac
 #[test]
 fn playing_on_hardware_that_decodes_a_frame_at_a_time_it_takes_one_thread_and_in_software_more() {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
-    let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
-    let session = session(&shared);
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    if decoder.hardware.is_none() {
+    if decoder.decoder.hardware().is_none() {
         return;
     }
     // VideoToolbox decodes a frame at a time.
@@ -1110,11 +1039,10 @@ fn playing_on_hardware_that_decodes_a_frame_at_a_time_it_takes_one_thread_and_in
     };
     on_hardware(&decoder);
     // Opened again on the GPU, as at an open GOP's keyframe.
-    decoder.reopen();
+    decoder.decoder.reopen();
     on_hardware(&decoder);
     // In software, where the GPU keeps failing: more.
-    decoder.errors = HARDWARE_ERROR_LIMIT - 1;
-    assert!(decoder.failed(&session));
+    assert!(decoder.decoder.give_up_gpu());
     assert!(decoder.threads() > 1);
 }
 
@@ -1159,22 +1087,24 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     assert_eq!(decoder.latency(), Duration::ZERO);
-    let ago = |ms| Instant::now() - Duration::from_millis(ms);
+    let now = Instant::now();
+    let ms = Duration::from_millis;
     decoder
         .in_flight
-        .extend([(1.0, ago(300)), (1.04, ago(200))]);
-    decoder.came_out(1.0);
-    assert!((300..1000).contains(&decoder.latency().as_millis()));
+        .extend([(1.0, now - ms(300)), (1.04, now - ms(200))]);
+    decoder.came_out(1.0, now);
+    assert_eq!(decoder.latency(), ms(300));
     assert_eq!(decoder.in_flight.len(), 1);
     // Out past those left out, which never come out: they're forgotten.
-    decoder.in_flight.extend([(1.08, ago(100)), (1.2, ago(50))]);
-    decoder.came_out(1.2);
-    assert!((50..200).contains(&decoder.latency().as_millis()));
+    decoder
+        .in_flight
+        .extend([(1.08, now - ms(100)), (1.2, now - ms(50))]);
+    decoder.came_out(1.2, now);
+    assert_eq!(decoder.latency(), ms(50));
     assert!(decoder.in_flight.is_empty());
     // A frame whose packet wasn't noted leaves it as it was.
-    let latency = decoder.latency();
-    decoder.came_out(5.0);
-    assert_eq!(decoder.latency(), latency);
+    decoder.came_out(5.0, now);
+    assert_eq!(decoder.latency(), ms(50));
     // Decoded, each packet's frame comes out and goes from those noted.
     let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
     let mut decoder = VideoDecoder::on(&stream, None, false, Threading::One).unwrap();
@@ -1190,12 +1120,12 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
 }
 
 /// A decoder of clip.mp4 in software, with a session making its pictures
-/// apart, each taking `each` at least.
-fn making_apart(shared: &Arc<Shared>, each: Duration) -> (VideoDecoder, Session<'_>) {
+/// apart, each made once it's waited for.
+fn making_apart(shared: &Arc<Shared>) -> (VideoDecoder, Session<'_>) {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let decoder = VideoDecoder::new(&stream, None, false).unwrap();
     shared.set_info(MediaInfo::default());
-    shared.slow_converting(each);
+    shared.convert_once_waited_for();
     let session = Session {
         converts_apart: true,
         ..session(shared)
@@ -1217,7 +1147,7 @@ fn a_frame_made_here_is_queued_after_the_one_made_apart() {
     use crate::media::decoder::decoders::tests::frame_at;
 
     let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(100));
+    let (mut decoder, session) = making_apart(&shared);
     decoder.make_apart(0.0, &session);
     let here = VideoFrame {
         serial: session.serial,
@@ -1230,7 +1160,7 @@ fn a_frame_made_here_is_queued_after_the_one_made_apart() {
 #[test]
 fn finished_its_frames_are_all_queued_the_one_made_apart_too() {
     let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(100));
+    let (mut decoder, session) = making_apart(&shared);
     decoder.make_apart(0.0, &session);
     decoder.finish(&session);
     assert!(decoder.finished);
@@ -1241,7 +1171,7 @@ fn finished_its_frames_are_all_queued_the_one_made_apart_too() {
 #[test]
 fn the_frame_made_apart_counts_as_queued_for_room_and_lateness() {
     let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(200));
+    let (mut decoder, session) = making_apart(&shared);
     // Due 10 s ago.
     shared.clock().set(10.0);
     shared.clock().start();
@@ -1267,7 +1197,7 @@ fn ending_with_the_queue_full_but_the_frame_made_apart_none_more_comes_out() {
     use crate::media::decoder::decoders::tests::frame_at;
 
     let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(200));
+    let (mut decoder, session) = making_apart(&shared);
     let (_, packets) = video(&crate::testing::fixture("clip.mp4"));
     for packet in &packets[..4] {
         decoder.decode(packet, &session);

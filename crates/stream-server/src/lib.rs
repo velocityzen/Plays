@@ -3,6 +3,8 @@
 //! the device plays it, else HLS (or, for DLNA TVs, an MPEG-TS stream) with
 //! each track copied when the device decodes it and re-encoded when it
 //! doesn't. Video is re-encoded on the computer's hardware encoder only.
+//! On macOS a frame stays on the GPU from decoder to encoder: scaled,
+//! adjusted, fitted to SDR and its subtitles blended in, in one pass.
 //! Subtitles are served beside it, as WebVTT and SRT, or drawn into video
 //! that's re-encoded: bitmap ones, and text ones drawn as the app draws
 //! them.
@@ -24,6 +26,8 @@
 mod adjust;
 #[cfg(any(not(target_os = "macos"), test, feature = "testing"))]
 mod blend;
+#[cfg(target_os = "macos")]
+mod convert;
 mod encode;
 mod error;
 mod hdr;

@@ -35,7 +35,7 @@ use ffmpeg_next::frame;
 use ffmpeg_next::util::color::TransferCharacteristic;
 use ffmpeg_safe::Colors;
 
-pub use curve::{Fitted, MOST_ANCHORS, SceneCurve};
+pub use curve::{Fitted, MOST_ANCHORS, SCENE_PARAMS, SceneCurve};
 pub use dovi::{Reshaping, ShaderParams, mastered_peak, rpu_peak};
 pub use light::{
     bt709_to_bt2020, bt2020_to_bt709, encode, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,

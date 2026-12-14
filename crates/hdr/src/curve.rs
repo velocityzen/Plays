@@ -19,6 +19,9 @@ const LEAST_KNEE: f32 = 0.5 / 4095.0;
 /// Steps in a curve's table, over the scene's light up to its peak.
 const TABLE_STEPS: usize = 4096;
 
+/// Floats a scene's curve takes in the shaders (`SceneCurve::params`).
+pub const SCENE_PARAMS: usize = 20;
+
 /// HDR10+'s curve for a scene, as its metadata gives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneCurve {
@@ -140,6 +143,23 @@ impl SceneCurve {
             degree,
             points,
         })
+    }
+
+    /// For the shaders, fitted to a screen whose peak is `display` nits:
+    /// the curve's degree, 0 where the scene fits under the screen as it
+    /// is; the scene's peak relative to SDR white; the knee; then the
+    /// control points after black, the last 1.
+    pub fn params(&self, display: f32) -> [f32; SCENE_PARAMS] {
+        let mut params = [0.0; SCENE_PARAMS];
+        let Some(fitted) = self.fitted(display) else {
+            return params;
+        };
+        let degree = fitted.degree;
+        params[0] = degree as f32;
+        params[1] = self.peak / REFERENCE_WHITE_NITS;
+        params[2..4].copy_from_slice(&fitted.knee);
+        params[4..4 + degree].copy_from_slice(&fitted.points[1..=degree]);
+        params
     }
 
     /// Put it on `frame` as HDR10+ for the whole picture, the scene's peak

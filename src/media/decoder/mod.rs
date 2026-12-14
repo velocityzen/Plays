@@ -23,7 +23,6 @@
 //! play at a time; another can be picked while playing.
 
 mod audio;
-mod base_layer;
 mod captions;
 mod convert;
 mod cover_file;
@@ -32,11 +31,11 @@ mod decoders;
 mod demux;
 pub(super) mod fetch;
 mod hls;
-mod keyframe;
 pub(super) mod layers;
 mod open;
+pub mod pool;
 mod prefetch;
-mod preview;
+pub mod preview;
 mod shared;
 mod sound_file;
 mod timeshift;
@@ -585,6 +584,8 @@ fn decode_until_stopped(
     let mut waiting: Option<(f64, u64)> = None;
     let mut rest = Rest::default();
     loop {
+        // What the round before published, for tests.
+        shared.tell();
         if let Some(timeout) = wait {
             shared.wait(timeout);
         }
@@ -716,13 +717,17 @@ impl Rest {
             Some(Duration::ZERO) => Duration::MAX,
             _ => Duration::from_secs_f64((until - shown).max(0.0)),
         };
-        if shared.rests_now(&mut self.still, busy, waking, lasting) {
+        let now = Instant::now();
+        if shared.rests_now(&mut self.still, busy, waking, lasting, now) {
             decoders.rest(demuxer);
-            self.rested = Some(Instant::now());
+            self.rested = Some(now);
         }
-        if self.rested.is_some_and(|since| shared.rested_long(since)) {
+        if self
+            .rested
+            .is_some_and(|since| shared.rested_long(since, now))
+        {
             self.rested = None;
-            shared.cache().close();
+            shared.cache().close_for(shared.taker());
         }
     }
 
@@ -1112,3 +1117,10 @@ fn codec_name(id: codec::Id) -> String {
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "tests/bench.rs"]
+mod bench;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "tests/scenarios.rs"]
+mod scenarios;

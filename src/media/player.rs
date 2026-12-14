@@ -15,7 +15,7 @@ use super::decoder::{
 };
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
-use super::frame_cache::{Found, Made};
+use super::frame_cache::{self, Found, Made};
 use super::picking::Wanted;
 use super::picture::{Look, Picture, SharedTone};
 use super::source::Source;
@@ -97,6 +97,9 @@ const FOLLOW_STILL: f64 = 0.04;
 /// UI-thread handle to one playing file.
 pub struct Player {
     source: Source,
+    /// Its place in the frame cache of the file it plays, shared with the
+    /// other players of it where caches are shared.
+    joined: frame_cache::Joined,
     /// How it decodes, as it was opened: its resolution limit among it.
     decoding: DecodeOptions,
     /// How its block tone maps HDR and filters frames, which its frames
@@ -310,9 +313,12 @@ impl Stats {
 impl Player {
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         let volume = options.volume.clamp(0.0, 1.0);
-        let shared = Arc::new(Shared::new(
+        let joined = frame_cache::join(file_key(&source, options.max_short_side));
+        let shared = Arc::new(Shared::caching(
             mixer.as_ref().map(|mixer| mixer.sample_rate()),
             volume,
+            joined.cache.clone(),
+            joined.taker,
         ));
         if let (Some(mixer), Some(audio)) = (&mixer, shared.audio()) {
             mixer.add_source(audio.clone());
@@ -327,13 +333,20 @@ impl Player {
             live_recording: options.live_recording,
         };
         let (tone, filters) = (options.tone.clone(), options.filters.clone());
-        let preview = (options.previews && !network)
-            .then(|| Preview::new(source.clone(), decoding, tone.clone()));
+        let preview = (options.previews && !network).then(|| {
+            Preview::new(
+                source.clone(),
+                decoding,
+                tone.clone(),
+                previews_from(&joined),
+            )
+        });
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
         #[cfg(target_os = "macos")]
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
         let mut player = Self {
             source,
+            joined,
             decoding,
             tone,
             filters,
@@ -405,7 +418,8 @@ impl Player {
         let preview = self.preview.as_ref()?;
         let info = self.info().filter(|info| info.has_video)?;
         let stream = info.selected(TrackKind::Video)?;
-        Some(preview.of(stream, self.shared.start_offset()?, self.duration()))
+        let pick = self.shared.pick(TrackKind::Video);
+        Some(preview.of(stream, pick, self.shared.start_offset()?, self.duration()))
     }
 
     pub fn has_video(&self) -> bool {
@@ -863,11 +877,13 @@ impl Player {
         if !self.keeps_frames() {
             return None;
         }
-        let (cache, made) = (self.shared.cache(), self.made());
-        let exact = || cache.find(made, time, serial).map(|found| (time, found));
+        let (cache, made, taker) = (self.shared.cache(), self.made(), self.shared.taker());
+        let exact = || (cache.find_for(taker, made, time, serial)).map(|found| (time, found));
         match mode {
             SeekMode::Exact | SeekMode::Scrub => exact(),
-            SeekMode::Skip { forward } => (cache.land(made, time, forward, serial)).or_else(exact),
+            SeekMode::Skip { forward } => {
+                (cache.land_for(taker, made, time, forward, serial)).or_else(exact)
+            }
             SeekMode::Live => None,
         }
     }
@@ -893,10 +909,11 @@ impl Player {
     /// else let go of those kept.
     fn keep_frames(&mut self) {
         let cache = self.shared.cache();
+        let taker = self.shared.taker();
         if self.keeps_frames() {
-            cache.open(self.made());
+            cache.open_for(taker, self.made());
         } else {
-            cache.close();
+            cache.close_for(taker);
             self.prefetch_around(None);
         }
     }
@@ -919,6 +936,7 @@ impl Player {
         let info = self.info()?;
         Some(Around {
             time: self.position(),
+            taker: self.shared.taker(),
             seek: self.shared.serial(),
             stream: info.selected(TrackKind::Video)?,
             made: self.made(),
@@ -975,7 +993,7 @@ impl Player {
             return;
         }
         // Those kept were converted as before.
-        self.shared.cache().close();
+        self.shared.cache().close_for(self.shared.taker());
         let shown = || self.frame_pts();
         if let Some(time) = self.seeking_to().or_else(shown) {
             self.seek(time);
@@ -1043,11 +1061,11 @@ impl Player {
         self.shared.waits()
     }
 
-    /// Have picking the subtitles it opens with take `by` at least, once
-    /// it's found they aren't chosen, for tests.
+    /// What it shares with its decoder threads, for tests to hold them
+    /// up, and wait for what they do.
     #[cfg(test)]
-    pub(in crate::media) fn slow_picking(&self, by: Duration) {
-        self.shared.slow_picking(by);
+    pub(in crate::media) fn shared(&self) -> &Shared {
+        &self.shared
     }
 
     /// How many of its pictures were made apart from where their frames
@@ -1160,7 +1178,12 @@ impl Player {
             self.preview = None;
         } else if self.preview.is_none() && !self.network {
             let tone = self.tone.clone();
-            self.preview = Some(Preview::new(self.source.clone(), self.decoding, tone));
+            self.preview = Some(Preview::new(
+                self.source.clone(),
+                self.decoding,
+                tone,
+                previews_from(&self.joined),
+            ));
         }
     }
 
@@ -1798,6 +1821,57 @@ pub(super) fn wait_for(seconds: f64) -> Duration {
 #[cfg(target_os = "macos")]
 #[path = "player+macos.rs"]
 pub mod os;
+
+/// What benchmarks ask of a player.
+#[cfg(all(test, target_os = "macos"))]
+impl Player {
+    /// Whether it filled its frame cache around where it's paused, as
+    /// far as it fills it.
+    pub(crate) fn prefetched(&self) -> bool {
+        self.prefetch.as_ref().is_some_and(|prefetch| {
+            let wanted = prefetch.wanted();
+            wanted.is_some() && prefetch.done_around() == wanted
+        })
+    }
+
+    /// The frame cache it keeps frames in.
+    pub(crate) fn frame_cache(&self) -> Arc<frame_cache::FrameCache> {
+        self.shared.cache().clone()
+    }
+
+    /// Whether its frame cache keeps the frame at `time` of its video.
+    pub(crate) fn caches(&self, time: f64) -> bool {
+        let pick = self.shared.pick(TrackKind::Video);
+        self.shared.cache().peek(pick, time).is_some()
+    }
+}
+
+/// The frame cache previews look in first, if they do.
+fn previews_from(joined: &frame_cache::Joined) -> Option<Arc<frame_cache::FrameCache>> {
+    crate::media::decoder::preview::from_cache().then(|| joined.cache.clone())
+}
+
+/// What tells the file `source` is apart from others, to share its frame
+/// cache by: its whole path, size and time of change, and the resolution
+/// limit its frames are decoded at; none for a stream.
+fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
+    let Source::File(path) = source else {
+        return None;
+    };
+    let path = std::fs::canonicalize(path).ok()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    let changed = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    let limit = limit.unwrap_or(0);
+    Some(format!(
+        "{}\0{}\0{changed}\0{limit}",
+        path.display(),
+        meta.len()
+    ))
+}
 
 #[cfg(test)]
 #[path = "tests/player.rs"]

@@ -6,7 +6,8 @@
 //! the IOSurface pixel buffer it goes to VideoToolbox in (`Frames`), which
 //! the CPU copied it into, in place and only where something's drawn. A
 //! draw is waited for; a blend is handed back running (`Blend`), to be
-//! waited for as late as can be.
+//! waited for as late as can be. A pass of its own may blend it in
+//! instead (`Over`).
 
 use std::sync::Arc;
 
@@ -27,10 +28,10 @@ use ffmpeg_next as ffmpeg;
 use gpui::OffscreenRenderer;
 use metal::foreign_types::ForeignTypeRef;
 use metal::{
-    Buffer, CommandBuffer, CommandBufferRef, CommandQueue, CompileOptions,
-    ComputeCommandEncoderRef, ComputePipelineState, Device, MTLCommandBufferStatus, MTLPixelFormat,
-    MTLRegion, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTextureUsage, Texture,
-    TextureDescriptor, TextureRef,
+    Buffer, CommandBuffer, CommandBufferRef, CommandQueue, CommandQueueRef, CompileOptions,
+    ComputeCommandEncoderRef, ComputePipelineState, Device, DeviceRef, MTLCommandBufferStatus,
+    MTLPixelFormat, MTLRegion, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTextureUsage,
+    Texture, TextureDescriptor, TextureRef,
 };
 use subtitles::render::{paint_cues, picture_painter};
 
@@ -92,10 +93,22 @@ impl Frames {
     }
 
     /// A buffer from the pool.
-    fn get(&self) -> Result<CVPixelBuffer, Error> {
+    pub fn get(&self) -> Result<CVPixelBuffer, Error> {
         self.pool
             .create_pixel_buffer()
             .map_err(|status| Error::Encode(format!("no pixel buffer (error {status})")))
+    }
+
+    /// The pixels of `buffer`, one of the pool's, copied into `frame`, of
+    /// its format and size.
+    #[cfg(test)]
+    pub fn read(&self, buffer: &CVPixelBuffer, frame: &mut frame::Video) -> Result<(), Error> {
+        copy(buffer, self.ten_bit, |plane, row, bytes| {
+            let (data, stride) = ffmpeg_safe::plane_mut(frame, plane)?;
+            let to = data.get_mut(row * stride..)?.get_mut(..bytes.len())?;
+            to.copy_from_slice(bytes);
+            Some(())
+        })
     }
 
     /// A buffer from the pool holding `frame`'s pixels, which are in its
@@ -262,6 +275,21 @@ impl Layer {
         }
     }
 
+    /// What shows over the next frame, if anything's drawn, for a pass of
+    /// its own to blend in.
+    pub fn shown(&self) -> Option<Over<'_>> {
+        let gpu = self.gpu.as_ref().filter(|_| self.shows)?;
+        let [left, top, right, bottom] = gpu.drawn?;
+        let (x, y) = self.at;
+        Some(Over {
+            texture: &gpu.layer,
+            queue: &gpu.queue,
+            device: &gpu.device,
+            at: self.at,
+            drawn: [left + x, top + y, right + x, bottom + y],
+        })
+    }
+
     /// Start blending what shows into `frame`, a buffer of a frame it's
     /// over, P010 if `ten_bit`, else NV12: the blend running, if anything's
     /// drawn to blend.
@@ -285,13 +313,22 @@ impl Layer {
         {
             blend.done().map_err(Error::Encode)?;
         }
-        copy(&buffer, frames.ten_bit(), |plane, row, bytes| {
-            let (data, stride) = ffmpeg_safe::plane_mut(frame, plane)?;
-            let to = data.get_mut(row * stride..)?.get_mut(..bytes.len())?;
-            to.copy_from_slice(bytes);
-            Some(())
-        })
+        frames.read(&buffer, frame)
     }
+}
+
+/// What shows over a frame, for a pass of its own to blend in: the layer
+/// (`Gpu`'s), on its device, and the queue its draws run on, which the
+/// pass runs on so the next draw waits for it.
+pub(crate) struct Over<'a> {
+    pub texture: &'a TextureRef,
+    pub queue: &'a CommandQueueRef,
+    pub device: &'a DeviceRef,
+    /// Its top left in the frame, even.
+    pub at: (u32, u32),
+    /// The bounds of what's drawn in the frame: its left, top, right and
+    /// bottom.
+    pub drawn: [u32; 4],
 }
 
 /// The layer being blended into a frame's pixel buffer on the GPU, which

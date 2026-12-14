@@ -19,6 +19,7 @@ members = [".", "crates/*"]
 # What more than one of them uses, declared once: each takes it with
 # `{ workspace = true }`, adding the features and `optional` it needs.
 [workspace.dependencies]
+anyhow = "1"
 clap = "4"
 core-foundation = "0.10"
 core-video = { version = "0.4", features = ["metal"] }
@@ -38,6 +39,7 @@ image = { version = "0.25", default-features = false }
 libc = "0.2"
 log = "0.4"
 metal = "0.29"
+parking_lot = "0.12"
 plist = "1"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
@@ -46,6 +48,7 @@ sha2 = "0.10"
 socket2 = "0.6"
 url = "2.5.9"
 # The crates beside Plays that others use.
+decoders = { path = "crates/decoders" }
 ffmpeg-link = { path = "crates/ffmpeg-link" }
 ffmpeg-safe = { path = "crates/ffmpeg-safe" }
 filters = { path = "crates/filters" }
@@ -67,7 +70,7 @@ undocumented_unsafe_blocks = "warn"
 workspace = true
 
 [dependencies]
-anyhow = "1"
+anyhow = { workspace = true }
 # The command line's subcommands, options and help (`src/cli`), and the
 # scripts that complete them in bash, zsh, fish and Nushell (`completions`).
 clap = { workspace = true, features = ["derive", "string"] }
@@ -89,6 +92,8 @@ filters = { workspace = true }
 full_moon = { version = "3.1", default-features = false, features = ["lua54"] }
 # HDR's light and Dolby Vision's reshaping, shared with the stream server.
 hdr = { workspace = true }
+# Video decoded on the GPU, and the pool of its decoders.
+decoders = { workspace = true }
 gpui = { workspace = true }
 # JPEG for screenshots; PNG goes straight through `png`, which can tag HDR.
 image = { workspace = true, features = ["jpeg"] }
@@ -99,7 +104,7 @@ log = { workspace = true }
 # The Lua scripts `plays do` runs: Lua 5.4, built in, its values to and
 # from JSON.
 mlua = { version = "0.12", features = ["lua54", "vendored", "serialize"] }
-parking_lot = "0.12"
+parking_lot = { workspace = true }
 png = "0.18"
 # The threads converting pictures on the CPU share out each frame's rows;
 # the version gpui already builds.

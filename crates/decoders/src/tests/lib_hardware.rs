@@ -9,7 +9,7 @@ use super::*;
 
 #[test]
 fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
-    let Some(frames) = gpu_frames() else {
+    let Some(frames) = gpu_frames(&crate::testing::clip()) else {
         skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
         return;
     };
@@ -43,7 +43,7 @@ fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
 
 #[test]
 fn a_frame_holds_room_for_a_gpu_frame_of_its_size_and_format_alone() {
-    let Some(frames) = gpu_frames() else {
+    let Some(frames) = gpu_frames(&crate::testing::clip()) else {
         skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
         return;
     };
@@ -82,11 +82,10 @@ fn a_frame_holds_room_for_a_gpu_frame_of_its_size_and_format_alone() {
     );
 }
 
-/// Frames of H.264 decoded on the GPU, as many as it has; none where
-/// nothing here decodes it, as in a container with no GPU.
-fn gpu_frames() -> Option<Vec<frame::Video>> {
-    let path = crate::testing::fixture("clip.mp4");
-    let mut input = ffmpeg_safe::input_file(&path).unwrap();
+/// Frames of the H.264 file at `path` decoded on the GPU, as many as it
+/// has; none where nothing here decodes it, as in a container with no GPU.
+pub(super) fn gpu_frames(path: &std::path::Path) -> Option<Vec<frame::Video>> {
+    let mut input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
     let index = stream.index();
     let mut context = codec::context::Context::from_parameters(stream.parameters()).unwrap();
@@ -109,7 +108,7 @@ fn gpu_frames() -> Option<Vec<frame::Video>> {
 }
 
 /// A frame in memory's two planes, as NV12's are, row by row.
-fn rows(frame: &frame::Video) -> Vec<Vec<u8>> {
+pub(super) fn rows(frame: &frame::Video) -> Vec<Vec<u8>> {
     let width = frame.width() as usize;
     (0..2)
         .flat_map(|index| {

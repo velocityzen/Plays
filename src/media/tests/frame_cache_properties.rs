@@ -27,14 +27,19 @@ fn frames_kept_add_up_to_no_more_than_the_bound(tc: TestCase) {
             0 => {
                 // Where a seek after any before went: kept if it fits.
                 seek += 1;
-                let again = cache.kept.lock().frames.contains_key(&Time(pts));
-                let keeper = Keeper { seek, around: pts };
+                let again = cache.kept.lock().frames.contains_key(&(0, Time(pts)));
+                let keeper = Keeper {
+                    taker: 0,
+                    seek,
+                    around: pts,
+                };
                 let kept = cache.keep(made(0), decoded(pts, None, bytes), keeper);
                 let fits = (again || bytes <= bound) && open == 0;
                 assert_eq!(kept, fits, "the playhead's frame is kept if it fits, or is");
             }
             1 => {
                 let keeper = Keeper {
+                    taker: 0,
                     seek: seek - back.min(seek),
                     around: f64::from(around) / 16.0,
                 };
@@ -84,6 +89,7 @@ fn a_run_kept_is_found_as_an_exact_seek_finds_it(tc: TestCase) {
             made(0),
             frame,
             Keeper {
+                taker: 0,
                 seek: 1,
                 around: 0.0
             }

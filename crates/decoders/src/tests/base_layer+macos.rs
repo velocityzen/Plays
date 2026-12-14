@@ -2,7 +2,7 @@ use super::*;
 
 /// Ten frames of HEVC with alpha, as VideoToolbox makes it: a second
 /// layer, its parameter sets in the `hvcC` and its slices in every packet.
-pub(in crate::media::decoder) fn two_layer_media() -> std::path::PathBuf {
+fn two_layer_media() -> std::path::PathBuf {
     media(
         "ten-frames-hevc-alpha.mp4",
         &[

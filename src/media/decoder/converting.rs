@@ -83,6 +83,9 @@ impl Keep {
 pub(super) struct Converting {
     control: Arc<Control>,
     thread: Option<JoinHandle<()>>,
+    /// Told each time one waits for the picture being made, for tests.
+    #[cfg(test)]
+    shared: Arc<Shared>,
 }
 
 #[derive(Default)]
@@ -113,6 +116,8 @@ impl Converting {
         let control = Arc::new(Control::default());
         let tone = picture::followed();
         let thread_control = control.clone();
+        #[cfg(test)]
+        let told = shared.clone();
         let own_name = name.to_owned();
         let spawned = thread::Builder::new()
             .name(format!("convert {name}"))
@@ -131,6 +136,8 @@ impl Converting {
             Ok(thread) => Some(Self {
                 control,
                 thread: Some(thread),
+                #[cfg(test)]
+                shared: told,
             }),
             Err(err) => {
                 log::warn!("{name}: couldn't start converting frames apart: {err}");
@@ -144,6 +151,10 @@ impl Converting {
     /// where it came from.
     pub(super) fn convert(&self, job: Job) -> bool {
         let mut slot = self.control.slot.lock();
+        #[cfg(test)]
+        if slot.busy && !slot.gone {
+            self.shared.waited_for_converting();
+        }
         while slot.busy && !slot.gone {
             self.control.changed.wait(&mut slot);
         }
@@ -160,6 +171,10 @@ impl Converting {
     /// or let go of.
     pub(super) fn wait(&self) {
         let mut slot = self.control.slot.lock();
+        #[cfg(test)]
+        if slot.busy && !slot.gone {
+            self.shared.waited_for_converting();
+        }
         while slot.busy && !slot.gone {
             self.control.changed.wait(&mut slot);
         }

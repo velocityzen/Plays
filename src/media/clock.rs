@@ -19,14 +19,27 @@ struct Inner {
     anchor: Option<Instant>,
     /// Media seconds a second: 1 at the media's own speed.
     rate: f64,
+    /// The moment it stays at, as though no time passed after, for tests
+    /// that mustn't hang on how long they take.
+    #[cfg(test)]
+    still: Option<Instant>,
 }
 
 impl Inner {
     fn now(&self) -> f64 {
         match self.anchor {
-            Some(anchor) => self.at(anchor, Instant::now()),
+            Some(anchor) => self.at(anchor, self.instant()),
             None => self.base,
         }
+    }
+
+    /// Now, on the system clock.
+    fn instant(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(still) = self.still {
+            return still;
+        }
+        Instant::now()
     }
 
     /// Media time at `at`, running from `anchor`.
@@ -47,12 +60,22 @@ impl Clock {
                 base: 0.0,
                 anchor: None,
                 rate: 1.0,
+                #[cfg(test)]
+                still: None,
             }),
         }
     }
 
     pub fn now(&self) -> f64 {
         self.inner.lock().now()
+    }
+
+    /// Stay at this moment from now on, as though no time passed: it
+    /// reads where it's set, running or not, at the rate it runs.
+    #[cfg(test)]
+    pub fn stand_still(&self) {
+        let mut inner = self.inner.lock();
+        inner.still = Some(Instant::now());
     }
 
     /// `now`, unless another thread has the clock this moment: for the
@@ -64,7 +87,7 @@ impl Clock {
     pub fn start(&self) {
         let mut inner = self.inner.lock();
         if inner.anchor.is_none() {
-            inner.anchor = Some(Instant::now());
+            inner.anchor = Some(inner.instant());
         }
     }
 
@@ -81,7 +104,8 @@ impl Clock {
 
     /// The time it reads `wait` from now, running on as it is.
     pub fn after(&self, wait: Duration) -> f64 {
-        self.at(Instant::now() + wait)
+        let now = self.inner.lock().instant();
+        self.at(now + wait)
     }
 
     /// The time it reads at `at`, running on as it is; what it read when
@@ -111,7 +135,7 @@ impl Clock {
         let mut inner = self.inner.lock();
         inner.base = inner.now();
         if inner.anchor.is_some() {
-            inner.anchor = Some(Instant::now());
+            inner.anchor = Some(inner.instant());
         }
         inner.rate = rate;
     }
@@ -120,7 +144,7 @@ impl Clock {
         let mut inner = self.inner.lock();
         inner.base = time;
         if inner.anchor.is_some() {
-            inner.anchor = Some(Instant::now());
+            inner.anchor = Some(inner.instant());
         }
     }
 

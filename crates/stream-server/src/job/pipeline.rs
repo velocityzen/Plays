@@ -3,7 +3,6 @@
 
 mod work;
 
-use std::mem;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
@@ -11,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use decoders::decoding::{Decoding, Job, Out as Decoded};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, ffi, frame};
 use ffmpeg_next as ffmpeg;
@@ -20,13 +20,12 @@ use network::lock;
 
 use super::{Broken, EPSILON, Keys, Mark, Media, Out, Start};
 use crate::Error;
-use crate::adjust::{self, Adjustments};
 use crate::encode::{AudioEncoder, VideoEncoder};
 use crate::media;
 use crate::mux::Muxer;
 use crate::segments::{Domain, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
-use work::{VideoWork, Work, audio_work, video_work};
+use work::{PACKETS_AHEAD, Stopped, VideoWork, Work, audio_work, video_work};
 
 /// Reads that fail partway, for the tests: a source's location, and how
 /// many packets the next job reading it gets before its reads fail as a
@@ -55,6 +54,9 @@ pub(super) struct Pipeline {
     /// Seconds subtitles drawn in show after their times, and what their
     /// times are multiplied by first.
     subtitles: (f64, f64),
+    /// The latest time a packet read decodes at, in seconds: as packets
+    /// are interleaved by it, every subtitle due before it is read.
+    read_to: f64,
     /// Packets read before reads fail, from `BREAKS`.
     #[cfg(test)]
     reads_left: Option<usize>,
@@ -193,6 +195,7 @@ impl Pipeline {
             lengths: Lengths::new(count),
             times: vec![0.0; count],
             subtitles: (media.subtitle_delay, media.subtitle_speed),
+            read_to: f64::NEG_INFINITY,
             #[cfg(test)]
             reads_left: {
                 let location = media.source.location();
@@ -243,6 +246,12 @@ impl Pipeline {
             },
         }
         let index = packet.stream();
+        if let Some(stream) = self.input.stream(index)
+            && let Some(time) = packet.dts().or(packet.pts())
+        {
+            let time = time as f64 * f64::from(stream.time_base());
+            self.read_to = self.read_to.max(time);
+        }
         for track in &mut self.tracks {
             if let Work::Video(VideoWork {
                 overlay: Some(overlay),
@@ -285,7 +294,7 @@ impl Pipeline {
             ..
         } = &mut self.tracks[track];
         let (output, time_base, shift) = (*output, *time_base, *shift);
-        let subtitles = self.subtitles;
+        let subtitles = (self.subtitles, self.read_to);
         match work {
             Work::CopyVideo {
                 started,
@@ -353,11 +362,12 @@ fn reencode_video(
     video: &mut VideoWork,
     packet: Option<Packet>,
     time_base: f64,
-    (delay, speed): (f64, f64),
+    ((delay, speed), read_to): ((f64, f64), f64),
     made: &mut Vec<Made>,
 ) -> Result<(), Error> {
     let VideoWork {
-        decoder,
+        decoding,
+        stopped,
         filter,
         by_field,
         encoder,
@@ -366,31 +376,47 @@ fn reencode_video(
         first,
         last,
         overlay,
+        held,
         text,
         adjustments,
         fitted,
     } = video;
     let end = packet.is_none();
-    send(decoder, packet.as_ref(), "video");
     // Each frame to encode, and when it shows in ticks of `time_base`.
     let mut frames = Vec::new();
-    let mut decoded = frame::Video::empty();
-    while decoder.receive_frame(&mut decoded).is_ok() {
+    for decoded in decoded(decoding, stopped, packet)? {
         let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
             continue;
         };
         match filter {
             // Frames before `from` too, a field made from those either side.
             Some(filter) => frames.extend(filtered(filter.push(&decoded, ts as f64))),
-            None => frames.push((mem::replace(&mut decoded, frame::Video::empty()), ts as f64)),
+            None => frames.push((decoded, ts as f64)),
         }
     }
     if end && let Some(filter) = filter {
         frames.extend(filtered(filter.finish()));
     }
+    // The source's own bitmap subtitles are taken as it's read, after the
+    // frames they show on where those decoded at once.
+    if overlay
+        .as_ref()
+        .is_some_and(|overlay| overlay.stream().is_some())
+    {
+        held.extend(frames);
+        let cues: Vec<f64> = (held.iter())
+            .map(|(_, at)| (at * time_base - delay) / speed)
+            .collect();
+        let ready = if end {
+            cues.len()
+        } else {
+            drawable(&cues, read_to)
+        };
+        frames = held.drain(..ready).collect();
+    }
     // A field's time is half a tick of the stream's, a tick of the encoder's.
     let ticks = if *by_field { 2.0 } else { 1.0 };
-    for (mut frame, at) in frames {
+    for (frame, at) in frames {
         let time = at * time_base;
         if time < *from - EPSILON {
             continue;
@@ -402,7 +428,7 @@ fn reencode_video(
             _ => ts,
         };
         *last = Some(pts);
-        let frame = prepared(encoder, &mut frame, adjustments.as_ref(), *fitted)?;
+        let frame = encoder.prepare(frame, adjustments.as_ref(), *fitted)?;
         // Where the subtitles are on their own timeline.
         let cue_time = (time - delay) / speed;
         if let Some(overlay) = overlay {
@@ -420,6 +446,64 @@ fn reencode_video(
         drain_video(encoder, made);
     }
     Ok(())
+}
+
+/// The frames `decoding` decoded by the time it's given `packet`, waiting
+/// only while it has `PACKETS_AHEAD` waiting; or, with `None`, all the
+/// rest, once it decoded them. An error says why it stopped, where it did.
+fn decoded(
+    decoding: &Decoding,
+    stopped: &Stopped,
+    packet: Option<Packet>,
+) -> Result<Vec<frame::Video>, Error> {
+    let mut frames = Vec::new();
+    let mut keep = |out| {
+        if let Decoded::Frame(frame) = out {
+            frames.push(frame);
+        }
+    };
+    let Some(packet) = packet else {
+        if !decoding.give(Job::End) {
+            return Err(stopped.error());
+        }
+        loop {
+            match decoding.next_out() {
+                Some(Decoded::Ended) => return Ok(frames),
+                Some(out) => keep(out),
+                None => return Err(stopped.error()),
+            }
+        }
+    };
+    let left_out = false;
+    if !decoding.give(Job::Packet { packet, left_out }) {
+        return Err(stopped.error());
+    }
+    while decoding.waiting() >= PACKETS_AHEAD {
+        match decoding.next_out() {
+            Some(out) => keep(out),
+            None if decoding.gone() => return Err(stopped.error()),
+            None => break,
+        }
+    }
+    while let Some(out) = decoding.take() {
+        keep(out);
+    }
+    Ok(frames)
+}
+
+/// Frames held for their subtitles at most: those past it are drawn with
+/// the subtitles taken by then.
+const HELD_MAX: usize = 16;
+
+/// How many frames held, first to last, are drawn with the source read to
+/// `read_to`, given their `cues`, their times on the subtitles' timeline:
+/// each before it, whose subtitles are all read, and the oldest past
+/// `HELD_MAX`.
+fn drawable(cues: &[f64], read_to: f64) -> usize {
+    let read = (cues.iter())
+        .position(|cue| *cue >= read_to)
+        .unwrap_or(cues.len());
+    read.max(cues.len().saturating_sub(HELD_MAX))
 }
 
 /// The frames `made` by a filter, each with when it shows.
@@ -466,32 +550,6 @@ fn copy_video(
         in_domain.filter(|_| key),
         packet,
     ))
-}
-
-/// `decoded` as `encoder` takes it: at its size and in its format, with
-/// `adjustments` done, and where it's `fitted`, there, black around it.
-fn prepared(
-    encoder: &mut VideoEncoder,
-    decoded: &mut frame::Video,
-    adjustments: Option<&Adjustments>,
-    fitted: Option<[u32; 4]>,
-) -> Result<frame::Video, Error> {
-    let size = encoder.size();
-    let [left, top, width, height] = fitted.unwrap_or([0, 0, size.0, size.1]);
-    let frame = match adjustments {
-        None if fitted.is_none() => return encoder.scale(decoded),
-        None => encoder.scale_to(decoded, width, height)?,
-        Some(adjustments) => {
-            adjust::crop(decoded, adjustments);
-            let (width, height) = adjust::before_turning(adjustments, width, height);
-            let scaled = encoder.scale_to(decoded, width, height)?;
-            adjust::finish(scaled, adjustments)
-        }
-    };
-    Ok(match fitted {
-        Some(_) => adjust::pad(&frame, size, (left, top)),
-        None => frame,
-    })
 }
 
 /// A copied sound packet to pass on, `shift` seconds later, from `from`

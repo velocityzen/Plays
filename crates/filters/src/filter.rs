@@ -18,6 +18,8 @@ mod os;
 use crate::layout;
 use crate::{Deblock, Filters};
 use os::{Gpu, Planes};
+#[cfg(target_os = "macos")]
+pub use os::{buffer_layout, pixel_buffer};
 
 /// A frame filtered, and when it shows.
 pub struct Filtered {

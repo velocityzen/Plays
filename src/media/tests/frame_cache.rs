@@ -37,7 +37,11 @@ pub(crate) fn decoded(pts: f64, after: Option<f64>, bytes: usize) -> Decoded {
 
 /// For the playhead at `around` after seek `seek`.
 fn at(seek: u64, around: f64) -> Keeper {
-    Keeper { seek, around }
+    Keeper {
+        taker: 0,
+        seek,
+        around,
+    }
 }
 
 /// A cache of `frames` frames' worth of 400 bytes, open for `made(0)`.
@@ -256,4 +260,127 @@ fn a_skip_before_any_keyframe_known_isnt_landed() {
         cache.land(made(0), 2.5, true, 1).is_none(),
         "the next unknown"
     );
+}
+
+/// Files of their own, shared as `sharing` says.
+fn files(sharing: Sharing) -> &'static Files {
+    Box::leak(Box::new(Files::new(sharing)))
+}
+
+/// For `taker`'s playhead at `around` after its seek `seek`.
+fn of(taker: u64, seek: u64, around: f64) -> Keeper {
+    Keeper {
+        taker,
+        seek,
+        around,
+    }
+}
+
+#[test]
+fn players_of_one_file_share_its_cache_its_bound_growing_with_them() {
+    let files = files(Sharing::SHARED);
+    let one = files.join(Some("a".into()));
+    let two = files.join(Some("a".into()));
+    let other = files.join(Some("b".into()));
+    assert!(Arc::ptr_eq(&one.cache, &two.cache));
+    assert!(!Arc::ptr_eq(&one.cache, &other.cache), "another file's");
+    assert_ne!(one.taker, two.taker);
+    assert_eq!(one.cache.usage().1, 2 * CACHE_BYTES);
+    assert_eq!(other.cache.usage().1, CACHE_BYTES);
+    drop(two);
+    assert_eq!(one.cache.usage().1, CACHE_BYTES, "shrunk back");
+    drop((one, other));
+    assert_eq!(files.len(), 0, "let go of with its last player");
+    let again = files.join(Some("a".into()));
+    assert_eq!(again.cache.usage(), (0, CACHE_BYTES), "afresh");
+}
+
+#[test]
+fn apart_or_for_a_stream_each_player_has_a_cache_of_its_own() {
+    let shared = files(Sharing::SHARED);
+    let (a, b) = (shared.join(None), shared.join(None));
+    assert!(!Arc::ptr_eq(&a.cache, &b.cache), "a stream's");
+    let apart = files(Sharing::APART);
+    let (a, b) = (apart.join(Some("a".into())), apart.join(Some("a".into())));
+    assert!(!Arc::ptr_eq(&a.cache, &b.cache));
+    assert_eq!(apart.len(), 0);
+}
+
+#[test]
+fn each_player_after_the_first_adds_as_its_growth_says() {
+    assert_eq!(Growth::Each.bound(3), 3 * CACHE_BYTES);
+    assert_eq!(Growth::Half.bound(3), 2 * CACHE_BYTES);
+    assert_eq!(Growth::Fixed.bound(3), CACHE_BYTES);
+    assert_eq!(Growth::Each.bound(0), CACHE_BYTES, "never less than one's");
+}
+
+#[test]
+fn closed_it_lets_go_of_every_takers_frames_till_one_opens_it() {
+    let cache = FrameCache::new(8 * 400);
+    cache.open_for(1, made(0));
+    cache.open_for(2, made(0));
+    assert!(cache.keep(made(0), decoded(1.0, None, 400), of(1, 1, 1.0)));
+    cache.close();
+    assert!(cache.is_empty() && !cache.takes());
+    assert!(!cache.keep(made(0), decoded(1.0, None, 400), of(2, 1, 1.0)));
+    cache.open_for(2, made(0));
+    assert!(cache.keep(made(0), decoded(1.0, None, 400), of(2, 1, 1.0)));
+}
+
+#[test]
+fn takers_find_each_others_frames_kept_while_any_takes_them() {
+    let cache = FrameCache::new(8 * 400);
+    cache.open_for(1, made(0));
+    cache.open_for(2, made(0));
+    assert!(cache.keep(made(0), decoded(1.0, None, 400), of(1, 1, 1.0)));
+    let found = cache.find_for(2, made(0), 1.01, 1);
+    assert_eq!(found.map(|found| found.pts), Some(1.0), "the other's");
+    cache.close_for(1);
+    assert!(cache.has(made(0), 1.01), "taken still");
+    cache.close_for(2);
+    assert!(cache.is_empty(), "taken by none");
+}
+
+#[test]
+fn past_its_bound_a_takers_frames_of_its_earlier_seeks_go_before_anothers() {
+    let cache = FrameCache::new(4 * 400);
+    cache.open_for(1, made(0));
+    cache.open_for(2, made(0));
+    for (taker, around) in [(1, 1.0), (2, 5.0)] {
+        assert!(cache.keep(made(0), decoded(around, None, 400), of(taker, 1, around)));
+        let next = around + FRAME;
+        assert!(cache.keep(
+            made(0),
+            decoded(next, Some(around), 400),
+            of(taker, 1, around)
+        ));
+    }
+    // Taker 2 seeks on: room made of its own frames, the further first.
+    assert!(cache.keep(made(0), decoded(9.0, None, 400), of(2, 2, 9.0)));
+    assert!(cache.has(made(0), 1.0) && cache.has(made(0), 1.0 + FRAME));
+    assert!(cache.has(made(0), 5.0) && !cache.has(made(0), 5.0 + FRAME));
+    // Gone, taker 1's go first.
+    cache.close_for(1);
+    assert!(cache.keep(made(0), decoded(9.0 + FRAME, Some(9.0), 400), of(2, 2, 9.0)));
+    assert_eq!(cache.len(), 4);
+    assert!(cache.has(made(0), 5.0), "taker 2's earlier seek's");
+    assert!(!cache.has(made(0), 1.0) || !cache.has(made(0), 1.0 + FRAME));
+}
+
+#[test]
+fn a_preview_peeks_at_a_frame_of_its_pick_however_its_made() {
+    let cache = FrameCache::new(8 * 400);
+    let other = Made {
+        look: Look {
+            gamma: [2.2, 2.2],
+            ..made(0).look
+        },
+        ..made(0)
+    };
+    cache.open_for(1, other);
+    assert!(cache.keep(other, decoded(1.0, None, 400), of(1, 1, 1.0)));
+    let (found, till) = cache.peek(0, 1.01).unwrap();
+    assert_eq!((found.pts, till), (1.0, 1.0 + FRAME));
+    assert!(cache.peek(1, 1.01).is_none(), "another pick");
+    assert!(cache.peek(0, 3.0).is_none(), "none kept there");
 }

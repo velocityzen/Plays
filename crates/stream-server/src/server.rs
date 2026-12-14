@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
+use decoders::pool::{self, Pool};
 use filters::Filters;
 use network::lock;
 
@@ -75,6 +76,11 @@ pub struct CastRequest {
     /// show them as here, or always, if it says so. Without it, they're
     /// served beside it.
     pub text: Option<TextDrawing>,
+    /// The pool the video's decoders come from and go back to, where it's
+    /// re-encoded: decoded on the GPU wherever it can be, else in
+    /// software. The player's, for casting to share decoders and room on
+    /// the GPU with playback.
+    pub decoders: &'static Pool,
 }
 
 impl CastRequest {
@@ -94,6 +100,7 @@ impl CastRequest {
             tone: ToneMapping::default(),
             filters: Filters::default(),
             text: None,
+            decoders: pool::keeping_none(),
         }
     }
 }
@@ -248,6 +255,7 @@ impl Server {
             hvcc,
             text,
             subtitle_style,
+            decoders: request.decoders,
         });
         let output = match (media.plan.delivery, cuts) {
             (Delivery::Direct, _) => Output::Direct,

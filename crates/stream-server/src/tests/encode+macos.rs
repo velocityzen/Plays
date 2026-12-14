@@ -148,7 +148,9 @@ fn encodes_every_frame_while_subtitles_are_blended_in() {
                 .0
                 .fill(value);
         }
-        encoder.encode(frame, pts, pts == 0).unwrap();
+        encoder
+            .encode(Prepared::Frame(frame), pts, pts == 0)
+            .unwrap();
         drain(&mut encoder);
     }
     encoder.send_eof().unwrap();

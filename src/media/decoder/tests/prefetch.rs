@@ -1,8 +1,5 @@
-use std::time::{Duration, Instant};
-
 use super::*;
 use crate::media::filtering::SharedFilters;
-use crate::media::tests::wait_until;
 use crate::testing::fixture;
 
 /// How its frames are made, as a player with no tone mapping or track
@@ -18,6 +15,7 @@ fn made() -> Made {
 fn around(time: f64, end: f64) -> Around {
     Around {
         time,
+        taker: 0,
         seek: 1,
         stream: 0,
         made: made(),
@@ -40,22 +38,10 @@ fn prefetching(name: &str, bound: usize) -> (Prefetch, Arc<FrameCache>) {
     (prefetch, cache)
 }
 
-/// Wait till it has nothing more to do, and has done something.
-#[track_caller]
+/// Wait till it has nothing more to do, having done something.
 fn settled(prefetch: &Prefetch, cache: &FrameCache) {
-    let mut quiet = None;
-    let settled = wait_until(Duration::from_secs(20), || {
-        if prefetch.is_busy() || cache.taken() == 0 {
-            quiet = None;
-            return false;
-        }
-        let since = quiet.get_or_insert((Instant::now(), cache.taken()));
-        if since.1 != cache.taken() {
-            *since = (Instant::now(), cache.taken());
-        }
-        since.0.elapsed() > Duration::from_millis(300)
-    });
-    assert!(settled, "still prefetching, {} frames kept", cache.len());
+    prefetch.until_idle();
+    assert!(cache.taken() > 0, "nothing kept");
 }
 
 #[test]
@@ -107,14 +93,16 @@ fn the_keyframes_a_skip_lands_on_are_walked_to_outward() {
 fn it_gives_way_at_once() {
     let (prefetch, cache) = prefetching("clip-one-key.mp4", usize::MAX);
     prefetch.want(Some(around(3.0, 6.0)));
-    assert!(wait_until(Duration::from_secs(20), || prefetch.is_busy()));
+    prefetch.until(|| prefetch.is_busy());
     prefetch.want(None);
-    // Within a frame's decoding.
-    let stopped = wait_until(Duration::from_millis(100), || !prefetch.is_busy());
-    assert!(stopped);
     let taken = cache.taken();
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(cache.taken(), taken, "it keeps nothing more");
+    prefetch.until_idle();
+    // The frame it was decoding, at most.
+    assert!(
+        cache.taken() <= taken + 1,
+        "{} kept after",
+        cache.taken() - taken
+    );
 }
 
 #[test]
@@ -125,7 +113,7 @@ fn another_playhead_whose_frames_are_kept_decodes_nothing_more() {
     let kept = cache.len();
     // A frame on: nothing more to do there.
     prefetch.want(Some(around(3.04, 6.0)));
-    std::thread::sleep(Duration::from_millis(200));
+    prefetch.until_idle();
     assert_eq!(cache.len(), kept);
 }
 
@@ -177,19 +165,20 @@ fn frames_made_otherwise_than_the_cache_takes_arent_kept() {
     let mut other = around(0.5, 2.0);
     other.made.pick = 1;
     prefetch.want(Some(other));
-    std::thread::sleep(Duration::from_millis(300));
+    // It stopped, refused.
+    prefetch.until_idle();
     assert!(cache.is_empty());
-    assert!(!prefetch.is_busy(), "it stopped, refused");
 }
 
 #[test]
 fn let_go_of_it_stops_and_lets_go_of_the_cache() {
     let (prefetch, cache) = prefetching("clip-one-key.mp4", usize::MAX);
     prefetch.want(Some(around(3.0, 6.0)));
-    assert!(wait_until(Duration::from_secs(20), || prefetch.is_busy()));
+    prefetch.until(|| prefetch.is_busy());
+    let control = prefetch.control.clone();
     drop(prefetch);
-    let gone = wait_until(Duration::from_secs(2), || Arc::strong_count(&cache) == 1);
-    assert!(gone, "the thread let go of it");
+    // The thread let go of it.
+    control.news.until(|| Arc::strong_count(&cache) == 1);
 }
 
 #[test]
@@ -260,6 +249,7 @@ fn a_plan_fills_the_nearer_side_first_within_the_media() {
             made(),
             decoded,
             Keeper {
+                taker: 0,
                 seek: 1,
                 around: 3.0,
             }

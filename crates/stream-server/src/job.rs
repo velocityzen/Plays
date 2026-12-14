@@ -17,6 +17,7 @@ mod vod;
 use std::sync::{Condvar, MutexGuard};
 use std::time::{Duration, Instant};
 
+use decoders::pool::Pool;
 use ffmpeg::Packet;
 use ffmpeg_next as ffmpeg;
 use subtitles::SubtitleStyle;
@@ -68,6 +69,8 @@ pub(crate) struct Media {
     /// How subtitles drawn in go, as the app has them: bitmaps at the
     /// bottom rise to where its text at the bottom goes.
     pub subtitle_style: SubtitleStyle,
+    /// The pool the video's decoders come from, where it's re-encoded.
+    pub decoders: &'static Pool,
 }
 
 /// Wait for `changed` to be rung, until `deadline` at the most; past it,

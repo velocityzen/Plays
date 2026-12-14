@@ -7,11 +7,11 @@
 use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
-use super::base_layer::{Framing, layer, units};
+use crate::base_layer::{Framing, layer, units};
 
 /// Tells which of a stream's keyframes start afresh.
 #[derive(Debug)]
-pub(super) struct Keyframes {
+pub struct Keyframes {
     codec: Codec,
     framing: Framing,
 }
@@ -37,7 +37,7 @@ const CLOSED: std::ops::RangeInclusive<u8> = 16..=20;
 
 impl Keyframes {
     /// For an H.264 or HEVC stream; `None` for any other.
-    pub(super) fn of(parameters: &codec::Parameters) -> Option<Self> {
+    pub fn of(parameters: &codec::Parameters) -> Option<Self> {
         let extradata = ffmpeg_safe::extradata(parameters);
         let (codec, framing) = match parameters.id() {
             codec::Id::H264 => (Codec::H264, Framing::of_avc(extradata)),
@@ -51,7 +51,7 @@ impl Keyframes {
     /// passed over: an H.264 IDR, or an HEVC IRAP; by the kind of its first
     /// slice, of its base layer. Not a packet with no slice, or one that
     /// can't be read.
-    pub(super) fn starts_afresh(&self, packet: &[u8]) -> bool {
+    pub fn starts_afresh(&self, packet: &[u8]) -> bool {
         units(packet, self.framing)
             .and_then(|units| units.iter().find_map(|unit| self.slice(unit)))
             .is_some_and(|kind| match self.codec {
@@ -65,7 +65,7 @@ impl Keyframes {
     /// so a decoder that's decoded none of those decodes and shows all
     /// it should from there. An H.264 IDR, or an HEVC IDR or BLA; by the
     /// kind of its first slice, of its base layer.
-    pub(super) fn closes(&self, packet: &[u8]) -> bool {
+    pub fn closes(&self, packet: &[u8]) -> bool {
         units(packet, self.framing)
             .and_then(|units| units.iter().find_map(|unit| self.slice(unit)))
             .is_some_and(|kind| match self.codec {
@@ -80,7 +80,7 @@ impl Keyframes {
     /// non-reference one (a kind under 16 and even), which FFmpeg passes
     /// over there (`Discard::NonReference`); by its first slice, of its
     /// base layer. One with no slice, or that can't be read, may be.
-    pub(super) fn referred_to(&self, packet: &[u8]) -> bool {
+    pub fn referred_to(&self, packet: &[u8]) -> bool {
         let Some((kind, &header)) = units(packet, self.framing).and_then(|units| {
             (units.iter()).find_map(|unit| Some((self.slice(unit)?, unit.first()?)))
         }) else {

@@ -19,6 +19,14 @@ pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
     of_frame(&read, keep_hdr)
 }
 
+/// `frame`'s samples, as `still::read_back` says.
+pub fn read_back(frame: &Frame) -> Result<Option<frame::Video>> {
+    if frame.reshaping().is_some() {
+        return Ok(None);
+    }
+    frame.read().map(Some)
+}
+
 /// Dolby Vision read back as decoded, its reshaping apart: kept, or tone
 /// mapped for an SDR screen as a player shows it, by its own curve for the
 /// shot where it's shown so.

@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::files::test_folder;
+use crate::testing::News;
 
 /// As much as Plays records by default.
 pub(super) const CAPACITY: u64 = 2 * 1024 * 1024 * 1024;
@@ -50,6 +51,17 @@ pub(super) fn of(packet: &Packet) -> impl PartialEq + std::fmt::Debug + use<> {
 
 fn never() -> bool {
     false
+}
+
+/// A reader's stop, never stopping, rung each time the reader looks at it:
+/// as each read starts, and again as it waits.
+fn asked() -> (Arc<News>, impl Fn() -> bool + Send + 'static) {
+    let news = Arc::new(News::default());
+    let asking = news.clone();
+    (news, move || {
+        asking.ring();
+        false
+    })
 }
 
 /// `millis` in seconds, as a packet's time is.
@@ -353,10 +365,12 @@ fn going_live_goes_to_the_newest_keyframe() {
 #[test]
 fn going_live_with_no_keyframe_of_the_stream_waits_for_its_next() {
     let mut recorder = recording("timeshift-live-later", CAPACITY);
-    let mut reader = recorder.reader(never);
+    let (asked, asking) = asked();
+    let mut reader = recorder.reader(asking);
     assert!(recorder.record(&packet(1, 0, true, b"")).unwrap());
     let recording = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
+        // Past the sound's, at the end.
+        asked.until(|| asked.seen() >= 2);
         assert!(recorder.record(&packet(0, 40, false, b"")).unwrap());
         assert!(recorder.record(&packet(0, 80, true, b"")).unwrap());
         recorder
@@ -370,11 +384,14 @@ fn going_live_with_no_keyframe_of_the_stream_waits_for_its_next() {
 #[test]
 fn a_read_at_the_end_waits_for_more_till_it_ends() {
     let mut recorder = recording("timeshift-wait", CAPACITY);
-    let mut reader = recorder.reader(never);
+    let (asked, asking) = asked();
+    let mut reader = recorder.reader(asking);
     let recording = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
+        // At the end, and at the end again once that's read.
+        asked.until(|| asked.seen() >= 1);
+        let before = asked.seen();
         assert!(recorder.record(&packet(0, 0, true, b"")).unwrap());
-        thread::sleep(Duration::from_millis(50));
+        asked.until(|| asked.seen() >= before + 2);
         recorder.end(ffmpeg::Error::Bug);
     });
     assert_eq!(next_time(&mut reader), Some(0));
@@ -404,12 +421,17 @@ fn a_read_gives_up_as_it_is_told_to() {
     stop.store(false, Ordering::Relaxed);
     assert_eq!(next_time(&mut reader), Some(0), "it was kept");
     let stop = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(News::default());
     let mut waiting = {
-        let stop = stop.clone();
-        recorder.reader(move || stop.load(Ordering::Relaxed))
+        let (stop, asked) = (stop.clone(), asked.clone());
+        recorder.reader(move || {
+            asked.ring();
+            stop.load(Ordering::Relaxed)
+        })
     };
     let stopping = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
+        // The second read, at the end, under way.
+        asked.until(|| asked.seen() >= 2);
         stop.store(true, Ordering::Relaxed);
     });
     waiting.read().unwrap();

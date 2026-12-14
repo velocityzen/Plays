@@ -14,13 +14,13 @@ use ffmpeg_next as ffmpeg;
 
 /// Keeps a stream's packets to its base layer.
 #[derive(Debug)]
-pub(super) struct BaseLayer {
+pub struct BaseLayer {
     framing: Framing,
 }
 
 /// How a stream's NAL units are told apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Framing {
+pub(crate) enum Framing {
     /// Each after its size, in this many bytes, as an `hvcC` says.
     Sized(usize),
     /// Each after a start code (Annex B).
@@ -32,7 +32,7 @@ impl BaseLayer {
     /// what keeps its packets to the base layer, and its parameters with
     /// only the base layer's. `None` for anything else, or extradata that
     /// isn't whole.
-    pub(super) fn of(parameters: &codec::Parameters) -> Option<(Self, codec::Parameters)> {
+    pub fn of(parameters: &codec::Parameters) -> Option<(Self, codec::Parameters)> {
         if parameters.id() != codec::Id::HEVC {
             return None;
         }
@@ -48,7 +48,7 @@ impl BaseLayer {
 
     /// `packet` with the base layer's NAL units alone; `None` if it has
     /// only those, or can't be read.
-    pub(super) fn packet(&self, packet: &Packet) -> Option<Packet> {
+    pub fn packet(&self, packet: &Packet) -> Option<Packet> {
         let base = base_units(packet.data()?, self.framing)?;
         let mut kept = Packet::copy(&base);
         // SAFETY: both packets are valid; this copies timestamps, flags,
@@ -61,7 +61,7 @@ impl BaseLayer {
 impl Framing {
     /// As FFmpeg's HEVC decoder tells: extradata that doesn't start as a
     /// start code is an `hvcC`.
-    pub(super) fn of(extradata: &[u8]) -> Self {
+    pub(crate) fn of(extradata: &[u8]) -> Self {
         match extradata {
             [a, b, c, ..] if extradata.len() > 3 && (*a != 0 || *b != 0 || *c > 1) => Self::Sized(
                 extradata
@@ -74,7 +74,7 @@ impl Framing {
 
     /// As FFmpeg's H.264 decoder tells: extradata that starts with 1 is an
     /// `avcC`.
-    pub(super) fn of_avc(extradata: &[u8]) -> Self {
+    pub(crate) fn of_avc(extradata: &[u8]) -> Self {
         match extradata {
             [1, _, _, _, sizes, ..] => Self::Sized(usize::from(sizes & 3) + 1),
             _ => Self::StartCodes,
@@ -84,7 +84,7 @@ impl Framing {
 
 /// The layer of an HEVC NAL unit, from its header: 0, the base layer, for
 /// one too short to have one.
-pub(super) fn layer(unit: &[u8]) -> u8 {
+pub(crate) fn layer(unit: &[u8]) -> u8 {
     match unit {
         [first, second, ..] => (first & 1) << 5 | second >> 3,
         _ => 0,
@@ -155,7 +155,7 @@ fn base_units(data: &[u8], framing: Framing) -> Option<Vec<u8>> {
 }
 
 /// The NAL units in `data`; `None` if a size runs past its end.
-pub(super) fn units(data: &[u8], framing: Framing) -> Option<Vec<&[u8]>> {
+pub(crate) fn units(data: &[u8], framing: Framing) -> Option<Vec<&[u8]>> {
     match framing {
         Framing::Sized(bytes) => {
             let mut units = Vec::new();
@@ -177,7 +177,7 @@ pub(super) fn units(data: &[u8], framing: Framing) -> Option<Vec<&[u8]>> {
 
 #[cfg(test)]
 #[path = "tests/base_layer.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "tests/base_layer_properties.rs"]

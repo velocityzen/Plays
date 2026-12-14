@@ -8,7 +8,7 @@ use ffmpeg_next::{ffi, frame};
 
 /// One of a frame's planes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Plane {
+pub struct Plane {
     /// Its size in samples, each way.
     pub width: u32,
     pub height: u32,
@@ -33,7 +33,7 @@ impl Plane {
 
 /// A frame's planes, in the frame's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Layout {
+pub struct Layout {
     pub planes: Vec<Plane>,
 }
 

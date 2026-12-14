@@ -328,13 +328,29 @@ const QUICK: Option<Duration> = Some(Duration::from_millis(1));
 /// How long the frames queued last, played while it wakes.
 const LASTING: Duration = Duration::from_millis(500);
 
-/// Round after round, `busy` or not, as the decode thread goes, till it
-/// rests or `rounds` run out: the round it rested at.
-fn rests_at(shared: &Shared, still: &mut Option<Instant>, busy: &[bool]) -> Option<usize> {
-    busy.iter().position(|&busy| {
-        std::thread::sleep(Duration::from_millis(10));
-        shared.rests_now(still, busy, QUICK, LASTING)
-    })
+/// How far apart the decode thread's rounds are, in the tests.
+const ROUND: Duration = Duration::from_millis(10);
+
+/// The decode thread's rounds, `ROUND` apart, from `at` on: one each
+/// time it's called.
+fn rounds(at: &mut Instant) -> impl FnMut() -> Instant + '_ {
+    move || {
+        *at += ROUND;
+        *at
+    }
+}
+
+/// Round after round, `busy` or not, as the decode thread goes, from `at`
+/// on, till it rests or `rounds` run out: the round it rested at.
+fn rests_at(
+    shared: &Shared,
+    still: &mut Option<Instant>,
+    at: &mut Instant,
+    busy: &[bool],
+) -> Option<usize> {
+    let mut round = rounds(at);
+    busy.iter()
+        .position(|&busy| shared.rests_now(still, busy, QUICK, LASTING, round()))
 }
 
 #[test]
@@ -342,16 +358,19 @@ fn it_rests_once_it_has_had_nothing_to_do_for_long_enough_and_till_it_wakes() {
     let shared = Shared::new(None, 1.0);
     shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
     let mut still = None;
-    // Busy at the start, then still: rests a while after.
+    let mut at = Instant::now();
+    // Busy at the start, then still: rests 50 ms after, at the sixth
+    // round still.
     let rested = rests_at(
         &shared,
         &mut still,
+        &mut at,
         &[&[true; 3][..], &[false; 20]].concat(),
     );
-    assert!(rested.is_some_and(|at| at >= 3 + 4), "rested at {rested:?}");
+    assert_eq!(rested, Some(3 + 5));
     assert!(shared.is_resting());
     assert!(
-        !shared.rests_now(&mut still, false, QUICK, LASTING),
+        !shared.rests_now(&mut still, false, QUICK, LASTING, at + ROUND),
         "rests once"
     );
 
@@ -367,29 +386,58 @@ fn where_waking_takes_longer_than_half_the_frames_queued_last_or_isnt_known_it_n
     let shared = Shared::new(None, 1.0);
     shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
     let mut still = None;
-    let rests = |still: &mut Option<Instant>, waking: u64, lasting: u64| {
-        (0..20).any(|_| {
-            std::thread::sleep(Duration::from_millis(10));
-            let waking = Some(Duration::from_millis(waking));
-            shared.rests_now(still, false, waking, Duration::from_millis(lasting))
+    let mut at = Instant::now();
+    // The round it rests at, waking it taking `waking`, the frames
+    // queued lasting `lasting`.
+    let mut rests = |waking: Option<u64>, lasting: u64| {
+        let mut round = rounds(&mut at);
+        (0..20).position(|_| {
+            let waking = waking.map(Duration::from_millis);
+            let lasting = Duration::from_millis(lasting);
+            shared.rests_now(&mut still, false, waking, lasting, round())
         })
     };
-    assert!(!rests(&mut still, 41, 80), "slow");
-    assert!(!rests(&mut still, 1, 0), "nothing queued");
-    let unknown = (0..20).any(|_| {
-        std::thread::sleep(Duration::from_millis(10));
-        shared.rests_now(&mut still, false, None, LASTING)
-    });
-    assert!(!unknown, "not known");
-    // Quick enough, it counts from then.
-    let start = Instant::now();
-    assert!(rests(&mut still, 40, 80));
-    assert!(start.elapsed() >= Duration::from_millis(50));
+    assert_eq!(rests(Some(41), 80), None, "slow");
+    assert_eq!(rests(Some(1), 0), None, "nothing queued");
+    assert_eq!(rests(None, 500), None, "not known");
+    // Quick enough, it counts from then: 50 ms on, the sixth round.
+    assert_eq!(rests(Some(40), 80), Some(5));
 
     // However long the frames last, not past what it may take.
     shared.woke();
     shared.wake_within(Duration::from_millis(10));
-    assert!(!rests(&mut still, 11, 1000));
+    assert_eq!(rests(Some(11), 1000), None);
+}
+
+#[test]
+fn stirred_or_busy_it_starts_counting_again_and_kept_awake_it_never_rests() {
+    let shared = Shared::new(None, 1.0);
+    shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
+    let mut still = None;
+    let mut at = Instant::now();
+    // A stir each round, as playing and pausing faster than it rests.
+    let mut round = rounds(&mut at);
+    let stirred = (0..20).any(|_| {
+        assert!(!shared.stir());
+        shared.rests_now(&mut still, false, QUICK, LASTING, round())
+    });
+    drop(round);
+    assert!(!stirred, "rested though stirred");
+    // Busy every few rounds.
+    let busy: Vec<bool> = (0..20).map(|round| round % 3 == 0).collect();
+    assert_eq!(rests_at(&shared, &mut still, &mut at, &busy), None);
+
+    shared.stay_awake(true);
+    assert_eq!(
+        rests_at(&shared, &mut still, &mut at, &[false; 20]),
+        None,
+        "kept awake"
+    );
+    shared.stay_awake(false);
+    assert_eq!(
+        rests_at(&shared, &mut still, &mut at, &[false; 20]),
+        Some(5)
+    );
 }
 
 #[test]
@@ -397,9 +445,10 @@ fn resting_long_enough_the_frames_kept_go() {
     let shared = Shared::new(None, 1.0);
     shared.rest_after(Duration::ZERO, Duration::from_millis(50));
     let rested = Instant::now();
-    assert!(!shared.rested_long(rested));
-    std::thread::sleep(Duration::from_millis(60));
-    assert!(shared.rested_long(rested));
+    let after = |ms| rested + Duration::from_millis(ms);
+    assert!(!shared.rested_long(rested, rested));
+    assert!(!shared.rested_long(rested, after(49)));
+    assert!(shared.rested_long(rested, after(50)));
 }
 
 #[test]
@@ -472,6 +521,3 @@ fn a_refresh_noted_out_of_turn_is_passed_over_and_those_after_it_count_from_the_
     let refresh = shared.refresh().unwrap();
     assert!((refresh - 0.008_333).abs() < 1e-5, "{refresh}");
 }
-
-#[path = "shared_hardware.rs"]
-mod hardware;

@@ -1,17 +1,36 @@
 use super::*;
 
+/// Ten frames of HEVC with alpha, as VideoToolbox makes it: a second
+/// layer, its parameter sets in the `hvcC` and its slices in every packet.
+fn two_layer_media() -> std::path::PathBuf {
+    media(
+        "ten-frames-hevc-alpha.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=10:duration=1,format=bgra",
+            "-c:v",
+            "hevc_videotoolbox",
+            "-alpha_quality",
+            "0.75",
+            "-tag:v",
+            "hvc1",
+        ],
+    )
+}
+
 #[test]
 fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
-    use crate::media::decoder::base_layer::tests::macos::two_layer_media;
     use crate::media::still;
     use crate::media::tests::{block_differences, first_frame};
 
     let path = two_layer_media();
     let (stream, packets) = video(&path);
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    let gpu = decoder.hardware.is_some();
+    let gpu = decoder.decoder.hardware().is_some();
     assert_eq!(
-        decoder.base.is_some(),
+        decoder.decoder.base_layer_only(),
         gpu,
         "packets go as they are to the CPU"
     );
@@ -20,7 +39,7 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
         (tenths(10), gpu.then_some("VideoToolbox"))
     );
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
-    assert!(decoder.base.is_none());
+    assert!(!decoder.decoder.base_layer_only());
     assert_eq!(shown(&mut decoder, &packets), (tenths(10), None));
 
     // The same picture either way, as `surfaces_match_software_colors`
@@ -177,7 +196,7 @@ fn a_seek_onto_an_idr_keeps_the_decoder_and_onto_an_open_gops_keyframe_opens_ano
     let context = |decoder: &VideoDecoder| unsafe { decoder.decoder.as_ptr() };
     for hardware in [true, false] {
         let mut decoder = VideoDecoder::new(&stream, None, hardware).unwrap();
-        assert_eq!(decoder.hardware.is_some(), hardware);
+        assert_eq!(decoder.decoder.hardware().is_some(), hardware);
         shown_after(&mut decoder, gop(1), None);
         let opened = context(&decoder);
 
@@ -218,7 +237,7 @@ fn a_seek_onto_an_idr_keeps_the_decoder_and_onto_an_open_gops_keyframe_opens_ano
 fn decoding_apart(shared: &Arc<Shared>) -> Option<(VideoDecoder, Session<'_>, Vec<Packet>)> {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    decoder.hardware?;
+    decoder.decoder.hardware()?;
     shared.set_info(MediaInfo::default());
     let session = Session {
         converts_apart: true,
@@ -328,7 +347,7 @@ fn twinned_from(
     shared: &Arc<Shared>,
 ) -> Option<(Vec<i64>, usize)> {
     let mut decoder = VideoDecoder::new(stream, None, true).unwrap();
-    decoder.hardware?;
+    decoder.decoder.hardware()?;
     running(shared, speed, at);
     let session = session(shared);
     let mut queued = Vec::new();
@@ -337,9 +356,11 @@ fn twinned_from(
     Some((queued, shared.decoded_twinned()))
 }
 
-/// Its clock running at `speed` from `at` s.
+/// Its clock running at `speed`, standing still at `at` s: however long
+/// decoding takes, no frame is late.
 fn running(shared: &Shared, speed: f64, at: f64) {
     shared.set_info(MediaInfo::default());
+    shared.clock().stand_still();
     shared.clock().set(at);
     shared.clock().set_rate(speed);
     shared.clock().start();
@@ -355,14 +376,13 @@ fn take_queued(decoder: &VideoDecoder, shared: &Shared, queued: &mut Vec<i64>) {
 /// Give `decoder` `packets` as the decode thread does, as it takes them,
 /// what it queues taken into `queued`.
 fn give(decoder: &mut VideoDecoder, session: &Session, packets: &[Packet], queued: &mut Vec<i64>) {
-    let until = Instant::now() + Duration::from_secs(20);
     for packet in packets {
-        while !decoder.takes(session.shared) {
-            assert!(Instant::now() < until, "waited for room");
+        // Room once its second decoder's frames come out.
+        session.shared.news().until(|| {
             decoder.pump(session);
             take_queued(decoder, session.shared, queued);
-            std::thread::sleep(Duration::from_millis(1));
-        }
+            decoder.takes(session.shared)
+        });
         decoder.decode(packet, session);
         decoder.pump(session);
         take_queued(decoder, session.shared, queued);
@@ -371,13 +391,11 @@ fn give(decoder: &mut VideoDecoder, session: &Session, packets: &[Packet], queue
 
 /// End `decoder`'s frames, what it queues taken into `queued`.
 fn finish(decoder: &mut VideoDecoder, session: &Session, queued: &mut Vec<i64>) {
-    let until = Instant::now() + Duration::from_secs(20);
-    while !decoder.finished {
-        assert!(Instant::now() < until, "waited for the end");
+    session.shared.news().until(|| {
         decoder.finish(session);
         take_queued(decoder, session.shared, queued);
-        std::thread::sleep(Duration::from_millis(1));
-    }
+        decoder.finished
+    });
 }
 
 #[test]
@@ -408,7 +426,7 @@ fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let shared = Arc::new(Shared::new(None, 1.0));
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    if decoder.hardware.is_none() {
+    if decoder.decoder.hardware().is_none() {
         return;
     }
     running(&shared, 4.0, -10.0);
@@ -430,7 +448,7 @@ fn played_faster_than_real_time_still_its_second_decoder_is_kept_between_its_run
     let shared = Arc::new(Shared::new(None, 1.0));
     let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    if decoder.hardware.is_none() {
+    if decoder.decoder.hardware().is_none() {
         return;
     }
     running(&shared, 4.0, -10.0);
@@ -447,7 +465,7 @@ fn a_seek_lets_go_of_the_runs_given_out() {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let shared = Arc::new(Shared::new(None, 1.0));
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    if decoder.hardware.is_none() {
+    if decoder.decoder.hardware().is_none() {
         return;
     }
     running(&shared, 4.0, -10.0);
@@ -457,7 +475,8 @@ fn a_seek_lets_go_of_the_runs_given_out() {
         decoder.decode(packet, &before);
     }
     assert_eq!(decoder.runs.len(), 1);
-    std::thread::sleep(Duration::from_millis(100));
+    // Its frames coming out there.
+    shared.news().until(|| shared.decoded_twinned() > 0);
     decoder.reset();
     assert!(decoder.runs.is_empty() && decoder.held.is_empty());
     shared.reset_queues(shared.serial());
@@ -482,34 +501,45 @@ fn its_second_decoder_gone_its_own_decodes_every_run_from_the_next_on() {
 }
 
 #[test]
-fn two_decoders_queue_frames_about_twice_as_often_as_one() {
-    // The Jellyfin 4K clip, a keyframe every 12 frames, where it's been
-    // put in `ignore/bench`.
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("ignore/bench/Test Jellyfin 4K AVC 40M.mp4");
-    if !path.exists() {
-        eprintln!("skipped: {} isn't there", path.display());
+fn played_faster_than_real_time_its_own_decoder_decodes_while_the_second_does() {
+    // A keyframe a second, so runs of its own after the second decoder's.
+    let (stream, packets) = video(&crate::testing::fixture("clip-no-duration.mkv"));
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.decoder.hardware().is_none() {
         return;
     }
-    let (stream, packets) = video(&path);
-    let packets = &packets[..96];
-    let took = |speed: f64| {
-        let shared = Arc::new(Shared::new(None, 1.0));
-        shared.slow_decoding(Duration::from_millis(20));
-        let started = Instant::now();
-        let (queued, twinned) = twinned_from(&stream, packets, speed, -100.0, &shared)?;
-        assert_eq!(queued, (0..96).collect::<Vec<_>>());
-        Some((started.elapsed(), twinned))
-    };
-    let Some((alone, none)) = took(1.0) else {
-        return;
-    };
-    let (two, twinned) = took(4.0).unwrap();
-    assert_eq!((none, twinned), (0, 48));
+    running(&shared, 4.0, -10.0);
+    let session = session(&shared);
+    // The second decoder held in its first packet; its own, decoding here,
+    // let by.
+    let gate = shared.decode_gate();
+    gate.hold();
+    gate.let_this_thread_by();
+    let mut queued = Vec::new();
+    let mut given = 0;
+    let mut meanwhile = 0;
+    while given < packets.len() && decoder.takes(&shared) {
+        decoder.decode(&packets[given], &session);
+        given += 1;
+        let runs = &decoder.runs;
+        if runs.back().is_some_and(|run| !run.twin) && runs.iter().any(|run| run.twin) {
+            meanwhile += 1;
+        }
+        decoder.pump(&session);
+        take_queued(&decoder, &shared, &mut queued);
+    }
     assert!(
-        two.as_secs_f64() < alone.as_secs_f64() * 0.7,
-        "{two:?} on two, {alone:?} on one"
+        meanwhile > 0,
+        "none of its own decoded beside the second's run"
     );
+    gate.until_waiting(1);
+    gate.open();
+    give(&mut decoder, &session, &packets[given..], &mut queued);
+    finish(&mut decoder, &session, &mut queued);
+    let all = i64::try_from(packets.len()).unwrap();
+    assert_eq!(queued, (0..all).collect::<Vec<_>>());
+    assert!(shared.decoded_twinned() > 0);
 }
 
 #[test]
@@ -517,7 +547,7 @@ fn a_scrub_decodes_alone_however_fast_its_clock_runs() {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let shared = Arc::new(Shared::new(None, 1.0));
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    if decoder.hardware.is_none() {
+    if decoder.decoder.hardware().is_none() {
         return;
     }
     running(&shared, 4.0, -10.0);
@@ -537,7 +567,7 @@ fn what_showing_a_frame_again_takes_isnt_known_of_the_second_decoders_runs() {
     let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
     let shared = Arc::new(Shared::new(None, 1.0));
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    if decoder.hardware.is_none() {
+    if decoder.decoder.hardware().is_none() {
         return;
     }
     running(&shared, 4.0, -10.0);
@@ -556,9 +586,10 @@ fn what_showing_a_frame_again_takes_isnt_known_of_the_second_decoders_runs() {
 fn with_twin(most_ahead: usize, shared: &Arc<Shared>) -> Option<(VideoDecoder, Packet)> {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    decoder.hardware?;
-    let twin = Twin::spawn(
+    decoder.decoder.hardware()?;
+    let twin = twin::spawn(
         stream.parameters.clone(),
+        setup_of(&stream, Threading::Playback),
         shared.clone(),
         "test",
         most_ahead,
@@ -646,5 +677,23 @@ fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_r
     assert!(!decoder.all_out(), "one held");
 }
 
-#[path = "video_hardware+macos.rs"]
-mod hardware;
+#[test]
+fn frames_decoded_on_the_gpu_are_converted_apart_in_order() {
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
+        return;
+    };
+    // Never here: the next packet decodes while they're converted.
+    shared.convert_gate().keep_this_thread_out();
+    for packet in &packets[..20] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    let times: Vec<i64> = (shared.frames().unwrap().iter())
+        .map(|frame| (frame.pts * 25.0).round() as i64)
+        .collect();
+    // Some held back by the decoder, the rest in order, each once.
+    assert!(times.len() >= 16, "{times:?}");
+    assert_eq!(times, (0..times.len() as i64).collect::<Vec<_>>());
+    assert!(shared.convert_gate().passed() >= times.len());
+}

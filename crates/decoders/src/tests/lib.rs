@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::*;
 
 #[cfg(target_os = "macos")]
-#[path = "hwaccel+macos.rs"]
+#[path = "lib+macos.rs"]
 mod macos;
 
 #[test]

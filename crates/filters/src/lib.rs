@@ -13,11 +13,18 @@
 //! GPU. The shaders are Metal's (`filter.metal`) and Blade's
 //! (`filter.wgsl`), each doing the same integer sums as yadif and the
 //! loop filter, sample for sample.
+//!
+//! How a frame's samples lie in its planes (`Layout`), in memory or, on
+//! macOS, in a pixel buffer (`buffer_layout`), is had by the stream
+//! server's conversion too.
 
 mod filter;
 mod layout;
 
 pub use filter::{Filter, Filtered};
+#[cfg(target_os = "macos")]
+pub use filter::{buffer_layout, pixel_buffer};
+pub use layout::{Layout, Plane};
 
 /// What's done to frames.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

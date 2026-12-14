@@ -31,7 +31,7 @@ pub(crate) use os::Layer;
 #[path = "tests/layer.rs"]
 pub(crate) mod tests;
 #[cfg(target_os = "macos")]
-pub(crate) use os::{Blend, Frames};
+pub(crate) use os::{Blend, Frames, Over};
 
 /// What a layer holds: a display set's images, by the set's id, or text
 /// showing.

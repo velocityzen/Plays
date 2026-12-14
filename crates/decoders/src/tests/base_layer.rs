@@ -1,9 +1,9 @@
 use super::*;
-use crate::media::tests::made::media;
+use crate::testing::media;
 
 #[cfg(target_os = "macos")]
 #[path = "base_layer+macos.rs"]
-pub(in crate::media::decoder) mod macos;
+mod macos;
 
 const SLICE: u8 = 1;
 const VPS: u8 = 32;
@@ -14,7 +14,7 @@ const RPU: u8 = 62;
 const ENHANCEMENT: u8 = 63;
 
 /// A NAL unit of `kind` in `layer`, holding `body`.
-pub(in crate::media::decoder) fn unit(kind: u8, layer: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn unit(kind: u8, layer: u8, body: &[u8]) -> Vec<u8> {
     let mut unit = vec![kind << 1 | layer >> 5, (layer & 0x1f) << 3 | 1];
     unit.extend(body);
     unit
@@ -22,7 +22,7 @@ pub(in crate::media::decoder) fn unit(kind: u8, layer: u8, body: &[u8]) -> Vec<u
 
 /// An `hvcC` of four-byte sizes with `arrays`: each a kind of NAL unit and
 /// the units.
-fn record(arrays: &[(u8, Vec<Vec<u8>>)]) -> Vec<u8> {
+pub(super) fn record(arrays: &[(u8, Vec<Vec<u8>>)]) -> Vec<u8> {
     let mut record = vec![1, 0x22, 0x20, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 0x96, 0xf0, 0];
     record.extend([0xfc, 0xfd, 0xfa, 0xfa, 0, 0, 0x0f]);
     record.push(u8::try_from(arrays.len()).unwrap());
@@ -38,7 +38,7 @@ fn record(arrays: &[(u8, Vec<Vec<u8>>)]) -> Vec<u8> {
 }
 
 /// `units`, each after its size in `bytes` bytes.
-pub(in crate::media::decoder) fn sized(units: &[Vec<u8>], bytes: usize) -> Vec<u8> {
+pub(crate) fn sized(units: &[Vec<u8>], bytes: usize) -> Vec<u8> {
     units
         .iter()
         .flat_map(|unit| {
@@ -52,8 +52,24 @@ pub(in crate::media::decoder) fn sized(units: &[Vec<u8>], bytes: usize) -> Vec<u
         .collect()
 }
 
+/// `body` as a NAL unit holds it: three zeros or a start code in it
+/// escaped, as `00 00 03`, and not ending in a zero.
+pub(crate) fn escaped(body: &[u8]) -> Vec<u8> {
+    let mut escaped = Vec::with_capacity(body.len());
+    for &byte in body {
+        if escaped.ends_with(&[0, 0]) && byte <= 3 {
+            escaped.push(3);
+        }
+        escaped.push(byte);
+    }
+    if escaped.last() == Some(&0) {
+        escaped.push(3);
+    }
+    escaped
+}
+
 /// `units`, each after a four-byte start code.
-pub(in crate::media::decoder) fn start_coded(units: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn start_coded(units: &[Vec<u8>]) -> Vec<u8> {
     units
         .iter()
         .flat_map(|unit| [0, 0, 0, 1].iter().chain(unit).copied().collect::<Vec<_>>())

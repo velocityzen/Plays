@@ -17,6 +17,7 @@ use stream_server::{
 };
 
 use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
+use crate::media::decoder::pool;
 use crate::media::hdr::ToneMapping;
 use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
@@ -495,6 +496,8 @@ impl Worker {
             text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
             video: request.video,
             audio: request.audio,
+            // Casting shares decoders and room on the GPU with playback.
+            decoders: pool::global(),
             ..CastRequest::new(request.source, session.profile())
         });
         let cast = server

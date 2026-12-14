@@ -139,6 +139,13 @@ pub fn shown(picture: &Picture, keep_hdr: bool) -> Result<Still> {
     }
 }
 
+/// `frame`'s samples, read back into memory as decoded, for converting
+/// at another size: none where it needs more than its samples to show as
+/// it plays, as Dolby Vision read back from the GPU does.
+pub fn read_back(frame: &super::picture::Frame) -> Result<Option<frame::Video>> {
+    os::read_back(frame)
+}
+
 /// A frame of `format` samples, `size` in pixels, copied from `planes`
 /// (each its samples and the bytes from one row to the next) and tagged
 /// with `colors`.

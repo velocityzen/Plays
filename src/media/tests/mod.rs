@@ -205,28 +205,57 @@ pub(crate) fn grey_hdr10_444(luma: u16, alpha: bool) -> ffmpeg_next::frame::Vide
     frame
 }
 
-/// What `read` gives, read while another thread holds `lock`: it mustn't
-/// wait on it, which it's let go of after two seconds for.
-pub(super) fn read_while_held<L: Send, T>(
-    lock: &parking_lot::Mutex<L>,
-    read: impl FnOnce() -> T,
-) -> T {
-    let (held, holding) = std::sync::mpsc::channel();
-    let (read_it, was_read) = std::sync::mpsc::channel::<()>();
-    std::thread::scope(|scope| {
-        let holder = scope.spawn(move || {
-            let guard = lock.lock();
-            held.send(()).unwrap();
-            let waited = was_read.recv_timeout(Duration::from_secs(2)).is_err();
-            drop(guard);
-            waited
-        });
-        holding.recv().unwrap();
-        let value = read();
-        let _ = read_it.send(());
-        assert!(!holder.join().unwrap(), "it waited on the lock held");
-        value
-    })
+/// What `read` gives, read while `lock` is held: it mustn't wait on it.
+/// One that does never ends.
+pub(super) fn read_while_held<L, T>(lock: &parking_lot::Mutex<L>, read: impl FnOnce() -> T) -> T {
+    let held = lock.lock();
+    let value = read();
+    drop(held);
+    value
+}
+
+/// Tick `player` till `done`, looked at again each time one of its
+/// threads says it's done something.
+pub(super) fn until(player: &mut Player, mut done: impl FnMut(&mut Player) -> bool) {
+    loop {
+        let seen = player.shared().news().seen();
+        player.tick();
+        if done(player) {
+            return;
+        }
+        player.shared().news().wait_past(seen);
+    }
+}
+
+/// Wait till `player` shows a frame.
+pub(super) fn until_shown(player: &mut Player) {
+    until(player, |player| player.frame_pts().is_some());
+}
+
+/// The frames of `player`'s sound heard mixing it into `mixer`, a buffer
+/// at a time, till `enough` are or its sound has ended: all it queued
+/// mixed. Waits for sound queued, when none is.
+pub(super) fn heard(player: &mut Player, mixer: &Mixer, enough: usize) -> usize {
+    let mut heard = 0;
+    let mut buffer = vec![0.0f32; 512 * 2];
+    loop {
+        let seen = player.shared().news().seen();
+        player.tick();
+        // Looked at first: once it's ended, what's queued is all.
+        let ended = player.shared().audio_ended();
+        if player.shared().queued_audio() > 0.0 {
+            mixer.mix(&mut buffer, 0.0, Instant::now());
+            let frames = buffer.as_chunks::<2>().0;
+            heard += frames.iter().filter(|f| f[0].abs() > 1e-6).count();
+            if heard >= enough {
+                return heard;
+            }
+        } else if ended {
+            return heard;
+        } else {
+            player.shared().news().wait_past(seen);
+        }
+    }
 }
 
 pub(super) fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
@@ -1076,33 +1105,26 @@ pub(super) fn subtitle_text(player: &Player) -> Vec<String> {
 
 /// Seek, and wait until the picture is there and the subtitles say `expected`.
 pub(super) fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) -> Vec<String> {
-    player.seek(time);
-    let landed = wait_until(Duration::from_secs(5), || {
-        player.tick();
-        player
-            .frame_pts()
-            .is_some_and(|pts| (pts - time).abs() < 0.045)
-    });
-    assert!(landed, "seek to {time} landed on {:?}", player.frame_pts());
+    landed_at(player, time);
     if expected.is_empty() {
         // Nothing showing is also how it starts, so give a wrong cue time
         // to turn up: the subtitles read before the picture a fifth of a
         // second on have been decoded by the time it is.
-        let decoded_on = wait_until(Duration::from_secs(5), || {
-            player
-                .queued()
-                .last()
-                .is_some_and(|&last| last > time + 0.2)
-        });
-        assert!(decoded_on, "decoded only to {:?}", player.queued().last());
+        let news = player.shared().news();
+        news.until(|| (player.queued().last()).is_some_and(|&last| last > time + 0.2));
         player.tick();
     } else {
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            subtitle_text(player) == expected
-        });
+        until(player, |player| subtitle_text(player) == expected);
     }
     subtitle_text(player)
+}
+
+/// Seek `player` to `time`, and wait till it shows the frame there.
+pub(super) fn landed_at(player: &mut Player, time: f64) {
+    player.seek(time);
+    until(player, |player| {
+        (player.frame_pts()).is_some_and(|pts| (pts - time).abs() < 0.045)
+    });
 }
 
 /// A 4-second video with two audio tracks, English silence and a German
@@ -3393,14 +3415,10 @@ pub(crate) mod http {
             *self.state.lock().unwrap() = (Some(path.to_owned()), false);
         }
 
-        /// Whether one is held, waiting `within` for one to be.
-        pub fn held(&self, within: Duration) -> bool {
+        /// Wait till one is held.
+        pub fn until_held(&self) {
             let state = self.state.lock().unwrap();
-            let (state, _) = self
-                .changed
-                .wait_timeout_while(state, within, |(_, held)| !*held)
-                .unwrap();
-            state.1
+            let _held = self.changed.wait_while(state, |(_, held)| !*held).unwrap();
         }
 
         /// Whether a request for `path` is to be held: once.
@@ -3477,8 +3495,7 @@ pub(crate) mod http {
         let path = request.split_whitespace().nth(1).unwrap_or("/");
         asked.lock().unwrap().push(path.to_owned());
         if hold.holds(path) {
-            // Till the client goes, or long past any test.
-            stream.set_read_timeout(Some(Duration::from_secs(60))).ok();
+            // Till the client goes: a client that waits for it never ends.
             let _ = reader.read(&mut [0; 1]);
             return;
         }

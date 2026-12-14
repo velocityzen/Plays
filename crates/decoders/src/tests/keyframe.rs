@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::decoder::base_layer::tests::{sized, start_coded, unit};
+use crate::base_layer::tests::{sized, start_coded, unit};
 
 /// An H.264 NAL unit of `kind`, referred to, holding `body`.
 pub(super) fn avc(kind: u8, body: &[u8]) -> Vec<u8> {

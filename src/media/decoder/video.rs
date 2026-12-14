@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Result, bail};
+use decoders::{Decoder, Hardware, Opening, Setup, Threads};
 use ffmpeg::format::Pixel;
 use ffmpeg::{Discard, Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
@@ -15,19 +16,18 @@ use ffmpeg_safe::Colors;
 use filters::{Filter, Filtered, Filters};
 use gpui::RenderImage;
 
-use super::base_layer::BaseLayer;
 use super::convert::{Scaler, convert, output_size, set_aspect, set_colors};
 use super::demux::packet_time;
-use super::keyframe::Keyframes;
 use super::layers::{Found, Layers};
+use super::pool;
 use super::{Session, Shared, StreamInfo, VideoFrame, codec_name};
 use crate::media::clock::Clock;
 use crate::media::enhancement::Composing;
+use crate::media::filtering;
 use crate::media::frame_cache::{FrameCache, Keeper, Made};
 use crate::media::orientation::Orientation;
 use crate::media::picture::{Look, Picture};
 use crate::media::raw::{Developed, Developer, ForGpu};
-use crate::media::{filtering, hwaccel};
 
 #[path = "converting.rs"]
 mod converting;
@@ -58,9 +58,6 @@ pub(super) const KEYFRAME_FIRST: f64 = 0.5;
 /// refreshes' from (`superseded`): no ratio of whole frames to refreshes
 /// lines up with it.
 const SLICES_FROM: f64 = 0.382;
-/// Consecutive decoding errors after which a hardware decoder is replaced by
-/// a software one.
-const HARDWARE_ERROR_LIMIT: u32 = 8;
 /// Pixels a software decoding thread is given at most, past six threads:
 /// a sixth of 4K.
 const PIXELS_PER_THREAD: usize = 3840 * 2160 / 6;
@@ -78,9 +75,12 @@ pub(super) struct VideoDecoder {
     pub(super) index: usize,
     /// The shape of its pixels, where its container gives it.
     aspect: Option<Rational>,
-    pub(super) decoder: ffmpeg::decoder::Video,
-    /// Kept to reopen the decoder in software if the hardware one fails.
+    /// On the GPU where it can, from the pool.
+    pub(super) decoder: Decoder,
+    /// Its stream's, for its colors and the second decoder's.
     parameters: codec::Parameters,
+    /// How its decoder opens, for the second decoder's.
+    setup: Setup,
     /// Which way up the pictures go, from the stream's display matrix.
     pub(super) orientation: Orientation,
     pub(super) time_base: f64,
@@ -96,11 +96,6 @@ pub(super) struct VideoDecoder {
     undeveloped: bool,
     /// What ProRes RAW's frames develop into, as last reported.
     developed: Option<Developed>,
-    /// The hardware the decoder decodes on, if any.
-    hardware: Option<Hardware>,
-    /// Keeps the packets of HEVC of more than one layer to the base layer,
-    /// for the hardware decoder, which takes that alone.
-    base: Option<BaseLayer>,
     /// Whether the last frame came from the hardware decoder, as last reported.
     reported: Option<bool>,
     /// Whether the last frame had alpha, as last reported.
@@ -114,7 +109,6 @@ pub(super) struct VideoDecoder {
     /// Deinterlaces and deblocks frames as their block asks, a frame
     /// behind where it deinterlaces.
     filter: Filter,
-    errors: u32,
     next_pts: f64,
     /// The time of the frame out of the decoder last since it was flushed.
     position: Option<f64>,
@@ -132,19 +126,12 @@ pub(super) struct VideoDecoder {
     pub(super) finished: bool,
     /// How far decoding is from the keyframe it starts from.
     start: Start,
-    /// Tells the keyframes decoding can go on from after a seek, with what
-    /// the decoder holds from before it.
-    keyframes: Option<Keyframes>,
-    /// Flushed by a seek, a hardware decoder that keeps the frames it
-    /// refers to itself (VideoToolbox) still has them: it's opened again at
-    /// the next keyframe, unless that one starts afresh.
-    stale: bool,
     /// The number of the pick of its track it decodes
     /// (`Shared::select_track`), which the frames it keeps are of.
     pub(super) pick: u64,
     /// Where it keeps the frames it decodes, while its player's paused.
     pub(super) keeping: Option<Keeping>,
-    /// How many threads it decodes on, opened again or not.
+    /// How many threads it decodes on.
     threading: Threading,
     /// How long opening it took.
     opened_in: Duration,
@@ -325,15 +312,6 @@ struct Show {
     frames: os::Frames,
 }
 
-/// The hardware a decoder decodes on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::media) struct Hardware {
-    pub(in crate::media) api: &'static str,
-    /// Whether the decoder decodes only on it (FFmpeg's own AV1 decoder),
-    /// so that its first error has it replaced, not a few.
-    pub(in crate::media) only: bool,
-}
-
 /// How many threads a decoder decodes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::media) enum Threading {
@@ -354,118 +332,71 @@ pub(in crate::media) fn open_video(
     parameters: &codec::Parameters,
     hardware: bool,
 ) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
-    open_video_on(parameters, hardware, Threading::Playback)
+    let threads = |on_gpu| thread_count(parameters, Threading::Playback, on_gpu);
+    decoders::open(
+        parameters,
+        Opening {
+            hardware,
+            threads: &threads,
+            set_up: &set_up,
+        },
+    )
 }
 
-/// Open a decoder for the stream, on the GPU when asked and possible, on
-/// as many threads as `threading` says.
-fn open_video_on(
-    parameters: &codec::Parameters,
-    hardware: bool,
-    threading: Threading,
-) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
-    let mut context = codec::context::Context::from_parameters(parameters.clone())?;
-    if let Some(tag) = prores_tag(parameters) {
-        ffmpeg_safe::set_codec_tag(&mut context, tag);
-    }
-    if parameters.id() == codec::Id::PRORES_RAW {
-        // Its crop is left for developing it to make, which knows each
-        // sample's color: FFmpeg crops only as far as keeps the pictures'
-        // rows aligned, which ProRes RAW's left edge isn't.
+/// What's set on a decoder's context before it opens: ProRes RAW's crop
+/// left for developing it to make, which knows each sample's color, as
+/// FFmpeg crops only as far as keeps the pictures' rows aligned, which
+/// ProRes RAW's left edge isn't.
+fn set_up(context: &mut codec::context::Context) {
+    if context.id() == codec::Id::PRORES_RAW {
         // SAFETY: the context is valid and not yet opened; whether it
         // crops is a number.
         unsafe { (*context.as_mut_ptr()).apply_cropping = 0 };
     }
-    let default = ffmpeg::decoder::find(context.id())
-        .ok_or_else(|| anyhow!("there is no decoder for {}", codec_name(parameters.id())))?;
-    let instead = hardware.then(|| hwaccel::instead_of(&default)).flatten();
-    let only = instead.is_some();
-    let codec = instead.unwrap_or(default);
-    // Several files decode at once, so a few threads each is plenty and
-    // keeps memory down (FFmpeg's default is one per core per decoder);
-    // a picture bigger than 4K takes more, up to every core, to keep up.
+}
+
+/// How a decoder of `stream` opens, on as many threads as `threading`
+/// says.
+pub(super) fn setup_of(stream: &StreamInfo, threading: Threading) -> Setup {
+    let parameters = &stream.parameters;
+    Setup {
+        time_base: stream.time_base,
+        frame_rate: stream.frame_rate.unwrap_or(25.0),
+        threads: Threads {
+            in_software: thread_count(parameters, threading, false),
+            on_gpu: thread_count(parameters, threading, true),
+        },
+        set_up,
+    }
+}
+
+/// How many threads a decoder of the stream of `parameters` decodes on,
+/// `on_gpu` or not. Several files decode at once, so a few threads each
+/// is plenty and keeps memory down (FFmpeg's default is one per core per
+/// decoder); a picture bigger than 4K takes more, up to every core, to
+/// keep up. On the GPU, a codec whose frames stand alone takes one: a
+/// frame it can't decode fails as it's given, not threads later, to be
+/// given to the software decoder in its place, even at the end (as frames
+/// are decoded on the GPU one at a time anyway). Any does on hardware that
+/// decodes a frame at a time, whose frames threads would hold back.
+fn thread_count(parameters: &codec::Parameters, threading: Threading, on_gpu: bool) -> usize {
+    if threading == Threading::One
+        || (on_gpu
+            && ((decoders::ONE_AT_A_TIME && threading == Threading::Playback)
+                || ffmpeg_safe::Described::of(parameters.id()).intra_only))
+    {
+        return 1;
+    }
     // SAFETY: reading the parameters' size.
     let pixels = unsafe {
         let parameters = parameters.as_ptr();
         usize::try_from((*parameters).width).unwrap_or(0)
             * usize::try_from((*parameters).height).unwrap_or(0)
     };
-    let api = if hardware {
-        hwaccel::attach(&mut context, &codec)
-    } else {
-        None
-    };
-    // On the GPU, a codec whose frames stand alone takes one: a frame it
-    // can't decode fails as it's given, not threads later, to be given to
-    // the software decoder in its place, even at the end (as frames are
-    // decoded on the GPU one at a time anyway). Any does on hardware that
-    // decodes a frame at a time, whose frames threads would hold back.
-    let threads = if threading == Threading::One
-        || (api.is_some()
-            && ((hwaccel::ONE_AT_A_TIME && threading == Threading::Playback)
-                || ffmpeg_safe::Described::of(parameters.id()).intra_only))
-    {
-        1
-    } else {
-        threads(
-            thread::available_parallelism().map_or(4, NonZero::get),
-            pixels,
-        )
-    };
-    // `safe` only exists with older FFmpeg versions, hence the struct update.
-    #[allow(clippy::needless_update)]
-    let config = codec::threading::Config {
-        kind: codec::threading::Type::Frame,
-        count: threads,
-        ..Default::default()
-    };
-    context.set_threading(config);
-    match (
-        context.decoder().open_as(codec).and_then(|d| d.video()),
-        api,
-    ) {
-        (Ok(decoder), _) => Ok((decoder, api.map(|api| Hardware { api, only }))),
-        (Err(err), Some(api)) => {
-            log::info!("{api} couldn't open this video ({err}); decoding in software");
-            open_video_on(parameters, false, threading)
-        }
-        (Err(err), None) => Err(err).context("opening the video decoder"),
-    }
-}
-
-/// A decoder for the stream of `parameters`, on the GPU when asked and
-/// possible: the hardware it decodes on, and what keeps HEVC of more than
-/// one layer to its base layer there, which it takes alone.
-fn opened(
-    parameters: &codec::Parameters,
-    hardware: bool,
-    threading: Threading,
-) -> Result<(ffmpeg::decoder::Video, Option<Hardware>, Option<BaseLayer>)> {
-    let base = hardware.then(|| BaseLayer::of(parameters)).flatten();
-    let (decoder, hardware) = open_video_on(
-        base.as_ref()
-            .map_or(parameters, |(_, parameters)| parameters),
-        hardware,
-        threading,
-    )?;
-    let base = base.filter(|_| hardware.is_some()).map(|(base, _)| base);
-    Ok((decoder, hardware, base))
-}
-
-/// A fourcc for ProRes its container gives none for (MKV), by which
-/// VideoToolbox decodes it at all, and FFmpeg 4444 at its 12 bits, not
-/// 10: 4444's for 4:4:4 pictures, 422 HQ's for 4:2:2, each decoding the
-/// others of its kind.
-fn prores_tag(parameters: &codec::Parameters) -> Option<u32> {
-    if parameters.id() != codec::Id::PRORES || ffmpeg_safe::codec_tag(parameters) != 0 {
-        return None;
-    }
-    let fourcc = match ffmpeg_safe::chroma_shift(parameters)? {
-        0 => b"ap4h",
-        1 => b"apch",
-        _ => return None,
-    };
-    Some(u32::from_le_bytes(*fourcc))
+    threads(
+        thread::available_parallelism().map_or(4, NonZero::get),
+        pixels,
+    )
 }
 
 /// Threads to decode a picture of `pixels` with, of `cores`: two to six,
@@ -497,7 +428,8 @@ impl VideoDecoder {
         let opening = Instant::now();
         let parameters = stream.parameters.clone();
         let develops_on_gpu = hardware;
-        let (decoder, hardware, base) = opened(&parameters, hardware, threading)?;
+        let setup = setup_of(stream, threading);
+        let decoder = Decoder::open(pool::global(), &parameters, hardware, setup)?;
         if decoder.width() == 0 || decoder.height() == 0 {
             bail!("video stream has no dimensions");
         }
@@ -507,8 +439,8 @@ impl VideoDecoder {
             aspect: stream.aspect,
             decoder,
             orientation: Orientation::of(&parameters),
-            keyframes: Keyframes::of(&parameters),
             parameters,
+            setup,
             time_base: f64::from(stream.time_base),
             frame_duration,
             pictures: Pictures::new(max_short_side),
@@ -517,15 +449,12 @@ impl VideoDecoder {
             develops_on_gpu,
             undeveloped: false,
             developed: None,
-            hardware,
-            base,
             reported: None,
             reported_alpha: None,
             sized: false,
             layers: None,
             waiting: VecDeque::new(),
             filter: Filter::new(Filters::default(), frame_duration),
-            errors: 0,
             next_pts: 0.0,
             position: None,
             reached: false,
@@ -534,7 +463,6 @@ impl VideoDecoder {
             ending: false,
             finished: false,
             start: Start::Keyframe,
-            stale: false,
             pick: 0,
             keeping: None,
             threading,
@@ -589,12 +517,13 @@ impl VideoDecoder {
         let streams: Vec<_> = streams.iter().map(StreamInfo::as_layer).collect();
         self.layers = Layers::of(stream.as_layer(), self.frame_duration, &streams);
         if self.layers.is_some()
-            && self.hardware.is_some()
-            && hwaccel::ONE_AT_A_TIME
+            && self.decoder.hardware().is_some()
+            && decoders::ONE_AT_A_TIME
             && self.threading == Threading::Playback
         {
             self.threading = Threading::Layered;
-            self.reopen();
+            self.setup = setup_of(stream, self.threading);
+            self.decoder.set_threads(self.setup.threads);
         }
         self
     }
@@ -658,11 +587,9 @@ impl VideoDecoder {
 
     /// After a seek. A hardware decoder that keeps the frames it refers
     /// to itself (VideoToolbox) is opened again at the next keyframe unless
-    /// that one starts afresh: flushed, it would make frames after one
-    /// that doesn't, an open GOP's, of pictures from before the seek.
+    /// that one starts afresh (`Decoder::reset`).
     pub(super) fn reset(&mut self) {
-        self.decoder.flush();
-        self.stale = self.hardware.is_some() && hwaccel::KEEPS_REFERENCES;
+        self.decoder.reset();
         if let Some(layers) = &mut self.layers {
             layers.reset();
         }
@@ -706,43 +633,17 @@ impl VideoDecoder {
         self.latency
     }
 
-    /// Note a frame out at `pts`: what it took to come out, and that those
-    /// before it, left out, never will.
-    fn came_out(&mut self, pts: f64) {
+    /// Note a frame out at `pts`, `now`: what it took to come out, and
+    /// that those before it, left out, never will.
+    fn came_out(&mut self, pts: f64, now: Instant) {
         self.passing = false;
         let half = self.frame_duration / 2.0;
         if let Some(&(_, given)) =
             (self.in_flight.iter()).find(|&&(time, _)| (time - pts).abs() < half)
         {
-            self.latency = given.elapsed();
+            self.latency = now.saturating_duration_since(given);
         }
         self.in_flight.retain(|&(time, _)| time >= pts + half);
-    }
-
-    /// At the first keyframe after a seek, `packet`: the decoder flushed
-    /// is kept if it starts afresh, else opened again, on the GPU still,
-    /// to hold nothing from before the seek.
-    fn refresh(&mut self, packet: &Packet) {
-        self.stale = false;
-        let afresh = (self.keyframes.as_ref())
-            .zip(packet.data())
-            .is_some_and(|(keyframes, data)| keyframes.starts_afresh(data));
-        if !afresh {
-            self.reopen();
-        }
-    }
-
-    /// Open the decoder again, on the GPU if it can; kept as it was if it
-    /// can't be.
-    fn reopen(&mut self) {
-        match opened(&self.parameters, true, self.threading) {
-            Ok((decoder, hardware, base)) => {
-                self.decoder = decoder;
-                self.hardware = hardware;
-                self.base = base;
-            }
-            Err(err) => log::warn!("opening the video decoder again: {err:#}"),
-        }
     }
 
     /// Whether a scrub to `time` decodes on to it: it is ahead of the frame
@@ -772,7 +673,7 @@ impl VideoDecoder {
         let time = (packet_time(packet, self.time_base))
             .filter(|_| own)
             .map(|time| time - session.start_offset());
-        let referred_to = (self.keyframes.as_ref())
+        let referred_to = (self.decoder.keyframes())
             .zip(packet.data())
             .is_none_or(|(keyframes, data)| keyframes.referred_to(data));
         let key = own && packet.is_key();
@@ -790,8 +691,7 @@ impl VideoDecoder {
             self.release(session);
             return false;
         }
-        #[cfg(test)]
-        let slowed = session.shared.slowed();
+        self.note_playing(session);
         // Its enhancement layer first, for its frames to be there.
         if let Some(layers) = &mut self.layers
             && layers.stream.is_none()
@@ -800,12 +700,12 @@ impl VideoDecoder {
         }
         if self.leads(packet) {
             #[cfg(test)]
-            std::thread::sleep(slowed);
+            session.shared.decoding_packet();
             self.release(session);
             return false;
         }
         if packet.is_key()
-            && (self.keyframes.as_ref())
+            && (self.decoder.keyframes())
                 .zip(packet.data())
                 .is_some_and(|(keyframes, data)| keyframes.closes(data))
         {
@@ -814,10 +714,7 @@ impl VideoDecoder {
         let apart = self.runs.back().is_some_and(|run| run.twin);
         #[cfg(test)]
         if !apart {
-            std::thread::sleep(slowed);
-        }
-        if self.stale && packet.is_key() {
-            self.refresh(packet);
+            session.shared.decoding_packet();
         }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
@@ -852,23 +749,21 @@ impl VideoDecoder {
         } else {
             Discard::Default
         });
-        if let Err(err) = self.send(packet) {
-            log::debug!("video decode error: {err}");
-            // The decoder in its place starts with the packet this one
-            // failed on: the first one decoded, when the GPU can't.
-            if self.failed(session) {
-                self.decoder.skip_frame(if left_out {
-                    Discard::NonReference
-                } else {
-                    Discard::Default
-                });
-                if let Err(err) = self.send(packet) {
-                    log::debug!("video decode error: {err}");
-                }
-            }
-        }
+        let started = Instant::now();
+        self.decoder.send(packet);
+        self.decoding += started.elapsed();
         self.drain(session);
         false
+    }
+
+    /// Tell the pool what playback takes of the hardware, where it's a
+    /// player's decoder on the GPU and its clock runs.
+    fn note_playing(&self, session: &Session) {
+        let clock = session.shared.clock();
+        if self.threading == Threading::One || !clock.is_running() {
+            return;
+        }
+        self.decoder.playing(clock.rate().max(1.0));
     }
 
     /// Whether `packet` is a leading picture of the keyframe decoding
@@ -886,21 +781,6 @@ impl VideoDecoder {
         false
     }
 
-    /// Give the decoder `packet`, or its base layer alone where it takes
-    /// only that.
-    fn send(&mut self, packet: &Packet) -> Result<(), ffmpeg::Error> {
-        let started = Instant::now();
-        let sent = match self.base.as_ref().and_then(|base| base.packet(packet)) {
-            // None of it is the base layer's: an empty packet would be an
-            // error, or the end.
-            Some(base) if base.size() == 0 => Ok(()),
-            Some(base) => self.decoder.send_packet(&base),
-            None => self.decoder.send_packet(packet),
-        };
-        self.decoding += started.elapsed();
-        sent
-    }
-
     /// The packets ended: take what the decoder holds, as the frames
     /// queued have room for it, again till it's all out, then finished;
     /// the last frame shown where a seek's past where it starts.
@@ -910,7 +790,7 @@ impl VideoDecoder {
                 self.give_twin(twin::Job::End);
                 self.close_run();
             }
-            let _ = self.decoder.send_eof();
+            self.decoder.send_eof();
             self.ending = true;
         }
         if !self.drain(session) {
@@ -948,54 +828,18 @@ impl VideoDecoder {
         session.shared.set_video_ended(session.serial);
     }
 
-    /// Count a decoding error. A hardware decoder that keeps failing (a driver
-    /// that accepts a stream it can't actually decode) is swapped for a
-    /// software one, which picks up again at the next keyframe; one that
-    /// only decodes on the GPU, or one of a codec whose frames stand alone,
-    /// none missing what it's made from, at once. Says whether it was
-    /// swapped.
-    fn failed(&mut self, session: &Session) -> bool {
-        let Some(Hardware { api, only }) = self.hardware else {
-            return false;
-        };
-        self.errors += 1;
-        let at_once = only || ffmpeg_safe::Described::of(self.parameters.id()).intra_only;
-        if !at_once && self.errors < HARDWARE_ERROR_LIMIT {
-            return false;
-        }
-        if at_once {
-            log::info!(
-                "{}: {api} can't decode this video; decoding in software",
-                session.name
-            );
-        } else {
-            log::warn!(
-                "{}: {api} keeps failing on this video; decoding in software",
-                session.name
-            );
-        }
-        match open_video_on(&self.parameters, false, self.threading) {
-            Ok((decoder, _)) => {
-                self.decoder = decoder;
-                self.hardware = None;
-                self.base = None;
-                self.errors = 0;
-                true
-            }
-            Err(err) => {
-                log::warn!("{}: {err:#}", session.name);
-                false
-            }
-        }
-    }
-
     /// Note in the media info whether frames come from the GPU.
     fn report(&mut self, hardware: bool, session: &Session) {
-        if self.reported == Some(hardware) {
+        let api = self.decoder.hardware().map(|hardware| hardware.api);
+        self.report_from(hardware, api, session);
+    }
+
+    /// As `report`, its decoder on `api`'s hardware, if any.
+    fn report_from(&mut self, hardware: bool, api: Option<&'static str>, session: &Session) {
+        let before = self.reported.replace(hardware);
+        if before == Some(hardware) {
             return;
         }
-        self.reported = Some(hardware);
-        let api = self.hardware.map(|hardware| hardware.api);
         let shown = api.filter(|_| hardware);
         match (shown, api) {
             (Some(api), _) => log::info!("{}: decoding video with {api}", session.name),
@@ -1003,6 +847,10 @@ impl VideoDecoder {
                 "{}: {api} can't decode this video; decoding in software",
                 session.name
             ),
+            // Given up on the GPU.
+            (None, None) if before == Some(true) => {
+                log::info!("{}: decoding video in software", session.name);
+            }
             (None, None) => {}
         }
         session.shared.update_info(|info| info.hardware = shown);
@@ -1051,19 +899,9 @@ impl VideoDecoder {
             if self.ending && self.queued(session.shared) >= self.max_queued_frames() {
                 return false;
             }
-            match self.decoder.receive_frame(&mut self.decoded) {
-                Ok(()) => {}
-                Err(ffmpeg::Error::Eof) => return true,
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
-                    return true;
-                }
-                Err(err) => {
-                    log::debug!("video decode error: {err}");
-                    self.failed(session);
-                    return true;
-                }
+            if !self.decoder.receive(&mut self.decoded) {
+                return true;
             }
-            self.errors = 0;
             // Its run's frames wait for the twin's before them.
             if !self.runs.is_empty() {
                 let frame = std::mem::replace(&mut self.decoded, frame::Video::empty());
@@ -1078,7 +916,7 @@ impl VideoDecoder {
     fn took(&mut self, session: &Session) {
         set_aspect(&mut self.decoded, self.aspect);
         set_colors(&mut self.decoded, Colors::of_parameters(&self.parameters));
-        let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
+        let on_gpu = decoders::is_hardware_frame(&self.decoded);
         self.report(on_gpu, session);
         self.report_alpha(ffmpeg_safe::has_alpha(&self.decoded), session);
 
@@ -1088,7 +926,7 @@ impl VideoDecoder {
             .unwrap_or(self.next_pts);
         self.next_pts = pts + self.frame_duration;
         let after = self.position.replace(pts);
-        self.came_out(pts);
+        self.came_out(pts, Instant::now());
 
         // A scrub far past the keyframe it decodes from shows that
         // first, the first frame it decodes, while its own decodes.
@@ -1133,7 +971,7 @@ impl VideoDecoder {
         lead: bool,
         session: &Session,
     ) {
-        let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
+        let on_gpu = decoders::is_hardware_frame(&self.decoded);
         // ProRes RAW is developed once it's to be shown: on the GPU as
         // it's drawn, where it can be, its mosaic handed over as it is,
         // else on the CPU, its pictures in memory then.
@@ -1239,8 +1077,8 @@ impl VideoDecoder {
     /// decodes a frame at a time, a single layer, not scrubbing, and that
     /// decoder not gone.
     fn twins_now(&self, session: &Session) -> bool {
-        hwaccel::ONE_AT_A_TIME
-            && self.hardware.is_some()
+        decoders::ONE_AT_A_TIME
+            && self.decoder.hardware().is_some()
             && self.threading == Threading::Playback
             && self.layers.is_none()
             && !session.scrub
@@ -1251,11 +1089,12 @@ impl VideoDecoder {
     /// Whether its second decoder is there to decode a run, started for
     /// the first.
     fn twin_ready(&mut self, session: &Session) -> bool {
-        let parameters = &self.parameters;
+        let (parameters, setup) = (&self.parameters, self.setup);
         let twin = self.twin.get_or_insert_with(|| {
             let most = most_ahead(parameters);
-            Twin::spawn(
+            twin::spawn(
                 parameters.clone(),
+                setup,
                 session.shared.clone(),
                 session.name,
                 most,
@@ -1327,9 +1166,9 @@ impl VideoDecoder {
     /// any; and it's ready for its next, from a keyframe that closes off
     /// those before it.
     fn end_own_run(&mut self, session: &Session) {
-        let _ = self.decoder.send_eof();
+        self.decoder.send_eof();
         self.drain(session);
-        self.decoder.flush();
+        self.decoder.reset();
         if !self.runs.is_empty() {
             self.close_run();
             self.held.push_back(Out::Ended);
@@ -1421,7 +1260,7 @@ impl VideoDecoder {
     /// Whether it decodes on the GPU, for tests.
     #[cfg(test)]
     pub(super) fn on_hardware(&self) -> bool {
-        self.hardware.is_some()
+        self.decoder.hardware().is_some()
     }
 
     /// Wait till the picture of the frame made apart last, if any, is
@@ -1534,7 +1373,7 @@ impl VideoDecoder {
     fn show_filtered(&mut self, made: Vec<Filtered>, lead: bool, session: &Session) {
         for filtered in made {
             let frame = &filtered.frame;
-            let on_gpu = hwaccel::is_hardware_frame(frame);
+            let on_gpu = decoders::is_hardware_frame(frame);
             if let Some(picture) = self.pictures.picture(frame, on_gpu, session) {
                 self.queue(
                     VideoFrame {
@@ -1623,6 +1462,7 @@ impl VideoDecoder {
                 look,
             },
             keeper: keeping.keeper.unwrap_or_else(|| Keeper {
+                taker: session.shared.taker(),
                 seek: session.serial,
                 around: session.shared.clock().now(),
             }),
@@ -1633,9 +1473,11 @@ impl VideoDecoder {
 
     /// Decode a single picture, used for embedded cover art.
     pub(super) fn decode_still(&mut self, packet: &Packet) -> Option<Arc<RenderImage>> {
-        self.decoder.send_packet(packet).ok()?;
-        let _ = self.decoder.send_eof();
-        self.decoder.receive_frame(&mut self.decoded).ok()?;
+        self.decoder.send(packet);
+        self.decoder.send_eof();
+        if !self.decoder.receive(&mut self.decoded) {
+            return None;
+        }
         let show = &mut self.pictures.show;
         convert(&mut show.scaler, show.max_short_side, &self.decoded)
             .inspect_err(|err| log::warn!("cover art conversion failed: {err:#}"))
@@ -1693,7 +1535,7 @@ impl Pictures {
         session: &Session,
     ) -> Option<Picture> {
         #[cfg(test)]
-        std::thread::sleep(session.shared.slowed_converting());
+        session.shared.convert_gate().pass();
         let show = &mut self.show;
         if on_gpu
             && !ffmpeg_safe::has_alpha(frame)
@@ -1703,7 +1545,7 @@ impl Pictures {
         }
         // Frames left on the GPU are copied back to draw.
         let frame = if on_gpu {
-            if let Err(err) = hwaccel::download(frame, &mut self.downloaded) {
+            if let Err(err) = decoders::download(frame, &mut self.downloaded) {
                 log::warn!("{err:#}");
                 return None;
             }
@@ -1724,7 +1566,7 @@ impl Pictures {
         session: &Session,
     ) -> Option<Picture> {
         let base = if on_gpu {
-            hwaccel::download(base, &mut self.downloaded)
+            decoders::download(base, &mut self.downloaded)
                 .inspect_err(|err| log::warn!("{err:#}"))
                 .ok()?;
             &self.downloaded

@@ -469,6 +469,7 @@ fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
         hvcc: media.hvcc.clone(),
         text: None,
         subtitle_style: SubtitleStyle::default(),
+        decoders: decoders::pool::keeping_none(),
     })
 }
 
@@ -765,6 +766,7 @@ fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
         hvcc: None,
         text: None,
         subtitle_style: SubtitleStyle::default(),
+        decoders: decoders::pool::keeping_none(),
     });
     let delayed = cast_as(&state, media, Output::File(PathBuf::new()));
     let subtitles = lock(&state.subtitles).clone();

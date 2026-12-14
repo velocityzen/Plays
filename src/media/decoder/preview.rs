@@ -11,8 +11,8 @@
 //! read twice.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,10 +23,13 @@ use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 use parking_lot::{Condvar, Mutex};
 
+use super::convert_pixels;
 use super::demux::packet_time;
+use super::pool;
 use super::prefetch;
 use super::video::{KEYFRAME_FIRST, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
+use crate::media::frame_cache::FrameCache;
 use crate::media::picture::{Picture, SharedTone, Tone};
 use crate::media::source::Source;
 use crate::media::still;
@@ -44,6 +47,24 @@ const IDLE: Idle = Idle {
     decoder: Duration::from_secs(3),
     pictures: Duration::from_secs(60),
 };
+
+/// Whether previews show a frame the file's players keep, where one is
+/// kept, before decoding their own, and keep their pictures till the
+/// player closes: `PLAYS_PREVIEWS=cache` says so.
+static FROM_CACHE: LazyLock<AtomicBool> = LazyLock::new(|| {
+    AtomicBool::new(std::env::var("PLAYS_PREVIEWS").is_ok_and(|said| said == "cache"))
+});
+
+/// Whether previews made from now on look in the frame cache first.
+pub fn from_cache() -> bool {
+    FROM_CACHE.load(Ordering::Relaxed)
+}
+
+/// Make previews made from now on look in the frame cache first, or not.
+#[cfg(all(test, target_os = "macos"))]
+pub fn set_from_cache(on: bool) {
+    FROM_CACHE.store(on, Ordering::Relaxed);
+}
 
 /// How long after the last spot asked for it lets go of its decoder, then
 /// of its pictures and thread.
@@ -83,6 +104,7 @@ pub struct Preview {
 pub struct Previewing {
     control: Arc<Control>,
     stream: usize,
+    pick: u64,
     start: f64,
     end: Option<f64>,
 }
@@ -92,6 +114,8 @@ struct Control {
     options: DecodeOptions,
     tone: SharedTone,
     idle: Idle,
+    /// The frames the file's players keep, looked in first.
+    cache: Option<Arc<FrameCache>>,
     state: Mutex<State>,
     changed: Condvar,
     stop: AtomicBool,
@@ -101,23 +125,31 @@ struct Control {
     /// the spot asked for then.
     #[cfg(test)]
     seeks: std::sync::atomic::AtomicUsize,
+    /// How many spots it showed from the frame cache.
+    #[cfg(test)]
+    cached: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     shown: Mutex<Vec<(u64, Previewed)>>,
-    /// How long it takes over each packet it decodes to a spot, for tests
-    /// to ask for another while it does.
+    /// Where each packet it decodes to a spot waits while a test holds
+    /// it, to ask for another while it does.
     #[cfg(test)]
-    slowed: Mutex<Duration>,
+    gate: crate::testing::Gate,
+    /// Rung as it shows, opens or lets go of its decoder, and stops.
+    #[cfg(test)]
+    news: crate::testing::News,
     /// The latest time it's read a packet of, in seconds.
     #[cfg(test)]
     furthest: Mutex<f64>,
 }
 
-/// A spot asked for: `time`, in the video stream `stream`, of media that
-/// `start`s there on its streams' timeline and `end`s, if that's known.
+/// A spot asked for: `time`, in the video stream `stream`, the player's
+/// pick `pick` of it, of media that `start`s there on its streams'
+/// timeline and `end`s, if that's known.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Ask {
     time: f64,
     stream: usize,
+    pick: u64,
     start: f64,
     end: Option<f64>,
 }
@@ -128,6 +160,9 @@ struct State {
     changes: u64,
     /// When a spot was last asked for, the same or another.
     last: Instant,
+    /// How long it's been since then, in tests: as long as a test says.
+    #[cfg(test)]
+    lapsed: Duration,
     /// What shows for the spot asked for, at its count.
     result: Option<(u64, Previewed)>,
     kept: Kept,
@@ -136,6 +171,17 @@ struct State {
 }
 
 impl State {
+    /// How long it's been since a spot was last asked for.
+    #[cfg(not(test))]
+    fn idle(&self) -> Duration {
+        self.last.elapsed()
+    }
+
+    #[cfg(test)]
+    fn idle(&self) -> Duration {
+        self.lapsed
+    }
+
     /// Whether what shows for the spot asked for is settled.
     fn answered(&self) -> bool {
         matches!(
@@ -147,23 +193,39 @@ impl State {
 
 impl Preview {
     /// Previews of `source`, decoded as `options` say and converted as its
-    /// block's `tone` says, once one's asked for.
-    pub fn new(source: Source, options: DecodeOptions, tone: SharedTone) -> Self {
-        Self::idling(source, options, tone, IDLE)
+    /// block's `tone` says, once one's asked for: from the frames `cache`
+    /// keeps where it keeps them, its pictures then kept till it's let go
+    /// of.
+    pub fn new(
+        source: Source,
+        options: DecodeOptions,
+        tone: SharedTone,
+        cache: Option<Arc<FrameCache>>,
+    ) -> Self {
+        Self::idling(source, options, tone, IDLE, cache)
     }
 
     /// As `new`, letting go of what it holds after `idle`.
-    fn idling(source: Source, options: DecodeOptions, tone: SharedTone, idle: Idle) -> Self {
+    fn idling(
+        source: Source,
+        options: DecodeOptions,
+        tone: SharedTone,
+        idle: Idle,
+        cache: Option<Arc<FrameCache>>,
+    ) -> Self {
         Self {
             control: Arc::new(Control {
                 source,
                 options,
                 tone,
                 idle,
+                cache,
                 state: Mutex::new(State {
                     asked: None,
                     changes: 0,
                     last: Instant::now(),
+                    #[cfg(test)]
+                    lapsed: Duration::ZERO,
                     result: None,
                     kept: Kept::default(),
                     running: false,
@@ -174,21 +236,27 @@ impl Preview {
                 #[cfg(test)]
                 seeks: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
+                cached: std::sync::atomic::AtomicUsize::new(0),
+                #[cfg(test)]
                 shown: Mutex::new(Vec::new()),
                 #[cfg(test)]
-                slowed: Mutex::new(Duration::ZERO),
+                gate: crate::testing::Gate::default(),
+                #[cfg(test)]
+                news: crate::testing::News::default(),
                 #[cfg(test)]
                 furthest: Mutex::new(0.0),
             }),
         }
     }
 
-    /// Previews of video stream `stream`, of media that `start`s there on
-    /// its streams' timeline and `end`s, if that's known.
-    pub fn of(&self, stream: usize, start: f64, end: Option<f64>) -> Previewing {
+    /// Previews of video stream `stream`, the player's pick `pick` of it,
+    /// of media that `start`s there on its streams' timeline and `end`s,
+    /// if that's known.
+    pub fn of(&self, stream: usize, pick: u64, start: f64, end: Option<f64>) -> Previewing {
         Previewing {
             control: self.control.clone(),
             stream,
+            pick,
             start,
             end,
         }
@@ -215,11 +283,16 @@ impl Previewing {
         let ask = Ask {
             time,
             stream: self.stream,
+            pick: self.pick,
             start: self.start,
             end: self.end,
         };
         let mut state = control.state.lock();
         state.last = Instant::now();
+        #[cfg(test)]
+        {
+            state.lapsed = Duration::ZERO;
+        }
         if state.asked != Some(ask) {
             state.asked = Some(ask);
             state.changes += 1;
@@ -265,6 +338,12 @@ impl Previewing {
         self.control.seeks.load(Ordering::Relaxed)
     }
 
+    /// How many spots it showed from the frame cache.
+    #[cfg(test)]
+    pub fn cached(&self) -> usize {
+        self.control.cached.load(Ordering::Relaxed)
+    }
+
     /// What it showed for each spot, as the spot asked for then, counted.
     #[cfg(test)]
     fn shown(&self) -> Vec<(u64, Previewed)> {
@@ -277,16 +356,38 @@ impl Previewing {
         *self.control.furthest.lock()
     }
 
-    /// Take `each` over each packet decoded to a spot from now on.
+    /// Where each packet it decodes to a spot waits while a test holds it.
     #[cfg(test)]
-    fn slow(&self, each: Duration) {
-        *self.control.slowed.lock() = each;
+    fn gate(&self) -> &crate::testing::Gate {
+        &self.control.gate
+    }
+
+    /// Wait till `done`, looked at again each time it shows something,
+    /// opens or lets go of its decoder, or stops.
+    #[cfg(test)]
+    fn until(&self, done: impl FnMut() -> bool) {
+        self.control.news.until(done);
+    }
+
+    /// Have `by` pass since a spot was last asked for, as far as its
+    /// thread can tell.
+    #[cfg(test)]
+    fn lapse(&self, by: Duration) {
+        self.control.state.lock().lapsed = by;
+        self.control.changed.notify_all();
     }
 }
 
 impl Control {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Whether its decoder is open, from now on.
+    fn set_open(&self, open: bool) {
+        self.open.store(open, Ordering::Relaxed);
+        #[cfg(test)]
+        self.news.ring();
     }
 
     /// Start its thread: whether it started.
@@ -296,7 +397,11 @@ impl Control {
             .name(format!("preview {}", self.source.name()))
             .spawn(move || {
                 control.tone.follow();
+                #[cfg(test)]
+                let ending = control.clone();
                 Previewer::new(control).run();
+                #[cfg(test)]
+                ending.news.ring();
             });
         spawned
             .inspect_err(|err| log::warn!("couldn't start previewing: {err}"))
@@ -327,6 +432,8 @@ impl Control {
             self.shown.lock().push((changes, previewed.clone()));
             state.result = Some((changes, previewed));
         }
+        #[cfg(test)]
+        self.news.ring();
     }
 }
 
@@ -441,6 +548,9 @@ impl Previewer {
 
     fn run(mut self) {
         while let Some((ask, changes)) = self.next() {
+            if self.cached(ask, changes) {
+                continue;
+            }
             if self.failed == Some(ask.stream) || self.open(ask.stream).is_err() {
                 self.failed = Some(ask.stream);
                 self.control.show(changes, Previewed::Nothing, None);
@@ -450,7 +560,7 @@ impl Previewer {
             work.preview(ask, changes, &self.control, &self.name);
         }
         self.work = None;
-        self.control.open.store(false, Ordering::Relaxed);
+        self.control.set_open(false);
     }
 
     /// The spot to show next, with its count: none once it stops, or
@@ -471,9 +581,13 @@ impl Previewer {
                     {
                         return Some((ask, state.changes));
                     }
-                    let idle = state.last.elapsed();
+                    let idle = state.idle();
                     if idle >= control.idle.pictures {
-                        state.kept.clear();
+                        // Kept till it's let go of where it looks in the
+                        // cache: the file's pictures, while it's open.
+                        if control.cache.is_none() {
+                            state.kept.clear();
+                        }
                         state.result = None;
                         state.asked = None;
                         state.running = false;
@@ -492,8 +606,40 @@ impl Previewer {
             }
             // Let go of outside the lock, as closing a decoder takes a while.
             self.work = None;
-            control.open.store(false, Ordering::Relaxed);
+            control.set_open(false);
         }
+    }
+
+    /// Show the spot `ask` counted `changes` from the frame the file's
+    /// players keep there, if one's kept: whether it showed.
+    fn cached(&mut self, ask: Ask, changes: u64) -> bool {
+        let Some(cache) = &self.control.cache else {
+            return false;
+        };
+        let time = ask.end.map_or(ask.time, |end| ask.time.min(end)).max(0.0);
+        let Some((found, till)) = cache.peek(ask.pick, time) else {
+            return false;
+        };
+        let Some(image) = (image_within(&found.picture, LONG_SIDE))
+            .inspect_err(|err| log::debug!("previewing from the cache: {err:#}"))
+            .ok()
+        else {
+            return false;
+        };
+        #[cfg(test)]
+        self.control.cached.fetch_add(1, Ordering::Relaxed);
+        let thumbnail = Thumbnail {
+            image,
+            time: found.pts,
+        };
+        let kept = Some((ask.stream, till - found.pts));
+        self.control
+            .show(changes, Previewed::Exact(thumbnail), kept);
+        // Whatever it decoded, it has to seek from now.
+        if let Some(work) = &mut self.work {
+            work.goes_on = false;
+        }
+        true
     }
 
     /// Open the file and a decoder for video stream `stream`, unless
@@ -530,7 +676,7 @@ impl Previewer {
             shared,
             goes_on: false,
         });
-        control.open.store(true, Ordering::Relaxed);
+        control.set_open(true);
         Ok(())
     }
 }
@@ -600,7 +746,8 @@ impl Work {
                 return;
             }
             #[cfg(test)]
-            thread::sleep(*control.slowed.lock());
+            control.gate.pass();
+            let _room = pool::global().admit();
             self.decoder.decode(&packet, &session);
         }
     }
@@ -643,6 +790,7 @@ impl Work {
         if key_time.is_some_and(|key| target - key >= KEYFRAME_FIRST) {
             // The keyframe alone, taken out at once.
             session.seek_target = None;
+            let _room = pool::global().admit();
             self.decoder.decode(&key, session);
             self.decoder.finish(session);
             if let Some(frame) = self.take()
@@ -653,6 +801,7 @@ impl Work {
             self.reset();
             session.seek_target = Some(target);
         }
+        let _room = pool::global().admit();
         self.decoder.decode(&key, session);
         true
     }
@@ -727,6 +876,39 @@ fn thumbnail_of(frame: &VideoFrame) -> Option<Thumbnail> {
         image,
         time: frame.pts,
     })
+}
+
+/// `picture` as `image_of` has it, at most `long` pixels across its longer
+/// side: a frame on the GPU read back and scaled down as it's converted,
+/// a picture in memory scaled down.
+pub(super) fn image_within(picture: &Picture, long: u32) -> Result<Arc<RenderImage>> {
+    let (width, height) = picture.size();
+    let longer = width.max(height);
+    if longer <= long {
+        return match picture {
+            Picture::Image(image) => Ok(image.clone()),
+            Picture::Frame(_) => image_of(picture),
+        };
+    }
+    let fit =
+        |side: u32| ((u64::from(side) * u64::from(long)).div_ceil(u64::from(longer)) as u32).max(2);
+    let (to_width, to_height) = (fit(width), fit(height));
+    let (width, height, bgra) = match picture {
+        Picture::Image(image) => {
+            let bgra = image.as_bytes(0).context("the picture has no pixels")?;
+            let buffer = image::RgbaImage::from_raw(width, height, bgra.to_vec())
+                .context("the picture has the wrong size")?;
+            let small = image::imageops::thumbnail(&buffer, to_width, to_height);
+            (to_width, to_height, small.into_raw())
+        }
+        Picture::Frame(frame) => match still::read_back(frame)? {
+            Some(read) => convert_pixels(&mut None, Some(to_width.min(to_height)), &read)?,
+            None => return image_of(picture),
+        },
+    };
+    let buffer = image::RgbaImage::from_raw(width, height, bgra)
+        .context("the picture has the wrong size")?;
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
 /// `picture` as BGRA in memory, for gpui to draw.

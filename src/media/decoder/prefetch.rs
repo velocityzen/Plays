@@ -17,6 +17,7 @@ use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
 use super::demux::packet_time;
+use super::pool;
 use super::video::{Keeping, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, open_input};
 use crate::media::filtering::SharedFilters;
@@ -41,6 +42,8 @@ const AV_TIME_BASE: f64 = ffmpeg::ffi::AV_TIME_BASE as f64;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Around {
     pub time: f64,
+    /// Whose playhead it is, in the cache.
+    pub taker: u64,
     pub seek: u64,
     pub stream: usize,
     pub made: Made,
@@ -65,6 +68,16 @@ struct Control {
     /// The playhead it last carried a task out around.
     #[cfg(test)]
     decoded_around: Mutex<Option<Around>>,
+    /// The playhead it has nothing more to do around, while it has none.
+    #[cfg(all(test, target_os = "macos"))]
+    done_around: Mutex<Option<Around>>,
+    /// The change of what's wanted it has nothing more to do for, while
+    /// it waits for the next.
+    #[cfg(test)]
+    idle_at: Mutex<Option<u64>>,
+    /// Rung as it starts and stops decoding, waits, and ends.
+    #[cfg(test)]
+    news: crate::testing::News,
 }
 
 #[derive(Default)]
@@ -93,6 +106,12 @@ impl Prefetch {
             threads: std::sync::atomic::AtomicI32::new(0),
             #[cfg(test)]
             decoded_around: Mutex::new(None),
+            #[cfg(all(test, target_os = "macos"))]
+            done_around: Mutex::new(None),
+            #[cfg(test)]
+            idle_at: Mutex::new(None),
+            #[cfg(test)]
+            news: crate::testing::News::default(),
         });
         let thread_control = control.clone();
         let spawned = thread::Builder::new()
@@ -100,7 +119,12 @@ impl Prefetch {
             .spawn(move || {
                 tone.follow();
                 filters.follow();
+                #[cfg(test)]
+                let ending = thread_control.clone();
                 Prefetcher::new(source, cache, options, thread_control).run();
+                // Its cache let go of.
+                #[cfg(test)]
+                ending.news.ring();
             });
         if let Err(err) = spawned {
             log::warn!("couldn't start prefetching: {err}");
@@ -137,11 +161,34 @@ impl Prefetch {
         *self.control.decoded_around.lock()
     }
 
+    /// The playhead it has nothing more to do around, while it has none.
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn done_around(&self) -> Option<Around> {
+        *self.control.done_around.lock()
+    }
+
     /// How many threads its decoder decoded on, the last it opened; 0
     /// before any.
     #[cfg(test)]
     pub fn threads(&self) -> i32 {
         self.control.threads.load(Ordering::Relaxed)
+    }
+
+    /// Wait till `done`, looked at again each time its thread starts or
+    /// stops decoding, waits, or ends.
+    #[cfg(test)]
+    pub fn until(&self, done: impl FnMut() -> bool) {
+        self.control.news.until(done);
+    }
+
+    /// Wait till it has nothing more to do for what's wanted now.
+    #[cfg(test)]
+    pub fn until_idle(&self) {
+        let control = &self.control;
+        control.news.until(|| {
+            let changes = control.wanted().1;
+            *control.idle_at.lock() == Some(changes)
+        });
     }
 }
 
@@ -166,10 +213,27 @@ impl Control {
 
     /// Wait till what's wanted changes from change `seen`, or it stops.
     fn wait_past(&self, seen: u64) {
+        #[cfg(test)]
+        {
+            *self.idle_at.lock() = Some(seen);
+            self.news.ring();
+        }
         let mut wanted = self.wanted.lock();
         while wanted.changes == seen && !self.stopped() {
             self.changed.wait(&mut wanted);
         }
+        drop(wanted);
+        #[cfg(test)]
+        {
+            *self.idle_at.lock() = None;
+        }
+    }
+
+    /// Whether it decodes now.
+    fn set_busy(&self, busy: bool) {
+        self.busy.store(busy, Ordering::Relaxed);
+        #[cfg(test)]
+        self.news.ring();
     }
 }
 
@@ -332,17 +396,25 @@ impl Prefetcher {
                 };
             }
             let Some(task) = plan.next(&self.cache, &self.tried.gaps) else {
+                #[cfg(all(test, target_os = "macos"))]
+                {
+                    *self.control.done_around.lock() = Some(around);
+                }
                 self.idle(changes);
                 continue;
             };
+            #[cfg(all(test, target_os = "macos"))]
+            {
+                *self.control.done_around.lock() = None;
+            }
             if self.failed == Some(around.stream) || self.open(around).is_err() {
                 self.failed = Some(around.stream);
                 self.idle(changes);
                 continue;
             }
-            self.control.busy.store(true, Ordering::Relaxed);
+            self.control.set_busy(true);
             let went = self.carry_out(task, plan, changes);
-            self.control.busy.store(false, Ordering::Relaxed);
+            self.control.set_busy(false);
             #[cfg(test)]
             if went != Went::Stopped {
                 *self.control.decoded_around.lock() = Some(around);
@@ -444,6 +516,7 @@ impl Prefetcher {
         work.decoder.keeping = Some(Keeping {
             cache: self.cache.clone(),
             keeper: Some(Keeper {
+                taker: around.taker,
                 seek: around.seek,
                 around: around.time,
             }),
@@ -533,6 +606,7 @@ impl Work {
             if !keyed {
                 continue;
             }
+            let _room = pool::global().admit();
             self.decoder.decode(&packet, &session);
             let at = self.decoder.position();
             // Past the playhead, each frame's further than the last.
@@ -583,6 +657,7 @@ impl Work {
         }
         if forward.is_some() && near(key) && !cache.has(made, key) {
             self.decoder.reset();
+            let _room = pool::global().admit();
             self.decoder.decode(&packet, &session);
             self.finish(&session);
         }

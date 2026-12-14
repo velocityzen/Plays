@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ::hdr::{BT2020_LUMA, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Tables};
 
 use super::hdr::attach_peak;
-use super::{hwaccel, picture};
+use super::picture;
 
 /// CIE 1931 XYZ, relative to D65, to BT.2020's linear RGB.
 const XYZ_TO_BT2020: [[f64; 3]; 3] = [
@@ -314,8 +314,8 @@ impl Developer {
         let Some(development) = Development::of(frame) else {
             return Ok(None);
         };
-        let raw = if hwaccel::is_hardware_frame(frame) {
-            hwaccel::download(frame, &mut self.downloaded)?;
+        let raw = if decoders::is_hardware_frame(frame) {
+            decoders::download(frame, &mut self.downloaded)?;
             &self.downloaded
         } else {
             &*frame

@@ -1,0 +1,317 @@
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ffmpeg_next as ffmpeg;
+
+use super::*;
+use ffmpeg::Discard;
+
+use crate::decoder::Decoder;
+use crate::testing::{bigger_clip, clip, decoded, media, packets, parameters, setup};
+
+/// A pool of its own doing as `policy` says, apart from the app's.
+fn pool(policy: Policy) -> &'static Pool {
+    Box::leak(Box::new(Pool::new(policy)))
+}
+
+/// A decoder of `parameters`' stream held by `pool`, on the GPU where it
+/// can be: none where it can't.
+fn opened(pool: &'static Pool, parameters: &ffmpeg::codec::Parameters) -> Option<Pooled> {
+    let mut context = codec::context::Context::from_parameters(parameters.clone()).unwrap();
+    let codec = ffmpeg::decoder::find(context.id()).unwrap();
+    let api = crate::attach(&mut context, &codec)?;
+    let decoder = context.decoder().open_as(codec).and_then(|d| d.video());
+    let hardware = Hardware { api, only: false };
+    Some(pool.opened(decoder.ok()?, Key::new(parameters, 1), Some(hardware)))
+}
+
+/// Room for a background packet in `pool` at `now`, without waiting.
+fn admitted(pool: &'static Pool, now: Instant) -> Option<Permit> {
+    pool.admitted(&mut pool.state.lock(), now)
+}
+
+/// Wait till `pool` has a background packet waiting for room.
+fn until_one_waits(pool: &Pool) {
+    let mut state = pool.state.lock();
+    while state.waiting == 0 {
+        pool.waits.wait(&mut state);
+    }
+}
+
+#[test]
+fn a_decoder_let_go_of_is_taken_again_for_a_stream_of_the_same_parameters_alone() {
+    let pool = pool(Policy::POOLED);
+    let clip = parameters(&clip());
+    let Some(decoder) = opened(pool, &clip) else {
+        return;
+    };
+    assert!(!decoder.reused());
+    drop(decoder);
+    assert_eq!(pool.counts(), (0, 1));
+    // Not for another stream's.
+    let other = parameters(&bigger_clip());
+    assert!(
+        pool.take(&Key::new(&other, 1)).is_none(),
+        "another stream's"
+    );
+    assert!(pool.take(&Key::new(&clip, 2)).is_none(), "on more threads");
+    let taken = pool.take(&Key::new(&clip, 1)).expect("kept");
+    assert!(taken.reused());
+    assert_eq!(pool.counts(), (1, 0));
+    let stats = pool.stats();
+    assert_eq!((stats.opened, stats.reused, stats.closed), (1, 1, 0));
+    drop(taken);
+    pool.drain();
+    assert_eq!(pool.counts(), (0, 0));
+    assert_eq!(pool.stats().closed, 1);
+}
+
+#[test]
+fn past_how_many_it_keeps_the_oldest_are_closed() {
+    let pool = pool(Policy {
+        idle_max: 2,
+        ..Policy::POOLED
+    });
+    let clip = parameters(&clip());
+    let decoders: Vec<_> = (0..4).filter_map(|_| opened(pool, &clip)).collect();
+    if decoders.is_empty() {
+        return;
+    }
+    assert_eq!(pool.counts(), (4, 0));
+    drop(decoders);
+    pool.drain();
+    let stats = pool.stats();
+    assert_eq!(stats.expired, 2);
+    assert_eq!(stats.peak_open, 4);
+    assert_eq!(stats.peak_idle, 2);
+    assert_eq!(stats.closed, 4, "two past the most kept, two drained");
+}
+
+#[test]
+fn one_kept_past_its_time_is_closed_and_none_is_kept_when_it_reuses_none() {
+    // Long enough that the closing thread, which goes by the clock, lets
+    // none go while the test runs: the test says when it is.
+    let ttl = Duration::from_secs(3600);
+    let pool = pool(Policy {
+        idle_ttl: ttl,
+        ..Policy::POOLED
+    });
+    let clip = parameters(&clip());
+    let Some(decoder) = opened(pool, &clip) else {
+        return;
+    };
+    let before = Instant::now();
+    drop(decoder);
+    let after = Instant::now();
+    assert_eq!(pool.counts(), (0, 1));
+    pool.expire(before + ttl - Duration::from_nanos(1));
+    assert_eq!(pool.counts(), (0, 1), "kept till its time");
+    pool.expire(after + ttl);
+    assert_eq!(pool.counts(), (0, 0));
+    let stats = pool.stats();
+    assert_eq!((stats.expired, stats.closed), (1, 1));
+
+    // Reusing none, it closes it where it's let go of, waiting for it.
+    pool.set_policy(Policy::NONE);
+    let decoder = opened(pool, &clip).unwrap();
+    drop(decoder);
+    assert_eq!(pool.counts(), (0, 0));
+    assert_eq!(pool.stats().close_waits, 1);
+    assert!(pool.take(&Key::new(&clip, 1)).is_none());
+}
+
+#[test]
+fn closed_apart_the_thread_letting_go_waits_for_nothing() {
+    let pool = pool(Policy::CLOSE_APART);
+    let clip = parameters(&clip());
+    let decoders: Vec<_> = (0..3).filter_map(|_| opened(pool, &clip)).collect();
+    if decoders.is_empty() {
+        return;
+    }
+    drop(decoders);
+    pool.drain();
+    let stats = pool.stats();
+    assert_eq!(stats.closed, 3);
+    assert_eq!(stats.close_waits, 0);
+    assert_eq!(stats.close_waited, Duration::ZERO);
+    assert_eq!(pool.counts(), (0, 0));
+}
+
+#[test]
+fn capped_a_background_packet_waits_for_room() {
+    let pool = pool(Policy {
+        admission: Admission::Cap(1),
+        ..Policy::NONE
+    });
+    let first = pool.admit();
+    assert!(
+        admitted(pool, Instant::now()).is_none(),
+        "room beside the first"
+    );
+    let second = thread::spawn(move || drop(pool.admit()));
+    until_one_waits(pool);
+    assert_eq!(pool.stats().admission_waits, 0);
+    // Room made, the one waiting is let in.
+    drop(first);
+    second.join().unwrap();
+    assert_eq!(pool.stats().admission_waits, 1);
+    assert_eq!(pool.waiting(), 0);
+    // Free, none waits however many there are.
+    pool.set_policy(Policy::NONE);
+    let permits: Vec<_> = (0..16).map(|_| pool.admit()).collect();
+    assert_eq!(permits.len(), 16);
+}
+
+#[test]
+fn adaptive_the_background_gets_less_room_the_more_playback_takes() {
+    let pool = pool(Policy {
+        admission: Admission::Adaptive,
+        ..Policy::NONE
+    });
+    // How many background packets have room at once at `at`.
+    let room = |at: Instant| {
+        let permits: Vec<_> = std::iter::from_fn(|| admitted(pool, at)).take(8).collect();
+        permits.len()
+    };
+    let now = Instant::now();
+    // Nothing playing: four.
+    assert_eq!(room(now), 4);
+    // 4K at 60 frames a second, a twelfth of it: four still.
+    pool.playing_at(1, 3840.0 * 2160.0 * 60.0, now);
+    assert_eq!(room(now), 4);
+    // 8K at 60, a third: one.
+    pool.playing_at(2, 7680.0 * 4320.0 * 60.0, now);
+    assert_eq!(room(now), 1);
+    // Paused, they stop counting a while after their last packets.
+    assert_eq!(room(now + PLAYING_FOR - Duration::from_nanos(1)), 1);
+    assert_eq!(room(now + PLAYING_FOR), 4);
+}
+
+#[test]
+fn a_decoder_that_failed_to_decode_is_closed_not_kept() {
+    let pool = pool(Policy::POOLED);
+    let clip = parameters(&clip());
+    let Some(mut decoder) = opened(pool, &clip) else {
+        return;
+    };
+    decoder.spoil();
+    drop(decoder);
+    assert_eq!(pool.counts(), (0, 0), "none kept");
+    assert!(pool.take(&Key::new(&clip, 1)).is_none());
+    pool.drain();
+    assert_eq!(pool.stats().closed, 1);
+}
+
+#[test]
+fn one_kept_passes_over_no_frame_whatever_its_last_holder_had_it_pass_over() {
+    let pool = pool(Policy::POOLED);
+    let (parameters, time_base, packets) = packets(&clip());
+    let open = || Decoder::open(pool, &parameters, true, setup(&parameters, time_base)).unwrap();
+    let mut first = open();
+    if first.hardware().is_none() {
+        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        return;
+    }
+    first.skip_frame(Discard::NonKey);
+    decoded(&mut first, &packets, true);
+    drop(first);
+    let mut again = open();
+    assert_eq!(pool.stats().reused, 1);
+    assert_eq!(decoded(&mut again, &packets, true).len(), packets.len());
+}
+
+/// `clip` turned a quarter and tagged BT.2020 PQ by its container alone.
+fn turned_clip() -> std::path::PathBuf {
+    let clip = clip();
+    media(
+        "clip-turned-h264.mp4",
+        &[
+            "-display_rotation:v",
+            "90",
+            "-i",
+            clip.to_str().unwrap(),
+            "-c",
+            "copy",
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            "smpte2084",
+            "-colorspace",
+            "bt2020nc",
+        ],
+    )
+}
+
+#[test]
+fn a_decoder_kept_for_one_stream_gives_none_of_its_colors_or_side_data_to_another() {
+    let pool = pool(Policy::POOLED);
+    let (plain, time_base, packets) = packets(&clip());
+    let turned = turned_clip();
+    let (turned, _, _) = crate::testing::packets(&turned);
+    assert_ne!(Key::new(&plain, 1), Key::new(&turned, 1));
+    let mut first = Decoder::open(pool, &plain, true, setup(&plain, time_base)).unwrap();
+    if first.hardware().is_none() {
+        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        return;
+    }
+    decoded(&mut first, &packets, true);
+    drop(first);
+    let mut second = Decoder::open(pool, &turned, true, setup(&turned, time_base)).unwrap();
+    let frame = decoded(&mut second, &packets, true).remove(0);
+    // SAFETY: reading fields of a valid frame.
+    let (turned, primaries) = unsafe {
+        let frame = frame.as_ptr();
+        let matrix = ffmpeg::ffi::AVFrameSideDataType::AV_FRAME_DATA_DISPLAYMATRIX;
+        let turned = !ffmpeg::ffi::av_frame_get_side_data(frame, matrix).is_null();
+        (turned, (*frame).color_primaries)
+    };
+    assert!(turned, "turned");
+    assert_eq!(primaries, ffmpeg::ffi::AVColorPrimaries::AVCOL_PRI_BT2020);
+}
+
+#[test]
+fn keeping_fewer_closes_the_oldest_and_counts_them_as_kept_too_long() {
+    let pool = pool(Policy::POOLED);
+    let clip = parameters(&clip());
+    let (Some(first), Some(second)) = (opened(pool, &clip), opened(pool, &clip)) else {
+        return;
+    };
+    drop(first);
+    drop(second);
+    assert_eq!(pool.counts(), (0, 2));
+    pool.set_policy(Policy {
+        idle_max: 1,
+        ..Policy::POOLED
+    });
+    assert_eq!(pool.counts(), (0, 1));
+    pool.set_policy(Policy::NONE);
+    assert_eq!(pool.counts(), (0, 0));
+    pool.drain();
+    let stats = pool.stats();
+    assert_eq!((stats.expired, stats.closed), (2, 2));
+}
+
+#[test]
+fn capped_after_it_was_free_those_decoding_count_against_the_cap() {
+    let pool = pool(Policy::NONE);
+    let now = Instant::now();
+    let free: Vec<_> = (0..2).map(|_| admitted(pool, now).unwrap()).collect();
+    pool.set_policy(Policy {
+        admission: Admission::Cap(2),
+        ..Policy::NONE
+    });
+    assert!(admitted(pool, now).is_none(), "two decode");
+    drop(free);
+    assert!(admitted(pool, now).is_some());
+}
+
+#[test]
+fn free_it_forgets_the_decoders_that_stopped_playing_all_the_same() {
+    let pool = pool(Policy::NONE);
+    let now = Instant::now();
+    for id in 0..100 {
+        pool.playing_at(id, 1.0, now);
+    }
+    pool.playing_at(100, 1.0, now + PLAYING_FOR);
+    assert_eq!(pool.state.lock().playing.len(), 1, "the one playing now");
+}

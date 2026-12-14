@@ -1,9 +1,25 @@
-//! Hardware video decoding through FFmpeg's hwaccel API: VideoToolbox on macOS;
-//! VA-API, NVDEC (CUDA) or VDPAU on Linux, whichever works first.
+//! Video decoded on the GPU through FFmpeg's hwaccel API: VideoToolbox on
+//! macOS; VA-API, NVDEC (CUDA) or VDPAU on Linux, whichever works first.
 //!
-//! On macOS, frames stay on the GPU and are drawn from there (see
-//! `videotoolbox`). Elsewhere, and whenever that isn't possible, they are
-//! copied back to memory and converted like software-decoded frames.
+//! - a decoder given a device (`attach`), and FFmpeg's own AV1 decoder
+//!   taken where it decodes on the GPU and FFmpeg's pick doesn't
+//!   (`instead_of`)
+//! - a frame on the GPU copied back to memory (`download`)
+//! - a decoder opened on the GPU where it can, else in software, and one
+//!   from a pool (`open`, `open_pooled`)
+//! - a decoder from the pool that goes on in software where the GPU keeps
+//!   failing, opened again after a seek where it would show pictures from
+//!   before it (`Decoder`)
+//! - one on a thread of its own, between a queue of packets and a queue
+//!   of frames (`decoding`)
+//! - decoders kept for reuse, closed apart, and background decoding let in
+//!   as playback leaves room (`pool`)
+//! - the keyframes a decoder kept past a flush goes on from (`keyframe`)
+//! - HEVC of more than one layer kept to its base layer, which the GPU
+//!   decodes alone (`base_layer`)
+//!
+//! On macOS, frames can stay on the GPU and be drawn from there. Elsewhere,
+//! and wherever that isn't possible, they are copied back to memory.
 //!
 //! FFmpeg picks libdav1d for AV1, which decodes only in software; its own
 //! AV1 decoder decodes only on the GPU, and is taken instead where the GPU
@@ -21,10 +37,10 @@ use ffmpeg_next as ffmpeg;
 use ffi::AVHWDeviceType as Kind;
 
 #[cfg(target_os = "macos")]
-#[path = "hwaccel+macos.rs"]
+#[path = "lib+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]
-#[path = "hwaccel+linux.rs"]
+#[path = "lib+linux.rs"]
 mod os;
 
 /// Whether a hardware decoder keeps the frames it refers to itself, past a
@@ -34,6 +50,29 @@ pub use os::KEEPS_REFERENCES;
 /// one thread.
 pub use os::ONE_AT_A_TIME;
 use os::{KINDS, decodes};
+
+pub mod base_layer;
+mod decoder;
+pub mod decoding;
+pub mod keyframe;
+mod open;
+pub mod pool;
+
+pub use decoder::{Decoder, ERROR_LIMIT, Setup, Threads};
+pub use open::{Opening, open, open_pooled};
+
+#[cfg(test)]
+mod testing;
+
+/// The hardware a decoder decodes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hardware {
+    /// Its API's name, as `attach` gives it.
+    pub api: &'static str,
+    /// Whether the decoder decodes only on it (FFmpeg's own AV1 decoder),
+    /// so that its first error has it replaced, not a few.
+    pub only: bool,
+}
 
 /// A device context, created once and shared by every decoder of its type
 /// (like the ffmpeg command line tool does). Never freed.
@@ -213,9 +252,13 @@ fn holds_room_for(target: &frame::Video, source: &frame::Video) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/hwaccel.rs"]
+#[path = "tests/lib.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "tests/hwaccel_hardware.rs"]
+#[path = "tests/lib_hardware.rs"]
 mod hardware;
+
+#[cfg(test)]
+#[path = "tests/lib_properties.rs"]
+mod properties;

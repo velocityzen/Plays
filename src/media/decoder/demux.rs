@@ -394,6 +394,7 @@ impl Demuxer {
         if self.publishes {
             self.shared.set_read_ahead(packets.read_ahead());
         }
+        self.shared.tell();
     }
 
     /// How far the sound is moved from its picture, in seconds.
@@ -730,6 +731,7 @@ fn wanted(feed: &mut impl Feed, demuxer: &Demuxer, name: &str) -> Wanted {
             {
                 break;
             }
+            demuxer.shared.tell();
             demuxer.wake.wait(&mut packets);
         }
         if let Some(seek) = packets.seek {

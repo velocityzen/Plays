@@ -359,7 +359,7 @@ impl Drop for Scaler {
 /// takes it, else BT.2020's, as HDR10's and HLG's is, where it says none or
 /// one swscale doesn't decode (BT.2020's constant luminance, whose weights
 /// are the same).
-fn matrix(frame: &frame::Video) -> color::Space {
+pub(crate) fn matrix(frame: &frame::Video) -> color::Space {
     use ffi::AVColorSpace::*;
     let space = Tags::of_frame(frame).space;
     [

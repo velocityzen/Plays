@@ -152,6 +152,19 @@ impl Looking {
         self.pick_by.is_some()
     }
 
+    /// Whether it's waited long enough for the files beside it to pick
+    /// the subtitles without them.
+    #[cfg(not(test))]
+    fn waited(&self, _: &Shared) -> bool {
+        self.pick_by.is_some_and(|by| Instant::now() >= by)
+    }
+
+    /// In tests, as long as the test says.
+    #[cfg(test)]
+    fn waited(&self, shared: &Shared) -> bool {
+        self.picking() && shared.files_waited_for()
+    }
+
     /// Add the tracks found, if they are, to those it has; and pick the
     /// subtitles to show once they are, or once it's waited long enough
     /// for them, as a pick of them plays: from the packets kept of them.
@@ -169,7 +182,7 @@ impl Looking {
             // It failed, finding nothing.
             Err(TryRecvError::Disconnected) => Vec::new(),
             Err(TryRecvError::Empty) => {
-                if self.pick_by.is_some_and(|by| Instant::now() >= by) {
+                if self.waited(shared) {
                     log::info!(
                         "{name}: picking its subtitles before the subtitle files beside it are found"
                     );
@@ -205,7 +218,7 @@ impl Looking {
             .and_then(|info| self.wanted.subtitle_track(&info.tracks, audio));
         if let Some(Showing { index, forced }) = showing {
             #[cfg(test)]
-            std::thread::sleep(shared.slowed_picking());
+            shared.pick_gate().pass();
             let index = Some(index);
             decoders.switch(TrackKind::Subtitle, index, 0, demuxer, shared, session);
             if forced {

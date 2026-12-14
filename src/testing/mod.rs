@@ -9,10 +9,12 @@
 
 mod keys;
 mod values;
+mod waiting;
 
 pub use keys::{lit, open_tabbed, ringed, tab_to};
 pub use stream_server::testing::ffmpeg;
 pub use values::{json, key, keys_in};
+pub use waiting::{Gate, News};
 
 use std::cell::RefCell;
 use std::path::PathBuf;

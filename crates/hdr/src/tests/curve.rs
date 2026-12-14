@@ -188,3 +188,23 @@ fn a_curves_table_follows_it_under_the_headroom() {
         None
     );
 }
+
+#[test]
+fn the_shaders_get_a_fitted_curves_degree_peak_knee_and_points_after_black() {
+    let curve = sample();
+    let fitted = curve.fitted(REFERENCE_WHITE_NITS).unwrap();
+    let params = curve.params(REFERENCE_WHITE_NITS);
+    let degree = fitted.degree;
+    assert_eq!(params[0], degree as f32);
+    assert!(
+        close(params[1], 5638.0 / REFERENCE_WHITE_NITS, 0.01),
+        "{}",
+        params[1]
+    );
+    assert_eq!(params[2..4], fitted.knee);
+    assert_eq!(params[4..4 + degree], fitted.points[1..=degree]);
+    assert_eq!(params[3 + degree], 1.0, "the last point");
+    assert!(params[4 + degree..].iter().all(|&rest| rest == 0.0));
+    // A scene under the screen's peak: none, as the shaders take it.
+    assert_eq!(curve.params(6000.0), [0.0; SCENE_PARAMS]);
+}

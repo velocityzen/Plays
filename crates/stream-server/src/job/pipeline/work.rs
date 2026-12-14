@@ -1,13 +1,18 @@
 //! What's done to each track's packets, set up as the plan says: copying
 //! them, or decoding them and encoding them again with subtitles drawn in.
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
+use decoders::decoding::{Decoding, Options, Watch};
+use decoders::{Decoder, Setup, Threads};
 use ffmpeg::format::context::Input;
-use ffmpeg::{Rational, codec};
+use ffmpeg::{Rational, codec, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::Tags;
 use filters::Filter;
+use network::lock;
 use subtitles::YCbCr;
 
 use crate::Error;
@@ -43,7 +48,11 @@ pub(super) enum Work {
 
 /// Video decoded and encoded again, with what's drawn into it.
 pub(super) struct VideoWork {
-    pub(super) decoder: ffmpeg::decoder::Video,
+    /// Its decoder, decoding on a thread of its own while the frames it
+    /// decoded are encoded.
+    pub(super) decoding: Decoding,
+    /// Why its decoder's thread stopped, where it did.
+    pub(super) stopped: Arc<Stopped>,
     /// What's done to its frames first, where anything is: their times
     /// given in the stream's time base.
     pub(super) filter: Option<Box<Filter>>,
@@ -57,6 +66,9 @@ pub(super) struct VideoWork {
     pub(super) last: Option<i64>,
     /// Bitmap subtitles drawn in.
     pub(super) overlay: Option<Box<Overlay>>,
+    /// Frames decoded, with when they show, that wait for the source to be
+    /// read past them, where the bitmap subtitles drawn in are its own.
+    pub(super) held: VecDeque<(frame::Video, f64)>,
     /// Text subtitles drawn in.
     pub(super) text: Option<Box<TextOverlay>>,
     /// What's done to the picture.
@@ -110,7 +122,8 @@ pub(super) fn video_work(
             fitted,
             ..
         } => {
-            let decoder = open_video_decoder(&parameters, time_base)?;
+            let (decoding, stopped) =
+                open_video_decoder(media, &parameters, time_base, frame_rate)?;
             let filters = media.plan.filters;
             let by_field = filters.deinterlace;
             let filter = filters
@@ -157,7 +170,8 @@ pub(super) fn video_work(
             };
             (
                 Work::Video(VideoWork {
-                    decoder,
+                    decoding,
+                    stopped,
                     filter,
                     by_field,
                     encoder: Box::new(encoder),
@@ -166,6 +180,7 @@ pub(super) fn video_work(
                     first: true,
                     last: None,
                     overlay: overlay.map(Box::new),
+                    held: VecDeque::new(),
                     text: text.map(Box::new),
                     adjustments: media.plan.adjustments,
                     fitted: *fitted,
@@ -298,28 +313,71 @@ fn stream_details(
     Ok((index, stream.parameters(), stream.time_base(), rate))
 }
 
+/// How many frames a job's video decoder decodes ahead of those encoded,
+/// at most: enough for it to decode the next while one is encoded.
+const FRAMES_AHEAD: usize = 8;
+
+/// How many packets a job's video decoder is given ahead of those it
+/// decoded, at most, before the job waits for it.
+pub(super) const PACKETS_AHEAD: usize = 32;
+
+/// Keeps why a video decoder's thread stopped, where it panicked.
+#[derive(Default)]
+pub(super) struct Stopped(Mutex<Option<String>>);
+
+impl Watch for Stopped {
+    fn failed(&self, why: &str) {
+        *lock(&self.0) = Some(why.to_owned());
+    }
+}
+
+impl Stopped {
+    /// The job's error, its decoder's thread gone.
+    pub(super) fn error(&self) -> Error {
+        let why = lock(&self.0).clone();
+        let why = why.as_deref().unwrap_or("its thread ended");
+        Error::Source(format!("decoding the video stopped: {why}"))
+    }
+}
+
+/// A decoder of the video stream of `parameters`, its packets' times in
+/// `time_base`, `frame_rate` frames a second, 25 where that isn't known:
+/// on the GPU wherever it can, else in software on as many threads as
+/// keep up, from the pool `media` says. It decodes on a thread of its own,
+/// its frames in memory.
 fn open_video_decoder(
+    media: &Media,
     parameters: &codec::Parameters,
     time_base: Rational,
-) -> Result<ffmpeg::decoder::Video, Error> {
-    let fail = |err: ffmpeg::Error| Error::Source(format!("can't decode the video: {err}"));
-    let mut context = codec::context::Context::from_parameters(parameters.clone()).map_err(fail)?;
+    frame_rate: Option<Rational>,
+) -> Result<(Decoding, Arc<Stopped>), Error> {
     let threads = thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
-    // `safe` only exists with older FFmpeg versions, hence the struct update.
-    #[allow(clippy::needless_update)]
-    context.set_threading(codec::threading::Config {
-        kind: codec::threading::Type::Frame,
-        count: threads,
-        ..Default::default()
-    });
-    let mut decoder = context.decoder();
-    decoder.set_packet_time_base(time_base);
-    let codec = ffmpeg::decoder::find(parameters.id())
-        .ok_or_else(|| Error::Source("there is no decoder for the video".into()))?;
-    decoder
-        .open_as(codec)
-        .and_then(|opened| opened.video())
-        .map_err(fail)
+    let setup = Setup {
+        time_base,
+        frame_rate: frame_rate.map_or(25.0, f64::from),
+        threads: Threads::of(parameters, threads),
+        set_up: |_| {},
+    };
+    let decoder = Decoder::open(media.decoders, parameters, true, setup)
+        .map_err(|err| Error::Source(format!("can't decode the video: {err:#}")))?;
+    let options = Options {
+        most_ahead: FRAMES_AHEAD,
+        // On macOS frames stay on the GPU, where they're converted for
+        // the encoder (`convert`); elsewhere the CPU converts them.
+        in_memory: !cfg!(target_os = "macos"),
+        gpu_only: false,
+        // As playback, which the background makes room for.
+        playing: true,
+    };
+    #[cfg(test)]
+    let options = Options {
+        in_memory: options.in_memory || crate::encode::ON_CPU.get(),
+        ..options
+    };
+    let stopped = Arc::new(Stopped::default());
+    let decoding = Decoding::spawn("stream", move || Some(decoder), options, stopped.clone())
+        .map_err(|err| Error::Source(format!("can't start decoding the video: {err}")))?;
+    Ok((decoding, stopped))
 }
 
 fn open_audio_decoder(

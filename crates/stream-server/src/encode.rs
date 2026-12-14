@@ -18,10 +18,12 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{Layout, Resampler};
 use network::lock;
 
-use crate::Error;
+#[cfg(target_os = "macos")]
+use crate::convert::{self, Convert, Tone};
 use crate::hdr;
 use crate::layer::Layer;
 use crate::profile::{AudioCodec, Hdr, VideoCodec};
+use crate::{Adjustments, Error, adjust};
 
 #[cfg(target_os = "macos")]
 #[path = "encode+macos.rs"]
@@ -192,6 +194,38 @@ fn reused(spare: Option<frame::Video>, format: Pixel, width: u32, height: u32) -
 /// to.
 type Scaler = (scaling::Context, (Pixel, u32, u32), (u32, u32));
 
+#[cfg(test)]
+thread_local! {
+    /// Whether the jobs and encoders made on this thread convert frames on
+    /// the CPU, their decoders copying them to memory, as they did before
+    /// the GPU's pass: for the benchmark to compare.
+    pub(crate) static ON_CPU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A decoded frame on its way to the encoder (`VideoEncoder::prepare`).
+pub(crate) enum Prepared {
+    /// Made on the CPU: at the encoder's size and in its format.
+    Frame(frame::Video),
+    /// To be converted on the GPU as it's encoded.
+    #[cfg(target_os = "macos")]
+    OnGpu(Box<OnGpu>),
+}
+
+/// A decoded frame to convert on the GPU (`convert`), and what's done to
+/// it on the CPU instead, where that fails.
+#[cfg(target_os = "macos")]
+pub(crate) struct OnGpu {
+    pub source: frame::Video,
+    /// How its planes lie, for one in memory.
+    pub layout: Option<filters::Layout>,
+    pub described: convert::Source,
+    pub convert: Convert,
+    pub tone: Tone,
+    pub dovi: Vec<u8>,
+    pub adjustments: Option<Adjustments>,
+    pub fitted: Option<[u32; 4]>,
+}
+
 /// A hardware video encoder, scaling frames to its size and format first.
 pub(crate) struct VideoEncoder {
     encoder: ffmpeg::encoder::Video,
@@ -333,6 +367,12 @@ impl VideoEncoder {
         (self.width, self.height)
     }
 
+    /// The GPU's pass, once it's made, for tests to make it fail.
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn gpu(&mut self) -> Option<&mut crate::convert::Gpu> {
+        self.upload.gpu()
+    }
+
     /// What the subtitles are drawn into, blended into each frame encoded.
     pub fn layer(&mut self) -> &mut Layer {
         &mut self.layer
@@ -350,6 +390,73 @@ impl VideoEncoder {
     /// trims, else HDR10+'s for each scene), else by one of Plays'.
     pub fn set_tone(&mut self, tone: ToneMapping) {
         self.tone = tone;
+    }
+
+    /// `decoded` on its way to the encoder, with `adjustments` done and,
+    /// where it's `fitted`, there, black around it: converted on the GPU
+    /// as it's encoded, where it can be (on macOS), else made on the CPU
+    /// now.
+    pub fn prepare(
+        &mut self,
+        decoded: frame::Video,
+        adjustments: Option<&Adjustments>,
+        fitted: Option<[u32; 4]>,
+    ) -> Result<Prepared, Error> {
+        #[cfg(target_os = "macos")]
+        if let Some((described, layout)) = self.upload.converts(&decoded) {
+            let (mode, reshaping, peak) =
+                convert::Mode::of(&decoded, self.keeps_colors, self.reshapes);
+            let target = convert::Target {
+                size: (self.width, self.height),
+                ten_bit: self.format == Pixel::P010LE,
+                picture: fitted.unwrap_or([0, 0, self.width, self.height]),
+            };
+            return Ok(Prepared::OnGpu(Box::new(OnGpu {
+                convert: Convert::new(&described, mode, &target, adjustments, peak),
+                tone: Tone::of(&decoded, mode, self.tone, peak),
+                dovi: convert::dovi_bytes(reshaping.as_ref()),
+                source: decoded,
+                layout,
+                described,
+                adjustments: adjustments.copied(),
+                fitted,
+            })));
+        }
+        self.on_cpu(decoded, adjustments, fitted)
+            .map(Prepared::Frame)
+    }
+
+    /// `decoded` at the encoder's size and in its format, made on the CPU,
+    /// with `adjustments` done and, where it's `fitted`, there, black
+    /// around it; a frame on the GPU copied into memory first.
+    pub fn on_cpu(
+        &mut self,
+        mut decoded: frame::Video,
+        adjustments: Option<&Adjustments>,
+        fitted: Option<[u32; 4]>,
+    ) -> Result<frame::Video, Error> {
+        if decoders::is_hardware_frame(&decoded) {
+            let mut memory = frame::Video::empty();
+            decoders::download(&decoded, &mut memory)
+                .map_err(|err| Error::Encode(format!("{err:#}")))?;
+            decoded = memory;
+        }
+        let size = self.size();
+        let [left, top, width, height] = fitted.unwrap_or([0, 0, size.0, size.1]);
+        let frame = match adjustments {
+            None if fitted.is_none() => return self.scale(&decoded),
+            None => self.scale_to(&decoded, width, height)?,
+            Some(adjustments) => {
+                adjust::crop(&mut decoded, adjustments);
+                let (width, height) = adjust::before_turning(adjustments, width, height);
+                let scaled = self.scale_to(&decoded, width, height)?;
+                adjust::finish(scaled, adjustments)
+            }
+        };
+        Ok(match fitted {
+            Some(_) => adjust::pad(&frame, size, (left, top)),
+            None => frame,
+        })
     }
 
     /// A decoded frame at the encoder's size and in its format, NV12 or
@@ -434,18 +541,47 @@ impl VideoEncoder {
         Some(frame)
     }
 
-    /// Encode a frame [`scale`](Self::scale) gave at `pts` (in the
-    /// encoder's time base); `key` asks for a keyframe, where a segment
-    /// starts.
-    pub fn encode(&mut self, mut frame: frame::Video, pts: i64, key: bool) -> Result<(), Error> {
-        frame.set_pts(Some(pts));
-        frame.set_kind(if key {
-            picture::Type::I
-        } else {
-            picture::Type::None
-        });
+    /// Encode a frame [`prepare`](Self::prepare) gave at `pts` (in the
+    /// encoder's time base), the subtitles drawn into its layer blended
+    /// in; `key` asks for a keyframe, where a segment starts.
+    pub fn encode(&mut self, prepared: Prepared, pts: i64, key: bool) -> Result<(), Error> {
+        // The frame before handed over first, once the GPU's done with it.
+        self.flush()?;
+        match prepared {
+            Prepared::Frame(frame) => self.send(frame, pts, key, true),
+            #[cfg(target_os = "macos")]
+            Prepared::OnGpu(mut job) => {
+                stamp(&mut job.source, pts, key);
+                match self.upload.convert(job, &self.layer) {
+                    Ok(()) => Ok(()),
+                    Err(job) => {
+                        let frame =
+                            self.on_cpu(job.source, job.adjustments.as_ref(), job.fitted)?;
+                        self.send(frame, pts, key, true)
+                    }
+                }
+            }
+        }
+    }
 
-        let sent = match self.upload.send(&mut self.encoder, &mut frame, &self.layer) {
+    /// Send `frame`, made on the CPU, at `pts`, a keyframe if `key`, the
+    /// layer blended in if `blended`.
+    fn send(
+        &mut self,
+        mut frame: frame::Video,
+        pts: i64,
+        key: bool,
+        blended: bool,
+    ) -> Result<(), Error> {
+        stamp(&mut frame, pts, key);
+        let bare;
+        let layer = if blended {
+            &self.layer
+        } else {
+            bare = Layer::new((self.width, self.height));
+            &bare
+        };
+        let sent = match self.upload.send(&mut self.encoder, &mut frame, layer) {
             Some(sent) => sent,
             None => self
                 .encoder
@@ -456,8 +592,24 @@ impl VideoEncoder {
         sent
     }
 
-    pub fn send_eof(&mut self) -> Result<(), Error> {
+    /// Hand the encoder the frame held while the GPU works on it, once
+    /// it's done: where its conversion failed, made on the CPU instead,
+    /// without the subtitles drawn since.
+    fn flush(&mut self) -> Result<(), Error> {
+        #[cfg(target_os = "macos")]
+        if let Some(job) = self.upload.flush(&mut self.encoder)? {
+            let pts = job.source.pts().unwrap_or_default();
+            let key = job.source.kind() == picture::Type::I;
+            let frame = self.on_cpu(job.source, job.adjustments.as_ref(), job.fitted)?;
+            self.send(frame, pts, key, false)?;
+        }
+        #[cfg(not(target_os = "macos"))]
         self.upload.flush(&mut self.encoder)?;
+        Ok(())
+    }
+
+    pub fn send_eof(&mut self) -> Result<(), Error> {
+        self.flush()?;
         self.encoder
             .send_eof()
             .map_err(|err| Error::Encode(format!("encoding: {err}")))
@@ -477,6 +629,16 @@ impl VideoEncoder {
         }
         true
     }
+}
+
+/// `frame` to be encoded at `pts`, a keyframe if `key`.
+fn stamp(frame: &mut frame::Video, pts: i64, key: bool) {
+    frame.set_pts(Some(pts));
+    frame.set_kind(if key {
+        picture::Type::I
+    } else {
+        picture::Type::None
+    });
 }
 
 /// A filter rewriting `encoder`'s H.264 to say its pixels are square,

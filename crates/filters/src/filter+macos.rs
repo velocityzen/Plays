@@ -84,7 +84,7 @@ pub(crate) fn takes(frame: &frame::Video) -> bool {
 }
 
 /// The pixel buffer a VideoToolbox frame's in.
-fn pixel_buffer(frame: &frame::Video) -> Option<CVPixelBuffer> {
+pub fn pixel_buffer(frame: &frame::Video) -> Option<CVPixelBuffer> {
     // SAFETY: reading fields of a valid frame, the format as the number it
     // is. A VideoToolbox frame's fourth data pointer is its pixel buffer,
     // which the frame keeps alive: retained for the wrapper.
@@ -97,7 +97,7 @@ fn pixel_buffer(frame: &frame::Video) -> Option<CVPixelBuffer> {
 }
 
 /// How `buffer`'s planes lie, if its format's in `FORMATS`.
-fn buffer_layout(buffer: &CVPixelBuffer) -> Option<Layout> {
+pub fn buffer_layout(buffer: &CVPixelBuffer) -> Option<Layout> {
     let code = buffer.get_pixel_format();
     let &(_, bits, shift) = FORMATS
         .iter()

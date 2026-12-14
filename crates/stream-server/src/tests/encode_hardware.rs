@@ -27,7 +27,7 @@ fn keeps_the_frame_it_encoded_to_scale_the_next_into() {
     let pixels = |frame: &frame::Video| unsafe { (*frame.as_ptr()).data[0] };
     let frame = frame::Video::new(Pixel::NV12, width, height);
     let at = pixels(&frame);
-    encoder.encode(frame, 0, true).unwrap();
+    encoder.encode(Prepared::Frame(frame), 0, true).unwrap();
     assert_eq!(encoder.spare.as_ref().map(pixels), Some(at));
 }
 
@@ -79,7 +79,9 @@ fn says_its_pixels_are_square() {
                         .0
                         .fill(value);
                 }
-                encoder.encode(frame, pts, pts == 0).unwrap();
+                encoder
+                    .encode(Prepared::Frame(frame), pts, pts == 0)
+                    .unwrap();
                 decode(&mut encoder);
             }
             encoder.send_eof().unwrap();
