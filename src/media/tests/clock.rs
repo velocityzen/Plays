@@ -199,6 +199,27 @@ fn a_test_moving_an_executors_clock_wakes_those_waiting_on_its_time_not_the_syst
     assert_eq!(on_system.times(), 0);
 }
 
+/// What work costs is read from the system's clock on a UI executor's
+/// time: a test moving that time on says nothing of what work takes. On
+/// a stepped time, it costs as far as the test steps it.
+#[gpui::test]
+fn work_costs_what_it_takes_on_an_executors_time_and_what_is_stepped_on_a_stepped_one(
+    cx: &mut gpui::TestAppContext,
+) {
+    let hour = Duration::from_secs(3600);
+    let time = Time::Executor(cx.executor());
+    let (began, at) = (time.cost_now(), time.now());
+    cx.executor().advance_clock(hour);
+    assert_eq!(time.now() - at, hour, "its time moved on");
+    let cost = time.cost_now().saturating_duration_since(began);
+    assert!(cost < hour, "not what the test moved it by: {cost:?}");
+
+    let time = Time::stepped(Instant::now());
+    let began = time.cost_now();
+    time.step(hour);
+    assert_eq!(time.cost_now() - began, hour);
+}
+
 #[test]
 fn a_thread_sleeping_on_a_stepped_time_wakes_once_it_reads_what_it_slept_till() {
     let time = Time::stepped(Instant::now());

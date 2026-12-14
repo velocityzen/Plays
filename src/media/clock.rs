@@ -81,6 +81,18 @@ impl Time {
         }
     }
 
+    /// When work begins or ends, to read what it costs: the system's
+    /// clock, but on a time a test steps, that time, as a test slows work
+    /// by stepping it. A UI test's executor moves its time only as far as
+    /// the test moves it, which says nothing of what work takes.
+    pub fn cost_now(&self) -> Instant {
+        #[cfg(test)]
+        if let Self::Stepped(stepped) = self {
+            return *stepped.at.lock();
+        }
+        Instant::now()
+    }
+
     /// Wake `waiting` each time a test moves it on, while it's kept. The
     /// system's clock moves on by itself.
     #[cfg(test)]

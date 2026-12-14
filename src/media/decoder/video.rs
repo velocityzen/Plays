@@ -157,7 +157,7 @@ pub(super) struct VideoDecoder {
     /// decoded on to as a seek's are, not queued again.
     pub(super) skip_to: Option<f64>,
     /// The packets given to the decoder whose frames haven't come out, by
-    /// their time, with when each was given, by the player's time: those
+    /// their time, with when each was given (`Time::cost_now`): those
     /// left out among them that others refer to come out too.
     in_flight: VecDeque<(f64, Instant)>,
     /// How long the last frame out took to come out after its packet went
@@ -486,7 +486,8 @@ impl VideoDecoder {
         Self::timed(stream, max_short_side, hardware, &Time::System)
     }
 
-    /// A player's, what decoding costs read from `time`, the player's.
+    /// A player's, what decoding costs read from `time`, the player's
+    /// (`Time::cost_now`).
     pub(super) fn timed(
         stream: &StreamInfo,
         max_short_side: Option<u32>,
@@ -505,7 +506,7 @@ impl VideoDecoder {
         threading: Threading,
         time: &Time,
     ) -> Result<Self> {
-        let opening = time.now();
+        let opening = time.cost_now();
         let parameters = stream.parameters.clone();
         let develops_on_gpu = hardware;
         let (decoder, hardware, base) = opened(&parameters, hardware, threading)?;
@@ -549,7 +550,7 @@ impl VideoDecoder {
             pick: 0,
             keeping: None,
             threading,
-            opened_in: time.now().saturating_duration_since(opening),
+            opened_in: time.cost_now().saturating_duration_since(opening),
             spent: Spent::default(),
             decoding: Duration::ZERO,
             skip_to: None,
@@ -718,14 +719,15 @@ impl VideoDecoder {
     }
 
     /// Note a frame out at `pts`: what it took to come out, by the
-    /// player's `time`, and that those before it, left out, never will.
+    /// player's `time` (`Time::cost_now`), and that those before it, left
+    /// out, never will.
     fn came_out(&mut self, pts: f64, time: &Time) {
         self.passing = false;
         let half = self.frame_duration / 2.0;
         if let Some(&(_, given)) =
             (self.in_flight.iter()).find(|&&(time, _)| (time - pts).abs() < half)
         {
-            self.latency = time.now().saturating_duration_since(given);
+            self.latency = time.cost_now().saturating_duration_since(given);
         }
         self.in_flight.retain(|&(time, _)| time >= pts + half);
     }
@@ -828,7 +830,7 @@ impl VideoDecoder {
         // as much later as the time it took.
         #[cfg(test)]
         let slowed_from = (!apart).then(|| {
-            let started = session.shared.time().now();
+            let started = session.shared.time().cost_now();
             session.shared.take(slowed);
             started
         });
@@ -858,7 +860,7 @@ impl VideoDecoder {
             if self.in_flight.len() >= MOST_IN_FLIGHT {
                 self.in_flight.pop_front();
             }
-            let given = session.shared.time().now();
+            let given = session.shared.time().cost_now();
             #[cfg(test)]
             let given = slowed_from.unwrap_or(given);
             self.in_flight.push_back((time, given));
@@ -912,7 +914,7 @@ impl VideoDecoder {
     /// Give the decoder `packet`, or its base layer alone where it takes
     /// only that, what it takes read from `time`, the player's.
     fn send(&mut self, packet: &Packet, time: &Time) -> Result<(), ffmpeg::Error> {
-        let started = time.now();
+        let started = time.cost_now();
         let sent = match self.base.as_ref().and_then(|base| base.packet(packet)) {
             // None of it is the base layer's: an empty packet would be an
             // error, or the end.
@@ -920,7 +922,7 @@ impl VideoDecoder {
             Some(base) => self.decoder.send_packet(&base),
             None => self.decoder.send_packet(packet),
         };
-        self.decoding += time.now().saturating_duration_since(started);
+        self.decoding += time.cost_now().saturating_duration_since(started);
         sent
     }
 
