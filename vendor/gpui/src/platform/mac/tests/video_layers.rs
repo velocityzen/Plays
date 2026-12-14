@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cocoa::foundation::NSAutoreleasePool;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
@@ -468,4 +469,99 @@ fn the_display_links_queue_asks_each_feed_for_the_frame_for_when_the_refresh_sho
         "{:?} after asking",
         known - asked
     );
+}
+
+/// A view `width` by `height` points, held once, as a window holds its
+/// content view.
+unsafe fn content_view(width: f64, height: f64) -> id {
+    unsafe {
+        let view: id = msg_send![class!(NSView), alloc];
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height));
+        NSView::initWithFrame_(view, frame)
+    }
+}
+
+/// Do `f`, then let go of what it autoreleased.
+fn drained(f: impl FnOnce()) {
+    unsafe {
+        let pool = NSAutoreleasePool::new(nil);
+        f();
+        pool.drain();
+    }
+}
+
+/// How many views are in `view`, their list let go of, as it holds them.
+fn subviews(view: id) -> u64 {
+    let mut count = 0;
+    drained(|| unsafe {
+        let subviews: id = msg_send![view, subviews];
+        count = msg_send![subviews, count];
+    });
+    count
+}
+
+/// How many hold `object`. Off the main thread, where tests run, AppKit
+/// holds each view a few times over and frees none, so only how this
+/// changes says anything.
+unsafe fn holders(object: id) -> u64 {
+    unsafe { msg_send![object, retainCount] }
+}
+
+/// `content_view` with the layers' view in it, which this test holds too,
+/// to look at it once the layers are gone.
+unsafe fn layers_in(content_view: id) -> (VideoLayers, id) {
+    let mut layers = VideoLayers::new();
+    let mut view = nil;
+    drained(|| {
+        view = unsafe { new_view(content_view, None) };
+        layers.view = Some(view);
+        let _: id = unsafe { msg_send![view, retain] };
+    });
+    (layers, view)
+}
+
+/// As a window closes, its content view lets go of its views before the
+/// window's state goes, and the layers with it: the layers hold their view
+/// too, so it's there for them to take away, and they let go of it as
+/// they go.
+#[test]
+fn the_layers_hold_their_view_till_they_go() {
+    unsafe {
+        let content_view = content_view(100., 100.);
+        let (layers, view) = layers_in(content_view);
+        let held = holders(view);
+
+        // As the content view does to its views as it goes, which it
+        // doesn't off the main thread.
+        drained(|| {
+            let _: () = msg_send![view, removeFromSuperview];
+        });
+        assert_eq!(holders(view), held - 1, "the content view let go");
+        drained(|| drop(layers));
+        assert_eq!(
+            holders(view),
+            held - 2,
+            "the layers held it too, and let go"
+        );
+        let _: () = msg_send![view, release];
+        let _: () = msg_send![content_view, release];
+    }
+}
+
+/// The layers going while the content view stays take their view out of
+/// it, and let go of it.
+#[test]
+fn the_layers_going_first_take_their_view_out_of_the_content_view() {
+    unsafe {
+        let content_view = content_view(100., 100.);
+        let (layers, view) = layers_in(content_view);
+        let held = holders(view);
+        assert_eq!(subviews(content_view), 1);
+
+        drained(|| drop(layers));
+        assert_eq!(subviews(content_view), 0, "taken out");
+        assert_eq!(holders(view), held - 2, "let go of by both");
+        let _: () = msg_send![view, release];
+        let _: () = msg_send![content_view, release];
+    }
 }
