@@ -81,6 +81,14 @@ pub fn decoded(decoder: &mut Decoder, packets: &[Packet], end: bool) -> Vec<fram
     frames
 }
 
+/// A packet in `packet`'s place that no decoder can read.
+pub fn garbled(packet: &Packet) -> Packet {
+    let mut garbled = Packet::copy(&[0xff; 64]);
+    garbled.set_pts(packet.pts());
+    garbled.set_dts(packet.dts());
+    garbled
+}
+
 /// Two seconds of H.264 at 160×120, 25 frames a second.
 pub fn clip() -> PathBuf {
     h264("clip-h264.mp4", "160x120")

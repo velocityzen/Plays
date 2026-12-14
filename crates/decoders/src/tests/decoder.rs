@@ -5,7 +5,7 @@ use super::*;
 use crate::open::open;
 use crate::pool::Policy;
 use crate::testing::{
-    av1_clip, clip, decoded, media, open_gop_clip, packets, pool, prores_clip, setup,
+    av1_clip, clip, decoded, garbled, media, open_gop_clip, packets, pool, prores_clip, setup,
     without_its_gpu,
 };
 
@@ -13,14 +13,6 @@ use crate::testing::{
 /// it can, its packets' times in `time_base`.
 fn decoder(pool: &'static Pool, parameters: &codec::Parameters, time_base: Rational) -> Decoder {
     Decoder::open(pool, parameters, true, setup(parameters, time_base)).unwrap()
-}
-
-/// A packet in `packet`'s place that no decoder can read.
-fn garbled(packet: &Packet) -> Packet {
-    let mut garbled = Packet::copy(&[0xff; 64]);
-    garbled.set_pts(packet.pts());
-    garbled.set_dts(packet.dts());
-    garbled
 }
 
 #[test]

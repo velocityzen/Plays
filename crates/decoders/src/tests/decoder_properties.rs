@@ -1,17 +1,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Once};
 
 use ffmpeg::ffi;
 use hegel::TestCase;
-use hegel::generators::{self as gs, PrintableGenerator};
+use hegel::generators::{self as gs, Generator, PrintableGenerator};
 
 use super::*;
 use crate::pool::Policy;
 use crate::testing::{
-    av1_clip, bigger_clip, clip, decoded, open_gop_clip, packets, pool, prores_clip, setup,
-    vp9_clip, without_its_gpu,
+    av1_clip, bigger_clip, clip, decoded, garbled, open_gop_clip, packets, pool, prores_clip,
+    setup, vp9_clip, without_its_gpu,
 };
 
 /// A pool that keeps decoders let go of, for others to take again.
@@ -62,31 +62,50 @@ fn said(frame: &frame::Video) -> Said {
     )
 }
 
-/// A decoder of the clip at `path`, on the GPU where `hardware` asks.
-fn decoder(pool: &'static Pool, path: &Path, hardware: bool) -> Decoder {
+/// How many threads a decoder of these tests decodes on in software, on
+/// the GPU as `Threads::of` says: any FFmpeg takes, 0 for as many as it
+/// picks, each a thread it starts, so 16 at most.
+fn threads() -> impl PrintableGenerator<usize> {
+    gs::integers::<usize>().max_value(16)
+}
+
+/// A decoder of the clip at `path`, on the GPU where `hardware` asks, on
+/// `in_software` threads in software.
+fn decoder(pool: &'static Pool, path: &Path, hardware: bool, in_software: usize) -> Decoder {
     let (parameters, time_base, _) = stream(path);
-    Decoder::open(pool, &parameters, hardware, setup(&parameters, time_base)).unwrap()
+    let setup = Setup {
+        threads: Threads::of(&parameters, in_software),
+        ..setup(&parameters, time_base)
+    };
+    Decoder::open(pool, &parameters, hardware, setup).unwrap()
+}
+
+/// A decoder's seek: from which packet to which, whether the stream's end
+/// was given after them, whether it decoded on the GPU, and its frames.
+struct Seek {
+    from: usize,
+    to: usize,
+    end: bool,
+    on_gpu: bool,
+    frames: Vec<Said>,
 }
 
 /// One decoder of a clip of any codec there's one of, on the GPU or not,
-/// at times one the pool kept, decoding from any of its keyframes (of the
-/// H.264 clip an IDR or an I-frame of an open GOP) after a seek, its end
-/// given or not: what it gives is what a decoder fresh from the pool gives,
-/// as its frames and their pixels, none of the pictures before the seek in
-/// them; and its frames are those software gives.
-#[hegel::test(test_cases = 60)]
-fn after_a_seek_to_any_keyframe_it_decodes_as_a_fresh_decoder_does(tc: TestCase) {
+/// on any threads, at times one the pool kept, decoding from any of its
+/// keyframes (of the H.264 clip an IDR or an I-frame of an open GOP) after
+/// a seek, its end given or not: the clip, the threads, and its seeks.
+fn seeked(tc: &TestCase, hardware: bool) -> (PathBuf, usize, Vec<Seek>) {
     let clips = vec![open_gop_clip(), av1_clip(), vp9_clip(), prores_clip()];
     let path = tc.draw(gs::sampled_from(clips));
-    let hardware = tc.draw(gs::booleans());
+    let in_software = tc.draw(threads());
     let (_, _, packets) = stream(&path);
     let keyframes: Vec<_> = (0..packets.len())
         .filter(|&at| packets[at].is_key())
         .collect();
-    let mut decoder = decoder(*POOLED, &path, hardware);
+    let mut decoder = decoder(*POOLED, &path, hardware, in_software);
     let seeks = tc.draw(
         gs::vecs(hegel::tuples!(
-            gs::sampled_from(keyframes.clone()),
+            gs::sampled_from(keyframes),
             gs::integers::<usize>()
                 .min_value(1)
                 .max_value(packets.len()),
@@ -96,40 +115,78 @@ fn after_a_seek_to_any_keyframe_it_decodes_as_a_fresh_decoder_does(tc: TestCase)
         .min_size(1)
         .max_size(4),
     );
+    let mut done = Vec::new();
     for (from, count, end, again) in seeks {
         if again {
             // Let go of for the pool to keep, and taken again.
             drop(decoder);
-            decoder = self::decoder(*POOLED, &path, hardware);
+            decoder = self::decoder(*POOLED, &path, hardware, in_software);
         }
         decoder.reset();
         let to = (from + count).min(packets.len());
-        let frames: Vec<_> = decoded(&mut decoder, &packets[from..to], end)
-            .iter()
+        let frames = (decoded(&mut decoder, &packets[from..to], end).iter())
             .map(said)
             .collect();
-        let mut fresh = self::decoder(*FRESH, &path, hardware);
-        let want: Vec<_> = decoded(&mut fresh, &packets[from..to], end)
-            .iter()
-            .map(said)
-            .collect();
-        assert_eq!(decoder.hardware().is_some(), fresh.hardware().is_some());
-        if decoder.hardware().is_some() {
-            let codec = format!("{:?}", decoder.id());
-            tc.event(format!("on the GPU, {codec}"));
+        let on_gpu = decoder.hardware().is_some();
+        if on_gpu {
+            tc.event(format!("on the GPU, {:?}", decoder.id()));
         }
-        let times = |frames: &[Said]| frames.iter().map(|frame| frame.0).collect::<Vec<_>>();
-        assert_eq!(times(&frames), times(&want), "from {from} to {to}");
-        assert!(frames == want, "pixels from {from} to {to}");
-        let mut software = self::decoder(*FRESH, &path, false);
-        let in_software: Vec<_> = (decoded(&mut software, &packets[from..to], end).iter())
+        done.push(Seek {
+            from,
+            to,
+            end,
+            on_gpu,
+            frames,
+        });
+    }
+    (path, in_software, done)
+}
+
+/// The times of `frames`.
+fn times(frames: &[Said]) -> Vec<Option<i64>> {
+    frames.iter().map(|frame| frame.0).collect()
+}
+
+/// After a seek to any keyframe, one decoder, at times one the pool kept,
+/// gives what a decoder fresh from the pool gives, where it decodes: its
+/// frames and their pixels, none of the pictures before the seek in them.
+#[hegel::test(test_cases = 60)]
+fn after_a_seek_to_any_keyframe_it_decodes_as_a_fresh_decoder_does(tc: TestCase) {
+    let hardware = tc.draw(gs::booleans());
+    let (path, in_software, seeks) = seeked(&tc, hardware);
+    let (_, _, packets) = stream(&path);
+    for seek in seeks {
+        let (from, to) = (seek.from, seek.to);
+        let mut fresh = decoder(*FRESH, &path, hardware, in_software);
+        let want: Vec<_> = (decoded(&mut fresh, &packets[from..to], seek.end).iter())
+            .map(said)
+            .collect();
+        assert_eq!(seek.on_gpu, fresh.hardware().is_some(), "where it decodes");
+        assert_eq!(times(&seek.frames), times(&want), "from {from} to {to}");
+        assert!(seek.frames == want, "pixels from {from} to {to}");
+    }
+}
+
+/// After a seek to any keyframe, one decoder on the GPU, at times one the
+/// pool kept, gives the frames a decoder in software gives on as many
+/// threads, which hold frames back as many.
+#[hegel::test(test_cases = 60)]
+fn after_a_seek_to_any_keyframe_on_the_gpu_its_frames_are_those_software_gives(tc: TestCase) {
+    let (path, in_software, seeks) = seeked(&tc, true);
+    let (parameters, _, packets) = stream(&path);
+    let threads = Threads::of(&parameters, in_software);
+    for seek in seeks {
+        let (from, to) = (seek.from, seek.to);
+        let on = if seek.on_gpu {
+            threads.on_gpu
+        } else {
+            in_software
+        };
+        let mut software = decoder(*FRESH, &path, false, on);
+        let want: Vec<_> = (decoded(&mut software, &packets[from..to], seek.end).iter())
             .map(|frame| frame.pts())
             .collect();
-        assert_eq!(
-            times(&frames),
-            in_software,
-            "as software, from {from} to {to}"
-        );
+        assert_eq!(times(&seek.frames), want, "from {from} to {to}");
     }
 }
 
@@ -251,6 +308,56 @@ fn on_a_gpu_it_lacks_it_goes_on_in_software_at_the_limit_of_errors_in_a_row(tc: 
     }
 }
 
+/// On the GPU, a decoder of ProRes, whose frames stand alone, given its
+/// packets from any one, any of them garbled, is on the GPU while it's
+/// made no error, and in software from its first.
+#[hegel::test(test_cases = 60)]
+fn on_the_gpu_one_whose_frames_stand_alone_goes_on_in_software_at_its_first_error(tc: TestCase) {
+    let path = prores_clip();
+    let (_, _, packets) = stream(&path);
+    let in_software = tc.draw(threads());
+    let mut decoder = decoder(*FRESH, &path, true, in_software);
+    if decoder.hardware().is_none() {
+        static SAID: Once = Once::new();
+        SAID.call_once(|| {
+            skipped::skip(skipped::Need::Gpu, "nothing here decodes ProRes on a GPU");
+        });
+        return;
+    }
+    let start = tc.draw(gs::integers::<usize>().max_value(packets.len() - 1));
+    let given = packets.len() - start;
+    // A tenth of them, about.
+    let garble = gs::integers::<u8>().max_value(9).map(|n| n == 0);
+    let garbled_at = tc.draw(gs::vecs(garble).min_size(given).max_size(given));
+    let check = |decoder: &Decoder, before: (u32, bool)| {
+        if decoder.hardware().is_some() {
+            assert_eq!(decoder.errors, 0, "an error on the GPU");
+        } else if before.1 {
+            tc.event("given up");
+            assert_eq!(before.0, 0, "given up at its first error");
+        }
+    };
+    let mut frame = frame::Video::empty();
+    for (packet, garble) in packets[start..].iter().zip(garbled_at) {
+        let packet = if garble {
+            garbled(packet)
+        } else {
+            packet.clone()
+        };
+        let before = (decoder.errors, decoder.hardware().is_some());
+        decoder.send(&packet);
+        check(&decoder, before);
+        loop {
+            let before = (decoder.errors, decoder.hardware().is_some());
+            let got = decoder.receive(&mut frame);
+            check(&decoder, before);
+            if !got {
+                break;
+            }
+        }
+    }
+}
+
 /// Said to be on a GPU it lacks, from any packet, once it goes on in
 /// software it gives the frames a decoder in software gives from the
 /// keyframe it failed on, where it was given it, else from the next.
@@ -279,31 +386,33 @@ fn on_a_gpu_it_lacks_once_given_up_it_gives_what_software_does_from_a_keyframe(t
     assert_eq!(fared.frames, want);
 }
 
-/// Whatever it decodes, on the GPU or not, a frame it gives in memory is
-/// one it gives as decoded, copied from the GPU where it's there; into a
-/// frame of its own or the last one's.
+/// Whatever it decodes, of any codec there's a clip of, on the GPU or not,
+/// on any threads, a frame it gives in memory is one it gives as decoded,
+/// copied from the GPU where it's there, into a frame of its own or the
+/// last one's.
 #[hegel::test(test_cases = 60)]
 fn in_memory_it_gives_each_frame_it_decodes_copied_from_the_gpu(tc: TestCase) {
     let path = tc.draw(gs::sampled_from(vec![
         clip(),
         bigger_clip(),
         open_gop_clip(),
+        av1_clip(),
+        vp9_clip(),
+        prores_clip(),
     ]));
-    let (parameters, time_base, packets) = packets(&path);
+    let (_, _, packets) = stream(&path);
     let count = tc.draw(
         gs::integers::<usize>()
             .min_value(1)
             .max_value(packets.len()),
     );
     let (hardware, into_the_last) = tc.draw(hegel::tuples!(gs::booleans(), gs::booleans()));
-    let open = || {
-        let setup = setup(&parameters, time_base);
-        Decoder::open(*FRESH, &parameters, hardware, setup).unwrap()
-    };
+    let in_software = tc.draw(threads());
+    let open = || decoder(*FRESH, &path, hardware, in_software);
     let mut in_memory = open();
     let mut as_decoded = open();
     if as_decoded.hardware().is_some() {
-        tc.event("on the GPU");
+        tc.event(format!("on the GPU, {:?}", as_decoded.id()));
     }
     let mut frame = frame::Video::empty();
     let mut given = Vec::new();

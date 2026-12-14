@@ -68,6 +68,17 @@ pub(crate) fn escaped(body: &[u8]) -> Vec<u8> {
     escaped
 }
 
+/// `units`, each after a start code of three bytes where `three` says,
+/// else of four.
+pub(crate) fn start_coded_by(units: &[Vec<u8>], three: &[bool]) -> Vec<u8> {
+    (units.iter().zip(three))
+        .flat_map(|(unit, &three)| {
+            let code: &[u8] = if three { &[0, 0, 1] } else { &[0, 0, 0, 1] };
+            [code, unit].concat()
+        })
+        .collect()
+}
+
 /// `units`, each after a four-byte start code.
 pub(crate) fn start_coded(units: &[Vec<u8>]) -> Vec<u8> {
     units

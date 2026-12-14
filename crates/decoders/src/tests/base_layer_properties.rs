@@ -1,8 +1,41 @@
 use hegel::TestCase;
-use hegel::generators::{self as gs, Generator};
+use hegel::generators::{self as gs, Generator, PrintableGenerator};
 
-use super::tests::{escaped, record, sized, start_coded, unit};
+use super::tests::{escaped, record, sized, start_coded, start_coded_by, unit};
 use super::*;
+
+/// Any body of a NAL unit, `most` bytes long at most: a short one, or a
+/// long one, longer than a size of one byte holds where `most` lets it be.
+pub(crate) fn body(most: usize) -> impl PrintableGenerator<Vec<u8>> {
+    hegel::one_of!(
+        gs::binary().max_size(most.min(40)),
+        gs::binary().min_size(most.min(254)).max_size(most)
+    )
+}
+
+/// `units` after start codes, each of three bytes or four, where
+/// `start_codes`. Else each after its size, in as many bytes as hold the
+/// longest's, up to four.
+#[hegel::composite]
+pub(crate) fn framed_by(
+    tc: &TestCase,
+    units: Vec<Vec<u8>>,
+    start_codes: bool,
+) -> (Framing, Vec<u8>) {
+    if start_codes {
+        let three = tc.draw(
+            gs::vecs(gs::booleans())
+                .min_size(units.len())
+                .max_size(units.len()),
+        );
+        (Framing::StartCodes, start_coded_by(&units, &three))
+    } else {
+        let longest = units.iter().map(Vec::len).max().unwrap_or(0);
+        let fewest = (1..=4).find(|&bytes| longest < 1 << (8 * bytes)).unwrap();
+        let bytes = tc.draw(gs::integers::<usize>().min_value(fewest).max_value(4));
+        (Framing::Sized(bytes), sized(&units, bytes))
+    }
+}
 
 /// NAL units of any kind and layer, with any bodies, escaped where
 /// they're to follow start codes, as a unit's is.
@@ -11,7 +44,7 @@ fn nal_units(tc: &TestCase, start_codes: bool) -> Vec<Vec<u8>> {
     let one = hegel::tuples!(
         gs::integers::<u8>().max_value(63),
         gs::integers::<u8>().max_value(63),
-        gs::binary().max_size(40)
+        body(600)
     )
     .map(move |(kind, layer, body)| {
         let body = if start_codes { escaped(&body) } else { body };
@@ -24,19 +57,18 @@ fn nal_units(tc: &TestCase, start_codes: bool) -> Vec<Vec<u8>> {
 fn a_packets_base_layer_is_its_units_of_layer_0_in_their_order(tc: TestCase) {
     let start_codes = tc.draw(gs::booleans());
     let units = tc.draw(nal_units(start_codes));
-    let bytes = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-    let framing = if start_codes {
-        Framing::StartCodes
-    } else {
-        Framing::Sized(bytes)
-    };
+    let (framing, data) = tc.draw(framed_by(units.clone(), start_codes));
+    // Written again after four-byte start codes, or sizes as they were.
     let frame = |units: &[Vec<u8>]| match framing {
         Framing::Sized(bytes) => sized(units, bytes),
         Framing::StartCodes => start_coded(units),
     };
     let kept: Vec<_> = units.iter().filter(|u| layer(u) == 0).cloned().collect();
     let want = (kept.len() < units.len()).then(|| frame(&kept));
-    assert_eq!(base_units(&frame(&units), framing), want);
+    if units.iter().any(|unit| unit.len() > 255) {
+        tc.event("a size of more than a byte");
+    }
+    assert_eq!(base_units(&data, framing), want);
 }
 
 #[hegel::test]
@@ -116,7 +148,12 @@ fn an_hvcc_cut_short_has_no_base_layers(tc: TestCase) {
 #[hegel::test]
 fn sized_units_are_read_back_as_they_were_and_cut_within_one_not_at_all(tc: TestCase) {
     let bytes = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-    let given = tc.draw(gs::vecs(gs::binary().max_size(40)).max_size(8));
+    // As long as `bytes` hold, and at times longer than one does.
+    let most = if bytes == 1 { 255 } else { 600 };
+    let given = tc.draw(gs::vecs(body(most)).max_size(8));
+    if given.iter().any(|unit| unit.len() > 255) {
+        tc.event("a size of more than a byte");
+    }
     let data = sized(&given, bytes);
     let framing = Framing::Sized(bytes);
     assert_eq!(
@@ -137,16 +174,17 @@ fn sized_units_are_read_back_as_they_were_and_cut_within_one_not_at_all(tc: Test
     assert_eq!(units(&data[..cut], framing), want);
 }
 
-/// NAL units after start codes, any bodies escaped as a unit's are, are
-/// read back as they were.
+/// NAL units after start codes of three bytes or four, any bodies escaped
+/// as a unit's are, are read back as they were.
 #[hegel::test]
 fn units_after_start_codes_are_read_back_as_they_were(tc: TestCase) {
-    let unit = gs::binary()
-        .min_size(1)
-        .max_size(40)
-        .map(|body| escaped(&body));
+    let unit = hegel::one_of!(
+        gs::binary().min_size(1).max_size(40),
+        gs::binary().min_size(254).max_size(600)
+    )
+    .map(|body| escaped(&body));
     let given = tc.draw(gs::vecs(unit).max_size(8));
-    let data = start_coded(&given);
+    let (_, data) = tc.draw(framed_by(given.clone(), true));
     let read = units(&data, Framing::StartCodes);
     assert_eq!(read, Some(given.iter().map(Vec::as_slice).collect()));
 }
@@ -157,15 +195,7 @@ fn units_after_start_codes_are_read_back_as_they_were(tc: TestCase) {
 fn a_packet_kept_to_its_base_layer_keeps_its_times_flags_and_stream(tc: TestCase) {
     let start_codes = tc.draw(gs::booleans());
     let units = tc.draw(nal_units(start_codes));
-    let framing = if start_codes {
-        Framing::StartCodes
-    } else {
-        Framing::Sized(tc.draw(gs::integers::<usize>().min_value(1).max_value(4)))
-    };
-    let data = match framing {
-        Framing::Sized(bytes) => sized(&units, bytes),
-        Framing::StartCodes => start_coded(&units),
-    };
+    let (framing, data) = tc.draw(framed_by(units, start_codes));
     let mut packet = Packet::copy(&data);
     packet.set_pts(tc.draw(gs::optional(gs::integers::<i64>())));
     packet.set_dts(tc.draw(gs::optional(gs::integers::<i64>())));

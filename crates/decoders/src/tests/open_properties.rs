@@ -66,7 +66,8 @@ fn clips() -> Vec<codec::Parameters> {
     CLIPS.iter().map(|path| parameters(path)).collect()
 }
 
-/// Whichever clip, asked for the GPU or not, on however many threads:
+/// Whichever clip, asked for the GPU or not, on however many threads (0
+/// for as many as FFmpeg picks, each a thread it starts, so 16 at most):
 /// it's set up first, then opened on the threads asked for where it
 /// decodes, the last time it's asked, on the GPU or not.
 #[hegel::test(test_cases = 60)]
@@ -75,8 +76,8 @@ fn it_opens_set_up_on_the_threads_asked_for_where_it_decodes(tc: TestCase) {
     let parameters = &clips[tc.draw(gs::integers::<usize>().max_value(clips.len() - 1))];
     let hardware = tc.draw(gs::booleans());
     let counts = tc.draw(hegel::tuples!(
-        gs::integers::<usize>().min_value(1).max_value(8),
-        gs::integers::<usize>().min_value(1).max_value(8)
+        gs::integers::<usize>().max_value(16),
+        gs::integers::<usize>().max_value(16)
     ));
     let asked = RefCell::new(Vec::new());
     let set_up = Cell::new(false);
@@ -90,10 +91,35 @@ fn it_opens_set_up_on_the_threads_asked_for_where_it_decodes(tc: TestCase) {
         threads: &threads,
         set_up: &|_| set_up.set(true),
     };
-    let (_, on) = open(parameters, opening).unwrap();
+    let (decoder, on) = open(parameters, opening).unwrap();
     assert!(set_up.get(), "set up");
     let asked = asked.into_inner();
     assert_eq!(asked.last(), Some(&on.is_some()), "{:?}", parameters.id());
+    let count = if on.is_some() { counts.0 } else { counts.1 };
+    // SAFETY: reading a field of the decoder held.
+    let threads = usize::try_from(unsafe { (*decoder.as_ptr()).thread_count }).unwrap();
+    let on_gpu = on.is_some();
+    // Frame threads are asked for. FFmpeg sets a decoder that has none on
+    // one, unless it starts threads of its own, and picks how many where
+    // it's asked for 0 and has them. One with threads of its own picks
+    // itself.
+    let capabilities = decoder.codec().unwrap().capabilities();
+    let framed = capabilities.contains(ffmpeg::codec::Capabilities::FRAME_THREADS);
+    let own = capabilities.contains(ffmpeg::codec::Capabilities::OTHER_THREADS);
+    let said = format!("{:?}, on the GPU: {on_gpu}", parameters.id());
+    match count {
+        _ if !framed && !own => {
+            tc.event("on one thread, unthreaded");
+            assert_eq!(threads, 1, "{said}");
+        }
+        0 if framed => assert!(threads > 0, "{said}"),
+        _ => {
+            if !framed {
+                tc.event("on threads of its own");
+            }
+            assert_eq!(threads, count, "{said}");
+        }
+    }
     if asked.len() > 1 {
         tc.event("opened again in software");
     }

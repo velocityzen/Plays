@@ -3,13 +3,14 @@ use hegel::generators::{self as gs, Generator};
 
 use super::tests::avc;
 use super::*;
-use crate::base_layer::tests::{escaped, sized, start_coded, unit};
+use crate::base_layer::properties::{body, framed_by};
+use crate::base_layer::tests::{escaped, unit};
 
 /// A NAL unit of `codec` with its kind, its layer (HEVC's), and any body,
 /// escaped as a unit's is, so that start codes frame it too.
 #[hegel::composite]
 fn nal_unit(tc: &TestCase, codec: Codec) -> (u8, u8, Vec<u8>) {
-    let body = escaped(&tc.draw(gs::binary().max_size(20)));
+    let body = escaped(&tc.draw(body(600)));
     match codec {
         Codec::H264 => (tc.draw(gs::integers::<u8>().max_value(31)), 0, body),
         Codec::Hevc => (
@@ -46,15 +47,7 @@ fn a_packet_starts_afresh_just_when_its_first_slice_is_an_idrs_or_iraps(tc: Test
             Codec::Hevc => unit(*kind, *layer, body),
         })
         .collect();
-    let framing = if tc.draw(gs::booleans()) {
-        Framing::StartCodes
-    } else {
-        Framing::Sized(tc.draw(gs::integers::<usize>().min_value(1).max_value(4)))
-    };
-    let packet = match framing {
-        Framing::Sized(bytes) => sized(&units, bytes),
-        Framing::StartCodes => start_coded(&units),
-    };
+    let (framing, packet) = tc.draw(framed(units));
     assert_eq!(Keyframes { codec, framing }.starts_afresh(&packet), want);
 }
 
@@ -81,31 +74,16 @@ fn whatever_it_reads_it_says(tc: TestCase) {
 #[hegel::composite]
 fn avc_unit(tc: &TestCase) -> Vec<u8> {
     let header = tc.draw(gs::integers::<u8>().min_value(1).max_value(0x7f));
-    let body = escaped(&tc.draw(gs::binary().max_size(20)));
+    let body = escaped(&tc.draw(body(600)));
     [vec![header], body].concat()
 }
 
-/// `units` framed in start codes, or sized in one to four bytes.
+/// `units` after start codes of three bytes or four, or after sizes in as
+/// many bytes as hold them, up to four.
 #[hegel::composite]
 fn framed(tc: &TestCase, units: Vec<Vec<u8>>) -> (Framing, Vec<u8>) {
-    if tc.draw(gs::booleans()) {
-        // Each after a start code of three bytes or four.
-        let three = tc.draw(
-            gs::vecs(gs::booleans())
-                .min_size(units.len())
-                .max_size(units.len()),
-        );
-        let coded = (units.iter().zip(three))
-            .flat_map(|(unit, three)| {
-                let code: &[u8] = if three { &[0, 0, 1] } else { &[0, 0, 0, 1] };
-                [code, unit].concat()
-            })
-            .collect();
-        (Framing::StartCodes, coded)
-    } else {
-        let bytes = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-        (Framing::Sized(bytes), sized(&units, bytes))
-    }
+    let start_codes = tc.draw(gs::booleans());
+    tc.draw(framed_by(units, start_codes))
 }
 
 /// Whatever NAL units a packet holds, it closes off the pictures before

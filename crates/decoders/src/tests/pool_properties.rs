@@ -64,12 +64,16 @@ fn identity(decoder: &Pooled) -> usize {
     unsafe { decoder.as_ptr() as usize }
 }
 
-/// Any policy keeping decoders unused for `TTL`, admitting freely.
+/// Any policy keeping decoders unused for `TTL`, admitting freely: as
+/// often keeping a few, which a run fills, as any number.
 #[hegel::composite]
 fn keeping(tc: &TestCase) -> Policy {
     Policy {
         reuse: tc.draw(gs::booleans()),
-        idle_max: tc.draw(gs::integers::<usize>().max_value(5)),
+        idle_max: tc.draw(hegel::one_of!(
+            gs::integers::<usize>().max_value(5),
+            gs::integers::<usize>()
+        )),
         idle_ttl: TTL,
         close_apart: tc.draw(gs::booleans()),
         admission: Admission::Free,
@@ -304,11 +308,13 @@ fn it_keeps_and_closes_decoders_as_its_policy_says(tc: TestCase) {
     hegel::stateful::machine(keeping).run(tc);
 }
 
-/// Any admission.
+/// Any admission: capped as often at a few, which a run fills, as at any
+/// number.
 fn admissions() -> impl PrintableGenerator<Admission> {
     hegel::one_of!(
         gs::just(Admission::Free),
         gs::integers::<usize>().max_value(6).map(Admission::Cap),
+        gs::integers::<usize>().map(Admission::Cap),
         gs::just(Admission::Adaptive),
     )
 }
@@ -433,13 +439,18 @@ impl Admitting {
         self.admission = admission;
     }
 
-    /// One of a few playing decoders says how much it decodes, up to more
-    /// than the hardware does: the pool holds those playing now alone,
-    /// whatever its admission.
+    /// One of a few playing decoders says how much it decodes, any number
+    /// of pixels a second, infinite too: the pool holds those playing now
+    /// alone, whatever its admission. (One that's no number, or negative,
+    /// `whatever_playback_says_the_background_has_room_as_its_share_leaves`
+    /// tells.)
     #[rule]
     fn play(&mut self, tc: TestCase) {
         let id = tc.draw(gs::integers::<u64>().min_value(1).max_value(4));
-        let pixels = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(2.0 * CAPACITY));
+        let pixels = tc.draw(hegel::one_of!(
+            gs::floats::<f64>().min_value(0.0).max_value(2.0 * CAPACITY),
+            gs::floats::<f64>().min_value(0.0)
+        ));
         self.pool.playing_at(id, pixels, self.now);
         match self.playing.iter_mut().find(|(at, _, _)| *at == id) {
             Some(playing) => *playing = (id, pixels, self.now),
@@ -460,16 +471,15 @@ impl Admitting {
         self.now += tc.draw(moves());
     }
 
-    /// As said lately, summed: in an order of its own, which may round
-    /// another way, as the pool forgets one gone quiet and puts it last
-    /// when it plays again.
+    /// As said lately, summed: in an order of its own, as the pool forgets
+    /// one gone quiet and puts it last when it plays again. Each sum of at
+    /// most 4 numbers, none negative, is within 3 epsilons of the true one,
+    /// so the two within 6.
     #[invariant]
     fn playback_takes_what_was_said_lately(&self, _: TestCase) {
         let (got, want) = (self.pool.playing_share(self.now), self.share());
-        assert!(
-            (got - want).abs() <= want.abs() * 1e-12,
-            "{got} where {want}"
-        );
+        let near = want.is_finite() && (got - want).abs() <= want * 6.0 * f64::EPSILON;
+        assert!(got == want || near, "{got} where {want}");
     }
 
     #[invariant]

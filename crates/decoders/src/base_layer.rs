@@ -181,4 +181,4 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "tests/base_layer_properties.rs"]
-mod properties;
+pub(crate) mod properties;
