@@ -930,6 +930,13 @@ fn wanted(
 /// keeping each clear of all the rest takes as many steps as their cube.
 const MOST_KEPT_CLEAR: usize = 64;
 
+#[cfg(test)]
+thread_local! {
+    /// How many boxes taken cues on lines of their own have been checked
+    /// against, kept clear of them.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Where a block wanted with its top at `wanted` goes, between `upper` and
 /// `lower`, clear of what's `taken`, as the WebVTT spec moves cue boxes:
 /// moved a row (`step`) at a time its own way, then the other; or, without
@@ -951,6 +958,8 @@ fn settle(
     let clear = |y: f32| {
         let [left, top, right, bottom] = block.extent(y);
         taken.iter().all(|&[l, t, r, b]| {
+            #[cfg(test)]
+            LOOKED.with(|looked| looked.set(looked.get() + 1));
             r <= left + NEAR || l >= right - NEAR || b <= top + NEAR || t >= bottom - NEAR
         })
     };

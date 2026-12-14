@@ -1263,17 +1263,27 @@ fn parses_ass_markup() {
     assert_eq!(parse_ass("{\\i1}a { b {").unwrap().text, "a { b {");
 }
 
+/// How many bytes `work` has lines looked through for a brace's close.
+fn looked_at(work: impl FnOnce()) -> usize {
+    LOOKED.with(|looked| looked.set(0));
+    work();
+    LOOKED.with(std::cell::Cell::get)
+}
+
 #[test]
 fn a_line_of_braces_none_closes_is_read_in_one_go() {
-    // Each looked for a close to the end, a million would take minutes.
-    let braces = "{".repeat(1_000_000);
-    let began = std::time::Instant::now();
-    assert_eq!(parse_ass(&braces).unwrap().text.len(), braces.len());
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
+    // Looked through for a close once, not again for each brace, which for
+    // a million took minutes.
+    let braces = "{".repeat(10_000);
+    let mut read = None;
+    let looked = looked_at(|| read = parse_ass(&braces));
+    assert_eq!(read.unwrap().text.len(), braces.len());
+    assert_eq!(looked, braces.len());
+    // Braces that close are looked through as far as their close, each
+    // byte once at most.
+    let line = r"{\i1}a{\b1}b { c {";
+    let looked = looked_at(|| assert_eq!(parse_ass(line).unwrap().text, "ab { c {"));
+    assert!(looked <= line.len(), "{looked}");
 }
 
 #[test]

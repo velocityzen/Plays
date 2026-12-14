@@ -519,10 +519,18 @@ fn a_webvtt_cue_lines_up_in_the_box_its_position_and_size_give() {
     assert!(height("size:20%") > height("") + rows().0, "wraps more");
 }
 
+/// How many boxes taken `work` has cues on lines checked against.
+fn looked_at(work: impl FnOnce()) -> usize {
+    LOOKED.with(|looked| looked.set(0));
+    work();
+    LOOKED.with(std::cell::Cell::get)
+}
+
 /// A cue on a line is kept clear of as many boxes as the most, not of
-/// more, going where it's wanted then: a thousand at once, which only a
-/// hostile file shows, are laid out in no time, those that fit clear of
-/// each other and the rest where they're wanted.
+/// more, going where it's wanted then: of a thousand at once, which only
+/// a hostile file shows, those past the most are checked against none,
+/// those that fit go clear of each other and the rest where they're
+/// wanted.
 #[test]
 fn webvtt_cues_on_lines_are_kept_clear_of_the_most_boxes_at_most() {
     let (row, _) = rows();
@@ -542,12 +550,14 @@ fn webvtt_cues_on_lines_are_kept_clear_of_the_most_boxes_at_most() {
     let many: Vec<Text> = (0..1000)
         .map(|_| vtt("Middle", "line:50%,center"))
         .collect();
-    let began = std::time::Instant::now();
-    let tops = tops(&many);
-    let took = began.elapsed();
-    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
-    near(&tops[..2], &[middle, middle - row]);
-    near(&tops[999..], &[middle]);
+    // The last kept clear checks the boxes taken, and those after it none.
+    let looked = |cues: usize| looked_at(|| drop(tops(&many[..cues])));
+    let most = looked(MOST_KEPT_CLEAR + 1);
+    assert!(most > looked(MOST_KEPT_CLEAR), "{most}");
+    let mut placed = Vec::new();
+    assert_eq!(looked_at(|| placed = tops(&many)), most);
+    near(&placed[..2], &[middle, middle - row]);
+    near(&placed[999..], &[middle]);
 }
 
 #[test]

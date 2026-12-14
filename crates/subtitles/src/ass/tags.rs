@@ -687,6 +687,13 @@ pub fn parse_ass(source: &str) -> Option<Text> {
     parse(source, None)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many bytes lines have been looked through for the `}` that
+    /// closes a brace.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Tagged {
     /// `source`, a line of `script` if it has one, in `style`; a banner
     /// wraps only at line breaks, unless its `\q` says otherwise.
@@ -714,7 +721,10 @@ impl Tagged {
         let mut closes = true;
         while let Some(c) = rest.chars().next() {
             if c == '{' && closes {
-                if let Some(close) = rest.find('}') {
+                let close = rest.find('}');
+                #[cfg(test)]
+                LOOKED.with(|looked| looked.set(looked.get() + close.unwrap_or(rest.len())));
+                if let Some(close) = close {
                     for (name, value) in tags(&rest[1..close]) {
                         line.tag(script, style, &mut pen, (name, value));
                     }
