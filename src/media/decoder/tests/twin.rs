@@ -1,7 +1,7 @@
 use super::*;
 use crate::media::decoder::StreamInfo;
 use crate::media::decoder::video::tests::video;
-use crate::testing::{changed_since, changes, fixture, until};
+use crate::testing::{fixture, until};
 
 /// How many frames the twins of tests decode ahead of those taken.
 const AHEAD: usize = 6;
@@ -21,14 +21,14 @@ fn outs(twin: &Twin, stream: &StreamInfo, ends: usize) -> Vec<Option<i64>> {
     let time_base = f64::from(stream.time_base);
     let mut got: Vec<Option<i64>> = Vec::new();
     while got.iter().filter(|out| out.is_none()).count() < ends {
-        let seen = changes();
+        let seen = crate::testing::changes();
         match twin.take() {
             Some(Out::Frame(frame)) => {
                 let time = frame.timestamp().unwrap() as f64 * time_base;
                 got.push(Some((time * 25.0).round() as i64));
             }
             Some(Out::Ended) => got.push(None),
-            None => changed_since(seen),
+            None => crate::testing::changed_since(seen),
         }
     }
     got
