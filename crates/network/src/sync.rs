@@ -1,21 +1,28 @@
-//! Waiting on other threads for as long as they take: for a value they
-//! change (`Watched`), and for word to stop (`Stop`). Those waiting are
-//! woken as it comes, not on looking again after a while.
+//! Waiting on other threads for as long as they take: for word to stop
+//! (`Stop`), and, in tests (the `testing` feature), for a value they
+//! change (`Watched`). Those waiting are woken as it comes, not on
+//! looking again after a while.
 
+#[cfg(any(test, feature = "testing"))]
 use std::ops::{Deref, DerefMut};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+#[cfg(any(test, feature = "testing"))]
+use std::sync::MutexGuard;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::lock;
 
-/// A value threads wait on to change. It's changed locked, and those
-/// waiting are woken as each lock is let go of.
+/// A value threads wait on to change, for tests. It's changed locked, and
+/// those waiting are woken as each lock is let go of.
+#[cfg(any(test, feature = "testing"))]
 #[derive(Debug, Default)]
 pub struct Watched<T> {
     value: Mutex<T>,
     changed: Condvar,
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl<T> Watched<T> {
     pub fn new(value: T) -> Self {
         Self {
@@ -52,11 +59,13 @@ impl<T> Watched<T> {
 
 /// A `Watched` value, locked. Those waiting on it are woken as it's let
 /// go of.
+#[cfg(any(test, feature = "testing"))]
 pub struct Changing<'a, T> {
     value: MutexGuard<'a, T>,
     changed: &'a Condvar,
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl<T> Deref for Changing<'_, T> {
     type Target = T;
 
@@ -65,12 +74,14 @@ impl<T> Deref for Changing<'_, T> {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl<T> DerefMut for Changing<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.value
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl<T> Drop for Changing<'_, T> {
     fn drop(&mut self) {
         self.changed.notify_all();
@@ -78,33 +89,41 @@ impl<T> Drop for Changing<'_, T> {
 }
 
 /// Word for a thread to stop, which wakes it where it waits for it.
+/// Whether it's been told is a flag read with no lock.
 #[derive(Debug, Default)]
 pub struct Stop {
-    stopped: Mutex<bool>,
+    stopped: AtomicBool,
+    /// Held as it's told, and as a wait looks whether it has been, so a
+    /// wait about to begin isn't missed.
+    telling: Mutex<()>,
     told: Condvar,
 }
 
 impl Stop {
     /// Tell it to stop, waking it if it waits.
     pub fn stop(&self) {
-        *lock(&self.stopped) = true;
+        let telling = lock(&self.telling);
+        self.stopped.store(true, Ordering::Relaxed);
+        drop(telling);
         self.told.notify_all();
     }
 
     /// Whether it's been told to.
+    #[inline]
     pub fn stopped(&self) -> bool {
-        *lock(&self.stopped)
+        self.stopped.load(Ordering::Relaxed)
     }
 
     /// Wait `tick`, or till it's told to stop if that's sooner: whether it
     /// has been.
     pub fn wait(&self, tick: Duration) -> bool {
-        let stopped = lock(&self.stopped);
-        let (stopped, _) = self
+        let telling = lock(&self.telling);
+        let (telling, _) = self
             .told
-            .wait_timeout_while(stopped, tick, |stopped| !*stopped)
+            .wait_timeout_while(telling, tick, |()| !self.stopped())
             .unwrap_or_else(PoisonError::into_inner);
-        *stopped
+        drop(telling);
+        self.stopped()
     }
 }
 

@@ -3,6 +3,7 @@ use std::net::TcpStream;
 
 use super::*;
 use crate::http::Response;
+use crate::testing::nothing_listens_at;
 
 #[cfg(target_os = "macos")]
 #[path = "listening+macos.rs"]
@@ -93,7 +94,7 @@ fn listening_stops_where_no_cast_is_served() {
         cast(ipv6, false, Ipv6Addr::LOCALHOST.into()),
     ]);
     assert_eq!(places.listening(), [listening_ipv4], "where one's served");
-    assert!(!listened(listening_ipv6));
+    assert!(nothing_listens_at(listening_ipv6));
     assert!(Arc::ptr_eq(&places.port(ipv6), &at_ipv6), "kept for it");
 
     places.settle(&[cast(ipv4, true, device)]);
@@ -102,7 +103,7 @@ fn listening_stops_where_no_cast_is_served() {
 
     places.settle(&[]);
     assert_eq!(places.listening(), []);
-    assert!(!listened(listening_ipv4));
+    assert!(nothing_listens_at(listening_ipv4));
 }
 
 /// An address that isn't this computer's can't be listened at: said so,

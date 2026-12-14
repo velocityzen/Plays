@@ -1,5 +1,6 @@
 use super::*;
 use crate::device::Service;
+use crate::fake::{FakeRenderer, Kind as Renderer};
 use crate::ssdp::LONGEST_AGE;
 
 pub(super) fn advert(udn: &str, kind: &str) -> Advert {
@@ -100,17 +101,18 @@ fn renderers_at_one_address_past_the_most_there_are_let_be() {
 #[test]
 fn a_description_too_many_wait_for_is_asked_for_when_next_heard() {
     let mut directory = Directory::default();
+    let now = Instant::now();
     let (describe, asked) = mpsc::sync_channel(1);
     let tv = advert("uuid:tv", MEDIA_RENDERER);
     let speaker = advert("uuid:speaker", MEDIA_RENDERER);
-    ask_for(&mut directory, &describe, &tv);
-    ask_for(&mut directory, &describe, &speaker);
+    ask_for(&mut directory, &describe, &tv, now);
+    ask_for(&mut directory, &describe, &speaker, now);
     assert_eq!(
         asked.try_recv(),
         Ok(("uuid:tv".to_owned(), tv.location.clone()))
     );
     assert!(asked.try_recv().is_err(), "no room for the speaker's");
-    ask_for(&mut directory, &describe, &speaker);
+    ask_for(&mut directory, &describe, &speaker, now);
     assert_eq!(
         asked.try_recv(),
         Ok(("uuid:speaker".to_owned(), speaker.location.clone())),
@@ -125,10 +127,10 @@ fn a_description_too_many_wait_for_is_asked_for_when_next_heard() {
         ..tv.clone()
     };
     describe.try_send(("busy".into(), String::new())).unwrap();
-    ask_for(&mut directory, &describe, &moved);
+    ask_for(&mut directory, &describe, &moved, now);
     assert_eq!(directory.devices(), [device("TV")]);
     asked.try_recv().unwrap();
-    ask_for(&mut directory, &describe, &moved);
+    ask_for(&mut directory, &describe, &moved, now);
     assert_eq!(
         asked.try_recv(),
         Ok(("uuid:tv".to_owned(), moved.location.clone()))
@@ -767,6 +769,7 @@ fn a_byebye_heard_from_elsewhere_is_let_be() {
         directory: Arc::clone(&directory),
         describe,
         found,
+        clock: Clock::system(),
     };
     let tv = advert("uuid:tv", MEDIA_RENDERER);
     {
@@ -784,4 +787,46 @@ fn a_byebye_heard_from_elsewhere_is_let_be() {
     browsing.heard(byebye(), "192.0.2.10".parse().unwrap());
     assert!(lock(&directory).devices().is_empty());
     assert_eq!(told.try_recv().ok(), Some(Found::Removed(device("TV"))));
+}
+
+/// It searches again `SEARCH_AGAIN` after the first, not before, whatever
+/// was asked for meanwhile; then `SEARCH_EVERY` after the last, asked for
+/// or not.
+#[test]
+fn searches_come_soon_after_the_first_then_now_and_then() {
+    let start = Instant::now();
+    let just = Duration::from_nanos(1);
+    let mut searches = Searches::new(start);
+    searches.searched(start + Duration::from_millis(1));
+    assert!(!searches.due(start + SEARCH_AGAIN - just), "not yet");
+    assert!(searches.due(start + SEARCH_AGAIN));
+    assert!(!searches.due(start + SEARCH_AGAIN), "once");
+    let last = start + SEARCH_AGAIN;
+    assert!(!searches.due(last + SEARCH_EVERY - just));
+    assert!(searches.due(last + SEARCH_EVERY));
+    // One asked for puts the next off.
+    let asked = last + SEARCH_EVERY + Duration::from_secs(60);
+    searches.searched(asked);
+    assert!(!searches.due(last + SEARCH_EVERY * 2), "put off");
+    assert!(searches.due(asked + SEARCH_EVERY));
+}
+
+/// Its clock times its searches: one as it starts, the next once the
+/// clock's stepped as far as each waits, and one at once when asked.
+#[test]
+fn a_browser_searches_by_its_clock_and_when_asked() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let clock = Clock::stepped(Instant::now());
+    let (browser, _found) = Browser::start_at_by(fake.search_at(), clock.clone()).unwrap();
+    let searched = |count| {
+        assert!(fake.wait_for(|state| state.searches >= count));
+        assert_eq!(fake.state().searches, count);
+    };
+    searched(1);
+    clock.step(SEARCH_AGAIN);
+    searched(2);
+    clock.step(SEARCH_EVERY);
+    searched(3);
+    browser.search();
+    searched(4);
 }

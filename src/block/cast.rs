@@ -256,10 +256,10 @@ impl Block {
         ended
     }
 
-    /// Stop the device as the app quits, handing back the thread stopping
+    /// Stop the device as the app quits, handing back the task stopping
     /// it, to wait for. The player here is left where the device was, so
     /// that's where it resumes.
-    pub fn stop_cast(&mut self) -> Option<std::thread::JoinHandle<()>> {
+    pub fn stop_cast(&mut self) -> Option<Task<()>> {
         self.playback.stop_cast()
     }
 

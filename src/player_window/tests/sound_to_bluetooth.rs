@@ -6,7 +6,6 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
 
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -128,14 +127,7 @@ fn asked() -> Vec<String> {
 /// the steps before started would be there.
 fn asked_once_brought(cx: &mut VisualTestContext) -> Vec<String> {
     cx.run_until_parked();
-    let start = Instant::now();
-    while BRINGING.load(Ordering::SeqCst) > 0 {
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "still connecting"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    testing::until(|| BRINGING.load(Ordering::SeqCst) == 0);
     asked()
 }
 

@@ -1,11 +1,21 @@
-//! The fake device itself: waiting on its state, and going away.
+//! The fake device itself: waiting on its state, counting the
+//! connections that end, and going away.
 
 use std::sync::mpsc;
 use std::thread;
 
 use super::*;
-use crate::tests::ended;
+use crate::tests::{casting, ended};
 use crate::{Ended, Session};
+
+/// It counts each connection it had once it's ended, and not before.
+#[test]
+fn it_counts_each_connection_it_had_once_its_ended() {
+    let (fake, session, _events) = casting();
+    assert_eq!(fake.state().ended, 0, "not while it's up");
+    drop(session);
+    assert!(fake.wait_for(|state| state.ended == 1));
+}
 
 /// A wait on its state looks at it again each time another thread
 /// changes it, and ends once it's so, not before.

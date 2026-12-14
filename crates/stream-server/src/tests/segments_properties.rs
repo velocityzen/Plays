@@ -50,7 +50,9 @@ fn copied_video_is_cut_no_longer_than_it_may_be_by_more_than_a_frame(tc: TestCas
         timeline.frame(ms, ms as f64 / 1000.0, key, target);
     }
     timeline.end = ms as f64 / 1000.0;
-    let longest = target * LONGEST_COPIED + longest_frame + 1e-3;
+    // The scan cuts only 1e-3 past the longest, and sums of seconds
+    // round off a little either way.
+    let longest = target * LONGEST_COPIED + longest_frame + 1e-3 + 1e-9;
     let starts = &timeline.keyframes.as_ref().unwrap().0;
     assert_eq!(starts[0], 0);
     assert_eq!(starts.len(), timeline.len());

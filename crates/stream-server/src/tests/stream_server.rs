@@ -1,13 +1,12 @@
 //! Serving the fixtures over HTTP, and reading back what comes out.
 
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
 
 use ffmpeg::codec::Id;
 use ffmpeg::ffi;
@@ -16,7 +15,7 @@ use ffmpeg_next as ffmpeg;
 
 use crate::encode::Colors;
 use crate::http;
-use crate::testing::eventually;
+use crate::testing::nothing_listens_at;
 use crate::{
     AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick, Profile,
     Segments, Server, Source, SubtitleSource, VideoCodec, VideoPlan,
@@ -342,23 +341,20 @@ fn asking(url: &str) -> TcpStream {
         .split_once('/')
         .unwrap();
     let mut stream = TcpStream::connect(host).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
     let ask = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n");
     // Closed already, it may not take this.
     let _ = stream.write_all(ask.as_bytes());
     stream
 }
 
-/// Whether the server closed `stream` without answering it.
+/// Whether the server closed `stream` without answering it, once it's
+/// closed, however long that takes.
 fn closed_unanswered(mut stream: TcpStream) -> bool {
     let mut answer = Vec::new();
-    let closed = match stream.read_to_end(&mut answer) {
-        Ok(_) => true,
-        Err(err) => !matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
-    };
-    closed && answer.is_empty()
+    // Closed with what was asked unread, it may be reset: closed all the
+    // same, what came before kept.
+    let _ = stream.read_to_end(&mut answer);
+    answer.is_empty()
 }
 
 /// Others on the network are closed on as they connect, unanswered: kept
@@ -495,7 +491,8 @@ fn stops_serving_a_cast_once_removed() {
     server.remove(&kept);
     assert!(server.casts().is_empty());
     let host = kept.url().strip_prefix("http://").unwrap().to_owned();
-    assert!(TcpStream::connect(host.split_once('/').unwrap().0).is_err());
+    let at = host.split_once('/').unwrap().0.parse().unwrap();
+    assert!(nothing_listens_at(at));
 }
 
 #[test]
@@ -1161,11 +1158,9 @@ fn serves_a_file_that_never_says_how_long_it_is_as_the_device_plays_it() {
     assert!(get(&playlist).text().contains("#EXT-X-MEDIA-SEQUENCE:0"));
     // A device slow to ask for the first segment finds the file still
     // waiting at its start, not played through without it: three made,
-    // however long they take, then no more.
-    assert!(eventually(
-        || segment_names(&get(&playlist).text()).len() >= 3
-    ));
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    // however long they take, then no more till it asks.
+    let live = cast.live().expect("live, as it never says how long it is");
+    assert_eq!(live.until_holding(), Some(3));
     let listed = get(&playlist).text();
     assert_eq!(segment_names(&listed), ["0.ts", "1.ts", "2.ts"], "{listed}");
     for number in 0..12 {

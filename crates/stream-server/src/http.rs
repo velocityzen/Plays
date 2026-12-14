@@ -9,13 +9,19 @@ use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(test))]
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use network::Accepted;
 use network::clock::Clock;
 use network::http::{Deadline, Head};
-use network::sync::{Stop, Watched};
+#[cfg(not(test))]
+use network::lock;
+use network::sync::Stop;
+#[cfg(test)]
+use network::sync::{Changing, Watched};
 
 use crate::job::Chunks;
 
@@ -217,23 +223,17 @@ pub(crate) fn serve(
             }
         };
         // Its first request is timed from when it's taken.
-        let mut reader = match stream.try_clone() {
-            Ok(reader) => Deadline::timed_by(reader, clock.clone()),
-            Err(err) => {
-                log::debug!("can't take a connection: {err}");
-                continue;
-            }
-        };
-        reader.start(IDLE);
+        let taken = clock.now();
         let Some(slot) = connections.take(&stream, peer) else {
             continue;
         };
         let handler = Arc::clone(&handler);
+        let clock = clock.clone();
         let spawned = thread::Builder::new()
             .name("stream-server connection".into())
             .spawn(move || {
                 let _slot = slot;
-                if let Err(err) = connection(stream, reader, &handler) {
+                if let Err(err) = connection(stream, (taken, clock), &handler) {
                     log::debug!("a connection ended: {err}");
                 }
             });
@@ -247,11 +247,29 @@ pub(crate) fn serve(
 /// no longer served.
 #[derive(Default)]
 pub(crate) struct Connections {
-    open: Watched<HashMap<u64, (IpAddr, TcpStream)>>,
+    #[cfg(not(test))]
+    open: Mutex<Open>,
+    /// In tests, watched, so a test waits for as many as it looks for.
+    #[cfg(test)]
+    open: Watched<Open>,
     taken: AtomicU64,
 }
 
+/// Each connection open, by its number, with the peer it's from.
+type Open = HashMap<u64, (IpAddr, TcpStream)>;
+
 impl Connections {
+    #[cfg(not(test))]
+    fn open(&self) -> MutexGuard<'_, Open> {
+        lock(&self.open)
+    }
+
+    /// The connections open, those waiting on them told once let go of.
+    #[cfg(test)]
+    fn open(&self) -> Changing<'_, Open> {
+        self.open.lock()
+    }
+
     /// A place for `stream`, from `peer`, unless `MAX_CONNECTIONS` are
     /// open, or `MAX_PER_PEER` from `peer`.
     fn take(self: &Arc<Self>, stream: &TcpStream, peer: IpAddr) -> Option<Slot> {
@@ -259,7 +277,7 @@ impl Connections {
             .try_clone()
             .inspect_err(|err| log::debug!("can't take a connection: {err}"))
             .ok()?;
-        let mut open = self.open.lock();
+        let mut open = self.open();
         if open.len() >= MAX_CONNECTIONS {
             log::debug!("{MAX_CONNECTIONS} connections open; closing {peer}'s");
             return None;
@@ -279,7 +297,7 @@ impl Connections {
     /// Close those from the peers `keep` doesn't keep, whatever they're
     /// doing: waiting for a request, or sending one's answer.
     pub(crate) fn close_unless(&self, keep: impl Fn(IpAddr) -> bool) {
-        for (peer, stream) in self.open.lock().values() {
+        for (peer, stream) in self.open().values() {
             if !keep(*peer) {
                 let _ = stream.shutdown(Shutdown::Both);
             }
@@ -289,7 +307,7 @@ impl Connections {
     /// How many are open.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.open.lock().len()
+        self.open().len()
     }
 
     /// Once `count` are open, however long that takes.
@@ -307,15 +325,21 @@ struct Slot {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.connections.open.lock().remove(&self.id);
+        self.connections.open().remove(&self.id);
     }
 }
 
-/// Serve the requests on `stream`, read from `reader`: each read whole
-/// within `IDLE` of the last answer, the first of when it was taken.
-fn connection(stream: Accepted, reader: Deadline<TcpStream>, handler: &Handler) -> io::Result<()> {
+/// Serve the requests on `stream`, timed by the clock: each read whole
+/// within `IDLE` of the last answer, the first of when it was `taken`.
+fn connection(
+    stream: Accepted,
+    (taken, clock): (Instant, Clock),
+    handler: &Handler,
+) -> io::Result<()> {
     stream.set_write_timeout(Some(STALL))?;
     let _ = stream.set_nodelay(true);
+    let mut reader = Deadline::timed_by(stream.try_clone()?, clock);
+    reader.start_from(taken, IDLE);
     let mut reader = BufReader::new(reader);
     let peer = stream.peer_addr()?.ip().to_canonical();
     let mut writer = stream;

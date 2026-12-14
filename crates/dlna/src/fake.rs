@@ -91,8 +91,11 @@ pub struct State {
     /// Once it has answered the action, it plays from the position, as
     /// one that starts somewhere between two questions.
     pub plays_after: Option<(String, f64)>,
-    /// How long it takes to answer an action, after it's done it.
-    pub answer_after: Duration,
+    /// Whether it holds its answers to actions, once it's taken and done
+    /// them, till this is let go of. It takes what's asked meanwhile.
+    pub answers_held: bool,
+    /// How many answers it holds now.
+    pub answers_waiting: usize,
     /// Whether it holds its answers to renewals, once it's counted them,
     /// till this is let go of.
     pub renewals_held: bool,
@@ -242,7 +245,8 @@ impl FakeRenderer {
             rel_time: kind == Kind::Tv,
             locked_while_playing: false,
             plays_after: None,
-            answer_after: Duration::ZERO,
+            answers_held: false,
+            answers_waiting: 0,
             renewals_held: false,
             silent: false,
             subscription: 300,
@@ -269,7 +273,7 @@ impl FakeRenderer {
                         return;
                     }
                     if let Ok(stream) = stream {
-                        serve(kind, &udn, &state, &stream);
+                        serve(kind, &udn, &state, stream);
                     }
                 }
             }));
@@ -412,8 +416,12 @@ impl FakeRenderer {
         if self.stopped.swap(true, Ordering::Relaxed) {
             return;
         }
-        // A renewal held is answered, for the listener to see it's to stop.
-        self.state().renewals_held = false;
+        // What's held is answered, for the listener to see it's to stop.
+        {
+            let mut state = self.state();
+            state.renewals_held = false;
+            state.answers_held = false;
+        }
         let _ = TcpStream::connect(self.http);
         let _ = self.send("", self.ssdp);
         for thread in self.threads.drain(..) {
@@ -500,8 +508,8 @@ impl Reply {
     }
 }
 
-fn serve(kind: Kind, udn: &str, state: &Shared, stream: &TcpStream) {
-    let Ok(message) = Message::read(stream, false) else {
+fn serve(kind: Kind, udn: &str, state: &Shared, stream: TcpStream) {
+    let Ok(message) = Message::read(&stream, false) else {
         return;
     };
     let Some((method, path)) = message.head.request() else {
@@ -517,8 +525,16 @@ fn serve(kind: Kind, udn: &str, state: &Shared, stream: &TcpStream) {
         ("GET", "description.xml") => Reply::xml(description(kind, udn)),
         ("POST", "control") => {
             let reply = control(service, state, &message);
-            let after = state.lock().answer_after;
-            thread::sleep(after);
+            if state.lock().answers_held {
+                // Held on a thread of its own, so what's asked meanwhile
+                // is taken, and held too.
+                let state = Arc::clone(state);
+                thread::spawn(move || {
+                    hold(&state);
+                    answer(&stream, &state, service, reply);
+                });
+                return;
+            }
             reply
         }
         ("SUBSCRIBE", "event") if kind == Kind::Tv => {
@@ -542,6 +558,11 @@ fn serve(kind: Kind, udn: &str, state: &Shared, stream: &TcpStream) {
         }
         _ => Reply::status(404),
     };
+    answer(&stream, state, service, reply);
+}
+
+/// Send `reply` over `stream`, and the events it brings.
+fn answer(stream: &TcpStream, state: &Watched<State>, service: &str, reply: Reply) {
     let headers: Vec<(&str, &str)> = reply
         .headers
         .iter()
@@ -554,6 +575,20 @@ fn serve(kind: Kind, udn: &str, state: &Shared, stream: &TcpStream) {
     if let Some(sid) = reply.first_event {
         notify(state, service, Some(&sid));
     }
+}
+
+/// Hold an answer while answers are held, counted as waiting.
+fn hold(state: &Watched<State>) {
+    {
+        let mut state = state.lock();
+        if !state.answers_held {
+            return;
+        }
+        state.answers_waiting += 1;
+    }
+    state
+        .wait_until(|state| !state.answers_held)
+        .answers_waiting -= 1;
 }
 
 fn subscribe(service: &'static str, state: &Shared, message: &Message) -> Reply {
@@ -780,3 +815,7 @@ fn connection_manager(state: &State, action: &str) -> Answer {
     };
     Ok((out, None))
 }
+
+#[cfg(test)]
+#[path = "tests/fake.rs"]
+mod tests;

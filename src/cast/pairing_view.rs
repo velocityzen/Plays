@@ -11,6 +11,7 @@ use gpui::{
     black, div,
 };
 
+use super::Casting;
 use super::pairing::{Pairer, StartPairing, Step};
 use crate::ui::components::{Button, Icon, Panel, Sizable};
 use crate::ui::text_input::TextInput;
@@ -56,7 +57,7 @@ impl EventEmitter<PairingEvent> for PairingDialog {}
 impl PairingDialog {
     /// Pair with what's called `name`, starting with `start`.
     pub fn new(name: String, start: StartPairing, cx: &mut Context<Self>) -> Self {
-        let pairer = Pairer::start(&name, start);
+        let pairer = Pairer::start(&name, start, Casting::spawner(cx));
         let follow = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PAIRING_POLL).await;

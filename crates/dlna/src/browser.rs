@@ -8,7 +8,9 @@
 //! till the first lapses. But for the same renderer's other IP version: its
 //! IPv6 address while it's on IPv4, and its IPv4 address heard of about as
 //! soon as its IPv6 one, as one on both is heard on both at once, or where
-//! it was read over IPv4 before.
+//! it was read over IPv4 before. How long what's found lasts, and when
+//! it's searched for again, go by the browser's clock, which a test
+//! steps.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -19,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
 use network::{claimed, lock};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
@@ -517,6 +520,42 @@ fn group_listener(any: IpAddr) -> io::Result<UdpSocket> {
     Ok(socket.into())
 }
 
+/// When to search again: `SEARCH_AGAIN` after the first, then
+/// `SEARCH_EVERY` after the last.
+struct Searches {
+    first: Instant,
+    /// Whether the one soon after the first has been.
+    again: bool,
+    last: Instant,
+}
+
+impl Searches {
+    /// The first at `at`.
+    fn new(at: Instant) -> Self {
+        Self {
+            first: at,
+            again: false,
+            last: at,
+        }
+    }
+
+    /// Whether to search again at `now`; if so, it's searched then.
+    fn due(&mut self, now: Instant) -> bool {
+        let due =
+            (!self.again && now >= self.first + SEARCH_AGAIN) || now >= self.last + SEARCH_EVERY;
+        if due {
+            self.again = true;
+            self.last = now;
+        }
+        due
+    }
+
+    /// Searched at `now`, as asked.
+    fn searched(&mut self, now: Instant) {
+        self.last = now;
+    }
+}
+
 enum Input {
     /// A message, and the address it came from.
     Heard(Message, IpAddr),
@@ -529,6 +568,10 @@ enum Input {
     Search,
     Stop,
 }
+
+/// Where what the browsing thread takes is sent from: by its clock, as it
+/// waits on them.
+type Inputs = clock::Sender<Input>;
 
 /// What the browsing thread has.
 struct Browsing {
@@ -547,6 +590,9 @@ struct Browsing {
     /// Where the describers take the descriptions to read from.
     describe: mpsc::SyncSender<Described>,
     found: Events<Found>,
+    /// How long what's found lasts, and when it's searched for again, go
+    /// by it.
+    clock: Clock,
 }
 
 /// What a renderer is kept as, and where its description is.
@@ -555,7 +601,7 @@ type Described = (String, String);
 /// `DESCRIBERS` threads reading the descriptions asked for, at most
 /// `WAITING` of them waiting, each read told to `inputs`. They end once
 /// what's asked of them is dropped.
-fn describers(inputs: &mpsc::Sender<Input>) -> io::Result<mpsc::SyncSender<Described>> {
+fn describers(inputs: &Inputs) -> io::Result<mpsc::SyncSender<Described>> {
     let (asks, asked) = mpsc::sync_channel::<Described>(WAITING);
     let asked = Arc::new(Mutex::new(asked));
     for _ in 0..DESCRIBERS {
@@ -583,15 +629,16 @@ fn describers(inputs: &mpsc::Sender<Input>) -> io::Result<mpsc::SyncSender<Descr
     Ok(asks)
 }
 
-/// Have `advert`'s description read if it needs to be, or, with too many
-/// waiting already, forget it until it's heard from again; and say what's
-/// gone to make room for it.
+/// Have `advert`, heard at `now`, described if it needs to be, or, with
+/// too many waiting already, forget it until it's heard from again; and
+/// say what's gone to make room for it.
 fn ask_for(
     directory: &mut Directory,
     describe: &mpsc::SyncSender<Described>,
     advert: &Advert,
+    now: Instant,
 ) -> Vec<Found> {
-    if let Some((key, location)) = directory.alive(advert, Instant::now())
+    if let Some((key, location)) = directory.alive(advert, now)
         && let Err(err) = describe.try_send((key.clone(), location))
     {
         log::debug!("dlna: {key} not described now: {err}");
@@ -601,6 +648,11 @@ fn ask_for(
 }
 
 impl Browsing {
+    /// The time now, on the browser's clock.
+    fn now(&self) -> Instant {
+        self.clock.now()
+    }
+
     fn search(&mut self) {
         match self.network {
             Network::Multicast => {
@@ -668,7 +720,7 @@ impl Browsing {
         let mut directory = lock(&self.directory);
         match message {
             Message::Alive(advert) => {
-                let found = ask_for(&mut directory, &self.describe, &advert);
+                let found = ask_for(&mut directory, &self.describe, &advert, self.now());
                 drop(directory);
                 for found in found {
                     self.tell(found);
@@ -685,13 +737,17 @@ impl Browsing {
         }
     }
 
-    fn run(mut self, inputs: &mpsc::Receiver<Input>) {
-        let started = Instant::now();
-        let mut searched_again = false;
-        let mut searched = started;
+    /// Take what's sent as it comes, letting lapse what has and searching
+    /// again if it's time after each, and every `TICK` on the browser's
+    /// clock while nothing's sent; until told to stop.
+    fn run(mut self, inputs: &clock::Receiver<Input>) {
+        let mut now = self.now();
+        let mut searches = Searches::new(now);
         self.search();
         loop {
-            match inputs.recv_timeout(TICK) {
+            // A `TICK` from when it last looked, so a clock a test steps
+            // meanwhile isn't missed.
+            match inputs.recv_within_from(now, TICK) {
                 Ok(Input::Heard(message, from)) => self.heard(message, from),
                 Ok(Input::Described {
                     key,
@@ -704,21 +760,18 @@ impl Browsing {
                     }
                 }
                 Ok(Input::Search) => {
-                    searched = Instant::now();
+                    searches.searched(self.now());
                     self.search();
                 }
                 Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            let now = Instant::now();
+            now = self.now();
             let expired = lock(&self.directory).expire(now);
             for found in expired {
                 self.tell(found);
             }
-            if (!searched_again && now >= started + SEARCH_AGAIN) || now >= searched + SEARCH_EVERY
-            {
-                searched_again = true;
-                searched = now;
+            if searches.due(now) {
                 self.search();
             }
         }
@@ -749,7 +802,7 @@ fn from_its_device(message: Message, from: SocketAddr) -> Option<Message> {
 }
 
 /// Read datagrams off `socket` until `stop`.
-fn hear(socket: &UdpSocket, stop: &AtomicBool, inputs: &mpsc::Sender<Input>) {
+fn hear(socket: &UdpSocket, stop: &AtomicBool, inputs: &Inputs) {
     let mut buffer = [0; 8 * 1024];
     while !stop.load(Ordering::Relaxed) {
         match socket.recv_from(&mut buffer) {
@@ -783,7 +836,7 @@ fn hear(socket: &UdpSocket, stop: &AtomicBool, inputs: &mpsc::Sender<Input>) {
 /// Finds renderers in the background, as they come and go.
 pub struct Browser {
     directory: Arc<Mutex<Directory>>,
-    inputs: mpsc::Sender<Input>,
+    inputs: Inputs,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     #[cfg(any(test, feature = "fake"))]
@@ -794,14 +847,21 @@ impl Browser {
     /// Start looking on every interface; what's found comes over the
     /// channel too.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
-        Self::start_on(Network::Multicast)
+        Self::start_on(Network::Multicast, Clock::system())
     }
 
     /// Start looking for the fake renderer that answers at `search`; the
     /// adverts it sends go to [`Self::listening_at`].
     #[cfg(any(test, feature = "fake"))]
     pub fn start_at(search: SocketAddr) -> Result<(Self, Receiver<Found>)> {
-        Self::start_on(Network::At(search))
+        Self::start_at_by(search, Clock::system())
+    }
+
+    /// As `start_at`, timed by `clock`: how long what's found lasts, and
+    /// when it's searched for again. A test steps the clock.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn start_at_by(search: SocketAddr, clock: Clock) -> Result<(Self, Receiver<Found>)> {
+        Self::start_on(Network::At(search), clock)
     }
 
     /// Where adverts are heard, as the fake renderer sends them.
@@ -810,7 +870,7 @@ impl Browser {
         self.listening
     }
 
-    fn start_on(network: Network) -> Result<(Self, Receiver<Found>)> {
+    fn start_on(network: Network, clock: Clock) -> Result<(Self, Receiver<Found>)> {
         let (search, search_v6, listen, listen_v6) = match network {
             Network::Multicast => {
                 let search = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
@@ -854,7 +914,7 @@ impl Browser {
         let listening = listen.as_ref().and_then(|listen| listen.local_addr().ok());
         let directory = Arc::new(Mutex::new(Directory::default()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (inputs, received) = mpsc::channel();
+        let (inputs, received) = clock::channel(&clock);
         let (found, receiver) = network::events::events();
         let mut threads = Vec::new();
         let sockets = [
@@ -885,6 +945,7 @@ impl Browser {
             directory: Arc::clone(&directory),
             describe: describers(&inputs)?,
             found,
+            clock,
         };
         threads.push(
             thread::Builder::new()

@@ -10,6 +10,7 @@ use gpui::{TestAppContext, VisualTestContext};
 
 use super::casting::{block, get, wait};
 use super::open;
+use crate::block::CAST_POLL;
 use crate::cast::dlna::DlnaTarget;
 use crate::cast::{Casting, Shows};
 use crate::media::tracks::TrackKind;
@@ -294,7 +295,10 @@ fn a_videos_sound_goes_to_a_speaker_as_a_stream_asked_where_it_is_often(cx: &mut
     wait(&mut cx, "the picture to play with it", |cx| {
         view.read_with(cx, |view, _| view.player().is_playing())
     });
-    std::thread::sleep(Duration::from_millis(600));
+    // As long again as it took to get to 0.6, and a bit, on the app's time.
+    for _ in 0..3 {
+        testing::step_clock(&mut cx, CAST_POLL);
+    }
     let position = view.read_with(&cx, |view, _| view.position());
     assert!(
         position > 1.0,
@@ -344,21 +348,35 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
     );
 
     // Sought, it's given it again from there, playing as it was. Slow to
-    // answer, it says where it was in what it played before for a while,
-    // which isn't taken to be from where it starts now.
-    speaker.state().answer_after = Duration::from_millis(150);
-    view.update(&mut cx, |view, _| view.seek(0.5));
+    // answer, it says where it was in what it played before, asked before
+    // it was given it again, which isn't taken to be from where it starts
+    // now.
+    speaker.state().answers_held = true;
+    assert!(speaker.wait_for(|state| {
+        state.answers_waiting == 1
+            && (state.calls.last()).is_some_and(|call| call.action == "GetPositionInfo")
+    }));
+    let given = asked(&speaker, "SetAVTransportURI");
     let mut seen = Vec::new();
-    wait(&mut cx, "it to play it from there", |cx| {
-        seen.push(view.read_with(cx, |view, _| view.position()));
-        asked(&speaker, "Play") == 2
+    std::thread::scope(|scope| {
+        // What it was asked is answered once it's given it again.
+        scope.spawn(|| {
+            let again =
+                |state: &dlna::fake::State| state.received("SetAVTransportURI").len() > given;
+            assert!(speaker.wait_for(again));
+            speaker.state().answers_held = false;
+        });
+        view.update(&mut cx, |view, _| view.seek(0.5));
+        wait(&mut cx, "it to play it from there", |cx| {
+            seen.push(view.read_with(cx, |view, _| view.position()));
+            asked(&speaker, "Play") == 2
+        });
     });
     let polls = asked(&speaker, "GetPositionInfo");
     wait(&mut cx, "it to say where it is since", |cx| {
         seen.push(view.read_with(cx, |view, _| view.position()));
         asked(&speaker, "GetPositionInfo") >= polls + 2
     });
-    speaker.state().answer_after = Duration::ZERO;
     assert!(
         seen.iter().all(|position| (position - 0.5).abs() < 0.1),
         "at {seen:?}, from 0.5"
@@ -511,10 +529,6 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
     cast(&mut cx, &tv);
     wait(&mut cx, "the TV to play", |_| asked(&tv, "Play") > 0);
     // What it says, once asked, rather than what the block asked for.
-    let polls = asked(&tv, "GetPositionInfo");
-    wait(&mut cx, "the TV to be asked where it is", |_| {
-        asked(&tv, "GetPositionInfo") > polls
-    });
     wait(&mut cx, "the bar to be where the TV's to go", |cx| {
         view.read_with(cx, |view, _| view.position()) == 1.0
     });
@@ -525,15 +539,15 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
         tv.state().position == 1.0
     });
     // Held there, as it stays, through a status or two.
-    let held = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-    while std::time::Instant::now() < held {
-        let at = view.read_with(&cx, |view, _| view.position());
+    let polls = asked(&tv, "GetPositionInfo");
+    wait(&mut cx, "a status or two", |cx| {
+        let at = view.read_with(cx, |view, _| view.position());
         assert!(
             (1.0..1.05).contains(&at),
             "the bar at {at}, not where the TV is"
         );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+        asked(&tv, "GetPositionInfo") >= polls + 2
+    });
     // Of the clip's two seconds.
     tv.state().position = 1.5;
     wait(&mut cx, "the bar to move on with the TV", |cx| {

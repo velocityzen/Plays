@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::time::Duration;
 
+use network::clock::Clock;
 use network::http::{Deadline, ReadTimeout, WriteTimeout};
 
 use crate::channel::{Keys, Sealed};
@@ -33,9 +34,9 @@ pub(crate) enum Link<S = TcpStream> {
 
 impl Link {
     /// Over `stream`, reads waiting as long as it says until a deadline is
-    /// started.
-    pub fn plain(stream: TcpStream) -> Self {
-        Self::Plain(Deadline::unset(stream))
+    /// started, its deadlines read off `clock`.
+    pub fn timed_by(stream: TcpStream, clock: Clock) -> Self {
+        Self::Plain(Deadline::timed_by(stream, clock))
     }
 
     fn tcp(&self) -> &TcpStream {
@@ -172,11 +173,22 @@ pub(crate) struct Connection {
 impl Connection {
     /// Connect at the first of `addresses` that takes it.
     pub fn open(addresses: &[SocketAddr]) -> Result<Self> {
-        let (stream, remote) = network::connect_first(addresses, CONNECT_TIMEOUT)?;
+        Self::open_by(addresses, Clock::system())
+    }
+
+    /// As `open`, how long each request has, and how long connecting had,
+    /// read off `clock`.
+    pub fn open_by(addresses: &[SocketAddr], clock: Clock) -> Result<Self> {
+        let (stream, remote) = network::connect_first_by(
+            addresses,
+            CONNECT_TIMEOUT,
+            &clock,
+            TcpStream::connect_timeout,
+        )?;
         stream.set_nodelay(true)?;
         Ok(Self {
             local: stream.local_addr()?.ip(),
-            link: Some(Link::plain(stream)),
+            link: Some(Link::timed_by(stream, clock)),
             reader: Reader::default(),
             cseq: 0,
             remote,

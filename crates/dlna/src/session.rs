@@ -3,16 +3,19 @@
 //! waits for its answer. What it does comes from its events, through GENA
 //! subscriptions to a listener of the session's own, and from asking where
 //! it is every second and when an event says it does something else, which
-//! also tells when it's gone; both are told over a channel.
+//! also tells when it's gone; both are told over a channel. When it's asked,
+//! and when what it says was heard, go by the session's clock, which a test
+//! steps.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
 use network::sync::Stop;
 use network::{Accepted, lock};
@@ -24,7 +27,9 @@ use crate::media::{self, Media, Position, Status, TransportState, Volume};
 use crate::soap::{self, Answer, Fault};
 use crate::xml::Element;
 
-/// How often to ask where it is, and how long it has to say.
+/// How often to ask where it is, and how long it has to say. A test asks
+/// more often, and waits for the answer longer than any test runs, so one
+/// it holds isn't given up on.
 #[cfg(not(test))]
 pub(crate) const POLL: Duration = Duration::from_secs(1);
 #[cfg(not(test))]
@@ -32,7 +37,7 @@ const POLL_ANSWER: Duration = Duration::from_secs(3);
 #[cfg(test)]
 pub(crate) const POLL: Duration = Duration::from_millis(50);
 #[cfg(test)]
-const POLL_ANSWER: Duration = Duration::from_millis(500);
+const POLL_ANSWER: Duration = Duration::from_secs(3600);
 /// How many polls in a row may go unanswered before it's taken to be gone.
 const GONE_AFTER: u32 = 3;
 /// Without events for the volume, how many polls go between asking it.
@@ -45,12 +50,8 @@ const STATE_EVERY: u32 = 3;
 /// doesn't say.
 const SUBSCRIBE_FOR: &str = "Second-300";
 const SUBSCRIBED: Duration = Duration::from_secs(300);
-/// How long a subscription is taken to last, whatever the renderer says;
-/// the fake renderer's last a second, to be renewed in a test.
-#[cfg(not(test))]
+/// How long a subscription is taken to last, whatever the renderer says.
 const SHORTEST_SUBSCRIPTION: Duration = Duration::from_secs(30);
-#[cfg(test)]
-const SHORTEST_SUBSCRIPTION: Duration = Duration::from_secs(1);
 const LONGEST_SUBSCRIPTION: Duration = Duration::from_secs(3600);
 /// How long an event or an unsubscribing has.
 const BRIEF: Duration = Duration::from_secs(2);
@@ -138,7 +139,10 @@ struct Inner {
     /// How often it's asked where it is, in milliseconds.
     poll_every: AtomicU64,
     /// Wakes the polling thread, which stops once it's gone.
-    polling: Mutex<Option<mpsc::Sender<()>>>,
+    polling: Mutex<Option<clock::Sender<()>>>,
+    /// When it's asked where it is, and when what it says was heard, go by
+    /// it.
+    clock: Clock,
 }
 
 /// A path no other session has.
@@ -183,6 +187,11 @@ fn subscribed_for(timeout: Option<&str>) -> Duration {
 impl Inner {
     fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
+    }
+
+    /// The time now, on the session's clock.
+    fn now(&self) -> Instant {
+        self.clock.now()
     }
 
     /// Have it asked where it is at once.
@@ -345,9 +354,9 @@ impl Inner {
     /// Where it says it is, and when it was there: halfway between the
     /// asking and the answer.
     fn position_heard(&self, timeout: Duration) -> Result<(Position, Instant)> {
-        let asked = Instant::now();
+        let asked = self.now();
         let position = self.position(timeout)?;
-        Ok((position, asked + asked.elapsed() / 2))
+        Ok((position, asked + self.now().duration_since(asked) / 2))
     }
 
     /// Ask what it's doing when that doesn't come as events, then where it
@@ -363,7 +372,7 @@ impl Inner {
             None
         } else {
             let state = self.transport_state(POLL_ANSWER)?;
-            Some((state, Instant::now()))
+            Some((state, self.now()))
         };
         let (position, heard) = self.position_heard(POLL_ANSWER)?;
         let since_sent = mark.is_some() && self.mark() == mark;
@@ -431,7 +440,7 @@ impl Inner {
                     .and_then(media::seconds)
                     .filter(|duration| *duration > 0.0);
                 let position = value("RelativeTimePosition").and_then(media::seconds);
-                let now = Instant::now();
+                let now = self.now();
                 let mut began = false;
                 self.update(|status| {
                     if let Some(state) = state {
@@ -515,7 +524,7 @@ impl Inner {
         Ok(Subscription {
             of,
             sid: sid.to_owned(),
-            renew_at: Instant::now() + subscribed_for(response.header("TIMEOUT")) / 2,
+            renew_at: self.now() + subscribed_for(response.header("TIMEOUT")) / 2,
             url,
         })
     }
@@ -538,14 +547,14 @@ impl Inner {
         if let Some(sid) = response.header("SID") {
             sid.clone_into(&mut subscription.sid);
         }
-        subscription.renew_at = Instant::now() + subscribed_for(response.header("TIMEOUT")) / 2;
+        subscription.renew_at = self.now() + subscribed_for(response.header("TIMEOUT")) / 2;
         Ok(())
     }
 
     /// Renew the subscriptions about to run out; one that can't be, nor
     /// made again, is left to polling.
     fn renew_due(&self) {
-        let now = Instant::now();
+        let now = self.now();
         let due: Vec<Subscription> = {
             let mut state = self.state();
             let (due, rest) = std::mem::take(&mut state.subscriptions)
@@ -665,13 +674,14 @@ fn listen(inner: &Inner, listener: &TcpListener, addresses: &[IpAddr], closing: 
     }
 }
 
-/// Ask where it is every `POLL`, or as often as asked, and at once when
-/// woken, until the waker goes or the session's over.
-fn poll(inner: &Inner, wake: &mpsc::Receiver<()>) {
+/// Ask where it is every `POLL` on the session's clock, or as often as
+/// asked, and at once when woken, until the waker goes or the session's
+/// over.
+fn poll(inner: &Inner, wake: &clock::Receiver<()>) {
     let mut unanswered = 0;
     for polls in 0u32.. {
         let every = Duration::from_millis(inner.poll_every.load(Ordering::Relaxed));
-        match wake.recv_timeout(every) {
+        match wake.recv_within(every) {
             Ok(()) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -710,6 +720,18 @@ impl Session {
     /// Start one with `device`: its events subscribed to where it has
     /// them, and asked where it is from now on.
     pub fn connect(device: &Device) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, Clock::system())
+    }
+
+    /// As `connect`, timed by `clock`: when it's asked where it is, when
+    /// what it says was heard, and when its subscriptions are renewed. A
+    /// test steps the clock to have it asked.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn connect_by(device: &Device, clock: Clock) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, clock)
+    }
+
+    fn timed_by(device: &Device, clock: Clock) -> Result<(Self, Receiver<Event>)> {
         let control = Url::parse(&device.av_transport.control).ok_or_else(|| {
             Error::protocol(format!("a control URL {:?}", device.av_transport.control))
         })?;
@@ -722,7 +744,7 @@ impl Session {
         let listener = TcpListener::bind(http::local_address_towards(remote)?)?;
         let listening = listener.local_addr()?;
         let (events, receiver) = network::events::events();
-        let (polling, wake) = mpsc::channel();
+        let (polling, wake) = clock::channel(&clock);
         let inner = Arc::new(Inner {
             device: device.clone(),
             state: Mutex::default(),
@@ -731,6 +753,7 @@ impl Session {
             ended: AtomicBool::new(false),
             poll_every: AtomicU64::new(POLL.as_millis() as u64),
             polling: Mutex::new(Some(polling)),
+            clock,
         });
         let closing = Arc::new(Stop::default());
         let listened = Arc::clone(&inner);

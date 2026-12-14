@@ -414,7 +414,8 @@ impl OutputLease {
 }
 
 /// The Bluetooth devices `AudioEngine::bring` is connecting, for a test
-/// to wait for before it looks at what was asked to connect.
+/// to wait for before it looks at what was asked to connect: each one
+/// connected is a change.
 #[cfg(test)]
 pub static BRINGING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -735,7 +736,10 @@ impl AudioEngine {
         BRINGING.fetch_add(1, Ordering::SeqCst);
         let brought = || {
             #[cfg(test)]
-            BRINGING.fetch_sub(1, Ordering::SeqCst);
+            {
+                BRINGING.fetch_sub(1, Ordering::SeqCst);
+                crate::testing::changed();
+            }
         };
         std::thread::Builder::new()
             .name("bluetooth connect".into())

@@ -370,6 +370,46 @@ fn a_deadline_started_again_counts_from_then() {
     assert_eq!(stream.get_ref().waits.borrow().last(), Some(&MS));
 }
 
+/// A deadline started from a time read before counts from that time, not
+/// from when it's started: reads wait only what's left of it.
+#[test]
+fn a_deadline_started_from_a_time_before_counts_from_it() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let slow = Slow::new(&clock, Duration::ZERO).sending(b"RTSP/1.0 200 OK\r\n\r\n");
+    clock.step(MS * 40);
+    let mut stream = Deadline::timed_by(slow, clock.clone());
+    stream.start_from(start, MS * 100);
+    assert!(
+        Reader::default()
+            .read(&mut stream, false)
+            .unwrap()
+            .is_some()
+    );
+    let waits = stream.get_ref().waits.borrow();
+    assert!(!waits.is_empty(), "each read waits");
+    assert!(waits.iter().all(|&wait| wait == MS * 60), "{waits:?}");
+}
+
+/// A deadline started from a time already as far back as it allows is
+/// over: the first read fails at once, waiting for nothing.
+#[test]
+fn a_deadline_started_from_a_time_already_past_it_is_over() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let slow = Slow::new(&clock, Duration::ZERO).sending(b"RTSP/1.0 200 OK\r\n\r\n");
+    clock.step(MS * 100);
+    let mut stream = Deadline::timed_by(slow, clock.clone());
+    stream.start_from(start, MS * 100);
+    let late = Reader::default()
+        .read(&mut stream, false)
+        .unwrap_err()
+        .kind();
+    assert_eq!(late, io::ErrorKind::TimedOut);
+    assert!(stream.get_ref().waits.borrow().is_empty(), "none waited");
+    assert_eq!(clock.now() - start, MS * 100, "no time gone");
+}
+
 /// A TCP stream's own reads are told to wait only as long as is left.
 #[test]
 fn a_tcp_streams_reads_wait_only_as_long_as_is_left() {

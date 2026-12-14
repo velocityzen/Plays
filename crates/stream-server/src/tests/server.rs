@@ -1,12 +1,13 @@
 use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use network::clock::Clock;
 
 use super::*;
 use crate::profile::AudioCodec;
+use crate::testing::nothing_listens_at;
 
 #[cfg(target_os = "macos")]
 #[path = "server+macos.rs"]
@@ -32,7 +33,6 @@ fn streamed(server: &Server) -> Cast {
         .unwrap()
 }
 
-/// Whether something listens at `port` on this computer.
 /// The port the server listens on, at the one address it does.
 fn port_of(server: &Server) -> Option<u16> {
     let listening = server.listening();
@@ -40,8 +40,14 @@ fn port_of(server: &Server) -> Option<u16> {
     listening.first().map(SocketAddr::port)
 }
 
+/// Whether something listens at `port` on this computer.
 fn listened_at(port: u16) -> bool {
-    TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok()
+    TcpStream::connect(local(port)).is_ok()
+}
+
+/// `port` on this computer.
+fn local(port: u16) -> SocketAddr {
+    (Ipv4Addr::LOCALHOST, port).into()
 }
 
 /// The clip's subtitles, from their file.
@@ -143,14 +149,14 @@ fn listens_only_while_a_cast_is_served_from_it() {
     let open = kept_open(Ipv4Addr::LOCALHOST.into(), port, &second.url());
     server.remove(&second);
     assert_eq!(port_of(&server), None, "once none is");
-    assert!(!listened_at(port), "still listening");
+    assert!(nothing_listens_at(local(port)), "still listening");
     assert!(closed_at_once(open), "a connection kept open");
 
     let again = streamed(&server);
     let port = port_of(&server).expect("listening again");
     assert!(again.url().contains(&format!(":{port}/")), "{again:?}");
     drop(server);
-    assert!(!listened_at(port), "listening once dropped");
+    assert!(nothing_listens_at(local(port)), "listening once dropped");
 }
 
 /// Media a device fetches itself isn't listened for: subtitles served
@@ -270,13 +276,11 @@ fn listens_where_each_device_reaches_it_alone() {
             assert!(!serves_at(at, cast), "{at}, another server there");
         }
     }
-    let refused = |at: SocketAddr| TcpStream::connect(at).is_err();
-
     let open = kept_open(at_ipv6.ip(), at_ipv6.port(), &ipv6.url());
     server.remove(&ipv6);
     assert_eq!(server.listening(), [at_ipv4], "for the other device");
     assert!(closed_at_once(open));
-    assert!(refused(at_ipv6));
+    assert!(nothing_listens_at(at_ipv6));
     server.remove(&ipv4);
     assert_eq!(server.listening(), []);
 }
@@ -372,6 +376,36 @@ fn a_stream_past_the_most_stops_the_oldest_still_made() {
     assert!(stopped(&state.new_stream()));
 }
 
+/// Each stream asked for is counted before it waits its turn at the
+/// cast's streams, as `close` holds them: one waiting is counted though
+/// it's made nothing yet, and one asked for once the cast is closed, and
+/// stopped, is counted too.
+#[test]
+fn each_stream_asked_for_is_counted_before_it_waits_its_turn() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let state = Arc::clone(&cast.state);
+    assert_eq!(*state.asking.lock(), 0);
+    let first = state.new_stream();
+    assert_eq!(*state.asking.lock(), 1);
+
+    let streams = lock(&state.streams);
+    let asked = thread::spawn({
+        let state = Arc::clone(&state);
+        move || state.new_stream()
+    });
+    drop(state.asking.wait_until(|asking| *asking == 2));
+    assert_eq!(streams.len(), 1, "made nothing yet");
+    drop(streams);
+    let second = asked.join().unwrap();
+    assert_eq!(lock(&state.streams).len(), 2);
+
+    state.close();
+    assert!(first.stopped() && second.stopped());
+    assert!(state.new_stream().stopped());
+    assert_eq!(*state.asking.lock(), 3, "stopped, still counted");
+}
+
 #[test]
 fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
     let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
@@ -383,7 +417,8 @@ fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
         let state = Arc::clone(&state);
         move || state.new_stream()
     });
-    thread::sleep(Duration::from_millis(100));
+    // It waits for the lock this holds.
+    drop(state.asking.wait_until(|asking| *asking == 1));
     state.stop.store(true, Ordering::Relaxed);
     for stream in streams.iter() {
         stream.stop();
@@ -423,6 +458,20 @@ fn subtitles_switched_from_are_no_longer_read() {
     assert!(stopped(&read(Some(srt)).unwrap()), "asked for after");
 }
 
+/// What's asked on `open`, read to the end of its head: what asked waits
+/// for the answer.
+fn asked(open: &mut TcpStream) -> String {
+    let mut asked = Vec::new();
+    while !asked.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        open.read_exact(&mut byte).unwrap();
+        asked.push(byte[0]);
+    }
+    String::from_utf8(asked).unwrap()
+}
+
+/// Called off while it waits on a host that never answers, the media's
+/// read is told to stop, and the cast given up on.
 #[test]
 fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
     let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
@@ -434,15 +483,12 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     thread::scope(|scope| {
         let adding = scope.spawn(|| server.add_unless(request, here, &cancel));
-        let _held = host.accept().unwrap();
-        thread::sleep(Duration::from_millis(300));
+        let (mut held, _) = host.accept().unwrap();
+        let asked = asked(&mut held);
+        assert!(asked.starts_with("GET /recording.ts "), "{asked}");
         assert!(!adding.is_finished(), "waits on the host");
         cancel.store(true, Ordering::Relaxed);
-        let called_off = Instant::now();
-        while !adding.is_finished() {
-            assert!(called_off.elapsed() < Duration::from_secs(5), "reads on");
-            thread::sleep(Duration::from_millis(20));
-        }
+        media::told::until(&cancel);
         assert!(adding.join().unwrap().is_err());
     });
     assert!(server.casts().is_empty());
@@ -495,6 +541,7 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
         stop: Arc::default(),
         streams: Mutex::default(),
         subtitles: Mutex::default(),
+        asking: Watched::default(),
     }
 }
 

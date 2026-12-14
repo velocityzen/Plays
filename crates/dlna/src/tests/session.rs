@@ -1,6 +1,8 @@
 use std::io::Write;
 use std::net::TcpStream;
 
+use network::sync::Watched;
+
 use crate::fake::{FakeRenderer, Kind as Renderer, RENDERING_CONTROL};
 use crate::tests::playing;
 
@@ -64,7 +66,8 @@ fn the_events_listener_stops_without_being_woken() {
         callback: format!("http://127.0.0.1:1/{token}"),
         ended: AtomicBool::new(false),
         poll_every: AtomicU64::new(POLL.as_millis() as u64),
-        polling: Mutex::new(None),
+        polling: Mutex::default(),
+        clock: Clock::system(),
     });
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     // An event heard: it's listening.
@@ -101,12 +104,12 @@ fn the_events_listener_stops_without_being_woken() {
 #[test]
 fn a_subscription_being_renewed_as_the_session_ends_is_ended() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    {
-        let mut state = fake.state();
-        state.subscription = 1;
-        state.renewals_held = true;
-    }
-    let (session, _events) = Session::connect(&fake.device()).unwrap();
+    fake.state().renewals_held = true;
+    let clock = Clock::stepped(Instant::now());
+    let (session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    // Halfway through its subscriptions, they're renewed.
+    clock.until_waiting(1);
+    clock.step(Duration::from_secs(fake.state().subscription) / 2);
     assert!(fake.wait_for(|state| state.subscribers.iter().any(|it| it.renewals >= 1)));
     let mut sids: Vec<String> = fake
         .state()
@@ -146,4 +149,51 @@ fn how_a_session_ended_comes_last_however_much_waits_unread() {
         "{} waited",
         heard.len()
     );
+}
+
+/// Its polling waiting a minute on a clock that's never stepped, it ends
+/// at once: what ends it wakes it.
+#[test]
+fn a_session_ends_at_once_however_long_its_polling_waits() {
+    let fake = FakeRenderer::start(Renderer::Speaker);
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let (session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    session.poll_every(Some(Duration::from_secs(60)));
+    assert!(fake.wait_for(|state| !state.received("GetPositionInfo").is_empty()));
+    clock.until_waiting(1);
+    drop(session);
+    assert_eq!(clock.waiting(), 0, "its polling's done");
+    assert_eq!(clock.now(), start, "not stepped");
+}
+
+/// A renderer that stops answering, closing each connection unanswered,
+/// is gone once so many polls in a row go so: each as its clock's stepped,
+/// and not before.
+#[test]
+fn a_renderer_that_stops_answering_is_gone_after_so_many_polls() {
+    let fake = FakeRenderer::start(Renderer::Speaker);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut device = fake.device();
+    device.av_transport.control = format!("http://{}/control", listener.local_addr().unwrap());
+    let closed = Arc::new(Watched::new(0));
+    let closing = {
+        let closed = Arc::clone(&closed);
+        thread::spawn(move || {
+            for stream in listener.incoming().take(GONE_AFTER as usize) {
+                drop(stream);
+                *closed.lock() += 1;
+            }
+        })
+    };
+    let clock = Clock::stepped(Instant::now());
+    let (_session, mut events) = Session::connect_by(&device, clock.clone()).unwrap();
+    for poll in 1..=GONE_AFTER {
+        clock.until_waiting(1);
+        clock.step(POLL);
+        drop(closed.wait_until(|closed| *closed == poll));
+    }
+    let ended = network::events::wait_for(&mut events, |event| matches!(event, Event::Ended(_)));
+    assert_eq!(ended, Some(Event::Ended(Ended::Gone)));
+    closing.join().unwrap();
 }

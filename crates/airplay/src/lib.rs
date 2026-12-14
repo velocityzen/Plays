@@ -33,6 +33,7 @@ pub use audio::AudioStream;
 pub use browser::{Browser, Found};
 pub use device::{Device, Features, Pairing, Record};
 pub use error::{Error, Result};
+pub use network::clock::Clock;
 pub use pairing::Credentials;
 pub use screen::{Hdr, Screen};
 pub use session::{Event, Sender};

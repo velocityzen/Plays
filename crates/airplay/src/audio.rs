@@ -1,16 +1,16 @@
 //! Live sound to a speaker: 16-bit stereo PCM at 44.1 kHz, sent as it is
-//! due, so the writer keeps time with the speaker. AirPlay 2 speakers take
-//! it as realtime audio, each packet sealed with a key sent in SETUP;
-//! AirPlay 1 ones as RAOP: plain, or, to a speaker that takes it only
-//! encrypted, in AES under a key the ANNOUNCE gives wrapped for it.
+//! due on the stream's clock, so the writer keeps time with the speaker.
+//! AirPlay 2 speakers take it as realtime audio, each packet sealed with a
+//! key sent in SETUP; AirPlay 1 ones as RAOP: plain, or, to a speaker that
+//! takes it only encrypted, in AES under a key the ANNOUNCE gives wrapped
+//! for it.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 
+use network::clock::Clock;
 use network::events::Receiver;
 use network::lock;
 use plist::{Dictionary, Value};
@@ -87,8 +87,8 @@ pub struct AudioStream {
     sealed: u64,
     /// Samples short of a packet.
     pending: Vec<i16>,
-    /// When the stream started, as an instant and on NTP's clock, and the
-    /// frames sent since.
+    /// When the stream started, on its clock and on NTP's, and the frames
+    /// sent since.
     started: Option<(Instant, u64)>,
     sent: u64,
     since_sync: u64,
@@ -103,6 +103,27 @@ impl AudioStream {
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
+    ) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, credentials, sender, Clock::system())
+    }
+
+    /// As `connect`, the stream going by `clock`: when each packet is due,
+    /// and how long the receiver has to answer.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn connect_by(
+        device: &Device,
+        credentials: Option<&Credentials>,
+        sender: &Sender,
+        clock: Clock,
+    ) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, credentials, sender, clock)
+    }
+
+    fn timed_by(
+        device: &Device,
+        credentials: Option<&Credentials>,
+        sender: &Sender,
+        clock: Clock,
     ) -> Result<(Self, Receiver<Event>)> {
         if !device.plays_audio() {
             return Err(Error::protocol("it doesn't play sound"));
@@ -123,7 +144,7 @@ impl AudioStream {
                 "it takes AirPlay 1 sound only in FairPlay or MFi encryption, which isn't supported",
             ));
         };
-        let (mut control, events) = Control::connect(device, credentials)?;
+        let (mut control, events) = Control::connect(device, credentials, clock)?;
         let local = control.connection().local;
         let control_socket = Arc::new(UdpSocket::bind((local, 0))?);
         let control_port = control_socket.local_addr()?.port();
@@ -148,7 +169,7 @@ impl AudioStream {
         control.spawn("airplay resends", move |stop| {
             let _ = resends.set_read_timeout(Some(Duration::from_millis(100)));
             let mut buffer = [0; 64];
-            while !stop.load(Ordering::Relaxed) {
+            while !stop.stopped() {
                 let Ok((n, from)) = resends.recv_from(&mut buffer) else {
                     continue;
                 };
@@ -197,6 +218,12 @@ impl AudioStream {
         Ok(())
     }
 
+    /// The clock the stream goes by.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn clock(&self) -> &Clock {
+        self.control.clock()
+    }
+
     /// How long after it's written a frame is heard.
     pub fn latency(&self) -> Duration {
         frames(u64::from(LATENCY + self.output_latency))
@@ -208,14 +235,15 @@ impl AudioStream {
     }
 
     /// When the `frame`th frame since the stream started (or the last
-    /// flush) is heard; `None` before anything is sent.
+    /// flush) is heard, on its clock; `None` before anything is sent.
     pub fn heard_at(&self, frame: u64) -> Option<Instant> {
         let (started, _) = self.started?;
         Some(started + frames(frame) + self.latency())
     }
 
     /// Send interleaved stereo samples at 44.1 kHz. Waits until each packet
-    /// is due, so the caller keeps time with the speaker.
+    /// is due on the stream's clock, so the caller keeps time with the
+    /// speaker: the first at once, each after it a packet's time later.
     pub fn write(&mut self, samples: &[i16]) -> Result<()> {
         self.pending.extend_from_slice(samples);
         let packet = FRAMES_PER_PACKET * CHANNELS;
@@ -228,12 +256,11 @@ impl AudioStream {
 
     fn send(&mut self, samples: &[i16]) -> Result<()> {
         let first = self.started.is_none();
+        let clock = self.control.clock();
         let (started, started_ntp) = *self
             .started
-            .get_or_insert_with(|| (Instant::now(), rtp::ntp_now()));
-        if let Some(wait) = (started + frames(self.sent)).checked_duration_since(Instant::now()) {
-            thread::sleep(wait);
-        }
+            .get_or_insert_with(|| (clock.now(), rtp::ntp_now()));
+        clock.sleep_until(started + frames(self.sent));
         if first || self.since_sync >= u64::from(SAMPLE_RATE) {
             let sync = rtp::sync(
                 first,
@@ -353,7 +380,8 @@ fn resends_for(
         .collect()
 }
 
-fn frames(n: u64) -> Duration {
+/// How long `n` frames play for.
+pub(crate) fn frames(n: u64) -> Duration {
     Duration::from_nanos(n * 1_000_000_000 / u64::from(SAMPLE_RATE))
 }
 

@@ -5,7 +5,6 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 
@@ -25,7 +24,7 @@ use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::view_of;
-use crate::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
+use crate::testing::{self, click, find, hover, painted, press, shows};
 
 #[cfg(target_os = "macos")]
 #[path = "casting+macos.rs"]
@@ -80,23 +79,26 @@ fn say(fake: &FakeTarget, device: &Device, state: State, position: f64) {
     screen.status.position = position;
 }
 
-/// Run until `done`, moving the clock on so the block follows its device,
-/// and giving the link's thread real time, for at most `OPEN_WAIT`.
+/// Run until `done`, waiting for `what`: the app's clock moves on a poll
+/// at a time, once the players have what's due (`step_clock`), so the
+/// block follows its device and the link asks it what it's doing. Where a
+/// poll changes nothing, what's waited for comes from another thread, a
+/// device's or a decoder's, and the clock moves on once it changes
+/// something. A wait that never ends is the test job's to catch.
 pub(super) fn wait(
     cx: &mut VisualTestContext,
     what: &str,
     mut done: impl FnMut(&mut VisualTestContext) -> bool,
 ) {
-    let start = Instant::now();
-    while start.elapsed() < OPEN_WAIT {
-        cx.executor().advance_clock(CAST_POLL);
-        cx.run_until_parked();
+    log::debug!("waiting for {what}");
+    loop {
+        let seen = testing::changes();
+        testing::step_clock(cx, CAST_POLL);
         if done(cx) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        testing::changed_since(seen);
     }
-    panic!("{what} didn't happen in {OPEN_WAIT:?}");
 }
 
 /// Cast the block to `device`, and wait for it to play there.
@@ -524,7 +526,8 @@ fn deblocking_stays_here_where_the_video_goes_as_it_is(cx: &mut TestAppContext) 
     wait(&mut cx, "the block to say only they stay", |cx| {
         stays_here(window, cx) == [ADJUSTMENTS_STAY]
     });
-    std::thread::sleep(Duration::from_millis(100));
+    // The link does what it's sent as the test runs what's ready.
+    cx.run_until_parked();
     assert_eq!(loads(&fake, &tv).len(), 1, "the file goes as it is");
 }
 
@@ -944,7 +947,7 @@ fn a_video_without_sound_doesnt_go_to_a_speaker(cx: &mut TestAppContext) {
     let view = block(window, &cx);
     view.update(&mut cx, |view, cx| view.cast_to(Some(speaker.clone()), cx));
     assert_eq!(view.read_with(&cx, |view, _| view.casting().cloned()), None);
-    std::thread::sleep(Duration::from_millis(100));
+    cx.run_until_parked();
     assert!(calls(&fake, &speaker).is_empty());
 }
 
@@ -1006,11 +1009,14 @@ fn a_videos_sound_goes_to_a_speaker_and_the_picture_here_follows_it(cx: &mut Tes
     wait(&mut cx, "the picture to play with the sound", |cx| {
         view.read_with(cx, |view, _| view.player().is_playing())
     });
-    // Paused there, as from its own buttons: the picture stops where it did.
-    say(&fake, &speaker, State::Paused, 1.25);
+    // Paused, as from its own buttons: the picture stops where it did.
+    // Within a frame of it, a still picture stays where it is, so the
+    // speaker stops where the picture can't be: behind it, at a time it
+    // has passed already.
+    say(&fake, &speaker, State::Paused, 0.4);
     wait(&mut cx, "the picture to stop where the sound did", |cx| {
         view.read_with(cx, |view, _| {
-            !view.player().is_playing() && (view.player().position() - 1.25).abs() < 1e-9
+            !view.player().is_playing() && (view.player().position() - 0.4).abs() < 1e-9
         })
     });
 
@@ -1028,9 +1034,10 @@ fn a_videos_sound_goes_to_a_speaker_and_the_picture_here_follows_it(cx: &mut Tes
     wait(&mut cx, "the speaker to pause", |_| {
         calls(&fake, &speaker).contains(&Call::Pause)
     });
-    say(&fake, &speaker, State::Paused, 1.5);
+    // Behind the picture again, which played on from 1.3.
+    say(&fake, &speaker, State::Paused, 1.2);
     wait(&mut cx, "the picture to be where the sound stopped", |cx| {
-        view.read_with(cx, |view, _| (view.player().position() - 1.5).abs() < 1e-9)
+        view.read_with(cx, |view, _| (view.player().position() - 1.2).abs() < 1e-9)
     });
 
     view.update(&mut cx, |view, cx| view.cast_to(None, cx));
@@ -1043,7 +1050,7 @@ fn a_videos_sound_goes_to_a_speaker_and_the_picture_here_follows_it(cx: &mut Tes
         )
     });
     assert_eq!(casting, None);
-    assert!((position - 1.5).abs() < 1e-9, "it stays at {position}");
+    assert!((position - 1.2).abs() < 1e-9, "it stays at {position}");
     assert!(!playing, "paused, as the speaker was");
     assert!(!elsewhere, "the sound is back here");
     wait(&mut cx, "the speaker to stop", |_| {
@@ -1075,7 +1082,6 @@ fn the_picture_here_shows_where_the_slider_is_dragged_and_the_speaker_goes_there
     for _ in 0..10 {
         cx.executor().advance_clock(CAST_POLL);
         cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(10));
     }
     let position = view.read_with(&cx, |view, _| view.player().position());
     assert_eq!(position, shown, "it stays where the slider is");
@@ -1114,9 +1120,8 @@ fn quitting_stops_the_device(cx: &mut TestAppContext) {
         .update(&mut cx, |player_window, _, cx| player_window.stop_casts(cx))
         .unwrap();
     assert_eq!(stopping.len(), 1);
-    for thread in stopping {
-        thread.join().unwrap();
-    }
+    cx.executor()
+        .block_test(futures::future::join_all(stopping));
     assert_eq!(calls(&fake, &tv).last(), Some(&Call::Stop));
     // Where to resume is where the device was, not where the cast began.
     let kept = window
@@ -1144,8 +1149,7 @@ fn closing_the_last_window_quits_once_the_device_has_stopped(cx: &mut TestAppCon
         1,
         "the closed window's device is waited for"
     );
-    for thread in stopping {
-        thread.join().unwrap();
-    }
+    cx.executor()
+        .block_test(futures::future::join_all(stopping));
     assert_eq!(calls(&fake, &tv).last(), Some(&Call::Stop));
 }

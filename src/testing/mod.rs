@@ -40,10 +40,6 @@ use crate::settings::window::SettingsView;
 use crate::ui::fade::Fades;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
-/// How long a file in `tests/fixtures` may take to open, or to start
-/// playing.
-pub const OPEN_WAIT: Duration = Duration::from_secs(10);
-
 /// A file in `tests/fixtures`.
 pub fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

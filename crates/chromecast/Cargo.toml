@@ -11,8 +11,8 @@ workspace = true
 
 [features]
 # A pretend Cast device on this computer, for tests here and in what uses
-# the crate.
-fake = ["dep:rcgen"]
+# the crate, and sessions timed by a clock the test steps.
+fake = ["dep:rcgen", "network/testing"]
 
 [dependencies]
 log = { workspace = true }
@@ -27,3 +27,5 @@ serde_json = { workspace = true }
 # fuzz tests, of what a device might send, long.
 hegeltest = { workspace = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# A clock the tests step, and waiting on what changes.
+network = { workspace = true, features = ["mdns", "testing"] }

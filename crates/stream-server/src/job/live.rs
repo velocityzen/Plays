@@ -58,6 +58,10 @@ struct LiveState {
     /// How many times a request has waited, for the tests to see.
     #[cfg(test)]
     waits: usize,
+    /// Whether a paced job waits for the device to ask for more, having
+    /// made `AHEAD` past the last it asked for, for the tests to see.
+    #[cfg(test)]
+    holding: bool,
 }
 
 pub(crate) struct LiveSegment {
@@ -210,6 +214,22 @@ impl Live {
         lock(&self.state).waits
     }
 
+    /// Once the job, started, waits for the device to ask for more, how
+    /// many segments it has made; none if it ends first. However long
+    /// that takes.
+    #[cfg(test)]
+    pub(crate) fn until_holding(&self) -> Option<usize> {
+        // Not as it held before more was asked for, which it has yet to
+        // wake to.
+        let holding =
+            |state: &LiveState| state.holding && state.next_sequence >= state.wanted + AHEAD;
+        let mut state = lock(&self.state);
+        while !holding(&state) && !state.ended {
+            state = sync::wait(&self.changed, state);
+        }
+        (!state.ended).then_some(state.next_sequence)
+    }
+
     fn run_if_idle(self: &Arc<Self>, state: &mut LiveState) {
         if state.running || state.ended {
             return;
@@ -260,7 +280,16 @@ impl Live {
                 }
                 self.changed.notify_all();
                 while self.paced && !state.closed && state.next_sequence >= state.wanted + AHEAD {
+                    #[cfg(test)]
+                    if !state.holding {
+                        state.holding = true;
+                        self.changed.notify_all();
+                    }
                     state = sync::wait(&self.changed, state);
+                }
+                #[cfg(test)]
+                {
+                    state.holding = false;
                 }
             }
         }

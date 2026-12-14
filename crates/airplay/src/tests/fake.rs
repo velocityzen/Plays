@@ -1,7 +1,10 @@
 use std::io::Read;
 use std::sync::mpsc;
+use std::time::Duration;
 
 use super::*;
+use crate::audio::frames;
+use crate::rtp::{CHANNELS, FRAMES_PER_PACKET};
 use crate::{AudioStream, Sender};
 
 /// Ask for `GET /info` on a connection of its own, as one that isn't
@@ -40,6 +43,59 @@ fn an_answer_held_comes_once_let_go_of() {
     fake.state().held = None;
     let answer = Reader::default().read(&mut stream).unwrap().unwrap();
     assert_eq!(answer.status(), 404);
+}
+
+/// An answer cut short comes without its last byte; with the cut let go
+/// of, the next comes whole.
+#[test]
+fn an_answer_cut_short_comes_without_its_last_byte() {
+    let fake = FakeReceiver::start(Kind::Speaker);
+    fake.state().cut = Some("/info");
+    let mut stream = ask_info(&fake);
+    let whole = b"HTTP/1.1 404 Refused\r\nContent-Length: 0\r\n\r\n";
+    let mut came = vec![0; whole.len() - 1];
+    stream.read_exact(&mut came).unwrap();
+    assert_eq!(came, whole[..whole.len() - 1]);
+    fake.state().cut = None;
+    stream
+        .write_all(b"GET /info HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    let mut came = vec![0; whole.len()];
+    stream.read_exact(&mut came).unwrap();
+    assert_eq!(came, whole, "the next, whole, and nothing before it");
+}
+
+/// Each packet comes with when it came on the fake's clock, not the
+/// sender's.
+#[test]
+fn each_packet_comes_with_when_it_came_on_its_clock() {
+    let start = Instant::now();
+    let (heard, sent) = (Clock::stepped(start), Clock::stepped(start));
+    let fake = FakeReceiver::start_by(Kind::Speaker, heard.clone());
+    let (mut stream, _events) = AudioStream::connect_by(
+        &fake.device(),
+        None,
+        &Sender::new("Plays test"),
+        sent.clone(),
+    )
+    .unwrap();
+    let packet = vec![0; FRAMES_PER_PACKET * CHANNELS];
+    stream.write(&packet).unwrap();
+    assert!(fake.wait_for(|state| state.packets.len() == 1));
+    let later = Duration::from_secs(5);
+    heard.step(later);
+    // Due, so it goes at once.
+    sent.step(frames(FRAMES_PER_PACKET as u64));
+    stream.write(&packet).unwrap();
+    assert!(fake.wait_for(|state| state.packets.len() == 2));
+    let came: Vec<Instant> = fake
+        .state()
+        .packets
+        .values()
+        .map(|packet| packet.at)
+        .collect();
+    assert_eq!(came, [start, start + later]);
+    stream.stop();
 }
 
 /// An answer held when it goes away isn't sent: the connection closes,

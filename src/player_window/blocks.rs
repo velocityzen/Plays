@@ -378,8 +378,8 @@ impl PlayerWindow {
     }
 
     /// Stop every device its blocks cast to, as the app quits or the window
-    /// closes, handing back the threads stopping them.
-    pub fn stop_casts(&mut self, cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
+    /// closes, handing back the tasks stopping them.
+    pub fn stop_casts(&mut self, cx: &mut App) -> Vec<gpui::Task<()>> {
         self.blocks
             .iter()
             .filter_map(|block| block.update(cx, |block, _| block.stop_cast()))

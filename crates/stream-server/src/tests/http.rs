@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use super::*;
+use crate::testing::nothing_listens_at;
 
 #[test]
 fn reads_byte_ranges() {
@@ -371,9 +372,6 @@ fn a_server_told_to_stop_stops_at_once() {
     assert!(answered(TcpStream::connect(address).unwrap()));
     stop.stop();
     serving.join().unwrap();
-    assert!(
-        TcpStream::connect(address).is_err(),
-        "nothing listens after"
-    );
+    assert!(nothing_listens_at(address), "nothing listens after");
     assert_eq!(connections.len(), 0);
 }

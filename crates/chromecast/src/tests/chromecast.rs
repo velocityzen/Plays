@@ -1,14 +1,15 @@
 //! Casts to the fake device: connecting and launching, the heartbeat,
 //! LOAD and the commands after it, status, and every way a cast ends.
 
-use std::thread;
-use std::time::Duration;
+use std::time::Instant;
 
+use network::clock::Clock;
 use network::events::{Receiver, wait, wait_for};
 use serde_json::{Value, json};
 
-use crate::fake::{FakeDevice, Kind};
+use crate::fake::{FakeDevice, Kind, State};
 use crate::proto::{CONNECTION, HEARTBEAT, MEDIA, PLATFORM, RECEIVER};
+use crate::session::{HEARTBEAT_EVERY, SILENCE};
 use crate::*;
 
 /// How the cast ended, waited for as long as it takes: `None` if its
@@ -47,18 +48,46 @@ pub(crate) fn film() -> Media {
     }
 }
 
-/// A session to a fake TV with the film loaded.
-pub(crate) fn casting() -> (FakeDevice, Session, Receiver<Event>) {
+/// Whether the cast has ended, by the events waiting, none waited for.
+fn has_ended(events: &mut Receiver<Event>) -> bool {
+    waiting(events)
+        .iter()
+        .any(|event| matches!(event, Event::Ended(_)))
+}
+
+/// The pings the device has had.
+fn pings(state: &State) -> usize {
+    state.received(HEARTBEAT, "PING").len()
+}
+
+/// How many heartbeats there are to the silence a cast ends after.
+fn beats_to_silence() -> usize {
+    usize::try_from(SILENCE.as_secs() / HEARTBEAT_EVERY.as_secs()).unwrap()
+}
+
+/// A session to a fake TV with the film loaded, its heartbeat timed by
+/// `clock`.
+pub(crate) fn casting_by(clock: Clock) -> (FakeDevice, Session, Receiver<Event>) {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, events) = Session::connect(&fake.device()).unwrap();
+    let (session, events) = Session::connect_by(&fake.device(), clock).unwrap();
     session.load(&film(), &Load::default()).unwrap();
     (fake, session, events)
 }
 
+/// A session to a fake TV with the film loaded, on a clock that isn't
+/// stepped: no heartbeat, nor silence, however long the test takes.
+pub(crate) fn casting() -> (FakeDevice, Session, Receiver<Event>) {
+    casting_by(Clock::stepped(Instant::now()))
+}
+
+/// Connected, it pings the device each time the heartbeat comes round by
+/// its clock, and the device answering keeps the cast well past the
+/// silence a cast ends after.
 #[test]
 fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, mut events) = Session::connect(&fake.device()).unwrap();
+    let clock = Clock::stepped(Instant::now());
+    let (session, mut events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
     // CONNECT has no answer to wait for.
     assert!(fake.wait_for(|state| state.received(CONNECTION, "CONNECT").len() == 2));
     {
@@ -69,19 +98,21 @@ fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
         let connects = state.received(CONNECTION, "CONNECT");
         let to: Vec<&str> = connects.iter().map(|c| c.destination.as_str()).collect();
         assert_eq!(to, [PLATFORM, app.transport.as_str()]);
+        assert_eq!(pings(&state), 0, "none before the heartbeat comes round");
     }
     assert!(
-        fake.wait_for(|state| state.received(HEARTBEAT, "PING").len() >= 3 && state.pongs == 1),
-        "it pings the device, and answers the device's ping"
+        fake.wait_for(|state| state.pongs == 1),
+        "it answers the device's ping"
     );
-    // Well past the silence a cast ends after, the heartbeat keeps it.
-    thread::sleep(Duration::from_millis(1500));
-    assert!(
-        !waiting(&mut events)
-            .iter()
-            .any(|event| matches!(event, Event::Ended(_)))
-    );
-    assert_eq!(session.status().unwrap(), None, "nothing loaded yet");
+    for beat in 1..=2 * beats_to_silence() {
+        clock.step(HEARTBEAT_EVERY);
+        assert!(fake.wait_for(|state| pings(state) >= beat || state.ended > 0));
+        assert_eq!(pings(&fake.state()), beat, "pinged once each time");
+        // Answered after the device's PONG, so that's read by then; an
+        // error once the cast has ended.
+        assert_eq!(session.status().unwrap(), None, "nothing loaded yet");
+    }
+    assert!(!has_ended(&mut events));
     assert_eq!(
         session.volume(),
         Some(Volume {
@@ -282,11 +313,25 @@ fn the_cast_ends_when_the_device_goes_away() {
     assert!(matches!(session.play(), Err(Error::Ended)));
 }
 
+/// A device that stops answering is pinged while the silence lasts less
+/// than a cast ends after, by the clock, and once it's lasted that long,
+/// the cast ends, pinging no more.
 #[test]
 fn the_cast_ends_when_the_device_stops_answering() {
-    let (fake, _session, mut events) = casting();
+    let clock = Clock::stepped(Instant::now());
+    let (fake, _session, mut events) = casting_by(clock.clone());
     fake.state().silent = true;
+    let short = beats_to_silence() - 1;
+    for beat in 1..=short {
+        clock.step(HEARTBEAT_EVERY);
+        assert!(fake.wait_for(|state| pings(state) >= beat || state.ended > 0));
+        assert_eq!(pings(&fake.state()), beat, "pinged, not given up on yet");
+    }
+    // It has pinged the last, so it wasn't over then.
+    assert!(!has_ended(&mut events), "not yet");
+    clock.step(HEARTBEAT_EVERY);
     assert_eq!(ended(&mut events), Some(Ended::Gone));
+    assert_eq!(pings(&fake.state()), short, "not pinged once given up on");
 }
 
 #[test]

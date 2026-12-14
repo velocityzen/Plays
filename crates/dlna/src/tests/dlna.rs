@@ -10,6 +10,7 @@ use network::events::{Receiver, wait, wait_for};
 
 use crate::fake::{FakeRenderer, Kind as Renderer, RENDERING_CONTROL, SOMETHING_ELSE};
 use crate::http::Url;
+use crate::session::POLL;
 use crate::xml::Element;
 use crate::*;
 
@@ -128,22 +129,32 @@ fn a_renderer_over_ipv6_is_found_and_heard_from() {
     );
 }
 
+/// Lost once the browser's clock passes its max-age, and not before:
+/// another heard of a second before then is found first.
 #[test]
 fn a_renderer_is_found_by_its_advert_and_lost_when_its_max_age_runs_out() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    {
+    let (fake, other) = (
+        FakeRenderer::start(Renderer::Tv),
+        FakeRenderer::start(Renderer::Speaker),
+    );
+    for fake in [&fake, &other] {
         let mut state = fake.state();
         state.answers = false;
-        state.max_age = 1;
+        state.max_age = 60;
     }
-    let (browser, mut found) = Browser::start_at(fake.search_at()).unwrap();
-    fake.announce(browser.listening_at().unwrap());
+    let clock = Clock::stepped(Instant::now());
+    let (browser, mut found) = Browser::start_at_by(fake.search_at(), clock.clone()).unwrap();
+    let listening = browser.listening_at().unwrap();
+    fake.announce(listening);
     let Some(Found::Added(device)) = wait(&mut found) else {
         panic!("found by its advert")
     };
-    let announced = Instant::now();
+    clock.step(Duration::from_secs(59));
+    other.announce(listening);
+    assert_eq!(wait(&mut found), Some(Found::Added(other.device())));
+    assert_eq!(browser.devices().len(), 2);
+    clock.step(Duration::from_secs(1));
     assert_eq!(wait(&mut found), Some(Found::Removed(device)));
-    assert!(announced.elapsed() > Duration::from_millis(800));
     assert_eq!(fake.state().searches, 0);
 }
 
@@ -519,12 +530,6 @@ fn what_it_does_goes_with_where_it_was_heard_since() {
             .expect("playing");
             assert!(heard_since(&playing), "{renderer:?} heard where it plays");
             assert_eq!(playing.position, Some(at), "{renderer:?} starting at {at}");
-            let stopping = Instant::now();
-            drop(session);
-            assert!(
-                stopping.elapsed() < Duration::from_secs(5),
-                "stopped at once"
-            );
         }
     }
 }
@@ -562,119 +567,124 @@ fn a_tv_whose_events_never_come_is_asked() {
     );
 }
 
+/// A session with a fake `renderer`, on a clock the test steps: it's
+/// asked where it is only as that's stepped, or as it's woken.
+fn stepped(renderer: Renderer) -> (FakeRenderer, Clock, Session, Receiver<Event>) {
+    let fake = FakeRenderer::start(renderer);
+    let clock = Clock::stepped(Instant::now());
+    let (session, events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    (fake, clock, session, events)
+}
+
+/// How many times it's been asked to do `action`.
+fn asked(fake: &FakeRenderer, action: &str) -> usize {
+    fake.state().received(action).len()
+}
+
+/// Step `clock` on `by` once the session's polling waits on it, then wait
+/// for the poll that brings to be done, and the next waited for.
+fn polled(fake: &FakeRenderer, clock: &Clock, by: Duration) {
+    clock.until_waiting(1);
+    let polls = asked(fake, "GetPositionInfo");
+    clock.step(by);
+    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
+    clock.until_waiting(1);
+}
+
+/// Where it is was heard when it first came there: asked again and there
+/// still, it was heard there then.
 #[test]
-fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
-    let (fake, session, mut events) = playing(Renderer::Speaker);
-    let asked = |fake: &FakeRenderer| fake.state().received("GetPositionInfo").len();
-    let before = Instant::now();
+fn a_position_is_heard_when_it_first_comes() {
+    let (fake, clock, session, mut events) = stepped(Renderer::Speaker);
     fake.state().position = 12.0;
+    polled(&fake, &clock, POLL);
     let heard = status(&mut events, |status| status.position == Some(12.0))
         .and_then(|status| status.position_at)
         .expect("when it was heard");
-    assert!(heard >= before);
-    // Asked again, it's still where it was: heard there first, then.
-    let polls = asked(&fake);
-    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 3));
+    assert_eq!(heard, clock.now(), "as it was asked");
+    for _ in 0..3 {
+        polled(&fake, &clock, POLL);
+    }
     assert_eq!(session.status().position_at, Some(heard));
+}
 
-    // Where it said it was, halfway between the asking and the answer:
-    // after it got the question, and, asked last, half an answer before
-    // the status comes.
-    let answer_after = Duration::from_millis(200);
-    let calls = {
-        let mut state = fake.state();
-        state.answer_after = answer_after;
-        state.position = 20.0;
-        state.calls.len()
+/// Where it said it was, it was heard to be halfway between the asking and
+/// the answer, however long the answer took.
+#[test]
+fn where_it_says_it_is_it_was_halfway_between_asking_and_answer() {
+    let (fake, clock, _session, mut events) = stepped(Renderer::Tv);
+    // Its first events heard, it's asked only where it is.
+    let quiet = Volume {
+        level: 0.2,
+        muted: false,
     };
+    assert!(volume(&mut events, quiet));
+    {
+        let mut state = fake.state();
+        state.position = 20.0;
+        state.answers_held = true;
+    }
+    clock.until_waiting(1);
+    clock.step(POLL);
+    let asked_at = clock.now();
+    assert!(fake.wait_for(|state| state.answers_waiting == 1));
+    let held = fake.state().calls.last().map(|call| call.action.clone());
+    assert_eq!(held.as_deref(), Some("GetPositionInfo"));
+    let answer_took = Duration::from_millis(200);
+    clock.step(answer_took);
+    fake.state().answers_held = false;
     let heard = status(&mut events, |status| status.position == Some(20.0))
         .and_then(|status| status.position_at)
         .expect("when it was heard");
-    let since = heard.elapsed();
-    let asked_at = fake.state().calls[calls..]
-        .iter()
-        .find(|call| call.action == "GetPositionInfo")
-        .map(|call| call.at)
-        .expect("asked where it is");
-    assert!(heard > asked_at, "heard when it was asked");
-    assert!(
-        since >= answer_after * 2 / 5,
-        "heard {since:?} ago, not when the answer came"
-    );
-    fake.state().answer_after = Duration::ZERO;
+    assert_eq!(heard, asked_at + answer_took / 2);
+}
 
-    // Asked now, whatever the wait it was in, then as often as asked: here
-    // five times as often, for a picture following its sound. However long
-    // a poll takes here, they're closer together by at least half the wait
-    // that saves: the middle of ten's nine gaps, which a stall or two of
-    // the machine's, lengthening one, doesn't move.
-    let ten_polls = || {
-        let polls = asked(&fake);
-        assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 10));
-        let state = fake.state();
-        let at: Vec<Instant> = state.received("GetPositionInfo")[polls..polls + 10]
-            .iter()
-            .map(|call| call.at)
-            .collect();
-        let mut gaps: Vec<Duration> = at.windows(2).map(|two| two[1] - two[0]).collect();
-        gaps.sort();
-        gaps[gaps.len() / 2]
-    };
-    let usually = ten_polls();
-    let polls = asked(&fake);
-    session.poll_every(Some(Duration::from_secs(60)));
-    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
-    let often = Duration::from_millis(10);
-    session.poll_every(Some(often));
-    let apart = ten_polls();
-    assert!(
-        apart + (crate::session::POLL - often) / 2 < usually,
-        "polls {apart:?} apart, {usually:?} usually"
-    );
-    // What it's doing, without events for it, every third poll so often.
-    let (polls, states) = {
-        let state = fake.state();
-        let states = state.received("GetTransportInfo").len();
-        (state.received("GetPositionInfo").len(), states)
-    };
-    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 30));
-    let (polls, states) = {
-        let state = fake.state();
+/// It's asked where it is every `POLL` of its clock, or as often as asked,
+/// and at once when asked, whatever the wait it was in. What it's doing,
+/// without events for it, is asked each time; asked often, every third.
+#[test]
+fn polls_come_as_often_as_asked() {
+    let (fake, clock, session, _events) = stepped(Renderer::Speaker);
+    let polls = || {
         (
-            state.received("GetPositionInfo").len() - polls,
-            state.received("GetTransportInfo").len() - states,
+            asked(&fake, "GetPositionInfo"),
+            asked(&fake, "GetTransportInfo"),
         )
     };
-    // A third, either way, and a poll either side that its counts were
-    // taken in the middle of, between what it's doing and where it is.
-    assert!(
-        (polls / 3 - 1..=polls / 3 + 2).contains(&states),
-        "{states} of {polls}"
-    );
-    // Each poll at the usual rate.
-    session.poll_every(None);
-    let (polls, states) = {
-        let state = fake.state();
-        let states = state.received("GetTransportInfo").len();
-        (state.received("GetPositionInfo").len(), states)
+    let asked_now = |every| {
+        clock.until_waiting(1);
+        let polls = asked(&fake, "GetPositionInfo");
+        session.poll_every(every);
+        assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
+        clock.until_waiting(1);
     };
-    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 4));
-    let state = fake.state();
-    let states = state.received("GetTransportInfo").len() - states;
-    let polls = state.received("GetPositionInfo").len() - polls;
-    assert!(
-        (polls - 1..=polls + 1).contains(&states),
-        "{states} of {polls}"
-    );
-    drop(state);
-    drop(session);
+    polled(&fake, &clock, POLL);
+    polled(&fake, &clock, POLL);
+    assert_eq!(polls(), (2, 2));
+    asked_now(Some(Duration::from_secs(60)));
+    assert_eq!(polls(), (3, 3));
+    // Five times as often, for a picture following its sound: the minute
+    // not waited for.
+    let often = POLL / 5;
+    asked_now(Some(often));
+    assert_eq!(polls(), (4, 4));
+    for _ in 0..6 {
+        polled(&fake, &clock, often);
+    }
+    assert_eq!(polls(), (10, 6), "every third");
+    asked_now(None);
+    polled(&fake, &clock, POLL);
+    assert_eq!(polls(), (12, 8), "each time");
 }
 
 #[test]
 fn subscriptions_are_renewed_and_ended() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    fake.state().subscription = 1;
-    let (session, _events) = Session::connect(&fake.device()).unwrap();
+    let clock = Clock::stepped(Instant::now());
+    let (session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    // Halfway through its subscriptions, they're renewed.
+    clock.until_waiting(1);
+    clock.step(Duration::from_secs(fake.state().subscription) / 2);
     assert!(fake.wait_for(|state| {
         state.subscribers.len() == 2 && state.subscribers.iter().all(|it| it.renewals >= 1)
     }));
@@ -695,11 +705,13 @@ fn subscriptions_are_renewed_and_ended() {
 #[test]
 fn a_subscription_that_cant_be_renewed_is_made_again() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    fake.state().subscription = 1;
-    let (_session, _events) = Session::connect(&fake.device()).unwrap();
+    let clock = Clock::stepped(Instant::now());
+    let (_session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
     let first = fake.state().subscribers[0].sid.clone();
     // As when the renderer restarted and forgot it.
     fake.state().subscribers.clear();
+    clock.until_waiting(1);
+    clock.step(Duration::from_secs(fake.state().subscription) / 2);
     assert!(fake.wait_for(|state| {
         state.subscribers.len() == 2 && state.subscribers.iter().all(|it| it.sid != first)
     }));

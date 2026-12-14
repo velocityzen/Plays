@@ -1,8 +1,7 @@
-use std::io::Read;
-use std::net::{Ipv4Addr, TcpListener};
+use std::io::{ErrorKind, Read};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use super::*;
 use crate::media::{self, Source};
@@ -412,48 +411,9 @@ fn hung() -> (TcpListener, Source) {
     (host, Source::Stream { url, live: false })
 }
 
-/// Whether the connection `held` is let go of within `within`.
-fn let_go(held: &mut std::net::TcpStream, within: Duration) -> bool {
-    held.set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
-    let asked = Instant::now();
-    let mut buffer = [0; 1024];
-    while asked.elapsed() < within {
-        if let Ok(0) = held.read(&mut buffer) {
-            return true;
-        }
-    }
-    false
-}
-
-#[test]
-fn a_scan_ends_once_closed_or_nothing_holds_its_cuts() {
-    crate::init();
-    let (_, info) = unindexed();
-    for close in [true, false] {
-        let (host, source) = hung();
-        let cuts = Cuts::scan(&source, &info, 0, 2.0);
-        let (mut held, _) = host.accept().unwrap();
-        assert!(!let_go(&mut held, Duration::from_millis(200)), "reads on");
-        if close {
-            cuts.close();
-        } else {
-            drop(cuts);
-        }
-        assert!(let_go(&mut held, Duration::from_secs(5)), "closed: {close}");
-    }
-}
-
-/// Takes `host`'s request, and sends back the first `sent` bytes of
-/// `name`, saying it's all of them, then nothing more: the connection,
-/// to hold.
-fn send_part(host: &TcpListener, name: &str, sent: usize) -> std::net::TcpStream {
-    use std::io::Write;
-    let Source::File(path) = source(name) else {
-        unreachable!()
-    };
-    let bytes = std::fs::read(path).unwrap();
-    let (mut held, _) = host.accept().unwrap();
+/// What's asked on `held`, read to the end of its head: what asked waits
+/// for the answer.
+fn asked(held: &mut TcpStream) -> Vec<u8> {
     let mut asked = Vec::new();
     let mut buffer = [0; 1024];
     while !asked.windows(4).any(|end| end == b"\r\n\r\n") {
@@ -461,6 +421,57 @@ fn send_part(host: &TcpListener, name: &str, sent: usize) -> std::net::TcpStream
         assert!(read > 0, "asked for nothing");
         asked.extend_from_slice(&buffer[..read]);
     }
+    asked
+}
+
+/// Once the connection `held` is let go of, what's sent on it read past,
+/// however long that takes.
+fn until_let_go(held: &mut TcpStream) {
+    let mut buffer = [0; 1024];
+    loop {
+        match held.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::ConnectionReset => return,
+            Err(err) => panic!("{err}"),
+        }
+    }
+}
+
+/// Closed, or let go of, a scan still waiting on its host is told to
+/// stop, and lets go of the connection.
+#[test]
+fn a_scan_ends_once_closed_or_nothing_holds_its_cuts() {
+    crate::init();
+    let (_, info) = unindexed();
+    for close in [true, false] {
+        let (host, source) = hung();
+        let cuts = Cuts::scan(&source, &info, 0, 2.0);
+        let stop = Arc::clone(&cuts.stop);
+        let (mut held, _) = host.accept().unwrap();
+        assert!(asked(&mut held).starts_with(b"GET /recording.ts "));
+        assert!(!lock(&cuts.found).done, "reads on");
+        if close {
+            cuts.close();
+        } else {
+            drop(cuts);
+        }
+        media::told::until(&stop);
+        until_let_go(&mut held);
+    }
+}
+
+/// Takes `host`'s request, and sends back the first `sent` bytes of
+/// `name`, saying it's all of them, then nothing more: the connection,
+/// to hold.
+fn send_part(host: &TcpListener, name: &str, sent: usize) -> TcpStream {
+    use std::io::Write;
+    let Source::File(path) = source(name) else {
+        unreachable!()
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let (mut held, _) = host.accept().unwrap();
+    asked(&mut held);
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: video/x-matroska\r\nContent-Length: {}\r\n\r\n",
         bytes.len()
@@ -488,5 +499,6 @@ fn the_longest_at_first_is_known_once_a_scan_has_read_far_enough_of_a_file_still
     assert!(cuts.listed() >= 5, "{} listed", cuts.listed());
     assert!(!lock(&cuts.found).done, "the rest is still to come");
     cuts.close();
-    assert!(let_go(&mut held, Duration::from_secs(5)), "reads on");
+    media::told::until(&cuts.stop);
+    until_let_go(&mut held);
 }

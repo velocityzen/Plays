@@ -15,6 +15,8 @@ use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
 use filters::Filters;
 use network::lock;
+#[cfg(test)]
+use network::sync::Watched;
 
 use crate::adjust::Adjustments;
 use crate::http::{self, Body, Request, Response};
@@ -290,6 +292,8 @@ impl Server {
             stop,
             streams: Mutex::default(),
             subtitles: Mutex::default(),
+            #[cfg(test)]
+            asking: Watched::default(),
         });
         state.set_subtitles(state.request.subtitles.clone());
         lock(&self.shared.casts).insert(token, Arc::clone(&state));
@@ -453,6 +457,17 @@ impl Cast {
     }
 }
 
+#[cfg(test)]
+impl Cast {
+    /// The job making its segments, where it's live.
+    pub(crate) fn live(&self) -> Option<&Arc<Live>> {
+        match &self.state.output {
+            Output::Live(live) => Some(live),
+            _ => None,
+        }
+    }
+}
+
 enum Output {
     /// The device fetches the source's own URL.
     Direct,
@@ -496,6 +511,10 @@ struct CastState {
     /// Each MPEG-TS stream made, oldest first, to stop.
     streams: Mutex<Vec<Arc<job::Stream>>>,
     subtitles: Mutex<Option<Arc<Subtitles>>>,
+    /// How many streams were asked for, each counted before it waits for
+    /// `streams`, for the tests to see.
+    #[cfg(test)]
+    asking: Watched<usize>,
 }
 
 /// A cast's subtitles, served beside its media.
@@ -767,6 +786,10 @@ impl CastState {
     /// `MOST_STREAMS` newer ones. One that's ended, or that nothing holds,
     /// is let go of.
     fn new_stream(&self) -> Arc<job::Stream> {
+        #[cfg(test)]
+        {
+            *self.asking.lock() += 1;
+        }
         let mut streams = lock(&self.streams);
         let stream = Arc::new(job::Stream::default());
         // Read under the lock: a `close` that's taken it has set this.

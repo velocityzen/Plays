@@ -41,11 +41,12 @@ impl Source {
     }
 }
 
-/// Open the source; network reads give up once `stop` is set. A file
-/// reaches only files (`ffmpeg_safe::input_file_with`), a stream waits on
-/// the network as Plays does (`ffmpeg_safe::input_stream`).
+/// Open the source; network reads give up once `stop` is set
+/// (`stopping`). A file reaches only files
+/// (`ffmpeg_safe::input_file_with`), a stream waits on the network as
+/// Plays does (`ffmpeg_safe::input_stream`).
 pub(crate) fn open(source: &Source, stop: Arc<AtomicBool>) -> Result<Input, Error> {
-    let stopped = move || stop.load(Ordering::Relaxed);
+    let stopped = move || stopping(&stop);
     let opened = match source {
         Source::File(path) => {
             ffmpeg_safe::input_file_with(path, stopped, ffmpeg::Dictionary::new())
@@ -53,6 +54,66 @@ pub(crate) fn open(source: &Source, stop: Arc<AtomicBool>) -> Result<Input, Erro
         Source::Stream { url, .. } => ffmpeg_safe::input_stream(url, stopped),
     };
     opened.map_err(|err| Error::Source(format!("can't open {}: {err}", source.location())))
+}
+
+/// Whether what reads with `stop` is to stop. In tests, each time it's
+/// told to is counted for its flag (`told`): they see a read end because
+/// it was told, not on a timeout of its own.
+pub(crate) fn stopping(stop: &Arc<AtomicBool>) -> bool {
+    let stopped = stop.load(Ordering::Relaxed);
+    #[cfg(test)]
+    if stopped {
+        told::add(stop);
+    }
+    stopped
+}
+
+/// How many times reads were told to stop by each flag, for the tests to
+/// see.
+#[cfg(test)]
+pub(crate) mod told {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, LazyLock, Weak};
+
+    use network::sync::Watched;
+
+    /// Each flag, held weakly, so no other is made where it was while
+    /// it's here, and how many times it told reads to stop.
+    type Told = Vec<(Weak<AtomicBool>, usize)>;
+
+    /// The flags that told reads to stop. Those let go of are dropped as
+    /// another is counted.
+    static TOLD: LazyLock<Watched<Told>> = LazyLock::new(Watched::default);
+
+    /// How many times `stop` told reads to stop, in `told`.
+    fn of(told: &Told, stop: &Arc<AtomicBool>) -> usize {
+        told.iter()
+            .find(|(flag, _)| std::ptr::eq(flag.as_ptr(), Arc::as_ptr(stop)))
+            .map_or(0, |(_, times)| *times)
+    }
+
+    /// `stop` told a read to stop once more.
+    pub(super) fn add(stop: &Arc<AtomicBool>) {
+        let mut told = TOLD.lock();
+        told.retain(|(flag, _)| flag.strong_count() > 0);
+        let flag = told
+            .iter_mut()
+            .find(|(flag, _)| std::ptr::eq(flag.as_ptr(), Arc::as_ptr(stop)));
+        match flag {
+            Some((_, times)) => *times += 1,
+            None => told.push((Arc::downgrade(stop), 1)),
+        }
+    }
+
+    /// How many times `stop` told reads to stop.
+    pub(crate) fn times(stop: &Arc<AtomicBool>) -> usize {
+        of(&TOLD.lock(), stop)
+    }
+
+    /// Once `stop` has told a read to stop, however long that takes.
+    pub(crate) fn until(stop: &Arc<AtomicBool>) {
+        drop(TOLD.wait_until(|told| of(told, stop) > 0));
+    }
 }
 
 /// What a source holds.

@@ -1,8 +1,10 @@
 use std::io;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::process::Stdio;
+use std::thread;
 
-use super::ffmpeg;
+use super::{ffmpeg, nothing_listens_at};
 
 type Flags = libc::tcflag_t;
 
@@ -66,4 +68,57 @@ fn ffmpeg_leaves_the_terminal_as_it_was() {
         assert!(run.wait().unwrap().success());
     }
     assert_eq!(modes(&terminal), before);
+}
+
+/// A listener on this computer, at a port of its own.
+fn listener() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let at = listener.local_addr().unwrap();
+    (listener, at)
+}
+
+/// Where a listener was closed, nothing listens.
+#[test]
+fn nothing_listens_where_a_listener_was_closed() {
+    let (listener, at) = listener();
+    drop(listener);
+    assert!(nothing_listens_at(at));
+}
+
+/// A listener that takes the connection and closes it listens.
+#[test]
+fn a_listener_that_takes_a_connection_and_closes_it_listens() {
+    let (listener, at) = listener();
+    let taking = thread::spawn(move || drop(listener.accept().unwrap()));
+    assert!(!nothing_listens_at(at));
+    taking.join().unwrap();
+}
+
+/// A connection taken and reset, as a listener closed while a process
+/// starts resets it, is nothing listening.
+#[test]
+fn a_connection_taken_and_reset_is_nothing_listening() {
+    let (listener, at) = listener();
+    let resetting = thread::spawn(move || {
+        let (taken, _) = listener.accept().unwrap();
+        // Closed at once, with a reset rather than an end.
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        // SAFETY: the option is a linger, as long as the length given, on
+        // a socket the stream owns till it's dropped after.
+        let set = unsafe {
+            libc::setsockopt(
+                taken.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&raw const linger).cast(),
+                size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(set, 0, "{}", io::Error::last_os_error());
+    });
+    assert!(nothing_listens_at(at));
+    resetting.join().unwrap();
 }

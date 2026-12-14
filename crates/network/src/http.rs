@@ -368,7 +368,14 @@ impl<S> Deadline<S> {
     /// Reads and writes from now on are to be done `within` from now: for
     /// the next message on a connection that carries many.
     pub fn start(&mut self, within: Duration) {
-        self.until = self.clock.now().checked_add(within);
+        self.start_from(self.clock.now(), within);
+    }
+
+    /// Reads and writes from now on are to be done `within` from `from`,
+    /// read off the clock before: as for a connection timed from when it
+    /// was taken, its stream had after.
+    pub fn start_from(&mut self, from: Instant, within: Duration) {
+        self.until = from.checked_add(within);
     }
 
     pub fn get_ref(&self) -> &S {

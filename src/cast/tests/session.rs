@@ -74,6 +74,33 @@ fn what_it_says_is_heard_in_order_but_how_it_ended_which_is_kept() {
     assert_eq!(core.over(), Some(Error::Replaced), "kept");
 }
 
+/// Once all it said is heard, as the link hears each poll, more said on
+/// another thread, as a device's events come, is a change a test waiting
+/// for it looks again at.
+#[test]
+fn more_said_once_all_is_heard_is_a_change() {
+    let (mut core, mut says, _) = connected();
+    assert_eq!(core.heard(), None);
+    let seen = crate::testing::changes();
+    let saying = std::thread::spawn(move || says.try_send(Said::Playing(1)).unwrap());
+    crate::testing::changed_since(seen);
+    saying.join().unwrap();
+    assert_eq!(core.heard(), Some(Said::Playing(1)));
+}
+
+/// A session whose events end without a word is a change too, and says
+/// nothing of how it ended.
+#[test]
+fn events_ending_without_a_word_are_a_change_that_says_nothing() {
+    let (mut core, says, _) = connected();
+    assert_eq!(core.over(), None);
+    let seen = crate::testing::changes();
+    std::thread::spawn(move || drop(says)).join().unwrap();
+    crate::testing::changed_since(seen);
+    assert_eq!(core.heard(), None);
+    assert_eq!(core.over(), None);
+}
+
 #[test]
 fn a_command_failing_as_the_session_ended_says_how_it_ended() {
     let (mut core, mut says, _) = connected();

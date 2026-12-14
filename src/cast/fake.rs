@@ -125,7 +125,8 @@ struct FakeSession {
 }
 
 impl FakeSession {
-    /// Note the call, and change what the device says as `change` does.
+    /// Note the call, and change what the device says as `change` does:
+    /// a change a test may wait for.
     fn told(&mut self, call: Call, change: impl FnOnce(&mut Status)) -> Result<(), Error> {
         let mut screen = self.screen.lock();
         if screen.gone {
@@ -133,6 +134,8 @@ impl FakeSession {
         }
         screen.calls.push(call);
         change(&mut screen.status);
+        drop(screen);
+        crate::testing::changed();
         Ok(())
     }
 }

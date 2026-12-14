@@ -7,14 +7,14 @@
 //! - HDR converted for a device: a frame's rows (`HdrRows`)
 //!
 //! And for tests that re-encode, whether they can here (`encodes_here`);
-//! for tests that make media, the `ffmpeg` tool (`ffmpeg`); and for tests
-//! waiting on what a slow machine takes its time over, `eventually`.
+//! for tests that make media, the `ffmpeg` tool (`ffmpeg`); and for those
+//! that stop listening, whether nothing listens (`nothing_listens_at`).
 
+use std::io::{self, Read};
+use std::net::{SocketAddr, TcpStream};
 use std::process::Command;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
 
 use ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
 use ffmpeg::ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
@@ -54,18 +54,6 @@ pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
     here
 }
 
-/// Wait up to ten seconds for `done`, as long as a slow machine may take.
-pub fn eventually(mut done: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done() {
-        if Instant::now() > deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    true
-}
-
 /// The `ffmpeg` tool, reading no keys: given the terminal, as `status()`
 /// and `spawn()` give it, it puts it in raw mode to read them, and several
 /// at once, as tests run, leave it so, echoing nothing and taking Return
@@ -75,6 +63,21 @@ pub fn ffmpeg() -> Command {
     let mut ffmpeg = Command::new("ffmpeg");
     ffmpeg.arg("-nostdin");
     ffmpeg
+}
+
+/// Whether nothing listens at `at`: a connection there is refused, or
+/// reset with nothing said. A listener closed as another thread starts a
+/// process is held by that process till it starts, which on macOS takes
+/// a connection meanwhile and resets it. One that listens keeps what it
+/// takes, or closes it.
+pub fn nothing_listens_at(at: SocketAddr) -> bool {
+    let Ok(mut open) = TcpStream::connect(at) else {
+        return true;
+    };
+    matches!(
+        open.read(&mut [0]),
+        Err(err) if err.kind() == io::ErrorKind::ConnectionReset
+    )
 }
 
 /// What's drawn into frames: their patches.

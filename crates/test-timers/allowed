@@ -1,22 +1,5 @@
 # The test files that still wait on the clock, each with how many timers
 # it has. A count only goes down, and a line goes once its file has none.
 # crates/test-timers/src/lib.rs says what a timer is.
-crates/airplay/src/tests/airplay.rs 1
-crates/chromecast/src/tests/chromecast.rs 1
-crates/dlna/src/fake.rs 1
-crates/dlna/src/tests/dlna.rs 3
-crates/stream-server/src/testing.rs 2
-crates/stream-server/src/tests/segments.rs 2
-crates/stream-server/src/tests/server.rs 4
-crates/stream-server/src/tests/stream_server.rs 2
 crates/stream-server/src/tests/sync.rs 1
-src/cast/tests/dlna.rs 13
-src/cast/tests/link.rs 6
-src/cast/tests/pairing.rs 2
-src/cast/tests/pairings.rs 2
 src/media/tests/mod.rs 3
-src/player_window/tests/casting+macos.rs 1
-src/player_window/tests/casting.rs 5
-src/player_window/tests/casting_to_dlna.rs 3
-src/player_window/tests/sound_to_bluetooth.rs 2
-src/settings/window/tests/settings_view.rs 2

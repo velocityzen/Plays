@@ -12,6 +12,11 @@ workspace = true
 [features]
 # Finding devices over mDNS, for the crates that do; DLNA has SSDP.
 mdns = ["dep:mdns-sd"]
+# A clock a test steps, values threads wait on to change, and waiting for
+# the next event: for tests here and in the crates that use this one,
+# whose `fake` features turn it on. Without it, a clock is the system's
+# alone, and holds nothing.
+testing = []
 
 [dependencies]
 futures-channel = { workspace = true }

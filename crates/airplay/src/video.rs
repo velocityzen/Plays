@@ -5,6 +5,7 @@
 //! that refuses the stream is told with `/play`, driven with `/rate`,
 //! `/scrub` and `/stop`, and asked with `/playback-info`.
 
+use network::clock::Clock;
 use network::events::Receiver;
 use plist::{Dictionary, Value};
 
@@ -95,10 +96,31 @@ impl VideoSession {
         credentials: Option<&Credentials>,
         sender: &Sender,
     ) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, credentials, sender, Clock::system())
+    }
+
+    /// As `connect`, the session going by `clock`: when feedback is due,
+    /// and how long the TV has to answer.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn connect_by(
+        device: &Device,
+        credentials: Option<&Credentials>,
+        sender: &Sender,
+        clock: Clock,
+    ) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, credentials, sender, clock)
+    }
+
+    fn timed_by(
+        device: &Device,
+        credentials: Option<&Credentials>,
+        sender: &Sender,
+        clock: Clock,
+    ) -> Result<(Self, Receiver<Event>)> {
         if !device.shows_video() {
             return Err(Error::protocol("it doesn't show video"));
         }
-        let (mut control, events) = Control::connect(device, credentials)?;
+        let (mut control, events) = Control::connect(device, credentials, clock)?;
         control.setup(sender)?;
         let uri = control.uri();
         control.exchange(Request::rtsp("RECORD", uri))?;
@@ -122,6 +144,12 @@ impl VideoSession {
             },
             events,
         ))
+    }
+
+    /// The clock the session goes by.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn clock(&self) -> &Clock {
+        self.control.clock()
     }
 
     fn post(&self, path: String) -> Result<()> {

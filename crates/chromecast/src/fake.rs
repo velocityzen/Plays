@@ -83,6 +83,8 @@ pub struct State {
     went_idle: Option<u64>,
     /// PONGs it had from senders.
     pub pongs: usize,
+    /// How many connections it had have ended.
+    pub ended: usize,
     launched: u64,
     media_sessions: u64,
 }
@@ -230,6 +232,7 @@ impl FakeDevice {
                 starting: 0,
                 went_idle: None,
                 pongs: 0,
+                ended: 0,
                 launched: 0,
                 media_sessions: 0,
             }),
@@ -426,6 +429,7 @@ fn serve(tcp: TcpStream, config: Arc<ServerConfig>, shared: &Shared) {
     while let Ok(Some(message)) = incoming.next() {
         answer(shared, &channel, &message);
     }
+    shared.state().ended += 1;
 }
 
 fn answer(shared: &Shared, channel: &Channel, message: &CastMessage) {

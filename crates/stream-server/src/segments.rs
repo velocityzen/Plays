@@ -578,7 +578,7 @@ fn scan(
         let Some(cuts) = held.upgrade() else {
             break;
         };
-        if stop.load(Ordering::Relaxed) {
+        if media::stopping(stop) {
             break;
         }
         let time = at as f64 * time_base;

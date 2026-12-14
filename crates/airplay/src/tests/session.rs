@@ -1,4 +1,7 @@
+use std::time::Instant;
+
 use super::*;
+use crate::fake::{FakeReceiver, Kind};
 
 #[test]
 fn a_sender_made_afresh_has_an_id_of_its_own_like_a_mac_address() {
@@ -30,4 +33,108 @@ fn the_receiver_going_is_told_once() {
     assert!(gone.load(Ordering::Relaxed));
     assert_eq!(told.try_recv(), Ok(Event::Gone));
     assert!(told.try_recv().is_err(), "once, and they end");
+}
+
+/// A session with the fake speaker, set up, going by `clock`: its
+/// keepalive waits for feedback's time on it.
+fn set_up(fake: &FakeReceiver, clock: &Clock) -> Control {
+    let (mut control, _events) = Control::connect(&fake.device(), None, clock.clone()).unwrap();
+    control.setup(&Sender::new("Plays test")).unwrap();
+    control
+}
+
+fn feedback(fake: &FakeReceiver) -> usize {
+    fake.state().requests("POST", "/feedback").len()
+}
+
+/// Feedback goes every two seconds of the session's clock, and none
+/// before. Waiting for the next, the keepalive ends at once as the
+/// session stops, sending none.
+#[test]
+fn feedback_goes_every_two_seconds_and_none_before() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let control = set_up(&fake, &clock);
+    for sent in 1..=3 {
+        // The keepalive waits for its time.
+        clock.until_waiting(1);
+        clock.step(FEEDBACK - Duration::from_nanos(1));
+        assert_eq!(feedback(&fake), sent - 1, "none before its time");
+        clock.step(Duration::from_nanos(1));
+        assert!(fake.wait_for(|state| state.requests("POST", "/feedback").len() == sent));
+    }
+    clock.until_waiting(1);
+    control.stop();
+    assert_eq!(clock.waiting(), 0);
+    assert_eq!(feedback(&fake), 3, "none as it stopped");
+}
+
+/// A response to a command, numbered `id`, as the receiver says it.
+fn response(id: u64) -> Dictionary {
+    let mut response = Dictionary::new();
+    response.insert("kind".into(), "response".into());
+    response.insert("messageID".into(), Value::Integer(id.into()));
+    response
+}
+
+/// The answer `control` has to the command that asked with `id`, asked on
+/// a thread of its own, and `control` back once it has it.
+fn asking(control: Control, id: u64) -> std::thread::JoinHandle<(Result<Dictionary>, Control)> {
+    std::thread::spawn(move || (control.answer(id), control))
+}
+
+/// What waits for the answer to the command that asked gets it as it
+/// comes, with no time gone: answers to others before it are let go of.
+#[test]
+fn an_answer_is_waited_for_till_it_comes() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let asking = asking(set_up(&fake, &clock), 7);
+    // The keepalive, and what asks.
+    clock.until_waiting(2);
+    fake.say(response(5));
+    fake.say(response(7));
+    let (answered, control) = asking.join().unwrap();
+    assert_eq!(unsigned(answered.unwrap().get("messageID")), Some(7));
+    assert_eq!(clock.now(), start, "never stepped");
+    assert_eq!(control.forget_answers(), 0, "the one before it let go of");
+    control.stop();
+}
+
+/// An answer that never comes is given up on once its time is up on the
+/// session's clock, and not before.
+#[test]
+fn an_answer_that_never_comes_is_given_up_on_in_time() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let asking = asking(set_up(&fake, &clock), 1);
+    clock.until_waiting(2);
+    clock.step(REPLY_TIMEOUT - Duration::from_nanos(1));
+    assert_eq!(clock.waiting(), 2, "short of its time, it waits on");
+    clock.step(Duration::from_nanos(1));
+    let (given_up, control) = asking.join().unwrap();
+    assert!(
+        matches!(&given_up, Err(Error::Protocol(why)) if why.contains("no answer")),
+        "{given_up:?}"
+    );
+    control.stop();
+}
+
+/// The event connection closing while an answer's waited for says so at
+/// once, however much of its time is left.
+#[test]
+fn the_event_connection_closing_ends_the_wait_for_an_answer_at_once() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let asking = asking(set_up(&fake, &clock), 1);
+    clock.until_waiting(2);
+    fake.end_session();
+    let (ended, control) = asking.join().unwrap();
+    assert!(
+        matches!(&ended, Err(Error::Protocol(why)) if why.contains("no event connection")),
+        "{ended:?}"
+    );
+    assert!(control.gone());
+    control.stop();
 }

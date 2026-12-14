@@ -5,7 +5,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::thread::{self, ThreadId};
-use std::time::{Duration, Instant};
 
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
@@ -29,7 +28,7 @@ use crate::screens;
 use crate::settings::window::place::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
 use crate::testing::{
-    self, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
+    self, Gate, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
 };
 use crate::ui::theme::controls::FOCUS_RING;
 use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE};
@@ -699,13 +698,14 @@ fn a_protocol_looks_only_while_its_on(cx: &mut TestAppContext) {
     wait_until(&mut cx, |_| last.borrow().upgrade().is_none());
 }
 
-/// How long `SlowToStop` takes to stop, as long as a real protocol may.
-const STOPS_IN: Duration = Duration::from_millis(500);
-
-/// A protocol that takes a while to stop looking, as the real ones wait
-/// for their threads to end: the thread it stopped on, once it has.
+/// A protocol that stops looking only once the test lets it, as the real
+/// ones wait for their threads to end: the thread it stopped on, once it
+/// has. On the windows' thread it doesn't wait, so the test sees it was
+/// stopped there, and isn't held up.
 struct SlowToStop {
     fake: FakeTarget,
+    stopping: Arc<Gate>,
+    windows: ThreadId,
     stopped: Arc<Mutex<Option<ThreadId>>>,
 }
 
@@ -725,8 +725,12 @@ impl Target for SlowToStop {
 
 impl Drop for SlowToStop {
     fn drop(&mut self) {
-        thread::sleep(STOPS_IN);
-        *self.stopped.lock() = Some(thread::current().id());
+        let here = thread::current().id();
+        if here != self.windows {
+            self.stopping.pass();
+        }
+        *self.stopped.lock() = Some(here);
+        testing::changed();
     }
 }
 
@@ -734,13 +738,18 @@ impl Drop for SlowToStop {
 fn a_protocol_turned_off_stops_looking_without_holding_up_the_windows(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let stopped = Arc::<Mutex<Option<ThreadId>>>::default();
+    let stopping = Arc::new(Gate::default());
     let start = {
-        let stopped = Arc::clone(&stopped);
+        let (stopping, stopped) = (Arc::clone(&stopping), Arc::clone(&stopped));
         move || {
             let fake = FakeTarget::default();
             fake.add("Den TV", Shows::Video);
-            let stopped = Arc::clone(&stopped);
-            Ok(Arc::new(SlowToStop { fake, stopped }) as Arc<dyn Target>)
+            Ok(Arc::new(SlowToStop {
+                fake,
+                stopping: Arc::clone(&stopping),
+                windows: thread::current().id(),
+                stopped: Arc::clone(&stopped),
+            }) as Arc<dyn Target>)
         }
     };
     cx.update(|_, cx| {
@@ -749,19 +758,17 @@ fn a_protocol_turned_off_stops_looking_without_holding_up_the_windows(cx: &mut T
     });
     assert_eq!(found(&mut cx), ["Den TV"]);
 
-    let began = Instant::now();
     look_with(&mut cx, Protocol::Fake, false);
-    assert!(began.elapsed() < STOPS_IN, "the windows don't wait for it");
     assert!(found(&mut cx).is_empty(), "its devices go at once");
-    assert!(
-        wait_until(&mut cx, |_| stopped.lock().is_some()),
-        "it stops all the same"
-    );
+    testing::until(|| stopping.reached() > 0 || stopped.lock().is_some());
     assert_ne!(
         *stopped.lock(),
         Some(thread::current().id()),
         "it stops away from the windows"
     );
+    assert_eq!(*stopped.lock(), None, "the windows don't wait for it");
+    stopping.open();
+    testing::until(|| stopped.lock().is_some());
 }
 
 #[gpui::test]

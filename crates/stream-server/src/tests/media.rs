@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Read;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -463,4 +464,57 @@ fn a_playlist_on_disk_reaches_no_network() {
     fs::remove_dir_all(&folder).ok();
     assert!(opened.is_err());
     assert_eq!(connected.load(Ordering::SeqCst), 0);
+}
+
+/// A host that takes requests and sends nothing back, and a stream on it.
+fn hung() -> (TcpListener, Source) {
+    let host = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
+    (host, Source::Stream { url, live: false })
+}
+
+/// A stream waiting on a host that never answers, its flag set once it's
+/// asked, is told to stop, counted for the flag, and gives up as told;
+/// told again, it's counted again.
+#[test]
+fn a_read_told_to_stop_is_counted_for_its_flag() {
+    crate::init();
+    let (host, source) = hung();
+    let stop = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let opening = scope.spawn(|| open(&source, Arc::clone(&stop)));
+        let (mut held, _) = host.accept().unwrap();
+        let mut asked = Vec::new();
+        while !asked.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            held.read_exact(&mut byte).unwrap();
+            asked.push(byte[0]);
+        }
+        assert_eq!(told::times(&stop), 0, "asked, not told");
+        stop.store(true, Ordering::Relaxed);
+        told::until(&stop);
+        let Err(err) = opening.join().unwrap() else {
+            panic!("opened");
+        };
+        let exit = ffmpeg::Error::Exit.to_string();
+        assert!(err.to_string().ends_with(&exit), "{err}");
+    });
+    let times = told::times(&stop);
+    assert!(stopping(&stop));
+    assert_eq!(told::times(&stop), times + 1);
+}
+
+/// Reads not told to stop aren't counted: a file read through with its
+/// flag never set, nor one flag for another's.
+#[test]
+fn reads_not_told_to_stop_are_not_counted() {
+    crate::init();
+    let unset = Arc::new(AtomicBool::new(false));
+    let set = Arc::new(AtomicBool::new(true));
+    let mut input = open(&Source::File(fixture("clip.mp4")), Arc::clone(&unset)).unwrap();
+    assert!(input.packets().count() > 0);
+    assert!(!stopping(&unset));
+    assert!(stopping(&set));
+    assert_eq!(told::times(&unset), 0);
+    assert_eq!(told::times(&set), 1);
 }

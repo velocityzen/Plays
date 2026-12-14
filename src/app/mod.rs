@@ -17,7 +17,6 @@ mod windows;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -45,9 +44,6 @@ use crate::screens::{self, blackout};
 use crate::settings::Settings;
 use crate::ui::fade::Fades;
 use crate::ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
-
-/// How often quitting looks whether the devices cast to have stopped.
-const STOP_POLL: Duration = Duration::from_millis(5);
 
 /// With `settings` from the app's folder: `opened` brings the URLs the
 /// system asks the app to open; `listener`, if it took the socket, the
@@ -233,21 +229,18 @@ fn keep_progress(cx: &mut App) {
 /// server that's gone; the app waits a moment for them.
 fn stop_casts_on_quit(cx: &mut App) {
     cx.on_app_quit(|cx| {
-        let stopping = stop_all_casts(cx);
-        let executor = cx.background_executor().clone();
+        let stopping = futures::future::join_all(stop_all_casts(cx));
         async move {
-            while !stopping.iter().all(|thread| thread.is_finished()) {
-                executor.timer(STOP_POLL).await;
-            }
+            stopping.await;
         }
     })
     .detach();
 }
 
 /// Stop every device cast to from the windows open, handing back the
-/// threads stopping them and those stopping devices cast to from windows
+/// tasks stopping them and those stopping devices cast to from windows
 /// closed before.
-pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
+pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<gpui::Task<()>> {
     let mut stopping: Vec<_> = cx
         .windows()
         .into_iter()

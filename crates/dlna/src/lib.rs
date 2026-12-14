@@ -26,5 +26,8 @@ pub use error::{Error, Result};
 pub use media::{
     Capability, Kind, Media, Position, Status, Subtitles, TransportState, Volume, sought,
 };
+/// What a session or a browser is timed by: the system's, or one a test
+/// steps.
+pub use network::clock::Clock;
 pub use session::{Ended, Event, Session};
 pub use soap::Fault;

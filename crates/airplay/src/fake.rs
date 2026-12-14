@@ -1,9 +1,10 @@
 //! A pretend receiver on this computer, for tests: a TV that pairs with a
 //! PIN, an AirPlay 2 speaker open to everyone, or an AirPlay 1 speaker,
 //! plain or encrypted. It pairs, encrypts, answers as a receiver does,
-//! keeps every request, and turns the sound it's sent back into samples.
-//! The TV queues what it's told to play on a remote-control stream, as
-//! tvOS does, or, refusing the stream, is told with `/play`.
+//! keeps every request, and turns the sound it's sent back into samples,
+//! each packet with when it came on a clock it's given. The TV queues what
+//! it's told to play on a remote-control stream, as tvOS does, or,
+//! refusing the stream, is told with `/play`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
@@ -11,7 +12,9 @@ use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
+use network::clock::Clock;
 use network::lock;
 use network::sync::{Changing, Watched};
 use plist::{Dictionary, Value};
@@ -133,6 +136,8 @@ pub struct Item {
 pub struct Packet {
     pub seq: u16,
     pub samples: Vec<i16>,
+    /// When it came, on the fake's clock.
+    pub at: Instant,
 }
 
 /// What the fake has been sent and says.
@@ -196,6 +201,9 @@ pub struct State {
     /// Requests for this path, held unanswered while it's set: as a
     /// receiver answering late, once it's let go of.
     pub held: Option<&'static str>,
+    /// Requests for this path, answered short of the answer's last byte
+    /// while it's set: as a receiver that stops partway.
+    pub cut: Option<&'static str>,
     /// Control connections taken, and those the sender closed since.
     pub connections: usize,
     pub closed: usize,
@@ -308,6 +316,8 @@ fn post(
 
 struct Shared {
     kind: Kind,
+    /// When packets come is read off it.
+    clock: Clock,
     state: Watched<State>,
     accessory: Mutex<Accessory>,
     gone: AtomicBool,
@@ -365,6 +375,12 @@ pub struct FakeReceiver {
 
 impl FakeReceiver {
     pub fn start(kind: Kind) -> Self {
+        Self::start_by(kind, Clock::system())
+    }
+
+    /// As `start`, when each packet comes read off `clock`: a test's, as
+    /// it steps it.
+    pub fn start_by(kind: Kind, clock: Clock) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for the fake");
         let address = listener.local_addr().expect("the fake's address");
         let pin = match kind {
@@ -373,6 +389,7 @@ impl FakeReceiver {
         };
         let shared = Arc::new(Shared {
             kind,
+            clock,
             state: Watched::new(State {
                 requests: Vec::new(),
                 pin_shown: false,
@@ -400,6 +417,7 @@ impl FakeReceiver {
                 refuse_record: false,
                 refuse_pairing: false,
                 held: None,
+                cut: None,
                 connections: 0,
                 closed: 0,
                 events_closed: false,
@@ -625,7 +643,7 @@ fn int(n: u64) -> Value {
 
 /// One connection: requests in, answers out, encrypted once paired.
 fn serve(stream: TcpStream, shared: &Arc<Shared>) {
-    let mut link = Link::plain(stream);
+    let mut link = Link::timed_by(stream, shared.clock.clone());
     let mut reader = Reader::default();
     // The session's secret, for the event connection's keys.
     let mut secret: Option<Vec<u8>> = None;
@@ -640,9 +658,11 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
         };
         shared.state().requests.push(received.clone());
         let reply = answer(shared, &received, secret.as_deref());
-        shared
+        let let_go = shared
             .state
             .wait_until(|state| shared.gone() || state.held != Some(received.path()));
+        let cut = let_go.cut == Some(received.path());
+        drop(let_go);
         let mut headers = vec![("Content-Length".to_owned(), reply.body.len().to_string())];
         if let Some(cseq) = request.header("CSeq") {
             headers.push(("CSeq".into(), cseq.into()));
@@ -654,7 +674,11 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
             headers,
             body: reply.body,
         };
-        if link.write_all(&message.encode()).is_err() {
+        let mut sent = message.encode();
+        if cut {
+            sent.pop();
+        }
+        if link.write_all(&sent).is_err() {
             break;
         }
         if let Some(paired) = reply.secret {
@@ -1148,10 +1172,11 @@ fn take_sound(shared: &Arc<Shared>, encryption: Encryption, resends: Option<u16>
                 break;
             }
             if let Some((seq, timestamp, samples)) = open(&buffer[..n], &encryption) {
+                let at = on_data.clock.now();
                 on_data
                     .state()
                     .packets
-                    .insert(timestamp, Packet { seq, samples });
+                    .insert(timestamp, Packet { seq, samples, at });
             }
         }
         on_data.done_waiting(waits);

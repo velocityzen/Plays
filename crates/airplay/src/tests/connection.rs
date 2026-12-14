@@ -1,6 +1,5 @@
 use std::cell::Cell;
 use std::net::{Ipv4Addr, TcpListener};
-use std::sync::mpsc;
 use std::time::Instant;
 
 use network::clock::Clock;
@@ -128,30 +127,28 @@ fn a_receiver_that_stops_reading_holds_a_request_no_longer_than_an_answer() {
     assert_eq!(took, REPLY_TIMEOUT);
 }
 
-/// Over TCP, a request to a receiver that takes the connection and reads
-/// none of it fails, not waits on.
+/// Over TCP, the socket is told to wait no longer than the time left on
+/// the connection's clock, for a request to go and for its answer to
+/// come: on a clock the test never steps, all of an answer's time. So a
+/// receiver that takes the connection and reads none of it, or never
+/// answers, is given up on by the socket then.
 #[test]
-fn a_request_to_a_receiver_that_reads_none_of_it_fails() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let address = listener.local_addr().unwrap();
-    let (done, finished) = mpsc::channel::<()>();
-    let receiver = std::thread::spawn(move || {
-        let taken = listener.accept().unwrap();
-        // Held, unread, till the request's given up on.
-        let _ = finished.recv();
-        taken
+fn over_tcp_the_socket_waits_no_longer_than_the_time_left() {
+    let address = receiver(|stream| {
+        let _ = stream.write_all(ANSWER);
     });
-    let mut connection = Connection::open(&[address]).unwrap();
-    // More than the connection's buffers take.
-    let request = Request::rtsp("SET_PARAMETER", "*").body("text/plain", vec![b'x'; 64 << 20]);
-    let sent = connection.send(request);
-    assert!(
-        matches!(&sent, Err(Error::Io(err))
-            if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
-        "{sent:?}"
+    let mut connection = Connection::open_by(&[address], Clock::stepped(Instant::now())).unwrap();
+    let socket = connection.tcp().unwrap().try_clone().unwrap();
+    assert_eq!(socket.write_timeout().unwrap(), None, "none till it's sent");
+    assert_eq!(
+        connection
+            .send(Request::rtsp("OPTIONS", "*"))
+            .unwrap()
+            .status(),
+        200
     );
-    drop(done);
-    drop(receiver.join().unwrap());
+    assert_eq!(socket.write_timeout().unwrap(), Some(REPLY_TIMEOUT));
+    assert_eq!(socket.read_timeout().unwrap(), Some(REPLY_TIMEOUT));
 }
 
 #[test]
