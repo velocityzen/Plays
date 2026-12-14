@@ -41,10 +41,16 @@ fn deblocking(deblock: Deblock) -> Filters {
 
 /// `frames` filtered, a frame every `DURATION` from 0, then the rest.
 fn filtered(filters: Filters, frames: &[frame::Video]) -> Vec<Filtered> {
+    let times: Vec<f64> = (0..frames.len()).map(|at| at as f64 * DURATION).collect();
+    filtered_at(filters, frames, &times)
+}
+
+/// `frames` filtered, each at its time, then the rest.
+fn filtered_at(filters: Filters, frames: &[frame::Video], times: &[f64]) -> Vec<Filtered> {
     let mut filter = Filter::new(filters, DURATION);
     let mut out = Vec::new();
-    for (at, frame) in frames.iter().enumerate() {
-        out.extend(filter.push(frame, at as f64 * DURATION));
+    for (frame, time) in frames.iter().zip(times) {
+        out.extend(filter.push(frame, *time));
     }
     out.extend(filter.finish());
     out
@@ -117,10 +123,12 @@ fn picture(
     })
 }
 
-/// A stream of frames drawn as a property test draws one.
+/// A stream of frames drawn as a property test draws one, and the times
+/// they show at.
 struct Stream {
     filters: Filters,
     frames: Vec<frame::Video>,
+    times: Vec<f64>,
 }
 
 fn any_stream(tc: &TestCase) -> Stream {
@@ -156,19 +164,51 @@ fn any_stream(tc: &TestCase) -> Stream {
             Deblock::Strong,
         ])),
     };
-    Stream { filters, frames }
+    // Each a frame after the one before, or more or less: up to four
+    // frames on, past that, at the same time, or before it.
+    let mut times = vec![0.0];
+    for _ in 1..count {
+        let gap = tc.draw(hegel::one_of!(
+            gs::just(DURATION),
+            gs::floats::<f64>()
+                .min_value_exclusive(0.0)
+                .max_value(4.0 * DURATION),
+            gs::just(4.0 * DURATION),
+            gs::floats::<f64>()
+                .min_value_exclusive(4.0 * DURATION)
+                .max_value(10.0 * DURATION),
+            gs::just(0.0),
+            gs::floats::<f64>()
+                .min_value(-DURATION)
+                .max_value_exclusive(0.0),
+        ));
+        times.push(times.last().unwrap() + gap);
+    }
+    Stream {
+        filters,
+        frames,
+        times,
+    }
 }
 
 /// What filtering `stream` makes, done on the CPU: each frame deblocked,
 /// those interlaced made a frame a field, between the frames either side,
-/// or the frame itself at either end.
+/// or the frame itself at either end. The second field shows halfway to
+/// the next frame; or half a frame on, after the last, or where the next
+/// isn't after it, or is more than four frames on.
 fn expected(stream: &Stream) -> Vec<(f64, bool, Vec<Values>)> {
     let deblocked: Vec<_> = (stream.frames.iter())
         .map(|frame| frame_deblocked(frame, stream.filters.deblock))
         .collect();
     let mut out = Vec::new();
     for (at, frame) in stream.frames.iter().enumerate() {
-        let time = at as f64 * DURATION;
+        let time = stream.times[at];
+        let step = stream
+            .times
+            .get(at + 1)
+            .map(|next| next - time)
+            .filter(|step| *step > 0.0 && *step <= 4.0 * DURATION)
+            .unwrap_or(DURATION);
         let now = &deblocked[at];
         match layout::fields(frame).filter(|_| stream.filters.deinterlace) {
             Some(top_first) => {
@@ -176,7 +216,7 @@ fn expected(stream: &Stream) -> Vec<(f64, bool, Vec<Values>)> {
                 let after = deblocked.get(at + 1).unwrap_or(now);
                 let [first, second] = frame_fields(before, now, after, top_first);
                 out.push((time, false, first));
-                out.push((time + DURATION / 2.0, true, second));
+                out.push((time + step / 2.0, true, second));
             }
             None => out.push((time, false, now.clone())),
         }
@@ -187,13 +227,13 @@ fn expected(stream: &Stream) -> Vec<(f64, bool, Vec<Values>)> {
 /// Whatever the frames, their format, size and fields, and whatever's
 /// asked, the GPU makes what yadif and the loop filter make on the CPU,
 /// sample for sample, at the times they show.
-#[hegel::test(test_cases = 60)]
+#[hegel::test(test_cases = 200)]
 fn any_frames_are_filtered_as_the_cpu_filters_them(tc: TestCase) {
     if !gpu_here() {
         return;
     }
     let stream = any_stream(&tc);
-    let out = filtered(stream.filters, &stream.frames);
+    let out = filtered_at(stream.filters, &stream.frames, &stream.times);
     for made in &out {
         let like = &stream.frames[0];
         assert_eq!(
