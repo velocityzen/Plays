@@ -5,12 +5,12 @@
 //! state can be looked at, and changed as from its remote.
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use network::lock;
+use network::sync::{Changing, Watched};
 
 use crate::device::Device;
 use crate::http::{self, Message, Url};
@@ -93,8 +93,9 @@ pub struct State {
     pub plays_after: Option<(String, f64)>,
     /// How long it takes to answer an action, after it's done it.
     pub answer_after: Duration,
-    /// How long it takes to answer a renewal, after it's counted it.
-    pub renew_after: Duration,
+    /// Whether it holds its answers to renewals, once it's counted them,
+    /// till this is let go of.
+    pub renewals_held: bool,
     /// Whether the events it's subscribed to never come, as when a
     /// firewall stops them.
     pub silent: bool,
@@ -156,12 +157,12 @@ impl State {
     }
 }
 
-type Shared = Arc<Mutex<State>>;
+type Shared = Arc<Watched<State>>;
 
 /// Send `service`'s state to its subscribers, or `only` the one.
-fn notify(state: &Mutex<State>, service: &str, only: Option<&str>) {
+fn notify(state: &Watched<State>, service: &str, only: Option<&str>) {
     let sends: Vec<(String, String, u32, String)> = {
-        let mut state = lock(state);
+        let mut state = state.lock();
         if state.silent {
             return;
         }
@@ -225,7 +226,7 @@ impl FakeRenderer {
     /// One at `at`'s address, in its zone, on ports of its own.
     pub fn start_at(kind: Kind, mut at: SocketAddr) -> Self {
         at.set_port(0);
-        let state = Arc::new(Mutex::new(State {
+        let state = Arc::new(Watched::new(State {
             calls: Vec::new(),
             uri: String::new(),
             track: None,
@@ -242,7 +243,7 @@ impl FakeRenderer {
             locked_while_playing: false,
             plays_after: None,
             answer_after: Duration::ZERO,
-            renew_after: Duration::ZERO,
+            renewals_held: false,
             silent: false,
             subscription: 300,
             max_age: 1800,
@@ -254,8 +255,6 @@ impl FakeRenderer {
         let listener = TcpListener::bind(at).unwrap();
         let http = listener.local_addr().unwrap();
         let ssdp = UdpSocket::bind(at).unwrap();
-        ssdp.set_read_timeout(Some(Duration::from_millis(10)))
-            .unwrap();
         let ssdp_at = ssdp.local_addr().unwrap();
         let udn = format!("uuid:00000000-0000-1000-8000-{:012x}", http.port());
         let stopped = Arc::new(AtomicBool::new(false));
@@ -279,6 +278,8 @@ impl FakeRenderer {
             let state = Arc::clone(&state);
             let stopped = Arc::clone(&stopped);
             let advert = Self::advert_of(&udn, http);
+            // Woken to stop by a datagram, as the listener is by a
+            // connection.
             threads.push(thread::spawn(move || {
                 let mut buffer = [0; 4096];
                 while !stopped.load(Ordering::Relaxed) {
@@ -288,7 +289,7 @@ impl FakeRenderer {
                     let Some(search) = ssdp::Message::parse(&buffer[..n]) else {
                         continue;
                     };
-                    let mut state = lock(&state);
+                    let mut state = state.lock();
                     if state.answers && search.searches_for(MEDIA_RENDERER) {
                         state.searches += 1;
                         let advert = Advert {
@@ -344,33 +345,24 @@ impl FakeRenderer {
         self.ssdp
     }
 
-    pub fn state(&self) -> MutexGuard<'_, State> {
-        lock(&self.state)
+    /// Its state, locked: what waits for it to change looks again once
+    /// it's let go of.
+    pub fn state(&self) -> Changing<'_, State> {
+        self.state.lock()
     }
 
-    /// Wait up to ten seconds for `ready` to hold, as long as a slow
-    /// machine may take.
+    /// Wait for `ready` to hold, however long that takes: true once it
+    /// does.
     pub fn wait_for(&self, ready: impl Fn(&State) -> bool) -> bool {
-        self.wait_up_to(Duration::from_secs(10), ready)
+        drop(self.state.wait_until(ready));
+        true
     }
 
-    /// Wait up to `wait` for `ready` to hold.
-    pub fn wait_up_to(&self, wait: Duration, ready: impl Fn(&State) -> bool) -> bool {
-        let deadline = Instant::now() + wait;
-        while Instant::now() < deadline {
-            if ready(&self.state()) {
-                return true;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        false
-    }
-
-    fn send(&self, datagram: &str, to: SocketAddr) {
+    fn send(&self, datagram: &str, to: SocketAddr) -> std::io::Result<()> {
         let mut here = self.http;
         here.set_port(0);
-        let socket = UdpSocket::bind(here).unwrap();
-        socket.send_to(datagram.as_bytes(), to).unwrap();
+        UdpSocket::bind(here)?.send_to(datagram.as_bytes(), to)?;
+        Ok(())
     }
 
     /// Say it's here, to `to`, as it would to SSDP's group.
@@ -379,12 +371,13 @@ impl FakeRenderer {
             max_age: Duration::from_secs(self.state().max_age),
             ..Self::advert_of(&self.udn, self.http)
         };
-        self.send(&ssdp::alive(&advert), to);
+        self.send(&ssdp::alive(&advert), to).unwrap();
     }
 
     /// Say it's going, to `to`.
     pub fn byebye(&self, to: SocketAddr) {
-        self.send(&ssdp::byebye(&self.udn, MEDIA_RENDERER), to);
+        self.send(&ssdp::byebye(&self.udn, MEDIA_RENDERER), to)
+            .unwrap();
     }
 
     /// Play to the end.
@@ -419,7 +412,10 @@ impl FakeRenderer {
         if self.stopped.swap(true, Ordering::Relaxed) {
             return;
         }
+        // A renewal held is answered, for the listener to see it's to stop.
+        self.state().renewals_held = false;
         let _ = TcpStream::connect(self.http);
+        let _ = self.send("", self.ssdp);
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
@@ -505,7 +501,6 @@ impl Reply {
 }
 
 fn serve(kind: Kind, udn: &str, state: &Shared, stream: &TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let Ok(message) = Message::read(stream, false) else {
         return;
     };
@@ -522,20 +517,19 @@ fn serve(kind: Kind, udn: &str, state: &Shared, stream: &TcpStream) {
         ("GET", "description.xml") => Reply::xml(description(kind, udn)),
         ("POST", "control") => {
             let reply = control(service, state, &message);
-            let after = lock(state).answer_after;
+            let after = state.lock().answer_after;
             thread::sleep(after);
             reply
         }
         ("SUBSCRIBE", "event") if kind == Kind::Tv => {
             let reply = subscribe(service, state, &message);
             if message.header("SID").is_some() {
-                let after = lock(state).renew_after;
-                thread::sleep(after);
+                drop(state.wait_until(|state| !state.renewals_held));
             }
             reply
         }
         ("UNSUBSCRIBE", "event") => {
-            let mut state = lock(state);
+            let mut state = state.lock();
             let sid = message.header("SID").unwrap_or_default();
             let before = state.subscribers.len();
             state.subscribers.retain(|subscriber| subscriber.sid != sid);
@@ -563,7 +557,7 @@ fn serve(kind: Kind, udn: &str, state: &Shared, stream: &TcpStream) {
 }
 
 fn subscribe(service: &'static str, state: &Shared, message: &Message) -> Reply {
-    let mut state = lock(state);
+    let mut state = state.lock();
     let timeout = format!("Second-{}", state.subscription);
     if let Some(sid) = message.header("SID") {
         let Some(subscriber) = state
@@ -607,7 +601,7 @@ fn control(service: &'static str, shared: &Shared, message: &Message) -> Reply {
         return Reply::status(400);
     };
     let action = call.action.clone();
-    let mut state = lock(shared);
+    let mut state = shared.lock();
     state.calls.push(call.clone());
     if call.service != service {
         return refuse(401, "Invalid Action");

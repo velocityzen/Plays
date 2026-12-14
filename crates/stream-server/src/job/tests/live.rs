@@ -21,18 +21,19 @@ fn a_live_stream_hands_over_mp4s_init_segment_before_its_first_segment() {
     }
 }
 
+/// Its time never passing, as a clock never stepped has it, what waits
+/// fails only as the job does.
 #[test]
 fn a_live_job_that_panics_fails_what_waits_on_it_at_once() {
     let (media, _) = tone_in(None);
-    let live = Live::made_by(Arc::new(media), |_, _, _| panic!("made to panic"));
-    let asked = Instant::now();
+    let clock = Clock::stepped(Instant::now());
+    let live = Live::timed_by(Arc::new(media), |_, _, _| panic!("made to panic"), clock);
     let Err(err) = live.window() else {
         panic!("a window of a job that panicked");
     };
     assert!(err.to_string().ends_with("made to panic"), "{err}");
     assert!(live.init().is_err());
     assert!(!lock(&live.state).running, "let go of");
-    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
 }
 
 /// Each segment `media` is cut into live, each holding `most` bytes of

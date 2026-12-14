@@ -1,14 +1,13 @@
 //! A session's own ways with a device: launching the app as it starts,
 //! statuses it can't read, and what was loaded before ours.
 
-use std::time::Duration;
-
+use network::events::wait_for;
 use serde_json::{Value, json};
 
 use super::MOST_BEFORE;
 use crate::fake::{FakeDevice, Kind};
 use crate::proto::{MEDIA, RECEIVER};
-use crate::tests::{casting, ended, film, wait_for_event};
+use crate::tests::{casting, ended, film};
 use crate::*;
 
 #[test]
@@ -43,23 +42,24 @@ fn statuses(statuses: Vec<Value>) -> Value {
 
 #[test]
 fn a_status_it_cant_read_is_passed_over_for_the_rest() {
-    let (fake, _session, mut events) = casting();
+    let (fake, session, mut events) = casting();
     let ours = fake.state().playing.as_ref().unwrap().media_session;
     let paused = json!({"mediaSessionId": ours, "playerState": "PAUSED", "currentTime": 7});
     fake.say(
         MEDIA,
         &statuses(vec![json!({"playerState": "PLAYING"}), paused]),
     );
-    let told = wait_for_event(
+    let told = wait_for(
         &mut events,
-        Duration::from_secs(5),
         |event| matches!(event, Event::Media(status) if status.state == PlayerState::Paused),
     );
     let Some(Event::Media(status)) = told else {
         panic!("the one it reads is told");
     };
     assert_eq!(status.position, 7.0);
-    assert_eq!(ended(&mut events, Duration::from_millis(200)), None);
+    // Nor did the one it can't read end it, by the time it's let go of.
+    drop(session);
+    assert_eq!(ended(&mut events), None);
 }
 
 #[test]
@@ -76,14 +76,14 @@ fn what_was_loaded_long_before_ours_is_another_senders() {
         ])
     };
     fake.say(MEDIA, &playing(first + 1));
-    assert_eq!(
-        ended(&mut events, Duration::from_millis(300)),
-        None,
+    // Answered after what it said, so it's taken in by then.
+    assert!(
+        session.status().is_ok(),
         "one it knows it loaded is passed over"
     );
     fake.say(MEDIA, &playing(first));
     assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
+        ended(&mut events),
         Some(Ended::Replaced),
         "the first, forgotten, is another sender's"
     );

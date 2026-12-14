@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ffmpeg::ffi;
 use ffmpeg_next as ffmpeg;
@@ -164,7 +164,7 @@ impl TextOverlay {
     ) -> Result<Self, String> {
         // Once reading has begun: it can fail at once, as for a file
         // that isn't there.
-        let asked = Instant::now();
+        let asked = text.reading.now();
         let read = text.reading.read_to(f64::MIN, false, FIRST_CUES)?;
         let drawing = &text.drawing;
         Ok(Self {
@@ -173,7 +173,7 @@ impl TextOverlay {
             start,
             queued_to: f64::NEG_INFINITY,
             open: None,
-            patience: FIRST_CUES.saturating_sub(asked.elapsed()),
+            patience: FIRST_CUES.saturating_sub(text.reading.now() - asked),
             queue: CueQueue::default(),
             text_system: WindowTextSystem::new(Arc::clone(&drawing.text_system)),
             fonts: Arc::clone(&drawing.text_system),
@@ -214,12 +214,12 @@ impl TextOverlay {
     }
 
     /// Have the cues read as far as `time`, waiting while there's
-    /// patience left.
+    /// patience left, as the reading's clock has it.
     fn read_to(&mut self, time: f64) {
         if self.read.to >= time {
             return;
         }
-        let asked = Instant::now();
+        let asked = self.reading.now();
         match self.reading.read_to(time, false, self.patience) {
             Ok(read) => self.read = read,
             Err(err) => {
@@ -229,7 +229,7 @@ impl TextOverlay {
             }
         }
         let had = self.patience;
-        self.patience = self.patience.saturating_sub(asked.elapsed());
+        self.patience = self.patience.saturating_sub(self.reading.now() - asked);
         if self.read.to < time && !had.is_zero() && self.patience.is_zero() {
             log::info!("the subtitles are drawn in once they're read");
         }

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::time::Duration;
 
-use network::http::Deadline;
+use network::http::{Deadline, ReadTimeout, WriteTimeout};
 
 use crate::channel::{Keys, Sealed};
 use crate::error::{Error, Result};
@@ -22,13 +22,13 @@ pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 const USER_AGENT: &str = "AirPlay/550.10";
 
-/// A connection, plain or encrypted. Reads from and writes to its TCP
-/// stream end by the deadline last started, which is under the
-/// encryption: a frame is read as one, and each byte of it isn't to have
-/// all the time left afresh.
-pub(crate) enum Link {
-    Plain(Deadline<TcpStream>),
-    Sealed(Sealed<Deadline<TcpStream>>),
+/// A connection, plain or encrypted: over TCP, but in tests. Reads from
+/// and writes to its stream end by the deadline last started, which is
+/// under the encryption: a frame is read as one, and each byte of it
+/// isn't to have all the time left afresh.
+pub(crate) enum Link<S = TcpStream> {
+    Plain(Deadline<S>),
+    Sealed(Sealed<Deadline<S>>),
 }
 
 impl Link {
@@ -44,7 +44,9 @@ impl Link {
             Self::Sealed(sealed) => sealed.get_ref().get_ref(),
         }
     }
+}
 
+impl<S> Link<S> {
     /// What's read from now on is to come `within` from now.
     fn deadline(&mut self, within: Duration) {
         match self {
@@ -54,7 +56,7 @@ impl Link {
     }
 }
 
-impl Read for Link {
+impl<S: Read + ReadTimeout> Read for Link<S> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
             Self::Plain(stream) => stream.read(buf),
@@ -63,7 +65,7 @@ impl Read for Link {
     }
 }
 
-impl Write for Link {
+impl<S: Write + WriteTimeout> Write for Link<S> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             Self::Plain(stream) => stream.write(buf),
@@ -326,7 +328,10 @@ fn turned_away(err: Error) -> Error {
 
 /// Write a request, which is to go whole within `REPLY_TIMEOUT`, and read
 /// what comes back, which is to come whole within it after.
-fn round_trip(link: &mut Link, reader: &mut Reader, request: &[u8]) -> Result<Response> {
+fn round_trip<S>(link: &mut Link<S>, reader: &mut Reader, request: &[u8]) -> Result<Response>
+where
+    S: Read + Write + ReadTimeout + WriteTimeout,
+{
     link.deadline(REPLY_TIMEOUT);
     link.write_all(request)?;
     link.deadline(REPLY_TIMEOUT);

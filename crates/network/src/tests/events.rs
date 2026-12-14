@@ -1,3 +1,4 @@
+use std::sync::mpsc;
 use std::thread;
 
 use super::*;
@@ -81,4 +82,56 @@ fn with_nothing_reading_none_are_sent() {
     drop(receiver);
     assert!(!events.send(1));
     assert!(!events.last(2));
+}
+
+/// A thread waiting for the next is woken as another sends it.
+#[test]
+fn a_wait_is_woken_by_an_event_sent_from_another_thread() {
+    let (events, mut receiver) = events();
+    let (go, going) = mpsc::channel();
+    let sending = thread::spawn(move || {
+        going.recv().unwrap();
+        assert!(events.send("playing"));
+        events
+    });
+    go.send(()).unwrap();
+    assert_eq!(wait(&mut receiver), Some("playing"));
+    drop(sending.join().unwrap());
+}
+
+/// After the last, a wait ends with none; so does one under way as
+/// nothing is left to send them.
+#[test]
+fn a_wait_ends_with_none_after_the_last_or_as_nothing_is_left_to_send() {
+    let (sending, mut receiver) = events();
+    assert!(sending.send(1));
+    assert!(sending.last(2));
+    assert_eq!(wait(&mut receiver), Some(1));
+    assert_eq!(wait(&mut receiver), Some(2));
+    assert_eq!(wait(&mut receiver), None);
+
+    let (events, mut receiver) = events::<u32>();
+    let (go, going) = mpsc::channel();
+    let ending = thread::spawn(move || {
+        going.recv().unwrap();
+        drop(events);
+    });
+    go.send(()).unwrap();
+    assert_eq!(wait(&mut receiver), None, "woken as they end");
+    ending.join().unwrap();
+}
+
+/// Waiting for one lets go of those before it, not after; if it never
+/// comes, the wait ends with the events.
+#[test]
+fn waiting_for_one_lets_go_of_those_before_it_and_ends_with_them() {
+    let (events, mut receiver) = events();
+    for n in 1..=5 {
+        assert!(events.send(n));
+    }
+    assert!(events.last(6));
+    assert_eq!(wait_for(&mut receiver, |&n| n % 2 == 0), Some(2));
+    assert_eq!(wait(&mut receiver), Some(3), "those after it kept");
+    assert_eq!(wait_for(&mut receiver, |&n| n > 6), None);
+    assert_eq!(read(&mut receiver), [0; 0], "all let go of");
 }

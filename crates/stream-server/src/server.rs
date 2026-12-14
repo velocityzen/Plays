@@ -9,7 +9,6 @@ use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, Weak};
 
 use ::hdr::ToneMapping;
@@ -494,8 +493,8 @@ struct CastState {
     /// What it was asked for, to plan the media again by.
     request: CastRequest,
     stop: Arc<AtomicBool>,
-    /// What stops each MPEG-TS stream made, oldest first.
-    streams: Mutex<Vec<Arc<AtomicBool>>>,
+    /// Each MPEG-TS stream made, oldest first, to stop.
+    streams: Mutex<Vec<Arc<job::Stream>>>,
     subtitles: Mutex<Option<Arc<Subtitles>>>,
 }
 
@@ -562,7 +561,7 @@ impl CastState {
     fn close(&self) {
         self.stop.store(true, Ordering::Relaxed);
         for stream in lock(&self.streams).iter() {
-            stream.store(true, Ordering::Relaxed);
+            stream.stop();
         }
         if let Some(subtitles) = &*lock(&self.subtitles) {
             subtitles.stop.store(true, Ordering::Relaxed);
@@ -764,18 +763,22 @@ impl CastState {
         }
     }
 
-    /// What stops a stream about to be made: the cast closing, or
-    /// `MOST_STREAMS` newer ones. A stream that's ended has let go of it.
-    fn new_stream(&self) -> Arc<AtomicBool> {
+    /// A stream about to be made, stopped by the cast closing, or by
+    /// `MOST_STREAMS` newer ones. One that's ended, or that nothing holds,
+    /// is let go of.
+    fn new_stream(&self) -> Arc<job::Stream> {
         let mut streams = lock(&self.streams);
+        let stream = Arc::new(job::Stream::default());
         // Read under the lock: a `close` that's taken it has set this.
-        let stop = Arc::new(AtomicBool::new(self.stop.load(Ordering::Relaxed)));
-        streams.retain(|stream| Arc::strong_count(stream) > 1);
-        if streams.len() >= MOST_STREAMS {
-            streams.remove(0).store(true, Ordering::Relaxed);
+        if self.stop.load(Ordering::Relaxed) {
+            stream.stop();
         }
-        streams.push(Arc::clone(&stop));
-        stop
+        streams.retain(|stream| Arc::strong_count(stream) > 1 && !stream.made());
+        if streams.len() >= MOST_STREAMS {
+            streams.remove(0).stop();
+        }
+        streams.push(Arc::clone(&stream));
+        stream
     }
 
     fn respond_stream(&self, request: &Request) -> Response {
@@ -793,7 +796,7 @@ impl CastState {
             });
         let start = seek.map_or(0.0, |(start, _)| start.max(0.0));
         let body = if request.method == http::Method::Head {
-            Body::Stream(sync_channel(0).1)
+            Body::Stream(job::Chunks::none())
         } else {
             Body::Stream(job::stream(
                 Arc::clone(&self.media),

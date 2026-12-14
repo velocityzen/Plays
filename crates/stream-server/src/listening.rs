@@ -7,8 +7,11 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread::{self, JoinHandle};
+
+use network::clock::Clock;
+use network::sync::Stop;
 
 use crate::Error;
 use crate::http::{self, Handler};
@@ -98,7 +101,7 @@ impl Places {
 pub(crate) struct Listening {
     /// Where, at the port the system picked.
     address: SocketAddr,
-    stop: Arc<AtomicBool>,
+    stop: Arc<Stop>,
     thread: Option<JoinHandle<()>>,
     connections: Arc<http::Connections>,
 }
@@ -112,14 +115,23 @@ impl Listening {
     ) -> Result<Self, Error> {
         let listener = TcpListener::bind(address)?;
         let address = listener.local_addr()?;
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(Stop::default());
         let connections = Arc::new(http::Connections::default());
         let thread = {
             let stop = Arc::clone(&stop);
             let connections = Arc::clone(&connections);
             thread::Builder::new()
                 .name("stream-server".into())
-                .spawn(move || http::serve(listener, handler, admit, connections, stop))?
+                .spawn(move || {
+                    http::serve(
+                        listener,
+                        handler,
+                        admit,
+                        connections,
+                        &stop,
+                        &Clock::system(),
+                    );
+                })?
         };
         log::info!("stream server on {address}");
         Ok(Self {
@@ -133,8 +145,8 @@ impl Listening {
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        // Seen within a tick.
-        self.stop.store(true, Ordering::Relaxed);
+        // Seen at once, waking it where it waits for a connection.
+        self.stop.stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

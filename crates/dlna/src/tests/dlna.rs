@@ -4,35 +4,18 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::thread;
 use std::time::{Duration, Instant};
 
-use network::events::Receiver;
+use network::events::{Receiver, wait, wait_for};
 
 use crate::fake::{FakeRenderer, Kind as Renderer, RENDERING_CONTROL, SOMETHING_ELSE};
 use crate::http::Url;
 use crate::xml::Element;
 use crate::*;
 
-/// How long what a renderer does is waited for, as long as a slow machine
-/// may take.
-const WAIT: Duration = Duration::from_secs(10);
-
-/// The first item `wanted` picks, waited for up to `wait`.
-fn wait_for<T>(items: &mut Receiver<T>, wait: Duration, wanted: impl Fn(&T) -> bool) -> Option<T> {
-    let deadline = Instant::now() + wait;
-    while Instant::now() < deadline {
-        match items.try_recv() {
-            Ok(item) if wanted(&item) => return Some(item),
-            Ok(_) => {}
-            Err(_) => thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    None
-}
-
-fn ended(events: &mut Receiver<Event>, wait: Duration) -> Option<Ended> {
-    match wait_for(events, wait, |event| matches!(event, Event::Ended(_))) {
+/// How the session ended, once it has; none if its events end without.
+fn ended(events: &mut Receiver<Event>) -> Option<Ended> {
+    match wait_for(events, |event| matches!(event, Event::Ended(_))) {
         Some(Event::Ended(why)) => Some(why),
         _ => None,
     }
@@ -41,7 +24,6 @@ fn ended(events: &mut Receiver<Event>, wait: Duration) -> Option<Ended> {
 fn status(events: &mut Receiver<Event>, wanted: impl Fn(&Status) -> bool) -> Option<Status> {
     match wait_for(
         events,
-        WAIT,
         |event| matches!(event, Event::Status(status) if wanted(status)),
     ) {
         Some(Event::Status(status)) => Some(status),
@@ -50,7 +32,7 @@ fn status(events: &mut Receiver<Event>, wanted: impl Fn(&Status) -> bool) -> Opt
 }
 
 fn volume(events: &mut Receiver<Event>, wanted: Volume) -> bool {
-    wait_for(events, WAIT, |event| *event == Event::Volume(wanted)).is_some()
+    wait_for(events, |event| *event == Event::Volume(wanted)).is_some()
 }
 
 fn film() -> Media {
@@ -72,7 +54,7 @@ fn film() -> Media {
 }
 
 /// A session with `renderer`, playing the film.
-fn playing(renderer: Renderer) -> (FakeRenderer, Session, Receiver<Event>) {
+pub(crate) fn playing(renderer: Renderer) -> (FakeRenderer, Session, Receiver<Event>) {
     let fake = FakeRenderer::start(renderer);
     let (session, events) = Session::connect(&fake.device()).unwrap();
     session.load(&film()).unwrap();
@@ -84,7 +66,7 @@ fn playing(renderer: Renderer) -> (FakeRenderer, Session, Receiver<Event>) {
 fn a_renderer_is_found_by_searching_and_lost_when_it_says_byebye() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let (browser, mut found) = Browser::start_at(fake.search_at()).unwrap();
-    let Some(Found::Added(device)) = wait_for(&mut found, WAIT, |_| true) else {
+    let Some(Found::Added(device)) = wait(&mut found) else {
         panic!("found")
     };
     assert_eq!(device, fake.device());
@@ -93,10 +75,7 @@ fn a_renderer_is_found_by_searching_and_lost_when_it_says_byebye() {
     assert!(fake.state().searches >= 1);
 
     fake.byebye(browser.listening_at().unwrap());
-    assert_eq!(
-        wait_for(&mut found, WAIT, |_| true),
-        Some(Found::Removed(device))
-    );
+    assert_eq!(wait(&mut found), Some(Found::Removed(device)));
     assert!(browser.devices().is_empty());
 }
 
@@ -104,7 +83,7 @@ fn a_renderer_is_found_by_searching_and_lost_when_it_says_byebye() {
 fn a_renderer_over_ipv6_is_found_and_heard_from() {
     let fake = FakeRenderer::start_at(Renderer::Tv, (Ipv6Addr::LOCALHOST, 0).into());
     let (browser, mut found) = Browser::start_at(fake.search_at()).unwrap();
-    let Some(Found::Added(device)) = wait_for(&mut found, WAIT, |_| true) else {
+    let Some(Found::Added(device)) = wait(&mut found) else {
         panic!("found by searching")
     };
     assert_eq!(device, fake.device());
@@ -119,13 +98,10 @@ fn a_renderer_over_ipv6_is_found_and_heard_from() {
     );
     let listening = browser.listening_at().unwrap();
     fake.byebye(listening);
-    assert_eq!(
-        wait_for(&mut found, WAIT, |_| true),
-        Some(Found::Removed(device.clone()))
-    );
+    assert_eq!(wait(&mut found), Some(Found::Removed(device.clone())));
     fake.announce(listening);
     assert_eq!(
-        wait_for(&mut found, WAIT, |_| true),
+        wait(&mut found),
         Some(Found::Added(device.clone())),
         "found by its advert"
     );
@@ -162,14 +138,11 @@ fn a_renderer_is_found_by_its_advert_and_lost_when_its_max_age_runs_out() {
     }
     let (browser, mut found) = Browser::start_at(fake.search_at()).unwrap();
     fake.announce(browser.listening_at().unwrap());
-    let Some(Found::Added(device)) = wait_for(&mut found, WAIT, |_| true) else {
+    let Some(Found::Added(device)) = wait(&mut found) else {
         panic!("found by its advert")
     };
     let announced = Instant::now();
-    assert_eq!(
-        wait_for(&mut found, WAIT, |_| true),
-        Some(Found::Removed(device))
-    );
+    assert_eq!(wait(&mut found), Some(Found::Removed(device)));
     assert!(announced.elapsed() > Duration::from_millis(800));
     assert_eq!(fake.state().searches, 0);
 }
@@ -391,9 +364,7 @@ fn notify_from(from: IpAddr, callback: &str, sid: &str, body: &str) {
     )
     .unwrap();
     socket.bind(&SocketAddr::new(from, 0).into()).unwrap();
-    socket
-        .connect_timeout(&to.into(), Duration::from_secs(2))
-        .unwrap();
+    socket.connect(&to.into()).unwrap();
     let mut stream = TcpStream::from(socket);
     let _ = write!(
         stream,
@@ -404,7 +375,7 @@ fn notify_from(from: IpAddr, callback: &str, sid: &str, body: &str) {
         url.authority(),
         body.len()
     );
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    // Till it's answered, or turned away.
     let _ = stream.read_to_end(&mut Vec::new());
 }
 
@@ -420,7 +391,7 @@ fn an_event_from_elsewhere_is_not_heard() {
         muted: false,
     };
     assert!(volume(&mut events, quiet), "asked");
-    let (callback, sid, loud) = {
+    let (callback, sid, loud, half) = {
         let mut state = fake.state();
         let subscriber = state
             .subscribers
@@ -430,13 +401,21 @@ fn an_event_from_elsewhere_is_not_heard() {
             .unwrap();
         state.volume = 90;
         let loud = state.last_change(RENDERING_CONTROL);
+        state.volume = 50;
+        let half = state.last_change(RENDERING_CONTROL);
         state.volume = 20;
-        (subscriber.callback, subscriber.sid, loud)
+        (subscriber.callback, subscriber.sid, loud, half)
     };
-    let heard = Volume {
-        level: 0.9,
-        muted: false,
-    };
+    let (heard, halfway) = (
+        Volume {
+            level: 0.9,
+            muted: false,
+        },
+        Volume {
+            level: 0.5,
+            muted: false,
+        },
+    );
 
     let Some(elsewhere) = elsewhere_on_the_network() else {
         skipped::skip(
@@ -445,13 +424,23 @@ fn an_event_from_elsewhere_is_not_heard() {
         );
         return;
     };
+    let renderer = IpAddr::V4(Ipv4Addr::LOCALHOST);
     notify_from(elsewhere, &callback, &sid, &loud);
-    let not_heard = wait_for(&mut events, Duration::from_secs(2), |event| {
-        *event == Event::Volume(heard)
+    // Events are heard one at a time, in the order they come: one from the
+    // renderer after it is heard after it would be.
+    notify_from(renderer, &callback, &sid, &half);
+    let mut before = Vec::new();
+    let half_heard = wait_for(&mut events, |event| {
+        before.push(event.clone());
+        *event == Event::Volume(halfway)
     });
-    assert!(not_heard.is_none(), "heard from {elsewhere}");
+    assert!(half_heard.is_some(), "the renderer's heard");
+    assert!(
+        !before.contains(&Event::Volume(heard)),
+        "heard from {elsewhere}"
+    );
     // The same from the renderer's address is heard.
-    notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &loud);
+    notify_from(renderer, &callback, &sid, &loud);
     assert!(volume(&mut events, heard));
 }
 
@@ -620,9 +609,8 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
     // that saves: the middle of ten's nine gaps, which a stall or two of
     // the machine's, lengthening one, doesn't move.
     let ten_polls = || {
-        let (polls, start) = (asked(&fake), Instant::now());
+        let polls = asked(&fake);
         assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 10));
-        let took = start.elapsed();
         let state = fake.state();
         let at: Vec<Instant> = state.received("GetPositionInfo")[polls..polls + 10]
             .iter()
@@ -630,15 +618,15 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
             .collect();
         let mut gaps: Vec<Duration> = at.windows(2).map(|two| two[1] - two[0]).collect();
         gaps.sort();
-        (gaps[gaps.len() / 2], took)
+        gaps[gaps.len() / 2]
     };
-    let (usually, _) = ten_polls();
+    let usually = ten_polls();
     let polls = asked(&fake);
     session.poll_every(Some(Duration::from_secs(60)));
     assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
     let often = Duration::from_millis(10);
     session.poll_every(Some(often));
-    let (apart, polled) = ten_polls();
+    let apart = ten_polls();
     assert!(
         apart + (crate::session::POLL - often) / 2 < usually,
         "polls {apart:?} apart, {usually:?} usually"
@@ -649,12 +637,7 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
         let states = state.received("GetTransportInfo").len();
         (state.received("GetPositionInfo").len(), states)
     };
-    // Thirty take three times as long as ten did on this machine, given
-    // twice that, as GitHub's virtual M1 took more than two seconds.
-    let thirty = (polled * 6).max(Duration::from_secs(10));
-    assert!(fake.wait_up_to(thirty, |state| {
-        state.received("GetPositionInfo").len() >= polls + 30
-    }));
+    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 30));
     let (polls, states) = {
         let state = fake.state();
         (
@@ -709,31 +692,6 @@ fn subscriptions_are_renewed_and_ended() {
     assert_eq!(state.unsubscribed, sids);
 }
 
-/// A subscription being renewed as the session ends is ended too, once
-/// the renewal's answered, not left to run on.
-#[test]
-fn a_subscription_being_renewed_as_the_session_ends_is_ended() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    {
-        let mut state = fake.state();
-        state.subscription = 1;
-        state.renew_after = Duration::from_millis(500);
-    }
-    let (session, _events) = Session::connect(&fake.device()).unwrap();
-    assert!(fake.wait_for(|state| state.subscribers.iter().any(|it| it.renewals >= 1)));
-    let sids: Vec<String> = fake
-        .state()
-        .subscribers
-        .iter()
-        .map(|it| it.sid.clone())
-        .collect();
-    drop(session);
-    let mut state = fake.state();
-    assert!(state.subscribers.is_empty(), "{:?}", state.subscribers);
-    state.unsubscribed.sort();
-    assert_eq!(state.unsubscribed, sids);
-}
-
 #[test]
 fn a_subscription_that_cant_be_renewed_is_made_again() {
     let fake = FakeRenderer::start(Renderer::Tv);
@@ -751,10 +709,7 @@ fn a_subscription_that_cant_be_renewed_is_made_again() {
 fn the_session_ends_when_the_renderer_goes_away() {
     let (mut fake, session, mut events) = playing(Renderer::Tv);
     fake.go_away();
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Gone)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Gone));
     assert!(matches!(session.play(), Err(Error::Ended)));
 }
 
@@ -764,10 +719,7 @@ fn the_session_ends_when_something_else_plays() {
     // Its track lags, so only the event tells.
     fake.state().track = Some(film().url);
     fake.play_something_else();
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Replaced)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Replaced));
 }
 
 #[test]
@@ -777,10 +729,7 @@ fn the_session_ends_when_something_else_plays_on_a_speaker_asked() {
         let mut state = fake.state();
         state.uri = SOMETHING_ELSE.into();
     }
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Replaced)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Replaced));
 }
 
 #[test]
@@ -797,12 +746,25 @@ fn what_played_before_isnt_taken_for_something_else() {
     session.load(&film()).unwrap();
     session.play().unwrap();
     // Nor is a track that lags what it was given.
-    fake.state().track = Some(SOMETHING_ELSE.into());
-    assert_eq!(ended(&mut events, Duration::from_millis(300)), None);
+    let lagging = {
+        let mut state = fake.state();
+        state.track = Some(SOMETHING_ELSE.into());
+        state.calls.len()
+    };
     assert!(
-        !fake.state().received("GetMediaInfo").is_empty(),
+        fake.wait_for(|state| state.calls[lagging..]
+            .iter()
+            .any(|call| call.action == "GetMediaInfo")),
         "it was asked"
     );
+    // Where it is, after it was asked, is heard: the session went on.
+    fake.state().position = 7.0;
+    let went_on = wait_for(&mut events, |event| match event {
+        Event::Ended(_) => true,
+        Event::Status(status) => status.position == Some(7.0),
+        Event::Volume(_) => false,
+    });
+    assert!(matches!(went_on, Some(Event::Status(_))), "{went_on:?}");
 }
 
 #[test]
@@ -813,34 +775,6 @@ fn stopping_stops_it_without_news() {
     assert_eq!(state.transport, "STOPPED");
     assert_eq!(state.unsubscribed.len(), 2);
     drop(state);
-    assert_eq!(ended(&mut events, Duration::from_millis(200)), None);
-}
-
-/// However much it says that isn't read, a few events wait at most, and
-/// how the session ended still comes, last.
-#[test]
-fn how_a_session_ended_comes_last_however_much_waits_unread() {
-    let (fake, session, mut events) = playing(Renderer::Tv);
-    for percent in 1..=100 {
-        fake.state().volume = percent;
-        session.volume().unwrap();
-    }
-    fake.play_something_else();
-    let deadline = Instant::now() + WAIT;
-    while !matches!(session.position(), Err(Error::Ended)) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    let mut heard = Vec::new();
-    while !matches!(heard.last(), Some(Event::Ended(_))) && Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(event) => heard.push(event),
-            Err(_) => thread::sleep(Duration::from_millis(10)),
-        }
-    }
-    assert_eq!(heard.last(), Some(&Event::Ended(Ended::Replaced)));
-    assert!(
-        heard.len() <= network::events::MOST_WAITING + 1,
-        "{} waited",
-        heard.len()
-    );
+    // Its events end, once it's stopped, without saying how.
+    assert_eq!(ended(&mut events), None);
 }

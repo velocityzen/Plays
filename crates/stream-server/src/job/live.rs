@@ -7,6 +7,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
 
+use network::clock::Clock;
+
 use network::lock;
 
 use super::pipeline::{Pipeline, read_through};
@@ -37,6 +39,8 @@ pub(crate) struct Live {
     paced: bool,
     state: Mutex<LiveState>,
     changed: Condvar,
+    /// What a request's `WAIT` is timed by.
+    clock: Clock,
 }
 
 #[derive(Default)]
@@ -51,6 +55,9 @@ struct LiveState {
     failure: Option<String>,
     closed: bool,
     stop: Arc<AtomicBool>,
+    /// How many times a request has waited, for the tests to see.
+    #[cfg(test)]
+    waits: usize,
 }
 
 pub(crate) struct LiveSegment {
@@ -71,19 +78,25 @@ impl Live {
     }
 
     fn made_by(media: Arc<Media>, make: MakeLive) -> Arc<Self> {
+        Self::timed_by(media, make, Clock::system())
+    }
+
+    /// Made by `make`, its requests timed by `clock`.
+    fn timed_by(media: Arc<Media>, make: MakeLive, clock: Clock) -> Arc<Self> {
         Arc::new(Self {
             paced: !media.source.is_live(),
             media,
             make,
             state: Mutex::default(),
             changed: Condvar::new(),
+            clock,
         })
     }
 
     /// The segments to list, once there are a couple to start on (a paced
     /// job makes `AHEAD` before any is asked for).
     pub fn window(self: &Arc<Self>) -> Result<LiveWindow, Error> {
-        let deadline = Instant::now() + WAIT;
+        let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
         self.run_if_idle(&mut state);
         loop {
@@ -109,7 +122,7 @@ impl Live {
     }
 
     pub fn init(self: &Arc<Self>) -> Result<Arc<Vec<u8>>, Error> {
-        let deadline = Instant::now() + WAIT;
+        let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
         self.run_if_idle(&mut state);
         loop {
@@ -143,7 +156,7 @@ impl Live {
     }
 
     pub fn segment(self: &Arc<Self>, sequence: usize) -> Result<Arc<Vec<u8>>, Error> {
-        let deadline = Instant::now() + WAIT;
+        let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
         self.run_if_idle(&mut state);
         if sequence >= state.wanted && sequence <= state.next_sequence + REACH {
@@ -173,12 +186,28 @@ impl Live {
         self.changed.notify_all();
     }
 
+    #[cfg_attr(not(test), expect(unused_mut))]
     fn wait<'a>(
         &self,
-        state: MutexGuard<'a, LiveState>,
+        mut state: MutexGuard<'a, LiveState>,
         deadline: Instant,
     ) -> Result<MutexGuard<'a, LiveState>, Error> {
-        wait_until(&self.changed, state, deadline, "the stream took too long")
+        #[cfg(test)]
+        {
+            state.waits += 1;
+        }
+        wait_until(
+            &self.changed,
+            state,
+            (deadline, &self.clock),
+            "the stream took too long",
+        )
+    }
+
+    /// How many times a request has waited.
+    #[cfg(test)]
+    pub(crate) fn waits(&self) -> usize {
+        lock(&self.state).waits
     }
 
     fn run_if_idle(self: &Arc<Self>, state: &mut LiveState) {

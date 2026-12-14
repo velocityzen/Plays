@@ -2,37 +2,31 @@
 //! LOAD and the commands after it, status, and every way a cast ends.
 
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use network::events::Receiver;
+use network::events::{Receiver, wait, wait_for};
 use serde_json::{Value, json};
 
 use crate::fake::{FakeDevice, Kind};
 use crate::proto::{CONNECTION, HEARTBEAT, MEDIA, PLATFORM, RECEIVER};
 use crate::*;
 
-/// The first event `wanted` picks, waited for up to `wait`.
-pub(crate) fn wait_for_event(
-    events: &mut Receiver<Event>,
-    wait: Duration,
-    mut wanted: impl FnMut(&Event) -> bool,
-) -> Option<Event> {
-    let deadline = Instant::now() + wait;
-    while Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(event) if wanted(&event) => return Some(event),
-            Ok(_) => {}
-            Err(_) => thread::sleep(Duration::from_millis(10)),
-        }
-    }
-    None
-}
-
-pub(crate) fn ended(events: &mut Receiver<Event>, wait: Duration) -> Option<Ended> {
-    match wait_for_event(events, wait, |event| matches!(event, Event::Ended(_))) {
+/// How the cast ended, waited for as long as it takes: `None` if its
+/// events end without saying, as when it's stopped or let go of here.
+pub(crate) fn ended(events: &mut Receiver<Event>) -> Option<Ended> {
+    match wait_for(events, |event| matches!(event, Event::Ended(_))) {
         Some(Event::Ended(why)) => Some(why),
         _ => None,
     }
+}
+
+/// The events waiting, read, none waited for.
+fn waiting(events: &mut Receiver<Event>) -> Vec<Event> {
+    let mut read = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        read.push(event);
+    }
+    read
 }
 
 pub(crate) fn film() -> Media {
@@ -82,7 +76,11 @@ fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
     );
     // Well past the silence a cast ends after, the heartbeat keeps it.
     thread::sleep(Duration::from_millis(1500));
-    assert_eq!(ended(&mut events, Duration::ZERO), None);
+    assert!(
+        !waiting(&mut events)
+            .iter()
+            .any(|event| matches!(event, Event::Ended(_)))
+    );
     assert_eq!(session.status().unwrap(), None, "nothing loaded yet");
     assert_eq!(
         session.volume(),
@@ -137,7 +135,7 @@ fn load_carries_the_url_where_to_start_and_the_styled_subtitles() {
     assert_eq!(style["edgeType"], "DROP_SHADOW");
     drop(state);
     assert!(
-        wait_for_event(&mut events, Duration::from_secs(5), |event| {
+        wait_for(&mut events, |event| {
             matches!(event, Event::Media(status) if status.position == 42.5)
         })
         .is_some(),
@@ -208,9 +206,8 @@ fn play_pause_seek_subtitles_and_volume_reach_it() {
 fn what_the_device_says_comes_as_events() {
     let (fake, session, mut events) = casting();
     fake.finish();
-    let finished = wait_for_event(
+    let finished = wait_for(
         &mut events,
-        Duration::from_secs(5),
         |event| matches!(event, Event::Media(status) if status.state == PlayerState::Idle(Some(IdleReason::Finished))),
     );
     let Some(Event::Media(status)) = finished else {
@@ -219,7 +216,7 @@ fn what_the_device_says_comes_as_events() {
     assert_eq!(status.position, 5400.0);
     session.set_volume(0.75).unwrap();
     assert!(
-        wait_for_event(&mut events, Duration::from_secs(5), |event| {
+        wait_for(&mut events, |event| {
             *event
                 == Event::Volume(Volume {
                     level: 0.75,
@@ -245,7 +242,7 @@ fn what_a_message_says_is_one_event_of_its_last_status_once() {
     }
     fake.say(MEDIA, &message(vec![status(901, "PAUSED")]));
     let mut heard = Vec::new();
-    let paused = wait_for_event(&mut events, Duration::from_secs(5), |event| {
+    let paused = wait_for(&mut events, |event| {
         let Event::Media(status) = event else {
             return false;
         };
@@ -281,10 +278,7 @@ fn a_refused_load_says_so() {
 fn the_cast_ends_when_the_device_goes_away() {
     let (fake, session, mut events) = casting();
     fake.go_away();
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Gone)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Gone));
     assert!(matches!(session.play(), Err(Error::Ended)));
 }
 
@@ -292,48 +286,40 @@ fn the_cast_ends_when_the_device_goes_away() {
 fn the_cast_ends_when_the_device_stops_answering() {
     let (fake, _session, mut events) = casting();
     fake.state().silent = true;
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Gone)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Gone));
 }
 
 #[test]
 fn the_cast_ends_when_the_app_closes() {
     let (fake, _session, mut events) = casting();
     fake.close_app();
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Stopped)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Stopped));
 }
 
 #[test]
 fn the_cast_ends_when_another_app_launches() {
     let (fake, _session, mut events) = casting();
     fake.launch_another_app();
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Stopped)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Stopped));
 }
 
 #[test]
 fn the_cast_ends_when_another_sender_plays_something_else() {
     let (fake, _session, mut events) = casting();
     fake.replace();
-    assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
-        Some(Ended::Replaced)
-    );
+    assert_eq!(ended(&mut events), Some(Ended::Replaced));
 }
 
+/// Loading again isn't taken for another sender: what was loaded before
+/// going idle, said before the next answer, doesn't end it, nor anything
+/// said before it's let go of.
 #[test]
 fn loading_again_isnt_taken_for_another_sender() {
     let (_fake, session, mut events) = casting();
     let again = session.load(&film(), &Load::default()).unwrap();
     assert_eq!(session.pause().unwrap().media_session, again.media_session);
-    assert_eq!(ended(&mut events, Duration::from_millis(200)), None);
+    drop(session);
+    assert_eq!(ended(&mut events), None);
 }
 
 #[test]
@@ -348,7 +334,8 @@ fn stopping_closes_the_app_without_news() {
         app.session
     );
     drop(state);
-    assert_eq!(ended(&mut events, Duration::from_millis(200)), None);
+    // Its events end with it, saying nothing of it.
+    assert_eq!(ended(&mut events), None);
 }
 
 #[test]
@@ -391,29 +378,18 @@ fn how_a_cast_ended_comes_last_however_much_waits_unread() {
     for thousandths in 1..=200 {
         fake.say(RECEIVER, &at(f64::from(thousandths) / 1000.0));
     }
-    let taken_in = || {
-        session
-            .volume()
-            .is_some_and(|volume| (volume.level - 0.2).abs() < 1e-6)
-    };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !taken_in() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert!(taken_in(), "every volume taken in, none read");
+    // Answered after all it said, so all of that is taken in by then.
+    session.status().unwrap();
+    let volume = session.volume().unwrap();
+    assert!(
+        (volume.level - 0.2).abs() < 1e-6,
+        "every volume taken in, none read: {volume:?}"
+    );
     fake.close_app();
-    // Read once it's over, none read before to make room.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !matches!(session.status(), Err(Error::Ended)) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    thread::sleep(Duration::from_millis(100));
+    // Nothing more is said but how it ended, so they're read as it ends.
     let mut heard = Vec::new();
-    while !matches!(heard.last(), Some(Event::Ended(_))) && Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(event) => heard.push(event),
-            Err(_) => thread::sleep(Duration::from_millis(10)),
-        }
+    while let Some(event) = wait(&mut events) {
+        heard.push(event);
     }
     assert_eq!(heard.last(), Some(&Event::Ended(Ended::Stopped)));
     assert_eq!(heard.len(), network::events::MOST_WAITING + 1);

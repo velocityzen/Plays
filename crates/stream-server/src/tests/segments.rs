@@ -290,21 +290,29 @@ fn a_job_waits_for_where_its_segment_ends() {
             let reached = known.reach(2, &stop);
             (reached, known.timeline.starts)
         });
-        thread::sleep(Duration::from_millis(150));
-        assert!(!waiting.is_finished(), "waits for the scan");
+        // Waits for the scan, knowing two.
+        cuts.waiting_knowing(2);
         find(&cuts, &[10.0]);
-        thread::sleep(Duration::from_millis(150));
-        assert!(!waiting.is_finished(), "the third's end isn't known");
+        // The third's end isn't known: it waits on, knowing three.
+        cuts.waiting_knowing(3);
+        assert!(!waiting.is_finished());
         find(&cuts, &[15.0]);
         assert_eq!(waiting.join().unwrap(), (true, vec![0.0, 5.0, 10.0, 15.0]));
     });
 
-    // Stopped while it waits, and once all are found.
+    // Stopped while it waits, woken by it; and once all are found.
+    let other = AtomicBool::new(false);
     thread::scope(|scope| {
         let waiting = scope.spawn(|| cuts.known().all(&stop));
-        thread::sleep(Duration::from_millis(100));
-        stop.store(true, Ordering::Relaxed);
+        let others = scope.spawn(|| cuts.known().all(&other));
+        cuts.waiting_knowing(4);
+        cuts.stop(&stop);
         assert!(!waiting.join().unwrap());
+        // Another job's stop leaves it waiting.
+        assert!(!others.is_finished(), "stopped by another's stop");
+        assert!(!other.load(Ordering::Relaxed));
+        cuts.stop(&other);
+        assert!(!others.join().unwrap());
     });
     assert!(!known.reach(5, &stop), "stopped");
     cuts.finish(17.0);
@@ -339,43 +347,32 @@ fn the_longest_at_first_is_found_as_far_as_a_scan_reads_or_too_long() {
     assert!(longest > 5.0, "{longest}");
 
     // A scan still reading, its segments five seconds long: as far as
-    // it's read, the one it's in, and one too long. What it finds within
-    // `wait`, as late as the machine has it look; none while it waits for
-    // more of the scan.
-    let at_first = |cuts: &Cuts, read: f64, wait: Duration| {
-        lock(&cuts.found).read = read;
-        let cancel = AtomicBool::new(false);
-        thread::scope(|scope| {
-            let looking = scope.spawn(|| cuts.longest_at_first(&cancel));
-            let start = Instant::now();
-            while !looking.is_finished() && start.elapsed() < wait {
-                thread::sleep(Duration::from_millis(5));
-            }
-            let finished = looking.is_finished();
-            cancel.store(true, Ordering::Relaxed);
-            let longest = looking.join().unwrap();
-            finished.then_some(longest)
-        })
+    // it's read, the one it's in, and one too long. What's known once it's
+    // read to `read`; none while it's to read on, unless called off.
+    let at_first = |cuts: &Cuts, read: f64, called_off: bool| {
+        let mut found = lock(&cuts.found);
+        found.read = read;
+        cuts.longest_known(&found, called_off)
     };
-    let (waits, finds) = (Duration::from_millis(100), Duration::from_secs(10));
     let starts: Vec<f64> = (0..10).map(|n| f64::from(n) * 5.0).collect();
     let cuts = growing(&starts);
     assert_eq!(
-        at_first(&cuts, 49.0, waits),
+        at_first(&cuts, 49.0, false),
         None,
         "read too little of the file"
     );
-    assert_eq!(at_first(&cuts, 50.0, finds), Some(5.0), "read far enough");
+    assert_eq!(at_first(&cuts, 49.0, true), Some(5.0), "called off");
+    assert_eq!(at_first(&cuts, 50.0, false), Some(5.0), "read far enough");
     let cuts = growing(&[0.0, 5.0]);
     assert_eq!(
-        at_first(&cuts, 30.0, waits),
+        at_first(&cuts, 30.0, false),
         None,
         "the one it's in long enough"
     );
-    assert_eq!(at_first(&cuts, 31.0, finds), Some(26.0), "then too long");
+    assert_eq!(at_first(&cuts, 31.0, false), Some(26.0), "then too long");
     let cuts = growing(&[0.0, 30.0]);
     assert_eq!(
-        at_first(&cuts, 31.0, finds),
+        at_first(&cuts, 31.0, false),
         Some(30.0),
         "one found too long"
     );
@@ -383,6 +380,28 @@ fn the_longest_at_first_is_found_as_far_as_a_scan_reads_or_too_long() {
     let cancel = AtomicBool::new(true);
     let cuts = growing(&[0.0]);
     assert_eq!(cuts.longest_at_first(&cancel), 0.0, "called off");
+}
+
+/// One asked for the longest at first waits while the scan is to read
+/// on, and is woken once it's read far enough.
+#[test]
+fn the_longest_at_first_is_waited_for_till_its_read() {
+    let starts: Vec<f64> = (0..10).map(|n| f64::from(n) * 5.0).collect();
+    let cuts = growing(&starts);
+    lock(&cuts.found).read = 49.0;
+    let not = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let looking = scope.spawn(|| cuts.longest_at_first(&not));
+        let mut found = lock(&cuts.found);
+        while found.looked == 0 {
+            found = crate::sync::wait(&cuts.changed, found);
+        }
+        assert!(!looking.is_finished(), "read too little of the file");
+        found.read = 50.0;
+        cuts.changed.notify_all();
+        drop(found);
+        assert_eq!(looking.join().unwrap(), 5.0);
+    });
 }
 
 /// A host that takes requests and sends nothing back, and a source on
@@ -461,23 +480,8 @@ fn the_longest_at_first_is_known_once_a_scan_has_read_far_enough_of_a_file_still
     // seven seconds of it.
     let cuts = Cuts::scan(&source, &info, 0, 0.5);
     let mut held = send_part(&host, "clip-no-duration.mkv", 24_000);
-    // Called off after five seconds, if it's still waiting.
-    let cancel = AtomicBool::new(false);
-    let (longest, took) = thread::scope(|scope| {
-        scope.spawn(|| {
-            let asked = Instant::now();
-            while !cancel.load(Ordering::Relaxed) && asked.elapsed() < Duration::from_secs(5) {
-                thread::sleep(Duration::from_millis(10));
-            }
-            cancel.store(true, Ordering::Relaxed);
-        });
-        let asked = Instant::now();
-        let longest = cuts.longest_at_first(&cancel);
-        let took = asked.elapsed();
-        cancel.store(true, Ordering::Relaxed);
-        (longest, took)
-    });
-    assert!(took < Duration::from_secs(4), "waited for the rest");
+    // Never called off: waiting for the rest, it waits on.
+    let longest = cuts.longest_at_first(&AtomicBool::new(false));
     assert_eq!(longest, 1.0);
     let read = lock(&cuts.found).read;
     assert!((5.0..=7.2).contains(&read), "read to {read}");

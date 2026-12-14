@@ -35,8 +35,8 @@ pub(crate) const LONGEST_COPIED: f64 = 5.0;
 /// How much of a file a scan reads, in segment lengths, before its
 /// keyframes are taken as close enough to copy the video.
 const LOOKED_AT: f64 = 10.0;
-/// How long a wait for a scan goes before it looks whether it's been
-/// stopped.
+/// How long a wait for a scan to read far enough goes before it looks
+/// whether it's been called off: what calls it off can't wake it.
 const LOOK: Duration = Duration::from_millis(50);
 
 /// Which timestamp a keyframe is known by: MP4's index holds decoding
@@ -247,6 +247,13 @@ struct Found {
     done: bool,
     /// When the video the scan read last shows, in seconds.
     read: f64,
+    /// How many each job waiting for more knows, for the tests to see.
+    #[cfg(test)]
+    waiting: Vec<usize>,
+    /// How many times one asked for the longest at first waited, for the
+    /// tests to see.
+    #[cfg(test)]
+    looked: usize,
 }
 
 impl Found {
@@ -273,6 +280,10 @@ impl Cuts {
                 read: start,
                 timeline,
                 done,
+                #[cfg(test)]
+                waiting: Vec::new(),
+                #[cfg(test)]
+                looked: 0,
             }),
             changed: Condvar::new(),
             scanned,
@@ -337,6 +348,15 @@ impl Cuts {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    /// Stop a job that's given `stop`, waking it where it waits for the
+    /// scan.
+    pub fn stop(&self, stop: &AtomicBool) {
+        // Set under the lock it's looked at under before a job waits.
+        let _found = lock(&self.found);
+        stop.store(true, Ordering::Relaxed);
+        self.changed.notify_all();
+    }
+
     /// The segments playlists list, as far as they're known.
     pub fn listed(&self) -> usize {
         lock(&self.found).listed()
@@ -372,20 +392,30 @@ impl Cuts {
     pub fn longest_at_first(&self, cancel: &AtomicBool) -> f64 {
         let mut found = lock(&self.found);
         loop {
-            let timeline = &found.timeline;
-            if found.done {
-                return timeline.longest();
-            }
-            let open = timeline.starts.last().map_or(0.0, |last| found.read - last);
-            let longest = timeline.longest().max(open);
-            if longest > self.target * LONGEST_COPIED
-                || found.read - self.start >= self.target * LOOKED_AT
-                || cancel.load(Ordering::Relaxed)
-            {
+            if let Some(longest) = self.longest_known(&found, cancel.load(Ordering::Relaxed)) {
                 return longest;
+            }
+            #[cfg(test)]
+            {
+                found.looked += 1;
+                self.changed.notify_all();
             }
             found = sync::wait_timeout(&self.changed, found, LOOK);
         }
+    }
+
+    /// The longest segment at first, once `found` has it or it's
+    /// `called_off`: none while the scan is to read on.
+    fn longest_known(&self, found: &Found, called_off: bool) -> Option<f64> {
+        let timeline = &found.timeline;
+        if found.done {
+            return Some(timeline.longest());
+        }
+        let open = timeline.starts.last().map_or(0.0, |last| found.read - last);
+        let longest = timeline.longest().max(open);
+        let known = longest > self.target * LONGEST_COPIED
+            || found.read - self.start >= self.target * LOOKED_AT;
+        (known || called_off).then_some(longest)
     }
 
     /// A copy of those found so far, for a job.
@@ -414,6 +444,24 @@ impl Cuts {
         found.done = done;
         self.changed.notify_all();
     }
+
+    /// Once a job waits for more of them, knowing `known`, however long
+    /// that takes.
+    pub(crate) fn waiting_knowing(&self, known: usize) {
+        let mut found = lock(&self.found);
+        while !found.waiting.contains(&known) {
+            found = sync::wait(&self.changed, found);
+        }
+    }
+
+    /// Wait till a job given `stop` is stopped, as a job waiting for the
+    /// scan is woken by it.
+    pub(crate) fn wait_stopped(&self, stop: &AtomicBool) {
+        let mut found = lock(&self.found);
+        while !stop.load(Ordering::Relaxed) {
+            found = sync::wait(&self.changed, found);
+        }
+    }
 }
 
 impl Drop for Cuts {
@@ -433,37 +481,54 @@ pub(crate) struct Known<'a> {
 impl Known<'_> {
     /// Whether where segment `segment` ends is known, as the next one's
     /// start or with all found, waiting for the scan to find it: false if
-    /// `stop` is set first.
+    /// stopped first, by `Cuts::stop` with `stop`.
     pub fn reach(&mut self, segment: usize, stop: &AtomicBool) -> bool {
         self.until(stop, |known| known.timeline.len() > segment + 1)
     }
 
-    /// Whether all are found, waiting for them: false if `stop` is set
-    /// first.
+    /// Whether all are found, waiting for them: false if stopped first, by
+    /// `Cuts::stop` with `stop`.
     pub fn all(&mut self, stop: &AtomicBool) -> bool {
         self.until(stop, |_| false)
     }
 
     /// Whether all are found or it's `enough`, waiting for more till
-    /// then: false if `stop` is set first.
+    /// then: false if stopped first.
     fn until(&mut self, stop: &AtomicBool, enough: impl Fn(&Self) -> bool) -> bool {
         while !self.done && !enough(self) {
             if stop.load(Ordering::Relaxed) {
                 return false;
             }
-            self.wait();
+            self.wait(stop);
         }
         true
     }
 
-    /// Take those found since, waiting a moment for more.
-    fn wait(&mut self) {
+    /// Take those found since, waiting for more if there are none, till
+    /// stopped.
+    fn wait(&mut self, stop: &AtomicBool) {
         let cuts = self.cuts;
-        let mut found = lock(&cuts.found);
-        if !found.done && found.timeline.len() == self.timeline.len() {
-            found = sync::wait_timeout(&cuts.changed, found, LOOK);
-        }
         let known = self.timeline.len();
+        // `stop` is looked at under the lock `Cuts::stop` sets it under:
+        // stopped after it looks, the job is woken.
+        let more = |found: &Found| {
+            found.done || found.timeline.len() != known || stop.load(Ordering::Relaxed)
+        };
+        let mut found = lock(&cuts.found);
+        if !more(&found) {
+            #[cfg(test)]
+            {
+                found.waiting.push(known);
+                cuts.changed.notify_all();
+            }
+            while !more(&found) {
+                found = sync::wait(&cuts.changed, found);
+            }
+            #[cfg(test)]
+            if let Some(at) = found.waiting.iter().position(|&n| n == known) {
+                found.waiting.swap_remove(at);
+            }
+        }
         let now = &found.timeline;
         if found.done {
             self.timeline = now.clone();

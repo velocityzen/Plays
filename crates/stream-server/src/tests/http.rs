@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::*;
 
 #[test]
@@ -55,9 +57,6 @@ fn a_byte_range_that_isnt_one_is_ignored() {
 /// What a server answers `request` with: its status, head and body.
 fn asked(address: std::net::SocketAddr, request: &str) -> (u16, String, Vec<u8>) {
     let mut stream = TcpStream::connect(address).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
     stream.write_all(request.as_bytes()).unwrap();
     let mut all = Vec::new();
     stream.read_to_end(&mut all).unwrap();
@@ -156,14 +155,20 @@ fn a_head_too_long_is_refused_before_it_is_all_read() {
     assert!(request.unwrap(), "a head as long as it may be is read");
 }
 
-/// A server on this computer answering every request with 200.
-fn server() -> std::net::SocketAddr {
-    serving(Arc::new(|_: &Request| Response::status(200))).0
+/// A server on this computer answering every request with 200, and its
+/// connections, timed by `clock`.
+fn server(clock: Clock) -> (std::net::SocketAddr, Arc<Connections>) {
+    serving_by(Arc::new(|_: &Request| Response::status(200)), clock)
 }
 
 /// A server on this computer answering every request as `handler` does,
 /// and its connections.
 fn serving(handler: Handler) -> (std::net::SocketAddr, Arc<Connections>) {
+    serving_by(handler, Clock::system())
+}
+
+/// As `serving`, its requests timed by `clock`.
+fn serving_by(handler: Handler, clock: Clock) -> (std::net::SocketAddr, Arc<Connections>) {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
     let connections = Arc::<Connections>::default();
@@ -175,7 +180,8 @@ fn serving(handler: Handler) -> (std::net::SocketAddr, Arc<Connections>) {
                 handler,
                 |_| true,
                 connections,
-                Arc::new(AtomicBool::new(false)),
+                &Stop::default(),
+                &clock,
             )
         }
     });
@@ -185,9 +191,6 @@ fn serving(handler: Handler) -> (std::net::SocketAddr, Arc<Connections>) {
 /// Whether a request on `stream` is answered, rather than the
 /// connection closed.
 fn answered(mut stream: TcpStream) -> bool {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
     let asked = stream.write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
     let mut response = Vec::new();
     let _ = stream.read_to_end(&mut response);
@@ -198,7 +201,7 @@ fn answered(mut stream: TcpStream) -> bool {
 /// once one of its own closes, it's served again.
 #[test]
 fn connections_past_the_most_served_at_once_are_closed() {
-    let address = server();
+    let (address, connections) = server(Clock::system());
     let open: Vec<_> = (0..MAX_PER_PEER)
         .map(|_| TcpStream::connect(address).unwrap())
         .collect();
@@ -206,13 +209,11 @@ fn connections_past_the_most_served_at_once_are_closed() {
         !answered(TcpStream::connect(address).unwrap()),
         "one too many is closed"
     );
+    assert_eq!(connections.len(), MAX_PER_PEER);
     // Their threads see them closed, and give their places back.
     drop(open);
-    let start = Instant::now();
-    while !answered(TcpStream::connect(address).unwrap()) {
-        assert!(start.elapsed() < IDLE * 5, "no place came free");
-        thread::sleep(Duration::from_millis(20));
-    }
+    connections.wait_for(0);
+    assert!(answered(TcpStream::connect(address).unwrap()));
 }
 
 /// A connection to this computer's server, and the server's end of it.
@@ -255,37 +256,55 @@ fn one_device_takes_no_more_than_its_share_of_the_connections() {
     assert!(take(device(1)).is_some(), "its own given back");
 }
 
+/// A connection to `address`, once the server has taken it and started
+/// the time its first request has.
+fn taken(address: std::net::SocketAddr, connections: &Connections, open: usize) -> TcpStream {
+    let stream = TcpStream::connect(address).unwrap();
+    connections.wait_for(open);
+    stream
+}
+
+/// Send `bytes` a byte at a time, the clock stepped `every` after each.
+fn trickle(stream: &mut TcpStream, bytes: &[u8], clock: &Clock, every: Duration) {
+    for byte in bytes {
+        stream.write_all(&[*byte]).unwrap();
+        clock.step(every);
+    }
+}
+
+/// Whether the server closed `stream`: none of it read, the read
+/// waiting as long as it takes.
+fn closed(stream: &mut TcpStream) -> bool {
+    match stream.read(&mut [0; 64]) {
+        Ok(n) => n == 0,
+        Err(err) => err.kind() == io::ErrorKind::ConnectionReset,
+    }
+}
+
+/// A head sent a byte at a time takes no longer than a whole one may:
+/// one done within the time is answered, and one still coming once it's
+/// past is closed, each byte coming well within it.
 #[test]
 fn a_head_sent_a_byte_at_a_time_takes_no_longer_than_a_whole_one_may() {
-    let address = server();
-    let stream = TcpStream::connect(address).unwrap();
-    let mut writer = stream.try_clone().unwrap();
-    // Each byte comes well within the time a read waits.
-    thread::spawn(move || {
-        let head = b"GET / HTTP/1.1\r\nX-Slow: ".iter();
-        for byte in head.chain(std::iter::repeat(&b'a')).take(40) {
-            if writer.write_all(&[*byte]).is_err() {
-                break;
-            }
-            thread::sleep(IDLE / 4);
-        }
-    });
-    let start = Instant::now();
-    let mut reader = stream;
-    reader.set_read_timeout(Some(IDLE * 5)).unwrap();
-    let closed = match reader.read(&mut [0; 64]) {
-        Ok(n) => n == 0,
-        Err(err) => !matches!(
-            err.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-        ),
-    };
-    assert!(closed, "still open after {:?}", start.elapsed());
-    assert!(
-        start.elapsed() < IDLE * 2,
-        "closed after {:?}",
-        start.elapsed()
-    );
+    let clock = Clock::stepped(Instant::now());
+    let (address, connections) = server(clock.clone());
+    let head = b"GET / HTTP/1.1\r\nConnection: close\r\nX-Slow: ";
+
+    let mut done = taken(address, &connections, 1);
+    trickle(&mut done, head, &clock, IDLE / 100);
+    clock.step(IDLE / 2);
+    done.write_all(b"aaa\r\n\r\n").unwrap();
+    let mut answer = Vec::new();
+    done.read_to_end(&mut answer).unwrap();
+    assert!(answer.starts_with(b"HTTP/1.1 200"), "answered within it");
+    connections.wait_for(0);
+
+    let mut slow = taken(address, &connections, 1);
+    trickle(&mut slow, head, &clock, IDLE / 100);
+    clock.step(IDLE - IDLE / 100 * head.len() as u32);
+    // Woken by the next, past its time.
+    slow.write_all(b"a").unwrap();
+    assert!(closed(&mut slow), "closed once its time is over");
 }
 
 /// A connection closed as its peer is no longer served stops what it was
@@ -298,10 +317,6 @@ fn a_connection_closed_sends_no_more() {
         Response::bytes("video/mp4", Arc::clone(&body))
     }));
     let mut fetching = TcpStream::connect(address).unwrap();
-    // Before it's closed: macOS takes no options on a socket reset.
-    fetching
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
     fetching.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
     // Its answer has started; the rest waits on this end, reading none.
     let mut status = [0; 12];
@@ -326,9 +341,39 @@ fn a_connection_closed_sends_no_more() {
         "{read:?}"
     );
     assert!(sent.len() < LONG, "all sent");
-    let start = Instant::now();
-    while connections.len() > 0 {
-        assert!(start.elapsed() < Duration::from_secs(5), "its place kept");
-        thread::sleep(Duration::from_millis(20));
-    }
+    // Its place given back, or this waits on.
+    connections.wait_for(0);
+}
+
+/// Told to stop, the server stops at once, with no connection to wake
+/// it, and takes none after.
+#[test]
+fn a_server_told_to_stop_stops_at_once() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = Arc::new(Stop::default());
+    let connections = Arc::<Connections>::default();
+    let serving = thread::spawn({
+        let (stop, connections) = (Arc::clone(&stop), Arc::clone(&connections));
+        let handler: Handler = Arc::new(|_: &Request| Response::status(200));
+        move || {
+            serve(
+                listener,
+                handler,
+                |_| true,
+                connections,
+                &stop,
+                &Clock::system(),
+            )
+        }
+    });
+    // Serving till then.
+    assert!(answered(TcpStream::connect(address).unwrap()));
+    stop.stop();
+    serving.join().unwrap();
+    assert!(
+        TcpStream::connect(address).is_err(),
+        "nothing listens after"
+    );
+    assert_eq!(connections.len(), 0);
 }

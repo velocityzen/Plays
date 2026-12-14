@@ -51,14 +51,9 @@ fn what_comes_after_the_other_side_closes_is_dropped() {
     });
     let (_channel, mut incoming) = Channel::connect(&[address]).expect("a connection");
     let _tcp = wrote.recv().expect("the burst written");
-    let (read, reads) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = read.send(incoming.next().map_err(|err| err.to_string()));
-        let _ = read.send(incoming.next().map_err(|err| err.to_string()));
-    });
-    let wait = Duration::from_secs(5);
-    assert_eq!(reads.recv_timeout(wait), Ok(Ok(Some(ping))));
-    assert_eq!(reads.recv_timeout(wait), Ok(Ok(None)));
+    let mut next = || incoming.next().map_err(|err| err.to_string());
+    assert_eq!(next(), Ok(Some(ping)));
+    assert_eq!(next(), Ok(None));
 }
 
 #[test]
@@ -84,139 +79,131 @@ fn a_device_that_takes_nothing_more_is_given_up_on() {
         HEARTBEAT,
         &json!({"type": "PING", "padding": padding}),
     );
-    let (sent, sends) = mpsc::channel();
-    thread::spawn(move || {
-        // Far more than the sockets between hold.
-        for _ in 0..4000 {
-            if channel.send(&big).is_err() {
-                let _ = sent.send(true);
-                return;
-            }
-        }
-        let _ = sent.send(false);
-    });
-    assert_eq!(
-        sends.recv_timeout(Duration::from_secs(10)),
-        Ok(true),
-        "a write gave up"
-    );
-    let (read, reads) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = read.send(matches!(incoming.next(), Ok(None) | Err(_)));
-    });
-    assert_eq!(
-        reads.recv_timeout(Duration::from_secs(5)),
-        Ok(true),
+    // Far more than the sockets between hold.
+    let gave_up = (0..4000).any(|_| channel.send(&big).is_err());
+    assert!(gave_up, "a write gave up");
+    assert!(
+        matches!(incoming.next(), Ok(None) | Err(_)),
         "the reading half ended"
     );
 }
 
+/// What the device says is read while a send waits for it to take more:
+/// one held once it's sealed, as by a device that takes nothing, doesn't
+/// hold up the reading half.
 #[test]
 fn what_a_device_says_is_read_while_a_send_waits_for_it_to_take_more() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
     let address = listener.local_addr().expect("its address");
     let ping = CastMessage::json(PLATFORM, "sender-0", HEARTBEAT, &json!({"type": "PING"}));
     let sent = ping.clone();
-    let (shaken, hands) = mpsc::channel();
     let (say, said) = mpsc::channel::<()>();
-    thread::spawn(move || {
+    let device = thread::spawn(move || {
         let (mut tcp, _) = listener.accept().expect("the sender");
         let mut tls = ServerConnection::new(server_config()).expect("TLS");
         while tls.is_handshaking() {
             tls.complete_io(&mut tcp).expect("the handshake");
         }
-        shaken.send(()).expect("the test");
-        // Read nothing more, but say something once told to.
+        // Say something once told to, and keep the connection till the
+        // test is over.
         said.recv().expect("the test");
         tls.writer().write_all(&sent.frame()).expect("the message");
         while tls.wants_write() {
             tls.write_tls(&mut tcp).expect("the records");
         }
-        thread::sleep(Duration::from_secs(5));
+        let _ = said.recv();
     });
     let (channel, mut incoming) = Channel::connect(&[address]).expect("a connection");
-    hands.recv().expect("the handshake");
-    let padding = "x".repeat(60_000);
-    let big = CastMessage::json(
-        "sender-0",
-        PLATFORM,
-        HEARTBEAT,
-        &json!({"type": "PING", "padding": padding}),
-    );
-    thread::spawn(move || {
-        // Far more than the sockets between hold, till one gives up.
-        for _ in 0..4000 {
-            if channel.send(&big).is_err() {
-                return;
-            }
-        }
-    });
-    // Long enough for the sockets to fill, but not for a write to give up.
-    thread::sleep(WRITE_TIMEOUT / 5);
-    let (read, reads) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = read.send(incoming.next().map_err(|err| err.to_string()));
-    });
-    let told = Instant::now();
+    let channel = Arc::new(channel);
+    channel.held.lock().held = true;
+    let pong = CastMessage::json("sender-0", PLATFORM, HEARTBEAT, &json!({"type": "PONG"}));
+    let sending = {
+        let channel = Arc::clone(&channel);
+        thread::spawn(move || channel.send(&pong).is_ok())
+    };
+    channel.held.wait_until(|held| held.waiting == 1);
     say.send(()).expect("the device");
     assert_eq!(
-        reads.recv_timeout(Duration::from_secs(5)),
-        Ok(Ok(Some(ping)))
+        incoming.next().map_err(|err| err.to_string()),
+        Ok(Some(ping)),
+        "read while the send waits"
     );
-    assert!(
-        told.elapsed() < WRITE_TIMEOUT / 2,
-        "read in {:?}, not after the send gave up",
-        told.elapsed()
-    );
+    channel.held.lock().held = false;
+    assert!(sending.join().unwrap(), "sent once let go");
+    drop(say);
+    device.join().expect("the device");
 }
 
 /// A device that sends its side of the handshake a byte at a time, each
 /// well within the time a read may wait, is given up on once the whole
-/// handshake has taken as long as it may; one that shakes hands in time,
-/// if slowly, is connected to, writes waiting as long as they may after
-/// and reads as long as it takes.
+/// handshake has taken as long as it may; the test steps the clock it's
+/// timed by.
 #[test]
 fn a_device_shaking_hands_a_byte_at_a_time_is_given_up_on_in_time() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
     let address = listener.local_addr().expect("its address");
-    let (done, finished) = mpsc::channel::<()>();
+    let clock = Clock::stepped(Instant::now());
+    let (heard, hello) = mpsc::channel();
+    let (byte, bytes) = mpsc::channel::<()>();
     thread::spawn(move || {
         let (mut tcp, _) = listener.accept().expect("the sender");
         let mut hello = [0; 512];
         let _ = tcp.read(&mut hello);
-        // A handshake record of 16 KB, said to come, and then a byte of it
-        // every so often, for longer than the handshake may take.
+        // A handshake record of 16 KB, said to come, then a byte of it
+        // each time the test says.
         let _ = tcp.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]);
-        for _ in 0..60 {
-            if tcp.write_all(&[0]).is_err() || finished.try_recv().is_ok() {
+        heard.send(()).expect("the test");
+        while bytes.recv().is_ok() {
+            if tcp.write_all(&[0]).is_err() {
                 break;
             }
-            thread::sleep(HANDSHAKE_TIMEOUT / 10);
         }
     });
-    let start = Instant::now();
-    let shaken = Channel::connect(&[address]);
-    let took = start.elapsed();
-    let _ = done.send(());
-    let err = shaken.err().expect("given up on");
+    let connecting = {
+        let clock = clock.clone();
+        thread::spawn(move || Channel::connect_timed_by(&[address], &clock).err())
+    };
+    hello.recv().expect("its hello");
+    // Five bytes a tenth of the time apart, then one as the time's up,
+    // after which it reads no more.
+    for _ in 0..5 {
+        clock.step(HANDSHAKE_TIMEOUT / 10);
+        byte.send(()).expect("the device");
+    }
+    clock.step(HANDSHAKE_TIMEOUT / 2);
+    byte.send(()).expect("the device");
+    let err = connecting.join().unwrap().expect("given up on");
     assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
-    assert!(
-        took >= HANDSHAKE_TIMEOUT && took < HANDSHAKE_TIMEOUT * 3,
-        "{took:?}"
-    );
+}
 
+/// A device that shakes hands in time, if slowly, is connected to: writes
+/// then wait as long as they may, and reads as long as it takes.
+#[test]
+fn a_device_shaking_hands_slowly_but_in_time_is_connected_to() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
     let address = listener.local_addr().expect("its address");
-    thread::spawn(move || {
+    let clock = Clock::stepped(Instant::now());
+    let (go, going) = mpsc::channel::<()>();
+    let device = thread::spawn(move || {
         let (mut tcp, _) = listener.accept().expect("the sender");
-        thread::sleep(HANDSHAKE_TIMEOUT * 3 / 5);
+        // Once most of the time it may take has gone.
+        going.recv().expect("the test");
         let mut tls = ServerConnection::new(server_config()).expect("TLS");
         while tls.is_handshaking() {
             tls.complete_io(&mut tcp).expect("the handshake");
         }
-        thread::sleep(HANDSHAKE_TIMEOUT * 2);
+        // Kept till the test is over.
+        let _ = going.recv();
     });
-    let (channel, incoming) = Channel::connect(&[address]).expect("in time, if slowly");
+    let connecting = {
+        let clock = clock.clone();
+        thread::spawn(move || Channel::connect_timed_by(&[address], &clock))
+    };
+    clock.step(HANDSHAKE_TIMEOUT * 3 / 5);
+    go.send(()).expect("the device");
+    let (channel, incoming) = connecting.join().unwrap().expect("in time, if slowly");
     assert_eq!(channel.tcp.write_timeout().unwrap(), Some(WRITE_TIMEOUT));
     assert_eq!(incoming.tcp.read_timeout().unwrap(), None);
+    drop(go);
+    device.join().expect("the device");
 }

@@ -1,32 +1,18 @@
 # The test files that still wait on the clock, each with how many timers
 # it has. A count only goes down, and a line goes once its file has none.
 # crates/test-timers/src/lib.rs says what a timer is.
-crates/airplay/src/fake.rs 12
-crates/airplay/src/tests/airplay.rs 8
-crates/airplay/src/tests/connection.rs 6
-crates/chromecast/src/fake.rs 4
-crates/chromecast/src/tests/channel.rs 13
-crates/chromecast/src/tests/chromecast.rs 10
-crates/dlna/src/fake.rs 6
-crates/dlna/src/tests/dlna.rs 12
-crates/dlna/src/tests/http.rs 2
-crates/dlna/src/tests/session.rs 2
-crates/network/src/tests/http.rs 4
-crates/network/src/tests/network.rs 3
+crates/airplay/src/tests/airplay.rs 1
+crates/chromecast/src/tests/chromecast.rs 1
+crates/dlna/src/fake.rs 1
+crates/dlna/src/tests/dlna.rs 3
 crates/screen-bench/src/tests/usage+macos.rs 1
-crates/stream-server/src/job/tests/live.rs 2
-crates/stream-server/src/job/tests/stream.rs 7
-crates/stream-server/src/job/tests/vod.rs 13
 crates/stream-server/src/testing.rs 2
-crates/stream-server/src/tests/http.rs 12
 crates/stream-server/src/tests/hvcc.rs 2
 crates/stream-server/src/tests/listening.rs 2
-crates/stream-server/src/tests/segments.rs 10
-crates/stream-server/src/tests/server.rs 14
+crates/stream-server/src/tests/segments.rs 2
+crates/stream-server/src/tests/server.rs 4
 crates/stream-server/src/tests/stream_server.rs 2
-crates/stream-server/src/tests/subtitles.rs 7
 crates/stream-server/src/tests/sync.rs 1
-crates/stream-server/src/tests/text.rs 7
 crates/test-timers/src/tests/test_timers.rs 10
 src/api/socket/tests/client.rs 3
 src/api/socket/tests/server.rs 11

@@ -7,8 +7,11 @@ use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use network::clock::Clock;
 use network::http::Deadline;
 use network::lock;
+#[cfg(test)]
+use network::sync::Watched;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -19,10 +22,7 @@ use crate::proto::{self, CastMessage};
 /// How long each address has to take the connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long the whole handshake may take, however the device sends it.
-#[cfg(not(test))]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(test)]
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long a write waits for the device to take it: one that takes
 /// nothing for that long is gone.
 #[cfg(not(test))]
@@ -119,6 +119,18 @@ pub(crate) struct Channel {
     /// Held while records are sealed and sent, which keeps them in order.
     writing: Arc<Mutex<()>>,
     tcp: TcpStream,
+    /// Sends held once sealed, as a device taking nothing holds them, while
+    /// a test says.
+    #[cfg(test)]
+    held: Watched<Held>,
+}
+
+/// Whether a test holds sends once they're sealed, and how many wait.
+#[cfg(test)]
+#[derive(Default)]
+struct Held {
+    held: bool,
+    waiting: usize,
 }
 
 /// The reading half, for one thread.
@@ -134,17 +146,36 @@ pub(crate) struct Incoming {
 impl Channel {
     /// Connect at the first of `addresses` that takes it.
     pub fn connect(addresses: &[SocketAddr]) -> io::Result<(Self, Incoming)> {
-        let (tcp, remote) = network::connect_first(addresses, CONNECT_TIMEOUT)?;
+        Self::connect_timed_by(addresses, &Clock::system())
+    }
+
+    /// As `connect`, how long it takes read off `clock`: as a test has it,
+    /// stepping the clock.
+    pub fn connect_timed_by(
+        addresses: &[SocketAddr],
+        clock: &Clock,
+    ) -> io::Result<(Self, Incoming)> {
+        let (tcp, remote) = network::connect_first_by(
+            addresses,
+            CONNECT_TIMEOUT,
+            clock,
+            TcpStream::connect_timeout,
+        )?;
         let name = ServerName::IpAddress(remote.ip().into());
         let tls = ClientConnection::new(client_config()?, name).map_err(io::Error::other)?;
-        Self::start(tcp, tls.into())
+        Self::start(tcp, tls.into(), clock)
     }
 
     /// Shake hands on `tcp` as `tls` is to, client or server, within
-    /// `HANDSHAKE_TIMEOUT` all told.
-    pub fn start(tcp: TcpStream, mut tls: Connection) -> io::Result<(Self, Incoming)> {
+    /// `HANDSHAKE_TIMEOUT` all told, read off `clock`.
+    pub fn start(
+        tcp: TcpStream,
+        mut tls: Connection,
+        clock: &Clock,
+    ) -> io::Result<(Self, Incoming)> {
         tcp.set_nodelay(true)?;
-        let mut shaking = Deadline::new(&tcp, HANDSHAKE_TIMEOUT);
+        let mut shaking = Deadline::timed_by(&tcp, clock.clone());
+        shaking.start(HANDSHAKE_TIMEOUT);
         while tls.is_handshaking() {
             tls.complete_io(&mut shaking)?;
         }
@@ -156,6 +187,8 @@ impl Channel {
             tls: Arc::clone(&tls),
             writing: Arc::clone(&writing),
             tcp: tcp.try_clone()?,
+            #[cfg(test)]
+            held: Watched::default(),
         };
         let incoming = Incoming {
             tls,
@@ -178,11 +211,20 @@ impl Channel {
             tls.writer().write_all(&message.frame())?;
             sealed(&mut tls)?
         };
+        #[cfg(test)]
+        self.wait_while_held();
         let flushed = (&self.tcp).write_all(&records);
         if flushed.is_err() {
             let _ = self.tcp.shutdown(Shutdown::Both);
         }
         flushed
+    }
+
+    /// Wait while a test holds sends, as a device taking nothing would.
+    #[cfg(test)]
+    fn wait_while_held(&self) {
+        self.held.lock().waiting += 1;
+        self.held.wait_until(|held| !held.held).waiting -= 1;
     }
 
     /// Say goodbye and close the connection, which ends the reading half.

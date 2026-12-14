@@ -18,6 +18,7 @@ use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{CaptionPacket, SubtitleText};
+use network::clock::Clock;
 use network::lock;
 use subtitles::ass::{self, Defaults, Script};
 use subtitles::captions::{Captions, Cea708, Kind, Ordered, Video};
@@ -137,6 +138,11 @@ impl SoFar {
 pub(crate) struct Reading {
     state: Mutex<ReadState>,
     ready: Condvar,
+    /// What a wait for the cues is timed by.
+    clock: Clock,
+    /// Rung as one waits, for the tests to see.
+    #[cfg(test)]
+    waiting: Condvar,
 }
 
 struct ReadState {
@@ -146,6 +152,9 @@ struct ReadState {
     /// The least of how far those waiting want the cues read, by `to`
     /// and by `whole_to`: told as soon as they are.
     wanted: (f64, f64),
+    /// How many times one has waited, for the tests to see.
+    #[cfg(test)]
+    waits: usize,
 }
 
 impl Default for ReadState {
@@ -154,6 +163,8 @@ impl Default for ReadState {
             so_far: SoFar::default(),
             failed: None,
             wanted: NONE_WANTED,
+            #[cfg(test)]
+            waits: 0,
         }
     }
 }
@@ -177,9 +188,20 @@ impl Reading {
     pub(crate) fn read_by(
         read: impl FnOnce(&Self) -> Result<Vec<Cue>, Error> + Send + 'static,
     ) -> Arc<Self> {
+        Self::timed_by(read, Clock::system())
+    }
+
+    /// As `read_by`, its waits timed by `clock`.
+    pub(crate) fn timed_by(
+        read: impl FnOnce(&Self) -> Result<Vec<Cue>, Error> + Send + 'static,
+        clock: Clock,
+    ) -> Arc<Self> {
         let reading = Arc::new(Self {
             state: Mutex::default(),
             ready: Condvar::new(),
+            clock,
+            #[cfg(test)]
+            waiting: Condvar::new(),
         });
         let spawned = thread::Builder::new()
             .name("stream-server subtitles".into())
@@ -229,11 +251,16 @@ impl Reading {
         }
     }
 
+    /// The time now, as waits for the cues are timed.
+    pub(crate) fn now(&self) -> Instant {
+        self.clock.now()
+    }
+
     /// The cues read so far, once those starting before `time` are (their
-    /// ends known too, if `whole`), or once `wait` is over, whichever
-    /// comes first: or why reading stopped short.
+    /// ends known too, if `whole`), or once `wait` is over by its clock,
+    /// whichever comes first: or why reading stopped short.
     pub fn read_to(&self, time: f64, whole: bool, wait: Duration) -> Result<SoFar, String> {
-        let deadline = Instant::now() + wait;
+        let deadline = self.clock.now() + wait;
         let mut state = lock(&self.state);
         loop {
             if let Some(err) = &state.failed {
@@ -241,7 +268,7 @@ impl Reading {
             }
             let read = &state.so_far;
             let reached = if whole { read.whole_to() } else { read.to };
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = deadline.saturating_duration_since(self.clock.now());
             if reached >= time || left.is_zero() {
                 return Ok(read.clone());
             }
@@ -251,6 +278,11 @@ impl Reading {
                 &mut state.wanted.0
             };
             *wanted = wanted.min(time);
+            #[cfg(test)]
+            {
+                state.waits += 1;
+                self.waiting.notify_all();
+            }
             state = sync::wait_timeout(&self.ready, state, left);
         }
     }
@@ -271,6 +303,30 @@ impl Reading {
             state.wanted = NONE_WANTED;
             self.ready.notify_all();
         }
+    }
+}
+
+#[cfg(test)]
+impl Reading {
+    /// How many times one has waited for the cues.
+    pub(crate) fn waits(&self) -> usize {
+        lock(&self.state).waits
+    }
+
+    /// Once one has waited for the cues `waits` times in all, however
+    /// long that takes.
+    pub(crate) fn waited(&self, waits: usize) {
+        let mut state = lock(&self.state);
+        while state.waits < waits {
+            state = sync::wait(&self.waiting, state);
+        }
+    }
+
+    /// Step its clock on `by`, waking those waiting on it.
+    pub(crate) fn step(&self, by: Duration) {
+        let _state = lock(&self.state);
+        self.clock.step(by);
+        self.ready.notify_all();
     }
 }
 

@@ -8,6 +8,8 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use crate::clock::Clock;
+
 /// The most of a head or a body taken: a description, an answer or an
 /// event is a few kilobytes.
 const MAX_HEAD: usize = 64 * 1024;
@@ -332,6 +334,8 @@ impl<T: WriteTimeout + ?Sized> WriteTimeout for &T {
 /// timing out on Linux hands back what it sent and goes on.
 pub struct Deadline<S> {
     stream: S,
+    /// What's left is read off, the system's but in a test.
+    clock: Clock,
     /// None while there's none: reads and writes then wait as long as the
     /// stream's own timeouts say.
     until: Option<Instant>,
@@ -341,16 +345,22 @@ impl<S> Deadline<S> {
     /// Reads from and writes to `stream` that are to be done `within` from
     /// now.
     pub fn new(stream: S, within: Duration) -> Self {
-        Self {
-            stream,
-            until: Instant::now().checked_add(within),
-        }
+        let mut deadline = Self::unset(stream);
+        deadline.start(within);
+        deadline
     }
 
     /// `stream`, with no deadline until one is started.
     pub fn unset(stream: S) -> Self {
+        Self::timed_by(stream, Clock::system())
+    }
+
+    /// `stream`, with no deadline until one is started, its deadlines
+    /// read off `clock`: as a test has it, stepping the clock.
+    pub fn timed_by(stream: S, clock: Clock) -> Self {
         Self {
             stream,
+            clock,
             until: None,
         }
     }
@@ -358,7 +368,7 @@ impl<S> Deadline<S> {
     /// Reads and writes from now on are to be done `within` from now: for
     /// the next message on a connection that carries many.
     pub fn start(&mut self, within: Duration) {
-        self.until = Instant::now().checked_add(within);
+        self.until = self.clock.now().checked_add(within);
     }
 
     pub fn get_ref(&self) -> &S {
@@ -373,7 +383,7 @@ impl<S> Deadline<S> {
         let Some(until) = self.until else {
             return Ok(None);
         };
-        let left = until.saturating_duration_since(Instant::now());
+        let left = until.saturating_duration_since(self.clock.now());
         if left.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,

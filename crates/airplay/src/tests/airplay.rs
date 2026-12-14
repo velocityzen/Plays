@@ -1,13 +1,11 @@
 //! Sessions against the fake receiver: pairing, a TV playing a URL, and
 //! sound to every kind of speaker.
 
-use std::thread;
 use std::time::{Duration, Instant};
 
-use network::events::Receiver;
+use network::events::wait;
 
 use crate::audio::LATENCY;
-use crate::connection::REPLY_TIMEOUT;
 use crate::fake::{self, FakeReceiver, Kind};
 use crate::rtp::{CHANNELS, FRAMES_PER_PACKET};
 use crate::*;
@@ -16,18 +14,6 @@ const PIN: &str = "4719";
 
 fn sender() -> Sender {
     Sender::new("Plays test")
-}
-
-/// The next event, waited for up to `wait`.
-fn next_event(events: &mut Receiver<Event>, wait: Duration) -> Option<Event> {
-    let deadline = Instant::now() + wait;
-    while Instant::now() < deadline {
-        if let Ok(event) = events.try_recv() {
-            return Some(event);
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    None
 }
 
 /// Stereo samples, no two frames alike.
@@ -419,13 +405,11 @@ fn a_tv_without_an_event_connection_is_told_with_play() {
         crate::session::Control::connect(&fake.device(), Some(&credentials)).unwrap();
     control.setup(&sender()).unwrap();
     assert!(!control.hears());
-    let asked = Instant::now();
-    assert!(control.answer(1).is_err());
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
+    // Told there's nothing to answer, not left to wait one out.
+    assert!(matches!(
+        control.answer(1),
+        Err(Error::Protocol(why)) if why.contains("no event connection")
+    ));
     control.stop();
 
     let (mut session, _events) =
@@ -433,20 +417,16 @@ fn a_tv_without_an_event_connection_is_told_with_play() {
     session
         .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
         .unwrap();
-    let asked = Instant::now();
     assert_eq!(
         session.playback_info().unwrap().state,
         PlaybackState::Playing
     );
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
     {
+        // Asked with a request, answered, not a command awaiting one.
         let state = fake.state();
         assert!(state.commands.is_empty());
         assert_eq!(state.requests("POST", "/play").len(), 1);
+        assert_eq!(state.requests("GET", "/playback-info").len(), 1);
     }
     session.stop();
 }
@@ -573,10 +553,7 @@ fn a_receiver_going_away_ends_the_session_at_once() {
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     fake.go_away();
     // Its event connection closing says so, before feedback is due.
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(1)),
-        Some(Event::Gone)
-    );
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     stream.stop();
 }
 
@@ -619,21 +596,19 @@ fn a_late_answer_isnt_taken_for_the_next_requests() {
     let credentials = pair(&fake);
     let (mut session, mut events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
-    fake.state().slow = Some(("/command", REPLY_TIMEOUT * 2));
+    fake.state().held = Some("/command");
     assert!(session.seek(30.0).is_err());
-    fake.state().slow = None;
-    let asked = Instant::now();
+    // Answered once it's given up on.
+    fake.state().held = None;
+    let asked = fake.state().requests.len();
     let info = session.playback_info();
     assert!(info.is_err(), "{info:?}");
-    assert!(asked.elapsed() < REPLY_TIMEOUT / 2);
+    assert_eq!(fake.state().requests.len(), asked, "it asked nothing");
     assert!(
         fake.wait_for(|state| state.closed == state.connections),
         "the connection is still open"
     );
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(3)),
-        Some(Event::Gone)
-    );
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     session.stop();
 }
 
@@ -647,10 +622,7 @@ fn a_session_the_receiver_ended_is_stopped_without_asking_it() {
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     fake.end_session();
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(1)),
-        Some(Event::Gone)
-    );
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     session.stop();
     let state = fake.state();
     assert!(state.requests("POST", "/stop").is_empty());
@@ -669,10 +641,7 @@ fn a_receiver_refusing_feedback_ends_the_session() {
     let (session, mut events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
     fake.state().refuse_feedback = true;
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(3)),
-        Some(Event::Gone)
-    );
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     assert_eq!(fake.state().requests("POST", "/feedback").len(), 1);
     session.stop();
 }
@@ -687,10 +656,7 @@ fn an_airplay_1_speaker_going_away_ends_the_session() {
     stream.write(&sound(3 * FRAMES_PER_PACKET)).unwrap();
     assert!(fake.wait_for(|state| state.packets.len() == 3));
     fake.go_away();
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(3)),
-        Some(Event::Gone)
-    );
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     stream.stop();
 }
 

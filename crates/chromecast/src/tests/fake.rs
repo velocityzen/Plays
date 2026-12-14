@@ -1,0 +1,52 @@
+//! The fake device itself: waiting on its state, and going away.
+
+use std::sync::mpsc;
+use std::thread;
+
+use super::*;
+use crate::tests::ended;
+use crate::{Ended, Session};
+
+/// A wait on its state looks at it again each time another thread
+/// changes it, and ends once it's so, not before.
+#[test]
+fn a_wait_on_its_state_ends_once_another_thread_changes_it_so() {
+    let fake = Arc::new(FakeDevice::start(Kind::Tv));
+    let (saw, seen) = mpsc::channel();
+    let waiting = {
+        let fake = Arc::clone(&fake);
+        thread::spawn(move || {
+            fake.wait_for(|state| {
+                saw.send(state.pongs).unwrap();
+                state.pongs == 3
+            })
+        })
+    };
+    assert_eq!(seen.recv(), Ok(0), "looked at as it was");
+    // Each change made once it's looked at the last, and so waits for the
+    // next. One woken for nothing looks again at what it saw.
+    for pongs in 1..=3 {
+        assert!(!waiting.is_finished(), "not so yet");
+        fake.state().pongs = pongs;
+        assert_eq!(seen.iter().find(|&saw| saw == pongs), Some(pongs));
+    }
+    assert!(waiting.join().unwrap());
+    assert!(seen.recv().is_err(), "looked at no more once so");
+}
+
+/// Gone away, it has woken its listener, which waits for connections for
+/// as long as it takes, and closed it, and the connections it had.
+#[test]
+fn going_away_closes_its_listener_and_its_connections() {
+    let fake = FakeDevice::start(Kind::Tv);
+    let (session, mut events) = Session::connect(&fake.device()).unwrap();
+    fake.go_away();
+    assert!(
+        TcpStream::connect(fake.address).is_err(),
+        "its listener closed"
+    );
+    assert_eq!(ended(&mut events), Some(Ended::Gone));
+    drop(session);
+    // Gone, it goes no further.
+    fake.go_away();
+}

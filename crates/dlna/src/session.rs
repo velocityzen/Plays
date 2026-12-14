@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use network::events::{Events, Receiver};
+use network::sync::Stop;
 use network::{Accepted, lock};
 
 use crate::device::{Device, Service};
@@ -53,8 +54,8 @@ const SHORTEST_SUBSCRIPTION: Duration = Duration::from_secs(1);
 const LONGEST_SUBSCRIPTION: Duration = Duration::from_secs(3600);
 /// How long an event or an unsubscribing has.
 const BRIEF: Duration = Duration::from_secs(2);
-/// How often the events listener looks for one, and to stop: a renderer
-/// waits up to this for its event to be taken.
+/// How often the events listener looks for one: a renderer waits up to
+/// this for its event to be taken. Told to stop, it does at once.
 #[cfg(not(test))]
 const TICK: Duration = Duration::from_millis(50);
 #[cfg(test)]
@@ -600,11 +601,11 @@ impl Inner {
 }
 
 /// Take the renderer's events, from its `addresses` alone, until
-/// `closing`. What comes from elsewhere is left unread: its state is
-/// still asked for then, as no event of its own has come. Each connection
-/// is `Accepted` as it's taken, so it closes for the other end however
-/// it's let go of.
-fn listen(inner: &Inner, listener: &TcpListener, addresses: &[IpAddr], closing: &AtomicBool) {
+/// `closing`, which wakes it. What comes from elsewhere is left unread:
+/// its state is still asked for then, as no event of its own has come.
+/// Each connection is `Accepted` as it's taken, so it closes for the
+/// other end however it's let go of.
+fn listen(inner: &Inner, listener: &TcpListener, addresses: &[IpAddr], closing: &Stop) {
     let base = Url::parse(&inner.callback)
         .map(|url| url.path)
         .unwrap_or_default();
@@ -617,7 +618,7 @@ fn listen(inner: &Inner, listener: &TcpListener, addresses: &[IpAddr], closing: 
         log::info!("dlna: no events: {err}");
         return;
     }
-    while !closing.load(Ordering::Relaxed) {
+    while !closing.stopped() {
         let stream = match listener.accept() {
             Ok((stream, peer)) => {
                 let stream = Accepted::from(stream);
@@ -634,7 +635,7 @@ fn listen(inner: &Inner, listener: &TcpListener, addresses: &[IpAddr], closing: 
                 ) {
                     log::debug!("dlna: events: {err}");
                 }
-                thread::sleep(TICK);
+                closing.wait(TICK);
                 continue;
             }
         };
@@ -700,7 +701,7 @@ fn poll(inner: &Inner, wake: &mpsc::Receiver<()>) {
 /// A session with a renderer.
 pub struct Session {
     inner: Arc<Inner>,
-    closing: Arc<AtomicBool>,
+    closing: Arc<Stop>,
     listener: Option<JoinHandle<()>>,
     poller: Option<JoinHandle<()>>,
 }
@@ -731,7 +732,7 @@ impl Session {
             poll_every: AtomicU64::new(POLL.as_millis() as u64),
             polling: Mutex::new(Some(polling)),
         });
-        let closing = Arc::new(AtomicBool::new(false));
+        let closing = Arc::new(Stop::default());
         let listened = Arc::clone(&inner);
         let closed = Arc::clone(&closing);
         let listener = thread::Builder::new()
@@ -757,7 +758,7 @@ impl Session {
         let poller = match poller {
             Ok(poller) => poller,
             Err(err) => {
-                closing.store(true, Ordering::Relaxed);
+                closing.stop();
                 let _ = listener.join();
                 inner.unsubscribe();
                 return Err(err.into());
@@ -903,7 +904,7 @@ impl Drop for Session {
     /// Leave the renderer as it is, unsubscribed.
     fn drop(&mut self) {
         self.inner.ended.store(true, Ordering::Relaxed);
-        self.closing.store(true, Ordering::Relaxed);
+        self.closing.stop();
         drop(lock(&self.inner.polling).take());
         // A renewal under way puts its subscription back when answered, so
         // the polling thread is done before they're ended.

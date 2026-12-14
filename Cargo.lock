@@ -4367,7 +4367,6 @@ dependencies = [
  "hegeltest",
  "log",
  "mdns-sd",
- "socket2",
 ]
 
 [[package]]

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc;
 use std::thread;
@@ -182,91 +183,217 @@ fn a_head_past_the_most_is_an_error() {
     assert!(read(&blank, false).is_err(), "too many blank lines first");
 }
 
-#[test]
-fn a_message_sent_a_byte_at_a_time_takes_no_longer_than_its_deadline() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let address = listener.local_addr().unwrap();
-    thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n");
-        // Each byte well within the wait, but never the whole head.
-        for _ in 0..200 {
-            thread::sleep(Duration::from_millis(50));
-            if stream.write_all(b"X").is_err() {
-                return;
+/// A device on a clock a test steps: each byte it sends, or takes, comes
+/// `every` after the last, as a slow one's do. A read or write that has
+/// less than that left of the wait it's given waits all of it and times
+/// out, as a socket's does. It keeps the waits it's given.
+struct Slow {
+    sends: Vec<u8>,
+    takes: bool,
+    taken: Vec<u8>,
+    clock: Clock,
+    every: Duration,
+    waits: RefCell<Vec<Duration>>,
+}
+
+impl Slow {
+    fn new(clock: &Clock, every: Duration) -> Self {
+        Self {
+            sends: Vec::new(),
+            takes: true,
+            taken: Vec::new(),
+            clock: clock.clone(),
+            every,
+            waits: RefCell::default(),
+        }
+    }
+
+    fn sending(self, sends: &[u8]) -> Self {
+        Self {
+            sends: sends.to_vec(),
+            ..self
+        }
+    }
+
+    /// A byte's time on, or the whole wait if that's shorter: whether it
+    /// came in time.
+    fn wait(&self) -> io::Result<()> {
+        let wait = self.waits.borrow().last().copied();
+        match wait {
+            Some(wait) if wait < self.every => {
+                self.clock.step(wait);
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+            _ => {
+                self.clock.step(self.every);
+                Ok(())
             }
         }
-    });
-    let stream = TcpStream::connect(address).unwrap();
-    let started = Instant::now();
-    let read = Message::read(Deadline::new(&stream, Duration::from_millis(500)), true);
-    let took = started.elapsed();
-    assert!(read.is_err(), "no whole message came");
-    assert!(took < Duration::from_secs(2), "it took {took:?}");
+    }
 }
 
-/// A write to a stream that stops reading ends by the deadline, though
-/// each may send a little before it times out.
+impl Read for Slow {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.sends.is_empty() || buf.is_empty() {
+            return Ok(0);
+        }
+        self.wait()?;
+        buf[0] = self.sends.remove(0);
+        Ok(1)
+    }
+}
+
+impl Write for Slow {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !self.takes {
+            let wait = self.waits.borrow().last().copied().unwrap_or_default();
+            self.clock.step(wait);
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.wait()?;
+        self.taken.extend(buf.first());
+        Ok(buf.len().min(1))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ReadTimeout for Slow {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.waits.borrow_mut().extend(timeout);
+        Ok(())
+    }
+}
+
+impl WriteTimeout for Slow {
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.waits.borrow_mut().extend(timeout);
+        Ok(())
+    }
+}
+
+const MS: Duration = Duration::from_millis(1);
+
+/// A head sent a byte at a time, each well within the wait but never the
+/// whole of it, takes no longer than the deadline, each read waiting only
+/// as long as is left.
 #[test]
-fn a_write_to_a_stream_that_stops_reading_ends_by_the_deadline() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let address = listener.local_addr().unwrap();
-    // Takes the connection, and reads none of it.
-    thread::spawn(move || {
-        let _taken = listener.accept().unwrap();
-        thread::sleep(Duration::from_secs(5));
-    });
-    // More than the connection's buffers take, made before the deadline
-    // starts, as long as the machine takes to.
-    let bytes = vec![b'x'; 64 << 20];
-    let within = Duration::from_millis(300);
-    let connected = TcpStream::connect(address).unwrap();
-    let started = Instant::now();
-    let mut stream = Deadline::new(connected, within);
-    let err = stream.write_all(&bytes).unwrap_err().kind();
-    let took = started.elapsed();
-    assert!(
-        matches!(err, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
-        "{err:?}"
-    );
-    // By the deadline, give or take how slow the machine is to wake it
-    // then: well before the connection is let go of, which a write that
-    // waited for good would end with.
-    assert!(took < Duration::from_secs(3), "it took {took:?}");
+fn a_message_sent_a_byte_at_a_time_takes_no_longer_than_its_deadline() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let mut never_whole = b"HTTP/1.1 200 OK\r\n".to_vec();
+    never_whole.resize(1000, b'X');
+    let slow = Slow::new(&clock, MS * 50).sending(&never_whole);
+    let mut stream = Deadline::timed_by(slow, clock.clone());
+    stream.start(MS * 500);
+    let read = Reader::default().read(&mut stream, true);
+    assert_eq!(read.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(clock.now() - start, MS * 500, "no longer than its deadline");
+    let waits: Vec<Duration> = (1..=10).rev().map(|n| MS * 50 * n).collect();
+    assert_eq!(*stream.get_ref().waits.borrow(), waits);
 }
 
+/// A message whose last byte comes as the deadline does is read whole;
+/// one whose last byte would come a moment after isn't.
+#[test]
+fn a_message_ending_at_its_deadline_is_read_and_a_moment_after_isnt() {
+    let message = b"RTSP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+    let all = MS * 10 * message.len() as u32;
+    for (within, whole) in [(all, true), (all - MS, false)] {
+        let start = Instant::now();
+        let clock = Clock::stepped(start);
+        let slow = Slow::new(&clock, MS * 10).sending(message);
+        let mut stream = Deadline::timed_by(slow, clock.clone());
+        stream.start(within);
+        let read = Reader::default().read(&mut stream, false);
+        if whole {
+            assert_eq!(read.unwrap().unwrap().text(), "hello");
+        } else {
+            let err = read.unwrap_err().kind();
+            assert!(
+                matches!(err, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
+                "{err:?}"
+            );
+        }
+        assert_eq!(clock.now() - start, within, "within {within:?}");
+    }
+}
+
+/// A write to a stream that stops taking it, or takes a little at a time
+/// as one timing out on Linux does, ends by the deadline.
+#[test]
+fn a_write_to_a_stream_that_stops_taking_it_ends_by_the_deadline() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let mut stopped = Slow::new(&clock, MS * 100);
+    stopped.takes = false;
+    let mut stream = Deadline::timed_by(stopped, clock.clone());
+    stream.start(MS * 300);
+    let err = stream.write_all(&[b'x'; 64]).unwrap_err().kind();
+    assert_eq!(err, io::ErrorKind::WouldBlock);
+    assert_eq!(clock.now() - start, MS * 300);
+
+    let start = clock.now();
+    let mut stream = Deadline::timed_by(Slow::new(&clock, MS * 100), clock.clone());
+    stream.start(MS * 300);
+    let err = stream.write_all(&[b'x'; 64]).unwrap_err().kind();
+    assert_eq!(err, io::ErrorKind::TimedOut);
+    assert_eq!(clock.now() - start, MS * 300);
+    assert_eq!(stream.get_ref().taken, b"xxx", "as much as it took in time");
+    assert_eq!(
+        *stream.get_ref().waits.borrow(),
+        [MS * 300, MS * 200, MS * 100]
+    );
+}
+
+/// Unset, reads wait as long as the stream's own timeouts say; started
+/// again, a deadline counts from then.
 #[test]
 fn a_deadline_started_again_counts_from_then() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let two = b"RTSP/1.0 200 OK\r\n\r\nRTSP/1.0 200 OK\r\n\r\n";
+    let slow = Slow::new(&clock, Duration::ZERO).sending(two);
+    let mut stream = Deadline::timed_by(slow, clock.clone());
+    let mut reader = Reader::default();
+    assert!(reader.read(&mut stream, false).unwrap().is_some());
+    assert!(stream.get_ref().waits.borrow().is_empty(), "none set");
+    stream.start(MS * 100);
+    clock.step(MS * 100);
+    let late = reader.read(&mut stream, false).unwrap_err().kind();
+    assert_eq!(late, io::ErrorKind::TimedOut);
+    stream.start(MS * 100);
+    clock.step(MS * 99);
+    assert!(reader.read(&mut stream, false).unwrap().is_some());
+    assert_eq!(stream.get_ref().waits.borrow().last(), Some(&MS));
+}
+
+/// A TCP stream's own reads are told to wait only as long as is left.
+#[test]
+fn a_tcp_streams_reads_wait_only_as_long_as_is_left() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
-    let (timed_out, told) = mpsc::channel();
+    let (read, told) = mpsc::channel();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream.write_all(b"RTSP/1.0 200 OK\r\n\r\n").unwrap();
-        // The second once the client's read of it has run out of time, as
-        // late as the machine has it start and time out: sent a while
-        // after the first, it could come before the client starts its
-        // deadline.
+        // The second once the first is read, so it's read apart.
         told.recv().unwrap();
         stream.write_all(b"RTSP/1.0 200 OK\r\n\r\n").unwrap();
         stream
     });
-    let mut stream = Deadline::unset(TcpStream::connect(address).unwrap());
+    let tcp = TcpStream::connect(address).unwrap();
+    let clock = Clock::stepped(Instant::now());
+    let mut stream = Deadline::timed_by(&tcp, clock.clone());
     let mut reader = Reader::default();
+    stream.start(Duration::from_secs(60));
     assert!(reader.read(&mut stream, false).unwrap().is_some());
-    stream.start(Duration::from_millis(100));
-    let late = reader.read(&mut stream, false).unwrap_err().kind();
-    assert!(
-        matches!(late, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
-        "{late:?}"
-    );
-    timed_out.send(()).unwrap();
-    let _server = server.join().unwrap();
-    stream.start(Duration::from_secs(2));
-    assert!(
-        Reader::default()
-            .read(&mut stream, false)
-            .unwrap()
-            .is_some()
-    );
+    assert_eq!(tcp.read_timeout().unwrap(), Some(Duration::from_secs(60)));
+    clock.step(Duration::from_secs(45));
+    read.send(()).unwrap();
+    assert!(reader.read(&mut stream, false).unwrap().is_some());
+    assert_eq!(tcp.read_timeout().unwrap(), Some(Duration::from_secs(15)));
+    drop(server.join().unwrap());
 }

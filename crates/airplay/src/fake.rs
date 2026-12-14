@@ -6,15 +6,14 @@
 //! tvOS does, or, refusing the stream, is told with `/play`.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
+use std::io::{self, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use network::lock;
+use network::sync::{Changing, Watched};
 use plist::{Dictionary, Value};
 
 use crate::channel::{Keys, Sealed};
@@ -27,9 +26,6 @@ use crate::rsa::PrivateKey;
 use crate::rtp::{self, receiver};
 use crate::session::{command_body, command_in, unsigned};
 use crate::video::{seconds, time};
-
-/// How often its threads look up to see if it's gone.
-const POLL: Duration = Duration::from_millis(20);
 
 /// What the fake is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -197,8 +193,9 @@ pub struct State {
     /// Whether it turns pairing away, as a Mac does that lets only its own
     /// user's devices play to it.
     pub refuse_pairing: bool,
-    /// Requests for this path that it answers this late.
-    pub slow: Option<(&'static str, Duration)>,
+    /// Requests for this path, held unanswered while it's set: as a
+    /// receiver answering late, once it's let go of.
+    pub held: Option<&'static str>,
     /// Control connections taken, and those the sender closed since.
     pub connections: usize,
     pub closed: usize,
@@ -232,22 +229,117 @@ impl State {
     }
 }
 
+/// What a thread of the fake's waits on, which is woken when it goes
+/// away.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Waits {
+    /// A listener, for a connection.
+    Listener(SocketAddr),
+    /// A socket, for a packet.
+    Socket(SocketAddr),
+}
+
+impl Waits {
+    /// Wake what waits on it: a connection, or a packet of nothing.
+    fn wake(self) {
+        match self {
+            Self::Listener(at) => {
+                let _ = TcpStream::connect(at);
+            }
+            Self::Socket(at) => {
+                if let Ok(socket) = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)) {
+                    let _ = socket.send_to(&[], at);
+                }
+            }
+        }
+    }
+}
+
+/// What it says to the sender on the event connection.
+#[derive(Default)]
+struct Outbox {
+    /// The connection's writing half, once the sender's on it, and the
+    /// last CSeq.
+    link: Option<(Sealed<TcpStream>, u32)>,
+    /// What's to be said once it is.
+    queued: Vec<Dictionary>,
+}
+
+impl Outbox {
+    /// Say `command`, or queue it till the sender's on the connection.
+    fn say(&mut self, command: Dictionary) {
+        match &mut self.link {
+            Some((sealed, cseq)) => {
+                if let Err(err) = post(sealed, cseq, Some(command)) {
+                    log::debug!("fake receiver: saying: {err}");
+                }
+            }
+            None => self.queued.push(command),
+        }
+    }
+}
+
+/// Post `command`, or nothing, as receivers do at first, on the event
+/// connection: its answer comes to the thread that reads it.
+fn post(
+    sealed: &mut Sealed<TcpStream>,
+    cseq: &mut u32,
+    command: Option<Dictionary>,
+) -> io::Result<()> {
+    *cseq += 1;
+    let mut body = Vec::new();
+    if let Some(command) = command {
+        plist::to_writer_binary(&mut body, &command_body(command)).map_err(io::Error::other)?;
+    }
+    let message = Message {
+        start: "POST /command RTSP/1.0".into(),
+        headers: vec![
+            ("CSeq".into(), cseq.to_string()),
+            (
+                "Content-Type".into(),
+                "application/x-apple-binary-plist".into(),
+            ),
+            ("Content-Length".into(), body.len().to_string()),
+        ],
+        body,
+    };
+    sealed.write_all(&message.encode())
+}
+
 struct Shared {
     kind: Kind,
-    state: Mutex<State>,
+    state: Watched<State>,
     accessory: Mutex<Accessory>,
     gone: AtomicBool,
     /// Its connections, to close when it goes away.
     streams: Mutex<Vec<TcpStream>>,
     /// The event connection, once the sender's on it.
     events: Mutex<Option<TcpStream>>,
-    /// What to say on it.
-    outbox: Mutex<Option<mpsc::Sender<Dictionary>>>,
+    /// What's said on it.
+    outbox: Mutex<Option<Outbox>>,
+    /// What its threads wait on, to be woken when it goes away.
+    waiting: Watched<Vec<Waits>>,
 }
 
 impl Shared {
-    fn state(&self) -> MutexGuard<'_, State> {
-        lock(&self.state)
+    fn state(&self) -> Changing<'_, State> {
+        self.state.lock()
+    }
+
+    /// Have a thread wait on `waits` till it goes away, woken then; at
+    /// once if it's gone.
+    fn wait_on(&self, waits: Waits) {
+        let mut waiting = self.waiting.lock();
+        waiting.push(waits);
+        if self.gone() {
+            waits.wake();
+        }
+    }
+
+    /// Take `waits` off what its threads wait on: once they're woken, if
+    /// it's going away, so what it is isn't let go of before then.
+    fn done_waiting(&self, waits: Waits) {
+        self.waiting.lock().retain(|waiting| *waiting != waits);
     }
 
     /// Keep a connection to close when it goes away, or close it now if
@@ -274,9 +366,6 @@ pub struct FakeReceiver {
 impl FakeReceiver {
     pub fn start(kind: Kind) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for the fake");
-        listener
-            .set_nonblocking(true)
-            .expect("a listener that doesn't block");
         let address = listener.local_addr().expect("the fake's address");
         let pin = match kind {
             Kind::Tv { pin } => pin,
@@ -284,7 +373,7 @@ impl FakeReceiver {
         };
         let shared = Arc::new(Shared {
             kind,
-            state: Mutex::new(State {
+            state: Watched::new(State {
                 requests: Vec::new(),
                 pin_shown: false,
                 items: Vec::new(),
@@ -310,7 +399,7 @@ impl FakeReceiver {
                 refuse_feedback: false,
                 refuse_record: false,
                 refuse_pairing: false,
-                slow: None,
+                held: None,
                 connections: 0,
                 closed: 0,
                 events_closed: false,
@@ -324,15 +413,19 @@ impl FakeReceiver {
             streams: Mutex::default(),
             events: Mutex::default(),
             outbox: Mutex::default(),
+            waiting: Watched::default(),
         });
         let accepting = Arc::clone(&shared);
+        let waits = Waits::Listener(address);
+        shared.wait_on(waits);
         thread::spawn(move || {
-            while !accepting.gone() {
-                let Ok((stream, _)) = listener.accept() else {
-                    thread::sleep(POLL);
+            for stream in listener.incoming() {
+                if accepting.gone() {
+                    break;
+                }
+                let Ok(stream) = stream else {
                     continue;
                 };
-                let _ = stream.set_nonblocking(false);
                 accepting.keep(&stream);
                 accepting.state().connections += 1;
                 let shared = Arc::clone(&accepting);
@@ -341,6 +434,7 @@ impl FakeReceiver {
                     shared.state().closed += 1;
                 });
             }
+            accepting.done_waiting(waits);
         });
         lock(&LISTENING).push(address);
         Self { address, shared }
@@ -398,7 +492,9 @@ impl FakeReceiver {
         device.expect("the fake is a receiver")
     }
 
-    pub fn state(&self) -> MutexGuard<'_, State> {
+    /// Its state, to look at or change: changed, those waiting for it
+    /// (`wait_for`) look again.
+    pub fn state(&self) -> Changing<'_, State> {
         self.shared.state()
     }
 
@@ -417,16 +513,27 @@ impl FakeReceiver {
 
     /// Go off the network: every connection closed, and no more taken.
     pub fn go_away(&self) {
-        self.shared.gone.store(true, Ordering::Relaxed);
+        if self.shared.gone.swap(true, Ordering::Relaxed) {
+            return;
+        }
         for stream in lock(&self.shared.streams).drain(..) {
             let _ = stream.shutdown(Shutdown::Both);
         }
+        // Held while its threads wake, which let go of what they wait on
+        // only then.
+        let waiting = self.shared.waiting.lock();
+        for waits in waiting.iter() {
+            waits.wake();
+        }
+        drop(waiting);
+        // Answers held are let go of, to a connection closed.
+        drop(self.state());
     }
 
     /// Say `command` on the event connection, once the sender's on it.
     pub fn say(&self, command: Dictionary) {
-        if let Some(outbox) = lock(&self.shared.outbox).as_ref() {
-            let _ = outbox.send(command);
+        if let Some(outbox) = lock(&self.shared.outbox).as_mut() {
+            outbox.say(command);
         }
     }
 
@@ -438,23 +545,17 @@ impl FakeReceiver {
     }
 
     /// Whether the sender's clock answers, as it does while the session's
-    /// threads run.
+    /// threads run; not once nothing's there to.
     pub fn tells_the_time(&self) -> bool {
         let clock = self.state().clock.expect("a session set up");
-        time_at(clock, Duration::from_millis(500)).is_some()
+        time_at(clock).is_some()
     }
 
-    /// Wait up to ten seconds for `done` to be true of its state, as long
-    /// as a slow machine may take.
+    /// Wait for `done` to be true of its state, however long that takes:
+    /// true once it is.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if done(&self.state()) {
-                return true;
-            }
-            thread::sleep(POLL);
-        }
-        false
+        self.shared.state.wait_until(done);
+        true
     }
 }
 
@@ -539,10 +640,9 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
         };
         shared.state().requests.push(received.clone());
         let reply = answer(shared, &received, secret.as_deref());
-        let slow = shared.state().slow;
-        if let Some((_, late)) = slow.filter(|(path, _)| *path == received.path()) {
-            thread::sleep(late);
-        }
+        shared
+            .state
+            .wait_until(|state| shared.gone() || state.held != Some(received.path()));
         let mut headers = vec![("Content-Length".to_owned(), reply.body.len().to_string())];
         if let Some(cseq) = request.header("CSeq") {
             headers.push(("CSeq".into(), cseq.into()));
@@ -876,8 +976,8 @@ fn command(shared: &Shared, request: &Received) -> Reply {
             }
             answer.insert("info".into(), Value::Dictionary(queue_info(&state)));
             drop(state);
-            if let Some(outbox) = lock(&shared.outbox).as_ref() {
-                let _ = outbox.send(answer);
+            if let Some(outbox) = lock(&shared.outbox).as_mut() {
+                outbox.say(answer);
             }
         }
         _ => {}
@@ -930,127 +1030,76 @@ fn queue_info(state: &State) -> Dictionary {
 /// Ask the sender's clock the time, and keep where it is and the answer.
 fn ask_the_time(shared: &Shared, to: SocketAddr) {
     shared.state().clock = Some(to);
-    if let Some(timing) = time_at(to, Duration::from_secs(2)) {
+    if let Some(timing) = time_at(to) {
         shared.state().timing = Some(timing);
     }
 }
 
-/// When the clock at `to` was asked the time, and its answer, if it
-/// answers within `wait`.
-fn time_at(to: SocketAddr, wait: Duration) -> Option<(u64, Vec<u8>)> {
+/// When the clock at `to` was asked the time, and its answer; none if
+/// nothing's there to answer.
+fn time_at(to: SocketAddr) -> Option<(u64, Vec<u8>)> {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
-    socket.set_read_timeout(Some(wait)).ok()?;
+    // Connected, a port nothing's at refuses the question, not leaves it.
+    socket.connect(to).ok()?;
     let sent = rtp::ntp_now();
-    socket
-        .send_to(&receiver::timing_request(1, sent), to)
-        .ok()?;
+    socket.send(&receiver::timing_request(1, sent)).ok()?;
     let mut answer = [0; 64];
     let n = socket.recv(&mut answer).ok()?;
     Some((sent, answer[..n].to_vec()))
 }
 
 /// Listen for the event connection; once the sender's on it, say something,
-/// then what it's given to, keeping the status of the sender's last answer,
+/// then what it's given to, keeping the status of the sender's answers,
 /// until either side closes it.
 fn talk_back(shared: &Arc<Shared>, keys: Keys) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for events");
-    let port = listener.local_addr().expect("the event port").port();
-    let _ = listener.set_nonblocking(true);
-    let (outbox, to_say) = mpsc::channel();
-    *lock(&shared.outbox) = Some(outbox);
+    let at = listener.local_addr().expect("the event port");
+    *lock(&shared.outbox) = Some(Outbox::default());
+    let waits = Waits::Listener(at);
+    shared.wait_on(waits);
     let shared = Arc::clone(shared);
     thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) if Instant::now() < deadline && !shared.gone() => thread::sleep(POLL),
-                Err(_) => return,
-            }
-        };
-        let _ = stream.set_nonblocking(false);
-        shared.keep(&stream);
-        *lock(&shared.events) = stream.try_clone().ok();
-        let Ok(watch) = stream.try_clone() else {
+        let taken = listener.accept();
+        shared.done_waiting(waits);
+        let Ok((stream, _)) = taken else {
             return;
         };
-        let mut events = Events {
-            sealed: Sealed::new(stream, keys),
-            watch,
-            reader: Reader::default(),
-            cseq: 0,
+        if shared.gone() {
+            return;
+        }
+        shared.keep(&stream);
+        *lock(&shared.events) = stream.try_clone().ok();
+        let Ok(writing) = stream.try_clone() else {
+            return;
         };
-        let mut open = events.say(None).is_some_and(|status| {
-            shared.state().event_reply = Some(status);
-            true
-        });
-        while open && !shared.gone() {
-            open = match to_say.recv_timeout(POLL) {
-                Ok(command) => events.say(Some(command)).is_some_and(|status| {
-                    let mut state = shared.state();
-                    state.event_reply = Some(status);
-                    state.said += 1;
-                    true
-                }),
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                    events.still_open()
+        {
+            let mut outbox = lock(&shared.outbox);
+            let outbox = outbox.get_or_insert_default();
+            let (mut sealed, mut cseq) = (Sealed::new(writing, keys), 0);
+            let queued = std::mem::take(&mut outbox.queued);
+            let said = std::iter::once(None).chain(queued.into_iter().map(Some));
+            for command in said {
+                if let Err(err) = post(&mut sealed, &mut cseq, command) {
+                    log::debug!("fake receiver: saying: {err}");
                 }
-            };
+            }
+            outbox.link = Some((sealed, cseq));
+        }
+        // Its answers, in turn: the first to saying nothing.
+        let mut reading = Sealed::new(stream, keys);
+        let mut reader = Reader::default();
+        let mut answers = 0;
+        while let Ok(Some(answer)) = reader.read(&mut reading) {
+            let mut state = shared.state();
+            state.event_reply = Some(answer.status());
+            if answers > 0 {
+                state.said += 1;
+            }
+            answers += 1;
         }
         shared.state().events_closed = true;
     });
-    port
-}
-
-/// The event connection, from the receiver's side.
-struct Events {
-    sealed: Sealed<TcpStream>,
-    /// To see if the sender closed it.
-    watch: TcpStream,
-    reader: Reader,
-    cseq: u32,
-}
-
-impl Events {
-    /// Say `command`, or nothing, as receivers do at first, and wait for
-    /// the sender's answer: its status.
-    fn say(&mut self, command: Option<Dictionary>) -> Option<u16> {
-        self.cseq += 1;
-        let mut body = Vec::new();
-        if let Some(command) = command {
-            plist::to_writer_binary(&mut body, &command_body(command)).ok()?;
-        }
-        let message = Message {
-            start: "POST /command RTSP/1.0".into(),
-            headers: vec![
-                ("CSeq".into(), self.cseq.to_string()),
-                (
-                    "Content-Type".into(),
-                    "application/x-apple-binary-plist".into(),
-                ),
-                ("Content-Length".into(), body.len().to_string()),
-            ],
-            body,
-        };
-        self.watch
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .ok()?;
-        self.sealed.write_all(&message.encode()).ok()?;
-        Some(self.reader.read(&mut self.sealed).ok()??.status())
-    }
-
-    /// Whether the sender has it open still: nothing to read, rather than
-    /// its end.
-    fn still_open(&self) -> bool {
-        let _ = self.watch.set_read_timeout(Some(POLL));
-        match self.watch.peek(&mut [0]) {
-            Ok(n) => n > 0,
-            Err(err) => matches!(
-                err.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ),
-        }
-    }
+    at.port()
 }
 
 /// An audio packet's sequence number, RTP time and samples.
@@ -1090,28 +1139,32 @@ fn take_sound(shared: &Arc<Shared>, encryption: Encryption, resends: Option<u16>
         ));
     }
     let on_data = Arc::clone(shared);
+    let waits = Waits::Socket(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), ports.0));
+    shared.wait_on(waits);
     thread::spawn(move || {
-        let _ = data.set_read_timeout(Some(POLL));
         let mut buffer = [0; 2048];
-        while !on_data.gone() {
-            if let Ok(n) = data.recv(&mut buffer)
-                && let Some((seq, timestamp, samples)) = open(&buffer[..n], &encryption)
-            {
+        while let Ok(n) = data.recv(&mut buffer) {
+            if on_data.gone() {
+                break;
+            }
+            if let Some((seq, timestamp, samples)) = open(&buffer[..n], &encryption) {
                 on_data
                     .state()
                     .packets
                     .insert(timestamp, Packet { seq, samples });
             }
         }
+        on_data.done_waiting(waits);
     });
     let on_control = Arc::clone(shared);
+    let waits = Waits::Socket(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), ports.1));
+    shared.wait_on(waits);
     thread::spawn(move || {
-        let _ = control.set_read_timeout(Some(POLL));
         let mut buffer = [0; 2048];
-        while !on_control.gone() {
-            let Ok(n) = control.recv(&mut buffer) else {
-                continue;
-            };
+        while let Ok(n) = control.recv(&mut buffer) {
+            if on_control.gone() {
+                break;
+            }
             let packet = &buffer[..n];
             if let Some(sync) = receiver::sync(packet) {
                 on_control.state().syncs.push(sync);
@@ -1121,6 +1174,11 @@ fn take_sound(shared: &Arc<Shared>, encryption: Encryption, resends: Option<u16>
                 on_control.state().resent.push(seq);
             }
         }
+        on_control.done_waiting(waits);
     });
     ports
 }
+
+#[cfg(test)]
+#[path = "tests/fake.rs"]
+mod tests;

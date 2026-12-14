@@ -3,6 +3,8 @@ use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use network::clock::Clock;
+
 use super::*;
 use crate::profile::AudioCodec;
 
@@ -62,7 +64,6 @@ fn serves_at(at: SocketAddr, cast: &Cast) -> bool {
     let path = url.split_once("://").unwrap().1;
     let path = &path[path.find('/').unwrap()..];
     write!(open, "HEAD {path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
-    open.set_read_timeout(Some(http::IDLE * 5)).unwrap();
     let mut status = [0; 12];
     open.read_exact(&mut status).is_ok() && status == *b"HTTP/1.1 200"
 }
@@ -85,12 +86,11 @@ fn another_at(at: SocketAddr) {
 }
 
 /// A connection to `port` at `at` that asked for what's at `url`, kept
-/// open for the next request, and when it was answered.
-fn kept_open(at: IpAddr, port: u16, url: &str) -> (TcpStream, Instant) {
+/// open for the next request.
+fn kept_open(at: IpAddr, port: u16, url: &str) -> TcpStream {
     let mut open = TcpStream::connect((at, port)).unwrap();
     let path = url.split_once(&format!(":{port}")).unwrap().1;
     write!(open, "HEAD {path} HTTP/1.1\r\n\r\n").unwrap();
-    open.set_read_timeout(Some(http::IDLE * 5)).unwrap();
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         let mut byte = [0];
@@ -100,18 +100,17 @@ fn kept_open(at: IpAddr, port: u16, url: &str) -> (TcpStream, Instant) {
     let head = String::from_utf8(head).unwrap();
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(head.contains("\r\nConnection: keep-alive\r\n"), "{head}");
-    (open, Instant::now())
+    open
 }
 
-/// Whether `open`, answered at `answered`, is closed, not left to wait
-/// out the time a kept-open connection waits.
-fn closed_at_once((mut open, answered): (TcpStream, Instant)) -> bool {
+/// Whether `open` is closed, not left to wait out the time a kept-open
+/// connection waits: a day in tests, which this would wait on for.
+fn closed_at_once(mut open: TcpStream) -> bool {
     let read = open.read(&mut [0; 16]);
-    let closed = read.as_ref().map_or_else(
+    read.as_ref().map_or_else(
         |err| err.kind() == io::ErrorKind::ConnectionReset,
         |read| *read == 0,
-    );
-    closed && answered.elapsed() < http::IDLE / 2
+    )
 }
 
 /// The server listens from the first cast with a URL of it, on one port,
@@ -353,7 +352,7 @@ fn a_stream_past_the_most_stops_the_oldest_still_made() {
     let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = streamed(&server);
     let state = &cast.state;
-    let stopped = |stop: &Arc<AtomicBool>| stop.load(Ordering::Relaxed);
+    let stopped = |stream: &Arc<job::Stream>| stream.stopped();
     let made: Vec<_> = (0..MOST_STREAMS).map(|_| state.new_stream()).collect();
     assert!(!made.iter().any(stopped));
 
@@ -387,10 +386,10 @@ fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
     thread::sleep(Duration::from_millis(100));
     state.stop.store(true, Ordering::Relaxed);
     for stream in streams.iter() {
-        stream.store(true, Ordering::Relaxed);
+        stream.stop();
     }
     drop(streams);
-    assert!(asked.join().unwrap().load(Ordering::Relaxed));
+    assert!(asked.join().unwrap().stopped());
 }
 
 #[test]
@@ -581,13 +580,8 @@ fn a_head_of_a_segment_makes_nothing() {
     let Output::Vod(vod) = &state.output else {
         unreachable!();
     };
-    let asked = Instant::now();
     let head = state.respond_vod(vod, "1.ts", true);
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
+    assert_eq!(vod.waits(), 0, "answered at once");
     assert_eq!(head.status, 200);
     assert!(matches!(head.body, Body::Stream(_)), "of no length known");
     assert!(head.headers.iter().any(|(name, _)| name == "Content-Type"));
@@ -631,10 +625,10 @@ fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
         Arc::clone(&media),
         Output::Vod(Arc::clone(&vod)),
     );
-    let asked = Instant::now();
     let head = state.respond_vod(&vod, "init.mp4", true);
     assert!(matches!((head.status, &head.body), (200, Body::Stream(_))));
     assert!(vod.made_init().is_none(), "nothing made");
+    assert_eq!(vod.waits(), 0, "answered at once");
     state.close();
 
     let live = Live::new(Arc::clone(&media));
@@ -650,11 +644,7 @@ fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
         live.made(0).is_none() && live.made_init().is_none(),
         "nothing made"
     );
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
+    assert_eq!(live.waits(), 0, "answered at once");
     state.close();
 }
 
@@ -677,7 +667,9 @@ fn reading_as(
     *lock(&state.subtitles) = Some(Arc::new(Subtitles {
         name: "Subtitles".into(),
         language: None,
-        reading: Reading::read_by(read),
+        // Its time never passing: what's served waits only for what's
+        // read, or waits on.
+        reading: Reading::timed_by(read, Clock::stepped(Instant::now())),
         stop: Arc::default(),
         delayed: Mutex::default(),
     }));
@@ -800,20 +792,16 @@ fn serves_a_segments_subtitles_once_theyre_read_past_its_end() {
         Ok(gathered.cues())
     });
     let state = Arc::new(state);
-    let asked = Instant::now();
+    let reading = Arc::clone(&lock(&state.subtitles).as_ref().unwrap().reading);
     let first = served_text(&state, "s0.vtt");
-    assert!(
-        asked.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        asked.elapsed()
-    );
     assert!(first.contains("One") && !first.contains("Two"), "{first}");
     // Read up to 1.5: not past the second's end.
+    let waits = reading.waits();
     let second = std::thread::spawn({
         let state = Arc::clone(&state);
         move || served_text(&state, "s1.vtt")
     });
-    std::thread::sleep(Duration::from_millis(200));
+    reading.waited(waits + 1);
     assert!(!second.is_finished(), "served before it's read");
     go.send(()).unwrap();
     let second = second.join().unwrap();
