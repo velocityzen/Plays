@@ -16,7 +16,7 @@ use crate::media::tests::{
     caught_up, http, made, play_until, stepped_options, stream_media, subtitle_text,
 };
 use crate::media::tracks::TrackKind;
-use crate::testing::{changed_since, changes, until};
+use crate::testing::{Gate, changed_since, changes, until};
 
 /// A step of a player's time as a test plays it on: 10 ms, as long as an
 /// output's buffer.
@@ -174,6 +174,22 @@ fn landed(player: &mut Player) -> f64 {
     ticked_till(player, |player| {
         (!player.is_buffering() && player.frame_pts().is_some()) || player.error().is_some()
     });
+    assert_eq!(player.error(), None, "at {:?}", player.frame_pts());
+    player.frame_pts().unwrap()
+}
+
+/// As `landed`, for a live stream whose server sends no more once it has
+/// sent all it has: its time moves on as it waits, a `FRAME` at a time
+/// once it has what's due, as the app's does. Landed less than a second
+/// before where its server stops, it can't read a second ahead
+/// (`STREAM_START_SECONDS`), and plays once it has waited
+/// `STREAM_MAX_WAIT`.
+#[track_caller]
+fn landed_live(player: &mut Player) -> f64 {
+    let landed = play_on(player, None, FRAME, |player, _| {
+        (!player.is_buffering() && player.frame_pts().is_some()) || player.error().is_some()
+    });
+    assert!(landed, "it waits on, at {:?}", player.frame_pts());
     assert_eq!(player.error(), None, "at {:?}", player.frame_pts());
     player.frame_pts().unwrap()
 }
@@ -345,8 +361,25 @@ fn a_live_stream_its_server_keeps_nothing_of_seeks_back_as_far_as_is_recorded() 
     assert!(player.seeks_back());
     played_to(&mut player, 3.0);
     player.seek(-100.0);
-    let oldest = landed(&mut player);
+    // Its oldest keyframe kept is the one at 3 seconds, once the test
+    // takes long enough to get here.
+    let oldest = landed_live(&mut player);
     assert!(oldest > 1.0, "the oldest kept, not {oldest}");
+}
+
+#[test]
+fn a_live_stream_its_server_keeps_nothing_of_sent_live_near_its_end_plays_once_it_has_waited() {
+    let mut player = playing_live_ts();
+    // Its last keyframe, a second before its end, read.
+    played_to(&mut player, 3.0);
+    player.seek(1.0);
+    landed(&mut player);
+    // At its newest keyframe, it can't read a second ahead of it.
+    player.seek(100.0);
+    assert!(player.is_buffering());
+    let live = landed_live(&mut player);
+    assert!((live - 3.0).abs() < 0.01, "its last keyframe, not {live}");
+    assert!(player.behind_live().unwrap() < LIVE_NEAR);
 }
 
 #[test]
@@ -397,7 +430,7 @@ fn a_live_stream_its_server_keeps_nothing_of_seeks_back_in_its_recording() {
     played_to(&mut player, 0.5);
     player.seek(100.0);
     assert!(player.is_buffering());
-    let live = landed(&mut player);
+    let live = landed_live(&mut player);
     assert!(live >= 1.0, "a keyframe a second on or more, not {live}");
     assert!(player.behind_live().unwrap() < LIVE_NEAR);
 }
@@ -863,6 +896,94 @@ fn played_faster_a_file_plays_out_and_its_sound_is_heard_to_its_end() {
     let [left, right] = played.heard;
     let most = (48_000.0 / 2.0 * 0.99) as usize;
     assert!(left > most && right > most, "heard {left}, {right}");
+}
+
+/// A player of `path`, a file no other test plays, playing into `mixer`,
+/// if any, at `speed`, its decode thread held as it's to say all of it is
+/// queued; and the gate it's held at. That's set while the thread is held
+/// once it knows the file, before it reads a packet.
+fn held_all_queued(path: &Path, mixer: Option<&Arc<Mixer>>, speed: f64) -> (Player, Arc<Gate>) {
+    let known = Arc::new(Gate::default());
+    (crate::media::decoder::HELD_KNOWN.lock().unwrap()).push((path.to_owned(), known.clone()));
+    let source = Source::File(path.to_owned());
+    let mut player = Player::open(source, mixer.cloned(), stepped(true, false));
+    player.set_speed(speed);
+    known.wait_reached(1);
+    let held = Arc::new(Gate::default());
+    player.shared.hold_all_queued(held.clone());
+    known.open();
+    held.wait_reached(1);
+    (player, held)
+}
+
+/// Play `player` on as `play_on` does, its sound heard as `mixer` mixes
+/// it, but only while it has what's due, for 10 seconds of its time at
+/// most: whether it came to a step it hasn't what's due for.
+fn comes_short(player: &mut Player, mixer: &Mixer) -> bool {
+    let time = time_of(player);
+    let frames = (STEP.as_secs_f64() * f64::from(mixer.sample_rate())).round() as usize;
+    let mut buffer = vec![0.0f32; frames * 2];
+    let steps = Duration::from_secs(10).div_duration_f64(STEP).ceil() as usize;
+    for _ in 0..steps {
+        player.tick();
+        if !player.has_what_is_due(STEP) {
+            return true;
+        }
+        mixer.mix(&mut buffer, 0.0, time.now());
+        time.step(STEP);
+    }
+    false
+}
+
+/// Each stream said to have ended, a file playing has nothing due till its
+/// decoder says all of it is queued, which it plays out by: its time
+/// doesn't run on past its end meanwhile, with nothing played out. Paused,
+/// its time doesn't move it, and it has what's due.
+#[test]
+fn a_file_whose_streams_ended_has_what_is_due_once_its_decoder_says_all_is_queued() {
+    // Played twice as fast, all of its second is decoded ahead.
+    let path = sound_as("held-all-queued.wav", 48_000, "-c:a pcm_f32le");
+    let mixer = Mixer::patient(48_000);
+    let (mut player, held) = held_all_queued(&path, Some(&mixer), 2.0);
+    let ended = player.shared.audio_ended() && !player.shared.eof();
+    player.pause();
+    let paused = player.has_what_is_due(STEP);
+    player.play();
+    let short = comes_short(&mut player, &mixer);
+    held.open();
+    assert!(ended);
+    assert!(paused, "paused, it waits on what plays it out");
+    assert!(
+        short,
+        "its time ran on, played out: {}",
+        player.has_played_out()
+    );
+    let played_out = play_on(&mut player, Some(&mixer), STEP, |player, _| {
+        player.has_played_out()
+    });
+    assert!(played_out);
+}
+
+/// Sought, a player has what's due once frames of the seek are queued,
+/// not those of the one before it: with no sound to wait for, its time
+/// would run on before the seek is under way.
+#[test]
+fn sought_a_player_has_what_is_due_once_frames_of_the_seek_are_queued() {
+    // Fewer frames than are queued at once: all of them are.
+    let picture = halves("160x120", "25", "0.4");
+    let path = made::media(
+        "kinds/held-sought.mkv",
+        &["-f", "lavfi", "-i", &picture, "-c:v", "mpeg4"],
+    );
+    let (mut player, held) = held_all_queued(&path, None, 1.0);
+    let queued = player.queued().len();
+    player.seek(0.0);
+    let due = player.has_what_is_due(FRAME);
+    held.open();
+    assert_eq!(queued, 10);
+    assert!(!due, "it has the frames of the seek before it");
+    let landed = landed(&mut player);
+    assert!(landed.abs() < 0.01, "at {landed}");
 }
 
 /// Surround sound plays mixed down to both sides, its centre on each.

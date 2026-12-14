@@ -1068,7 +1068,8 @@ impl Player {
 
     /// Whether its decoder has queued what's due now, or it failed: the
     /// frame to show, and the sound to hear in the `next` of its time,
-    /// up to half a second of it; or the end of either. For a test, to
+    /// up to half a second of it; or the end of either; or, both ended
+    /// as it plays, its word that all of it is queued. For a test, to
     /// move its time on only once it has, however long the machine takes.
     #[cfg(test)]
     pub fn has_what_is_due(&self, next: std::time::Duration) -> bool {
@@ -1091,18 +1092,28 @@ impl Player {
             return false;
         };
         let shared = &self.shared;
-        let ended = shared.eof();
-        let video = !info.has_video
-            || ended
-            || shared.video_ended()
-            || (shared.queued_until()).is_some_and(|until| until >= shared.clock().now());
+        // All of it is queued: what's left plays out.
+        if shared.eof() {
+            return true;
+        }
+        let picture_ended = !info.has_video || shared.video_ended();
+        let sound_ended = !info.has_audio || shared.audio().is_none() || shared.audio_ended();
+        // Both ended, all of it is read: while either has nothing queued,
+        // the demuxer reads on. The decoder says all of it is queued at
+        // the end of the round it ended the last in, and the player plays
+        // out by that. Nothing else is due till then: its time moved on
+        // meanwhile, it would play on past its end. Paused, its time
+        // doesn't move it, and a decoder resting doesn't say it.
+        if picture_ended && sound_ended && self.is_playing() {
+            return false;
+        }
+        // Frames queued for the seek before it are none of its.
+        let queued_until = (shared.frames()).and_then(|frames| frames.back().map(|f| f.pts));
+        let video =
+            picture_ended || queued_until.is_some_and(|until| until >= shared.clock().now());
         // As much as plays in it, at its speed.
         let heard = (next.as_secs_f64() * shared.clock().rate().max(1.0)).min(0.5);
-        let audio = !info.has_audio
-            || shared.audio().is_none()
-            || ended
-            || shared.audio_ended()
-            || shared.queued_audio() >= heard.max(f64::MIN_POSITIVE);
+        let audio = sound_ended || shared.queued_audio() >= heard.max(f64::MIN_POSITIVE);
         video && audio
     }
 

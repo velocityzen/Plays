@@ -20,6 +20,8 @@ use crate::media::clock::{Clock, Time};
 use crate::media::frame_cache::{CACHE_BYTES, FrameCache};
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
+#[cfg(test)]
+use crate::testing::Gate;
 
 pub struct VideoFrame {
     pub pts: f64,
@@ -219,6 +221,10 @@ pub struct Shared {
     /// it's found they aren't chosen, for tests.
     #[cfg(test)]
     picking: Mutex<Duration>,
+    /// Where a test holds its decode thread as it says all of it is
+    /// queued.
+    #[cfg(test)]
+    all_queued: Mutex<Option<Arc<Gate>>>,
 }
 
 /// How many of the refreshes its frames were drawn for lately it knows the
@@ -338,7 +344,16 @@ impl Shared {
             twinning: Mutex::default(),
             #[cfg(test)]
             picking: Mutex::new(Duration::ZERO),
+            #[cfg(test)]
+            all_queued: Mutex::new(None),
         }
+    }
+
+    /// Hold its decode thread at `gate` as it's to say all of it is
+    /// queued, each stream ended, for tests.
+    #[cfg(test)]
+    pub fn hold_all_queued(&self, gate: Arc<Gate>) {
+        *self.all_queued.lock() = Some(gate);
     }
 
     /// Have decoding each of the picture's packets take `each` at least,
@@ -910,6 +925,13 @@ impl Shared {
 
     /// Say every frame and sample for the seek `serial` has been queued.
     pub(super) fn set_eof(&self, serial: u64) {
+        #[cfg(test)]
+        {
+            let gate = self.all_queued.lock().clone();
+            if let Some(gate) = gate {
+                gate.pass();
+            }
+        }
         self.eof_serial.store(serial, Ordering::Release);
     }
 
