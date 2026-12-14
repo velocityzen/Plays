@@ -523,3 +523,100 @@ fn a_thread_taking_the_time_a_test_slowed_it_by_is_seen_taking_it_till_its_time_
     taking.join().unwrap();
     assert!(!shared.taking());
 }
+
+#[test]
+fn its_threads_taking_the_time_a_test_slowed_them_by_are_counted_till_they_wake() {
+    let time = Time::stepped(std::time::Instant::now());
+    let shared = Arc::new(Shared::on(None, 1.0, time.clone()));
+    assert_eq!(shared.takers(), 0);
+    let taking: Vec<_> = [10, 20]
+        .map(|ms| {
+            let shared = shared.clone();
+            std::thread::spawn(move || shared.take(Duration::from_millis(ms)))
+        })
+        .into();
+    crate::testing::until(|| shared.takers() == 2);
+    assert!(shared.taking());
+    // The first's time has come: it counts till it wakes.
+    time.step(Duration::from_millis(10));
+    crate::testing::until(|| shared.takers() == 1);
+    assert!(shared.taking());
+    time.step(Duration::from_millis(10));
+    for thread in taking {
+        thread.join().unwrap();
+    }
+    assert_eq!(shared.takers(), 0);
+}
+
+#[test]
+fn a_cover_found_or_none_found_wakes_a_test_waiting_for_it() {
+    let pixel = image::RgbaImage::new(1, 1);
+    let cover = Arc::new(RenderImage::new(vec![image::Frame::new(pixel)]));
+    for found in [Some(cover), None] {
+        let shared = Shared::new(None, 1.0);
+        let seen = crate::testing::changes();
+        shared.found_cover(found.clone());
+        assert!(crate::testing::changes() > seen, "no change");
+        assert!(shared.cover_known());
+        assert_eq!(shared.cover().is_some(), found.is_some());
+    }
+}
+
+/// A decode thread for `shared`, as far as its waits go: it waits, for
+/// an hour unless rung, then looks at what it has to do, which takes as
+/// long as `look` is held, counting `looks`, till `stop`.
+fn waiting_and_looking<'a>(
+    scope: &'a std::thread::Scope<'a, '_>,
+    shared: &'a Shared,
+    look: &'a Mutex<()>,
+    looks: &'a AtomicUsize,
+    stop: &'a AtomicBool,
+) {
+    scope.spawn(move || {
+        loop {
+            shared.wait(Duration::from_secs(3600));
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            looks.fetch_add(1, Ordering::SeqCst);
+            crate::testing::changed();
+            drop(look.lock());
+        }
+    });
+}
+
+#[test]
+fn rung_to_look_again_while_waiting_its_decode_thread_looks_once_and_no_wait_is_waited_out() {
+    let shared = Shared::new(None, 1.0);
+    let (look, looks, stop) = (Mutex::new(()), AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        waiting_and_looking(scope, &shared, &look, &looks, &stop);
+        crate::testing::until(|| shared.waits() == 1);
+        let looked = shared.ring_to_look_again();
+        crate::testing::until(&looked);
+        assert_eq!((looks.load(Ordering::SeqCst), shared.waits()), (1, 2));
+        stop.store(true, Ordering::SeqCst);
+        shared.ring();
+    });
+}
+
+#[test]
+fn rung_to_look_again_while_looking_its_decode_thread_looks_once_more_after() {
+    let shared = Shared::new(None, 1.0);
+    let (look, looks, stop) = (Mutex::new(()), AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let held = look.lock();
+        waiting_and_looking(scope, &shared, &look, &looks, &stop);
+        crate::testing::until(|| shared.waits() == 1);
+        shared.ring();
+        // Looking, from before what the test changed.
+        crate::testing::until(|| looks.load(Ordering::SeqCst) == 1);
+        let looked = shared.ring_to_look_again();
+        assert!(!looked(), "looking still");
+        drop(held);
+        crate::testing::until(&looked);
+        assert_eq!(looks.load(Ordering::SeqCst), 2, "once more");
+        stop.store(true, Ordering::SeqCst);
+        shared.ring();
+    });
+}

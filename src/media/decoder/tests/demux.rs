@@ -2,7 +2,8 @@ use super::*;
 use crate::media::player::Player;
 use crate::media::source::Source;
 use crate::media::tests::made::media;
-use crate::media::tests::{options, wait_until};
+use crate::media::tests::{options, play_until, stepped_options};
+use crate::testing::{changed_since, changes, until};
 
 fn packet(stream: usize, time: i64, duration: i64) -> Packet {
     let mut packet = Packet::empty();
@@ -99,25 +100,73 @@ fn demuxer_of(video: Option<PacketQueue>, audio: Option<PacketQueue>) -> Demuxer
     }
 }
 
+/// Wait for the demux thread of `demuxer` to wait for something to do,
+/// having read all it may.
+fn read_all(demuxer: &Demuxer) {
+    until(|| demuxer.packets.lock().waiting);
+}
+
 /// How many packets the demux thread queues of sound that reads as
 /// `reads`, by the time it's found the end.
 fn queued_of(reads: Vec<Result<Packet, ffmpeg::Error>>) -> usize {
     let demuxer = demuxer_of(None, Some(PacketQueue::new(0, 1.0 / 1000.0)));
     thread::scope(|scope| {
         scope.spawn(|| demux(Reads(reads.into()), &demuxer, "test"));
-        let ended = (0..500).any(|_| {
-            thread::sleep(Duration::from_millis(10));
-            demuxer.packets.lock().eof
-        });
+        read_all(&demuxer);
         let mut packets = demuxer.packets.lock();
         packets.stopped = true;
         demuxer.wake.notify_all();
-        assert!(ended, "it finds the end");
+        assert!(packets.eof, "it finds the end");
         packets
             .audio
             .as_ref()
             .map_or(0, |queue| queue.packets.len())
     })
+}
+
+/// A feed each read of which waits at a gate the test opens first.
+struct Gated<'a>(Reads, &'a crate::testing::Gate);
+
+impl Feed for Gated<'_> {
+    fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
+        self.1.pass();
+        self.0.read()
+    }
+
+    fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
+        self.0.seek_before(target, by)
+    }
+
+    fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
+        self.0.seek_after(target)
+    }
+
+    fn ends_before(&self, index: usize, seconds: f64) -> bool {
+        self.0.ends_before(index, seconds)
+    }
+
+    fn go_live(&mut self, first: Option<(usize, f64)>, name: &str) -> Landing {
+        self.0.go_live(first, name)
+    }
+}
+
+#[test]
+fn the_demux_thread_is_seen_waiting_once_it_has_read_what_it_may_not_as_it_reads() {
+    let demuxer = demuxer_of(None, Some(PacketQueue::new(0, 1.0 / 1000.0)));
+    let gate = crate::testing::Gate::default();
+    let reads = Reads([Ok(packet(0, 0, 1)), Ok(packet(0, 1, 1))].into());
+    thread::scope(|scope| {
+        scope.spawn(|| demux(Gated(reads, &gate), &demuxer, "test"));
+        gate.wait_reached(1);
+        assert!(!demuxer.packets.lock().waiting, "reading");
+        gate.open();
+        read_all(&demuxer);
+        let mut packets = demuxer.packets.lock();
+        assert!(packets.eof);
+        assert_eq!(packets.audio.as_ref().unwrap().packets.len(), 2);
+        packets.stopped = true;
+        demuxer.wake.notify_all();
+    });
 }
 
 #[test]
@@ -213,15 +262,12 @@ fn the_demux_thread_reads_as_far_ahead_as_the_sound_is_moved() {
         let reads = (0..500).map(|frame| Ok(packet(0, frame * 40, 40)));
         thread::scope(|scope| {
             scope.spawn(|| demux(Reads(reads.collect()), &demuxer, "test"));
-            let mut queued = 0;
-            for _ in 0..50 {
-                thread::sleep(Duration::from_millis(10));
-                queued = demuxer.packets.lock().video.as_ref().unwrap().packets.len();
-            }
+            read_all(&demuxer);
             let mut packets = demuxer.packets.lock();
             packets.stopped = true;
             demuxer.wake.notify_all();
-            queued
+            assert!(!packets.eof, "waits with more to read");
+            packets.video.as_ref().unwrap().packets.len()
         })
     };
     assert_eq!(read(0.0), 0, "not moved");
@@ -695,13 +741,14 @@ fn a_seek_goes_back_only_as_far_as_it_can() {
 /// What `player` shows once its picture is where its clock says and
 /// `near` would have it: (picture, clock).
 fn showing(player: &mut Player, near: impl Fn(f64) -> bool) -> (f64, f64) {
-    wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
-        player
-            .frame_pts()
-            .is_some_and(|pts| near(pts) && (pts - player.position()).abs() < 0.05)
+        player.error().is_some()
+            || (player.frame_pts())
+                .is_some_and(|pts| near(pts) && (pts - player.position()).abs() < 0.05)
     });
-    (player.frame_pts().unwrap_or(f64::NAN), player.position())
+    assert!(player.error().is_none(), "{:?}", player.error());
+    (player.frame_pts().unwrap(), player.position())
 }
 
 /// A player whose seeks fail, as in a file FFmpeg can't seek in: one
@@ -731,7 +778,8 @@ fn a_player_whose_seeks_fail_shows_where_it_is_and_plays_on() {
             "aac",
         ],
     );
-    let mut player = Player::open(Source::File(path), None, options(false, false));
+    let (options, time) = stepped_options(false, false);
+    let mut player = Player::open(Source::File(path), None, options);
     assert_eq!(showing(&mut player, |pts| pts == 0.0), (0.0, 0.0));
 
     player.seek(5.0);
@@ -749,11 +797,9 @@ fn a_player_whose_seeks_fail_shows_where_it_is_and_plays_on() {
     );
 
     player.play();
+    let by = Duration::from_millis(40);
     assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            player.has_played_out()
-        }),
+        play_until(&mut player, &time, by, |player| player.has_played_out()),
         "played on to the end, at {} s",
         player.position()
     );
@@ -810,17 +856,18 @@ fn queued(demuxer: &Demuxer, kind: TrackKind) -> Vec<i64> {
     })
 }
 
-/// Take `kind`'s packets to one at `to`, as its decoder would.
+/// Take `kind`'s packets to one at `to`, as its decoder would, waiting
+/// for the demux thread to read them.
 fn decode_to(demuxer: &Demuxer, kind: TrackKind, to: i64) {
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    loop {
+        let seen = changes();
         match demuxer.pop(kind, 0) {
             Next::Packet(packet) if packet.pts() >= Some(to) => return,
             Next::Packet(_) => {}
-            _ => thread::sleep(Duration::from_millis(1)),
+            Next::End => panic!("never read to {to}"),
+            _ => changed_since(seen),
         }
     }
-    panic!("never read to {to}");
 }
 
 /// Stops a demux thread once dropped, as its test ends or fails.
@@ -851,20 +898,14 @@ fn a_rewind_reads_the_pictures_packets_again_from_its_keyframe_the_sound_read_on
         decode_to(&demuxer, TrackKind::Video, 1400);
         decode_to(&demuxer, TrackKind::Audio, 1400);
         demuxer.select(TrackKind::Video, None);
-        let ahead = || queued(&demuxer, TrackKind::Audio).last() >= Some(&2400);
-        assert!(
-            wait_until(Duration::from_secs(5), ahead),
-            "its sound read ahead"
-        );
+        // Its sound read ahead.
+        until(|| queued(&demuxer, TrackKind::Audio).last() >= Some(&2400));
         let sound = queued(&demuxer, TrackKind::Audio);
 
         // Woken on from 1.6 s: back to the keyframe at 1 s for its picture.
         demuxer.rewind(PacketQueue::new(0, ms), 1_600_000);
-        let read = || queued(&demuxer, TrackKind::Video).len() >= 25;
-        assert!(
-            wait_until(Duration::from_secs(5), read),
-            "its packets read again"
-        );
+        // Its packets read again.
+        until(|| queued(&demuxer, TrackKind::Video).len() >= 25);
         let picture = queued(&demuxer, TrackKind::Video);
         let second: Vec<i64> = (25..50).map(|frame| frame * 40).collect();
         assert_eq!(picture[..25], second[..]);

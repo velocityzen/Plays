@@ -6,6 +6,7 @@ use parking_lot::{Condvar, Mutex};
 use super::Decoders;
 use crate::files;
 use crate::media::added;
+use crate::media::clock::Time;
 use crate::media::decoder::captions::VideoCaptions;
 use crate::media::decoder::captions::tests::{HOLDING, captioned, decoding, read};
 use crate::media::decoder::demux::{Demuxer, FILE_READ_AHEAD, Next, PacketQueue, Packets};
@@ -153,12 +154,20 @@ pub(in crate::media::decoder) fn frame_at(pts: f64) -> VideoFrame {
 /// what they're read from: its first 40 packets read ahead, and two frames
 /// queued.
 pub(in crate::media::decoder) fn playing(clip: &Source) -> (Decoders, Demuxer, Arc<Shared>) {
+    playing_on(clip, &Time::System)
+}
+
+/// As `playing`, on `time`.
+pub(in crate::media::decoder) fn playing_on(
+    clip: &Source,
+    time: &Time,
+) -> (Decoders, Demuxer, Arc<Shared>) {
     let Source::File(path) = clip else {
         panic!("a file");
     };
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let mut decoders = Decoders::new(&input, OPTIONS, clip);
-    let shared = Arc::new(Shared::new(None, 1.0));
+    let shared = Arc::new(Shared::on(None, 1.0, time.clone()));
     let video = VideoDecoder::new(&decoders.streams[0], None, false).unwrap();
     let queue = decoders.video_queue(&video);
     decoders.video = Some(video);

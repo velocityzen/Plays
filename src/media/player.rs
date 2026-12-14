@@ -1110,11 +1110,8 @@ impl Player {
     /// for a test that changed what it goes by, such as the time.
     #[cfg(test)]
     pub fn decoder_looked_again(&self) {
-        let from = self.shared.waits();
-        // The wait it's in ends, and it looks again after the one it may
-        // be looking in now.
-        self.shared.ring();
-        crate::testing::until(|| self.shared.waits() >= from + 2 || self.error().is_some());
+        let looked = self.shared.ring_to_look_again();
+        crate::testing::until(|| looked() || self.error().is_some());
     }
 
     /// Have picking the subtitles it opens with take `by` at least, once

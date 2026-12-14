@@ -101,6 +101,9 @@ struct State {
     /// How many times what it was given was let go of, for the thread to
     /// let go of the job it's decoding.
     generation: u64,
+    /// How many jobs the thread has taken and done, for tests.
+    #[cfg(test)]
+    changes: u64,
 }
 
 impl State {
@@ -108,6 +111,29 @@ impl State {
         (self.out.iter())
             .filter(|out| matches!(out, Out::Frame(_)))
             .count()
+    }
+}
+
+/// What a test sees of the thread from another, while the thread that
+/// gives it packets may wait on it.
+#[cfg(test)]
+#[derive(Clone)]
+pub(in crate::media::decoder) struct Watch(Arc<Control>);
+
+#[cfg(test)]
+impl Watch {
+    /// Whether the thread has work: a job it's decoding, or one it can
+    /// take, fewer frames out than it decodes ahead.
+    pub(in crate::media::decoder) fn at_work(&self) -> bool {
+        let state = self.0.state.lock();
+        let can_take = !state.jobs.is_empty() && state.frames_out() < self.0.most_ahead;
+        !state.gone && !state.stop && (state.busy || can_take)
+    }
+
+    /// How many jobs the thread has taken and done: what it holds and
+    /// lets out changes with each.
+    pub(in crate::media::decoder) fn changes(&self) -> u64 {
+        self.0.state.lock().changes
     }
 }
 
@@ -212,6 +238,12 @@ impl Twin {
     fn frames_out(&self) -> usize {
         self.control.state.lock().frames_out()
     }
+
+    /// What a test sees of it from another thread.
+    #[cfg(test)]
+    pub(super) fn watch(&self) -> Watch {
+        Watch(self.control.clone())
+    }
 }
 
 impl Drop for Twin {
@@ -243,6 +275,11 @@ impl Control {
                 && let Some(job) = state.jobs.pop_front()
             {
                 state.busy = true;
+                #[cfg(test)]
+                {
+                    state.changes += 1;
+                    crate::testing::changed();
+                }
                 return Some((job, state.generation));
             }
             self.changed.wait(&mut state);
@@ -256,6 +293,10 @@ impl Control {
         state.busy = false;
         if state.generation == generation {
             state.out.extend(out);
+        }
+        #[cfg(test)]
+        {
+            state.changes += 1;
         }
         self.changed.notify_all();
         #[cfg(test)]
@@ -277,6 +318,10 @@ impl Drop for Gone<'_> {
         state.gone = true;
         state.busy = false;
         state.jobs.clear();
+        #[cfg(test)]
+        {
+            state.changes += 1;
+        }
         self.0.changed.notify_all();
         #[cfg(test)]
         crate::testing::changed();

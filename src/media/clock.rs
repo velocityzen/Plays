@@ -1,6 +1,5 @@
 #[cfg(test)]
-use std::sync::Arc;
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -13,6 +12,7 @@ use parking_lot::Mutex;
 pub enum Time {
     #[default]
     System,
+    #[cfg(test)]
     Executor(gpui::BackgroundExecutor),
     #[cfg(test)]
     Stepped(Arc<Stepped>),
@@ -21,6 +21,7 @@ pub enum Time {
 /// A thread that waits for a time to come, for as long as the system's
 /// clock takes to get there: woken as a stepped time steps, to look
 /// again.
+#[cfg(test)]
 pub trait Wake: Send + Sync {
     fn wake(&self);
 }
@@ -57,9 +58,23 @@ pub struct Stepped {
 }
 
 impl Time {
+    /// The time a UI on `executor` goes by: as the app runs, the system's.
+    #[cfg(not(test))]
+    pub fn of(_executor: &gpui::BackgroundExecutor) -> Self {
+        Self::System
+    }
+
+    /// The time a UI on `executor` goes by: in a test, the executor's,
+    /// which moves on only as far as the test moves it.
+    #[cfg(test)]
+    pub fn of(executor: &gpui::BackgroundExecutor) -> Self {
+        Self::Executor(executor.clone())
+    }
+
     pub fn now(&self) -> Instant {
         match self {
             Self::System => Instant::now(),
+            #[cfg(test)]
             Self::Executor(executor) => executor.now(),
             #[cfg(test)]
             Self::Stepped(stepped) => *stepped.at.lock(),
@@ -68,14 +83,11 @@ impl Time {
 
     /// Wake `waiting` each time a test moves it on, while it's kept. The
     /// system's clock moves on by itself.
+    #[cfg(test)]
     pub fn wakes(&self, waiting: Weak<dyn Wake>) {
         match self {
             Self::System => {}
-            #[cfg(test)]
             Self::Executor(_) => EXECUTOR_WAITING.lock().push(waiting),
-            #[cfg(not(test))]
-            Self::Executor(_) => drop(waiting),
-            #[cfg(test)]
             Self::Stepped(stepped) => stepped.waiting.lock().push(waiting),
         }
     }

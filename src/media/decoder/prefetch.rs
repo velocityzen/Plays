@@ -65,6 +65,9 @@ struct Control {
     /// The playhead it last carried a task out around.
     #[cfg(test)]
     decoded_around: Mutex<Option<Around>>,
+    /// Where a test holds it as it decodes, before each packet.
+    #[cfg(test)]
+    held: Mutex<Option<Arc<crate::testing::Gate>>>,
 }
 
 #[derive(Default)]
@@ -72,6 +75,9 @@ struct Wanted {
     around: Option<Around>,
     /// Counts each change of what's wanted.
     changes: u64,
+    /// The change it waits past, with nothing to do, for tests.
+    #[cfg(test)]
+    idle: Option<u64>,
 }
 
 impl Prefetch {
@@ -93,6 +99,8 @@ impl Prefetch {
             threads: std::sync::atomic::AtomicI32::new(0),
             #[cfg(test)]
             decoded_around: Mutex::new(None),
+            #[cfg(test)]
+            held: Mutex::new(None),
         });
         let thread_control = control.clone();
         let spawned = thread::Builder::new()
@@ -101,6 +109,9 @@ impl Prefetch {
                 tone.follow();
                 filters.follow();
                 Prefetcher::new(source, cache, options, thread_control).run();
+                // Its cache let go of.
+                #[cfg(test)]
+                crate::testing::changed();
             });
         if let Err(err) = spawned {
             log::warn!("couldn't start prefetching: {err}");
@@ -143,6 +154,23 @@ impl Prefetch {
     pub fn threads(&self) -> i32 {
         self.control.threads.load(Ordering::Relaxed)
     }
+
+    /// Whether it has done all there is to do for what's wanted now, and
+    /// waits for that to change.
+    #[cfg(test)]
+    pub fn is_idle(&self) -> bool {
+        let wanted = self.control.wanted.lock();
+        wanted.idle == Some(wanted.changes)
+    }
+
+    /// Hold it as it decodes, before each packet, at the gate given, till
+    /// the test opens it.
+    #[cfg(test)]
+    pub fn hold(&self) -> Arc<crate::testing::Gate> {
+        let gate = Arc::new(crate::testing::Gate::default());
+        *self.control.held.lock() = Some(gate.clone());
+        gate
+    }
 }
 
 impl Drop for Prefetch {
@@ -167,8 +195,26 @@ impl Control {
     /// Wait till what's wanted changes from change `seen`, or it stops.
     fn wait_past(&self, seen: u64) {
         let mut wanted = self.wanted.lock();
+        #[cfg(test)]
+        {
+            wanted.idle = Some(seen);
+            crate::testing::changed();
+        }
         while wanted.changes == seen && !self.stopped() {
             self.changed.wait(&mut wanted);
+        }
+        #[cfg(test)]
+        {
+            wanted.idle = None;
+        }
+    }
+
+    /// Wait at the gate a test holds it at, if it does.
+    #[cfg(test)]
+    fn pass_held(&self) {
+        let held = self.held.lock().clone();
+        if let Some(gate) = held {
+            gate.pass();
         }
     }
 }
@@ -423,6 +469,7 @@ impl Prefetcher {
             self.options.max_short_side,
             self.options.hardware,
             Threading::One,
+            &crate::media::clock::Time::System,
         )?
         .with_layers(info, &streams);
         if decoder.has_layers() {
@@ -457,6 +504,8 @@ impl Prefetcher {
         let control = &*self.control;
         // Another playhead within reach of what's filled lets it go on.
         let gone = |range: Option<(f64, f64)>| {
+            #[cfg(test)]
+            control.pass_held();
             if control.stopped() {
                 return true;
             }

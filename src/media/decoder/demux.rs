@@ -191,6 +191,9 @@ pub(super) struct Packets {
     /// the decode thread.
     pub(super) landed: Option<Option<f64>>,
     pub(super) stopped: bool,
+    /// The demux thread waits for something to do, for tests.
+    #[cfg(test)]
+    pub(super) waiting: bool,
 }
 
 impl Packets {
@@ -214,6 +217,8 @@ impl Packets {
             scrubbing: false,
             landed: None,
             stopped: false,
+            #[cfg(test)]
+            waiting: false,
         }
     }
 
@@ -730,7 +735,16 @@ fn wanted(feed: &mut impl Feed, demuxer: &Demuxer, name: &str) -> Wanted {
             {
                 break;
             }
+            #[cfg(test)]
+            {
+                packets.waiting = true;
+                crate::testing::changed();
+            }
             demuxer.wake.wait(&mut packets);
+            #[cfg(test)]
+            {
+                packets.waiting = false;
+            }
         }
         if let Some(seek) = packets.seek {
             if demuxer.publishes {

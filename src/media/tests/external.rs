@@ -830,3 +830,66 @@ fn turns_down_lines_it_cant_read_or_that_are_no_longer_wanted() {
     let stop = AtomicBool::new(true);
     assert!(lines((&video, 2), &Video::default(), 0.0, &stop).is_err());
 }
+
+/// Hold the file at `path` at a gate the test opens, among `gates`.
+fn held_at(
+    gates: &std::sync::Mutex<Vec<(PathBuf, Arc<crate::testing::Gate>)>>,
+    path: PathBuf,
+) -> Arc<crate::testing::Gate> {
+    let gate = Arc::new(crate::testing::Gate::default());
+    gates.lock().unwrap().push((path, gate.clone()));
+    gate
+}
+
+const HELD_CUE: &str = "1\n00:00:00,500 --> 00:00:01,500\nHeld\n";
+
+#[test]
+fn a_file_a_test_holds_shut_opens_once_let_be_and_others_at_once() {
+    let folder = folder_of(
+        "held-shut",
+        &[("held.srt", HELD_CUE), ("free.srt", HELD_CUE)],
+    );
+    let found = |name: &str| Found {
+        path: folder.join(name),
+        naming: Naming::default(),
+    };
+    let gate = held_at(&slow::HELD, folder.join("held.srt"));
+    assert_eq!(found("free.srt").tracks().unwrap().len(), 1);
+    assert_eq!(gate.reached(), 0, "another's not held");
+    std::thread::scope(|scope| {
+        let opening = scope.spawn(|| found("held.srt").tracks());
+        gate.wait_reached(1);
+        assert!(!opening.is_finished(), "held shut");
+        gate.open();
+        assert_eq!(opening.join().unwrap().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn a_file_a_test_holds_unread_is_read_once_let_be_and_others_at_once() {
+    let folder = folder_of(
+        "held-unread",
+        &[("held.srt", HELD_CUE), ("free.srt", HELD_CUE)],
+    );
+    let read = |name: &str| {
+        let path = folder.join(name);
+        let stop = AtomicBool::new(false);
+        SubtitleFile::open((&path, 0), 0, &Video::default(), &stop).map(|_| ())
+    };
+    let gate = held_at(&slow::HELD_UNREAD, folder.join("held.srt"));
+    // Opened as `tracks` opens it, it's not held.
+    let held = Found {
+        path: folder.join("held.srt"),
+        naming: Naming::default(),
+    };
+    assert_eq!(held.tracks().unwrap().len(), 1);
+    read("free.srt").unwrap();
+    assert_eq!(gate.reached(), 0, "another's not held");
+    std::thread::scope(|scope| {
+        let reading = scope.spawn(|| read("held.srt"));
+        gate.wait_reached(1);
+        assert!(!reading.is_finished(), "held unread");
+        gate.open();
+        reading.join().unwrap().unwrap();
+    });
+}

@@ -447,7 +447,7 @@ impl AudioEngine {
     /// open a device, and don't follow settings.
     #[cfg(test)]
     pub(crate) fn start_silent(cx: &mut App) {
-        let time = Time::Executor(cx.background_executor().clone());
+        let time = Time::of(cx.background_executor());
         let settings = cx.global::<Settings>();
         let (events, _) = unbounded();
         cx.set_global(Self {
@@ -483,7 +483,7 @@ impl AudioEngine {
 
     /// `start`, with outputs from `devices`.
     pub(crate) fn start_with(devices: Devices, cx: &mut App) {
-        let time = Time::Executor(cx.background_executor().clone());
+        let time = Time::of(cx.background_executor());
         let settings = cx.global::<Settings>();
         let (events, mut received) = unbounded();
         let engine = Self {
@@ -759,7 +759,7 @@ impl AudioEngine {
             return None;
         }
         let settings = cx.global::<Settings>().clone();
-        let time = Time::Executor(cx.background_executor().clone());
+        let time = Time::of(cx.background_executor());
         let engine = cx.global_mut::<Self>();
         engine.others.retain(|other| other.strong_count() > 0);
         let held = engine.others().find(|other| other.device.id == device.id);

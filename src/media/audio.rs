@@ -26,7 +26,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use parking_lot::{Condvar, Mutex, MutexGuard};
+#[cfg(test)]
+use parking_lot::Condvar;
+use parking_lot::{Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
 use super::tempo::Stretch;
@@ -349,6 +351,7 @@ pub struct AudioSource {
     published: Published,
     /// Woken each time its decoder or player changes what's queued, for a
     /// test that waits for sound.
+    #[cfg(test)]
     queue_changed: Condvar,
     /// The seek generation the player currently wants to hear.
     pub serial: Arc<AtomicU64>,
@@ -390,6 +393,7 @@ impl AudioSource {
                 seconds: AtomicU64::new(0.0_f64.to_bits()),
                 rate: AtomicU32::new(sample_rate),
             },
+            #[cfg(test)]
             queue_changed: Condvar::new(),
             serial,
             clock,
@@ -431,12 +435,14 @@ impl AudioSource {
     }
 
     /// As `publish`, for a change its decoder or player made, not the
-    /// mixer: whoever waits for it is woken.
+    /// mixer: a test waiting for it is woken.
     fn changed(&self, queue: &AudioQueue) {
         self.publish(queue);
-        self.queue_changed.notify_all();
         #[cfg(test)]
-        crate::testing::changed();
+        {
+            self.queue_changed.notify_all();
+            crate::testing::changed();
+        }
     }
 
     /// Until `seconds` of sound are queued for the seek its player wants
@@ -552,8 +558,9 @@ pub struct Mixer {
     sources: Mutex<Vec<Arc<AudioSource>>>,
     master_volume: AtomicF32,
     /// How long it tries for a lock another thread has before going on
-    /// without it: `LOCK_REACH`, or for a test, which mustn't miss sound
-    /// for a thread the system put to sleep, as long as it takes.
+    /// without it, in a test: `LOCK_REACH`, or for one that mustn't miss
+    /// sound for a thread the system put to sleep, as long as it takes.
+    #[cfg(test)]
     reach: Option<Duration>,
     /// The time it keeps playing nowhere by, as its players do.
     time: Time,
@@ -575,11 +582,25 @@ impl Mixer {
             sample_rate: AtomicU32::new(sample_rate),
             sources: Mutex::new(Vec::with_capacity(SOURCES)),
             master_volume: AtomicF32::new(master_volume.clamp(0.0, 1.0)),
+            #[cfg(test)]
             reach: Some(LOCK_REACH),
             time,
             #[cfg(test)]
             driven: AtomicBool::new(false),
         })
+    }
+
+    /// How long it tries for a lock another thread has before going on
+    /// without it: `LOCK_REACH` as the app runs.
+    #[cfg(not(test))]
+    fn reach(&self) -> Option<Duration> {
+        Some(LOCK_REACH)
+    }
+
+    /// How long it tries for a lock another thread has, in a test.
+    #[cfg(test)]
+    fn reach(&self) -> Option<Duration> {
+        self.reach
     }
 
     /// The time it plays nowhere by.
@@ -694,7 +715,7 @@ impl Mixer {
         mix.fill(0.0);
         let master = self.master_volume.load();
 
-        let Some(sources) = within_reach(&self.sources, self.reach) else {
+        let Some(sources) = within_reach(&self.sources, self.reach()) else {
             return;
         };
         for source in sources.iter() {
@@ -707,7 +728,7 @@ impl Mixer {
                 source.peak.store(0.0);
                 continue;
             }
-            let Some(mut queue) = within_reach(&source.queue, self.reach) else {
+            let Some(mut queue) = within_reach(&source.queue, self.reach()) else {
                 source.peak.store(0.0);
                 continue;
             };
@@ -741,7 +762,7 @@ impl Mixer {
                     queue.serial,
                     &mut mix[written * SOURCE_CHANNELS..],
                     master,
-                    self.reach,
+                    self.reach(),
                 );
             }
         }

@@ -14,7 +14,9 @@ use subtitles::CueQueue;
 
 use super::MediaInfo;
 use crate::media::audio::AudioSource;
-use crate::media::clock::{Clock, Time, Wake};
+#[cfg(test)]
+use crate::media::clock::Wake;
+use crate::media::clock::{Clock, Time};
 use crate::media::frame_cache::{CACHE_BYTES, FrameCache};
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
@@ -63,6 +65,15 @@ struct Rest {
     wake_most: Duration,
 }
 
+/// The decode thread's doorbell, shared in a test with its time, which
+/// rings it as the test moves it on.
+#[cfg(test)]
+type Bell = Arc<Doorbell>;
+
+/// The decode thread's doorbell.
+#[cfg(not(test))]
+type Bell = Doorbell;
+
 /// Wakes the decode thread when what it waits for may have come: a
 /// command, packets read, a seek carried out, a frame taken off its queue.
 #[derive(Default)]
@@ -73,8 +84,12 @@ struct Doorbell {
     /// sleeps.
     #[cfg(test)]
     waits: AtomicU64,
+    /// How many of those waits have ended.
+    #[cfg(test)]
+    ended: AtomicU64,
 }
 
+#[cfg(test)]
 impl Wake for Doorbell {
     fn wake(&self) {
         self.ring();
@@ -100,11 +115,18 @@ impl Doorbell {
             self.bell.wait_for(&mut rung, timeout);
         }
         *rung = false;
+        #[cfg(test)]
+        self.ended.fetch_add(1, Ordering::Relaxed);
     }
 
     #[cfg(test)]
     fn waits(&self) -> u64 {
         self.waits.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    fn ended(&self) -> u64 {
+        self.ended.load(Ordering::Relaxed)
     }
 
     /// Whether it rang since this, or a wait, last looked.
@@ -153,7 +175,7 @@ pub struct Shared {
     /// Rung for the decode thread: by the player when it sends a command
     /// or takes a frame, by the demux thread when it reads, and by a
     /// stepped time as it steps.
-    wake: Arc<Doorbell>,
+    wake: Bell,
     /// How many tracks of each kind (`pick_slot`) have been picked, the
     /// last pick's number: changed and read with `info` locked.
     picks: [AtomicU64; 3],
@@ -183,6 +205,10 @@ pub struct Shared {
     /// by now takes it.
     #[cfg(test)]
     taking: Mutex<Vec<Instant>>,
+    /// How many times a read waiting on the network was told to give up
+    /// for a seek, for tests.
+    #[cfg(test)]
+    seeks_interrupting: AtomicUsize,
     /// How making its pictures goes, for tests.
     #[cfg(test)]
     converting: Mutex<Converting>,
@@ -249,9 +275,12 @@ impl Shared {
 
     /// As `new`, its clock and its decoder reading the time from `time`.
     pub fn on(sample_rate: Option<u32>, volume: f32, time: Time) -> Self {
-        let wake = Arc::new(Doorbell::default());
-        let waiting: Arc<dyn Wake> = wake.clone();
-        time.wakes(Arc::downgrade(&waiting));
+        let wake = Bell::default();
+        #[cfg(test)]
+        {
+            let waiting: Arc<dyn Wake> = wake.clone();
+            time.wakes(Arc::downgrade(&waiting));
+        }
         let clock = Arc::new(Clock::on(time));
         let serial = Arc::new(AtomicU64::new(1));
         // The mixer checks what it plays against the serial itself, so the
@@ -302,6 +331,8 @@ impl Shared {
             #[cfg(test)]
             taking: Mutex::new(Vec::new()),
             #[cfg(test)]
+            seeks_interrupting: AtomicUsize::new(0),
+            #[cfg(test)]
             converting: Mutex::default(),
             #[cfg(test)]
             twinning: Mutex::default(),
@@ -351,6 +382,13 @@ impl Shared {
         let now = self.time().now();
         let taking = self.taking.lock();
         !taking.is_empty() && taking.iter().all(|until| *until > now)
+    }
+
+    /// How many of its threads take the time a test slowed them by now,
+    /// their time come or not.
+    #[cfg(test)]
+    pub fn takers(&self) -> usize {
+        self.taking.lock().len()
     }
 
     /// Have making each of its pictures take `each` at least, for tests.
@@ -850,6 +888,8 @@ impl Shared {
             self.cover.lock().get_or_insert(cover);
         }
         self.cover_known.store(true, Ordering::Release);
+        #[cfg(test)]
+        crate::testing::changed();
     }
 
     /// The cover art, to let go of.
@@ -934,7 +974,18 @@ impl Shared {
     /// Whether a read waiting on the network should give up: the player
     /// went away, or a seek waits.
     pub(super) fn interrupted(&self) -> bool {
+        #[cfg(test)]
+        if self.seek_waits.load(Ordering::Relaxed) {
+            self.seeks_interrupting.fetch_add(1, Ordering::Relaxed);
+        }
         self.stopped() || self.seek_waits.load(Ordering::Relaxed)
+    }
+
+    /// How many times a read waiting on the network was told to give up
+    /// for a seek: for tests.
+    #[cfg(test)]
+    pub fn seeks_interrupting(&self) -> usize {
+        self.seeks_interrupting.load(Ordering::Relaxed)
     }
 
     /// Note a seek waiting for the demux thread, or taken.
@@ -976,6 +1027,17 @@ impl Shared {
     #[cfg(test)]
     pub fn waits(&self) -> u64 {
         self.wake.waits()
+    }
+
+    /// Ring the decode thread to look again at all it has to do, for a
+    /// test that changed what it goes by: whether it has. It has once it
+    /// starts a wait after the one the ring ends, the wait it's in or, if
+    /// it's looking now, its next.
+    #[cfg(test)]
+    pub fn ring_to_look_again(&self) -> impl Fn() -> bool + '_ {
+        let ended = self.wake.ended();
+        self.ring();
+        move || self.wake.waits() >= ended + 2
     }
 
     /// Whether the decode thread was woken since this, or its wait, last

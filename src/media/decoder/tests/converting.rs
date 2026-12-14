@@ -1,7 +1,9 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
+use crate::media::clock::Time;
 use crate::media::decoder::MediaInfo;
+use crate::media::decoder::tests::{giving_apart, stepped_shared, stepping};
 
 /// A player's shared state, its queue started for its seek.
 fn shared() -> Arc<Shared> {
@@ -9,6 +11,14 @@ fn shared() -> Arc<Shared> {
     shared.set_info(MediaInfo::default());
     shared.reset_queues(shared.serial());
     shared
+}
+
+/// As `shared`, on a time the test steps, and the time.
+fn stepped() -> (Arc<Shared>, Time) {
+    let (shared, time) = stepped_shared();
+    shared.set_info(MediaInfo::default());
+    shared.reset_queues(shared.serial());
+    (shared, time)
 }
 
 fn spawned(shared: &Arc<Shared>) -> Converting {
@@ -52,56 +62,118 @@ fn frames_given_come_out_in_order_each_once_with_what_they_show_by() {
     assert_eq!(shown, expected);
 }
 
+/// How long making each picture takes, of the time a test steps.
+const MAKING: Duration = Duration::from_millis(100);
+
 #[test]
 fn the_frame_being_made_counts_as_queued_till_it_is() {
-    let shared = shared();
+    let (shared, time) = stepped();
     let converting = spawned(&shared);
-    shared.slow_converting(Duration::from_millis(100));
+    shared.slow_converting(MAKING);
     assert_eq!(converting.in_flight(), 0);
     assert!(converting.convert(job(0.0, shared.serial())));
     assert_eq!((converting.in_flight(), queued(&shared).len()), (1, 0));
-    converting.wait();
+    let watch = converting.watch();
+    let at_work = giving_apart(|| watch.making());
+    let (_, steps) = stepping(&shared, &time, MAKING, at_work, || converting.wait());
+    assert_eq!(steps, 1);
     assert_eq!((converting.in_flight(), queued(&shared).len()), (0, 1));
 }
 
 #[test]
 fn a_seek_while_a_frame_is_made_lets_it_go_and_the_next_seeks_come() {
-    let shared = shared();
+    let (shared, time) = stepped();
     let converting = spawned(&shared);
-    shared.slow_converting(Duration::from_millis(100));
+    shared.slow_converting(MAKING);
     let before = shared.serial();
     assert!(converting.convert(job(0.0, before)));
+    crate::testing::until(|| shared.taking());
     let serial = shared.new_serial();
     shared.reset_queues(serial);
-    // Given once that one's let go of.
-    assert!(converting.convert(job(5.0, serial)));
-    converting.wait();
+    let watch = converting.watch();
+    let at_work = giving_apart(|| watch.making());
+    let (_, steps) = stepping(&shared, &time, MAKING, at_work, || {
+        // Given once that one's let go of.
+        assert!(converting.convert(job(5.0, serial)));
+        converting.wait();
+    });
+    assert_eq!(steps, 2, "the one under way, then the next seek's");
     assert_eq!(queued(&shared), [5.0]);
 }
 
 #[test]
 fn a_frame_of_a_seek_let_go_of_already_is_never_made() {
-    let shared = shared();
+    let (shared, time) = stepped();
     let converting = spawned(&shared);
-    shared.slow_converting(Duration::from_secs(1));
+    shared.slow_converting(MAKING);
     let before = shared.serial();
     let serial = shared.new_serial();
     shared.reset_queues(serial);
-    let started = Instant::now();
-    assert!(converting.convert(job(0.0, before)));
-    converting.wait();
-    assert!(started.elapsed() < Duration::from_millis(500), "unmade");
+    let watch = converting.watch();
+    let at_work = giving_apart(|| watch.making());
+    let (_, steps) = stepping(&shared, &time, MAKING, at_work, || {
+        assert!(converting.convert(job(0.0, before)));
+        converting.wait();
+    });
+    assert_eq!((steps, shared.made_apart()), (0, 0), "unmade");
     assert!(queued(&shared).is_empty());
 }
 
 #[test]
 fn let_go_of_it_queues_the_frame_its_making_first() {
-    let shared = shared();
+    let (shared, time) = stepped();
     let converting = spawned(&shared);
-    shared.slow_converting(Duration::from_millis(50));
+    shared.slow_converting(MAKING);
     assert!(converting.convert(job(0.0, shared.serial())));
-    drop(converting);
+    let watch = converting.watch();
+    // Its decoder thread is at work till it lets it go.
+    let at_work = || 1 + usize::from(!watch.stopped());
+    let (_, steps) = stepping(&shared, &time, MAKING, at_work, || drop(converting));
+    assert_eq!(steps, 1);
     assert_eq!(queued(&shared), [0.0]);
+}
+
+#[test]
+fn another_thread_sees_a_frame_being_made_whether_one_waits_for_it_and_its_let_go() {
+    let (shared, time) = stepped();
+    let converting = spawned(&shared);
+    let watch = converting.watch();
+    assert_eq!(watch.making(), (false, false), "given none");
+    shared.slow_converting(MAKING);
+    assert!(converting.convert(job(0.0, shared.serial())));
+    assert_eq!(watch.making(), (true, false));
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| converting.wait());
+        crate::testing::until(|| watch.making().1);
+        crate::testing::until(|| shared.taking());
+        time.step(MAKING);
+        waiting.join().unwrap();
+    });
+    assert_eq!(watch.making(), (false, false), "made");
+    assert!(!watch.stopped());
+    drop(converting);
+    assert!(watch.stopped());
+}
+
+#[test]
+fn a_frame_comes_out_as_often_as_the_slower_of_decoding_and_making_its_picture_takes() {
+    let (shared, time) = stepped();
+    let converting = spawned(&shared);
+    let each = Duration::from_millis(30);
+    shared.slow_converting(each);
+    let watch = converting.watch();
+    let at_work = giving_apart(|| watch.making());
+    let (_, steps) = stepping(&shared, &time, each, at_work, || {
+        for &pts in &times(10) {
+            // Decoding it.
+            shared.take(each);
+            assert!(converting.convert(job(pts, shared.serial())));
+        }
+        converting.wait();
+    });
+    // Each frame's picture made as the next decodes: 11 steps, not 20.
+    assert_eq!(steps, 11);
+    assert_eq!(queued(&shared), times(10));
 }
 
 #[test]
@@ -112,6 +184,7 @@ fn a_thread_that_panics_says_why_and_never_holds_its_decoder_up() {
     assert!(converting.convert(job(0.0, shared.serial())));
     converting.wait();
     assert_eq!(converting.in_flight(), 0);
+    assert_eq!(converting.watch().making(), (false, false), "gone");
     assert!(!converting.convert(job(0.04, shared.serial())), "gone");
     assert!(queued(&shared).is_empty());
     let error = shared.error().unwrap();
@@ -149,6 +222,3 @@ fn it_says_what_it_converts_to_the_block_its_decoder_thread_follows() {
     assert_eq!(queued(&shared), [0.0]);
     assert_eq!(block.offered(), Offered::Hdr);
 }
-
-#[path = "converting_hardware.rs"]
-mod hardware;

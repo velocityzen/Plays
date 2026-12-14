@@ -455,6 +455,12 @@ impl StreamInfo {
     }
 }
 
+/// Files whose decode thread a test holds at a gate once their media is
+/// known, before it reads a packet.
+#[cfg(test)]
+pub static HELD_KNOWN: std::sync::Mutex<Vec<(std::path::PathBuf, Arc<crate::testing::Gate>)>> =
+    std::sync::Mutex::new(Vec::new());
+
 fn run(
     source: &Source,
     shared: &Arc<Shared>,
@@ -483,7 +489,7 @@ fn run(
     };
     shared.number_tracks_from(decoders.streams.len() + decoders.files.len());
 
-    let mut cover = open_best_video(&input, &mut decoders, options, source);
+    let mut cover = open_best_video(&input, &mut decoders, options, (source, shared.time()));
     let audio = wanted.audio_track(&tracks);
     // Another file's sound plays once there's a demux thread to read
     // along with: its own, or none, till then.
@@ -521,7 +527,13 @@ fn run(
     recorded.store(recorder.is_some(), Ordering::Relaxed);
     let mut info = media_info(source, &input, &decoders, tracks, start_offset);
     info.seeks_back |= recorder.is_some();
+    // Where it starts, before it's known: its previews need both.
+    shared.set_start_offset(start_offset);
     shared.set_info(info);
+    #[cfg(test)]
+    if let Source::File(path) = source {
+        crate::media::external::slow::held(&HELD_KNOWN, path);
+    }
     if let Some(audio) = &mut decoders.audio {
         audio.due_from_the_start = start_offset.is_some();
     }

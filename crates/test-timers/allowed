@@ -15,17 +15,6 @@ src/cast/tests/dlna.rs 13
 src/cast/tests/link.rs 6
 src/cast/tests/pairing.rs 2
 src/cast/tests/pairings.rs 2
-src/media/decoder/tests/converting.rs 1
-src/media/decoder/tests/converting_hardware.rs 2
-src/media/decoder/tests/demux.rs 4
-src/media/decoder/tests/mod.rs 12
-src/media/decoder/tests/open.rs 9
-src/media/decoder/tests/prefetch.rs 4
-src/media/decoder/tests/preview.rs 2
-src/media/decoder/tests/timeshift.rs 4
-src/media/decoder/tests/twin.rs 6
-src/media/decoder/tests/video+macos.rs 6
-src/media/decoder/tests/video_hardware+macos.rs 1
 src/media/tests/audio.rs 3
 src/media/tests/clock.rs 1
 src/media/tests/made.rs 1

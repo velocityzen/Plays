@@ -48,9 +48,9 @@ const ENCODING_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 /// the cues still showing then.
 const LOOKBACK: f64 = 30.0;
 
-/// For tests: files that take this much longer to open (`Found::track`)
-/// or read (`SubtitleFile::open`), as on a share far away; or that a test
-/// holds shut till it lets them open.
+/// For tests: files that a test holds shut (`Found::track`) or unread
+/// (`SubtitleFile::open`) till it lets them be, as on a share far away; or
+/// that take this much longer to read.
 #[cfg(test)]
 pub(super) mod slow {
     use std::path::{Path, PathBuf};
@@ -59,13 +59,13 @@ pub(super) mod slow {
 
     use crate::testing::Gate;
 
-    pub static TO_OPEN: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
     pub static TO_READ: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
     pub static HELD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+    pub static HELD_UNREAD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
 
-    /// Wait at the gate a test holds `path` shut at, if it does.
-    pub fn held(path: &Path) {
-        let gate = (HELD.lock().unwrap().iter())
+    /// Wait at the gate a test holds `path` at in `gates`, if it does.
+    pub fn held(gates: &Mutex<Vec<(PathBuf, Arc<Gate>)>>, path: &Path) {
+        let gate = (gates.lock().unwrap().iter())
             .find(|(held, _)| held == path)
             .map(|(_, gate)| gate.clone());
         if let Some(gate) = gate {
@@ -353,10 +353,7 @@ impl Found {
     /// file's text is its one track, in the language it says.
     pub fn tracks(&self) -> Result<Vec<Track>> {
         #[cfg(test)]
-        {
-            slow::wait(&slow::TO_OPEN, &self.path);
-            slow::held(&self.path);
-        }
+        slow::held(&slow::HELD, &self.path);
         if ttml::is_named(&self.path) {
             let bytes = fs::read(&self.path).context("reading it")?;
             let language = ttml::Document::language(&bytes).context("it isn't TTML")?;
@@ -501,7 +498,10 @@ impl SubtitleFile {
         stop: &AtomicBool,
     ) -> Result<(SubtitleDecoder, Self)> {
         #[cfg(test)]
-        slow::wait(&slow::TO_READ, path);
+        {
+            slow::wait(&slow::TO_READ, path);
+            slow::held(&slow::HELD_UNREAD, path);
+        }
         if ttml::is_named(path) {
             return Ok((SubtitleDecoder::given(index), Self::ttml(path)?));
         }

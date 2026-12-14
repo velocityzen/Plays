@@ -91,6 +91,7 @@ fn a_packet_reads_back_as_it_was_recorded() {
     for packet in &packets {
         assert_eq!(of(&reader.read().unwrap()), of(packet));
     }
+    assert_eq!(recorder.waits(), 0, "each kept already");
 }
 
 #[test]
@@ -350,13 +351,19 @@ fn going_live_goes_to_the_newest_keyframe() {
     assert_eq!(next_time(&mut reader), Some(4500), "from its end");
 }
 
+/// Wait for a read of `recorder`'s recording to wait for more, after
+/// `seen` waits.
+fn waits_past(recorder: &Recorder, seen: u64) {
+    crate::testing::until(|| recorder.waits() > seen);
+}
+
 #[test]
 fn going_live_with_no_keyframe_of_the_stream_waits_for_its_next() {
     let mut recorder = recording("timeshift-live-later", CAPACITY);
     let mut reader = recorder.reader(never);
     assert!(recorder.record(&packet(1, 0, true, b"")).unwrap());
     let recording = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
+        waits_past(&recorder, 0);
         assert!(recorder.record(&packet(0, 40, false, b"")).unwrap());
         assert!(recorder.record(&packet(0, 80, true, b"")).unwrap());
         recorder
@@ -372,9 +379,11 @@ fn a_read_at_the_end_waits_for_more_till_it_ends() {
     let mut recorder = recording("timeshift-wait", CAPACITY);
     let mut reader = recorder.reader(never);
     let recording = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
+        waits_past(&recorder, 0);
         assert!(recorder.record(&packet(0, 0, true, b"")).unwrap());
-        thread::sleep(Duration::from_millis(50));
+        // Read, the next read waits.
+        let seen = recorder.waits();
+        waits_past(&recorder, seen);
         recorder.end(ffmpeg::Error::Bug);
     });
     assert_eq!(next_time(&mut reader), Some(0));
@@ -408,13 +417,15 @@ fn a_read_gives_up_as_it_is_told_to() {
         let stop = stop.clone();
         recorder.reader(move || stop.load(Ordering::Relaxed))
     };
-    let stopping = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
-        stop.store(true, Ordering::Relaxed);
-    });
     waiting.read().unwrap();
-    assert_eq!(waiting.read().err(), Some(ffmpeg::Error::Exit), "waiting");
-    stopping.join().unwrap();
+    let seen = recorder.waits();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            waits_past(&recorder, seen);
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(waiting.read().err(), Some(ffmpeg::Error::Exit), "waiting");
+    });
 }
 
 /// The stream made for the engine's tests, as a demuxer opens it, and its

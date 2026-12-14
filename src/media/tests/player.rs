@@ -2453,6 +2453,24 @@ fn a_file_of_sound_alone_and_a_stream_have_no_previews() {
 }
 
 #[test]
+fn a_file_known_has_where_it_starts_known_and_so_its_previews() {
+    // A copy of its own, its decode thread held once it knows the file,
+    // before it reads a packet.
+    let folder = test_folder("known-start");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("clip.mp4");
+    fs::copy(crate::testing::fixture("clip.mp4"), &path).unwrap();
+    let gate = Arc::new(crate::testing::Gate::default());
+    (crate::media::decoder::HELD_KNOWN.lock().unwrap()).push((path.clone(), gate.clone()));
+    let player = Player::open(Source::File(path), None, stepped(false, false));
+    gate.wait_reached(1);
+    assert!(player.is_known());
+    assert!(player.shared.start_offset().is_some());
+    assert!(player.previews().is_some());
+    gate.open();
+}
+
+#[test]
 fn previews_stop_once_the_player_is_let_go_of() {
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
@@ -2766,6 +2784,9 @@ fn paused_and_played_faster_than_it_rests_it_never_does_and_plays_on() {
     player.play();
     played_for(&mut player, &mixer, 50);
     moved_as_stepped(from, &player, 0.5, 1.0);
+    // Played from the frames queued as it rested, while its decoder
+    // wakes: awake once that has looked again.
+    looked_again(&mut player);
     assert!(!player.shared.is_resting());
 }
 
@@ -2781,6 +2802,9 @@ fn paused_where_waking_would_take_too_long_it_never_rests_and_where_its_quick_it
     );
     player.shared.rest_after(REST, Duration::from_secs(60));
     player.shared.wake_within(Duration::ZERO);
+    // Each packet takes a millisecond of its time to decode, so waking it
+    // a hundred frames from its keyframe takes some.
+    player.shared.slow_decoding(TAKING_STEP);
     shown_till_landed(&mut player);
     player.seek(4.0);
     let at = *shown_till_landed(&mut player).last().unwrap();

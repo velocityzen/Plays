@@ -27,6 +27,7 @@ use super::video::VideoDecoder;
 use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, hls, timeshift};
 use crate::media::added::{Added, AddedKind};
 use crate::media::chapters::Chapter;
+use crate::media::clock::Time;
 use crate::media::details::{AudioDetails, ContainerDetails, VideoDetails};
 use crate::media::external;
 use crate::media::picking::{Showing, Wanted};
@@ -259,14 +260,14 @@ pub(super) fn open_best_video(
     input: &ffmpeg::format::context::Input,
     decoders: &mut Decoders,
     options: DecodeOptions,
-    source: &Source,
+    (source, time): (&Source, &Time),
 ) -> Option<VideoDecoder> {
     let mut cover: Option<VideoDecoder> = None;
     if let Some(stream) = best_video(input) {
         let is_cover = stream.disposition().contains(Disposition::ATTACHED_PIC);
         let hardware = options.hardware && !is_cover;
         let info = &decoders.streams[stream.index()];
-        match VideoDecoder::new(info, options.max_short_side, hardware) {
+        match VideoDecoder::timed(info, options.max_short_side, hardware, time) {
             Ok(decoder) if is_cover => cover = Some(decoder),
             Ok(decoder) => {
                 decoders.canvas = info.coded_size();

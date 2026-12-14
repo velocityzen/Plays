@@ -330,8 +330,11 @@ fn ready(
         events: libc::POLLIN,
         revents: 0,
     };
-    let mut fds = vec![polled(stream.as_raw_fd())];
-    fds.extend(woken.map(|woken| polled(woken.as_raw_fd())));
+    // With none woken, as the app runs, a negative fd poll leaves out.
+    let mut fds = [
+        polled(stream.as_raw_fd()),
+        polled(woken.map_or(-1, AsRawFd::as_raw_fd)),
+    ];
     let count = fds.len() as libc::nfds_t;
     // Rounded up, so it never wakes short of its time.
     let timeout = left.map_or(-1, |left| {

@@ -325,7 +325,7 @@ impl Block {
                 filters: filters.clone(),
                 prefetch: true,
                 previews: settings.seek_preview,
-                time: Time::Executor(cx.background_executor().clone()),
+                time: Time::of(cx.background_executor()),
             },
         );
         Self {
@@ -659,7 +659,7 @@ impl Block {
             filters: self.filters.clone(),
             prefetch: true,
             previews: settings.seek_preview,
-            time: Time::Executor(cx.background_executor().clone()),
+            time: Time::of(cx.background_executor()),
         }
     }
 

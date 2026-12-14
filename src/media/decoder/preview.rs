@@ -27,7 +27,9 @@ use super::demux::packet_time;
 use super::prefetch;
 use super::video::{KEYFRAME_FIRST, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
-use crate::media::clock::{Time, Wake};
+use crate::media::clock::Time;
+#[cfg(test)]
+use crate::media::clock::Wake;
 use crate::media::picture::{Picture, SharedTone, Tone};
 use crate::media::source::Source;
 use crate::media::still;
@@ -110,6 +112,10 @@ struct Control {
     /// to ask for another while it does.
     #[cfg(test)]
     slowed: Mutex<Duration>,
+    /// Till when it takes the time it's slowed by over a packet, while it
+    /// does.
+    #[cfg(test)]
+    taking: Mutex<Option<Instant>>,
     /// The latest time it's read a packet of, in seconds.
     #[cfg(test)]
     furthest: Mutex<f64>,
@@ -148,6 +154,7 @@ impl State {
     }
 }
 
+#[cfg(test)]
 impl Wake for Control {
     /// Have its thread look again at how long nothing's been asked.
     fn wake(&self) {
@@ -196,10 +203,15 @@ impl Preview {
             #[cfg(test)]
             slowed: Mutex::new(Duration::ZERO),
             #[cfg(test)]
+            taking: Mutex::new(None),
+            #[cfg(test)]
             furthest: Mutex::new(0.0),
         });
-        let waiting: Arc<dyn Wake> = control.clone();
-        control.time.wakes(Arc::downgrade(&waiting));
+        #[cfg(test)]
+        {
+            let waiting: Arc<dyn Wake> = control.clone();
+            control.time.wakes(Arc::downgrade(&waiting));
+        }
         Self { control }
     }
 
@@ -303,11 +315,33 @@ impl Previewing {
     fn slow(&self, each: Duration) {
         *self.control.slowed.lock() = each;
     }
+
+    /// Whether it takes the time it's slowed by over a packet now, and
+    /// goes on only once its time moves on: its time has yet to come.
+    #[cfg(test)]
+    fn taking(&self) -> bool {
+        let now = self.control.time.now();
+        self.control.taking.lock().is_some_and(|until| until > now)
+    }
 }
 
 impl Control {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Take the time a test slowed it by over a packet, if any.
+    #[cfg(test)]
+    fn take_slowed(&self) {
+        let slowed = *self.slowed.lock();
+        if slowed.is_zero() {
+            return;
+        }
+        let until = self.time.now() + slowed;
+        *self.taking.lock() = Some(until);
+        crate::testing::changed();
+        self.time.sleep_until(until);
+        *self.taking.lock() = None;
     }
 
     /// Start its thread: whether it started.
@@ -545,6 +579,7 @@ impl Previewer {
             options.max_short_side,
             options.hardware,
             Threading::One,
+            &Time::System,
         )?
         .within(LONG_SIDE);
         let shared = Arc::new(Shared::new(None, 1.0));
@@ -627,9 +662,7 @@ impl Work {
                 return;
             }
             #[cfg(test)]
-            control
-                .time
-                .sleep_until(control.time.now() + *control.slowed.lock());
+            control.take_slowed();
             self.decoder.decode(&packet, &session);
         }
     }

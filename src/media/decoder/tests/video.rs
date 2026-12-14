@@ -1,6 +1,8 @@
 use super::*;
+use crate::media::clock::Time;
 use crate::media::decoder::MediaInfo;
 use crate::media::decoder::shared::Shared;
+use crate::media::decoder::tests::{giving_apart, stepped_shared, stepping};
 use crate::media::tests::made::media;
 
 #[cfg(target_os = "macos")]
@@ -66,7 +68,8 @@ fn one_decoding_in_the_background_does_so_on_one_thread_opened_again_or_not() {
     shared.set_info(MediaInfo::default());
     let session = session(&shared);
     for hardware in [false, true] {
-        let mut decoder = VideoDecoder::on(&stream, None, hardware, Threading::One).unwrap();
+        let mut decoder =
+            VideoDecoder::on(&stream, None, hardware, Threading::One, &Time::System).unwrap();
         assert_eq!(decoder.threads(), 1);
         // Opened again on the GPU, as at an open GOP's keyframe.
         decoder.reopen();
@@ -84,7 +87,8 @@ fn one_decoding_in_the_background_does_so_on_one_thread_opened_again_or_not() {
 fn its_pictures_fit_within_a_long_side() {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let shown = |long| {
-        let decoder = VideoDecoder::on(&stream, None, false, Threading::One).unwrap();
+        let decoder =
+            VideoDecoder::on(&stream, None, false, Threading::One, &Time::System).unwrap();
         decoder.within(long).display_size()
     };
     assert_eq!(shown(400), (160, 120));
@@ -92,7 +96,8 @@ fn its_pictures_fit_within_a_long_side() {
     assert_eq!(shown(80), (80, 60));
     assert_eq!(shown(1), (2, 2));
     // Within its resolution limit, too.
-    let limited = VideoDecoder::on(&stream, Some(60), false, Threading::One).unwrap();
+    let limited =
+        VideoDecoder::on(&stream, Some(60), false, Threading::One, &Time::System).unwrap();
     assert_eq!(limited.within(120).display_size(), (80, 60));
 }
 
@@ -1159,25 +1164,27 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     assert_eq!(decoder.latency(), Duration::ZERO);
-    let ago = |ms| Instant::now() - Duration::from_millis(ms);
+    let now = Instant::now();
+    let at_now = Time::stepped(now);
+    let ago = |ms| now - Duration::from_millis(ms);
     decoder
         .in_flight
         .extend([(1.0, ago(300)), (1.04, ago(200))]);
-    decoder.came_out(1.0);
-    assert!((300..1000).contains(&decoder.latency().as_millis()));
+    decoder.came_out(1.0, &at_now);
+    assert_eq!(decoder.latency(), Duration::from_millis(300));
     assert_eq!(decoder.in_flight.len(), 1);
     // Out past those left out, which never come out: they're forgotten.
     decoder.in_flight.extend([(1.08, ago(100)), (1.2, ago(50))]);
-    decoder.came_out(1.2);
-    assert!((50..200).contains(&decoder.latency().as_millis()));
+    decoder.came_out(1.2, &at_now);
+    assert_eq!(decoder.latency(), Duration::from_millis(50));
     assert!(decoder.in_flight.is_empty());
     // A frame whose packet wasn't noted leaves it as it was.
-    let latency = decoder.latency();
-    decoder.came_out(5.0);
-    assert_eq!(decoder.latency(), latency);
+    decoder.came_out(5.0, &at_now);
+    assert_eq!(decoder.latency(), Duration::from_millis(50));
     // Decoded, each packet's frame comes out and goes from those noted.
     let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
-    let mut decoder = VideoDecoder::on(&stream, None, false, Threading::One).unwrap();
+    let mut decoder =
+        VideoDecoder::on(&stream, None, false, Threading::One, &Time::System).unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
     shared.set_info(MediaInfo::default());
     let session = session(&shared);
@@ -1189,18 +1196,88 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
     assert!(decoder.latency() > Duration::ZERO);
 }
 
+#[test]
+fn on_its_players_time_a_decode_costs_what_a_test_slowed_it_by_however_far_that_time_is_stepped() {
+    // clip-ip.mkv: a keyframe, then a frame a packet, each referring to
+    // the one before, at 25 a second.
+    let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
+    let (shared, time) = stepped_shared();
+    shared.set_info(MediaInfo::default());
+    let mut decoder = VideoDecoder::on(&stream, None, false, Threading::One, &time).unwrap();
+    let session = session(&shared);
+    let decode = |decoder: &mut VideoDecoder, packets: &[Packet]| {
+        for packet in packets {
+            decoder.decode(packet, &session);
+            shared.frames().unwrap().clear();
+        }
+    };
+    // Not slowed, opening it and decoding cost none of the time, however
+    // long they really take.
+    decode(&mut decoder, &packets[..5]);
+    assert_eq!(decoder.wake_cost(0.16), Some(Duration::ZERO));
+    assert_eq!(decoder.latency(), Duration::ZERO);
+    // Slowed, each costs what the test steps.
+    let each = Duration::from_millis(40);
+    shared.slow_decoding(each);
+    let ((), steps) = stepping(
+        &shared,
+        &time,
+        each,
+        || 1,
+        || {
+            decode(&mut decoder, &packets[5..10]);
+        },
+    );
+    assert_eq!(steps, 5);
+    assert_eq!(decoder.wake_cost(0.36), Some(each * 5));
+    assert_eq!(decoder.latency(), each);
+    // Stepped further than it's slowed by, it costs what it's slowed by,
+    // and its frame comes out as late as the step.
+    shared.slow_decoding(each);
+    let step = Duration::from_millis(100);
+    let ((), steps) = stepping(
+        &shared,
+        &time,
+        step,
+        || 1,
+        || {
+            decode(&mut decoder, &packets[10..11]);
+        },
+    );
+    assert_eq!(steps, 1);
+    assert_eq!(decoder.wake_cost(0.40), Some(each * 6));
+    assert_eq!(decoder.latency(), step);
+}
+
+/// How long making each picture apart takes, of the time the tests of
+/// it step.
+const MAKING: Duration = Duration::from_millis(100);
+
 /// A decoder of clip.mp4 in software, with a session making its pictures
-/// apart, each taking `each` at least.
-fn making_apart(shared: &Arc<Shared>, each: Duration) -> (VideoDecoder, Session<'_>) {
+/// apart, each taking `MAKING` of the time `shared` reads, which the test
+/// steps.
+fn making_apart(shared: &Arc<Shared>) -> (VideoDecoder, Session<'_>) {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let decoder = VideoDecoder::new(&stream, None, false).unwrap();
     shared.set_info(MediaInfo::default());
-    shared.slow_converting(each);
+    shared.slow_converting(MAKING);
     let session = Session {
         converts_apart: true,
         ..session(shared)
     };
     (decoder, session)
+}
+
+/// Run `work`, which gives `decoder`'s frames to be made apart, stepping
+/// `time` on as each is made (`stepping`): with how many steps it took.
+fn made_apart<T>(
+    decoder: &VideoDecoder,
+    shared: &Shared,
+    time: &Time,
+    work: impl FnOnce() -> T,
+) -> (T, usize) {
+    let watch = decoder.converting_watch().unwrap();
+    stepping(shared, time, MAKING, giving_apart(|| watch.making()), work)
 }
 
 fn queued_times(shared: &Shared) -> Vec<f64> {
@@ -1216,23 +1293,33 @@ fn queued_times(shared: &Shared) -> Vec<f64> {
 fn a_frame_made_here_is_queued_after_the_one_made_apart() {
     use crate::media::decoder::decoders::tests::frame_at;
 
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(100));
+    let (shared, time) = stepped_shared();
+    let (mut decoder, session) = making_apart(&shared);
     decoder.make_apart(0.0, &session);
     let here = VideoFrame {
         serial: session.serial,
         ..frame_at(0.04)
     };
-    decoder.queue(here, &session);
+    let watch = decoder.converting_watch().unwrap();
+    let at_work = giving_apart(|| watch.making());
+    let (_, steps) = stepping(&shared, &time, MAKING, at_work, || {
+        decoder.queue(here, &session);
+    });
+    assert_eq!(steps, 1, "waited for it");
     assert_eq!(queued_times(&shared), [0.0, 0.04]);
 }
 
 #[test]
 fn finished_its_frames_are_all_queued_the_one_made_apart_too() {
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(100));
+    let (shared, time) = stepped_shared();
+    let (mut decoder, session) = making_apart(&shared);
     decoder.make_apart(0.0, &session);
-    decoder.finish(&session);
+    let watch = decoder.converting_watch().unwrap();
+    let at_work = giving_apart(|| watch.making());
+    let (_, steps) = stepping(&shared, &time, MAKING, at_work, || {
+        decoder.finish(&session);
+    });
+    assert_eq!(steps, 1, "waited for it");
     assert!(decoder.finished);
     assert!(shared.video_ended());
     assert_eq!(queued_times(&shared), [0.0]);
@@ -1240,8 +1327,8 @@ fn finished_its_frames_are_all_queued_the_one_made_apart_too() {
 
 #[test]
 fn the_frame_made_apart_counts_as_queued_for_room_and_lateness() {
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(200));
+    let (shared, time) = stepped_shared();
+    let (mut decoder, session) = making_apart(&shared);
     // Due 10 s ago.
     shared.clock().set(10.0);
     shared.clock().start();
@@ -1254,7 +1341,8 @@ fn the_frame_made_apart_counts_as_queued_for_room_and_lateness() {
         Pass::Over,
         "one coming"
     );
-    decoder.converted();
+    let (_, steps) = made_apart(&decoder, &shared, &time, || decoder.converted());
+    assert_eq!(steps, 1);
     assert_eq!(
         (decoder.queued(&shared), shared.queued_frames()),
         (1, 1),
@@ -1266,12 +1354,16 @@ fn the_frame_made_apart_counts_as_queued_for_room_and_lateness() {
 fn ending_with_the_queue_full_but_the_frame_made_apart_none_more_comes_out() {
     use crate::media::decoder::decoders::tests::frame_at;
 
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let (mut decoder, session) = making_apart(&shared, Duration::from_millis(200));
+    let (shared, time) = stepped_shared();
+    let (mut decoder, session) = making_apart(&shared);
     let (_, packets) = video(&crate::testing::fixture("clip.mp4"));
+    // Its frames made apart as they come.
+    shared.slow_converting(Duration::ZERO);
     for packet in &packets[..4] {
         decoder.decode(packet, &session);
     }
+    decoder.converted();
+    shared.slow_converting(MAKING);
     shared.frames().unwrap().clear();
     let most = decoder.max_queued_frames();
     shared.queue((1..most).map(|frame| VideoFrame {
@@ -1281,6 +1373,7 @@ fn ending_with_the_queue_full_but_the_frame_made_apart_none_more_comes_out() {
     decoder.make_apart(0.0, &session);
     decoder.finish(&session);
     assert!(!decoder.finished, "no room");
-    decoder.converted();
+    let (_, steps) = made_apart(&decoder, &shared, &time, || decoder.converted());
+    assert_eq!(steps, 1);
     assert_eq!(shared.queued_frames(), most, "that one alone");
 }

@@ -1,9 +1,7 @@
-use std::time::{Duration, Instant};
-
 use super::*;
 use crate::media::decoder::StreamInfo;
 use crate::media::decoder::video::tests::video;
-use crate::testing::fixture;
+use crate::testing::{changed_since, changes, fixture, until};
 
 /// How many frames the twins of tests decode ahead of those taken.
 const AHEAD: usize = 6;
@@ -22,16 +20,15 @@ fn twin_of(clip: &str) -> (Twin, Arc<Shared>, StreamInfo, Vec<Packet>) {
 fn outs(twin: &Twin, stream: &StreamInfo, ends: usize) -> Vec<Option<i64>> {
     let time_base = f64::from(stream.time_base);
     let mut got: Vec<Option<i64>> = Vec::new();
-    let until = Instant::now() + Duration::from_secs(10);
     while got.iter().filter(|out| out.is_none()).count() < ends {
-        assert!(Instant::now() < until, "runs ended so far: {got:?}");
+        let seen = changes();
         match twin.take() {
             Some(Out::Frame(frame)) => {
                 let time = frame.timestamp().unwrap() as f64 * time_base;
                 got.push(Some((time * 25.0).round() as i64));
             }
             Some(Out::Ended) => got.push(None),
-            None => std::thread::sleep(Duration::from_millis(1)),
+            None => changed_since(seen),
         }
     }
     got
@@ -52,18 +49,6 @@ fn give(twin: &Twin, packets: &[Packet]) {
             left_out: false,
         }));
     }
-}
-
-/// Wait till `done` says so, for 5 s at most.
-fn wait_for(done: impl Fn() -> bool) -> bool {
-    let until = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        if Instant::now() > until {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    true
 }
 
 #[cfg(target_os = "macos")]
@@ -87,14 +72,45 @@ fn it_decodes_each_run_it_is_given_to_its_end_its_frames_in_turn() {
 #[test]
 fn it_decodes_no_more_than_so_many_frames_past_those_taken() {
     let (twin, _, _, packets) = twin_of("clip-ip.mkv");
+    let watch = twin.watch();
     give(&twin, &packets[..25]);
-    assert!(wait_for(|| twin.frames_out() == AHEAD));
-    std::thread::sleep(Duration::from_millis(200));
+    // Done with what it may do.
+    until(|| !watch.at_work());
     assert_eq!(twin.frames_out(), AHEAD, "and no more");
     assert_eq!(twin.waiting(), 25 - AHEAD, "the packets waiting with them");
     assert!(matches!(twin.take(), Some(Out::Frame(_))));
-    assert!(wait_for(|| twin.frames_out() == AHEAD), "one more");
+    until(|| !watch.at_work());
+    assert_eq!(twin.frames_out(), AHEAD, "one more");
     assert_eq!(twin.waiting(), 24 - AHEAD);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn it_is_at_work_while_it_decodes_or_has_room_for_a_packet_given() {
+    use crate::media::decoder::tests::stepped_shared;
+
+    let (stream, packets) = video(&fixture("clip-ip.mkv"));
+    let (shared, time) = stepped_shared();
+    let each = std::time::Duration::from_millis(10);
+    shared.slow_decoding(each);
+    // Decoding one frame ahead.
+    let twin = Twin::spawn(stream.parameters.clone(), shared.clone(), "test", 1).unwrap();
+    let watch = twin.watch();
+    assert!(!watch.at_work(), "given nothing");
+    give(&twin, &packets[..3]);
+    until(|| shared.taking());
+    assert!(watch.at_work(), "decoding");
+    assert_eq!(watch.changes(), 1, "the packet taken");
+    time.step(each);
+    until(|| !watch.at_work());
+    assert_eq!(watch.changes(), 2, "and decoded");
+    assert_eq!((twin.frames_out(), twin.waiting()), (1, 2), "no room");
+    assert!(matches!(twin.take(), Some(Out::Frame(_))));
+    assert!(watch.at_work(), "room for one more");
+    until(|| shared.taking());
+    time.step(each);
+    until(|| !watch.at_work());
+    assert_eq!(watch.changes(), 4);
 }
 
 #[cfg(target_os = "macos")]
@@ -103,7 +119,7 @@ fn nothing_of_what_it_was_given_before_its_let_go_of_comes_out() {
     // The frames held back to show after others go too.
     let (twin, _, stream, packets) = twin_of("clip.mp4");
     give(&twin, &packets[..10]);
-    assert!(wait_for(|| twin.frames_out() >= 3));
+    until(|| twin.frames_out() >= 3);
     twin.let_go();
     assert_eq!((twin.waiting(), twin.frames_out()), (0, 0));
     give(&twin, &packets[25..]);
@@ -115,7 +131,9 @@ fn nothing_of_what_it_was_given_before_its_let_go_of_comes_out() {
 fn where_it_cant_decode_on_the_gpu_its_gone_taking_nothing() {
     // FFV1, which no GPU decodes.
     let (twin, _, _, packets) = twin_of("clip-hdr10.mkv");
-    assert!(wait_for(|| twin.gone()));
+    let watch = twin.watch();
+    until(|| twin.gone());
+    assert_eq!(watch.changes(), 1, "gone, having taken nothing");
     assert!(!twin.give(Job::Packet {
         packet: packets[0].clone(),
         left_out: false,
@@ -124,6 +142,7 @@ fn where_it_cant_decode_on_the_gpu_its_gone_taking_nothing() {
     assert!(twin.take().is_none());
     assert!(twin.idle());
     assert_eq!(twin.waiting(), 0);
+    assert!(!watch.at_work());
 }
 
 #[cfg(target_os = "macos")]
@@ -132,7 +151,7 @@ fn one_that_panics_says_why_and_is_gone() {
     let (twin, shared, _, packets) = twin_of("clip-ip.mkv");
     shared.panic_twin();
     give(&twin, &packets[..1]);
-    assert!(wait_for(|| twin.gone()));
+    until(|| twin.gone());
     let error = shared.error().unwrap_or_default();
     assert!(error.contains("panicking for a test"), "{error}");
     assert!(twin.idle(), "none waits on it");
@@ -143,10 +162,12 @@ fn one_that_panics_says_why_and_is_gone() {
 fn let_go_of_with_its_frames_waiting_to_be_taken_it_stops_at_once() {
     let (twin, _, _, packets) = twin_of("clip-ip.mkv");
     give(&twin, &packets[..25]);
-    assert!(wait_for(|| twin.frames_out() == AHEAD));
-    let dropping = Instant::now();
+    let watch = twin.watch();
+    until(|| twin.frames_out() == AHEAD);
+    let before = watch.changes();
     drop(twin);
-    assert!(dropping.elapsed() < Duration::from_millis(500));
+    // Gone, and none of the packets waiting taken.
+    assert_eq!(watch.changes(), before + 1);
 }
 
 #[test]

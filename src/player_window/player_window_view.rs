@@ -92,7 +92,7 @@ impl PlayerWindowView {
         Self {
             player_window,
             window: window.window_handle(),
-            graveyard: Graveyard::new(cx.background_executor().clone()),
+            graveyard: Graveyard::new(cx.background_executor()),
             toolbar: ToolbarView::default(),
             grid: GridView::default(),
             empty: EmptyView::new(url_form, cx.background_executor().now()),
