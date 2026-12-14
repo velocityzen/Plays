@@ -36,12 +36,12 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Value> {
     }
 }
 
-/// Whether `value` is within the limits.
+/// Whether `value` is within the limits. Each value is counted as it's
+/// put on the stack, so those still waiting there count too.
 fn fits(value: &Value) -> bool {
-    let mut values = 0;
+    let mut values = 1;
     let mut stack = vec![(value, 0)];
     while let Some((value, depth)) = stack.pop() {
-        values += 1;
         let children: Vec<&Value> = match value {
             Value::Array(array) => array.iter().collect(),
             Value::Dictionary(dictionary) => {
@@ -50,7 +50,8 @@ fn fits(value: &Value) -> bool {
             }
             _ => continue,
         };
-        if depth >= MOST_DEPTH || values + children.len() > MOST_VALUES {
+        values += children.len();
+        if depth >= MOST_DEPTH || values > MOST_VALUES {
             return false;
         }
         stack.extend(children.into_iter().map(|child| (child, depth + 1)));
