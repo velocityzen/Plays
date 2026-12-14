@@ -55,17 +55,16 @@ fn front_file(window: PlayerWindowHandle, cx: &VisualTestContext) -> Option<Stri
         .unwrap()
 }
 
-/// Wait until `window`'s front block has looked through its folder.
+/// Run what's ready, as `window`'s front block looks through its folder.
 fn wait_for_folder(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
-    let looked = wait_until(cx, |cx| {
-        window
-            .read_with(cx, |player_window, cx| {
-                player_window
-                    .active_player()
-                    .is_some_and(|player| player.read(cx).knows_neighbors())
-            })
-            .unwrap()
-    });
+    cx.run_until_parked();
+    let looked = window
+        .read_with(cx, |player_window, cx| {
+            player_window
+                .active_player()
+                .is_some_and(|player| player.read(cx).knows_neighbors())
+        })
+        .unwrap();
     assert!(looked, "its folder is looked through");
 }
 
@@ -100,12 +99,11 @@ fn its_keys_list_the_windows_their_blocks_the_files_in_the_folder_and_those_play
             player_window.open_paths(vec![fixture("tone.m4a")], cx)
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         stage
             .read_with(cx, |player_window, _| player_window.players().len() == 1)
             .unwrap()
     });
-    assert!(opened);
     wait_for_folder(window, &mut cx);
     let front = front_file(window, &cx).unwrap();
 
@@ -327,11 +325,10 @@ fn return_goes_to_a_block_or_window_plays_a_file_in_the_folder_or_opens_one_play
             here.clone()
         )]
     );
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let cx = VisualTestContext::from_window(window.into(), cx);
         blocks(&cx) == 3
     });
-    assert!(opened, "it opens in the window");
 
     // Another window.
     open_go_to(&mut cx);
@@ -384,7 +381,7 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
     cx.run_until_parked();
     assert!(palette(window, &cx).is_none(), "it closes");
     assert_eq!(ran(&mut cx), [palette_ran("app.open", added.clone())]);
-    assert!(wait_until(&mut cx, |cx| blocks(cx) == 2), "added here");
+    wait_until(&mut cx, |cx| blocks(cx) == 2);
     assert_eq!(windows(&cx), 1);
 
     // ⌘Return, which the footer says.
@@ -393,7 +390,7 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
     assert!(shows(&mut cx, "palette-add"));
     press_and_wait(&mut cx, "secondary-enter");
     assert_eq!(ran(&mut cx), [palette_ran("app.open", added.clone())]);
-    assert!(wait_until(&mut cx, |cx| blocks(cx) == 3), "added here");
+    wait_until(&mut cx, |cx| blocks(cx) == 3);
     assert_eq!(windows(&cx), 1);
 
     // Or that clicked.
@@ -402,7 +399,7 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
     testing::click(&mut cx, "palette-add");
     cx.run_until_parked();
     assert_eq!(ran(&mut cx), [palette_ran("app.open", added)]);
-    assert!(wait_until(&mut cx, |cx| blocks(cx) == 4), "added here");
+    wait_until(&mut cx, |cx| blocks(cx) == 4);
     assert_eq!(windows(&cx), 1);
 
     // A click alone opens it as Settings say: in a window of its own.
@@ -414,10 +411,7 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
         ran(&mut cx),
         [palette_ran("app.open", json!({"urls": [ip]}))]
     );
-    assert!(
-        wait_until(&mut cx, |cx| windows(cx) == 2),
-        "a window of its own"
-    );
+    wait_until(&mut cx, |cx| windows(cx) == 2);
     assert_eq!(blocks(&cx), 4);
 
     // Anywhere else, ⌘ goes where a click does, and the footer says no more.
@@ -480,11 +474,7 @@ fn command_click_or_return_adds_a_file_in_the_folder_to_this_window_a_click_play
     assert!(palette(window, &cx).is_none(), "it closes");
     let opus = fixture("clip-opus.mkv");
     assert_eq!(ran(&mut cx), [palette_ran("app.open", added(&opus))]);
-    assert!(
-        wait_until(&mut cx, |cx| playing(cx) == ["clip-opus.mkv", "clip.mp4"]),
-        "added beside what plays, which plays on: {:?}",
-        playing(&cx)
-    );
+    wait_until(&mut cx, |cx| playing(cx) == ["clip-opus.mkv", "clip.mp4"]);
 
     // ⌘Return.
     wait_for_folder(window, &mut cx);
@@ -493,11 +483,7 @@ fn command_click_or_return_adds_a_file_in_the_folder_to_this_window_a_click_play
     press_and_wait(&mut cx, "secondary-enter");
     let subs = fixture("clip-subs.mkv");
     assert_eq!(ran(&mut cx), [palette_ran("app.open", added(&subs))]);
-    assert!(
-        wait_until(&mut cx, |cx| playing(cx).len() == 3),
-        "added: {:?}",
-        playing(&cx)
-    );
+    wait_until(&mut cx, |cx| playing(cx).len() == 3);
 
     // A click alone plays it in the block in front instead, adding none.
     let front = front_file(window, &cx).unwrap();
@@ -511,16 +497,13 @@ fn command_click_or_return_adds_a_file_in_the_folder_to_this_window_a_click_play
         ran(&mut cx),
         [palette_ran("block.playback.play_file", json!({"path": ip}))]
     );
-    assert!(
-        wait_until(&mut cx, |cx| {
-            let front = window.read_with(cx, |player_window, cx| {
-                let player = player_window.active_player()?;
-                Some(files::name(player.read(cx).file()?))
-            });
-            front.unwrap().as_deref() == Some("clip-ip.mkv")
-        }),
-        "played instead of {front}"
-    );
+    wait_until(&mut cx, |cx| {
+        let front = window.read_with(cx, |player_window, cx| {
+            let player = player_window.active_player()?;
+            Some(files::name(player.read(cx).file()?))
+        });
+        front.unwrap().as_deref() == Some("clip-ip.mkv")
+    });
     assert_eq!(playing(&cx).len(), 3, "no block added");
     assert!(!playing(&cx).contains(&front), "{front} no longer plays");
 }
@@ -629,14 +612,13 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
                 player_window.open_paths(vec![fixture(file)], cx)
             })
             .unwrap();
-        let added = wait_until(cx, |cx| {
+        wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, _| {
                     player_window.players().len() == blocks
                 })
                 .unwrap()
         });
-        assert!(added, "{file} opens");
     };
     add(&mut cx, "clip-subs.mkv", 1);
     assert_eq!(noted(&mut cx), [path("clip-subs.mkv")]);
@@ -652,10 +634,9 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[1].clone())
         .unwrap();
-    let looked = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())
     });
-    assert!(looked);
     let name = block.read_with(&cx, |view, _| view.id().to_string());
     let next = Invocation::new("block.playback.next_file").on_block(name);
     TestAppContext::update(&cx, |cx| api::run(next, cx)).unwrap();

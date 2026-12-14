@@ -137,8 +137,7 @@ fn a_narrow_block_shows_the_controls_wanted_most(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
 
     cx.simulate_resize(size(px(900.), px(600.)));
     assert_eq!(shown(&mut cx).len(), 10, "all, where there's room");
@@ -176,8 +175,7 @@ fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut Te
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     cx.simulate_resize(size(px(900.), px(600.)));
     assert_eq!(shown(&mut cx).len(), 10, "all");
 
@@ -222,8 +220,7 @@ fn the_tracks_button_says_nothing_over_its_menu(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let view = (window.view())
         .read_with(&cx, |view, _| view.views()[0].clone())
         .unwrap();

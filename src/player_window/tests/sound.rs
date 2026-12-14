@@ -285,8 +285,7 @@ fn a_block_plays_through_an_output_of_its_own(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("tone.m4a")], cx)
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| sound(window, cx).0.len() == 2);
-    assert!(opened, "tone.m4a didn't open");
+    wait_until(&mut cx, |cx| sound(window, cx).0.len() == 2);
     let (mixers, devices) = sound(window, &cx);
     assert!(Arc::ptr_eq(&mixers[0], &tv) && Arc::ptr_eq(&mixers[1], &app));
     assert_eq!(devices, [Some("TV".into()), None]);
@@ -989,10 +988,9 @@ fn a_window_dragged_follows_from_the_speakers_the_app_plays_through(cx: &mut Tes
             _ => None,
         })
     };
-    let listed = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         playing(cx).is_some() && cx.read(|cx| AudioEngine::devices(cx).len() == 2)
     });
-    assert!(listed, "the outputs listed and the default playing");
     open(window, &mut cx, &["clip.mp4"], false);
     let laptop = cx.update(|window, cx| window.display(cx)).unwrap().id();
     let studio = cx.add_display(size(px(2560.), px(1440.)));
@@ -1019,10 +1017,9 @@ fn a_window_dragged_follows_from_the_speakers_the_app_plays_through(cx: &mut Tes
 
     // Picked in Settings.
     app_plays_through("speakers", "MacBook Pro Speakers", &mut cx);
-    let picked = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         playing(cx).is_some_and(|playing| playing.id.as_deref() == Some("speakers"))
     });
-    assert!(picked, "playing through the speakers picked");
     drag(studio, &mut cx);
     assert_eq!(
         playing_through(&mut cx).as_deref(),

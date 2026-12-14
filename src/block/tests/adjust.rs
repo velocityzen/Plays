@@ -123,14 +123,13 @@ fn opened(
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    let known = crate::testing::wait_until(&mut cx, |cx| {
+    crate::testing::wait_until(&mut cx, |cx| {
         let blocks = blocks(cx);
         blocks.len() == files.len()
             && blocks
                 .iter()
                 .all(|block| block.read_with(cx, |view, _| view.player().is_known()))
     });
-    assert!(known, "{files:?} open");
     (blocks(&cx), cx)
 }
 
@@ -278,12 +277,11 @@ fn settings_fit_a_block_quietly_drawing_it_so(cx: &mut gpui::TestAppContext) {
             })
             .unwrap()
     };
-    let framed = crate::testing::wait_until(&mut cx, |cx| {
+    crate::testing::wait_until(&mut cx, |cx| {
         crate::testing::all_started(window, 1, cx)
             && block(cx)
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
     });
-    assert!(framed, "a frame to draw");
     let block = block(&cx).unwrap();
     let view = crate::testing::view_of(window, &block, &cx);
     let bounds = crate::testing::find(&mut cx, "block-0");
@@ -427,12 +425,11 @@ fn a_paused_block_decodes_its_picture_again_once_its_filtered_otherwise(
             })
             .unwrap()
     };
-    let framed = crate::testing::wait_until(&mut cx, |cx| {
+    crate::testing::wait_until(&mut cx, |cx| {
         crate::testing::all_started(window, 1, cx)
             && block(cx)
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
     });
-    assert!(framed, "a frame on screen");
     let video = &block(&cx).unwrap();
     let seeks =
         |cx: &gpui::VisualTestContext| video.read_with(cx, |view, _| view.player().serial());

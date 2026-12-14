@@ -212,12 +212,11 @@ fn play_file_instead_plays_another_in_the_block_as_this_one_was(cx: &mut TestApp
         slice::from_ref(&block),
         "in the same block"
     );
-    let playing = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
             view.file() == Some(opus.as_path()) && view.player().is_known()
         })
     });
-    assert!(playing, "it plays the file given");
     block.read_with(&cx, |view, _| {
         let player = view.player();
         assert_eq!(player.volume(), 0.0);
@@ -253,7 +252,7 @@ fn play_file_instead_takes_a_file_by_its_url_its_name_whole(cx: &mut TestAppCont
     let plays = |cx: &mut VisualTestContext, file: &std::path::Path| {
         wait_until(cx, |cx| {
             block.read_with(cx, |view, _| view.file() == Some(file))
-        })
+        });
     };
 
     let opus = fixture("clip-opus.mkv");
@@ -265,7 +264,7 @@ fn play_file_instead_takes_a_file_by_its_url_its_name_whole(cx: &mut TestAppCont
         json!({"path": url}),
     );
     assert_eq!(run.map(|_| ()), Ok(()));
-    assert!(plays(&mut cx, &opus), "it plays the file its URL names");
+    plays(&mut cx, &opus);
 
     let odd = opus.with_file_name(std::ffi::OsStr::from_bytes(b"clip\xff.mkv"));
     let whole = crate::files::address(&odd);
@@ -277,7 +276,7 @@ fn play_file_instead_takes_a_file_by_its_url_its_name_whole(cx: &mut TestAppCont
         json!({"path": whole}),
     );
     assert_eq!(run.map(|_| ()), Ok(()));
-    assert!(plays(&mut cx, &odd), "by its name whole");
+    plays(&mut cx, &odd);
     let noted = cx.update(|_, cx| recents::FILES.list(cx));
     assert_eq!(noted[0], whole, "noted by it too");
 
@@ -313,7 +312,7 @@ fn tracks_are_picked_by_number_and_subtitles_by_none_too(cx: &mut TestAppContext
             block.read_with(cx, |view, _| {
                 view.player().info().and_then(|info| info.selected(kind))
             }) == track
-        })
+        });
     };
 
     run_on(
@@ -329,7 +328,7 @@ fn tracks_are_picked_by_number_and_subtitles_by_none_too(cx: &mut TestAppContext
         "stream 2, its first"
     );
     run_on(&mut cx, &block, "block.subtitles.select_track", Value::Null).unwrap();
-    assert!(settles(&mut cx, TrackKind::Subtitle, None), "none, none");
+    settles(&mut cx, TrackKind::Subtitle, None);
     run_on(
         &mut cx,
         &block,
@@ -344,7 +343,7 @@ fn tracks_are_picked_by_number_and_subtitles_by_none_too(cx: &mut TestAppContext
         json!({"number": null}),
     )
     .unwrap();
-    assert!(settles(&mut cx, TrackKind::Subtitle, None), "null, none");
+    settles(&mut cx, TrackKind::Subtitle, None);
 
     run_on(
         &mut cx,
@@ -577,12 +576,12 @@ fn open_plays_paths_and_urls_in_the_window_named_or_in_front(cx: &mut TestAppCon
         .in_window(there.clone());
     let opened = run(&mut cx, open).unwrap();
     assert_eq!(opened, json!({"window": there}));
-    let both = wait_until(&mut cx, |cx| {
+    // A path and a file:// URL, in the window named.
+    wait_until(&mut cx, |cx| {
         second
             .read_with(cx, |player_window, _| player_window.players().len() == 2)
             .unwrap()
     });
-    assert!(both, "a path and a file:// URL open in the window named");
     assert!(blocks(first, &cx).is_empty());
 
     for (url, why) in [
@@ -621,11 +620,10 @@ fn open_with_no_window_open_opens_one(cx: &mut TestAppContext) {
     .unwrap();
     let new = named(opened["window"].as_str().expect("its window"), &cx);
     assert_ne!(new, window);
-    let open = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         new.read_with(cx, |player_window, _| player_window.players().len() == 1)
             .unwrap()
     });
-    assert!(open, "the file opens in it");
 }
 
 /// What `invocation` answers over the socket, run, then `meanwhile`, once
@@ -678,7 +676,7 @@ fn open_plays_each_as_it_opens_or_opens_it_paused_whatever_settings_say(cx: &mut
         let open =
             Invocation::new("app.open").with_args(json!({"urls": [clip], "autoplay": autoplay}));
         run(&mut cx, open).unwrap();
-        let opened = wait_until(&mut cx, |cx| {
+        wait_until(&mut cx, |cx| {
             window
                 .update(cx, |player_window, _, cx| {
                     let players = player_window.players();
@@ -692,10 +690,6 @@ fn open_plays_each_as_it_opens_or_opens_it_paused_whatever_settings_say(cx: &mut
                 })
                 .unwrap()
         });
-        assert!(
-            opened,
-            "autoplay {autoplay}, Settings {settings_say}: it opens"
-        );
         let last = blocks(window, &cx).pop().expect("the block opened");
         let playing = last.read_with(&cx, |view, _| view.is_playing());
         assert_eq!(playing, autoplay, "Settings say {settings_say}");

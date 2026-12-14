@@ -3,8 +3,9 @@
 //! screen would: find what's shown by its `debug_selector`, click it,
 //! press keys, and wait for files to open. gpui's test platform draws
 //! nothing, so tests check what happens and where things are, not pixels.
-//! Files decode on threads of their own, outside gpui's test executor, so
-//! waiting for them takes real time. Media is made with the `ffmpeg` tool
+//! Files decode on threads of their own, outside gpui's test executor: a
+//! test waiting for them looks again each time one changes something
+//! (`changes`), with no deadline. Media is made with the `ffmpeg` tool
 //! (`ffmpeg`), as the stream server's tests make theirs.
 
 mod changes;
@@ -20,8 +21,8 @@ pub use values::{json, key, keys_in};
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::sync::{Once, OnceLock};
+use std::time::Duration;
 
 use gpui::{
     Bounds, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
@@ -191,10 +192,9 @@ pub fn playing_with_a_cover(
             })
             .unwrap()
     };
-    let shown = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         block(cx).is_some_and(|block| block.read_with(cx, |block, _| block.cover().is_some()))
     });
-    assert!(shown, "its cover shows");
     let block = block(&cx).unwrap();
     (window, cx, block)
 }
@@ -229,21 +229,40 @@ pub fn open_about(cx: &mut VisualTestContext) -> VisualTestContext {
     about
 }
 
-/// Run what's ready until `done`, giving decoding threads real time, for
-/// at most `OPEN_WAIT`.
-pub fn wait_until(
-    cx: &mut TestAppContext,
-    mut done: impl FnMut(&mut TestAppContext) -> bool,
-) -> bool {
-    let start = Instant::now();
-    while start.elapsed() < OPEN_WAIT {
-        cx.run_until_parked();
+/// Run what's ready until `done`, looked at now and again after each
+/// change (`changes`), however long the machine takes. What never comes
+/// holds the test till its job runs out of time. It returns true, for the
+/// tests that still assert what it returns.
+pub fn wait_until(cx: &mut TestAppContext, done: impl FnMut(&mut TestAppContext) -> bool) -> bool {
+    wait(cx, done);
+    true
+}
+
+/// As `wait_until`, given the window, to look at what it draws.
+pub fn wait_in_window(
+    cx: &mut VisualTestContext,
+    done: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    wait(cx, done);
+}
+
+fn wait<C: Steps>(cx: &mut C, mut done: impl FnMut(&mut C) -> bool) {
+    hear_tasks_woken();
+    loop {
+        let seen = changes();
+        cx.app().run_until_parked();
         if done(cx) {
-            return true;
+            return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        changed_since(seen);
     }
-    false
+}
+
+/// Count a task of a test that another thread wakes, a socket's or a
+/// channel's, as a change: the test runs it once it runs what's ready.
+fn hear_tasks_woken() {
+    static HEARD: Once = Once::new();
+    HEARD.call_once(|| gpui::TestDispatcher::on_task_from_another_thread(changed));
 }
 
 /// Draw the window as it is now: what a file says once it opens, say,
@@ -328,6 +347,7 @@ pub fn step_clock(cx: &mut TestAppContext, by: Duration) {
 /// time, or failed, their blocks ticked meanwhile as their windows tick
 /// them.
 pub fn caught_up(cx: &mut TestAppContext, next: Duration) {
+    hear_tasks_woken();
     loop {
         let seen = changes();
         cx.run_until_parked();

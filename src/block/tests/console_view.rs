@@ -18,8 +18,7 @@ fn console_on(cx: &mut TestAppContext) -> (VisualTestContext, PlayerWindowHandle
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();

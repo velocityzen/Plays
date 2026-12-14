@@ -2,7 +2,6 @@
 //! do it: each once, in order.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{TestAppContext, VisualTestContext};
@@ -309,8 +308,7 @@ fn a_file_set_to_play_is_told_playing_once_it_moves_where_it_is_then(cx: &mut Te
         "set to play, and waiting"
     );
 
-    let started = wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it moved");
+    wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     look(&mut cx);
     let told = told(&mut heard);
     assert_eq!(
@@ -487,7 +485,6 @@ fn positions_are_told_only_to_those_who_ask_once_a_second_at_most(cx: &mut TestA
     look(&mut cx);
     let first = positions(&mut asked);
     assert_eq!(first.len(), 1, "where it is, to start with");
-    std::thread::sleep(Duration::from_millis(50));
     look(&mut cx);
     assert!(positions(&mut asked).is_empty(), "not again so soon");
 
@@ -670,13 +667,12 @@ fn tracks_and_a_file_opened_in_place_of_another_are_told_as_they_change(cx: &mut
         .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.open_neighbor(-1, cx));
-    let back = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let inspected = cx
             .update(|cx| api::run(Invocation::new("block.inspect"), cx))
             .unwrap();
         inspected["title"] == json!("clip-subs.mkv") && inspected["duration"].is_number()
     });
-    assert!(back, "the file before didn't open");
     look(&mut cx);
     let opened: Vec<Event> = told(&mut heard)
         .into_iter()

@@ -178,12 +178,11 @@ fn open_one_by_one(
             })
             .unwrap();
         let count = opened.len() + 1;
-        let open = testing::wait_until(cx, |cx| {
+        testing::wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, _| player_window.blocks().len() == count)
                 .unwrap()
         });
-        assert!(open, "{file} didn't open");
         let new = (ids(&blocks(window, cx)).into_iter())
             .find(|id| !opened.contains(id))
             .unwrap();
@@ -468,7 +467,7 @@ fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
                 player_window.open_paths(vec![path.clone()], cx);
             })
             .unwrap();
-        let failed = testing::wait_until(&mut cx, |cx| {
+        testing::wait_until(&mut cx, |cx| {
             window
                 .read_with(cx, |player_window, cx| {
                     player_window
@@ -478,7 +477,6 @@ fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
                 })
                 .unwrap()
         });
-        assert!(failed, "{path:?} played");
         let [block] = blocks(window, &cx).try_into().unwrap();
         assert!(block.read_with(&cx, |view, _| !view.is_playing()));
         assert_eq!(awake(window, &cx), Awake::Nothing, "{path:?}");

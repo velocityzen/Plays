@@ -19,8 +19,7 @@ fn opened(window: PlayerWindowHandle, path: PathBuf, cx: &mut VisualTestContext)
             player_window.open_paths(vec![path], cx)
         })
         .unwrap();
-    let started = testing::wait_until(cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(cx, |cx| testing::all_started(window, 1, cx));
     window
         .read_with(cx, |player_window, _| player_window.players()[0].clone())
         .unwrap()
@@ -34,14 +33,14 @@ fn noted(block: &Entity<Block>, cx: &TestAppContext) -> Option<String> {
     })
 }
 
-/// Whether `block` comes to play track `index` of `kind`, noting `note`.
+/// Wait till `block` comes to play track `index` of `kind`, noting `note`.
 fn plays(
     block: &Entity<Block>,
     kind: TrackKind,
     index: usize,
     note: &str,
     cx: &mut VisualTestContext,
-) -> bool {
+) {
     testing::wait_until(cx, |cx| {
         let playing = block.read_with(cx, |view, _| {
             view.player()
@@ -49,7 +48,7 @@ fn plays(
                 .is_some_and(|info| info.selected(kind) == Some(index))
         });
         playing && noted(block, cx).as_deref() == Some(note)
-    })
+    });
 }
 
 /// What `block` keeps with its file: the files added and the audio and
@@ -94,13 +93,12 @@ fn play_instead(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) 
 
 /// Wait for `block` to open `path`.
 fn open(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) {
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().is_known()
                 && view.player().source() == &crate::media::Source::File(path.to_owned())
         })
     });
-    assert!(known, "{} opens", path.display());
 }
 
 #[gpui::test]
@@ -114,13 +112,7 @@ fn a_sound_file_added_plays_and_is_added_again_as_its_video_opens_again(cx: &mut
     block.update(&mut cx, |view, cx| {
         view.add_file(tone.clone(), TrackKind::Audio, cx)
     });
-    assert!(plays(
-        &block,
-        TrackKind::Audio,
-        1,
-        "Added tone.m4a",
-        &mut cx
-    ));
+    plays(&block, TrackKind::Audio, 1, "Added tone.m4a", &mut cx);
     let added = vec![Added {
         path: tone,
         kind: AddedKind::Audio,
@@ -133,14 +125,13 @@ fn a_sound_file_added_plays_and_is_added_again_as_its_video_opens_again(cx: &mut
     assert_eq!(kept(&block, &cx).0, []);
     // With its own, again, picked.
     play_instead(&block, &video, &mut cx);
-    let again = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player()
                 .info()
                 .is_some_and(|info| info.audio_track == Some(1) && info.has_audio)
         })
     });
-    assert!(again, "added again, playing");
     assert_eq!(labels(&block, TrackKind::Audio, &cx), ["tone.m4a"]);
     assert_eq!(kept(&block, &cx), (added, Some(1), false));
 
@@ -172,13 +163,13 @@ fn a_subtitle_file_from_anywhere_shows_added_by_its_path(cx: &mut TestAppContext
         .on_block(&id)
         .with_args(json!({"path": other}));
     TestAppContext::update(&cx, |cx| api::run(add, cx)).unwrap();
-    assert!(plays(
+    plays(
         &block,
         TrackKind::Subtitle,
         1,
         "Added Commentary.en.srt",
-        &mut cx
-    ));
+        &mut cx,
+    );
     assert!(block.read_with(&cx, |view, _| view.shows_subtitles()));
     assert_eq!(
         labels(&block, TrackKind::Subtitle, &cx),
@@ -210,11 +201,10 @@ fn a_file_without_what_its_added_for_is_noted_and_left_out(cx: &mut TestAppConte
     block.update(&mut cx, |view, cx| {
         view.add_file(fixture("clip.srt"), TrackKind::Audio, cx)
     });
-    let noted_why = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         noted(&block, cx).as_deref()
             == Some("Can't add clip.srt: it has no sound FFmpeg can decode")
     });
-    assert!(noted_why, "{:?}", noted(&block, &cx));
     assert_eq!(kept(&block, &cx), (Vec::new(), audio, subtitles));
     assert_eq!(labels(&block, TrackKind::Audio, &cx), ["Track 1"]);
 }
@@ -234,13 +224,7 @@ fn asked_for_a_file_adds_the_one_picked_and_none_cancelled(cx: &mut TestAppConte
         assert_eq!(options.prompt.as_ref().map(AsRef::as_ref), Some("Add"));
         Some(vec![tone.clone()])
     });
-    assert!(plays(
-        &block,
-        TrackKind::Audio,
-        1,
-        "Added tone.m4a",
-        &mut cx
-    ));
+    plays(&block, TrackKind::Audio, 1, "Added tone.m4a", &mut cx);
 
     TestAppContext::update(&cx, |cx| api::run(ask(), cx)).unwrap();
     cx.run_until_parked();

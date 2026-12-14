@@ -59,12 +59,11 @@ fn with_nothing_open_it_says_nothing_and_with_a_file_how_many(cx: &mut TestAppCo
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let one = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len() == 1)
             .unwrap()
     });
-    assert!(one, "it opens");
     assert_eq!(said(&mut cx), ["1 file"]);
 }
 

@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Bounds, Entity, Modifiers, OwnedMenuItem, TestAppContext, VisualTestContext};
 
@@ -12,7 +12,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::all;
 use crate::settings::{Save, SeveralFiles, VideoFit};
-use crate::testing::{self, OPEN_WAIT};
+use crate::testing;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Each action item's name and whether it is checked.
@@ -273,10 +273,9 @@ fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
             player_window.open_paths(vec![testing::fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         !TestAppContext::update(cx, MenuState::now).tracks[2].is_empty()
     });
-    assert!(known, "its tracks are known");
     let state = now(&cx);
     assert_eq!(
         state.tracks,
@@ -347,7 +346,7 @@ fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
 
 /// Wait for the submenu of `kind`'s tracks in the menu bar to be
 /// `shown`, the menus looking again every second.
-fn shows_tracks(kind: TrackKind, shown: &[(&str, bool)], cx: &mut VisualTestContext) -> bool {
+fn shows_tracks(kind: TrackKind, shown: &[(&str, bool)], cx: &mut VisualTestContext) {
     let shown: Vec<(String, bool)> = (shown.iter())
         .map(|&(name, on)| (name.to_owned(), on))
         .collect();
@@ -355,7 +354,7 @@ fn shows_tracks(kind: TrackKind, shown: &[(&str, bool)], cx: &mut VisualTestCont
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         tracks_in_the_menu_bar(kind, cx).as_ref() == Some(&shown)
-    })
+    });
 }
 
 /// Choose Add File… in the menu bar's submenu of `kind`'s tracks, as
@@ -398,12 +397,8 @@ fn the_menu_bar_adds_another_file_s_sound_or_subtitles_to_the_video_in_front(
         .unwrap();
     // A video with no sound or subtitles of its own: Add File… alone.
     let add = ("Add File…", false);
-    assert!(shows_tracks(TrackKind::Audio, &[add], &mut cx));
-    assert!(shows_tracks(
-        TrackKind::Subtitle,
-        &[("Off", true), add],
-        &mut cx
-    ));
+    shows_tracks(TrackKind::Audio, &[add], &mut cx);
+    shows_tracks(TrackKind::Subtitle, &[("Off", true), add], &mut cx);
 
     choose_add_file(TrackKind::Audio, &mut cx);
     let tone = testing::fixture("tone.m4a");
@@ -411,31 +406,19 @@ fn the_menu_bar_adds_another_file_s_sound_or_subtitles_to_the_video_in_front(
         assert!(options.files && !options.multiple);
         Some(vec![tone.clone()])
     });
-    assert!(
-        shows_tracks(TrackKind::Audio, &[("tone.m4a", true), add], &mut cx),
-        "{:?}",
-        tracks_in_the_menu_bar(TrackKind::Audio, &cx)
-    );
+    shows_tracks(TrackKind::Audio, &[("tone.m4a", true), add], &mut cx);
     choose_add_file(TrackKind::Subtitle, &mut cx);
     cx.simulate_paths_selection(|_| Some(vec![testing::fixture("clip.srt")]));
-    assert!(
-        shows_tracks(
-            TrackKind::Subtitle,
-            &[("Off", false), ("clip", true), add],
-            &mut cx
-        ),
-        "{:?}",
-        tracks_in_the_menu_bar(TrackKind::Subtitle, &cx)
+    shows_tracks(
+        TrackKind::Subtitle,
+        &[("Off", false), ("clip", true), add],
+        &mut cx,
     );
 
     // Cancelled, nothing's added.
     choose_add_file(TrackKind::Audio, &mut cx);
     cx.simulate_paths_selection(|_| None);
-    assert!(shows_tracks(
-        TrackKind::Audio,
-        &[("tone.m4a", true), add],
-        &mut cx
-    ));
+    shows_tracks(TrackKind::Audio, &[("tone.m4a", true), add], &mut cx);
 
     // Sound with no picture has none to add to: its own sound alone, and
     // no subtitles.
@@ -445,12 +428,11 @@ fn the_menu_bar_adds_another_file_s_sound_or_subtitles_to_the_video_in_front(
             player_window.open_paths(vec![testing::fixture("tune.flac")], cx)
         })
         .unwrap();
-    let audio = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         tracks_in_the_menu_bar(TrackKind::Audio, cx).is_some()
     });
-    assert!(audio, "its sound is listed");
     let listed = tracks_in_the_menu_bar(TrackKind::Audio, &cx).unwrap();
     assert!(
         !listed.iter().any(|(name, _)| name == "Add File…"),
@@ -467,11 +449,10 @@ fn the_chapters_menu_follows_the_block_in_front(cx: &mut TestAppContext) {
             player_window.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
         })
         .unwrap();
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         let state = TestAppContext::update(cx, MenuState::now);
         !state.chapters.is_empty()
     });
-    assert!(known, "its chapters are known");
     let state = TestAppContext::update(&cx, MenuState::now);
     assert_eq!(state.chapters, ["Opening", "Middle", "End"]);
     assert_eq!(state.state("block.playback.go_to_chapter"), &json!(1));
@@ -827,9 +808,7 @@ fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_s
             player_window.open_paths(vec![clip], cx)
         })
         .unwrap();
-    assert!(testing::wait_until(&mut cx, |cx| testing::all_started(
-        window, 1, cx
-    )));
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let windows = |cx: &TestAppContext| {
         cx.windows()
             .into_iter()
@@ -842,17 +821,12 @@ fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_s
 
     cx.simulate_modifiers_change(Modifiers::secondary_key());
     cx.dispatch_action(OpenRecent(recent.clone()));
-    let added = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
-    assert!(added, "added to the window in front");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
     assert_eq!(windows(&cx), 1);
 
     cx.simulate_modifiers_change(Modifiers::none());
     cx.dispatch_action(OpenRecent(recent));
-    let opened = testing::wait_until(&mut cx, |cx| windows(cx) == 2);
-    assert!(
-        opened,
-        "without it, in a window of its own, as Settings say"
-    );
+    testing::wait_until(&mut cx, |cx| windows(cx) == 2);
     let blocks = window
         .read_with(&cx, |player_window, _| player_window.players().len())
         .unwrap();
@@ -932,8 +906,7 @@ fn a_key_in_the_menu_bar_runs_only_what_it_would_in_the_window_in_front(cx: &mut
             player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it plays");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let seek = api::Run::command("block.playback.seek_forward");
     let settings = api::Run::command("app.settings.open");
     cx.update(|window, _| window.activate_window());
@@ -1263,15 +1236,11 @@ fn the_menus_follow_the_picture_of_the_block_in_front_at_once(cx: &mut TestAppCo
             player_window.open_paths(files.into(), cx)
         })
         .unwrap();
-    let start = Instant::now();
-    while !testing::shows(&mut cx, "block-1") {
-        assert!(start.elapsed() < OPEN_WAIT, "the files didn't open");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    testing::wait_in_window(&mut cx, |cx| testing::shows(cx, "block-1"));
     // Each block's media known, the mouse over it.
     for block in ["block-1", "block-0"] {
         testing::hover(&mut cx, block);
-        let known = testing::wait_until(&mut cx, |cx| {
+        testing::wait_until(&mut cx, |cx| {
             let mut known = false;
             window
                 .update(cx, |player_window, _, cx| {
@@ -1280,7 +1249,6 @@ fn the_menus_follow_the_picture_of_the_block_in_front_at_once(cx: &mut TestAppCo
                 .unwrap();
             known
         });
-        assert!(known, "{block}'s media is known");
     }
     let shown = |cx: &mut VisualTestContext| {
         let state = cx.update(|_, cx| cx.try_global::<MenuState>().cloned());
@@ -1624,11 +1592,7 @@ fn lists_the_devices_with_video_and_checks_the_one_cast_to(cx: &mut TestAppConte
             player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let start = Instant::now();
-    while !testing::shows(&mut cx, "block-0") {
-        assert!(start.elapsed() < OPEN_WAIT, "clip.mp4 didn't open");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    testing::wait_in_window(&mut cx, |cx| testing::shows(cx, "block-0"));
     // The devices, after the screens.
     let menu = |cx: &mut VisualTestContext| {
         let outputs = TestAppContext::update(cx, MenuState::now);
@@ -1660,8 +1624,7 @@ fn open_with_devices(cx: &mut TestAppContext, file: &str) -> VisualTestContext {
             player_window.open_paths(vec![testing::fixture(file)], cx)
         })
         .unwrap();
-    let start = Instant::now();
-    let known = |cx: &mut VisualTestContext| {
+    testing::wait_until(&mut cx, |cx| {
         let mut known = false;
         window
             .update(cx, |player_window, _, cx| {
@@ -1669,12 +1632,7 @@ fn open_with_devices(cx: &mut TestAppContext, file: &str) -> VisualTestContext {
             })
             .unwrap();
         known
-    };
-    while !known(&mut cx) {
-        assert!(start.elapsed() < OPEN_WAIT, "{file} didn't open");
-        std::thread::sleep(Duration::from_millis(5));
-        cx.run_until_parked();
-    }
+    });
     cx
 }
 
@@ -1798,11 +1756,10 @@ fn every_item_runs_a_command_titled_as_it_is(cx: &mut TestAppContext) {
             player_window.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
         })
         .unwrap();
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         let state = TestAppContext::update(cx, MenuState::now);
         !state.chapters.is_empty()
     });
-    assert!(known, "its chapters are known");
     let items = TestAppContext::update(&cx, |cx| {
         let state = MenuState::now(cx);
         cx.set_global(state);
@@ -1875,8 +1832,7 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
             player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let opened = testing::wait_until(&mut cx, |cx| enabled("block.playback.play_pause", cx));
-    assert!(opened, "a file to play");
+    testing::wait_until(&mut cx, |cx| enabled("block.playback.play_pause", cx));
     assert!(enabled("block.close", &mut cx));
     // Where the system has Picture in Picture, macOS 26 and later.
     assert_eq!(
@@ -1897,7 +1853,7 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
     assert!(checked("Loop", &mut cx), "at once");
     assert!(checked("Fit", &mut cx) && !checked("Fill", &mut cx));
     // Its video known, to fill the block with.
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window
@@ -1907,7 +1863,6 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
             })
             .unwrap()
     });
-    assert!(known, "its video");
     cx.dispatch_action(video::set_fit(VideoFit::Fill));
     cx.run_until_parked();
     assert!(
@@ -1978,11 +1933,10 @@ fn use_the_app(cx: &mut TestAppContext) -> VisualTestContext {
             player_window.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
         })
         .unwrap();
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         let state = TestAppContext::update(cx, MenuState::now);
         !state.chapters.is_empty()
     });
-    assert!(known, "its chapters are known");
     cx.dispatch_action(playback::go_to_chapter(2));
     // A command run by a script, the block brought to the front by none,
     // an output connecting and a window closing.
@@ -2046,11 +2000,7 @@ fn two_blocks(
             player_window.open_paths(files.into(), cx)
         })
         .unwrap();
-    let start = Instant::now();
-    while !testing::shows(&mut cx, "block-1") {
-        assert!(start.elapsed() < OPEN_WAIT, "the files didn't open");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    testing::wait_in_window(&mut cx, |cx| testing::shows(cx, "block-1"));
     let blocks = TestAppContext::update(&cx, |cx| all::views(cx));
     let Ok(blocks) = <[_; 2]>::try_from(blocks) else {
         panic!("two blocks");

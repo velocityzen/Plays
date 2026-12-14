@@ -336,14 +336,13 @@ fn opened(window: PlayerWindowHandle, path: &Path, cx: &mut VisualTestContext) -
             })
             .unwrap()
     };
-    let ready = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block(cx).is_some_and(|block| {
             block.read_with(cx, |view, _| {
                 view.playback.local().info().is_some() && view.knows_neighbors()
             })
         })
     });
-    assert!(ready, "{} opens", path.display());
     block(cx).unwrap()
 }
 
@@ -369,12 +368,7 @@ fn only_a_video_goes_on_to_its_next_episode_in_its_folder_counting_down_as_setti
     assert_eq!(after(&cx), (false, After::Nothing));
 
     block.update(&mut cx, |view, cx| view.play_instead(first, cx));
-    let goes_on = testing::wait_until(&mut cx, |cx| after(cx) == (true, After::GoesOn));
-    assert!(
-        goes_on,
-        "a video goes on to its next episode: {:?}",
-        after(&cx)
-    );
+    testing::wait_until(&mut cx, |cx| after(cx) == (true, After::GoesOn));
 
     let counts =
         |cx: &TestAppContext| block.read_with(cx, |view, cx| view.skip_state(cx).countdown);

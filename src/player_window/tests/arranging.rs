@@ -75,7 +75,7 @@ fn open_another(window: PlayerWindowHandle, cx: &mut VisualTestContext, file: &s
             player_window.open_paths(vec![fixture(file)], cx)
         })
         .unwrap();
-    let opened = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks.len() == count
@@ -83,7 +83,6 @@ fn open_another(window: PlayerWindowHandle, cx: &mut VisualTestContext, file: &s
             })
             .unwrap()
     });
-    assert!(opened, "{file} didn't open");
 }
 
 /// Run `f` on `window`'s `PlayerWindow`.

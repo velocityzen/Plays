@@ -52,7 +52,7 @@ use crate::screens::{self, blackout};
 use crate::settings::window::SettingsView;
 use crate::settings::{ControlsVisibility, FloatOnTop, FullScreen, PanelLook, Save, Settings};
 use crate::testing::{
-    self, OPEN_WAIT, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
+    self, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, LOGO_SCALE, WINDOW_GAP, WINDOW_MIN_SIZE,
@@ -85,7 +85,7 @@ pub(super) fn open(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    let ready = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         let known = window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks().len() == files.len()
@@ -97,7 +97,6 @@ pub(super) fn open(
             .unwrap();
         known && (!playing || testing::all_started(window, files.len(), cx))
     });
-    assert!(ready, "{files:?} didn't open (and play) in {OPEN_WAIT:?}");
 }
 
 /// Where the block in front is in the window's order.
@@ -206,7 +205,7 @@ fn the_window_takes_its_videos_size_again_from_the_keys_or_the_menu(cx: &mut Tes
             player_window.open_paths(vec![fixture("clip.mp4")], cx);
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks().len() == 3
@@ -217,7 +216,6 @@ fn the_window_takes_its_videos_size_again_from_the_keys_or_the_menu(cx: &mut Tes
             })
             .unwrap()
     });
-    assert!(opened, "a third file didn't open in {OPEN_WAIT:?}");
     cx.executor().advance_clock(FIT_POLL);
     cx.run_until_parked();
     assert_eq!(size_now(&mut cx), resized, "zoomed as it was");
@@ -329,14 +327,13 @@ fn times(window: PlayerWindowHandle, cx: &impl AppContext) -> Vec<(f64, Option<f
 
 /// Wait until every block shows the frame at `pts`, paused.
 fn wait_for_frames(window: PlayerWindowHandle, cx: &mut VisualTestContext, pts: f64) {
-    let shown = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         // Frames show as the window draws.
         window.update(cx, |_, window, _| window.refresh()).unwrap();
         times(window, cx).iter().all(|&(_, frame, playing)| {
             !playing && frame.is_some_and(|frame| (frame - pts).abs() < 1e-3)
         })
     });
-    assert!(shown, "every block at {pts}: {:?}", times(window, cx));
 }
 
 #[gpui::test]
@@ -698,14 +695,13 @@ fn floats_on_top_always_or_while_playing(cx: &mut TestAppContext) {
 
     click(&mut cx, "block-0");
     press(&mut cx, "space");
-    let paused = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 !player_window.blocks()[0].read(cx).player().is_playing()
             })
             .unwrap()
     });
-    assert!(paused);
     assert_eq!(on_top(&mut cx), (false, false), "paused");
 
     cx.dispatch_action(Run::command("window.float_on_top.toggle"));
@@ -1016,8 +1012,7 @@ fn a_window_ticks_often_only_while_something_plays(cx: &mut TestAppContext) {
     assert!(busy(&mut cx), "playing");
     click(&mut cx, "block-0");
     press(&mut cx, "space");
-    let paused = wait_until(&mut cx, |cx| !busy(cx));
-    assert!(paused, "paused");
+    wait_until(&mut cx, |cx| !busy(cx));
     window
         .update(&mut cx, |player_window, _, _| {
             player_window.set_moving_to(Some(1))
@@ -1266,12 +1261,11 @@ fn files_opened_while_a_block_is_maximized_show_beside_it(cx: &mut TestAppContex
             player_window.open_paths(vec![fixture("clip-subs.mkv")], cx)
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.blocks().len() == 3)
             .unwrap()
     });
-    assert!(opened, "clip-subs.mkv didn't open");
     for block in ["block-0", "block-1", "block-2"] {
         assert!(shows(&mut cx, block), "{block} shows");
     }
@@ -1408,7 +1402,9 @@ pub(super) fn next_frame(cx: &mut VisualTestContext) -> bool {
 }
 
 /// Draw the frames the window asks for till `block` stops being rendered
-/// for them, as its sound's speaker falls quiet: whether it did.
+/// for them, as its sound's speaker falls quiet: whether it did in 500.
+/// Each is drawn once its player has the frame due, however long its
+/// decoder takes.
 pub(super) fn settle(
     window: PlayerWindowHandle,
     block: &Entity<Block>,
@@ -1418,6 +1414,11 @@ pub(super) fn settle(
     let rendered = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.renders);
     let mut still = 0;
     for _ in 0..500 {
+        testing::until(|| {
+            block.read_with(cx, |block, _| {
+                block.player().has_what_is_due(std::time::Duration::ZERO)
+            })
+        });
         let before = rendered(cx);
         next_frame(cx);
         still = if rendered(cx) == before { still + 1 } else { 0 };

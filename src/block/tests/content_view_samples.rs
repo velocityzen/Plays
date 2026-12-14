@@ -36,12 +36,12 @@ fn video_with_alpha_is_drawn_scaled_up_as_the_block_says(cx: &mut TestAppContext
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 1));
+    testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
-    assert!(testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         testing::all_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
-    }));
+    });
     // Its frames are images, which keep their alpha, not surfaces.
     let images = |cx: &mut VisualTestContext| {
         draw(cx);
@@ -89,12 +89,12 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 1));
+    testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
-    assert!(testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         testing::all_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
-    }));
+    });
     let view = testing::view_of(window, &block, &cx);
     let painted = |cx: &mut VisualTestContext| {
         draw(cx);
@@ -181,15 +181,15 @@ fn a_block_beside_a_see_through_one_keeps_its_black(cx: &mut TestAppContext) {
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 2));
+    testing::wait_until(&mut cx, |cx| players(cx).len() == 2);
     let blocks: [_; 2] = players(&cx).try_into().expect("two blocks");
     // Each a frame or two long, one may end before the other starts.
-    assert!(testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         testing::tick(window, cx);
         blocks
             .iter()
             .all(|block| block.read_with(cx, |view, _| view.player().frame().is_some()))
-    }));
+    });
     let views = blocks.map(|block| testing::view_of(window, &block, &cx));
     let painted = |cx: &mut VisualTestContext| {
         draw(cx);

@@ -102,25 +102,24 @@ fn covers_go_over_the_outputs_of_the_screens_to_cover_and_only_those() {
     looks(&mut covers, &screens, &vec![false; screens.len()]);
 }
 
-/// Check `screens` look covered, black, where `black` says, and as they
-/// were otherwise, as grim screenshots Sway's outputs, once Sway has
-/// drawn what's asked; not where there's no grim or swaymsg.
+/// Wait till `screens` look covered, black, where `black` says, and as
+/// they were otherwise, as grim screenshots Sway's outputs; not where
+/// there's no grim or swaymsg. Each screenshot is of the next frame Sway
+/// draws, so it looks again till Sway has drawn what's asked. What never
+/// looks so holds the test till its job runs out of time.
 fn looks(covers: &mut Covers, screens: &[Area], black: &[bool]) {
-    let mut seen = None;
-    for _ in 0..40 {
+    loop {
         covers.covered().unwrap();
-        seen = black_over(screens);
-        if seen.as_deref().is_none_or(|seen| seen == black) {
-            break;
+        let Some(seen) = black_over(screens) else {
+            skip(
+                Need::Wayland,
+                "no grim and swaymsg to screenshot Sway's outputs",
+            );
+            return;
+        };
+        if seen == black {
+            return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    match seen {
-        Some(seen) => assert_eq!(seen, black, "black over the screens covered alone"),
-        None => skip(
-            Need::Wayland,
-            "no grim and swaymsg to screenshot Sway's outputs",
-        ),
     }
 }
 
@@ -288,7 +287,7 @@ fn a_cover_sees_the_mouse_moved_or_pressed_over_it_till_nothing_is_full_screen()
     let peeking = seen(&mut covers).expect("seen there still, with no covers");
     assert_eq!(peeking.spot.screen, other.screen);
     assert!(peeking.busy, "input that hasn't rested");
-    std::thread::sleep(crate::screens::blackout::POLL * 3);
+    rest(&mut covers);
     assert!(!seen(&mut covers).unwrap().busy, "rested");
 
     covers.forget();
@@ -297,6 +296,15 @@ fn a_cover_sees_the_mouse_moved_or_pressed_over_it_till_nothing_is_full_screen()
         None,
         "forgotten once nothing is full screen"
     );
+}
+
+/// Wait till the compositor says input rests, as it does once there's
+/// been none for `POLL`.
+fn rest(covers: &mut Covers) {
+    let wayland = covers.wayland.as_mut().expect("connected");
+    while wayland.state.sight.stirring {
+        wayland.queue.blocking_dispatch(&mut wayland.state).unwrap();
+    }
 }
 
 /// A mouse of the test's own, as a person's, on a connection of its own:

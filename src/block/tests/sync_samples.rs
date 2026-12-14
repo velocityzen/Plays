@@ -48,12 +48,11 @@ fn syncs_a_file_of_them_timed_for_25_frames_a_second_to_its_sound(cx: &mut TestA
         view.select_track_number(TrackKind::Audio, Some(SOUND), cx);
         view.add_file(file, TrackKind::Subtitle, cx);
     });
-    let added = crate::testing::wait_until(&mut cx, |cx| {
+    crate::testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
             view.noted().is_some_and(|note| note.starts_with("Added"))
         })
     });
-    assert!(added, "the file's added");
     let synced = sync(&mut cx, |_| ()).unwrap();
     assert_eq!(synced["speed"], json!({"from": "25", "to": "23.976"}));
     let (speed, delay, note) = timing(&block, &cx);

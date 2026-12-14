@@ -13,7 +13,7 @@ use crate::block::Block;
 use crate::media::source::media_in;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings, SeveralFiles};
-use crate::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
+use crate::testing::{self, click, fixture, hover, painted, wait_until};
 
 /// Have several files opened at once play one after another in a block.
 fn in_turn(cx: &mut VisualTestContext) {
@@ -36,12 +36,11 @@ pub(in crate::player_window) fn open_in_turn(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    let opened = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, _| !player_window.blocks().is_empty())
             .unwrap()
     });
-    assert!(opened, "nothing opened in {OPEN_WAIT:?}");
     let blocks = window
         .read_with(cx, |player_window, _| player_window.players())
         .unwrap();
@@ -53,13 +52,12 @@ pub(in crate::player_window) fn open_in_turn(
 
 /// Wait until `block` has opened what it plays now, and plays it.
 pub(in crate::player_window) fn plays(block: &Entity<Block>, cx: &mut VisualTestContext) {
-    let playing = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             let player = view.player();
             player.is_known() && player.is_playing()
         })
     });
-    assert!(playing, "it didn't open and play in {OPEN_WAIT:?}");
 }
 
 /// The name of the file `block` plays, and where that is in its
@@ -100,10 +98,9 @@ pub(in crate::player_window) fn step(
 /// Wait until `block` has looked through its file's folder, so a
 /// previous or next file there would be known.
 fn knows_its_folder(block: &Entity<Block>, cx: &mut VisualTestContext) {
-    let known = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())
     });
-    assert!(known, "its folder wasn't looked through");
 }
 
 /// Seek `block` to just before its file's end.
@@ -327,14 +324,13 @@ fn open_takes_a_folder_s_videos_or_sound_files_together_or_in_turn_whatever_sett
         TestAppContext::update(cx, |cx| api::run(invocation, cx)).unwrap();
     };
     let opened = |count: usize, cx: &mut VisualTestContext| {
-        let all = wait_until(cx, |cx| {
+        wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, _| {
                     player_window.players().len() == count
                 })
                 .unwrap()
         });
-        assert!(all, "{count} blocks didn't open in {OPEN_WAIT:?}");
         window
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()

@@ -47,10 +47,9 @@ fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Bloc
             })
             .unwrap()
     };
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block(cx).is_some_and(|view| view.read_with(cx, |view, _| view.player().is_known()))
     });
-    assert!(known, "it opens");
     block(cx).unwrap()
 }
 
@@ -71,12 +70,11 @@ pub(super) fn playing(
 /// Play `file` in `block`'s place, once it has opened.
 fn play(block: &Entity<Block>, file: &str, cx: &mut VisualTestContext) {
     block.update(cx, |view, cx| view.play_instead(fixture(file), cx));
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().is_known() && view.player().subtitles_settled()
         })
     });
-    assert!(known, "{file} opens");
 }
 
 /// Show `block`'s subtitles numbered `number`: at once where they're
@@ -88,8 +86,9 @@ fn show(block: &Entity<Block>, number: usize, cx: &mut VisualTestContext) {
             view.select_track_number(TrackKind::Subtitle, Some(number), cx)
         })
     };
-    let shown = pick(cx) || testing::wait_until(cx, pick);
-    assert!(shown, "subtitles {number} listed");
+    if !pick(cx) {
+        testing::wait_until(cx, pick);
+    }
 }
 
 /// Sync the subtitles of the block in front, before `meanwhile`: what it
@@ -186,10 +185,9 @@ fn turns_down_syncing_subtitles_it_has_nothing_to_fit_with(cx: &mut TestAppConte
     block.update(&mut cx, |view, cx| {
         view.add_file(fixture("clip.srt"), TrackKind::Subtitle, cx);
     });
-    let added = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.shows_subtitles())
     });
-    assert!(added, "clip.srt shows");
     assert_eq!(sync(&mut cx, |_| ()), Err("No audio".to_owned()));
 
     // A stream's, which can't be read whole.
@@ -256,12 +254,11 @@ fn syncs_from_where_the_media_starts_in_its_file(cx: &mut TestAppContext) {
     block.update(&mut cx, |view, cx| {
         view.add_file(fixture("clip.srt"), TrackKind::Subtitle, cx);
     });
-    let added = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().info().and_then(|info| info.subtitle_track) != Some(own.1)
         })
     });
-    assert!(added, "clip.srt shows");
     let job = block.read_with(&cx, |view, _| view.sync_job()).unwrap();
     assert_eq!(job.subtitles, (fixture("clip.srt"), 0, 0.0));
     assert_eq!(job.sound, sound);
@@ -279,10 +276,9 @@ fn syncs_with_no_one_waiting_for_its_answer(cx: &mut TestAppContext) {
             api::run(Invocation::new("block.subtitles.sync"), cx)
         });
         assert_eq!(run, Ok(Value::Null));
-        let done = testing::wait_until(&mut cx, |cx| {
+        testing::wait_until(&mut cx, |cx| {
             block.read_with(cx, |view, _| view.noted().as_ref() == Some(&note))
         });
-        assert!(done, "it says why it didn't fit, and syncs again");
     }
 }
 

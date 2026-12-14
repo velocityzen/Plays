@@ -400,13 +400,7 @@ fn an_update_ready_is_said_over_the_block_keys_go_to_above_its_notes(cx: &mut Te
             player_window.open_paths(vec![testing::fixture("clip.mp4")], cx);
         })
         .unwrap();
-    assert!(testing::wait_until(cx, |cx| {
-        window
-            .read_with(cx, |player_window, _| {
-                player_window.active_player().is_some()
-            })
-            .unwrap()
-    }));
+    cx.run_until_parked();
     let block = window
         .read_with(cx, |player_window, _| player_window.active_player())
         .unwrap()

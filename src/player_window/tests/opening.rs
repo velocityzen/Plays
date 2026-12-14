@@ -164,14 +164,13 @@ fn windows_playing(
 /// the windows may be listed in any order.
 fn playing_in_windows(cx: &mut TestAppContext, count: usize) -> Vec<Vec<String>> {
     let mut playing = Vec::new();
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         playing = (windows_playing(cx).into_iter())
             .map(|(_, _, files)| files)
             .collect();
         playing.sort();
         playing.iter().map(Vec::len).sum::<usize>() == count
     });
-    assert!(known, "{count} open: {playing:?}");
     playing
 }
 
@@ -257,7 +256,7 @@ fn open_beside(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks.len() == count
@@ -265,7 +264,6 @@ fn open_beside(
             })
             .unwrap()
     });
-    assert!(known, "{files:?} didn't open beside the rest");
 }
 
 /// Whether each of the window's blocks plays.
@@ -288,10 +286,9 @@ fn what_opens_comes_in_front_of_the_blocks_there_for_the_keys_to_go_to(cx: &mut 
     open_beside(window, &mut cx, &["clip-ip.mkv", "tone.m4a"], 3);
     assert_eq!(in_front(window, &cx), Some(1), "the first of those opened");
     testing::press(&mut cx, "space");
-    let playing = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         playing_blocks(window, cx) == [false, true, false]
     });
-    assert!(playing, "{:?}", playing_blocks(window, &cx));
     // As if it were clicked: back is the one in front before.
     window
         .update(&mut cx, |player_window, _, cx| player_window.back_block(cx))
@@ -328,8 +325,11 @@ fn opening_nothing_here_leaves_the_block_in_front_as_it_was(cx: &mut TestAppCont
             player_window.open_as(vec![Source::File(empty.clone())], Opening::default(), cx)
         })
         .unwrap();
-    let done = testing::wait_until(&mut cx, |_| matches!(made.try_recv(), Ok(Some(_))));
-    assert!(done, "the folder was looked in");
+    cx.run_until_parked();
+    assert!(
+        matches!(made.try_recv(), Ok(Some(_))),
+        "the folder was looked in"
+    );
     assert_eq!(in_front(window, &cx), Some(1), "nothing opened");
 
     // A window each: those open in windows of their own, in front there.

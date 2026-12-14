@@ -56,8 +56,7 @@ fn opened(
             player_window.open_paths(vec![crate::testing::fixture(name)], cx)
         })
         .unwrap();
-    let started = crate::testing::wait_until(cx, |cx| crate::testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    crate::testing::wait_until(cx, |cx| crate::testing::all_started(window, 1, cx));
     window
         .read_with(cx, |player_window, _| player_window.players()[0].clone())
         .unwrap()

@@ -1,6 +1,5 @@
 //! A block's playback here, without a window: frame steps.
 
-use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use std::sync::Arc;
@@ -23,8 +22,14 @@ use crate::testing::fixture;
 /// The fixture's frames a second.
 const FPS: f64 = 25.0;
 
-/// Playback of the fixture `name`, paused, as a block opens it.
+/// Playback of the fixture `name`, paused, as a block opens it, on a
+/// time that stands still till the test steps it.
 fn opened(name: &str) -> Playback {
+    opened_on(name, Time::stepped(Instant::now()))
+}
+
+/// As `opened`, on `time`.
+fn opened_on(name: &str, time: Time) -> Playback {
     Playback::open(
         Source::File(fixture(name)),
         Some(Mixer::detached(48_000)),
@@ -40,7 +45,7 @@ fn opened(name: &str) -> Playback {
             filters: SharedFilters::default(),
             prefetch: false,
             previews: true,
-            time: Time::System,
+            time,
         },
     )
 }
@@ -48,19 +53,35 @@ fn opened(name: &str) -> Playback {
 /// The frame `playback` shows, by number, once it has what it waits for
 /// and no step is on its way, as a block draws it.
 fn landed(playback: &mut Playback) -> i64 {
-    let start = Instant::now();
-    loop {
+    let mut landed = None;
+    testing::until(|| {
         playback.tick();
         let player = playback.local();
-        if !player.is_buffering()
-            && player.seeking_to().is_none()
-            && let Some(pts) = player.frame_pts()
-        {
-            return (pts * FPS).round() as i64;
+        if !player.is_buffering() && player.seeking_to().is_none() {
+            landed = player.frame_pts().map(|pts| (pts * FPS).round() as i64);
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "it lands");
-        sleep(Duration::from_millis(5));
-    }
+        landed.is_some()
+    });
+    landed.unwrap()
+}
+
+/// As `landed`, its decoding slowed by `slowed`: `time` stepped on that
+/// much each time its decoder waits for it to.
+fn landed_slowed(playback: &mut Playback, time: &Time, slowed: Duration) -> i64 {
+    let mut landed = None;
+    testing::until(|| {
+        playback.tick();
+        let player = playback.local();
+        if player.taking() {
+            time.step(slowed);
+            return false;
+        }
+        if !player.is_buffering() && player.seeking_to().is_none() {
+            landed = player.frame_pts().map(|pts| (pts * FPS).round() as i64);
+        }
+        landed.is_some()
+    });
+    landed.unwrap()
 }
 
 /// Step `playback` `times` in `direction`, each pressed before the one
@@ -75,23 +96,25 @@ fn step(playback: &mut Playback, direction: f64, times: usize) {
 /// screen now, as it's ticked till it has what it waits for and no step
 /// is on its way.
 fn shown_till_landed(playback: &mut Playback) -> Vec<i64> {
-    let start = Instant::now();
     let mut shown = Vec::new();
-    loop {
+    let mut look = |playback: &Playback| {
         let player = playback.local();
-        if let Some(pts) = player.frame_pts() {
-            let frame = (pts * FPS).round() as i64;
-            if shown.last() != Some(&frame) {
-                shown.push(frame);
-            }
-            if !player.is_buffering() && player.seeking_to().is_none() {
-                return shown;
-            }
+        let Some(pts) = player.frame_pts() else {
+            return false;
+        };
+        let frame = (pts * FPS).round() as i64;
+        if shown.last() != Some(&frame) {
+            shown.push(frame);
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "it lands");
-        sleep(Duration::from_millis(5));
-        playback.tick();
+        !player.is_buffering() && player.seeking_to().is_none()
+    };
+    if !look(playback) {
+        testing::until(|| {
+            playback.tick();
+            look(playback)
+        });
     }
+    shown
 }
 
 #[test]
@@ -159,21 +182,24 @@ fn frame_steps_pressed_faster_than_seeks_land_show_a_frame_as_each_lands() {
 
 #[test]
 fn skips_pressed_faster_than_they_land_are_each_sought_where_they_add_up_to() {
-    let mut playback = opened("clip.mp4");
+    let time = Time::stepped(Instant::now());
+    let mut playback = opened_on("clip.mp4", time.clone());
     assert_eq!(landed(&mut playback), 0);
-    playback.local().slow_decoding(Duration::from_millis(5));
+    // Each packet's decoding held till the test steps its time.
+    let slowed = Duration::from_millis(5);
+    playback.local().slow_decoding(slowed);
     for times in 1..=3 {
         playback.seek_by(0.25);
         let (_, sought) = playback.seeks();
         assert!((sought - 0.25 * f64::from(times)).abs() < 1e-9, "{sought}");
     }
-    assert_eq!(landed(&mut playback), 18);
+    assert_eq!(landed_slowed(&mut playback, &time, slowed), 18);
 
     // A frame step after skips waiting goes on from where they go.
     playback.seek_by(0.25);
     playback.seek_by(0.25);
     step(&mut playback, 1.0, 1);
-    assert_eq!(landed(&mut playback), 32);
+    assert_eq!(landed_slowed(&mut playback, &time, slowed), 32);
 }
 
 #[test]
@@ -193,19 +219,21 @@ fn frame_steps_go_a_frame_through_b_frames_and_across_a_gop_both_ways() {
 
 #[test]
 fn a_frame_step_while_playing_pauses_a_frame_on() {
-    let mut playback = opened("clip-one-key.mp4");
+    let time = Time::stepped(Instant::now());
+    let mut playback = opened_on("clip-one-key.mp4", time.clone());
     assert_eq!(landed(&mut playback), 0);
     playback.play();
-    let start = Instant::now();
+    // Its time stepped a frame on at a time, once it has the frame due.
+    let frame = Duration::from_secs_f64(1.0 / FPS);
     let shown = loop {
+        testing::until(|| playback.local().has_what_is_due(frame));
+        time.step(frame);
         playback.tick();
         if let Some(pts) = playback.local().frame_pts()
             && pts >= 0.4
         {
             break (pts * FPS).round() as i64;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "it plays");
-        sleep(Duration::from_millis(5));
     };
     step(&mut playback, 1.0, 1);
     assert!(!playback.is_playing());
@@ -217,12 +245,10 @@ fn a_frame_step_while_playing_pauses_a_frame_on() {
 #[test]
 fn a_frame_step_on_a_sound_only_block_does_nothing() {
     let mut playback = opened("tone.m4a");
-    let start = Instant::now();
-    while playback.local().is_buffering() {
-        assert!(start.elapsed() < Duration::from_secs(10), "it opens");
+    testing::until(|| {
         playback.tick();
-        sleep(Duration::from_millis(5));
-    }
+        !playback.local().is_buffering()
+    });
     let position = playback.local().position();
     assert!(!playback.step_frame(1.0));
     assert!(!playback.step_frame(-1.0));
@@ -245,8 +271,7 @@ fn casting_keeps_the_player_here_awake_and_it_rests_again_once_the_cast_ends(
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it plays");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
@@ -254,8 +279,7 @@ fn casting_keeps_the_player_here_awake_and_it_rests_again_once_the_cast_ends(
         block.player().rest_after(rest, Duration::from_secs(60))
     });
     block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
-    let cast = testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
-    assert!(cast, "it plays there");
+    testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
     let resting = |cx: &mut TestAppContext| {
         testing::tick(window, cx);
         block.read_with(cx, |block, _| block.player().is_resting())
@@ -294,14 +318,12 @@ fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it plays");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
     block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
-    let cast = testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
-    assert!(cast, "it plays there");
+    testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
     let seeks = |fake: &FakeTarget| -> Vec<f64> {
         let screen = fake.screen(&tv);
         let calls = &screen.lock().calls;
@@ -313,16 +335,21 @@ fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
             .collect()
     };
     let sought = seeks(&fake);
+    let from = block.read_with(&cx, |block, _| block.position());
 
     block.update(&mut cx, |block, cx| {
         block.scrub(0.5, true, cx);
         block.scrub(1.2, false, cx);
         block.scrub(0.8, false, cx);
     });
-    for _ in 0..10 {
-        testing::tick(window, &mut cx);
-        sleep(Duration::from_millis(5));
-    }
+    testing::tick(window, &mut cx);
+    // Sent nothing: the device is where it was, as the block shows it, not
+    // where the drag went.
+    let at = block.read_with(&cx, |block, _| block.position());
+    assert!(
+        (at - from).abs() < 0.1,
+        "the device waits: at {at}, not {from}"
+    );
     assert_eq!(seeks(&fake), sought, "the device waits");
     block.read_with(&cx, |block, _| {
         let player = block.player();
@@ -330,9 +357,9 @@ fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
         assert!(player.frame_pts().is_none_or(|pts| pts < 0.4));
     });
 
+    // Let go, it seeks there.
     block.update(&mut cx, |block, _| block.seek(0.8));
-    let there = testing::wait_until(&mut cx, |_| seeks(&fake).last() == Some(&0.8));
-    assert!(there, "let go, it seeks there: {:?}", seeks(&fake));
+    testing::wait_until(&mut cx, |_| seeks(&fake).last() == Some(&0.8));
 }
 
 #[gpui::test]
@@ -346,14 +373,12 @@ fn while_it_casts_each_skip_seeks_the_device_and_nothing_here(cx: &mut TestAppCo
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it plays");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
     block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
-    let cast = testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
-    assert!(cast, "it plays there");
+    testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
     let last_seek = |fake: &FakeTarget| {
         let screen = fake.screen(&tv);
         let calls = &screen.lock().calls;
@@ -370,8 +395,7 @@ fn while_it_casts_each_skip_seeks_the_device_and_nothing_here(cx: &mut TestAppCo
         }
     });
     let there = |fake: &FakeTarget| last_seek(fake).is_some_and(|t| (t - from - 0.6).abs() < 1e-6);
-    let sought = testing::wait_until(&mut cx, |_| there(&fake));
-    assert!(sought, "from {from}, sought {:?}", last_seek(&fake));
+    testing::wait_until(&mut cx, |_| there(&fake));
     block.read_with(&cx, |block, _| {
         assert_eq!(block.player().seeking_to(), None, "nothing here");
     });

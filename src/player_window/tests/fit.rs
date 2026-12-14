@@ -231,10 +231,7 @@ fn a_window_waits_for_a_stream_saying_nothing_only_so_long(cx: &mut gpui::TestAp
             })
             .unwrap()
     }
-    assert!(
-        testing::wait_until(&mut cx, |cx| known(window, cx) == (2, 1)),
-        "the file known, the stream not"
-    );
+    testing::wait_until(&mut cx, |cx| known(window, cx) == (2, 1));
 
     cx.executor().advance_clock(FIT_WAIT - FIT_POLL * 2);
     cx.run_until_parked();

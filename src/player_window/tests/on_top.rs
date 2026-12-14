@@ -27,14 +27,13 @@ fn dialogs_float_while_the_player_windows_do(cx: &mut TestAppContext) {
 
     click(&mut cx, "block-0");
     press(&mut cx, "space");
-    let paused = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 !player_window.blocks[0].read(cx).player().is_playing()
             })
             .unwrap()
     });
-    assert!(paused);
     assert!(!dialogs_float(&mut cx), "paused, they come down with it");
 
     cx.dispatch_action(Run::command("window.float_on_top.toggle"));

@@ -19,14 +19,13 @@ pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> 
             })
             .unwrap()
     };
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block(cx).is_some_and(|view| {
             view.read_with(cx, |view, _| {
                 view.player().is_known() && view.player().subtitles_settled()
             })
         })
     });
-    assert!(known, "it opens");
     block(cx).unwrap()
 }
 
@@ -43,10 +42,9 @@ fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppCon
         });
     };
     let seeks_back = |block: &Entity<Block>, cx: &mut VisualTestContext| {
-        let known = testing::wait_until(cx, |cx| {
+        testing::wait_until(cx, |cx| {
             block.read_with(cx, |view, _| view.player().is_known())
         });
-        assert!(known, "it opens");
         block.read_with(cx, |view, _| {
             assert!(view.player().is_live());
             view.player().seeks_back()
@@ -64,8 +62,7 @@ fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppCon
                 player_window.open_sources(vec![live()], cx)
             })
             .unwrap();
-        let opened = testing::wait_until(cx, |cx| players(cx).len() > before);
-        assert!(opened, "a block for it");
+        testing::wait_until(cx, |cx| players(cx).len() > before);
         players(cx).pop().unwrap()
     };
 
@@ -158,13 +155,12 @@ fn plays(
     block: &Entity<Block>,
     cx: &mut VisualTestContext,
 ) -> (Option<usize>, Option<usize>, f64, f64) {
-    let ready = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             let player = view.player();
             player.is_known() && player.subtitles_settled() && view.knows_neighbors()
         })
     });
-    assert!(ready, "it opens");
     block.read_with(cx, |view, _| {
         let player = view.player();
         let info = player.info().expect("known");
@@ -269,10 +265,9 @@ fn play_out_until(
     cx: &mut VisualTestContext,
     mut done: impl FnMut(&Block) -> bool,
 ) -> bool {
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| view.duration().is_some())
     });
-    assert!(known, "its length is known");
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
         view.seek_to(duration - 0.2, cx);
@@ -303,10 +298,9 @@ fn the_next_episode_plays_once_one_ends_as_settings_say(cx: &mut TestAppContext)
         })
         .unwrap();
     let block = opened(window, &mut cx);
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())
     });
-    assert!(known, "its folder is looked through");
     for _ in 0..10 {
         block.update(&mut cx, |view, cx| view.background_tick(cx));
         cx.run_until_parked();
@@ -348,10 +342,9 @@ fn the_next_episode_plays_once_one_ends_as_settings_say(cx: &mut TestAppContext)
     );
 
     // The last one played to its end stays there.
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())
     });
-    assert!(known, "its folder is looked through");
     let ended = play_out_until(&block, &mut cx, |view| view.player().has_played_out());
     assert!(ended, "the last ends");
     for _ in 0..10 {
@@ -395,10 +388,10 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
         })
         .unwrap();
     let block = opened(window, &mut cx);
-    let shown = testing::wait_until(&mut cx, |cx| {
+    // Nothing else shows, so the audio's pictures, forced.
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.shows_forced_alone())
     });
-    assert!(shown, "nothing else shows, so the audio's pictures, forced");
     let run = |command: &str, cx: &mut VisualTestContext| {
         TestAppContext::update(cx, |cx| api::run(Invocation::new(command), cx)).unwrap();
         let noted = block.read_with(cx, |view, _| view.noted());
@@ -444,10 +437,9 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
     block.update(&mut cx, |view, cx| {
         view.play_instead(crate::media::tests::forced_media(), cx)
     });
-    let shown = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.shows_subtitles())
     });
-    assert!(shown);
     assert!(
         block.read_with(&cx, |view, _| !view.shows_forced_alone()),
         "all of them"
@@ -513,13 +505,12 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
         })
         .unwrap();
     let block = opened_or_failed(window, &mut cx);
-    let next = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.update(cx, |view, cx| view.background_tick(cx));
         block.read_with(cx, |view, _| {
             view.is_playing() && view.file().and_then(Path::file_name) == Some("tone.m4a".as_ref())
         })
     });
-    assert!(next, "the next plays: {:?}", playing_file(&block, &cx));
     assert_eq!(
         block.read_with(&cx, |view, _| view.noted()).as_deref(),
         Some("Couldn't play broken.mp4")
@@ -569,12 +560,11 @@ fn as_opened(
 /// Play the next file in `block`'s playlist, `file`, once it has opened.
 fn next_in_playlist(block: &Entity<Block>, file: &str, cx: &mut VisualTestContext) {
     block.update(cx, |view, cx| view.open_neighbor(1, cx));
-    let next = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().is_known() && view.file().and_then(Path::file_name) == Some(file.as_ref())
         })
     });
-    assert!(next, "{file} opens");
 }
 
 /// Leave clip-languages.mkv a second in, its second audio track playing,
@@ -652,7 +642,7 @@ fn opened_or_failed(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> E
             })
             .unwrap()
     };
-    let done = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block(cx).is_some_and(|view| {
             view.read_with(cx, |view, _| {
                 let player = view.player();
@@ -660,7 +650,6 @@ fn opened_or_failed(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> E
             })
         })
     });
-    assert!(done, "it opens or fails");
     block(cx).unwrap()
 }
 

@@ -688,6 +688,13 @@ impl Player {
         self.shared.slow_decoding(each);
     }
 
+    /// Whether each of its threads that a test slowed waits for its time
+    /// to move on, for tests (`Shared::taking`).
+    #[cfg(test)]
+    pub fn taking(&self) -> bool {
+        self.shared.taking()
+    }
+
     /// Whether its decoder rests, for tests.
     #[cfg(test)]
     pub fn is_resting(&self) -> bool {

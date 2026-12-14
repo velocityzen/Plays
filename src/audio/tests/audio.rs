@@ -7,9 +7,8 @@ use super::*;
 use crate::testing::wait_until;
 
 /// Whether the devices `open_slowly` opens are ready: each waits for
-/// it, or for `SLOW` at most.
+/// it, however long the test takes to say so.
 static READY: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
-const SLOW: Duration = Duration::from_secs(5);
 /// The threads devices were opened on.
 static OPENED_ON: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
 
@@ -18,7 +17,7 @@ fn open_slowly(_: &mut AudioOutput, id: Option<&str>, _: OnEvent) -> Result<Play
     OPENED_ON.lock().unwrap().push(std::thread::current().id());
     let (ready, readied) = &READY;
     let ready = ready.lock().unwrap();
-    drop(readied.wait_timeout_while(ready, SLOW, |ready| !*ready));
+    drop(readied.wait_while(ready, |ready| !*ready));
     Ok(Playing {
         id: id.map(str::to_owned),
         name: id.unwrap_or("Speakers").into(),
@@ -60,7 +59,7 @@ fn opens_devices_without_the_app_waiting_for_them(cx: &mut TestAppContext) {
     });
     assert_eq!(playing(cx), None, "the app went on while it opened");
     set_ready(true);
-    assert!(wait_until(cx, |cx| playing(cx).is_some()));
+    wait_until(cx, |cx| playing(cx).is_some());
     assert_eq!(playing(cx).as_deref(), Some("Speakers"));
 
     set_ready(false);
@@ -76,7 +75,7 @@ fn opens_devices_without_the_app_waiting_for_them(cx: &mut TestAppContext) {
     let shown = cx.read(AudioEngine::device_description);
     assert_eq!(shown, "Opening Desk…");
     set_ready(true);
-    assert!(wait_until(cx, |cx| playing(cx).is_some()));
+    wait_until(cx, |cx| playing(cx).is_some());
     assert_eq!(playing(cx).as_deref(), Some("desk"));
 
     let ui = std::thread::current().id();

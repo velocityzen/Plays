@@ -696,10 +696,7 @@ fn a_protocol_looks_only_while_its_on(cx: &mut TestAppContext) {
 
     look_with(&mut cx, Protocol::Fake, false);
     assert!(found(&mut cx).is_empty());
-    assert!(
-        wait_until(&mut cx, |_| last.borrow().upgrade().is_none()),
-        "turned off, it stops looking"
-    );
+    wait_until(&mut cx, |_| last.borrow().upgrade().is_none());
 }
 
 /// How long `SlowToStop` takes to stop, as long as a real protocol may.

@@ -24,8 +24,7 @@ fn each_button_says_what_it_does_and_its_keys(cx: &mut TestAppContext) {
             player_window.open_paths(vec![clip.clone(), clip], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
-    assert!(started, "they open");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
 
     let (close, zoom) = if cfg!(target_os = "macos") {
         ("⌘W", "⇧⌘↩")
@@ -135,8 +134,7 @@ fn its_names_give_way_what_the_file_is_first_then_the_extension(cx: &mut TestApp
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
 
     let each_in_turn = |seen: Vec<usize>| {
         assert!(seen.is_sorted(), "each in turn: {seen:?}");
@@ -153,12 +151,11 @@ fn its_names_give_way_what_the_file_is_first_then_the_extension(cx: &mut TestApp
     block.update(&mut cx, |block, cx| {
         block.play_instead(fixture("tone.m4a"), cx)
     });
-    let opened = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |block, _| {
             block.header_title() == "tone.m4a" && block.player().is_known()
         })
     });
-    assert!(opened, "the other opens");
     each_in_turn(stages(&mut cx, "tone.m4a", "tone"));
 
     // A label has no extension to drop: it's cut short.
@@ -187,8 +184,7 @@ fn its_names_show_as_settings_say_and_give_way_from_there(cx: &mut TestAppContex
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let set = |cx: &mut VisualTestContext, names, details| {
         cx.update(|_, cx| {
             Settings::update(cx, Save::Later, |settings| {
@@ -237,8 +233,7 @@ fn two_blocks(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Vec<Str
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip-ip.mkv")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(cx, |cx| testing::all_started(window, 2, cx));
-    assert!(started, "they open");
+    testing::wait_until(cx, |cx| testing::all_started(window, 2, cx));
     set(cx, |settings| {
         settings.controls = ControlsVisibility::Always
     });
@@ -363,12 +358,11 @@ fn no_name_glows_off_alone_maximized_unseen_or_nameless(cx: &mut TestAppContext)
     });
 
     run(&mut cx, "block.close", &names[0]);
-    let closed = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len() == 1)
             .unwrap()
     });
-    assert!(closed, "the other closes");
     assert!(testing::shows(&mut cx, "block-title"), "its name shows");
     assert_eq!(glowing(&mut cx), [], "alone");
 }
@@ -480,12 +474,11 @@ fn no_room_round_names_off_alone_or_maximized(cx: &mut TestAppContext) {
     run(&mut cx, "block.zoom", &names[1]);
 
     run(&mut cx, "block.close", &names[0]);
-    let closed = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len() == 1)
             .unwrap()
     });
-    assert!(closed, "the other closes");
     assert_eq!(room_round(&mut cx, "clip-ip.mkv"), px(0.), "alone");
 }
 
