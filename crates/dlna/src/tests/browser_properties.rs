@@ -46,8 +46,10 @@ impl Hearing {
 
 #[hegel::state_machine]
 impl Hearing {
-    /// Adverts from as many made-up addresses as are kept, or more: their
-    /// descriptions not read, read, or left waiting.
+    /// As many adverts as are kept, or more: their descriptions not read,
+    /// read, or left waiting. Each from a made-up address of its own; or
+    /// all from one host, as often as it may be described, so that it can
+    /// fill its share.
     #[rule]
     fn flood(&mut self, tc: TestCase) {
         let count = tc.draw(
@@ -56,9 +58,16 @@ impl Hearing {
                 .max_value(MOST_KEPT + 32),
         );
         let read = tc.draw(gs::optional(gs::booleans()));
+        let one_host = tc.draw(gs::booleans());
         for n in self.sent..self.sent + count {
+            let location = if one_host {
+                self.now += MINUTE / DESCRIBED_A_MINUTE as u32;
+                format!("http://172.16.0.1/dmr-{n}")
+            } else {
+                format!("http://10.{}.{}.{}/dmr", n >> 16, (n >> 8) % 256, n % 256)
+            };
             let advert = Advert {
-                location: format!("http://10.{}.{}.{}/dmr", n >> 16, (n >> 8) % 256, n % 256),
+                location,
                 ..advert(&format!("uuid:fake-{n}"), MEDIA_RENDERER)
             };
             self.alive(&advert, read);
