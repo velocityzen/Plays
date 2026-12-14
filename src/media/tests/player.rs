@@ -12,7 +12,9 @@ use crate::media::audio::Mixer;
 use crate::media::decoder::{MediaInfo, Prefetch, Previewed};
 use crate::media::frame_cache::CACHE_BYTES;
 use crate::media::still::{self, Still};
-use crate::media::tests::{http, made, options, play_for, stream_media, wait_until};
+use crate::media::tests::{
+    http, made, options, play_for, play_until, stepped_options, stream_media, wait_until,
+};
 use crate::media::tracks::TrackKind;
 
 /// A live HLS playlist of the stream's second-long segments `first` to
@@ -3447,13 +3449,21 @@ fn played_at_4x_the_frame_shown_is_the_one_due_by_the_clock() {
 #[test]
 fn played_at_1x_decoding_slower_than_it_plays_every_frame_shows_late() {
     // Decoded at about 17 frames a second, slower than its 25, from the
-    // start.
+    // start, on a time the test steps a frame's time at a time.
     let fixture = crate::testing::fixture("clip.mp4");
-    let mut player = Player::open(Source::File(fixture), None, options(true, false));
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(fixture), None, options);
     player.slow_decoding(Duration::from_millis(60));
-    let shown = shown_playing(&mut player, |frame| frame >= 26);
-    let frames: Vec<i64> = shown.iter().map(|&(frame, _)| frame).collect();
-    assert_eq!(frames[..27], (0..=26).collect::<Vec<_>>(), "{shown:?}");
+    let mut shown = Vec::new();
+    play_until(&mut player, &time, Duration::from_millis(40), |player| {
+        if let Some(frame) = frame_number(player)
+            && shown.last() != Some(&frame)
+        {
+            shown.push(frame);
+        }
+        shown.last().is_some_and(|&frame| frame >= 26)
+    });
+    assert_eq!(shown, (0..=26).collect::<Vec<_>>());
 }
 
 #[test]

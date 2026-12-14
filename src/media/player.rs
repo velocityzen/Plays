@@ -1068,6 +1068,11 @@ impl Player {
         if self.error().is_some() {
             return true;
         }
+        // A thread a test slowed takes its time: it has all it can till
+        // its time moves on.
+        if self.shared.taking() {
+            return true;
+        }
         // Its server, a test's, holds the rest back: it has all it can
         // until it's let go on, and runs dry, as a stream does.
         if let Source::Url(url) = &self.source

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use ffmpeg_next::Rational;
 
 use super::audio::Mixer;
+use super::clock::Time;
 use super::external;
 use super::orientation::Orientation;
 use super::output::{self, AudioOutput};
@@ -229,6 +230,52 @@ pub(super) fn read_while_held<L: Send, T>(
         assert!(!holder.join().unwrap(), "it waited on the lock held");
         value
     })
+}
+
+/// `options`, on a time the test steps, which it gives too.
+pub(super) fn stepped_options(autoplay: bool, looping: bool) -> (PlayerOptions, Time) {
+    let time = Time::stepped(Instant::now());
+    let options = PlayerOptions {
+        time: time.clone(),
+        ..options(autoplay, looping)
+    };
+    (options, time)
+}
+
+/// Tick `player` till it has what's due in the next `by` of its time, or
+/// a thread the test slowed takes its time (`Player::has_what_is_due`):
+/// however long the machine takes.
+pub(super) fn caught_up(player: &mut Player, by: Duration) {
+    crate::testing::until(|| {
+        player.tick();
+        player.has_what_is_due(by)
+    });
+}
+
+/// Step `time`, which `player` plays by, on by `by` once it has what's
+/// due in it, and tick it.
+pub(super) fn step(player: &mut Player, time: &Time, by: Duration) {
+    caught_up(player, by);
+    time.step(by);
+    player.tick();
+}
+
+/// Play `player` on, `time` a step of `by` on at a time (`step`), till
+/// `done`: whether it was within 10 seconds of it.
+pub(super) fn play_until(
+    player: &mut Player,
+    time: &Time,
+    by: Duration,
+    mut done: impl FnMut(&mut Player) -> bool,
+) -> bool {
+    let steps = Duration::from_secs(10).div_duration_f64(by).ceil() as usize;
+    for _ in 0..steps {
+        step(player, time, by);
+        if done(player) {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {

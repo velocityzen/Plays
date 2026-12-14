@@ -179,6 +179,10 @@ pub struct Shared {
     /// for tests.
     #[cfg(test)]
     slowed: Mutex<Duration>,
+    /// Till when each of its threads that takes the time a test slowed it
+    /// by now takes it.
+    #[cfg(test)]
+    taking: Mutex<Vec<Instant>>,
     /// How making its pictures goes, for tests.
     #[cfg(test)]
     converting: Mutex<Converting>,
@@ -296,6 +300,8 @@ impl Shared {
             #[cfg(test)]
             slowed: Mutex::new(Duration::ZERO),
             #[cfg(test)]
+            taking: Mutex::new(Vec::new()),
+            #[cfg(test)]
             converting: Mutex::default(),
             #[cfg(test)]
             twinning: Mutex::default(),
@@ -315,6 +321,36 @@ impl Shared {
     #[cfg(test)]
     pub(super) fn slowed(&self) -> Duration {
         *self.slowed.lock()
+    }
+
+    /// Take `took` of its time, as a test slowed this thread by: the
+    /// system's, or as the test moves its time on, which it can once this
+    /// thread is taking it (`taking`).
+    #[cfg(test)]
+    pub(super) fn take(&self, took: Duration) {
+        if took.is_zero() {
+            return;
+        }
+        let until = self.time().now() + took;
+        self.taking.lock().push(until);
+        crate::testing::changed();
+        self.time().sleep_until(until);
+        let mut taking = self.taking.lock();
+        if let Some(at) = taking.iter().position(|taken| *taken == until) {
+            taking.swap_remove(at);
+        }
+        drop(taking);
+        crate::testing::changed();
+    }
+
+    /// Whether a thread of its takes the time a test slowed it by now, and
+    /// each that does goes on only once its time moves on: none's time
+    /// has come, to wake to.
+    #[cfg(test)]
+    pub fn taking(&self) -> bool {
+        let now = self.time().now();
+        let taking = self.taking.lock();
+        !taking.is_empty() && taking.iter().all(|until| *until > now)
     }
 
     /// Have making each of its pictures take `each` at least, for tests.

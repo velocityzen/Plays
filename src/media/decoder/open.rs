@@ -206,7 +206,7 @@ impl Looking {
             .and_then(|info| self.wanted.subtitle_track(&info.tracks, audio));
         if let Some(Showing { index, forced }) = showing {
             #[cfg(test)]
-            std::thread::sleep(shared.slowed_picking());
+            shared.take(shared.slowed_picking());
             let index = Some(index);
             decoders.switch(TrackKind::Subtitle, index, 0, demuxer, shared, session);
             if forced {

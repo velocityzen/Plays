@@ -104,6 +104,43 @@ impl Time {
     pub fn step(&self, by: Duration) {
         self.step_to(self.now() + by);
     }
+
+    /// Wait till it reads `until`, for a test's thread that takes that
+    /// long: the system's time on its own, another as the test moves it
+    /// on.
+    #[cfg(test)]
+    pub fn sleep_until(&self, until: Instant) {
+        if let Self::System = self {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            return;
+        }
+        let alarm = Arc::new(Alarm::default());
+        let waiting: Arc<dyn Wake> = alarm.clone();
+        self.wakes(Arc::downgrade(&waiting));
+        let mut rung = alarm.rung.lock();
+        while self.now() < until {
+            while !*rung {
+                alarm.ringing.wait(&mut rung);
+            }
+            *rung = false;
+        }
+    }
+}
+
+/// What wakes a thread sleeping on a time a test moves on.
+#[cfg(test)]
+#[derive(Default)]
+struct Alarm {
+    rung: Mutex<bool>,
+    ringing: parking_lot::Condvar,
+}
+
+#[cfg(test)]
+impl Wake for Alarm {
+    fn wake(&self) {
+        *self.rung.lock() = true;
+        self.ringing.notify_all();
+    }
 }
 
 /// Playback clock for a single player.

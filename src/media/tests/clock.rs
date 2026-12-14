@@ -207,3 +207,24 @@ fn a_test_moving_an_executors_clock_wakes_those_waiting_on_its_time_not_the_syst
     assert!(on_it.times() >= 1);
     assert_eq!(on_system.times(), 0);
 }
+
+#[test]
+fn a_thread_sleeping_on_a_stepped_time_wakes_once_it_reads_what_it_slept_till() {
+    let time = Time::stepped(Instant::now());
+    let until = time.now() + Duration::from_millis(30);
+    let woke = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sleeping = std::thread::spawn({
+        let (time, woke) = (time.clone(), woke.clone());
+        move || {
+            time.sleep_until(until);
+            woke.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    // Short of what it took, it sleeps on, however long the system's
+    // clock goes on meanwhile.
+    time.step(Duration::from_millis(20));
+    assert!(!woke.load(std::sync::atomic::Ordering::SeqCst));
+    time.step(Duration::from_millis(10));
+    sleeping.join().unwrap();
+    assert!(woke.load(std::sync::atomic::Ordering::SeqCst));
+}

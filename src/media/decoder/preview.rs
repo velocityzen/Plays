@@ -627,7 +627,9 @@ impl Work {
                 return;
             }
             #[cfg(test)]
-            thread::sleep(*control.slowed.lock());
+            control
+                .time
+                .sleep_until(control.time.now() + *control.slowed.lock());
             self.decoder.decode(&packet, &session);
         }
     }

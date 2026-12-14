@@ -800,7 +800,7 @@ impl VideoDecoder {
         }
         if self.leads(packet) {
             #[cfg(test)]
-            std::thread::sleep(slowed);
+            session.shared.take(slowed);
             self.release(session);
             return false;
         }
@@ -814,7 +814,7 @@ impl VideoDecoder {
         let apart = self.runs.back().is_some_and(|run| run.twin);
         #[cfg(test)]
         if !apart {
-            std::thread::sleep(slowed);
+            session.shared.take(slowed);
         }
         if self.stale && packet.is_key() {
             self.refresh(packet);
@@ -1693,7 +1693,7 @@ impl Pictures {
         session: &Session,
     ) -> Option<Picture> {
         #[cfg(test)]
-        std::thread::sleep(session.shared.slowed_converting());
+        session.shared.take(session.shared.slowed_converting());
         let show = &mut self.show;
         if on_gpu
             && !ffmpeg_safe::has_alpha(frame)

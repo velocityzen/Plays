@@ -506,3 +506,20 @@ fn a_refresh_noted_out_of_turn_is_passed_over_and_those_after_it_count_from_the_
     let refresh = shared.refresh().unwrap();
     assert!((refresh - 0.008_333).abs() < 1e-5, "{refresh}");
 }
+
+#[test]
+fn a_thread_taking_the_time_a_test_slowed_it_by_is_seen_taking_it_till_its_time_moves_on() {
+    let time = Time::stepped(std::time::Instant::now());
+    let shared = Arc::new(Shared::on(None, 1.0, time.clone()));
+    // Nothing to take, it's not seen taking it.
+    shared.take(Duration::ZERO);
+    assert!(!shared.taking());
+    let taking = std::thread::spawn({
+        let shared = shared.clone();
+        move || shared.take(Duration::from_millis(30))
+    });
+    crate::testing::until(|| shared.taking());
+    time.step(Duration::from_millis(30));
+    taking.join().unwrap();
+    assert!(!shared.taking());
+}

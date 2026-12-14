@@ -310,7 +310,7 @@ fn run(control: &Control, shared: &Arc<Shared>, name: &str, parameters: &codec::
             Job::Packet { packet, left_out } => {
                 #[cfg(test)]
                 {
-                    std::thread::sleep(shared.slowed());
+                    shared.take(shared.slowed());
                     assert!(!shared.panics_twin(), "panicking for a test");
                 }
                 decoder.skip_frame(if left_out {
