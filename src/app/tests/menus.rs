@@ -1938,10 +1938,11 @@ fn use_the_app(cx: &mut TestAppContext) -> VisualTestContext {
         !state.chapters.is_empty()
     });
     cx.dispatch_action(playback::go_to_chapter(2));
-    // A command run by a script, the block brought to the front by none,
-    // an output connecting and a window closing.
+    // A command run by a script, pausing it in that chapter, which it
+    // would play out of as the app's clock moves on; the block brought to
+    // the front by none, an output connecting and a window closing.
     TestAppContext::update(&cx, |cx| {
-        api::run(Invocation::new("block.playback.faster"), cx)
+        api::run(Invocation::new("block.playback.pause"), cx)
     })
     .unwrap();
     let block = TestAppContext::update(&cx, |cx| all::views(cx))[0].entity_id();
