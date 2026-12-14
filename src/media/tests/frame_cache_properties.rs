@@ -32,6 +32,7 @@ fn frames_kept_add_up_to_no_more_than_the_bound(tc: TestCase) {
                     taker: 0,
                     seek,
                     around: pts,
+                    playing: false,
                 };
                 let kept = cache.keep(made(0), decoded(pts, None, bytes), keeper);
                 let fits = (again || bytes <= bound) && open == 0;
@@ -42,6 +43,7 @@ fn frames_kept_add_up_to_no_more_than_the_bound(tc: TestCase) {
                     taker: 0,
                     seek: seek - back.min(seek),
                     around: f64::from(around) / 16.0,
+                    playing: false,
                 };
                 cache.keep(made(0), decoded(pts, Some(pts - 0.0625), bytes), keeper);
             }
@@ -91,7 +93,8 @@ fn a_run_kept_is_found_as_an_exact_seek_finds_it(tc: TestCase) {
             Keeper {
                 taker: 0,
                 seek: 1,
-                around: 0.0
+                around: 0.0,
+                playing: false,
             }
         ));
     }

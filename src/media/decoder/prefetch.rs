@@ -519,6 +519,7 @@ impl Prefetcher {
                 taker: around.taker,
                 seek: around.seek,
                 around: around.time,
+                playing: false,
             }),
             refused: None,
         });

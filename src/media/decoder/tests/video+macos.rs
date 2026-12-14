@@ -594,8 +594,37 @@ fn with_twin(most_ahead: usize, shared: &Arc<Shared>) -> Option<(VideoDecoder, P
         "test",
         most_ahead,
     )?;
+    // Where the GPU has no second decoder now, its thread is gone.
+    if !twin.opened() {
+        return None;
+    }
     decoder.twin = Some(Ok(twin));
     Some((decoder, packets[1].clone()))
+}
+
+/// A gate held till this is dropped, then opened: what waits at it goes
+/// however the test ends.
+struct Holding<'a>(&'a crate::testing::Gate);
+
+impl<'a> Holding<'a> {
+    fn of(gate: &'a crate::testing::Gate) -> Self {
+        gate.hold();
+        Self(gate)
+    }
+}
+
+impl std::ops::Deref for Holding<'_> {
+    type Target = crate::testing::Gate;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        self.0.open();
+    }
 }
 
 fn twin_of(decoder: &VideoDecoder) -> &Twin {
@@ -608,7 +637,6 @@ fn twin_of(decoder: &VideoDecoder) -> &Twin {
 #[test]
 fn its_second_decoder_is_given_so_many_packets_it_hasnt_started_on() {
     let shared = Arc::new(Shared::new(None, 1.0));
-    // Decoding no frame ahead, it starts on none.
     let Some((mut decoder, packet)) = with_twin(0, &shared) else {
         return;
     };
@@ -616,18 +644,21 @@ fn its_second_decoder_is_given_so_many_packets_it_hasnt_started_on() {
         twin: true,
         open: true,
     });
-    for _ in 0..PACKETS_AHEAD - 1 {
-        let packet = packet.clone();
-        assert!(twin_of(&decoder).give(twin::Job::Packet {
-            packet,
+    // It starts on the first, held there.
+    let gate = Holding::of(shared.decode_gate());
+    let give = |decoder: &VideoDecoder| {
+        assert!(twin_of(decoder).give(twin::Job::Packet {
+            packet: packet.clone(),
             left_out: false,
         }));
+    };
+    give(&decoder);
+    gate.until_waiting(1);
+    for _ in 0..PACKETS_AHEAD - 1 {
+        give(&decoder);
     }
     assert!(decoder.takes(&shared));
-    assert!(twin_of(&decoder).give(twin::Job::Packet {
-        packet,
-        left_out: false,
-    }));
+    give(&decoder);
     assert!(!decoder.takes(&shared));
 }
 
@@ -662,6 +693,8 @@ fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_r
         return;
     };
     assert!(decoder.all_out(), "none given out");
+    // What it's given is held, decoding or not started on.
+    let _gate = Holding::of(shared.decode_gate());
     assert!(twin_of(&decoder).give(twin::Job::Packet {
         packet,
         left_out: false,

@@ -6,13 +6,15 @@ use parking_lot::{Condvar, Mutex};
 
 use super::captions::tests::captioned;
 use super::decoders::Decoders;
-use super::decoders::tests::{frame_at, playing};
+use super::decoders::tests::{frame_at, playing, playing_as};
 use super::demux::{Demuxer, FILE_READ_AHEAD, Packets};
 use super::video::VideoDecoder;
 use super::{
     DecodeOptions, MediaInfo, Rest, Seek, SeekMode, Session, Shared, StreamInfo, decode_video,
     seek_to, waits,
 };
+use crate::media::frame_cache::tests::picture;
+use crate::media::frame_cache::{self, Decoded, FrameCache, Keeper, Made};
 use crate::media::player::{Player, PlayerOptions};
 use crate::media::source::Source;
 use crate::media::tests::{options, until_shown};
@@ -486,4 +488,216 @@ fn with_frames_of_its_runs_still_to_come_its_decode_thread_doesnt_say_its_video_
         });
     }
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
+}
+
+/// Player 1 of `clip.mp4`, playing beside player 2, which the tests decode
+/// for, its playhead a second in front: the frames it kept.
+struct Beside {
+    _joined: [frame_cache::Joined; 2],
+    cache: Arc<FrameCache>,
+    made: Made,
+    duration: f64,
+    /// The time of the frame it kept last.
+    last: f64,
+}
+
+impl Beside {
+    /// Keep the frame after the one kept last, playing: its time.
+    fn keep(&mut self) -> f64 {
+        let pts = self.last + self.duration;
+        let frame = Decoded {
+            pts,
+            timestamp: None,
+            picture: picture(4),
+            duration: self.duration,
+            after: Some(self.last),
+        };
+        let keeper = Keeper {
+            taker: 1,
+            seek: 1,
+            around: 1.0,
+            playing: true,
+        };
+        assert!(self.cache.keep(self.made, frame, keeper));
+        self.last = pts;
+        pts
+    }
+}
+
+/// Decoders for `clip.mp4` as player 2 of the file beside player 1, both
+/// playing at 1×, its clock standing at the start, its first two frames
+/// queued (`playing`), player 1 having kept `ahead` frames after those.
+fn beside(ahead: usize) -> (Decoders, Demuxer, Arc<Shared>, Beside) {
+    let file = Some("clip.mp4".to_owned());
+    let joined = [frame_cache::join(file.clone()), frame_cache::join(file)];
+    let cache = joined[0].cache.clone();
+    let shared = Arc::new(Shared::caching(None, 1.0, cache.clone(), 2));
+    let (decoders, demuxer, shared) = playing_as(&Source::File(fixture("clip.mp4")), shared);
+    let video = decoders.video.as_ref().unwrap();
+    let (made, duration) = (video.made(), video.frame_duration);
+    for taker in [1, 2] {
+        cache.open_for(taker, made);
+        cache.play_for(taker, Some(1.0), 0.0);
+    }
+    let clock = shared.clock();
+    clock.stand_still();
+    clock.start();
+    let mut beside = Beside {
+        _joined: joined,
+        cache,
+        made,
+        duration,
+        last: shared.queued_until().unwrap(),
+    };
+    for _ in 0..ahead {
+        beside.keep();
+    }
+    (decoders, demuxer, shared, beside)
+}
+
+/// The times of the frames queued.
+fn queued(shared: &Shared) -> Vec<f64> {
+    (shared.frames().unwrap().iter())
+        .map(|frame| frame.pts)
+        .collect()
+}
+
+#[test]
+fn playing_beside_one_ahead_it_queues_the_frames_that_one_keeps_and_lets_its_own_decoder_go() {
+    let (mut decoders, demuxer, shared, beside) = beside(3);
+    let first = queued(&shared);
+    let mut session = landed(&shared, &demuxer);
+    while decode_video(&mut session, &mut decoders, &demuxer) {}
+    assert!(decoders.following().is_some());
+    assert!(decoders.video.is_none(), "its decoder let go of");
+    assert!(
+        demuxer.packets.lock().video.is_none(),
+        "no video read for it"
+    );
+    let queued = queued(&shared);
+    assert_eq!(queued.len(), first.len() + 3);
+    assert_eq!(queued.last(), Some(&beside.last), "to the last kept");
+    assert_eq!(shared.followed(), 3);
+}
+
+#[test]
+fn a_file_is_known_with_its_start_so_its_previews_are_there_at_once() {
+    let fixture = fixture("clip.mp4");
+    let player = Player::open(Source::File(fixture), None, options(false, false));
+    let shared = player.shared();
+    shared.news().until(|| player.is_known());
+    assert!(shared.known_from());
+    assert!(player.previews().is_some());
+}
+
+#[test]
+fn following_one_level_with_it_it_waits_for_the_next_rung_as_that_one_keeps_it() {
+    let (mut decoders, demuxer, shared, mut beside) = beside(1);
+    let mut session = landed(&shared, &demuxer);
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    shared.rang();
+    assert!(
+        !decode_video(&mut session, &mut decoders, &demuxer),
+        "it waits"
+    );
+    assert!(decoders.following().is_some());
+    let next = beside.keep();
+    assert!(shared.rang(), "rung");
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    assert_eq!(shared.queued_until(), Some(next));
+}
+
+#[test]
+fn following_one_that_pauses_it_decodes_its_own_again_from_after_the_frames_queued() {
+    let (mut decoders, demuxer, shared, beside) = beside(2);
+    let mut session = landed(&shared, &demuxer);
+    while decode_video(&mut session, &mut decoders, &demuxer) {}
+    assert!(decoders.following().is_some());
+    beside.cache.play_for(1, None, 0.0);
+    assert!(shared.rang(), "rung as it pauses");
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    assert!(!decoders.rests());
+    let video = decoders.video.as_ref().unwrap();
+    assert_eq!(
+        video.skip_to,
+        Some(beside.last),
+        "those queued aren't again"
+    );
+    let target = (beside.last * 1_000_000.0) as i64;
+    assert_eq!(demuxer.packets.lock().rewind, Some(target));
+    shared.rang();
+    beside.cache.play_for(1, Some(1.0), 0.0);
+    assert!(!shared.rang(), "rung no more");
+}
+
+#[test]
+fn with_its_last_frame_out_made_apart_it_follows_on_after_that_one_queued() {
+    let (mut decoders, demuxer, shared, mut beside) = beside(0);
+    let kept: Vec<f64> = (0..3).map(|_| beside.keep()).collect();
+    let mut session = Session {
+        converts_apart: true,
+        ..landed(&shared, &demuxer)
+    };
+    shared.convert_once_waited_for();
+    decoders
+        .video
+        .as_mut()
+        .unwrap()
+        .make_apart(kept[0], &session);
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    assert!(decoders.following().is_some());
+    let queued = queued(&shared);
+    assert_eq!(queued[queued.len() - 2..], kept[..2], "{queued:?}");
+}
+
+#[test]
+fn following_with_no_more_than_a_frame_queued_it_decodes_its_own_rather_than_wait() {
+    let (mut decoders, demuxer, shared, beside) = beside(1);
+    let mut session = landed(&shared, &demuxer);
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    assert!(decoders.following().is_some());
+    // The frame queued last shows now, the one it follows level with it.
+    shared.clock().set(beside.last);
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    assert!(!decoders.rests());
+}
+
+#[test]
+fn alone_or_beside_one_paused_it_decodes_its_own() {
+    let (mut decoders, demuxer, shared, beside) = beside(3);
+    beside.cache.play_for(1, None, 0.0);
+    let mut session = landed(&shared, &demuxer);
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    assert!(
+        decoders.video.is_some() && !decoders.rests(),
+        "beside one paused"
+    );
+
+    // The one other taker of a cache of its own plays ahead.
+    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
+    let made = decoders.video.as_ref().unwrap().made();
+    let cache = shared.cache();
+    for taker in [0, 1] {
+        cache.open_for(taker, made);
+        cache.play_for(taker, Some(1.0), 0.0);
+    }
+    let after = shared.queued_until();
+    let frame = Decoded {
+        pts: 0.08,
+        timestamp: None,
+        picture: picture(4),
+        duration: 0.04,
+        after,
+    };
+    let keeper = Keeper {
+        taker: 1,
+        seek: 1,
+        around: 0.0,
+        playing: true,
+    };
+    assert!(cache.keep(made, frame, keeper));
+    shared.clock().start();
+    let mut session = landed(&shared, &demuxer);
+    assert!(decode_video(&mut session, &mut decoders, &demuxer));
+    assert!(decoders.video.is_some() && !decoders.rests(), "alone");
 }

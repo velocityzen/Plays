@@ -57,8 +57,9 @@ pub(super) struct Decoders {
     /// subtitles than FFmpeg gives.
     file: Option<PathBuf>,
     pub(super) video: Option<VideoDecoder>,
-    /// The video track let go of as it rests, paused: opened again at the
-    /// next seek (`wake`), or to play on (`wake_on`).
+    /// The video track let go of as it rests, paused, or follows another
+    /// player of the file: opened again at the next seek (`wake`), or to
+    /// play on (`wake_on`).
     resting: Option<Resting>,
     pub(super) audio: Option<AudioDecoder>,
     /// What reads the sound playing, when it comes from a file of its own.
@@ -148,7 +149,7 @@ impl Decoders {
         video.wake_cost(time)
     }
 
-    /// Whether it rests.
+    /// Whether it rests, or follows.
     pub(super) fn rests(&self) -> bool {
         self.resting.is_some()
     }
@@ -164,14 +165,69 @@ impl Decoders {
             index: video.index,
             pick: video.pick,
             decoded_to: video.position(),
+            follows: None,
         });
         demuxer.select(TrackKind::Video, None);
+    }
+
+    /// Follow another player of the file, having queued the frame it kept
+    /// at `pts`: let go of the video decoder and the packets read for it,
+    /// as resting does, rung as that one decodes on, plays or not, or
+    /// goes.
+    pub(super) fn follow(&mut self, demuxer: &Demuxer, shared: &Arc<Shared>, pts: f64) {
+        let Some(video) = self.video.take() else {
+            return;
+        };
+        self.resting = Some(Resting {
+            index: video.index,
+            pick: video.pick,
+            decoded_to: Some(pts),
+            follows: Some(Follows {
+                most: video.max_queued_frames(),
+                frame_duration: video.frame_duration,
+            }),
+        });
+        demuxer.select(TrackKind::Video, None);
+        shared
+            .cache()
+            .follow_for(shared.taker(), Some(shared.bell()));
+    }
+
+    /// How it follows another player of the file, if it does: the pick of
+    /// the video it plays, and the time of the frame it queued last.
+    pub(super) fn following(&self) -> Option<(Follows, u64, f64)> {
+        let resting = self.resting.as_ref()?;
+        Some((resting.follows?, resting.pick, resting.decoded_to?))
+    }
+
+    /// Following, it queued the frame at `pts` too.
+    pub(super) fn followed(&mut self, pts: f64) {
+        if let Some(resting) = &mut self.resting {
+            resting.decoded_to = Some(pts);
+        }
+    }
+
+    /// Whether the captions its video's packets carry play.
+    pub(super) fn plays_captions(&self) -> bool {
+        let (Some(captions), Some(subtitle)) = (&self.captions, &self.subtitle) else {
+            return false;
+        };
+        captions.kind(subtitle.index).is_some()
+    }
+
+    /// No longer resting, nor following.
+    fn woken(&mut self, shared: &Shared) -> Option<Resting> {
+        let resting = self.resting.take()?;
+        if resting.follows.is_some() {
+            shared.cache().follow_for(shared.taker(), None);
+        }
+        Some(resting)
     }
 
     /// Open the video decoder let go of as it rested again, its packets
     /// read from the next seek, which decodes what was queued again.
     pub(super) fn wake(&mut self, demuxer: &Demuxer, shared: &Shared) -> Result<()> {
-        let Some(Resting { index, pick, .. }) = self.resting.take() else {
+        let Some(Resting { index, pick, .. }) = self.woken(shared) else {
             return Ok(());
         };
         let decoder = self.reopened(index)?;
@@ -194,7 +250,7 @@ impl Decoders {
         now: f64,
         start_offset: f64,
     ) -> Result<()> {
-        let Some(resting) = self.resting.take() else {
+        let Some(resting) = self.woken(shared) else {
             return Ok(());
         };
         let mut decoder = self.reopened(resting.index)?;
@@ -482,7 +538,7 @@ impl Decoders {
                 });
                 self.video = Some(decoder);
                 // Awake, with the track picked.
-                self.resting = None;
+                self.woken(shared);
             }
             TrackKind::Audio => {
                 let output = shared
@@ -611,6 +667,16 @@ struct Resting {
     pick: u64,
     /// The time of the frame it decoded last, queued.
     decoded_to: Option<f64>,
+    /// How it follows another player of the file, if it does.
+    follows: Option<Follows>,
+}
+
+/// A video decoder let go of to follow another player of the file: how
+/// many frames it queues at most, and how long each shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Follows {
+    pub most: usize,
+    pub frame_duration: f64,
 }
 
 /// Say what sound `decoder` plays.

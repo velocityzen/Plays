@@ -2326,6 +2326,36 @@ fn previewed(previews: &crate::media::decoder::Previewing, time: f64) -> Preview
 }
 
 #[test]
+fn playing_it_keeps_its_frames_beside_another_player_of_its_file_telling_the_cache_its_speed() {
+    let clip = Source::File(crate::testing::fixture("clip.mp4"));
+    let mut one = Player::open(clip.clone(), None, options(false, false));
+    let (cache, taker) = (one.shared.cache().clone(), one.shared.taker());
+    assert_eq!(cache.taker(taker), Some(None), "paused");
+    one.play();
+    assert_eq!(cache.taker(taker), None, "playing alone");
+    let two = Player::open(clip, None, options(false, false));
+    assert!(Arc::ptr_eq(two.shared.cache(), &cache));
+    one.keep_frames();
+    assert_eq!(cache.taker(taker), Some(Some(1.0)), "beside another");
+    one.set_speed(2.0);
+    one.keep_frames();
+    assert_eq!(cache.taker(taker), Some(Some(2.0)));
+    one.pause();
+    assert_eq!(cache.taker(taker), Some(None));
+    one.play();
+    drop(two);
+    one.keep_frames();
+    assert_eq!(cache.taker(taker), None, "alone again");
+}
+
+#[test]
+fn its_previews_look_first_in_the_cache_of_its_file() {
+    let joined = frame_cache::join(Some("a".into()));
+    let previews = previews_from(&joined).expect("a cache");
+    assert!(Arc::ptr_eq(&previews, &joined.cache));
+}
+
+#[test]
 fn a_preview_is_the_frame_an_exact_seek_shows() {
     for hardware in [false, true] {
         let options = PlayerOptions {
@@ -2394,6 +2424,8 @@ fn a_file_of_sound_alone_and_a_stream_have_no_previews() {
 
 #[test]
 fn previews_stop_once_the_player_is_let_go_of() {
+    // Its previews decode, not looking in the cache it fills paused.
+    crate::media::decoder::preview::set_from_cache(false);
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, options(false, false));
     shown_till_landed(&mut player);
@@ -2439,6 +2471,8 @@ fn a_player_opened_with_previews_off_has_none_till_theyre_turned_on() {
 
 #[test]
 fn previews_turned_off_while_it_plays_stop_and_let_go_of_what_they_hold() {
+    // Its previews decode, not looking in the cache it fills paused.
+    crate::media::decoder::preview::set_from_cache(false);
     let fixture = crate::testing::fixture("clip.mp4");
     // Playing, looped, as it plays on past its 2 s.
     let mut player = Player::open(Source::File(fixture), None, options(true, true));

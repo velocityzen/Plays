@@ -70,13 +70,14 @@ pub(super) use video::open_video;
 use super::chapters::Chapter;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
+use super::frame_cache::{Follow, Followed, Made};
 use super::orientation::Orientation;
 use super::picking::Wanted;
-use super::picture::SharedTone;
+use super::picture::{Look, SharedTone};
 use super::source::Source;
 use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
-use decoders::Decoders;
+use decoders::{Decoders, Follows};
 use demux::{Demuxer, Next, StopOnDrop, packet_time};
 use open::{
     Looking, add_files, found, interrupt, look_for_files, media_info, media_start, open_audio,
@@ -516,6 +517,8 @@ fn run(
     recorded.store(recorder.is_some(), Ordering::Relaxed);
     let mut info = media_info(source, &input, &decoders, tracks, start_offset);
     info.seeks_back |= recorder.is_some();
+    // Known, it has its start already, as previews ask for both.
+    shared.set_start_offset(start_offset);
     shared.set_info(info);
     if let Some(audio) = &mut decoders.audio {
         audio.due_from_the_start = start_offset.is_some();
@@ -683,8 +686,8 @@ fn decode_until_stopped(
             .filter(|a| !done && !a.finished)
             .and_then(AudioDecoder::until_room);
         wait = (!progressed).then(|| match sound_room {
-            // A seek rings it.
-            _ if decoders.rests() => RESTING_WAIT,
+            // A seek rings it, and following, the one it follows.
+            _ if decoders.rests() && decoders.following().is_none() => RESTING_WAIT,
             Some(room) => room.min(IDLE_WAIT),
             None => IDLE_WAIT,
         });
@@ -915,6 +918,12 @@ fn settle(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) {
 /// Decode a video packet if the frames queued have room; a scrub stops at
 /// the frame asked for. Says whether it got anywhere.
 fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
+    if let Some(following) = decoders.following() {
+        return follow_on(session, decoders, demuxer, following);
+    }
+    if follow(session, decoders, demuxer) {
+        return true;
+    }
     let shared = session.shared;
     let mut progressed = false;
     // The frames of runs decoded on two decoders, in turn, as they come.
@@ -978,6 +987,102 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
         }
     }
     progressed
+}
+
+/// Playing behind another player of the file that decodes in front of it,
+/// at the speed it plays, show the frames that one keeps rather than decode
+/// them too: the next, kept, queued, its own decoder let go of
+/// (`Decoders::follow`). Says whether it did.
+fn follow(session: &Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
+    let shared = session.shared;
+    let (clock, cache) = (shared.clock(), shared.cache());
+    if !session.settled
+        || session.scrub
+        || !clock.is_running()
+        || !cache.shared()
+        || decoders.plays_captions()
+    {
+        return false;
+    }
+    let Some(v) = decoders.video.as_ref().filter(|v| v.may_follow(shared)) else {
+        return false;
+    };
+    // After the frame out of its decoder last, queued, or made apart, or
+    // else the frame queued last.
+    let after = v.position().or_else(|| shared.queued_until());
+    let Some(after) = after.filter(|_| shared.queues_for(session.serial)) else {
+        return false;
+    };
+    let follower = Follow {
+        taker: shared.taker(),
+        made: v.made(),
+        seek: session.serial,
+        now: clock.now(),
+        rate: clock.rate(),
+        after,
+        following: false,
+    };
+    let Followed::Frame(found) = cache.follow(follower, after + v.frame_duration) else {
+        return false;
+    };
+    v.converted();
+    let pts = found.pts;
+    shared.push_frame(found.shown(session.serial));
+    #[cfg(test)]
+    shared.followed_one();
+    decoders.follow(demuxer, shared, pts);
+    true
+}
+
+/// Following another player of the file, queue the next frame kept, as
+/// there's room, while one plays in front of it. While the one decoding in
+/// front is level with it, wait for that one, with more than a frame
+/// queued. Else decode on from the frame queued last (`Decoders::wake_on`).
+/// Says whether it got anywhere.
+fn follow_on(
+    session: &Session,
+    decoders: &mut Decoders,
+    demuxer: &Demuxer,
+    (follows, pick, after): (Follows, u64, f64),
+) -> bool {
+    let shared = session.shared;
+    if shared.queued_frames() >= follows.most {
+        return false;
+    }
+    let clock = shared.clock();
+    let now = clock.now();
+    if !decoders.plays_captions() {
+        let follower = Follow {
+            taker: shared.taker(),
+            made: Made {
+                pick,
+                look: Look::now(),
+            },
+            seek: session.serial,
+            now,
+            rate: clock.rate(),
+            after,
+            following: true,
+        };
+        match shared
+            .cache()
+            .follow(follower, after + follows.frame_duration)
+        {
+            Followed::Frame(found) => {
+                decoders.followed(found.pts);
+                shared.push_frame(found.shown(session.serial));
+                #[cfg(test)]
+                shared.followed_one();
+                return true;
+            }
+            Followed::Coming if after - now > follows.frame_duration => return false,
+            _ => {}
+        }
+    }
+    if let Err(err) = decoders.wake_on(demuxer, shared, now, session.start_offset()) {
+        shared.fail(format!("couldn't decode the video again: {err:#}"));
+    }
+    true
 }
 
 /// Read a packet of the video for the captions it carries: their track,

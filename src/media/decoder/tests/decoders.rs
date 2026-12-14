@@ -153,12 +153,19 @@ pub(in crate::media::decoder) fn frame_at(pts: f64) -> VideoFrame {
 /// what they're read from: its first 40 packets read ahead, and two frames
 /// queued.
 pub(in crate::media::decoder) fn playing(clip: &Source) -> (Decoders, Demuxer, Arc<Shared>) {
+    playing_as(clip, Arc::new(Shared::new(None, 1.0)))
+}
+
+/// As `playing`, for the player `shared` says.
+pub(in crate::media::decoder) fn playing_as(
+    clip: &Source,
+    shared: Arc<Shared>,
+) -> (Decoders, Demuxer, Arc<Shared>) {
     let Source::File(path) = clip else {
         panic!("a file");
     };
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let mut decoders = Decoders::new(&input, OPTIONS, clip);
-    let shared = Arc::new(Shared::new(None, 1.0));
     let video = VideoDecoder::new(&decoders.streams[0], None, false).unwrap();
     let queue = decoders.video_queue(&video);
     decoders.video = Some(video);

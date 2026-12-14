@@ -252,6 +252,7 @@ fn a_plan_fills_the_nearer_side_first_within_the_media() {
                 taker: 0,
                 seek: 1,
                 around: 3.0,
+                playing: false,
             }
         ));
     };

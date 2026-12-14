@@ -489,9 +489,33 @@ impl VideoDecoder {
         Some(self.opened_in + spent)
     }
 
-    /// Whether it keeps the frames it decodes now: its player's paused.
+    /// Whether it keeps the frames it decodes now: its player's paused,
+    /// or plays beside another of the file.
     fn keeps(&self) -> bool {
         self.keeping.as_ref().is_some_and(|k| k.cache.takes())
+    }
+
+    /// How the frames it makes now are made, as kept.
+    pub(super) fn made(&self) -> Made {
+        Made {
+            pick: self.pick,
+            look: Look::now(),
+        }
+    }
+
+    /// Whether it may be let go of to follow another player of the file:
+    /// with room for a frame, and none of its own out of it but the one
+    /// made apart, none held, due from its twin, or decoded again after
+    /// resting; its frames kept as they show, not Dolby Vision's two
+    /// layers.
+    pub(super) fn may_follow(&self, shared: &Shared) -> bool {
+        !self.finished
+            && self.skip_to.is_none()
+            && self.runs.is_empty()
+            && self.held.is_empty()
+            && self.short.is_none()
+            && self.layers.is_none()
+            && self.queued(shared) < self.max_queued_frames()
     }
 
     /// How many threads it decodes on.
@@ -1283,9 +1307,10 @@ impl VideoDecoder {
     }
 
     /// Give a grey frame at `pts` to be made apart, as one decoded on the
-    /// GPU is (`apart`), for tests.
+    /// GPU is (`apart`), the frame out of it last, for tests.
     #[cfg(test)]
     pub(super) fn make_apart(&mut self, pts: f64, session: &Session) {
+        self.position = Some(pts);
         let converting = self.apart(session).expect("converting apart");
         assert!(converting.convert(Job::grey(pts, session.serial)));
     }
@@ -1461,10 +1486,14 @@ impl VideoDecoder {
                 pick: self.pick,
                 look,
             },
-            keeper: keeping.keeper.unwrap_or_else(|| Keeper {
-                taker: session.shared.taker(),
-                seek: session.serial,
-                around: session.shared.clock().now(),
+            keeper: keeping.keeper.unwrap_or_else(|| {
+                let clock = session.shared.clock();
+                Keeper {
+                    taker: session.shared.taker(),
+                    seek: session.serial,
+                    around: clock.now(),
+                    playing: clock.is_running(),
+                }
             }),
             duration: self.frame_duration,
             after,

@@ -4,13 +4,20 @@
 //! those the furthest from where it went; filled around the playhead
 //! while paused (`decoder::prefetch`), and emptied as it plays.
 //!
-//! Research prototype (MM-1479): one cache for every player of a file
-//! (`join`), each a taker of its own. Each taker's frames are ranked by
-//! how many of its own seeks ago they were kept for, then by how far
-//! they are from its playhead then, so that no taker's later seeks push
-//! out another's frames. Frames made otherwise (another track, another
-//! look) are kept apart, for the takers that make them so. Its bound
-//! grows with the players joined.
+//! One cache for every player of a file (`join`), each a taker of its
+//! own. Each taker's frames are ranked by how many of its own seeks ago
+//! they were kept for, then by how far they are from its playhead then,
+//! so that no taker's later seeks push out another's frames. Frames made
+//! otherwise (another track, another look) are kept apart, for the takers
+//! that make them so. Its bound grows with the players joined.
+//!
+//! Beside another player of the file, a player playing keeps its frames
+//! too, for one playing behind it to show rather than decode (`follow`).
+//! Those ahead of a playhead playing, within half each player's share of
+//! the bound (`reach`), are wanted as a paused one's, the nearer the
+//! more. Those behind every one, or past its reach, go at once. A player
+//! follows only one playing in front of it, and decodes its own again as
+//! soon as none plays in front.
 //!
 //! A frame is found as an exact seek finds it: the first whose time and
 //! its decoder's frame duration is past the time asked for, where the
@@ -20,15 +27,15 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Bound;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as Atomic};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as Atomic};
+use std::sync::{Arc, Weak};
 
 use super::decoder::{EXACT_SKIP, VideoFrame};
 use super::picture::{Look, Picture};
 
-/// How many bytes of frames a player keeps: some 80 frames of 1080p, 20
-/// of 4K, 10 of 4K HDR.
-pub const CACHE_BYTES: usize = 256 << 20;
+/// How many bytes of frames a player keeps: some 170 frames of 1080p, 40
+/// of 4K, 20 of 4K HDR.
+pub const CACHE_BYTES: usize = 512 << 20;
 /// The longest a frame shows, in seconds, as far back as one is looked
 /// for from a time it may show at.
 const LONGEST_FRAME: f64 = 1.0;
@@ -56,36 +63,51 @@ pub struct Decoded {
 }
 
 /// Whom a frame is kept for: the playhead at `around` after the seek
-/// numbered `seek` of the player taking frames as `taker`. Of a taker's,
-/// those for later seeks are wanted more, and of those for one seek,
-/// those nearest its playhead.
+/// numbered `seek` of the player taking frames as `taker`, `playing` or
+/// paused. Of a taker's, those for later seeks are wanted more, and of
+/// those for one seek, those nearest its playhead. One kept while playing
+/// is wanted as it's ahead of a playhead playing, and less once none is
+/// before it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keeper {
     pub taker: u64,
     pub seek: u64,
     pub around: f64,
+    pub playing: bool,
 }
 
 impl Keeper {
-    /// Who wants a frame at `pts`, and how much.
+    /// Who wants a frame at `pts`, and how much. Kept playing, a frame
+    /// behind every playhead goes, the earliest first.
     fn stamp(self, pts: f64) -> Stamp {
-        // By the millisecond, within 49 days.
-        let far = ((pts - self.around).abs() * 1000.0).min(f64::from(u32::MAX)) as u32;
+        let close = if self.playing {
+            (pts.max(0.0) * 1000.0).min(f64::from(u32::MAX)) as u32
+        } else {
+            closeness(pts - self.around)
+        };
         Stamp {
             taker: self.taker,
             seek: self.seek,
-            close: u32::MAX - far,
+            close,
+            playing: self.playing,
         }
     }
 }
 
+/// How close a frame `far` seconds from a playhead is: by the millisecond,
+/// within 49 days.
+fn closeness(far: f64) -> u32 {
+    u32::MAX - (far.abs() * 1000.0).min(f64::from(u32::MAX)) as u32
+}
+
 /// Who wants a frame, and how much: for the seek `seek` of the taker
-/// `taker`, `close` to its playhead then.
+/// `taker`, `close` to its playhead then, paused, or later, `playing`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Stamp {
     taker: u64,
     seek: u64,
     close: u32,
+    playing: bool,
 }
 
 /// How much a frame is wanted now: by how many of its taker's seeks ago
@@ -117,9 +139,49 @@ impl Found {
     }
 }
 
-/// Frames decoded, kept while its players are paused.
+/// A taker playing, after the frame it queued last: at `after`, made as
+/// `made`, for its seek `seek`, its playhead at `now`, at `rate` media
+/// seconds a second, `following` another already or not.
+#[derive(Clone, Copy, Debug)]
+pub struct Follow {
+    pub taker: u64,
+    pub made: Made,
+    pub seek: u64,
+    pub now: f64,
+    pub rate: f64,
+    pub after: f64,
+    pub following: bool,
+}
+
+/// What a taker following another finds after the frame it queued last.
+pub enum Followed {
+    /// The next frame, kept.
+    Frame(Found),
+    /// Not yet: another taker playing as it does, level with it, decodes
+    /// it.
+    Coming,
+    /// Neither: it decodes its own.
+    Not,
+}
+
+/// What wakes a taker that follows another.
+pub trait Bell: Send + Sync {
+    fn ring(&self);
+}
+
+/// Ring each of `bells`.
+fn ring(bells: Vec<Arc<dyn Bell>>) {
+    for bell in bells {
+        bell.ring();
+    }
+}
+
+/// Frames decoded, kept while its players are paused, and while they play
+/// beside others of the file.
 pub struct FrameCache {
     kept: parking_lot::Mutex<Kept>,
+    /// How many players it's the cache of.
+    players: AtomicUsize,
     /// How many frames it has taken in all, to tell it's being filled.
     taken: AtomicU64,
     /// Whether it's open, taking frames, to tell without waiting.
@@ -150,11 +212,24 @@ impl Ord for Time {
     }
 }
 
-/// A taker: how its frames are made, and its latest seek seen.
+/// A taker: how its frames are made, its latest seek seen, how it plays,
+/// if it does, and whether it follows another, leading none then.
 #[derive(Clone, Copy, Debug)]
 struct Taker {
     made: Made,
     seek: u64,
+    playing: Option<Playing>,
+    following: bool,
+}
+
+/// A taker playing: at `rate` media seconds a second, its playhead last
+/// seen at `at`, and the latest frame it kept at `ahead`, decoded ahead of
+/// it.
+#[derive(Clone, Copy, Debug)]
+struct Playing {
+    rate: f64,
+    at: f64,
+    ahead: f64,
 }
 
 struct Kept {
@@ -169,6 +244,8 @@ struct Kept {
     /// the next a seek lands on after it, where that's known: infinite past
     /// the last.
     keys: HashMap<u64, BTreeMap<Time, Option<f64>>>,
+    /// What wakes each taker that follows another.
+    bells: HashMap<u64, Weak<dyn Bell>>,
 }
 
 struct Entry {
@@ -202,10 +279,17 @@ impl FrameCache {
                 used: 0,
                 frames: BTreeMap::new(),
                 keys: HashMap::new(),
+                bells: HashMap::new(),
             }),
+            players: AtomicUsize::new(1),
             taken: AtomicU64::new(0),
             takes: AtomicBool::new(false),
         }
+    }
+
+    /// Whether it's the cache of more players than one, of one file.
+    pub fn shared(&self) -> bool {
+        self.players.load(Atomic::Relaxed) > 1
     }
 
     /// Whether it takes frames now: it's open for some taker.
@@ -234,8 +318,14 @@ impl FrameCache {
     /// made otherwise let go of, where no other taker makes them so.
     pub fn open_for(&self, taker: u64, made: Made) {
         let mut kept = self.kept.lock();
-        let seek = kept.takers.get(&taker).map_or(0, |t| t.seek);
-        let before = kept.takers.insert(taker, Taker { made, seek });
+        let before = kept.takers.get(&taker).copied();
+        let taker_now = Taker {
+            made,
+            seek: before.map_or(0, |t| t.seek),
+            playing: before.and_then(|t| t.playing),
+            following: before.is_some_and(|t| t.following),
+        };
+        kept.takers.insert(taker, taker_now);
         kept.slot_for(made);
         if let Some(before) = before
             && before.made != made
@@ -249,6 +339,7 @@ impl FrameCache {
     /// go of.
     pub fn close_for(&self, taker: u64) {
         let mut kept = self.kept.lock();
+        kept.bells.remove(&taker);
         if let Some(before) = kept.takers.remove(&taker) {
             kept.let_go_unused(before.made);
         }
@@ -256,6 +347,26 @@ impl FrameCache {
             kept.clear();
         }
         self.takes.store(!kept.takers.is_empty(), Atomic::Relaxed);
+        let bells = kept.bells_but(taker);
+        drop(kept);
+        ring(bells);
+    }
+
+    /// Note that `taker` plays at `rate` media seconds a second from its
+    /// playhead at `at` on, or that it doesn't, paused, or plays on from
+    /// a seek: what it kept before isn't ahead of it.
+    pub fn play_for(&self, taker: u64, rate: Option<f64>, at: f64) {
+        let mut kept = self.kept.lock();
+        if let Some(t) = kept.takers.get_mut(&taker) {
+            t.playing = rate.map(|rate| Playing {
+                rate,
+                at,
+                ahead: at,
+            });
+        }
+        let bells = kept.bells_but(taker);
+        drop(kept);
+        ring(bells);
     }
 
     /// Keep no more than `bound` bytes from now on, letting go of those
@@ -281,10 +392,21 @@ impl FrameCache {
             return false;
         };
         kept.saw(keeper.taker, keeper.seek);
+        if keeper.playing {
+            kept.played(keeper.taker, keeper.around, Some(decoded.pts));
+        }
         let keeps = kept.keep(slot, decoded, keeper);
         if keeps {
             self.taken.fetch_add(1, Atomic::Relaxed);
         }
+        // Those following it find it, or that it's gone.
+        let bells = if keeper.playing {
+            kept.bells_but(keeper.taker)
+        } else {
+            Vec::new()
+        };
+        drop(kept);
+        ring(bells);
         keeps
     }
 
@@ -320,7 +442,82 @@ impl FrameCache {
         let slot = kept.slot_of(made)?;
         kept.saw(taker, seek);
         let at = kept.shown_at(slot, time)?;
-        Some(kept.use_frame(slot, at, taker, seek))
+        Some(kept.use_frame(slot, at, keeper_at(taker, seek, at.0)))
+    }
+
+    /// What `follower` finds after the frame it queued last: as `Follow`
+    /// says, whose frame shows from `till` on.
+    pub fn follow(&self, follower: Follow, till: f64) -> Followed {
+        let mut kept = self.kept.lock();
+        let Follow {
+            taker,
+            made,
+            seek,
+            now,
+            rate,
+            after,
+            following,
+        } = follower;
+        let open = kept.takers.get(&taker).is_some_and(|t| t.made == made);
+        let Some(slot) = kept.slot_of(made).filter(|_| open) else {
+            return Followed::Not;
+        };
+        kept.saw(taker, seek);
+        kept.played(taker, now, None);
+        let frame = till - after;
+        let (fronted, ahead) = kept.front(taker, made, rate, now, 2.0 * frame);
+        let found = kept.shown_at(slot, till);
+        let takes = if following {
+            // On while another plays in front of it: once none does, it
+            // decodes its own at once, the fewer frames after the keyframe
+            // to decode again, and those behind follow it.
+            fronted && found.is_some()
+        } else {
+            // Starting, only on frames one in front decodes, kept through to
+            // its latest within half the reach, so as not to stop soon after.
+            found.zip(ahead).is_some_and(|(at, ahead)| {
+                ahead >= at.0 && kept.kept_through(slot, till, ahead, kept.reach() / 2)
+            })
+        };
+        if let Some(at) = found.filter(|_| takes) {
+            let keeper = Keeper {
+                taker,
+                seek,
+                around: now,
+                playing: true,
+            };
+            if let Some(t) = kept.takers.get_mut(&taker) {
+                t.following = true;
+            }
+            return Followed::Frame(kept.use_frame(slot, at, keeper));
+        }
+        // Following one in front level with it, that one decodes the next
+        // yet, as it plays.
+        match ahead {
+            Some(ahead) if following && (ahead - after).abs() < frame / 2.0 => Followed::Coming,
+            _ => Followed::Not,
+        }
+    }
+
+    /// Whether `taker` takes frames now, and at what speed it plays, if
+    /// it does: for tests.
+    #[cfg(test)]
+    pub fn taker(&self, taker: u64) -> Option<Option<f64>> {
+        let kept = self.kept.lock();
+        (kept.takers.get(&taker)).map(|t| t.playing.map(|playing| playing.rate))
+    }
+
+    /// Ring `taker`'s `bell` as another taker playing keeps a frame, plays
+    /// or not, or goes: while it follows, or no more, `None`.
+    pub fn follow_for(&self, taker: u64, bell: Option<Weak<dyn Bell>>) {
+        let mut kept = self.kept.lock();
+        if let Some(t) = kept.takers.get_mut(&taker) {
+            t.following = bell.is_some();
+        }
+        match bell {
+            Some(bell) => kept.bells.insert(taker, bell),
+            None => kept.bells.remove(&taker),
+        };
     }
 
     /// Where a skip to `time`, `forward` or back, lands and the frame it
@@ -358,7 +555,7 @@ impl FrameCache {
             time
         };
         let at = kept.shown_at(slot, to)?;
-        Some((to, kept.use_frame(slot, at, taker, seek)))
+        Some((to, kept.use_frame(slot, at, keeper_at(taker, seek, at.0))))
     }
 
     /// Whether an exact seek to `time` shows a frame kept, made as `made`.
@@ -524,23 +721,182 @@ impl Kept {
         }
     }
 
-    /// How much a frame wanted as `stamp` is wanted now: those of a taker
-    /// gone least.
-    fn rank(&self, stamp: Stamp) -> Rank {
+    /// Note that `taker`, if it plays, has its playhead at `at`, and kept
+    /// the frame at `kept`, if it did.
+    fn played(&mut self, taker: u64, at: f64, kept: Option<f64>) {
+        let Some(t) = self.takers.get_mut(&taker) else {
+            return;
+        };
+        let made = t.made;
+        let Some(playing) = t.playing.as_mut() else {
+            return;
+        };
+        playing.at = at;
+        if let Some(pts) = kept {
+            playing.ahead = playing.ahead.max(pts);
+        }
+        if let Some(slot) = self.slot_of(made) {
+            self.let_go_unreached(slot);
+        }
+    }
+
+    /// How many bytes of frames ahead of a playhead playing are kept for
+    /// it to follow on to: half its share of the bound.
+    fn reach(&self) -> usize {
+        self.bound / 2 / self.takers.len().max(1)
+    }
+
+    /// Let go of the frames in `slot` kept while playing that no playhead
+    /// playing there reaches: shown before each, or further ahead of the
+    /// nearest behind than `reach` bytes of such frames.
+    fn let_go_unreached(&mut self, slot: usize) {
+        let heads = self.heads_in(slot);
+        if heads.is_empty() {
+            return;
+        }
+        let reach = self.reach();
+        let range = (slot, Time(f64::NEG_INFINITY))..=(slot, Time(f64::INFINITY));
+        let (mut passed, mut reached) = (0, 0);
+        let mut unreached = Vec::new();
+        for (&key, entry) in self.frames.range(range) {
+            if !entry.stamp.playing {
+                continue;
+            }
+            // Ahead of the nearest behind, from it on.
+            let ahead = heads.partition_point(|&head| head < entry.till);
+            if ahead != passed {
+                (passed, reached) = (ahead, 0);
+            }
+            reached += entry.bytes;
+            if ahead == 0 || reached > reach {
+                unreached.push(key);
+            }
+        }
+        for key in unreached {
+            self.remove(key);
+        }
+    }
+
+    /// The playheads playing in `slot`, the earliest first.
+    fn heads_in(&self, slot: usize) -> Vec<f64> {
+        let mut heads: Vec<f64> = (self.playheads().into_iter())
+            .filter(|&(of, _)| of == slot)
+            .map(|(_, at)| at)
+            .collect();
+        heads.sort_by(f64::total_cmp);
+        heads
+    }
+
+    /// Whether the frames in `slot` that show from `till` on are kept, each
+    /// decoded on from the one before, through to the one at `to`, those
+    /// from each playhead playing there on to the next no more than
+    /// `reach` bytes.
+    fn kept_through(&self, slot: usize, mut till: f64, to: f64, reach: usize) -> bool {
+        let heads = self.heads_in(slot);
+        let (mut passed, mut reached) = (usize::MAX, 0);
+        let start = Bound::Excluded((slot, Time(till - LONGEST_FRAME)));
+        let end = Bound::Included((slot, Time(f64::INFINITY)));
+        for (&(_, Time(pts)), entry) in self.frames.range((start, end)) {
+            if entry.till <= till {
+                continue;
+            }
+            if entry.from(pts) > till {
+                return false;
+            }
+            let ahead = heads.partition_point(|&head| head < entry.till);
+            if ahead != passed {
+                (passed, reached) = (ahead, 0);
+            }
+            reached += entry.bytes;
+            if reached > reach {
+                return false;
+            }
+            if pts >= to {
+                return true;
+            }
+            till = entry.till;
+        }
+        false
+    }
+
+    /// Of the takers but `taker` playing frames made as `made` at `rate` in
+    /// front of its playhead at `now`: whether one does, and the furthest
+    /// those not following one decoded to. Within `level` of it, the one
+    /// opened later is in front.
+    fn front(
+        &self,
+        taker: u64,
+        made: Made,
+        rate: f64,
+        now: f64,
+        level: f64,
+    ) -> (bool, Option<f64>) {
+        let (mut fronted, mut ahead) = (false, None::<f64>);
+        for (&other, t) in &self.takers {
+            let Some(playing) = t.playing.filter(|p| p.rate == rate && t.made == made) else {
+                continue;
+            };
+            let on = playing.at - now;
+            if other == taker || on < -level || (on <= level && other < taker) {
+                continue;
+            }
+            fronted = true;
+            if !t.following {
+                ahead = Some(ahead.map_or(playing.ahead, |a| a.max(playing.ahead)));
+            }
+        }
+        (fronted, ahead)
+    }
+
+    /// What wakes each taker that follows another but `taker`.
+    fn bells_but(&mut self, taker: u64) -> Vec<Arc<dyn Bell>> {
+        self.bells.retain(|_, bell| bell.strong_count() > 0);
+        (self.bells.iter())
+            .filter(|&(&other, _)| other != taker)
+            .filter_map(|(_, bell)| bell.upgrade())
+            .collect()
+    }
+
+    /// The playheads of the takers playing, by the slot of their frames.
+    fn playheads(&self) -> Vec<(usize, f64)> {
+        (self.takers.values())
+            .filter_map(|t| Some((self.slot_of(t.made)?, t.playing?.at)))
+            .collect()
+    }
+
+    /// How much the frame at `pts` in `slot`, wanted as `stamp`, is wanted
+    /// now, the takers playing at `playheads`. As its stamp says: one kept
+    /// while playing less than one of a paused taker's latest seek, and
+    /// one of a taker gone least. Or as one of a latest seek, where it's
+    /// ahead of a playhead, the closer the more.
+    fn rank(
+        &self,
+        stamp: Stamp,
+        (slot, Time(pts)): (usize, Time),
+        playheads: &[(usize, f64)],
+    ) -> Rank {
         let tier = match self.takers.get(&stamp.taker) {
             Some(taker) => stamp.seek as i64 - taker.seek.max(stamp.seek) as i64,
             None => i64::MIN / 2,
-        };
-        Rank {
+        } - i64::from(stamp.playing);
+        let stamped = Rank {
             tier,
             close: stamp.close,
-        }
+        };
+        (playheads.iter())
+            .filter(|&&(at_slot, at)| at_slot == slot && pts >= at)
+            .map(|&(_, at)| Rank {
+                tier: 0,
+                close: closeness(pts - at),
+            })
+            .fold(stamped, Rank::max)
     }
 
     /// The frame wanted least.
     fn least(&self) -> Option<(usize, Time)> {
+        let playheads = self.playheads();
         (self.frames.iter())
-            .min_by_key(|(_, entry)| self.rank(entry.stamp))
+            .min_by_key(|&(&key, entry)| self.rank(entry.stamp, key, &playheads))
             .map(|(&key, _)| key)
     }
 
@@ -552,12 +908,13 @@ impl Kept {
 
     fn keep(&mut self, slot: usize, decoded: Decoded, keeper: Keeper) -> bool {
         let stamp = keeper.stamp(decoded.pts);
-        let rank = self.rank(stamp);
         let key = (slot, Time(decoded.pts));
+        let playheads = self.playheads();
+        let rank = self.rank(stamp, key, &playheads);
         let from = decoded.after.map(|after| after + decoded.duration);
         if self.frames.contains_key(&key) {
             // The same frame, decoded again.
-            let wanted = self.rank(self.frames[&key].stamp);
+            let wanted = self.rank(self.frames[&key].stamp, key, &playheads);
             let entry = self.frames.get_mut(&key).expect("there");
             if rank > wanted {
                 entry.stamp = stamp;
@@ -571,7 +928,7 @@ impl Kept {
         }
         while self.used + bytes > self.bound {
             let least = (self.frames.iter())
-                .map(|(&key, entry)| (key, self.rank(entry.stamp)))
+                .map(|(&key, entry)| (key, self.rank(entry.stamp, key, &playheads)))
                 .min_by_key(|&(_, rank)| rank);
             let Some((key, _)) = least.filter(|&(_, least)| least < rank) else {
                 return false;
@@ -603,17 +960,12 @@ impl Kept {
         (entry.from(at.0) <= time).then_some(at)
     }
 
-    /// The frame kept in `slot` at `at`, now the playhead of `taker`'s
-    /// seek `seek`.
-    fn use_frame(&mut self, slot: usize, at: Time, taker: u64, seek: u64) -> Found {
-        let keeper = Keeper {
-            taker,
-            seek,
-            around: at.0,
-        };
+    /// The frame kept in `slot` at `at`, wanted now by `keeper`.
+    fn use_frame(&mut self, slot: usize, at: Time, keeper: Keeper) -> Found {
         let stamp = keeper.stamp(at.0);
-        let rank = self.rank(stamp);
-        let wanted = self.rank(self.frames[&(slot, at)].stamp);
+        let playheads = self.playheads();
+        let rank = self.rank(stamp, (slot, at), &playheads);
+        let wanted = self.rank(self.frames[&(slot, at)].stamp, (slot, at), &playheads);
         let entry = self.frames.get_mut(&(slot, at)).expect("found just now");
         if rank > wanted {
             entry.stamp = stamp;
@@ -626,24 +978,37 @@ impl Kept {
     }
 }
 
+/// For `taker`'s playhead, paused at `at` after its seek `seek`.
+fn keeper_at(taker: u64, seek: u64, at: f64) -> Keeper {
+    Keeper {
+        taker,
+        seek,
+        around: at,
+        playing: false,
+    }
+}
+
 /// How a cache's bound grows with the players joined to it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Growth {
     /// `CACHE_BYTES` for each: what they'd keep apart.
     Each,
     /// `CACHE_BYTES`, and half as much again for each after the first.
+    #[cfg(test)]
     Half,
     /// `CACHE_BYTES` however many.
+    #[cfg(test)]
     Fixed,
 }
 
 impl Growth {
     /// The bound of a cache `players` are joined to.
     pub fn bound(self, players: usize) -> usize {
-        let more = players.saturating_sub(1);
         match self {
             Growth::Each => CACHE_BYTES * players.max(1),
-            Growth::Half => CACHE_BYTES + CACHE_BYTES / 2 * more,
+            #[cfg(test)]
+            Growth::Half => CACHE_BYTES + CACHE_BYTES / 2 * players.saturating_sub(1),
+            #[cfg(test)]
             Growth::Fixed => CACHE_BYTES,
         }
     }
@@ -657,36 +1022,18 @@ pub struct Sharing {
 }
 
 impl Sharing {
-    /// Each player a cache of its own, as now.
+    /// Each player a cache of its own.
+    #[cfg(test)]
     pub const APART: Self = Self {
         shared: false,
         growth: Growth::Fixed,
     };
+    /// One cache for the players of a file, `CACHE_BYTES` for each: the
+    /// app's.
     pub const SHARED: Self = Self {
         shared: true,
         growth: Growth::Each,
     };
-
-    /// As `PLAYS_FRAME_CACHE` names it: `apart`, as now, the default;
-    /// `shared`, growing by `CACHE_BYTES` a player; `shared-half` or
-    /// `shared-fixed`.
-    fn from_env() -> Self {
-        match std::env::var("PLAYS_FRAME_CACHE")
-            .unwrap_or_default()
-            .as_str()
-        {
-            "shared" => Self::SHARED,
-            "shared-half" => Self {
-                shared: true,
-                growth: Growth::Half,
-            },
-            "shared-fixed" => Self {
-                shared: true,
-                growth: Growth::Fixed,
-            },
-            _ => Self::APART,
-        }
-    }
 }
 
 /// The caches of the files players are joined to, each with how many
@@ -701,15 +1048,31 @@ struct FilesState {
 }
 
 /// The app's.
-static FILES: LazyLock<Files> = LazyLock::new(|| Files::new(Sharing::from_env()));
+#[cfg(not(test))]
+static FILES: std::sync::LazyLock<Files> = std::sync::LazyLock::new(|| Files::new(Sharing::SHARED));
+
+/// The app's files: in a test, its thread's, so that tests running at
+/// once don't share a cache.
+fn files() -> &'static Files {
+    #[cfg(not(test))]
+    return &FILES;
+    #[cfg(test)]
+    {
+        thread_local! {
+            static FILES: &'static Files = Box::leak(Box::new(Files::new(Sharing::SHARED)));
+        }
+        FILES.with(|files| *files)
+    }
+}
 
 /// Tells takers apart; 0 is a cache's own one taker.
 static TAKERS: AtomicU64 = AtomicU64::new(1);
 
-/// Share players' caches as `sharing` says, for those joined from now on.
+/// Share players' caches as `sharing` says, for those this thread joins
+/// from now on.
 #[cfg(all(test, target_os = "macos"))]
 pub fn set_sharing(sharing: Sharing) {
-    FILES.state.lock().sharing = sharing;
+    files().state.lock().sharing = sharing;
 }
 
 /// A player's place in the cache of the file it plays: left once let go
@@ -722,7 +1085,7 @@ pub struct Joined {
 
 /// Join the cache of the file `file` names, of the app's files.
 pub fn join(file: Option<String>) -> Joined {
-    FILES.join(file)
+    files().join(file)
 }
 
 impl Files {
@@ -760,6 +1123,7 @@ impl Files {
         });
         *weak = Arc::downgrade(&cache);
         *players += 1;
+        cache.players.store(*players, Atomic::Relaxed);
         cache.set_bound(sharing.growth.bound(*players));
         Joined {
             cache,
@@ -785,6 +1149,7 @@ impl Drop for Joined {
         let growth = state.sharing.growth;
         if let Some((_, players)) = state.caches.get_mut(&file) {
             *players = players.saturating_sub(1);
+            self.cache.players.store((*players).max(1), Atomic::Relaxed);
             if *players == 0 {
                 state.caches.remove(&file);
             } else {

@@ -11,8 +11,8 @@
 //! read twice.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -48,22 +48,25 @@ const IDLE: Idle = Idle {
     pictures: Duration::from_secs(60),
 };
 
-/// Whether previews show a frame the file's players keep, where one is
-/// kept, before decoding their own, and keep their pictures till the
-/// player closes: `PLAYS_PREVIEWS=cache` says so.
-static FROM_CACHE: LazyLock<AtomicBool> = LazyLock::new(|| {
-    AtomicBool::new(std::env::var("PLAYS_PREVIEWS").is_ok_and(|said| said == "cache"))
-});
-
-/// Whether previews made from now on look in the frame cache first.
-pub fn from_cache() -> bool {
-    FROM_CACHE.load(Ordering::Relaxed)
+#[cfg(test)]
+thread_local! {
+    /// Whether previews this thread makes from now on look in the frame
+    /// cache first, as the app's do.
+    static FROM_CACHE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
-/// Make previews made from now on look in the frame cache first, or not.
-#[cfg(all(test, target_os = "macos"))]
+/// Whether previews this thread makes from now on look in the frame cache
+/// first.
+#[cfg(test)]
+pub fn from_cache() -> bool {
+    FROM_CACHE.get()
+}
+
+/// Make previews this thread makes from now on look in the frame cache
+/// first, or not.
+#[cfg(test)]
 pub fn set_from_cache(on: bool) {
-    FROM_CACHE.store(on, Ordering::Relaxed);
+    FROM_CACHE.set(on);
 }
 
 /// How long after the last spot asked for it lets go of its decoder, then

@@ -123,6 +123,7 @@ fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
             taker: 0,
             seek: session.serial,
             around: 0.29,
+            playing: false,
         });
         decoder.keeping = Some(keeping);
         for packet in &packets[..20] {

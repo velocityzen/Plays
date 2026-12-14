@@ -1,6 +1,6 @@
 //! Benchmarks for MM-1479 that drive players as blocks do: several blocks
-//! paused on one file, the seek bar's previews, a storm of seeks, and
-//! playback beside decoding in the background. Each runs under the
+//! paused on one file or playing it, the seek bar's previews, a storm of
+//! seeks, and playback beside decoding in the background. Each runs under the
 //! decoder pool policies and frame cache sharings it compares.
 //!
 //! Ignored, so the suite leaves them out. Run them one at a time:
@@ -449,6 +449,121 @@ fn scenario_seek_storm() {
         }
     }
     set_up(Sharing::APART, Policy::NONE);
+}
+
+/// Four blocks playing one file at once, from one spot ("together"), a
+/// tenth of a second apart ("tenth"), or a second apart ("second"). How
+/// many frames they show and drop, how late, how many they show following
+/// another rather than decoding them, and what it takes in memory: the
+/// cache apart, each block decoding its own, or shared, decoders pooled
+/// or not. Half way, the block furthest on pauses, and the others take
+/// over decoding: "stall" is how late the latest frame of the others is
+/// at most from then on.
+#[test]
+#[ignore = "a benchmark"]
+fn scenario_playing_blocks_on_one_file() {
+    let layouts = [("together", 0.0), ("tenth", 0.1), ("second", 1.0)];
+    let setups = [
+        ("apart/none", Sharing::APART, Policy::NONE),
+        ("shared/none", Sharing::SHARED, Policy::NONE),
+        ("shared/pooled", Sharing::SHARED, Policy::POOLED),
+    ];
+    let watched = Arc::new(Watched::now());
+    println!(
+        "{:<18} {:<8} {:<14} {:>6} {:>7} {:>8} {:>6} {:>8} {:>8} {:>7} {:>6}",
+        "clip",
+        "spots",
+        "setup",
+        "shown",
+        "dropped",
+        "late p90",
+        "stall",
+        "followed",
+        "peak MB",
+        "opened",
+        "reused"
+    );
+    for (clip, path) in clips(&[HEVC_4K60, HEVC10_4K60, AVC_4K30_LONG_GOP]) {
+        for (layout, apart) in layouts {
+            for _ in 0..repeats() {
+                for (setup, sharing, policy) in setups {
+                    set_up(sharing, policy);
+                    let ((shown, dropped, late, stall, followed), peak, _) =
+                        peak_while(&watched, || playing_blocks(&path, apart));
+                    let stats = pool::global().stats();
+                    println!(
+                        "{:<18} {layout:<8} {setup:<14} {shown:>6} {dropped:>7} {late:>8.1} {stall:>6.0} {followed:>8} {peak:>8.0} {:>7} {:>6}",
+                        clip.name, stats.opened, stats.reused,
+                    );
+                    record(
+                        "scenario_playing_blocks_on_one_file",
+                        json!({
+                            "clip": clip.name,
+                            "layout": layout,
+                            "apart_s": apart,
+                            "setup": setup,
+                            "shown": shown,
+                            "dropped": dropped,
+                            "lateness_ms_p90": late,
+                            "stall_ms": stall,
+                            "followed": followed,
+                            "peak_mb": peak,
+                            "pool": pool_json(),
+                        }),
+                    );
+                    thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+    }
+    set_up(Sharing::APART, Policy::NONE);
+}
+
+/// Four blocks of the file at `path` playing for 8 s, the first from 10 s
+/// on and each next `apart` seconds after, the last pausing after 4 s: the
+/// frames they show, those they drop, how late the latest are at the 90th
+/// percentile in milliseconds, how late those of the first three are at
+/// most after the last pauses, and how many they show following another.
+fn playing_blocks(path: &Path, apart: f64) -> (u64, u64, f64, f64, u64) {
+    let mut players: Vec<Player> = (0..4).map(|_| open(path, false, false, false)).collect();
+    for (k, player) in players.iter_mut().enumerate() {
+        player.seek(10.0 + k as f64 * apart);
+    }
+    assert!(tick_until(&mut players, Duration::from_secs(20), |p| {
+        p.iter().all(landed)
+    }));
+    for player in &mut players {
+        player.play();
+    }
+    // Settled into playing before counting.
+    tick_until(&mut players, Duration::from_secs(1), |_| false);
+    let before: Vec<_> = players.iter().map(Player::stats).collect();
+    let followed_before: u64 = players.iter().map(Player::followed).sum();
+    let start = Instant::now();
+    let mut lateness = Vec::new();
+    let (mut paused, mut stall) = (false, 0.0f64);
+    while start.elapsed().as_secs_f64() < 8.0 {
+        if !paused && start.elapsed().as_secs_f64() >= 4.0 {
+            players[3].pause();
+            paused = true;
+        }
+        for (k, player) in players.iter_mut().enumerate() {
+            player.tick();
+            if let Some(late) = player.stats().lateness {
+                lateness.push(late * 1000.0);
+                if paused && k < 3 {
+                    stall = stall.max(late * 1000.0);
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(4));
+    }
+    let after: Vec<_> = players.iter().map(Player::stats).collect();
+    let shown = (0..4).map(|k| after[k].shown - before[k].shown).sum();
+    let dropped = (0..4).map(|k| after[k].dropped - before[k].dropped).sum();
+    let followed = players.iter().map(Player::followed).sum::<u64>() - followed_before;
+    let late = percentile(&mut lateness, 0.9);
+    (shown, dropped, late, stall, followed)
 }
 
 /// Blocks playing while three others, paused on another file, are sent

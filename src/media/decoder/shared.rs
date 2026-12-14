@@ -4,8 +4,8 @@
 //! nothing that takes from here has to check the serial itself.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
@@ -15,7 +15,7 @@ use subtitles::CueQueue;
 use super::MediaInfo;
 use crate::media::audio::AudioSource;
 use crate::media::clock::Clock;
-use crate::media::frame_cache::{CACHE_BYTES, FrameCache};
+use crate::media::frame_cache::{Bell, CACHE_BYTES, FrameCache};
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
 #[cfg(test)]
@@ -184,6 +184,13 @@ pub struct Shared {
     /// How decoding on a second decoder goes, for tests.
     #[cfg(test)]
     twinning: Mutex<Twinning>,
+    /// How many frames it queued following another player of the file,
+    /// for benchmarks.
+    #[cfg(test)]
+    followed: AtomicU64,
+    /// Whether its start offset was there as it was known, for tests.
+    #[cfg(test)]
+    known_from: AtomicBool,
     /// Where picking the subtitles it opens with waits while a test holds
     /// it, once it's found they aren't chosen.
     #[cfg(test)]
@@ -240,6 +247,12 @@ struct Converting {
     made: usize,
     /// How many times one waited for the picture being made apart.
     waited: usize,
+}
+
+impl Bell for Shared {
+    fn ring(&self) {
+        self.wake.ring();
+    }
 }
 
 impl Shared {
@@ -319,6 +332,10 @@ impl Shared {
             converting: Mutex::default(),
             #[cfg(test)]
             twinning: Mutex::default(),
+            #[cfg(test)]
+            followed: AtomicU64::new(0),
+            #[cfg(test)]
+            known_from: AtomicBool::new(false),
             #[cfg(test)]
             pick_gate: Gate::default(),
             #[cfg(test)]
@@ -476,6 +493,24 @@ impl Shared {
     #[cfg(test)]
     pub fn decoded_twinned(&self) -> usize {
         self.twinning.lock().decoded
+    }
+
+    /// Count a frame queued following another player, for benchmarks.
+    #[cfg(test)]
+    pub(super) fn followed_one(&self) {
+        self.followed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many frames it queued following another player of the file.
+    #[cfg(test)]
+    pub fn followed(&self) -> u64 {
+        self.followed.load(Ordering::Relaxed)
+    }
+
+    /// Whether its start offset was there as it was known, for tests.
+    #[cfg(test)]
+    pub fn known_from(&self) -> bool {
+        self.known_from.load(Ordering::Relaxed)
     }
 
     /// Note that a screen refresh its frames are drawn for shows `at`: how
@@ -641,6 +676,8 @@ impl Shared {
     }
 
     pub(super) fn set_info(&self, info: MediaInfo) {
+        #[cfg(test)]
+        (self.known_from).store(self.start_offset().is_some(), Ordering::Relaxed);
         *self.info.lock() = Some(Arc::new(info));
         self.tell();
     }
@@ -1023,6 +1060,13 @@ impl Shared {
     /// takes a frame, and by the demux thread when it reads.
     pub fn ring(&self) {
         self.wake.ring();
+    }
+
+    /// What wakes its decode thread as the player it follows decodes on,
+    /// plays or not, or goes.
+    pub(super) fn bell(self: &Arc<Self>) -> Weak<dyn Bell> {
+        let weak: Weak<Self> = Arc::downgrade(self);
+        weak
     }
 
     /// Wait, on the decode thread, until it is rung or `timeout` passes. A

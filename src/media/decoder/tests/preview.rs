@@ -376,6 +376,7 @@ fn keeping_one() -> Arc<FrameCache> {
         taker: 1,
         seek: 1,
         around: 0.48,
+        playing: false,
     };
     assert!(cache.keep(made(7), decoded, keeper));
     cache

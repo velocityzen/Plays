@@ -110,6 +110,9 @@ pub struct Player {
     /// once that's wanted, if it prefetches.
     prefetch: Option<Prefetch>,
     prefetches: bool,
+    /// How it last told its cache it plays: at what speed after which
+    /// seek, or not.
+    told_playing: Option<(f64, u64)>,
     /// Pictures of its frames for where the pointer is along the seek
     /// bar, while they're on: a file's alone, as a stream isn't read
     /// twice.
@@ -352,6 +355,7 @@ impl Player {
             filters,
             prefetch: None,
             prefetches: options.prefetch && !network,
+            told_playing: None,
             preview,
             stats: Stats::new(name),
             recent: Recent::default(),
@@ -897,33 +901,43 @@ impl Player {
         }
     }
 
-    /// Whether it keeps the frames it decodes now: paused, its video shown
-    /// as decoded, not filtered, and not live, as far as it's known.
+    /// Whether it keeps the frames it decodes now: paused, or playing
+    /// beside another player of the file, for that one to show too; its
+    /// video shown as decoded, not filtered, and not live, as far as it's
+    /// known.
     fn keeps_frames(&self) -> bool {
-        !self.playing
+        (!self.playing || self.shared.cache().shared())
             && !self.filters.get().any()
             && (self.info()).is_none_or(|info| info.has_video && !info.live)
     }
 
-    /// Keep the frames it decodes, made as they are now, if it does now;
-    /// else let go of those kept.
+    /// Keep the frames it decodes, made as they are now, if it does now,
+    /// telling the cache how it plays; else let go of those kept.
     fn keep_frames(&mut self) {
-        let cache = self.shared.cache();
+        let cache = self.shared.cache().clone();
         let taker = self.shared.taker();
         if self.keeps_frames() {
             cache.open_for(taker, self.made());
+            let playing = self.playing.then(|| (self.speed, self.shared.serial()));
+            if playing != self.told_playing {
+                self.told_playing = playing;
+                cache.play_for(taker, playing.map(|(speed, _)| speed), self.position());
+            }
         } else {
+            self.told_playing = None;
             cache.close_for(taker);
             self.prefetch_around(None);
         }
     }
 
     /// What to fill the cache around: the playhead, while it keeps frames
-    /// and nothing's on its way, a seek it waits on, a step or a scrub.
+    /// paused and nothing's on its way, a seek it waits on, a step or a
+    /// scrub.
     /// The seek a frame kept was shown for isn't waited on: what's around
     /// it is wanted more.
     fn around(&self) -> Option<Around> {
         if !self.prefetches
+            || self.playing
             || !self.keeps_frames()
             || self.scrubbing
             || self.is_seeking()
@@ -1834,6 +1848,13 @@ impl Player {
         })
     }
 
+    /// How many frames it showed following another player of its file,
+    /// for benchmarks.
+    #[cfg(test)]
+    pub(crate) fn followed(&self) -> u64 {
+        self.shared.followed()
+    }
+
     /// The frame cache it keeps frames in.
     pub(crate) fn frame_cache(&self) -> Arc<frame_cache::FrameCache> {
         self.shared.cache().clone()
@@ -1846,9 +1867,14 @@ impl Player {
     }
 }
 
-/// The frame cache previews look in first, if they do.
+/// The frame cache previews look in first: the file's. They keep their
+/// pictures while the player's open.
 fn previews_from(joined: &frame_cache::Joined) -> Option<Arc<frame_cache::FrameCache>> {
-    crate::media::decoder::preview::from_cache().then(|| joined.cache.clone())
+    #[cfg(test)]
+    if !crate::media::decoder::preview::from_cache() {
+        return None;
+    }
+    Some(joined.cache.clone())
 }
 
 /// What tells the file `source` is apart from others, to share its frame
