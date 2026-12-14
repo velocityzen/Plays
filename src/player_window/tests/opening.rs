@@ -300,6 +300,19 @@ fn what_opens_comes_in_front_of_the_blocks_there_for_the_keys_to_go_to(cx: &mut 
 }
 
 #[gpui::test]
+fn closing_what_opened_together_goes_back_through_it_newest_first(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    crate::player_window::tests::open(window, &mut cx, &["clip.mp4"], false);
+    open_beside(window, &mut cx, &["clip-ip.mkv", "tone.m4a"], 3);
+    assert_eq!(in_front(window, &cx), Some(1), "the first of those opened");
+
+    testing::press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(1), "the last of those opened");
+    testing::press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(0), "the one opened before");
+}
+
+#[gpui::test]
 fn opening_nothing_here_leaves_the_block_in_front_as_it_was(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     crate::player_window::tests::open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);

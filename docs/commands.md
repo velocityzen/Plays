@@ -3327,7 +3327,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Close Block
 
-`block.close`: Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file.
+`block.close`: Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file. If the block is in front, the block that was in front or opened most recently before it comes in front.
 
 - Acts on a block.
 - Keys: ⌘W

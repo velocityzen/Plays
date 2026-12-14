@@ -88,7 +88,8 @@ pub const COMMANDS: &[Spec] = &[
         "Close Block",
         "Close the block's file. The window stays open, and it is empty after its last file \
          closes. If Settings let Plays keep running with no window open, the window closes with \
-         its last file.",
+         its last file. If the block is in front, the block that was in front or opened most \
+         recently before it comes in front.",
         Scope::Block,
         close,
     )

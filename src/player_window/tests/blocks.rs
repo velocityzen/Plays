@@ -1,4 +1,5 @@
-//! The block commands, run as the API runs them: closing the others, going
+//! The block commands, run as the API runs them: closing the one in front
+//! or the others, going
 //! back to a block clicked or gone to before, naming one, copying its
 //! file's path or where it is, and the keys for them.
 
@@ -160,6 +161,95 @@ fn back_and_recent_go_to_the_blocks_clicked_or_gone_to_before(cx: &mut TestAppCo
     assert_eq!(command("block.back", &mut cx), Some(c), "a closed");
     run_on(&mut cx, "block.close", Value::Null, &players[1]).unwrap();
     assert_eq!(command("block.recent", &mut cx), Some(d), "b closed");
+}
+
+/// Open `files` in `window` one after another, each once the one before
+/// it is in; their blocks, in the order they opened.
+fn open_one_by_one(
+    window: PlayerWindowHandle,
+    cx: &mut VisualTestContext,
+    files: &[&str],
+) -> Vec<EntityId> {
+    let mut opened = Vec::new();
+    for file in files {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.open_paths(vec![fixture(file)], cx)
+            })
+            .unwrap();
+        let count = opened.len() + 1;
+        let open = testing::wait_until(cx, |cx| {
+            window
+                .read_with(cx, |player_window, _| player_window.blocks().len() == count)
+                .unwrap()
+        });
+        assert!(open, "{file} didn't open");
+        let new = (ids(&blocks(window, cx)).into_iter())
+            .find(|id| !opened.contains(id))
+            .unwrap();
+        opened.push(new);
+    }
+    opened
+}
+
+#[gpui::test]
+fn command_w_closes_the_blocks_newest_first(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let files = ["clip.mp4", "clip-ip.mkv", "tone.m4a"];
+    let [a, b, c] = open_one_by_one(window, &mut cx, &files)[..] else {
+        panic!("three blocks");
+    };
+    assert_eq!(in_front(window, &cx), Some(c), "the last opened");
+
+    press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(b), "not the first");
+    press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(a));
+    press(&mut cx, "secondary-w");
+    assert!(blocks(window, &cx).is_empty());
+    assert_eq!(in_front(window, &cx), None, "none left to put in front");
+}
+
+#[gpui::test]
+fn a_block_closed_behind_the_one_in_front_is_passed_over(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let files = ["clip.mp4", "clip-ip.mkv", "tone.m4a", "clip.mp4"];
+    let [a, b, c, d] = open_one_by_one(window, &mut cx, &files)[..] else {
+        panic!("four blocks");
+    };
+    let behind = blocks(window, &cx)
+        .into_iter()
+        .find(|block| block.entity_id() == b)
+        .unwrap();
+
+    run_on(&mut cx, "block.close", Value::Null, &behind).unwrap();
+    assert_eq!(in_front(window, &cx), Some(d), "the one in front stays");
+    press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(c));
+    press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(a), "past the one closed");
+}
+
+#[gpui::test]
+fn command_w_goes_back_to_the_block_clicked_before(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let files = ["clip.mp4", "clip-ip.mkv", "tone.m4a", "clip.mp4"];
+    let [a, b, c, _] = open_one_by_one(window, &mut cx, &files)[..] else {
+        panic!("four blocks");
+    };
+    click(&mut cx, "block-1");
+    click(&mut cx, "block-3");
+
+    press(&mut cx, "secondary-w");
+    assert_eq!(
+        in_front(window, &cx),
+        Some(b),
+        "in front before, not opened before"
+    );
+    press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(c), "then opened before that");
+    press(&mut cx, "secondary-w");
+    assert_eq!(in_front(window, &cx), Some(a));
 }
 
 #[gpui::test]

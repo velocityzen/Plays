@@ -176,6 +176,7 @@ impl PlayerWindow {
         let id = incoming.entity_id();
         self.play_here(&incoming, cx);
         let gone = std::mem::replace(&mut self.blocks[at], incoming);
+        self.note_added_block(id);
         self.arranged = self
             .arranged
             .take()
