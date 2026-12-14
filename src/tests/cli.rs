@@ -721,11 +721,14 @@ fn windows_and_their_blocks_are_listed(cx: &mut TestAppContext) {
         &["open", "tests/fixtures/clip.mp4", "tests/fixtures/tone.m4a"],
     );
     assert_eq!((ran.status, ran.out.as_str()), (0, ""), "{ran:?}");
+    // Both opened, as the blocks' states listed are those of files open.
     wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, cx| {
+                let blocks = player_window.players();
+                blocks.len() == 2 && (blocks.iter()).all(|block| block.read(cx).player().is_known())
+            })
             .unwrap()
-            == 2
     });
     let id = window_id(window, &cx);
 

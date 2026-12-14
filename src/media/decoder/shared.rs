@@ -715,6 +715,9 @@ impl Shared {
     /// Note the subtitles it opens with picked.
     pub(super) fn settle_subtitles(&self) {
         self.subtitles_settled.store(true, Ordering::Relaxed);
+        // A test waiting for them looks again.
+        #[cfg(test)]
+        crate::testing::changed();
     }
 
     /// Whether the subtitles it opens with are picked.

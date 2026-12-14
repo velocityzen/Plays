@@ -456,7 +456,9 @@ fn settle(cx: &mut TestAppContext) {
     // till it's there: one opening alongside others, prefetching, may
     // take a while, and a step waiting for a seek goes on a tick after
     // the seek's frame shows. Drawn again at once while drawing moves it
-    // on, else once a decoder has more.
+    // on, else once a decoder has more. And till each block knows what
+    // its file holds and has picked its subtitles, from those beside it
+    // too, found on a thread of their own.
     let mut was = None;
     loop {
         let seen = testing::changes();
@@ -466,7 +468,7 @@ fn settle(cx: &mut TestAppContext) {
             visual.run_until_parked();
         }
         let now = drawing(cx);
-        if now.is_empty() {
+        if now.is_empty() && opened(cx) {
             return;
         }
         if was.as_ref() == Some(&now) {
@@ -474,6 +476,22 @@ fn settle(cx: &mut TestAppContext) {
         }
         was = Some(now);
     }
+}
+
+/// Whether each block knows what its file holds and has picked its
+/// subtitles, or failed.
+fn opened(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| {
+        let windows = cx.windows().into_iter();
+        windows
+            .filter_map(PlayerWindowHandle::of)
+            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
+            .flatten()
+            .all(|block| {
+                let player = block.read(cx).player();
+                (player.is_known() && player.subtitles_settled()) || player.error().is_some()
+            })
+    })
 }
 
 /// Each block its window would go on drawing: its video's first frame
