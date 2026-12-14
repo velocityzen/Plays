@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::Clock;
 use super::tempo::Stretch;
@@ -347,6 +347,9 @@ pub struct AudioSource {
     /// say what it holds then.
     pub queue: Mutex<AudioQueue>,
     published: Published,
+    /// Woken each time its decoder or player changes what's queued, for a
+    /// test that waits for sound.
+    queue_changed: Condvar,
     /// The seek generation the player currently wants to hear.
     pub serial: Arc<AtomicU64>,
     pub clock: Arc<Clock>,
@@ -387,6 +390,7 @@ impl AudioSource {
                 seconds: AtomicU64::new(0.0_f64.to_bits()),
                 rate: AtomicU32::new(sample_rate),
             },
+            queue_changed: Condvar::new(),
             serial,
             clock,
             playing: AtomicBool::new(false),
@@ -426,6 +430,31 @@ impl AudioSource {
         self.published.serial.store(queue.serial, Ordering::Release);
     }
 
+    /// As `publish`, for a change its decoder or player made, not the
+    /// mixer: whoever waits for it is woken.
+    fn changed(&self, queue: &AudioQueue) {
+        self.publish(queue);
+        self.queue_changed.notify_all();
+    }
+
+    /// Until `seconds` of sound are queued for the seek its player wants
+    /// to hear, or all there is: for a test, which mixes no sooner.
+    #[cfg(test)]
+    pub fn wait_queued(&self, seconds: f64) {
+        let mut queue = self.queue.lock();
+        while !self.has_queued(&queue, seconds) {
+            self.queue_changed.wait(&mut queue);
+        }
+    }
+
+    /// Whether `queue`, its own, holds `seconds` of sound for the seek its
+    /// player wants to hear, or all there is.
+    #[cfg(test)]
+    fn has_queued(&self, queue: &AudioQueue, seconds: f64) -> bool {
+        queue.serial == self.serial.load(Ordering::Acquire)
+            && (queue.buffered_seconds() >= seconds || queue.ended)
+    }
+
     /// Pass over the sound that goes with the picture before `time`,
     /// queued or to be, as a frame step moved the clock there with no
     /// seek; not that of a seek other than the one it wants to hear.
@@ -433,7 +462,7 @@ impl AudioSource {
         let mut queue = self.queue.lock();
         if queue.serial == self.serial.load(Ordering::Acquire) {
             queue.pass_over(time - f64::from(self.delay.load()));
-            self.publish(&queue);
+            self.changed(&queue);
         }
     }
 
@@ -441,7 +470,7 @@ impl AudioSource {
     fn set_rate(&self, rate: u32) {
         let mut queue = self.queue.lock();
         queue.set_rate(rate);
-        self.publish(&queue);
+        self.changed(&queue);
     }
 
     /// Queue `chunk`, letting go of some that played. Should the mixer
@@ -453,7 +482,7 @@ impl AudioSource {
             if chunk.rate == queue.rate {
                 let played = queue.take_played();
                 queue.push(chunk);
-                self.publish(&queue);
+                self.changed(&queue);
                 break played;
             }
             let rate = queue.rate;
@@ -469,7 +498,7 @@ impl AudioSource {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
             queue.ended = true;
-            self.publish(&queue);
+            self.changed(&queue);
         }
     }
 
@@ -480,7 +509,7 @@ impl AudioSource {
         if queue.serial == serial {
             queue.ended = true;
             queue.finished = true;
-            self.publish(&queue);
+            self.changed(&queue);
         }
     }
 
@@ -490,21 +519,25 @@ impl AudioSource {
         let old = {
             let mut queue = self.queue.lock();
             let old = queue.clear(serial, fresh);
-            self.publish(&queue);
+            self.changed(&queue);
             old
         };
         drop(old);
     }
 }
 
-/// `lock`, unless another thread keeps it longer than `LOCK_REACH`.
-fn within_reach<T>(lock: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+/// `lock`, unless another thread keeps it longer than `reach`; with no
+/// reach, however long it keeps it.
+fn within_reach<T>(lock: &Mutex<T>, reach: Option<Duration>) -> Option<MutexGuard<'_, T>> {
+    let Some(reach) = reach else {
+        return Some(lock.lock());
+    };
     let start = Instant::now();
     loop {
         if let Some(guard) = lock.try_lock() {
             return Some(guard);
         }
-        if start.elapsed() >= LOCK_REACH {
+        if start.elapsed() >= reach {
             return None;
         }
         std::hint::spin_loop();
@@ -516,6 +549,10 @@ pub struct Mixer {
     sample_rate: AtomicU32,
     sources: Mutex<Vec<Arc<AudioSource>>>,
     master_volume: AtomicF32,
+    /// How long it tries for a lock another thread has before going on
+    /// without it: `LOCK_REACH`, or for a test, which mustn't miss sound
+    /// for a thread the system put to sleep, as long as it takes.
+    reach: Option<Duration>,
 }
 
 impl Mixer {
@@ -524,6 +561,7 @@ impl Mixer {
             sample_rate: AtomicU32::new(sample_rate),
             sources: Mutex::new(Vec::with_capacity(SOURCES)),
             master_volume: AtomicF32::new(master_volume.clamp(0.0, 1.0)),
+            reach: Some(LOCK_REACH),
         })
     }
 
@@ -578,6 +616,16 @@ impl Mixer {
         Self::new(sample_rate, 1.0)
     }
 
+    /// As `detached`, but it waits for each lock as long as another thread
+    /// has it: for tests that mix as fast as sound is queued.
+    #[cfg(test)]
+    pub fn patient(sample_rate: u32) -> Arc<Self> {
+        Arc::new(Self {
+            reach: None,
+            ..Arc::into_inner(Self::detached(sample_rate)).unwrap()
+        })
+    }
+
     /// Its master volume, for tests.
     #[cfg(test)]
     pub fn master_volume(&self) -> f32 {
@@ -595,7 +643,7 @@ impl Mixer {
         mix.fill(0.0);
         let master = self.master_volume.load();
 
-        let Some(sources) = within_reach(&self.sources) else {
+        let Some(sources) = within_reach(&self.sources, self.reach) else {
             return;
         };
         for source in sources.iter() {
@@ -608,7 +656,7 @@ impl Mixer {
                 source.peak.store(0.0);
                 continue;
             }
-            let Some(mut queue) = within_reach(&source.queue) else {
+            let Some(mut queue) = within_reach(&source.queue, self.reach) else {
                 source.peak.store(0.0);
                 continue;
             };
@@ -642,6 +690,7 @@ impl Mixer {
                     queue.serial,
                     &mut mix[written * SOURCE_CHANNELS..],
                     master,
+                    self.reach,
                 );
             }
         }
@@ -677,9 +726,15 @@ fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f
 /// `source`'s file's sound ran out at the seek `serial`, as far into the
 /// mix as `rest` starts: what it runs into (`AudioSource::then`), waiting,
 /// is heard from there, and plays from then on. Not one that plays
-/// already, nor one with nothing queued yet.
-fn run_on(source: &AudioSource, serial: u64, rest: &mut [f32], master: f32) {
-    let Some(then) = within_reach(&source.then) else {
+/// already, nor one with nothing queued yet. Locks are tried for `reach`.
+fn run_on(
+    source: &AudioSource,
+    serial: u64,
+    rest: &mut [f32],
+    master: f32,
+    reach: Option<Duration>,
+) {
+    let Some(then) = within_reach(&source.then, reach) else {
         return;
     };
     let Some(next) = then.as_deref() else {
@@ -688,7 +743,7 @@ fn run_on(source: &AudioSource, serial: u64, rest: &mut [f32], master: f32) {
     if next.playing.load(Ordering::Relaxed) || next.elsewhere.load(Ordering::Relaxed) {
         return;
     }
-    let Some(mut queue) = within_reach(&next.queue) else {
+    let Some(mut queue) = within_reach(&next.queue, reach) else {
         return;
     };
     let queue = &mut *queue;

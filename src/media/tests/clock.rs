@@ -117,3 +117,33 @@ fn at_a_moment_it_reads_as_far_on_as_it_runs_by_then_and_paused_where_it_is() {
     let before = anchor.checked_sub(Duration::from_secs(1)).unwrap();
     assert_eq!(clock.at(before), 3.0, "before it started, where it was");
 }
+
+#[test]
+fn stepped_it_reads_the_time_it_is_stepped_to_not_the_systems() {
+    let clock = Clock::new();
+    let start = Instant::now();
+    let after = |ms| start + Duration::from_millis(ms);
+    clock.step_to(start);
+    clock.set(10.0);
+    clock.start();
+    clock.step_to(after(500));
+    assert_eq!(clock.now(), 10.5);
+    clock.set_rate(2.0);
+    clock.step_to(after(750));
+    assert_eq!(clock.now(), 11.0);
+    assert_eq!(clock.after(Duration::from_millis(250)), 11.5);
+    clock.pause();
+    clock.step_to(after(5000));
+    assert_eq!(clock.now(), 11.0);
+}
+
+#[test]
+fn stepped_back_it_reads_where_it_started_not_before() {
+    let clock = Clock::new();
+    let start = Instant::now();
+    clock.step_to(start);
+    clock.set(3.0);
+    clock.start();
+    clock.step_to(start - Duration::from_millis(500));
+    assert_eq!(clock.now(), 3.0);
+}

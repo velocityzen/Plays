@@ -19,12 +19,30 @@ struct Inner {
     anchor: Option<Instant>,
     /// Media seconds a second: 1 at the media's own speed.
     rate: f64,
+    /// The time it reads in place of the system's, as a test steps it.
+    #[cfg(test)]
+    stepped: Option<Instant>,
 }
 
 impl Inner {
+    /// The time now: the system's, or a test's.
+    fn instant(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(at) = self.stepped {
+            return at;
+        }
+        Instant::now()
+    }
+
     fn now(&self) -> f64 {
+        self.read_at(self.instant())
+    }
+
+    /// The time it reads at `at`, running on as it is; what it read when
+    /// it was last set or started, for a moment before that.
+    fn read_at(&self, at: Instant) -> f64 {
         match self.anchor {
-            Some(anchor) => self.at(anchor, Instant::now()),
+            Some(anchor) => self.at(anchor, at),
             None => self.base,
         }
     }
@@ -47,8 +65,17 @@ impl Clock {
                 base: 0.0,
                 anchor: None,
                 rate: 1.0,
+                #[cfg(test)]
+                stepped: None,
             }),
         }
+    }
+
+    /// Read `at` as the time from now on, in place of the system's: for a
+    /// test, which steps it as it goes.
+    #[cfg(test)]
+    pub fn step_to(&self, at: Instant) {
+        self.inner.lock().stepped = Some(at);
     }
 
     pub fn now(&self) -> f64 {
@@ -64,7 +91,7 @@ impl Clock {
     pub fn start(&self) {
         let mut inner = self.inner.lock();
         if inner.anchor.is_none() {
-            inner.anchor = Some(Instant::now());
+            inner.anchor = Some(inner.instant());
         }
     }
 
@@ -81,17 +108,14 @@ impl Clock {
 
     /// The time it reads `wait` from now, running on as it is.
     pub fn after(&self, wait: Duration) -> f64 {
-        self.at(Instant::now() + wait)
+        let inner = self.inner.lock();
+        inner.read_at(inner.instant() + wait)
     }
 
     /// The time it reads at `at`, running on as it is; what it read when
     /// it was last set or started, for a moment before that.
     pub fn at(&self, at: Instant) -> f64 {
-        let inner = self.inner.lock();
-        match inner.anchor {
-            Some(anchor) => inner.at(anchor, at),
-            None => inner.base,
-        }
+        self.inner.lock().read_at(at)
     }
 
     /// Whether it's running faster than the media's own speed, as played
@@ -111,7 +135,7 @@ impl Clock {
         let mut inner = self.inner.lock();
         inner.base = inner.now();
         if inner.anchor.is_some() {
-            inner.anchor = Some(Instant::now());
+            inner.anchor = Some(inner.instant());
         }
         inner.rate = rate;
     }
@@ -120,7 +144,7 @@ impl Clock {
         let mut inner = self.inner.lock();
         inner.base = time;
         if inner.anchor.is_some() {
-            inner.anchor = Some(Instant::now());
+            inner.anchor = Some(inner.instant());
         }
     }
 

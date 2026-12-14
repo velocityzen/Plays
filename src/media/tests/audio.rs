@@ -314,6 +314,54 @@ fn ramp(frames: usize, pts: f64, rate: u32) -> AudioChunk {
     }
 }
 
+/// A player's sound, none queued, at 48 kHz.
+fn sound() -> Arc<AudioSource> {
+    Arc::new(AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        48_000,
+        1.0,
+    ))
+}
+
+#[test]
+fn a_test_waiting_for_sound_is_woken_as_its_decoder_queues_it() {
+    let source = sound();
+    let decoder = thread::spawn({
+        let source = source.clone();
+        // Half a second, 50 ms at a time.
+        move || {
+            for chunk in 0..10 {
+                source.push(ramp(2400, f64::from(chunk) * 0.05, 48_000));
+            }
+        }
+    });
+    source.wait_queued(0.4);
+    assert!(source.queued().1 >= 0.4, "{:?}", source.queued());
+    decoder.join().unwrap();
+}
+
+#[test]
+fn sound_for_another_seek_or_too_little_isnt_what_a_test_waits_for() {
+    let source = sound();
+    let has = |seconds| source.has_queued(&source.queue.lock(), seconds);
+    source.push(ramp(24_000, 0.0, 48_000));
+    assert!(has(0.5));
+    // A seek on its way: what was queued is the seek before's.
+    source.serial.store(1, Ordering::Release);
+    assert!(!has(0.1));
+    source.clear(1);
+    assert!(!has(0.1));
+    source.push(ramp(2400, 3.0, 48_000));
+    assert!(!has(0.1));
+    assert!(has(0.05));
+    source.push(ramp(2400, 3.05, 48_000));
+    assert!(has(0.1));
+    // Less than asked for, but all there is.
+    source.end(1);
+    assert!(has(1.0));
+}
+
 #[test]
 fn resamples_linearly() {
     let ramp: Vec<f32> = (0..8).flat_map(|i| [i as f32, -(i as f32)]).collect();

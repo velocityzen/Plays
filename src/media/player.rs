@@ -653,6 +653,12 @@ impl Player {
         }
     }
 
+    /// What it shares with its decoder threads: its clock, its sound.
+    #[cfg(test)]
+    pub(in crate::media) fn shared(&self) -> &Shared {
+        &self.shared
+    }
+
     /// Rest after `after` paused, the frames kept going after resting
     /// `pictures`, for tests.
     #[cfg(test)]

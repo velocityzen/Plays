@@ -1,6 +1,7 @@
 //! A speed change heard through a player and its mixer, on real music put
-//! in `ignore/`, mixed in real time as an output would: the sound never
-//! goes quiet, and the clock moves at the speed before and after.
+//! in `ignore/`, mixed a buffer at a time as an output asks for it, each
+//! heard as long after the one before as that lasts: the sound never goes
+//! quiet, and the clock moves at the speed before and after.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::media::audio::Mixer;
 use crate::media::player::Player;
 use crate::media::source::Source;
-use crate::media::tests::{options, wait_until};
+use crate::media::tests::options;
 
 /// A song whose sound is steady from `STEADY` s and from `STEADY_TOO` s
 /// on, for a few seconds: no millisecond of it there quiet, as `QUIET`
@@ -20,6 +21,12 @@ const STEADY_TOO: f64 = 154.0;
 const RATE: u32 = 48_000;
 /// Frames the mixer is asked for at once, as an output's buffer.
 const BUFFER: usize = 256;
+/// Sound queued before a buffer is mixed, while it plays, in seconds: more
+/// than the stretch takes for a buffer at 4×, less than the decoder queues
+/// ahead.
+const QUEUED: f64 = 0.25;
+/// The most sound mixed waiting to hear some, in seconds.
+const HEARD_WITHIN: f64 = 5.0;
 /// A piece of what's heard, looked at for being quiet: a millisecond.
 const PIECE: usize = 48;
 /// A piece is quiet under this part of the song's loudness there.
@@ -40,48 +47,45 @@ const SETTLE: f64 = 0.1;
 /// it, once settled.
 const SPEED_OFF: f64 = 0.1;
 
-/// A moment: frames heard by then, and seconds since the song opened.
-#[derive(Clone, Copy)]
-struct Mark {
-    frame: usize,
-    time: f64,
-}
-
-/// A player of the song and the mixer it plays to, mixed in real time:
-/// what was heard, and where the clock was when.
+/// A player of the song and the mixer it plays to, mixed a buffer at a
+/// time: what was heard, and where the clock was when. Its clock reads
+/// the time the frames mixed take to hear, not the system's.
 struct Listener {
     player: Player,
     mixer: Arc<Mixer>,
+    /// When its first frame is heard.
     opened: Instant,
     /// What was heard, both channels as one, a frame each.
     heard: Vec<f32>,
-    /// When the clock was read, in seconds since opened, the frames heard
-    /// by then, and where it was.
-    clock: Vec<(f64, usize, f64)>,
+    /// Frames heard as the clock was read, after each buffer, and where it
+    /// was.
+    clock: Vec<(usize, f64)>,
 }
 
 impl Listener {
-    /// The song opened, playing as it opens or not; none where it isn't
-    /// in `ignore/`.
+    /// The song opened, playing as it opens or not, its sound queued; none
+    /// where it isn't in `ignore/`.
     fn open(autoplay: bool) -> Option<Self> {
         let path = crate::testing::ignored(SONG)?;
-        let mixer = Mixer::detached(RATE);
-        let mut player = Player::open(
+        let mixer = Mixer::patient(RATE);
+        let player = Player::open(
             Source::File(path),
             Some(mixer.clone()),
             options(autoplay, false),
         );
-        assert!(wait_until(Duration::from_secs(5), || {
-            player.tick();
-            player.info().is_some()
-        }));
-        Some(Self {
+        // Read once, to step on from.
+        let opened = Instant::now();
+        player.shared().clock().step_to(opened);
+        let mut listener = Self {
             player,
             mixer,
-            opened: Instant::now(),
+            opened,
             heard: Vec::new(),
             clock: Vec::new(),
-        })
+        };
+        listener.landed();
+        assert!(listener.player.info().is_some());
+        Some(listener)
     }
 
     /// Opened paused where the song is steady, its sound queued.
@@ -92,67 +96,65 @@ impl Listener {
         Some(listener)
     }
 
-    /// Once the seek on its way has landed and its sound is queued.
+    /// Once its sound is queued, for the seek on its way if there is one,
+    /// and the player has it.
     fn landed(&mut self) {
-        assert!(wait_until(Duration::from_secs(5), || {
-            self.player.tick();
-            !self.player.is_seeking()
-        }));
-        std::thread::sleep(Duration::from_millis(300));
+        self.queued();
         self.player.tick();
+        assert!(!self.player.is_buffering());
     }
 
-    fn now(&self) -> Mark {
-        Mark {
-            frame: self.heard.len(),
-            time: self.opened.elapsed().as_secs_f64(),
-        }
+    /// Once `QUEUED` seconds of its sound are.
+    fn queued(&self) {
+        let audio = self.player.shared().audio().unwrap();
+        audio.wait_queued(QUEUED);
     }
 
-    /// Mixed on for `seconds`, as an output asks for it: each buffer when
-    /// it's due, and told it's heard then, though a busy machine gets to
-    /// it a little late.
+    /// When `frame` is heard.
+    fn at(&self, frame: usize) -> Instant {
+        self.opened + Duration::from_secs_f64(secs(frame))
+    }
+
+    /// The frames heard so far.
+    fn now(&self) -> usize {
+        self.heard.len()
+    }
+
+    /// Mixed on for `seconds`, a buffer at a time, as an output asks for
+    /// them, each heard once the one before has been, the clock read
+    /// after each. While it plays, a buffer is mixed once sound for it is
+    /// queued: a machine slow to decode holds the mix up, not makes it
+    /// quiet.
     fn run(&mut self, seconds: f64) {
-        let start = Instant::now();
-        let from = self.heard.len();
+        let until = self.heard.len() + frames(seconds);
         let mut buffer = vec![0.0f32; BUFFER * 2];
-        while start.elapsed().as_secs_f64() < seconds {
-            self.player.tick();
-            let due = from + (start.elapsed().as_secs_f64() * f64::from(RATE)) as usize;
-            while self.heard.len() < due {
-                let mixed = (self.heard.len() - from) as f64 / f64::from(RATE);
-                let heard = start + Duration::from_secs_f64(mixed);
-                self.mixer.mix(&mut buffer, 0.0, heard);
-                let (frames, _) = buffer.as_chunks::<2>();
-                self.heard.extend(frames.iter().map(|[l, r]| (l + r) / 2.0));
+        while self.heard.len() < until {
+            let heard = self.at(self.heard.len());
+            self.player.shared().clock().step_to(heard);
+            if self.player.is_playing() {
+                self.queued();
             }
-            let time = self.opened.elapsed().as_secs_f64();
-            self.clock
-                .push((time, self.heard.len(), self.player.position()));
-            std::thread::sleep(Duration::from_millis(1));
+            self.player.tick();
+            self.mixer.mix(&mut buffer, 0.0, heard);
+            let (frames, _) = buffer.as_chunks::<2>();
+            self.heard.extend(frames.iter().map(|[l, r]| (l + r) / 2.0));
+            let read = self.at(self.heard.len());
+            self.player.shared().clock().step_to(read);
+            self.clock.push((self.heard.len(), self.player.position()));
         }
     }
 
-    /// Mixed on until sound is heard from `from` on, for up to five
-    /// seconds, as long as a busy machine takes to decode it: when it was.
-    fn until_heard(&mut self, from: Mark) -> Mark {
-        let start = Instant::now();
-        while self.first_heard(from.frame) == self.heard.len() {
-            assert!(start.elapsed() < Duration::from_secs(5), "nothing heard");
+    /// Mixed on until sound is heard from frame `from` on, within
+    /// `HEARD_WITHIN` of it: the frame it was first heard at.
+    fn until_heard(&mut self, from: usize) -> usize {
+        while self.first_heard(from) == self.heard.len() {
+            assert!(
+                self.heard.len() - from < frames(HEARD_WITHIN),
+                "nothing heard"
+            );
             self.run(0.005);
         }
-        self.mark(self.first_heard(from.frame))
-    }
-
-    /// The moment `frame` was heard by: when the clock was first read once
-    /// it had been.
-    fn mark(&self, frame: usize) -> Mark {
-        let time = self
-            .clock
-            .iter()
-            .find(|&&(_, heard, _)| heard >= frame)
-            .map_or_else(|| self.now().time, |&(time, _, _)| time);
-        Mark { frame, time }
+        self.first_heard(from)
     }
 
     /// The first frame of sound heard from frame `from` on; past the
@@ -186,32 +188,33 @@ impl Listener {
         (longest * PIECE) as f64 * 1000.0 / f64::from(RATE)
     }
 
-    /// The longest it went quiet `AROUND` a change at `mark`, from the
-    /// first sound heard; said so where it's too long.
-    fn never_quiet(&self, mark: Mark, what: &str) {
+    /// The longest it went quiet `AROUND` a change at frame `change`, from
+    /// the first sound heard; said so where it's too long.
+    fn never_quiet(&self, change: usize, what: &str) {
         let from = self
             .first_heard(0)
-            .max(mark.frame.saturating_sub(seconds(AROUND)));
-        let quiet = self.quiet_ms(from, mark.frame + seconds(AROUND));
+            .max(change.saturating_sub(frames(AROUND)));
+        let quiet = self.quiet_ms(from, change + frames(AROUND));
         assert!(
             quiet <= QUIET_MOST_MS,
             "{what}: quiet for {quiet} ms around the change"
         );
     }
 
-    /// Where the clock was at `time`, read between the two readings around
-    /// it.
+    /// Where the clock was at `time`, in seconds heard, read between the
+    /// two readings around it.
     fn position(&self, time: f64) -> Option<f64> {
-        let after = self.clock.iter().position(|&(at, _, _)| at >= time)?;
-        let (t1, _, p1) = self.clock[after];
-        let (t0, _, p0) = self.clock[after.checked_sub(1)?];
+        let after = self.clock.iter().position(|&(at, _)| secs(at) >= time)?;
+        let (t1, p1) = self.clock[after];
+        let (t0, p0) = self.clock[after.checked_sub(1)?];
+        let (t0, t1) = (secs(t0), secs(t1));
         Some(p0 + (p1 - p0) * (time - t0) / (t1 - t0).max(1e-9))
     }
 
     /// That the clock moved at `speed`, give or take `SPEED_OFF`, in each
-    /// `CLOCK_WINDOW` from `from` to `to`, in seconds since opened.
+    /// `CLOCK_WINDOW` from `from` to `to`, in seconds heard.
     fn moved_at(&self, speed: f64, from: f64, to: f64, what: &str) {
-        let to = to.min(self.clock.last().map_or(0.0, |&(time, _, _)| time));
+        let to = to.min(self.clock.last().map_or(0.0, |&(at, _)| secs(at)));
         let mut start = from;
         let mut windows = 0;
         while start + CLOCK_WINDOW <= to {
@@ -236,8 +239,13 @@ fn level(piece: &[f32; PIECE]) -> f32 {
 }
 
 /// Frames heard in `seconds`.
-fn seconds(seconds: f64) -> usize {
+fn frames(seconds: f64) -> usize {
     (seconds * f64::from(RATE)) as usize
+}
+
+/// Seconds `frames` take to hear.
+fn secs(frames: usize) -> f64 {
+    frames as f64 / f64::from(RATE)
 }
 
 /// Played from where the song is steady at `before` for half a second,
@@ -257,8 +265,9 @@ fn changed(before: f64, after: f64) {
     listener.run(1.0);
     listener.never_quiet(change, &what);
     let heard = listener.until_heard(played);
-    listener.moved_at(before, heard.time + SETTLE, change.time, &what);
-    listener.moved_at(after, change.time + SETTLE, listener.now().time, &what);
+    listener.moved_at(before, secs(heard) + SETTLE, secs(change), &what);
+    let end = secs(listener.now());
+    listener.moved_at(after, secs(change) + SETTLE, end, &what);
 }
 
 #[test]
@@ -282,18 +291,15 @@ fn changed_right_after_opening_it_starts_at_the_speed_and_never_goes_quiet() {
     let Some(mut listener) = Listener::open(true) else {
         return;
     };
+    let what = "right after opening";
     let opened = listener.now();
     listener.player.seek(STEADY);
     listener.player.set_speed(2.0);
     let heard = listener.until_heard(opened);
     listener.run(1.0);
-    listener.never_quiet(heard, "right after opening");
-    listener.moved_at(
-        2.0,
-        heard.time + SETTLE,
-        listener.now().time,
-        "right after opening",
-    );
+    listener.never_quiet(heard, what);
+    let end = secs(listener.now());
+    listener.moved_at(2.0, secs(heard) + SETTLE, end, what);
 }
 
 #[test]
@@ -301,31 +307,18 @@ fn changed_right_after_a_seek_it_never_goes_quiet() {
     let Some(mut listener) = Listener::steady() else {
         return;
     };
+    let what = "right after a seek";
     listener.player.play();
     listener.run(0.5);
-    let sought = listener.now();
     listener.player.seek(STEADY_TOO);
     // As soon as it's heard from there.
-    let landed = listener.until_heard(Mark {
-        frame: listener.heard.len(),
-        ..sought
-    });
+    let landed = listener.until_heard(listener.now());
     let change = listener.now();
     listener.player.set_speed(2.0);
     listener.run(1.0);
-    listener.never_quiet(
-        Mark {
-            frame: change.frame.max(landed.frame + seconds(AROUND)),
-            ..change
-        },
-        "right after a seek",
-    );
-    listener.moved_at(
-        2.0,
-        change.time + SETTLE,
-        listener.now().time,
-        "right after a seek",
-    );
+    listener.never_quiet(change.max(landed + frames(AROUND)), what);
+    let end = secs(listener.now());
+    listener.moved_at(2.0, secs(change) + SETTLE, end, what);
 }
 
 #[test]
@@ -333,6 +326,7 @@ fn changed_while_paused_it_plays_on_at_the_speed_and_never_goes_quiet() {
     let Some(mut listener) = Listener::steady() else {
         return;
     };
+    let what = "paused, then played";
     listener.player.play();
     listener.run(0.5);
     listener.player.pause();
@@ -343,19 +337,9 @@ fn changed_while_paused_it_plays_on_at_the_speed_and_never_goes_quiet() {
     listener.player.play();
     let heard = listener.until_heard(played);
     listener.run(1.0);
-    listener.never_quiet(
-        Mark {
-            frame: heard.frame + seconds(AROUND),
-            ..heard
-        },
-        "paused, then played",
-    );
-    listener.moved_at(
-        2.0,
-        heard.time + SETTLE,
-        listener.now().time,
-        "paused, then played",
-    );
+    listener.never_quiet(heard + frames(AROUND), what);
+    let end = secs(listener.now());
+    listener.moved_at(2.0, secs(heard) + SETTLE, end, what);
 }
 
 #[test]
@@ -363,6 +347,7 @@ fn changed_faster_than_a_window_it_never_goes_quiet_and_ends_at_the_last() {
     let Some(mut listener) = Listener::steady() else {
         return;
     };
+    let what = "changed faster than a window";
     listener.player.play();
     listener.run(0.5);
     let first = listener.now();
@@ -373,8 +358,8 @@ fn changed_faster_than_a_window_it_never_goes_quiet_and_ends_at_the_last() {
     }
     let last = listener.now();
     listener.run(1.0);
-    let what = "changed faster than a window";
     listener.never_quiet(first, what);
     listener.never_quiet(last, what);
-    listener.moved_at(2.0, last.time + SETTLE, listener.now().time, what);
+    let end = secs(listener.now());
+    listener.moved_at(2.0, secs(last) + SETTLE, end, what);
 }

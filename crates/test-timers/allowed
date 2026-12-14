@@ -70,7 +70,6 @@ src/media/tests/output.rs 2
 src/media/tests/player.rs 16
 src/media/tests/player_hardware.rs 1
 src/media/tests/playlists.rs 2
-src/media/tests/tempo_samples.rs 7
 src/player_window/tests/casting+macos.rs 1
 src/player_window/tests/casting.rs 5
 src/player_window/tests/casting_to_dlna.rs 3
