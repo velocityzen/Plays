@@ -191,9 +191,9 @@ script/smoke close subtitles    # just these
 - Built with the `smoke` feature into `target/smoke`, its settings the
   defaults, never saved; `target/smoke/plays --smoke list` names the
   scenarios.
-- Each run checks the window's layout, that video shows at least 15 of 25
-  frames a second, that sound reaches a device, and that nothing logs an
-  error. Keep the window uncovered.
+- Each run checks the window's layout, that video plays, that sound
+  reaches a device, and that nothing logs an error. Keep the window
+  uncovered.
 - On Linux with no display it starts Xvfb, openbox and PulseAudio.
 
 ### Benchmarks
@@ -205,6 +205,7 @@ cargo bench -p stream-server --features testing
 cargo bench -p gpui --bench menus          # macOS, vendor/gpui a workspace member
 script/kernel-code                         # the pixel loops' code, aarch64 macOS
 script/screen-bench                        # seeking and playing, timed by what the window shows, macOS
+script/smoke --timed                       # the smoke runs, failing under 15 fps or on a held-up main thread
 ```
 
 divan's, in `crates/*/benches/`, and the gpui fork's own, in

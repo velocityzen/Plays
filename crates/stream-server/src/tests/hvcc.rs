@@ -113,13 +113,11 @@ fn a_keyframe_of_ever_so_many_parameter_sets_gives_the_most_a_stream_has() {
     let (vps, sps) = (unit(32, 0, &[1]), unit(33, 0, &[2]));
     let mut units = vec![vps, sps];
     units.extend((0..200_000_u32).map(|n| unit(34, 0, &n.to_be_bytes())));
-    let began = std::time::Instant::now();
+    COMPARED.set(0);
     let completed = completed(&record(4, &[]), &sample(4, &units)).unwrap();
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
+    // Each of the first 64 with those before it, and the rest with none,
+    // not each with all those before it.
+    assert_eq!(COMPARED.get(), (0..MOST_OF_A_KIND).sum::<usize>());
     let (_, arrays) = read(&completed).unwrap();
     let counts: Vec<usize> = arrays.iter().map(|(_, units)| units.len()).collect();
     assert_eq!(counts, [1, 1, MOST_OF_A_KIND]);
