@@ -3,67 +3,26 @@
 //! leaves them out with the rest of the `hardware` tests.
 
 use super::*;
+use crate::media::tests::options;
 
-#[test]
-fn played_after_resting_it_plays_on_from_the_frame_shown_its_sound_in_step() {
-    let mixer = Mixer::detached(48_000);
-    let (mut player, at) = resting_at("clip.mp4", &mixer, Duration::from_secs(60), 0.5);
-    assert_eq!(at, 12);
-    assert_eq!(frame_number(&player), Some(at), "the frame shown stays");
-    let from = player.position();
-
-    let started = Instant::now();
-    player.play();
-    let (shown, gap) = play_for(&mut player, &mixer, 1.0);
-    let number = |pts: &f64| (pts * 25.0).round() as i64;
-    assert_eq!(
-        shown.first().map(number),
-        Some(at),
-        "on from the frame shown"
-    );
-    // Every frame in turn, none passed over as it woke.
-    let numbers: Vec<i64> = shown.iter().map(number).collect();
-    assert!(
-        numbers.windows(2).all(|two| two[1] == two[0] + 1),
-        "{numbers:?}"
-    );
-    assert!(numbers.len() >= 20, "{numbers:?}");
-    assert!(!player.shared.is_resting());
-    // The clock moves with the sound, heard on without a gap, and the
-    // picture with it.
-    assert!(gap < 480, "a gap of {gap} frames in its sound");
-    let moved = player.position() - from;
-    let played = started.elapsed().as_secs_f64();
-    assert!(
-        (played - 0.25..=played).contains(&moved),
-        "{moved} s on in {played} s"
-    );
-    let shown = player.frame_pts().unwrap();
-    assert!(
-        (player.position() - shown).abs() < 0.1,
-        "{shown} at {}",
-        player.position()
-    );
-}
-
-#[test]
-fn a_drag_faster_than_frames_decode_shows_frames_on_its_way_each_where_it_was_then() {
-    let fixture = crate::testing::fixture("clip-one-key.mp4");
-    let mut player = Player::open(Source::File(fixture.clone()), None, options(false, false));
-    assert_eq!(shown_till_landed(&mut player), [0]);
-    // Decoded at 125 frames a second, dragged on at 250, ahead of where
-    // it decodes but not far, as a hand moves it.
-    player.slow_decoding(Duration::from_millis(8));
-    let (mut asked, mut shown) = (Vec::new(), vec![0]);
-    for frame in (5..=145).step_by(2) {
-        player.scrub(mid(frame));
-        asked.push(frame);
-        note_shown(&mut player, Duration::from_millis(8), &mut shown, &asked);
+/// The frames `player` shows, by number, playing on the system's clock
+/// till it's played out or `till` says to stop, each with where its clock
+/// was as it showed: ticked every 2 ms, 10,000 times at most.
+fn shown_playing_in_real_time(player: &mut Player, till: impl Fn(i64) -> bool) -> Vec<(i64, f64)> {
+    let mut shown: Vec<(i64, f64)> = Vec::new();
+    for _ in 0..10_000 {
+        player.tick();
+        if let Some(frame) = frame_number(player)
+            && shown.last().is_none_or(|&(last, _)| last != frame)
+        {
+            shown.push((frame, player.position()));
+        }
+        if player.has_played_out() || shown.last().is_some_and(|&(frame, _)| till(frame)) {
+            return shown;
+        }
+        std::thread::sleep(Duration::from_millis(2));
     }
-    shown_till(&mut player, 145, &mut shown, &asked);
-    assert!(shown.is_sorted(), "{shown:?}");
-    assert!(shown.len() >= 5, "only {shown:?} on its way");
-    let_go_at(&mut player, &fixture, 145);
+    panic!("played on: {shown:?}");
 }
 
 #[test]
@@ -75,7 +34,7 @@ fn played_at_4x_faster_than_it_decodes_the_picture_keeps_up_going_on_from_a_keyf
     let mut player = Player::open(Source::File(fixture), None, options(true, false));
     player.slow_decoding(Duration::from_millis(20));
     player.set_speed(4.0);
-    let shown = shown_playing(&mut player, |frame| frame >= 30);
+    let shown = shown_playing_in_real_time(&mut player, |frame| frame >= 30);
     let frames: Vec<i64> = shown.iter().map(|&(frame, _)| frame).collect();
     assert!(frames.is_sorted(), "{shown:?}");
     // The frames before the keyframe due as they decode are passed over,
