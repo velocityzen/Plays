@@ -35,7 +35,6 @@ mod tests;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser};
 use serde_json::{Map, Value, json};
@@ -43,18 +42,9 @@ use serde_json::{Map, Value, json};
 use self::args::{Api, Cli, Command, Options, Settings};
 use crate::api::args::Kind;
 use crate::api::socket::client::{self, Client, Failure};
+use crate::api::socket::clock::Clock;
 use crate::api::{self, Error, Target};
 use crate::files::Folder;
-
-/// The longest a wait is taken to be: one longer, as far as a clock goes,
-/// lasts as long as it takes.
-const LONGEST_WAIT: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
-
-/// When `wait` from now is up: a wait longer than a century is taken as
-/// one.
-pub fn after(wait: Duration) -> Instant {
-    Instant::now() + wait.min(LONGEST_WAIT)
-}
 
 /// Whether `args` are for the command line: a subcommand or one of its
 /// options comes first, or a word that names no file, a subcommand
@@ -107,7 +97,13 @@ pub fn main(args: Vec<OsString>) -> u8 {
         out: &mut io::stdout().lock(),
         err: &mut io::stderr().lock(),
     };
-    run(args, api::socket::path(), unanswered, streams)
+    run(
+        args,
+        api::socket::path(),
+        unanswered,
+        streams,
+        Clock::System,
+    )
 }
 
 /// What the command line does when no Plays answers on the socket.
@@ -131,12 +127,14 @@ pub struct Streams<'a> {
 }
 
 /// Run the command line `args` asks for, asking the Plays answering at
-/// `socket`, doing as `unanswered` says if none does. Its exit status.
+/// `socket`, doing as `unanswered` says if none does, its waits going by
+/// `clock`. Its exit status.
 pub fn run(
     args: Vec<OsString>,
     socket: Option<PathBuf>,
     unanswered: Unanswered,
     streams: Streams,
+    clock: Clock,
 ) -> u8 {
     let Streams { input, out, err } = streams;
     let cli = match Cli::try_parse_from(std::iter::once(OsString::from("plays")).chain(args)) {
@@ -159,6 +157,7 @@ pub fn run(
         out,
         err: &mut *err,
         client: None,
+        clock,
     };
     let ran = session.run(cli.command);
     drop(session);
@@ -242,6 +241,8 @@ struct Session<'a> {
     out: &'a mut dyn Write,
     err: &'a mut dyn Write,
     client: Option<Client>,
+    /// What its waits go by.
+    clock: Clock,
 }
 
 impl Session<'_> {
@@ -364,12 +365,14 @@ impl Session<'_> {
             };
             let off = matches!(self.unanswered, Unanswered::Off);
             let client =
-                client::connect_or_start(path, start).map_err(|failure| match failure {
-                    Failure::Unreachable(err) if off && client::none_answers(&err) => {
-                        Failure::Command(Error::command_line_off())
-                    }
-                    failure => failure,
-                })?;
+                client::connect_or_start(path, start, &self.clock).map_err(
+                    |failure| match failure {
+                        Failure::Unreachable(err) if off && client::none_answers(&err) => {
+                            Failure::Command(Error::command_line_off())
+                        }
+                        failure => failure,
+                    },
+                )?;
             self.client = Some(client);
         }
         Ok(self.client.as_mut().expect("connected"))
@@ -498,7 +501,7 @@ impl Session<'_> {
         let running = self
             .socket
             .as_deref()
-            .and_then(|path| Client::connect(path).ok())
+            .and_then(|path| Client::connect_by(path, self.clock.clone()).ok())
             .and_then(|mut client| client.hello().ok());
         let version = env!("CARGO_PKG_VERSION");
         if self.options.json {

@@ -126,7 +126,7 @@ fn a_client_shut_out_is_told_why() {
 
     let (path, closing) = saying("shut-out-first", false, &[SHUT_OUT]);
     let mut client = Client::connect(&path).unwrap();
-    closing.recv_timeout(Duration::from_secs(5)).unwrap();
+    closing.recv().unwrap();
     shut_out(client.hello());
 
     let (path, _) = saying(
@@ -139,7 +139,7 @@ fn a_client_shut_out_is_told_why() {
 
     let (path, closing) = saying("gone-first", false, &[]);
     let mut client = Client::connect(&path).unwrap();
-    closing.recv_timeout(Duration::from_secs(5)).unwrap();
+    closing.recv().unwrap();
     let gone = client.hello().unwrap_err();
     assert!(
         matches!(gone, Failure::Unreachable(_) | Failure::Closed),
@@ -162,7 +162,7 @@ fn a_connection_read_apart_hears_why_it_was_shut_out() {
     );
     let (heard, hearing) = mpsc::channel();
     let _reading = Reading::connect(&path, move |said| heard.send(said).is_ok()).unwrap();
-    let next = || hearing.recv_timeout(Duration::from_secs(5)).unwrap();
+    let next = || hearing.recv().unwrap();
     assert!(matches!(next(), Ok(Said::Event(kind, _)) if kind == "app.quit"));
     assert!(matches!(next(), Ok(Said::Answer(id, Ok(answer))) if id == 1 && answer == 2));
     assert!(matches!(

@@ -15,16 +15,17 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 use socket2::{Domain, SockAddr, Socket, Type};
 
 use super::client::{self, Client, Failure};
+use super::clock::Clock;
 use super::protocol::{Ask, Heard};
 use super::server::LONGEST;
 use super::*;
@@ -185,18 +186,65 @@ pub(crate) fn allow_control(cx: &mut TestAppContext, on: bool) {
     cx.run_until_parked();
 }
 
+/// Run the app until `done`, as long as that takes: looking again each
+/// time another thread says it changed something (`testing::changed`), a
+/// client's among them, never at a time.
+pub(crate) fn drive(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+    testing::until(|| {
+        cx.run_until_parked();
+        done(cx)
+    });
+}
+
+/// A client talking on a thread of its own, as another process would:
+/// it says it changed something as it ends, however it ends.
+pub(crate) struct Talking<T> {
+    thread: thread::JoinHandle<T>,
+    ended: Arc<AtomicBool>,
+}
+
+impl<T: Send + 'static> Talking<T> {
+    /// `talk`, started.
+    pub(crate) fn start(talk: impl FnOnce() -> T + Send + 'static) -> Self {
+        let ended = Arc::new(AtomicBool::new(false));
+        let ends = Ends(Arc::clone(&ended));
+        let thread = thread::spawn(move || {
+            let _ends = ends;
+            talk()
+        });
+        Self { thread, ended }
+    }
+
+    /// Whether it has ended.
+    pub(crate) fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// What it came to, once it has ended.
+    pub(crate) fn join(self) -> T {
+        self.thread.join().expect("the client")
+    }
+}
+
+/// Dropped as a client's thread ends: says so, as a change.
+struct Ends(Arc<AtomicBool>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+        testing::changed();
+    }
+}
+
 /// Run `talk` on a thread of its own, as another process would, while
 /// the app answers it; what it came to.
 pub(crate) fn talk<T: Send + 'static>(
     cx: &mut TestAppContext,
     talk: impl FnOnce() -> T + Send + 'static,
 ) -> T {
-    let talking = thread::spawn(talk);
-    assert!(
-        wait_until(cx, |_| talking.is_finished()),
-        "the client was answered"
-    );
-    talking.join().expect("the client")
+    let talking = Talking::start(talk);
+    drive(cx, |_| talking.ended());
+    talking.join()
 }
 
 /// Listen on a thread of its own: `listen` subscribes, and the test goes
@@ -206,20 +254,20 @@ fn listening<T: Send + 'static>(
     path: &Path,
     listen: impl FnOnce(&mut Client) -> T + Send + 'static,
     heard: impl FnOnce(&mut Client) -> Vec<(String, Value)> + Send + 'static,
-) -> (T, thread::JoinHandle<Vec<(String, Value)>>) {
+) -> (T, Talking<Vec<(String, Value)>>) {
     let path = path.to_owned();
     let (subscribed, answered) = mpsc::channel();
-    let hearing = thread::spawn(move || {
+    let hearing = Talking::start(move || {
         let mut client = Client::connect(&path).expect("connecting");
         subscribed.send(listen(&mut client)).ok();
+        testing::changed();
         heard(&mut client)
     });
     let mut answer = None;
-    let ready = wait_until(cx, |_| {
+    drive(cx, |_| {
         answer = answered.try_recv().ok();
         answer.is_some()
     });
-    assert!(ready, "it subscribed");
     (answer.expect("its answer"), hearing)
 }
 
@@ -347,10 +395,21 @@ fn a_plays_gone_leaves_the_socket_to_the_next() {
     assert!(UnixStream::connect(&path).is_ok(), "the next listens there");
 }
 
+/// `claim_waiting` for `path`, `wait` long, on a thread of its own, by a
+/// stepped clock: the clock, and the claim.
+fn claiming(path: &Path, wait: Duration) -> (Clock, Talking<io::Result<Claimed>>) {
+    let (clock, path) = (Clock::stepped(), path.to_owned());
+    let by = clock.clone();
+    (
+        clock,
+        Talking::start(move || claim_waiting(&path, wait, &by)),
+    )
+}
+
 /// A process a Plays was starting as it went has a copy of what it had
 /// open, its lock among them, till it runs its program: a moment, which
-/// the next waits for; here as long as a machine busy with other tests
-/// takes to let it go. Giving up after `RUNNING_WAIT` is the next test's.
+/// the next waits for, trying again in a moment. Giving up after
+/// `RUNNING_WAIT` is the next test's.
 #[test]
 fn a_plays_gone_as_it_started_a_program_leaves_the_socket_to_the_next() {
     let path = socket("starting");
@@ -359,15 +418,26 @@ fn a_plays_gone_as_it_started_a_program_leaves_the_socket_to_the_next() {
     };
     let copy = first.held._running.try_clone().unwrap();
     drop(first);
-    let letting_go = thread::spawn(move || {
-        thread::sleep(RUNNING_WAIT / 5);
-        drop(copy);
-    });
-    let Ok(Claimed::Ours(_next)) = claim_waiting(&path, Duration::from_secs(30)) else {
+    let (clock, next) = claiming(&path, RUNNING_WAIT);
+    assert_eq!(clock.waited_on(), clock.started() + LOCK_POLL, "it waits");
+    drop(copy);
+    once_free(&path, RUNNING);
+    clock.step_out(|| next.ended());
+    let Ok(Claimed::Ours(_next)) = next.join() else {
         panic!("taken once the copy is let go of")
     };
-    letting_go.join().unwrap();
+    assert_eq!(clock.stepped_by(), LOCK_POLL, "at its next try");
     assert!(UnixStream::connect(&path).is_ok(), "the next listens there");
+}
+
+/// Once the lock `name` beside the socket at `path` is free, as long as
+/// that takes. Let go of as it's closed, a lock is held a moment more by
+/// a program another test starts as it's open, till that program's start
+/// closes its copy.
+fn once_free(path: &Path, name: &str) {
+    let lock = held_open(&folder(path).join(name)).unwrap();
+    lock.lock().unwrap();
+    lock.unlock().unwrap();
 }
 
 #[test]
@@ -378,13 +448,20 @@ fn a_lock_held_past_the_wait_is_a_plays_running() {
     };
     let copy = first.held._running.try_clone().unwrap();
     drop(first);
-    let asked = Instant::now();
-    assert!(matches!(claim(&path), Ok(Claimed::Running)));
-    assert!(asked.elapsed() >= RUNNING_WAIT, "waited for it first");
+    once_free(&path, LOCK);
+    let (clock, asked) = claiming(&path, RUNNING_WAIT);
+    clock.step_out(|| asked.ended());
+    assert!(matches!(asked.join(), Ok(Claimed::Running)));
+    assert_eq!(clock.stepped_by(), RUNNING_WAIT, "waited for it first");
     drop(copy);
-    let Ok(Claimed::Ours(_next)) = claim(&path) else {
+    once_free(&path, LOCK);
+    once_free(&path, RUNNING);
+    let (clock, next) = claiming(&path, RUNNING_WAIT);
+    clock.step_out(|| next.ended());
+    let Ok(Claimed::Ours(_next)) = next.join() else {
         panic!("taken once it's let go of")
     };
+    assert_eq!(clock.stepped_by(), Duration::ZERO, "at once");
 }
 
 /// A socket at `path` that nothing answers on: bound and never listening,
@@ -486,12 +563,13 @@ fn two_plays_starting_at_once_take_the_socket_in_turn() {
     // Another, looking.
     let lock = fs::File::create(path.with_file_name(LOCK)).unwrap();
     lock.lock().unwrap();
-    let claiming = path.clone();
-    let claimed = thread::spawn(move || matches!(claim(&claiming), Ok(Claimed::Ours(_))));
-    thread::sleep(Duration::from_millis(100));
-    assert!(!claimed.is_finished(), "it waits its turn");
+    let (clock, claimed) = claiming(&path, RUNNING_WAIT);
+    clock.waited_on();
+    assert!(!claimed.ended(), "it waits its turn");
     lock.unlock().unwrap();
-    assert!(claimed.join().unwrap());
+    clock.step_out(|| claimed.ended());
+    assert!(matches!(claimed.join(), Ok(Claimed::Ours(_))));
+    assert_eq!(clock.stepped_by(), LOCK_POLL, "at its next try");
 }
 
 #[test]
@@ -552,27 +630,32 @@ fn held_by_another(path: &Path) -> fs::File {
 fn a_plays_holding_the_lock_is_waited_for_but_not_for_ever() {
     let path = socket("lock-held");
     let lock = held_by_another(&path);
-    let start = Instant::now();
-    let Err(err) = claim(&path) else {
+    let (clock, claimed) = claiming(&path, RUNNING_WAIT);
+    clock.step_out(|| claimed.ended());
+    let Err(err) = claimed.join() else {
         panic!("taken while another held the lock")
     };
-    let took = start.elapsed();
     assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
     assert!(err.to_string().contains(LOCK), "{err}");
-    assert!(took >= LOCK_WAIT && took < LOCK_WAIT * 3, "{took:?}");
+    assert_eq!(clock.stepped_by(), LOCK_WAIT, "waited that long");
     assert!(!path.exists(), "not taken");
 
-    let letting_go = thread::spawn(move || {
-        thread::sleep(LOCK_WAIT / 2);
-        lock.unlock().unwrap();
-    });
-    let start = Instant::now();
+    // Let go of halfway, as it waits to look again.
+    let (clock, claimed) = claiming(&path, RUNNING_WAIT);
+    while clock.waited_on() <= clock.started() + LOCK_WAIT / 2 {
+        clock.step_to(clock.waited_on());
+    }
+    lock.unlock().unwrap();
+    clock.step_out(|| claimed.ended());
     assert!(
-        matches!(claim(&path), Ok(Claimed::Ours(_))),
+        matches!(claimed.join(), Ok(Claimed::Ours(_))),
         "taken once let go"
     );
-    assert!(start.elapsed() >= LOCK_WAIT / 2, "waited for it");
-    letting_go.join().unwrap();
+    assert_eq!(
+        clock.stepped_by(),
+        LOCK_WAIT / 2 + LOCK_POLL,
+        "taken as it looked again"
+    );
 }
 
 #[test]
@@ -684,23 +767,32 @@ fn an_event_half_read_by_the_time_given_is_read_whole_the_next_time() {
         panic!("taking the socket")
     };
     let (go_on, told) = mpsc::channel();
+    let (half, wrote) = mpsc::channel();
     let plays = thread::spawn(move || {
         let (stream, _) = listener.answering.listener.accept().unwrap();
         let mut asked = String::new();
         BufReader::new(&stream).read_line(&mut asked).unwrap();
         writeln!(&stream, r#"{{"id": 1, "result": "hello"}}"#).unwrap();
         write!(&stream, r#"{{"type": "block.playback.ended", "pay"#).unwrap();
+        half.send(()).unwrap();
         told.recv().unwrap();
         writeln!(&stream, r#"load": {{"block_id": "1"}}}}"#).unwrap();
     });
-    let mut client = Client::connect(&path).unwrap();
+    let clock = Clock::stepped();
+    let mut client = Client::connect_by(&path, clock.clone()).unwrap();
     client.request(Ask::Hello).unwrap();
-    let soon = Instant::now() + Duration::from_millis(100);
+    wrote.recv().unwrap();
+    let soon = clock.after(Duration::from_millis(100));
+    // Stepped to its time once it waits, the half there to read first.
+    let stepping = clock.clone();
+    let stepping = thread::spawn(move || stepping.step_to(stepping.waited_on()));
     assert_eq!(
         client.next_event_by(Some(soon)).unwrap(),
         None,
         "half by then"
     );
+    stepping.join().unwrap();
+    assert_eq!(clock.now(), soon);
     go_on.send(()).unwrap();
     assert_eq!(
         client.next_event_by(None).unwrap(),
@@ -715,16 +807,23 @@ fn a_request_unanswered_in_time_may_still_be_done() {
     let Ok(Claimed::Ours(listener)) = claim(&path) else {
         panic!("taking the socket")
     };
-    let mut client = Client::connect(&path).unwrap();
+    let clock = Clock::stepped();
+    let mut client = Client::connect_by(&path, clock.clone()).unwrap();
     // Taken, and never answered.
     let _taken = listener.answering.listener.accept().unwrap();
-    client.answering_within(Duration::from_millis(100));
+    let asking = Talking::start(move || client.hello().map_err(said));
+    clock.step_out(|| asking.ended());
     assert_eq!(
-        said(client.hello().unwrap_err()),
+        asking.join().unwrap_err(),
         (
             6,
             "Plays didn't answer in time: it may still do what was asked".into()
         )
+    );
+    assert_eq!(
+        clock.stepped_by(),
+        client::ANSWER_WAIT,
+        "it waited that long"
     );
 }
 
@@ -979,12 +1078,10 @@ fn turning_control_off_cuts_off_whoever_is_connected(cx: &mut TestAppContext) {
         },
     );
     allow_control(&mut cx, false);
-    assert!(
-        wait_until(&mut cx, |_| hearing.is_finished()),
-        "its connection ends"
-    );
+    // Its connection ends.
+    drive(&mut cx, |_| hearing.ended());
     assert_eq!(
-        hearing.join().unwrap(),
+        hearing.join(),
         [("cut off".to_owned(), json!(4))],
         "as if Plays went"
     );
@@ -1313,12 +1410,12 @@ fn a_client_gone_is_heard_leaving_though_a_process_has_its_socket(cx: &mut TestA
             .spawn()
             .unwrap()
     });
-    let left = wait_until(&mut cx, |_| apps.is_finished());
+    // Plays hears it leave while that process runs.
+    drive(&mut cx, |_| apps.ended());
     holding.kill().ok();
     holding.wait().ok();
-    assert!(left, "Plays hears it leave while that process runs");
     assert_eq!(
-        kinds(&apps.join().unwrap()),
+        kinds(&apps.join()),
         ["app.client_connected", "app.client_left"]
     );
 }
@@ -1349,19 +1446,17 @@ fn events_reach_those_who_subscribe_as_they_happen(cx: &mut TestAppContext) {
             let listed = client.call("block.ls", Value::Null, Target::default());
             listed.unwrap().as_array().map_or(0, Vec::len)
         };
-        while blocks(&mut client) == 0 {
-            thread::sleep(Duration::from_millis(5));
-        }
+        assert_eq!(blocks(&mut client), 1, "made as it was answered");
         let rename = json!({"label": "Films"});
         client
             .call("window.rename", rename, Target::default())
             .unwrap();
     });
-    assert!(wait_until(&mut cx, |_| everything.is_finished() && apps.is_finished()));
+    drive(&mut cx, |_| everything.ended() && apps.ended());
 
     // The second subscriber connected as the first listened.
-    let everything = everything.join().unwrap();
-    let apps = apps.join().unwrap();
+    let everything = everything.join();
+    let apps = apps.join();
     assert_eq!(
         everything[0],
         ("app.client_connected".into(), json!({"client_id": 2}))
@@ -1461,19 +1556,11 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
     );
     assert_eq!(set.unwrap()["block"], json!(block));
     run(&mut cx, Invocation::new("block.playback.play"));
-    for _ in 0..100 {
-        if hearing.is_finished() {
-            break;
-        }
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-        thread::sleep(Duration::from_millis(20));
+    // Played on till it's heard: on its thread, once it's told.
+    if !testing::play_until(&mut cx, |_| hearing.ended()) {
+        drive(&mut cx, |_| hearing.ended());
     }
-    assert!(
-        wait_until(&mut cx, |_| hearing.is_finished()),
-        "it heard it"
-    );
-    let heard = hearing.join().unwrap();
+    let heard = hearing.join();
     let (kind, payload) = heard.last().unwrap();
     assert_eq!(kind, &name);
     assert_eq!(payload["block_id"], json!(block));
@@ -1508,9 +1595,9 @@ fn a_subscriber_to_one_window_hears_only_its_events(cx: &mut TestAppContext) {
                 .unwrap();
         }
     });
-    assert!(wait_until(&mut cx, |_| hearing.is_finished()));
+    drive(&mut cx, |_| hearing.ended());
     assert_eq!(
-        hearing.join().unwrap(),
+        hearing.join(),
         [(
             "window.label_changed".into(),
             json!({"window_id": window_id(first, &cx), "window_title": "One", "label": "One"})
@@ -1552,18 +1639,12 @@ fn positions_reach_only_those_who_ask_for_them(cx: &mut TestAppContext) {
         )
     });
     assert!(opened.is_ok(), "{opened:?}");
-    let mut heard = false;
-    for _ in 0..100 {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-        if hearing.is_finished() {
-            heard = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
+    // Played on till where the file is is heard: on its thread, once it's
+    // told.
+    if !testing::play_until(&mut cx, |_| hearing.ended()) {
+        drive(&mut cx, |_| hearing.ended());
     }
-    assert!(heard, "where the file is was told");
-    let position = hearing.join().unwrap().pop().unwrap();
+    let position = hearing.join().pop().unwrap();
     assert!(position.1["position"].is_number(), "{position:?}");
 
     // The other hears none before what comes after.
@@ -1574,8 +1655,8 @@ fn positions_reach_only_those_who_ask_for_them(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(renamed, Ok(Value::Null));
-    assert!(wait_until(&mut cx, |_| without.is_finished()));
-    let without = without.join().unwrap();
+    drive(&mut cx, |_| without.ended());
+    let without = without.join();
     assert!(
         !kinds(&without).contains(&"block.playback.position"),
         "{:?}",
@@ -1666,7 +1747,7 @@ fn as_the_app_quits_listeners_hear_the_windows_close_and_quit_then_the_end(
     );
 
     cx.quit();
-    let all = all.join().expect("all heard to the end");
+    let all = all.join();
     assert_eq!(
         kinds(&all),
         [
@@ -1679,10 +1760,10 @@ fn as_the_app_quits_listeners_hear_the_windows_close_and_quit_then_the_end(
     );
     assert_eq!(all[2].1, json!({"window_id": w, "window_title": "Plays"}));
     assert_eq!(all[4].1, json!({}));
-    let first = first.join().expect("the window's heard to the end");
+    let first = first.join();
     assert_eq!(kinds(&first), ["window.closed", "app.quit"]);
     assert_eq!(
-        asked.join().unwrap(),
+        asked.join(),
         [("end".into(), json!("Plays closed the connection"))]
     );
     assert!(!path.exists());
@@ -1695,35 +1776,69 @@ fn a_command_with_plays_running_reaches_it_without_starting_another() {
         panic!("taking the socket")
     };
     let start: &dyn Fn() -> io::Result<()> = &|| panic!("started another");
-    assert!(client::connect_or_start(&path, Some(start)).is_ok());
+    assert!(client::connect_or_start(&path, Some(start), &Clock::stepped()).is_ok());
+}
+
+/// How many Plays a command line started, and whether it connected or
+/// what it said.
+type Autostarted = (usize, Result<(), (u8, String)>);
+
+/// A command line connecting to the Plays at `path`, on a thread of its
+/// own, by a stepped clock, starting one as none answers: the clock, and
+/// how many it started and whether it connected.
+fn autostarting(path: &Path) -> (Clock, Talking<Autostarted>) {
+    let (clock, path) = (Clock::stepped(), path.to_owned());
+    let by = clock.clone();
+    let connecting = Talking::start(move || {
+        let started = AtomicUsize::new(0);
+        let start: &dyn Fn() -> io::Result<()> = &|| {
+            started.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        let connected = client::connect_or_start(&path, Some(start), &by);
+        (
+            started.load(Ordering::SeqCst),
+            connected.map(drop).map_err(said),
+        )
+    });
+    (clock, connecting)
 }
 
 #[test]
 fn a_command_with_no_plays_running_starts_it_and_waits_for_it() {
     let path = socket("autostart");
-    let started = AtomicUsize::new(0);
-    let starting = path.clone();
-    let start: &dyn Fn() -> io::Result<()> = &|| {
-        started.fetch_add(1, Ordering::SeqCst);
-        let path = starting.clone();
-        // It takes a moment to start.
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(200));
-            let Ok(Claimed::Ours(listener)) = claim(&path) else {
-                panic!("taking the socket")
-            };
-            listener.answering.listener.accept().ok();
-        });
-        Ok(())
+    let (clock, connecting) = autostarting(&path);
+    // It takes a moment to start: the command line waits.
+    assert_eq!(clock.waited_on(), clock.started() + client::START_POLL);
+    let Ok(Claimed::Ours(_listener)) = claim(&path) else {
+        panic!("taking the socket")
     };
-    assert!(client::connect_or_start(&path, Some(start)).is_ok());
-    assert_eq!(started.load(Ordering::SeqCst), 1);
+    clock.step_out(|| connecting.ended());
+    assert_eq!(connecting.join(), (1, Ok(())));
+    assert_eq!(clock.stepped_by(), client::START_POLL, "at its next look");
+}
+
+#[test]
+fn a_plays_started_that_never_answers_is_waited_for_no_longer_than_it_may() {
+    let path = socket("autostart-silent");
+    let (clock, connecting) = autostarting(&path);
+    clock.step_out(|| connecting.ended());
+    let (started, connected) = connecting.join();
+    assert_eq!(started, 1);
+    let (status, why) = connected.unwrap_err();
+    assert_eq!(status, 4);
+    assert!(why.starts_with("can't reach Plays: "), "{why}");
+    assert_eq!(
+        clock.stepped_by(),
+        client::START_WAIT,
+        "it waited that long"
+    );
 }
 
 #[test]
 fn a_command_with_no_plays_running_and_none_to_start_says_so() {
     let path = socket("unreached");
-    let none = client::connect_or_start(&path, None)
+    let none = client::connect_or_start(&path, None, &Clock::stepped())
         .map(drop)
         .map_err(said);
     let (status, why) = none.unwrap_err();
@@ -1731,7 +1846,7 @@ fn a_command_with_no_plays_running_and_none_to_start_says_so() {
     assert!(why.starts_with("can't reach Plays: "), "{why}");
 
     let failing: &dyn Fn() -> io::Result<()> = &|| Err(io::Error::other("no such program"));
-    let failed = client::connect_or_start(&path, Some(failing)).map(drop);
+    let failed = client::connect_or_start(&path, Some(failing), &Clock::stepped()).map(drop);
     assert_eq!(
         failed.map_err(said),
         Err((4, "can't reach Plays: no such program".to_owned()))
@@ -1744,7 +1859,7 @@ fn a_command_with_the_socket_of_a_plays_gone_starts_another() {
     // Crashed: gone without removing it.
     drop(OtherPlays::listening_at(&path));
     let start: &dyn Fn() -> io::Result<()> = &|| Err(io::Error::other("started"));
-    let started = client::connect_or_start(&path, Some(start)).map(drop);
+    let started = client::connect_or_start(&path, Some(start), &Clock::stepped()).map(drop);
     assert_eq!(
         started.map_err(said),
         Err((4, "can't reach Plays: started".to_owned()))
@@ -1761,7 +1876,7 @@ fn a_plays_that_cant_be_reached_for_another_reason_isnt_started() {
     fs::create_dir_all(folder).unwrap();
     fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
     let start: &dyn Fn() -> io::Result<()> = &|| panic!("started another");
-    let denied = client::connect_or_start(&path, Some(start)).map(drop);
+    let denied = client::connect_or_start(&path, Some(start), &Clock::stepped()).map(drop);
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
     let (status, why) = denied.map_err(said).unwrap_err();
     assert_eq!(status, 4);

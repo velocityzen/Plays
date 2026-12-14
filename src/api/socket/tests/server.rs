@@ -1,4 +1,37 @@
+use std::path::Path;
+
+use futures::channel::mpsc::TryRecvError;
+
 use super::*;
+use crate::api::socket::tests::Talking;
+
+/// The next message told the app, waiting for it as long as it takes:
+/// none once nothing can tell it more.
+fn next(told: &mut UnboundedReceiver<Message>) -> Option<Message> {
+    loop {
+        let seen = crate::testing::changes();
+        match told.try_recv() {
+            Ok(message) => return Some(message),
+            Err(TryRecvError::Closed) => return None,
+            Err(TryRecvError::Empty) => crate::testing::changed_since(seen),
+        }
+    }
+}
+
+/// The socket at `path`, as the app has it before it's taken, waiting by
+/// `clock`; and what it tells the app.
+fn socket_at(path: &Path, clock: &Clock) -> (Socket, UnboundedReceiver<Message>) {
+    let (messages, told) = unbounded();
+    let socket = Socket {
+        path: path.to_owned(),
+        messages,
+        last: Arc::default(),
+        seats: Arc::default(),
+        taken: None,
+        clock: clock.clone(),
+    };
+    (socket, told)
+}
 
 #[test]
 fn a_client_with_too_much_waiting_for_it_is_cut_off() {
@@ -32,16 +65,7 @@ fn a_client_asking_faster_than_the_app_takes_it_is_read_no_further() {
     for asked in 0..WAITING + 2 {
         writeln!(theirs, "{asked}").unwrap();
     }
-    let next = |told: &mut UnboundedReceiver<Message>| {
-        (0..500).find_map(|_| {
-            told.try_recv().ok().or_else(|| {
-                thread::sleep(Duration::from_millis(10));
-                None
-            })
-        })
-    };
     let waiting: Vec<_> = (0..WAITING).map(|_| next(&mut told).unwrap()).collect();
-    thread::sleep(Duration::from_millis(50));
     assert!(told.try_recv().is_err(), "none more while those wait");
     drop(waiting);
     for asked in WAITING..WAITING + 2 {
@@ -87,23 +111,18 @@ fn a_client_sent_the_end_is_written_what_came_before_then_its_connection_closes(
 #[test]
 fn closing_the_socket_waits_for_a_plays_looking_at_it() {
     let path = crate::api::socket::tests::socket("close-turn");
-    let (messages, _received) = unbounded();
-    let mut socket = Socket {
-        path: path.clone(),
-        messages,
-        last: Arc::default(),
-        seats: Arc::default(),
-        taken: None,
-    };
+    let clock = Clock::stepped();
+    let (mut socket, _told) = socket_at(&path, &clock);
     assert_eq!(socket.claim(), None, "taken");
     let lock = std::fs::File::open(path.with_file_name(super::super::LOCK)).unwrap();
     lock.lock().unwrap();
-    let closing = thread::spawn(move || socket.close().map(JoinHandle::join));
-    thread::sleep(Duration::from_millis(100));
-    assert!(!closing.is_finished(), "it waits its turn");
+    let closing = Talking::start(move || socket.close().map(JoinHandle::join));
+    clock.waited_on();
+    assert!(!closing.ended(), "it waits its turn");
     assert!(path.exists(), "the socket left till then");
     lock.unlock().unwrap();
-    assert!(closing.join().unwrap().is_some_and(|ended| ended.is_ok()));
+    clock.step_out(|| closing.ended());
+    assert!(closing.join().is_some_and(|ended| ended.is_ok()));
     assert!(!path.exists(), "then removed");
 }
 
@@ -113,22 +132,19 @@ fn closing_the_socket_waits_for_a_plays_looking_at_it() {
 #[test]
 fn closing_waits_no_longer_than_it_may_for_a_plays_holding_the_lock() {
     let path = crate::api::socket::tests::socket("close-stopped");
-    let (messages, _received) = unbounded();
-    let mut socket = Socket {
-        path: path.clone(),
-        messages,
-        last: Arc::default(),
-        seats: Arc::default(),
-        taken: None,
-    };
+    let clock = Clock::stepped();
+    let (mut socket, _told) = socket_at(&path, &clock);
     assert_eq!(socket.claim(), None, "taken");
     let lock = std::fs::File::open(path.with_file_name(super::super::LOCK)).unwrap();
     lock.lock().unwrap();
-    let start = std::time::Instant::now();
-    let taking = socket.close().expect("it was taken");
-    let took = start.elapsed();
-    assert!(took >= super::super::LOCK_WAIT, "it waited {took:?}");
-    assert!(took < super::super::LOCK_WAIT * 3, "it waited {took:?}");
+    let closing = Talking::start(move || socket.close());
+    clock.step_out(|| closing.ended());
+    let taking = closing.join().expect("it was taken");
+    assert_eq!(
+        clock.stepped_by(),
+        super::super::LOCK_WAIT,
+        "it waited that long"
+    );
     taking.join().unwrap();
     assert!(path.exists(), "the socket left");
     drop(lock);
@@ -141,23 +157,12 @@ fn closing_waits_no_longer_than_it_may_for_a_plays_holding_the_lock() {
 #[test]
 fn closing_the_socket_stops_the_thread_taking_clients() {
     let path = crate::api::socket::tests::socket("close");
-    let (messages, _received) = unbounded();
-    let mut socket = Socket {
-        path: path.clone(),
-        messages,
-        last: Arc::default(),
-        seats: Arc::default(),
-        taken: None,
-    };
+    let (mut socket, _told) = socket_at(&path, &Clock::stepped());
     assert_eq!(socket.claim(), None, "taken");
     // Not connecting, which would wake the thread itself.
     assert!(path.exists(), "taken");
     let taking = socket.close().expect("it was taken");
-    let ended = (0..200).any(|_| {
-        thread::sleep(Duration::from_millis(10));
-        taking.is_finished()
-    });
-    assert!(ended, "the thread taking clients ends");
+    taking.join().expect("the thread taking clients ends");
     assert!(!path.exists(), "removed");
     assert!(socket.close().is_none(), "nothing more to close");
     assert!(
@@ -171,24 +176,13 @@ fn closing_the_socket_stops_the_thread_taking_clients() {
 #[test]
 fn closing_leaves_a_socket_another_put_there() {
     let path = crate::api::socket::tests::socket("close-theirs");
-    let (messages, _received) = unbounded();
-    let mut socket = Socket {
-        path: path.clone(),
-        messages,
-        last: Arc::default(),
-        seats: Arc::default(),
-        taken: None,
-    };
+    let (mut socket, _told) = socket_at(&path, &Clock::stepped());
     assert_eq!(socket.claim(), None, "taken");
     std::fs::remove_file(&path).unwrap();
     let theirs = std::os::unix::net::UnixListener::bind(&path).unwrap();
     theirs.set_nonblocking(true).unwrap();
     let taking = socket.close().expect("it was taken");
-    let ended = (0..200).any(|_| {
-        thread::sleep(Duration::from_millis(10));
-        taking.is_finished()
-    });
-    assert!(ended, "the thread taking clients ends");
+    taking.join().expect("the thread taking clients ends");
     let none = theirs.accept().unwrap_err();
     assert_eq!(none.kind(), io::ErrorKind::WouldBlock, "nothing connected");
     assert!(path.exists(), "theirs left");
@@ -227,9 +221,6 @@ fn a_client_of_another_users_is_shut_out() {
     };
     let (mut told, stop) = taking(listener);
     let mut refused = UnixStream::connect(&path).unwrap();
-    refused
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
     assert_eq!(refused.read(&mut [0; 8]).unwrap(), 0, "shut out");
     let mut listener = stop();
     assert!(told.try_recv().is_err(), "the app isn't told of it");
@@ -237,10 +228,7 @@ fn a_client_of_another_users_is_shut_out() {
     listener.answering.user = user;
     let (mut told, stop) = taking(listener);
     let _admitted = UnixStream::connect(&path).unwrap();
-    let connected = (0..500).find_map(|_| {
-        thread::sleep(Duration::from_millis(10));
-        told.try_recv().ok()
-    });
+    let connected = next(&mut told);
     assert!(
         matches!(connected, Some(Message::Connected(1, ..))),
         "one of this user's is answered"
@@ -270,17 +258,12 @@ fn a_client_past_the_most_connected_is_told_why_and_shut_out() {
     });
     // What the app would keep of each, so it's written to till it goes.
     let mut kept = Vec::new();
-    let mut connected = |told: &mut UnboundedReceiver<Message>| {
-        (0..500).find_map(|_| {
-            thread::sleep(Duration::from_millis(10));
-            match told.try_recv() {
-                Ok(Message::Connected(client, out, writing)) => {
-                    kept.push((out, writing));
-                    Some(client)
-                }
-                _ => None,
-            }
-        })
+    let mut connected = |told: &mut UnboundedReceiver<Message>| match next(told) {
+        Some(Message::Connected(client, out, writing)) => {
+            kept.push((out, writing));
+            Some(client)
+        }
+        _ => None,
     };
     let mut seated: Vec<_> = (1..=MOST_CLIENTS as u64)
         .map(|n| {
@@ -291,10 +274,6 @@ fn a_client_past_the_most_connected_is_told_why_and_shut_out() {
         .collect();
 
     let mut refused = BufReader::new(UnixStream::connect(&path).unwrap());
-    refused
-        .get_ref()
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
     let mut line = String::new();
     refused.read_line(&mut line).unwrap();
     let said: Value = serde_json::from_str(&line).unwrap();
@@ -316,11 +295,10 @@ fn a_client_past_the_most_connected_is_told_why_and_shut_out() {
     }
 
     seated.pop().unwrap().shutdown(Shutdown::Both).unwrap();
-    let left = (0..500).any(|_| {
-        thread::sleep(Duration::from_millis(10));
-        matches!(told.try_recv(), Ok(Message::Left(_)))
-    });
-    assert!(left, "one went");
+    assert!(
+        matches!(next(&mut told), Some(Message::Left(_))),
+        "one went"
+    );
     let _next = UnixStream::connect(&path).unwrap();
     let next = MOST_CLIENTS as u64 + 1;
     assert_eq!(connected(&mut told), Some(next), "its seat taken");

@@ -46,7 +46,7 @@ use self::listening::Listener;
 pub use self::listening::Listening;
 use self::stopping::OnStop;
 use self::timers::Timers;
-use super::{Done, Session, Stop, after, show};
+use super::{Done, Session, Stop, show};
 use crate::api::socket::Heard;
 use crate::api::socket::client::Failure;
 use crate::api::{self, Error, Scope, Target};
@@ -124,7 +124,8 @@ pub fn check(out: &mut dyn Write, script: &Script) -> Done {
 /// else the window in front and the block keys go to in it: print what it
 /// returns, then run on as `listening` says, if it has handlers or timers.
 pub fn run(session: &mut Session, script: Script, args: Value, listening: Listening) -> Done {
-    let ends = listening.at_most.map(after);
+    let clock = session.clock.clone();
+    let ends = listening.at_most.map(|at_most| clock.after(at_most));
     let here = whereabouts(session)?;
     let lua = Lua::new();
     let failed = |err: mlua::Error| Stop::Script(message(&err));
@@ -136,11 +137,11 @@ pub fn run(session: &mut Session, script: Script, args: Value, listening: Listen
         .clone()
         .filter(|_| session.options.window.is_some());
     let heard = window.clone().map_or(Heard::All, Heard::Window);
-    let inbox = RefCell::new(Inbox::new(session.socket.clone(), heard));
+    let inbox = RefCell::new(Inbox::new(session.socket.clone(), heard, clock.clone()));
     inbox.borrow_mut().end_at(ends);
     let handlers = Handlers::default();
-    let timers = Timers::default();
-    let programs = Programs::default();
+    let timers = Timers::new(clock.clone());
+    let programs = Programs::new(clock);
     let on_stop = OnStop::default();
     let session = RefCell::new(session);
     let here = RefCell::new(here);

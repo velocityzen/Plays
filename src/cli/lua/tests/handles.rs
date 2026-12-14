@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::api::socket::tests::serving;
-use crate::cli::tests::{playing_the_clip, plays, plays_while, step, window_id};
+use crate::cli::tests::{playing_the_clip, plays, plays_stepping, step, window_id};
 use crate::testing::wait_until;
 
 /// The handle of the one of `kind` whose id is `id`, its commands and
@@ -229,7 +229,7 @@ fn a_blocks_handle_waits_for_its_cues(cx: &mut TestAppContext) {
         local heard = assert(b.wait("position@+10f", nil, 10))
         return {heard.frame >= 10, heard.block_id == b.id}
     "#;
-    let ran = plays_while(&mut cx, &path, &["--json", "do", "-e", code], |cx, _| {
+    let ran = plays_stepping(&mut cx, &path, &["--json", "do", "-e", code], |cx, _| {
         step(cx)
     });
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");

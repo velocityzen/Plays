@@ -10,7 +10,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mlua::Lua;
 use serde_json::Value;
@@ -77,14 +77,15 @@ pub fn listen(listener: &Listener) -> Done {
         }
         // Those due by now, each once: one taking longer than its period
         // doesn't keep the rest waiting.
-        let now = Instant::now();
+        let now = listener.inbox.borrow().now();
         while let Some(timer) = listener.timers.take_due(now) {
             let ran = listener.programs.part(|| timer.call(()));
             listener.ran("a timer", ran)?;
         }
         let due = listener.timers.next_due();
         let handlers = listener.handlers.count();
-        if by.is_some_and(|by| by <= Instant::now()) || (handlers == 0 && due.is_none()) {
+        let now = listener.inbox.borrow().now();
+        if by.is_some_and(|by| by <= now) || (handlers == 0 && due.is_none()) {
             return Ok(());
         }
         let wake = [by, due].into_iter().flatten().min();

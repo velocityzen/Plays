@@ -42,6 +42,7 @@ use gpui::{App, Global, Task};
 use parking_lot::{Condvar, Mutex};
 use serde_json::{Value, json};
 
+use super::clock::Clock;
 use super::protocol::{self, Ask, Heard, Request};
 use super::{Answering, Claimed, Held, Listener};
 use crate::api::events::{self, Event, Scope, cues};
@@ -99,6 +100,8 @@ struct Socket {
     seats: Arc<Seats>,
     /// While it's taken: the thread taking clients.
     taken: Option<Taking>,
+    /// What waiting for the lock as it closes goes by.
+    clock: Clock,
 }
 
 /// The thread taking clients, what wakes it to stop, and what says the
@@ -114,7 +117,7 @@ impl Socket {
     /// client connecting: why not, if it isn't taken.
     fn claim(&mut self) -> Option<String> {
         let path = self.path.display();
-        let why = match super::claim(&self.path) {
+        let why = match super::claim_waiting(&self.path, super::RUNNING_WAIT, &self.clock) {
             Ok(Claimed::Ours(listener)) => return self.take(listener),
             Ok(Claimed::Running) => "Another Plays answers it.".to_owned(),
             Err(err) => format!("Its socket, {path}, can't be taken: {err}."),
@@ -156,7 +159,7 @@ impl Socket {
     /// this one lets go of it keeps it, and finds none running.
     fn close(&mut self) -> Option<JoinHandle<()>> {
         let Taking { wake, held, thread } = self.taken.take()?;
-        let looking = super::locked(&self.path);
+        let looking = super::locked(&self.path, &self.clock);
         // Gone, it wakes the thread to stop.
         drop(wake);
         match &looking {
@@ -334,6 +337,7 @@ pub fn serve(path: PathBuf, listener: Option<Listener>, cx: &mut App) {
         last: Arc::default(),
         seats: Arc::default(),
         taken: None,
+        clock: Clock::System,
     };
     let why = match listener {
         Some(listener) => socket.take(listener),
@@ -530,7 +534,7 @@ fn connect(
     let answering = start_answering(client, &stream, seat, messages);
     if answering.is_err() {
         stream.shutdown(Shutdown::Both).ok();
-        messages.unbounded_send(Message::Left(client)).ok();
+        to_app(messages, Message::Left(client)).ok();
     }
     answering
 }
@@ -554,8 +558,7 @@ fn start_answering(
         lines,
         stream: Arc::clone(stream),
     };
-    messages
-        .unbounded_send(Message::Connected(client, out, writing))
+    to_app(messages, Message::Connected(client, out, writing))
         .map_err(|_| io::Error::other("the app isn't answering"))?;
     let (reading, messages) = (Arc::clone(stream), messages.clone());
     thread::Builder::new()
@@ -581,9 +584,11 @@ fn read(client: ClientId, stream: &UnixStream, seat: Seat, messages: &UnboundedS
             Ok(_) => {
                 let line = line.trim_end_matches(['\n', '\r']);
                 if !line.trim().is_empty()
-                    && messages
-                        .unbounded_send(Message::Line(client, line.to_owned(), waiting.wait()))
-                        .is_err()
+                    && to_app(
+                        messages,
+                        Message::Line(client, line.to_owned(), waiting.wait()),
+                    )
+                    .is_err()
                 {
                     break;
                 }
@@ -596,7 +601,16 @@ fn read(client: ClientId, stream: &UnixStream, seat: Seat, messages: &UnboundedS
     }
     stream.shutdown(Shutdown::Both).ok();
     drop(seat);
-    messages.unbounded_send(Message::Left(client)).ok();
+    to_app(messages, Message::Left(client)).ok();
+}
+
+/// Tell the app `message`, from a thread of the socket's: waking a test
+/// that runs the app.
+fn to_app(messages: &UnboundedSender<Message>, message: Message) -> Result<(), ()> {
+    let told = messages.unbounded_send(message).map_err(drop);
+    #[cfg(test)]
+    crate::testing::changed();
+    told
 }
 
 /// Write each line sent to the client, until it goes, is cut off, or its

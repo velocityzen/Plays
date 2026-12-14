@@ -1,7 +1,6 @@
 use std::io::Read;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
 
 use super::*;
 
@@ -160,8 +159,16 @@ fn a_link_is_written_through_and_stays_a_link() {
     assert!(!folder.join("gone.json").exists());
 }
 
-/// Long enough for a thread that doesn't wait to have done what it does.
-const MOMENT: Duration = Duration::from_millis(50);
+/// `work` on a thread of its own, the test going on once it's begun.
+fn begun(work: impl FnOnce() + Send + 'static) -> thread::JoinHandle<()> {
+    let (began, begins) = mpsc::channel();
+    let working = thread::spawn(move || {
+        began.send(()).unwrap();
+        work();
+    });
+    begins.recv().unwrap();
+    working
+}
 
 /// The latest contents waiting are written after a write under way, of
 /// older ones, not before it, to be written over.
@@ -172,11 +179,10 @@ fn a_file_is_written_after_a_write_under_way() {
     let under_way = writer.0.writing.lock();
     let new = Pending::Write(b"new".to_vec());
     writer.0.files.lock().insert(path.clone(), new);
-    let writing = thread::spawn({
+    let writing = begun({
         let writer = writer.clone();
         move || writer.write()
     });
-    thread::sleep(MOMENT);
     write_whole(&path, b"old").unwrap();
     drop(under_way);
     writing.join().unwrap();
@@ -193,11 +199,10 @@ fn a_file_written_now_is_written_after_a_write_under_way() {
     let waiting = Pending::Write(b"waiting".to_vec());
     writer.0.files.lock().insert(path.clone(), waiting);
     let under_way = writer.0.writing.lock();
-    let writing = thread::spawn({
+    let writing = begun({
         let (writer, path) = (writer.clone(), path.clone());
         move || writer.write_now(path, b"new".to_vec())
     });
-    thread::sleep(MOMENT);
     write_whole(&path, b"old").unwrap();
     drop(under_way);
     writing.join().unwrap();
@@ -213,11 +218,10 @@ fn a_file_is_removed_after_a_write_under_way() {
     let writer = Writer::default();
     let under_way = writer.0.writing.lock();
     writer.0.files.lock().insert(path.clone(), Pending::Remove);
-    let removing = thread::spawn({
+    let removing = begun({
         let writer = writer.clone();
         move || writer.write()
     });
-    thread::sleep(MOMENT);
     write_whole(&path, b"old").unwrap();
     drop(under_way);
     removing.join().unwrap();

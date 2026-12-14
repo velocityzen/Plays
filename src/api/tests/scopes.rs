@@ -5,7 +5,7 @@
 //! block's does to one.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{App, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Map, Value, json};
@@ -450,45 +450,51 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
 /// does only when asked: a block shows a frame, to step from, only once
 /// drawn.
 fn settle(cx: &mut TestAppContext) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    // Once what plays has what's due, however long the machine takes.
+    testing::caught_up(cx, Duration::ZERO);
     // Again while a block's video has yet to show its first frame, or a
     // seek or frame step is on its way, as its window goes on drawing it
     // till it's there: one opening alongside others, prefetching, may
     // take a while, and a step waiting for a seek goes on a tick after
-    // the seek's frame shows.
-    let until = Instant::now() + Duration::from_secs(5);
+    // the seek's frame shows. Drawn again at once while drawing moves it
+    // on, else once a decoder has more.
+    let mut was = None;
     loop {
+        let seen = testing::changes();
         for window in cx.windows() {
             let mut visual = VisualTestContext::from_window(window, cx);
             visual.update(|window, _| window.refresh());
             visual.run_until_parked();
         }
-        if !drawing(cx) || Instant::now() > until {
-            break;
+        let now = drawing(cx);
+        if now.is_empty() {
+            return;
         }
-        std::thread::sleep(Duration::from_millis(10));
-        cx.run_until_parked();
+        if was.as_ref() == Some(&now) {
+            testing::changed_since(seen);
+        }
+        was = Some(now);
     }
 }
 
-/// Whether a block's window would go on drawing it: its video's first
-/// frame not shown yet, or a seek or frame step on its way.
-fn drawing(cx: &mut TestAppContext) -> bool {
+/// Each block its window would go on drawing: its video's first frame
+/// not shown yet, or a seek or frame step on its way. Its frame's time,
+/// and where it seeks to, to tell whether drawing it moved it on.
+fn drawing(cx: &mut TestAppContext) -> Vec<(Option<f64>, Option<f64>)> {
     cx.update(|cx| {
         let windows = cx.windows().into_iter();
         windows
             .filter_map(PlayerWindowHandle::of)
             .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
             .flatten()
-            .any(|block| {
+            .filter_map(|block| {
                 let player = block.read(cx).player();
-                let unshown =
-                    player.info().is_some_and(|info| info.has_video) && player.frame().is_none();
-                unshown || player.seeking_to().is_some()
+                let frame = player.frame_pts();
+                let unshown = player.info().is_some_and(|info| info.has_video) && frame.is_none();
+                let seeking = player.seeking_to();
+                (unshown || seeking.is_some()).then_some((frame, seeking))
             })
+            .collect()
     })
 }
 

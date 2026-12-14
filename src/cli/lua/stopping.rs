@@ -12,8 +12,7 @@ use std::io::{self, PipeReader, Read};
 use std::os::fd::IntoRawFd;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use libc::c_int;
 use mlua::{Function, Lua, ffi};
@@ -52,9 +51,6 @@ static WAITING: Mutex<Vec<(u64, Sender<Came>)>> = Mutex::new(Vec::new());
 
 /// The number the next script catching Ctrl-C has.
 static NEXT: AtomicU64 = AtomicU64::new(0);
-
-/// Where sleeps are woken: the lock `CAUGHT` is set under.
-static SLEEPS: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
 /// The function a script runs as it stops, if it gave one, and whether
 /// Ctrl-C is caught for it.
@@ -129,13 +125,6 @@ pub fn calm(lua: &Lua) {
     lua.remove_hook();
 }
 
-/// Sleep `duration`, or until Ctrl-C is caught.
-pub fn sleep(duration: Duration) {
-    let (lock, woken) = &SLEEPS;
-    let held = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    drop(woken.wait_timeout_while(held, duration, |()| !caught()));
-}
-
 /// Catch Ctrl-C for a script whose waits `inbox` wakes, and stop its Lua
 /// where it is once it's caught: the script's number.
 fn catch(lua: &Lua, inbox: Sender<Came>) -> mlua::Result<u64> {
@@ -203,12 +192,7 @@ fn heard(mut reader: PipeReader) {
             unsafe { libc::raise(libc::SIGINT) };
             continue;
         }
-        {
-            let (lock, woken) = &SLEEPS;
-            let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            CAUGHT.store(true, Ordering::SeqCst);
-            woken.notify_all();
-        }
+        CAUGHT.store(true, Ordering::SeqCst);
         let waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
         for (_, inbox) in waiting.iter() {
             inbox.send(Came::Interrupted).ok();

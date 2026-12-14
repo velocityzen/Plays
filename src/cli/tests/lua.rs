@@ -1,13 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui::TestAppContext;
 use serde_json::json;
 
 use super::*;
-use crate::api::socket::tests::serving;
+use crate::api::socket::clock::Clock;
+use crate::api::socket::tests::{drive, serving};
 use crate::cli::Unanswered;
-use crate::cli::tests::{command_line, plays, plays_reading, window_id};
+use crate::cli::tests::{command_line, plays, plays_reading, plays_timed, window_id};
 use crate::testing::wait_until;
 
 /// `code` kept as `name` beside the test's socket, at `path`: its path.
@@ -351,7 +353,16 @@ fn a_wait_longer_than_anything_lasts_as_long_as_it_takes(cx: &mut TestAppContext
         print(plays.wait("window.label_changed", nil, 1e19).label)
         plays.after(0.05, function() print("ran") end)
     "#;
-    let ran = plays(&mut cx, &path, &["do", "--for", "1e19", "-e", code]);
+    let clock = Clock::stepped();
+    let args = ["do", "--for", "1e19", "-e", code];
+    let ran = plays_timed(
+        &mut cx,
+        &path,
+        &args,
+        &clock,
+        Duration::from_secs(1),
+        |_| {},
+    );
     assert_eq!(
         (ran.status, ran.out.as_str()),
         (0, "true\nForever\nran\n"),
@@ -399,7 +410,23 @@ fn a_call_ends_the_script_as_for_is_up(cx: &mut TestAppContext) {
           calls = calls + 1
         end
     "#;
-    let ran = plays(&mut cx, &path, &["do", "--for", "0.3", "-e", code]);
+    // Up as it calls on and on: once it has called again, so once a call
+    // was answered.
+    TestAppContext::update(&cx, api::record);
+    let clock = Clock::stepped();
+    let args = ["do", "--for", "0.3", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, Duration::ZERO, |cx| {
+        let mut calls = 0;
+        drive(cx, |cx| {
+            let ran = cx.update(api::recorded);
+            calls += ran
+                .iter()
+                .filter(|invocation| invocation.command == "window.inspect")
+                .count();
+            calls >= 2
+        });
+        clock.step(Duration::from_millis(300));
+    });
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (0, "true\n", "")
