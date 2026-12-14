@@ -44,9 +44,15 @@ fn hex_colours_are_three_four_six_or_eight_hex_digits_alone(tc: TestCase) {
 #[hegel::test]
 fn a_family_is_its_first_name_quoted_or_not_but_a_generic_one(tc: TestCase) {
     let generic = ["serif", "monospace", "sansSerif"];
-    let name = tc.draw(gs::from_regex(r"[A-Za-z][A-Za-z0-9 \-]{0,12}[A-Za-z0-9]").fullmatch(true));
-    let rest = tc.draw(gs::from_regex(r"(, ?[A-Za-z\x22' ]{0,10}){0,3}").fullmatch(true));
     let quote = tc.draw(gs::sampled_from(vec!["", "\"", "'"]));
+    // A quoted name may hold commas.
+    let name = if quote.is_empty() {
+        r"[A-Za-z][A-Za-z0-9 \-]{0,12}[A-Za-z0-9]"
+    } else {
+        r"[A-Za-z,][A-Za-z0-9 ,\-]{0,12}[A-Za-z0-9,]"
+    };
+    let name = tc.draw(gs::from_regex(name).fullmatch(true));
+    let rest = tc.draw(gs::from_regex(r"(, ?[A-Za-z\x22' ]{0,10}){0,3}").fullmatch(true));
     let spaces = tc.draw(gs::from_regex(r" {0,2}").fullmatch(true));
     let value = format!("{spaces}{quote}{name}{quote}{spaces}{rest}");
     let named = if quote.is_empty() && generic.contains(&name.as_str()) {
