@@ -45,6 +45,41 @@ fn a_length_past_the_most_is_refused_before_waiting_for_it(tc: TestCase) {
 }
 
 #[hegel::test]
+fn a_length_up_to_the_most_is_waited_for(tc: TestCase) {
+    let length = tc.draw(hegel::one_of!(
+        gs::just(MAX),
+        gs::integers::<usize>().min_value(1).max_value(MAX),
+    ));
+    let mut buffer = (length as u32).to_be_bytes().to_vec();
+    buffer.extend(tc.draw(gs::binary().max_size((length - 1).min(63))));
+    let before = buffer.clone();
+    assert!(take(&mut buffer).unwrap().is_none());
+    assert_eq!(buffer, before);
+}
+
+/// A body that starts as a message might, then says a string runs past
+/// its end.
+#[hegel::test]
+fn a_message_cut_short_is_refused_taken_out_whole_and_what_follows_kept(tc: TestCase) {
+    let mut body = tc.draw(message()).encode_to_vec();
+    let rest = tc.draw(gs::binary().max_size(63));
+    let claimed = tc.draw(
+        gs::integers::<u8>()
+            .min_value(rest.len() as u8 + 1)
+            .max_value(127),
+    );
+    // Field 2, `source_id`, a string as long as claimed.
+    body.extend([2 << 3 | 2, claimed]);
+    body.extend(&rest);
+    let after = tc.draw(gs::binary().max_size(7));
+    let mut buffer = (body.len() as u32).to_be_bytes().to_vec();
+    buffer.extend(&body);
+    buffer.extend(&after);
+    assert!(take(&mut buffer).is_err());
+    assert_eq!(buffer, after);
+}
+
+#[hegel::test]
 fn a_message_that_isnt_one_is_taken_out_whole_and_what_follows_kept(tc: TestCase) {
     let garbage = tc.draw(gs::binary().max_size(255));
     let after = tc.draw(gs::binary().max_size(7));
