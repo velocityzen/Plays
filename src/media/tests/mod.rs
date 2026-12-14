@@ -229,6 +229,27 @@ pub(super) fn read_while_held<L: Send, T>(
     lock: &parking_lot::Mutex<L>,
     read: impl FnOnce() -> T,
 ) -> T {
+    let (value, waited) = read_held(lock, read);
+    assert!(!waited, "it waited on the lock held");
+    value
+}
+
+/// What `read` gives, read while another thread holds `lock` till a
+/// thread waits on it: it must wait on it, and is let in then. The lock
+/// is let go of too once `read` returns, which fails.
+pub(super) fn read_waiting_on_held<L: Send, T>(
+    lock: &parking_lot::Mutex<L>,
+    read: impl FnOnce() -> T,
+) -> T {
+    let (value, waited) = read_held(lock, read);
+    assert!(waited, "it didn't wait on the lock held");
+    value
+}
+
+/// What `read` gives, read while another thread holds `lock`, and whether
+/// a thread waited on it: the lock is let go of once `read` returns, or
+/// once a thread waits on it.
+fn read_held<L: Send, T>(lock: &parking_lot::Mutex<L>, read: impl FnOnce() -> T) -> (T, bool) {
     let (held, holding) = std::sync::mpsc::channel();
     let read_out = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
@@ -250,8 +271,7 @@ pub(super) fn read_while_held<L: Send, T>(
         holding.recv().unwrap();
         let value = read();
         read_out.store(true, std::sync::atomic::Ordering::Release);
-        assert!(!holder.join().unwrap(), "it waited on the lock held");
-        value
+        (value, holder.join().unwrap())
     })
 }
 
@@ -285,6 +305,23 @@ fn a_read_while_a_lock_is_held_gives_what_it_reads() {
 fn a_read_that_waits_on_the_lock_held_fails() {
     let lock = parking_lot::Mutex::new(1);
     read_while_held(&lock, || *lock.lock());
+}
+
+/// A read that's to wait on the lock held is let in once it does, and
+/// gives what it reads then.
+#[test]
+fn a_read_waiting_on_the_lock_held_is_let_in() {
+    let lock = parking_lot::Mutex::new(1);
+    assert_eq!(read_waiting_on_held(&lock, || *lock.lock()), 1);
+}
+
+/// A read that's to wait on the lock held, and doesn't, fails.
+#[test]
+#[should_panic(expected = "it didn't wait on the lock held")]
+fn a_read_that_doesnt_wait_on_the_lock_held_fails() {
+    let lock = parking_lot::Mutex::new(1);
+    let other = parking_lot::Mutex::new(2);
+    read_waiting_on_held(&lock, || *other.lock());
 }
 
 /// `options`, on a time the test steps, which it gives too.

@@ -597,9 +597,15 @@ impl Mixer {
         Some(LOCK_REACH)
     }
 
-    /// How long it tries for a lock another thread has, in a test.
+    /// How long it tries for a lock another thread has, in a test: while
+    /// the test drives it, as long as it takes. A step's sound is mixed
+    /// in an instant, so a thread the system puts to sleep with a lock
+    /// would take the whole step from it, where a device misses a period.
     #[cfg(test)]
     fn reach(&self) -> Option<Duration> {
+        if self.driven.load(Ordering::Relaxed) {
+            return None;
+        }
         self.reach
     }
 

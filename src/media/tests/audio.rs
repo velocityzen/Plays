@@ -135,6 +135,38 @@ fn a_mixer_a_test_drives_mixes_the_sound_of_each_step_its_time_takes_and_no_more
     assert_eq!(left(), 4800 - 1440);
 }
 
+/// A mixer a test drives waits for a player's queue, or the list of
+/// players, another thread holds, and mixes all of the step. Not driven,
+/// it waits for neither again.
+#[test]
+fn a_mixer_a_test_drives_waits_for_a_lock_another_thread_holds() {
+    use crate::media::tests::{read_waiting_on_held, read_while_held};
+    let time = Time::stepped(Instant::now());
+    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let source = queued_in(&mixer, 4800, true);
+    let left = || source.queue.lock().buffered_frames;
+    mixer.set_driven(true);
+    time.step(Duration::from_millis(30));
+    read_waiting_on_held(&source.queue, || {
+        mixer.mix_driven(Duration::from_millis(30));
+    });
+    assert_eq!(left(), 4800 - 1440);
+    time.step(Duration::from_millis(30));
+    read_waiting_on_held(&mixer.sources, || {
+        mixer.mix_driven(Duration::from_millis(30));
+    });
+    assert_eq!(left(), 4800 - 2880);
+
+    mixer.set_driven(false);
+    let mut mix = vec![1.0; 480 * SOURCE_CHANNELS];
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(
+        mix.iter().all(|&sample| sample == 0.0),
+        "heard the queue held"
+    );
+    assert_eq!(left(), 4800 - 2880);
+}
+
 #[test]
 fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
     // Whichever the mixer has first.
