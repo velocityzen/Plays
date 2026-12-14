@@ -33,3 +33,16 @@ fn minutes_or_seconds_past_59_are_no_time(tc: TestCase) {
     assert_eq!(read(&format!("{hours}:{over}:00")), None);
     assert_eq!(read(&format!("{hours}:00:{over}")), None);
 }
+
+#[hegel::test]
+fn any_hours_are_a_time_if_their_minutes_can_be_counted_else_none(tc: TestCase) {
+    let hours = tc.draw(gs::integers::<u64>());
+    let minutes = tc.draw(gs::integers::<u64>().max_value(59));
+    let counted = hours
+        .checked_mul(60)
+        .and_then(|all| all.checked_add(minutes));
+    assert_eq!(
+        read(&format!("{hours}:{minutes:02}:00")),
+        counted.map(|all| all as f64 * 60.0)
+    );
+}

@@ -129,7 +129,8 @@ impl FromStr for Seconds {
 
 /// The seconds `given` says: 90 or 90.5; minutes and seconds, 1:30; or
 /// hours, minutes and seconds, 1:02:03.5. Only seconds have a fraction,
-/// and after the first, each is under 60.
+/// and after the first, each is under 60. None if its minutes are more
+/// than a `u64` counts.
 fn read(given: &str) -> Option<f64> {
     let parts: Vec<&str> = given.split(':').collect();
     let (last, before) = parts.split_last()?;
@@ -143,13 +144,13 @@ fn read(given: &str) -> Option<f64> {
     if !before.is_empty() && seconds >= 60.0 {
         return None;
     }
-    let mut minutes = 0;
+    let mut minutes: u64 = 0;
     for (index, part) in before.iter().enumerate() {
         let part = whole(part)?;
         if index > 0 && part >= 60 {
             return None;
         }
-        minutes = minutes * 60 + part;
+        minutes = minutes.checked_mul(60)?.checked_add(part)?;
     }
     Some(minutes as f64 * 60.0 + seconds)
 }
