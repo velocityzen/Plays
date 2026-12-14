@@ -418,7 +418,7 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
                         drop(player_window.open_as(sources, opening, cx));
                     })
                     .unwrap();
-                let opened = testing::wait_until(cx, |cx| {
+                testing::wait_until(cx, |cx| {
                     cx.update(|cx| {
                         let blocks = window.read(cx).unwrap().players();
                         blocks.len() == count + 1
@@ -427,7 +427,6 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
                                 .all(|block| block.read(cx).player().is_known())
                     })
                 });
-                assert!(opened, "{files:?} didn't open");
             }
             window
         })

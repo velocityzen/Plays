@@ -721,13 +721,12 @@ fn windows_and_their_blocks_are_listed(cx: &mut TestAppContext) {
         &["open", "tests/fixtures/clip.mp4", "tests/fixtures/tone.m4a"],
     );
     assert_eq!((ran.status, ran.out.as_str()), (0, ""), "{ran:?}");
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });
-    assert!(opened);
     let id = window_id(window, &cx);
 
     let ran = plays(&mut cx, &path, &["ls"]);
@@ -876,13 +875,12 @@ fn blocks_are_focused_maximized_renamed_moved_and_closed(cx: &mut TestAppContext
             "tests/fixtures/clip-ip.mkv",
         ],
     );
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 3
     });
-    assert!(opened);
     let names = |cx: &mut TestAppContext| -> Vec<String> {
         let blocks = plays(cx, &path, &["--json", "block", "ls"]).json();
         listed(&blocks)
@@ -944,24 +942,22 @@ fn files_open_by_their_full_paths_in_a_new_window_or_the_one_named(cx: &mut Test
     let opened_in = ran.json()["window"].as_str().unwrap().to_owned();
     assert_ne!(opened_in, window_id(first, &cx), "a new window");
     let clip = fixture("clip.mp4").display().to_string();
-    let shown = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let blocks = plays(cx, &path, &["--json", "-w", "2", "block", "ls"]).json();
         blocks[0]["file"] == clip.as_str()
     });
-    assert!(shown, "by its full path");
 
     plays(
         &mut cx,
         &path,
         &["-w", "1", "open", "tests/fixtures/tone.m4a"],
     );
-    let shown = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         first
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 1
     });
-    assert!(shown, "in the window named");
     let ran = plays(&mut cx, &path, &["open", "gopher://example.com/film"]);
     assert_eq!(ran.status, 2, "{ran:?}");
 
@@ -1020,7 +1016,7 @@ fn events_print_as_they_happen(cx: &mut TestAppContext) {
 fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("cli-events-all", cx);
     let playing = move |cx: &mut TestAppContext, playing: bool| {
-        let now = wait_until(cx, |cx| {
+        wait_until(cx, |cx| {
             playing == testing::all_started(window, 1, cx)
                 && window
                     .read_with(cx, |player_window, cx| {
@@ -1031,7 +1027,6 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
                     })
                     .unwrap()
         });
-        assert!(now, "playing: {playing}");
         // What changed is told now, as the app does every `LOOK_EVERY`.
         cx.update(api::events::look);
     };
@@ -1151,8 +1146,7 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
             }
             listening(cx, 1);
             drop_files(window, cx, &files);
-            let playing = wait_until(cx, |cx| testing::all_started(window, files.len(), cx));
-            assert!(playing, "each file dropped plays");
+            wait_until(cx, |cx| testing::all_started(window, files.len(), cx));
             // What changed is told now, as the app does every `LOOK_EVERY`.
             cx.update(api::events::look);
         },
@@ -1229,13 +1223,12 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
         &path,
         &["open", "tests/fixtures/clip.mp4", "tests/fixtures/tone.m4a"],
     );
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });
-    assert!(opened);
 
     TestAppContext::update(&cx, api::record);
     let ran = plays_while(
@@ -1325,7 +1318,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
 /// Open the clip in `window`, and wait until it plays.
 pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: PlayerWindowHandle) {
     plays(cx, path, &["open", "tests/fixtures/clip.mp4"]);
-    let playing = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 let players = player_window.players();
@@ -1334,7 +1327,6 @@ pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: Pla
             })
             .unwrap()
     });
-    assert!(playing, "the clip plays");
 }
 
 /// The app's clock moving on a step, as a block plays: once what plays
@@ -1684,10 +1676,10 @@ fn another_process(
 ) -> (Option<i32>, String, String) {
     let mut plays = start_another_process(path, args);
     let mut exited = None;
-    assert!(wait_until(cx, |_| {
+    wait_until(cx, |_| {
         exited = plays.try_wait().unwrap();
         exited.is_some()
-    }));
+    });
     let output = plays.wait_with_output().unwrap();
     // After what the test harness says as it starts.
     let out = String::from_utf8(output.stdout).unwrap();
@@ -1720,25 +1712,16 @@ fn ctrl_c_stops_a_script_where_it_is_and_runs_its_on_stop_function(cx: &mut Test
                    plays.window.rename{label = went_on and 'Went on' or 'Stopped'} end)";
     let ctrl_c = |cx: &mut TestAppContext, code: &str| {
         let mut plays = start_another_process(&path, &["do", "-e", code]);
-        let waiting = wait_until(cx, |cx| label(cx).as_deref() == Some("Waiting"));
-        if !waiting {
-            plays.kill().ok();
-            let output = plays.wait_with_output().unwrap();
-            panic!(
-                "{code}: it didn't get going: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        wait_until(cx, |cx| label(cx).as_deref() == Some("Waiting"));
         let pid = i32::try_from(plays.id()).unwrap();
         // SAFETY: kill(2) of the child this test started, which hasn't
         // been waited for, so its id is still its own.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
         let mut exited = None;
-        assert!(wait_until(cx, |_| {
+        wait_until(cx, |_| {
             exited = plays.try_wait().unwrap();
             exited.is_some()
-        }));
+        });
         let said = plays.wait_with_output().unwrap().stderr;
         (exited.unwrap(), String::from_utf8(said).unwrap())
     };

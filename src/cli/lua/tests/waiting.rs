@@ -202,13 +202,12 @@ fn a_wait_hears_what_happens_elsewhere_as_it_waits(cx: &mut TestAppContext) {
 fn a_wait_for_where_a_file_is_hears_positions(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("lua-wait-position", cx);
     plays(&mut cx, &path, &["open", "tests/fixtures/clip.mp4"]);
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 1
     });
-    assert!(opened);
     let ran = plays_stepping(
         &mut cx,
         &path,

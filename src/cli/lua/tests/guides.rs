@@ -75,15 +75,13 @@ fn open(
 ) {
     let args = [&["open"], files].concat();
     plays(cx, path, &args);
-    let opened = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == blocks
     });
-    assert!(opened, "{files:?} opened");
-    let started = wait_until(cx, |cx| testing::all_started(window, blocks, cx));
-    assert!(started, "{files:?} started");
+    wait_until(cx, |cx| testing::all_started(window, blocks, cx));
 }
 
 /// Whether `times` are two, each within a frame of `time`.
@@ -183,11 +181,10 @@ fn the_scripts_the_scripts_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
     let files = "local f = {} for _, b in ipairs(plays.block.ls()) do f[#f + 1] = b.file end \
                  return f";
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let files = returned(cx, &path, files);
         files.as_array().is_some_and(|files| files.len() == 3)
     });
-    assert!(opened, "the newest opened");
     assert_eq!(
         returned(&mut cx, &path, files)[2],
         json!(videos.path("new.mp4"))
@@ -248,7 +245,7 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
                 })
                 .unwrap()
         };
-        assert!(wait_until(cx, second), "the second plays");
+        wait_until(cx, second);
         cx.update(api::events::look);
         // Its handler paused the other, then --for is up.
         drive(cx, |cx| {
@@ -275,7 +272,7 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
         plays(cx, &path, &["open", "tests/fixtures/tone.m4a"]);
         // Told once it has opened, as slow as the machine is to open it,
         // as the app tells what changed every `LOOK_EVERY`.
-        let opened = wait_until(cx, |cx| {
+        wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, cx| {
                     let players = player_window.players();
@@ -283,7 +280,6 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
                 })
                 .unwrap()
         });
-        assert!(opened, "the tone opened");
         cx.update(api::events::look);
         // Its handler wrote its line, then --for is up.
         drive(cx, |_| {

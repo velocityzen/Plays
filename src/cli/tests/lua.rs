@@ -209,13 +209,12 @@ fn a_script_calls_commands_on_its_window_and_block(cx: &mut TestAppContext) {
         &path,
         &["open", "tests/fixtures/clip.mp4", "tests/fixtures/tone.m4a"],
     );
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });
-    assert!(opened);
     let block = |cx: &mut TestAppContext, args: &[&str]| {
         let args = [args, &["--json", "do", "block.inspect"]].concat();
         plays(cx, &path, &args).json()["id"].clone()

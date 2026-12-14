@@ -227,11 +227,9 @@ pub fn open_about(cx: &mut VisualTestContext) -> VisualTestContext {
 
 /// Run what's ready until `done`, looked at now and again after each
 /// change (`changes`), however long the machine takes. What never comes
-/// holds the test till its job runs out of time. It returns true, for the
-/// tests that still assert what it returns.
-pub fn wait_until(cx: &mut TestAppContext, done: impl FnMut(&mut TestAppContext) -> bool) -> bool {
+/// holds the test till its job runs out of time.
+pub fn wait_until(cx: &mut TestAppContext, done: impl FnMut(&mut TestAppContext) -> bool) {
     wait(cx, done);
-    true
 }
 
 /// As `wait_until`, given the window, to look at what it draws.

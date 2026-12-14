@@ -976,8 +976,8 @@ fn off() -> (u8, String) {
     said(Failure::Command(Error::command_line_off()))
 }
 
-/// Whether `window` comes to play the clip, and it alone.
-fn plays_the_clip(cx: &mut VisualTestContext, window: PlayerWindowHandle) -> bool {
+/// Wait until `window` plays the clip, and it alone.
+fn plays_the_clip(cx: &mut VisualTestContext, window: PlayerWindowHandle) {
     let clip = fixture("clip.mp4").display().to_string();
     wait_until(cx, |cx| {
         window
@@ -986,7 +986,7 @@ fn plays_the_clip(cx: &mut VisualTestContext, window: PlayerWindowHandle) -> boo
                 files.len() == 1 && files[0].read(cx).summary()["file"] == clip
             })
             .unwrap()
-    })
+    });
 }
 
 #[gpui::test]
@@ -1006,7 +1006,8 @@ fn with_control_off_the_socket_takes_only_files_handed_over(cx: &mut TestAppCont
         client::hand_over(&handing, &[clip]).map_err(said)
     });
     assert_eq!(handed, Ok(()));
-    assert!(plays_the_clip(&mut cx, window), "handed over, it opens");
+    // Handed over, it opens.
+    plays_the_clip(&mut cx, window);
 
     allow_control(&mut cx, true);
     assert_eq!(
@@ -1175,7 +1176,7 @@ fn a_plays_started_with_files_hands_them_to_the_one_running(cx: &mut TestAppCont
     assert_eq!(handed, Ok(()));
 
     let clip = fixture("clip.mp4").display().to_string();
-    let open = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 let files = player_window.players();
@@ -1183,7 +1184,6 @@ fn a_plays_started_with_files_hands_them_to_the_one_running(cx: &mut TestAppCont
             })
             .unwrap()
     });
-    assert!(open, "it opens in the window in front, by its full path");
     assert_eq!(
         cx.app_activations(),
         activations + 1,
@@ -1207,7 +1207,7 @@ fn a_file_whose_name_isnt_utf8_is_handed_over_whole(cx: &mut TestAppContext) {
     assert_eq!(handed, Ok(()));
     let opened = files::address(&file);
     assert!(opened.starts_with("file:///"), "{opened}");
-    let open = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 let files = player_window.players();
@@ -1215,7 +1215,6 @@ fn a_file_whose_name_isnt_utf8_is_handed_over_whole(cx: &mut TestAppContext) {
             })
             .unwrap()
     });
-    assert!(open, "it opens by its name whole");
 }
 
 /// Started as another process by the test after it, as `plays ARGS`
@@ -1255,11 +1254,10 @@ fn another_plays(cx: &mut TestAppContext, path: &Path, args: &[&str]) -> Option<
         .spawn()
         .unwrap();
     let mut exited = None;
-    let done = wait_until(cx, |_| {
+    wait_until(cx, |_| {
         exited = plays.try_wait().unwrap();
         exited.is_some()
     });
-    assert!(done, "the other Plays exited");
     exited.unwrap().code()
 }
 
@@ -1271,7 +1269,7 @@ fn another_plays_started_with_files_hands_them_over_and_exits(cx: &mut TestAppCo
         Some(0)
     );
     let clip = fixture("clip.mp4").display().to_string();
-    let open = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 let files = player_window.players();
@@ -1279,7 +1277,6 @@ fn another_plays_started_with_files_hands_them_over_and_exits(cx: &mut TestAppCo
             })
             .unwrap()
     });
-    assert!(open, "the file opens in this one");
 
     let refused = another_plays(&mut cx, &path, &["gopher://192.0.2.1/a.mkv"]);
     assert_eq!(refused, Some(2), "with the status for what it can't open");
@@ -1313,10 +1310,8 @@ fn with_control_off_another_plays_started_with_files_hands_them_over_too(cx: &mu
         Some(0),
         "and exits: one Plays runs"
     );
-    assert!(
-        plays_the_clip(&mut cx, window),
-        "the file opens in this one"
-    );
+    // The file opens in this one.
+    plays_the_clip(&mut cx, window);
 }
 
 #[gpui::test]
@@ -1511,7 +1506,7 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
             player_window.open_paths(vec![fixture("clip.mp4")], cx);
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 let players = player_window.players();
@@ -1520,7 +1515,6 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
             })
             .unwrap()
     });
-    assert!(opened);
     // Paused at its start while the cue is set, as a busy machine may
     // otherwise play past it first, and played once it's set.
     let run = |cx: &mut VisualTestContext, invocation| {

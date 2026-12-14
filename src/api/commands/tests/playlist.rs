@@ -25,7 +25,7 @@ fn playing(cx: &mut TestAppContext, files: &[&str]) -> VisualTestContext {
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    let opened = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         let block = window
             .read_with(cx, |player_window, _| {
                 player_window.players().first().cloned()
@@ -33,7 +33,6 @@ fn playing(cx: &mut TestAppContext, files: &[&str]) -> VisualTestContext {
             .unwrap();
         block.is_some_and(|block| block.read_with(cx, |block, _| block.player().is_known()))
     });
-    assert!(opened, "it opens");
     cx
 }
 
