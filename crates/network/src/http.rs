@@ -376,6 +376,8 @@ impl<S> Deadline<S> {
     /// was taken, its stream had after.
     pub fn start_from(&mut self, from: Instant, within: Duration) {
         self.until = from.checked_add(within);
+        #[cfg(any(test, feature = "testing"))]
+        self.clock.note_deadline();
     }
 
     pub fn get_ref(&self) -> &S {

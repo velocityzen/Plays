@@ -163,6 +163,9 @@ fn an_answer_sent_a_byte_at_a_time_takes_no_longer_than_a_whole_one_may() {
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let _ = Message::read(&stream, false);
+        // Once the answer's deadline has started, as it does after the
+        // request is sent: stepped before, it would start that much later.
+        device.until_deadlines(1);
         stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
         // Given up on as the last is due, it may find the request gone.
         for _ in 0..10 {
@@ -190,6 +193,7 @@ fn an_answer_whose_last_byte_comes_in_time_is_taken() {
     thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let _ = Message::read(&stream, false);
+        device.until_deadlines(1);
         let (most, last) = answer.split_at(answer.len() - 1);
         stream.write_all(most).unwrap();
         device.step(minute * 9);

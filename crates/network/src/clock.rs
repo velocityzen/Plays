@@ -37,6 +37,8 @@ struct Stepped {
     at: Instant,
     waiting: usize,
     woken: u64,
+    /// How many deadlines have been started on it.
+    deadlines: usize,
 }
 
 impl Clock {
@@ -98,6 +100,7 @@ impl Clock {
             at,
             waiting: 0,
             woken: 0,
+            deadlines: 0,
         };
         Self {
             stepped: Some(Arc::new(Watched::new(stepped))),
@@ -134,6 +137,29 @@ impl Clock {
     pub fn until_waiting(&self, count: usize) {
         if let Some(stepped) = &self.stepped {
             drop(stepped.wait_until(|state| state.waiting >= count));
+        }
+    }
+
+    /// Note a deadline started on it: for a test that steps it only once
+    /// what the deadline times is under way.
+    pub(crate) fn note_deadline(&self) {
+        if let Some(stepped) = &self.stepped {
+            stepped.lock().deadlines += 1;
+        }
+    }
+
+    /// How many deadlines have been started on it: none on the system's.
+    pub fn deadlines(&self) -> usize {
+        self.stepped
+            .as_ref()
+            .map_or(0, |stepped| stepped.lock().deadlines)
+    }
+
+    /// Once `count` deadlines, or more, have been started on it, however
+    /// long that takes: at once on the system's, which counts none.
+    pub fn until_deadlines(&self, count: usize) {
+        if let Some(stepped) = &self.stepped {
+            drop(stepped.wait_until(|state| state.deadlines >= count));
         }
     }
 }

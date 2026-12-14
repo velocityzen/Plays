@@ -295,6 +295,27 @@ fn a_message_sent_a_byte_at_a_time_takes_no_longer_than_its_deadline() {
     assert_eq!(*stream.get_ref().waits.borrow(), waits);
 }
 
+/// Each deadline started on a clock a test steps is counted on it, so a
+/// test can step it once what that times is under way; one made with no
+/// deadline isn't, nor one on the system's clock.
+#[test]
+fn each_deadline_started_is_counted_on_its_clock() {
+    let clock = Clock::stepped(Instant::now());
+    let mut stream = Deadline::timed_by(std::io::empty(), clock.clone());
+    assert_eq!(clock.deadlines(), 0, "none yet");
+    stream.start(MS);
+    assert_eq!(clock.deadlines(), 1);
+    stream.start_from(clock.now(), MS);
+    let _new = Deadline::timed_by(std::io::empty(), clock.clone());
+    assert_eq!(clock.deadlines(), 2, "each started, and only those");
+    clock.until_deadlines(2);
+
+    let system = Clock::system();
+    Deadline::timed_by(std::io::empty(), system.clone()).start(MS);
+    assert_eq!(system.deadlines(), 0);
+    system.until_deadlines(1);
+}
+
 /// A message whose last byte comes as the deadline does is read whole;
 /// one whose last byte would come a moment after isn't.
 #[test]
