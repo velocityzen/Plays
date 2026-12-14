@@ -21,9 +21,12 @@ fn a_test_waiting_for_a_state_is_woken_as_another_thread_changes_it() {
     let mut looks = 0;
     until(|| {
         looks += 1;
+        // Read before it's told this looked, so the first look can't see
+        // it done.
+        let now = done.load(Ordering::SeqCst);
         looked.store(true, Ordering::SeqCst);
         changed();
-        done.load(Ordering::SeqCst)
+        now
     });
     assert!(done.load(Ordering::SeqCst) && looks > 1);
     changing.join().unwrap();

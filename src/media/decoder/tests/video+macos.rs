@@ -447,6 +447,23 @@ impl Giving {
         }
     }
 
+    /// Take what `decoder` queues till the second decoder's runs are all
+    /// out, as the decode thread does, waiting for the second meanwhile.
+    fn until_twins_out(
+        &self,
+        decoder: &mut VideoDecoder,
+        session: &Session,
+        queued: &mut Vec<i64>,
+    ) {
+        while decoder.runs.iter().any(|run| run.twin) {
+            let seen = self.seen(decoder);
+            let moved = decoder.pump(session);
+            if take_queued(decoder, session.shared, queued) == 0 && !moved {
+                self.wait(seen);
+            }
+        }
+    }
+
     /// How many changes the second decoder of `decoder` has made, if it
     /// has one, as the decode thread looks at what it has to do.
     fn seen(&self, decoder: &VideoDecoder) -> Option<u64> {
@@ -522,7 +539,12 @@ fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
     giving.give(&mut decoder, &session, &packets[..25], &mut queued);
     assert!(matches!(decoder.twin, Some(Ok(_))), "its first run");
     shared.clock().set_rate(1.0);
-    giving.give(&mut decoder, &session, &packets[25..], &mut queued);
+    // The next keyframe ends the second's run and starts its own; the
+    // second's all out before the rest is given, its own decodes alone,
+    // however long the second takes.
+    giving.give(&mut decoder, &session, &packets[25..26], &mut queued);
+    giving.until_twins_out(&mut decoder, &session, &mut queued);
+    giving.give(&mut decoder, &session, &packets[26..], &mut queued);
     giving.finish(&mut decoder, &session, &mut queued);
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
     assert!(decoder.runs.is_empty());
