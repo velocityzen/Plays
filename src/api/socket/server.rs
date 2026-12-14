@@ -66,11 +66,7 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 /// How many clients may be connected at once, each with two threads: a
 /// script leaking connections takes no more.
-#[cfg(not(test))]
 const MOST_CLIENTS: usize = 64;
-/// As many as a test runs command lines at once, and a few more.
-#[cfg(test)]
-const MOST_CLIENTS: usize = 8;
 
 /// How often the app, quitting, looks whether each client has been sent
 /// all it was told.

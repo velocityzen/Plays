@@ -110,11 +110,20 @@ fn kept_open(at: IpAddr, port: u16, url: &str) -> TcpStream {
 }
 
 /// Whether `open` is closed, not left to wait out the time a kept-open
-/// connection waits: a day in tests, which this would wait on for.
+/// connection waits: asked again, it doesn't answer, where one still
+/// open would at once.
 fn closed_at_once(mut open: TcpStream) -> bool {
+    if write!(open, "HEAD / HTTP/1.1\r\n\r\n").is_err() {
+        return true;
+    }
     let read = open.read(&mut [0; 16]);
     read.as_ref().map_or_else(
-        |err| err.kind() == io::ErrorKind::ConnectionReset,
+        |err| {
+            matches!(
+                err.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+            )
+        },
         |read| *read == 0,
     )
 }

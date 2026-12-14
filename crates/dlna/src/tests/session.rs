@@ -134,12 +134,14 @@ fn a_subscription_being_renewed_as_the_session_ends_is_ended() {
 /// how the session ended still comes, last.
 #[test]
 fn how_a_session_ended_comes_last_however_much_waits_unread() {
-    let (fake, mut session, mut events) = playing(Renderer::Tv);
+    let (fake, _clock, mut session, mut events) = playing(Renderer::Tv);
     for percent in 1..=100 {
         fake.state().volume = percent;
         session.volume().unwrap();
     }
     fake.play_something_else();
+    // Asked where it is at once, as being told how often does.
+    session.poll_every(None);
     // It ends on its polling thread, which is done once it has.
     session.poller.take().unwrap().join().unwrap();
     let heard: Vec<Event> = std::iter::from_fn(|| network::events::wait(&mut events)).collect();

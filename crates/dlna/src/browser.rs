@@ -33,10 +33,7 @@ use crate::ssdp::{self, Advert, GROUP, GROUP_V6, MEDIA_RENDERER, Message};
 
 /// When to search again: soon after the first, as datagrams get lost, then
 /// now and then for what missed both.
-#[cfg(not(test))]
 const SEARCH_AGAIN: Duration = Duration::from_secs(1);
-#[cfg(test)]
-const SEARCH_AGAIN: Duration = Duration::from_millis(100);
 const SEARCH_EVERY: Duration = Duration::from_secs(120);
 /// How long renderers may wait to answer a search, in seconds.
 const SEARCH_WAIT: u32 = 2;
@@ -44,11 +41,9 @@ const SEARCH_WAIT: u32 = 2;
 /// of over IPv4 as the same renderer: as long as it may wait to answer
 /// both searches, sent at once, and a little longer.
 const BOTH_WITHIN: Duration = Duration::from_secs(SEARCH_WAIT as u64 + 3);
-/// How often the threads look up.
-#[cfg(not(test))]
+/// How often the threads look up: the browsing thread on the browser's
+/// clock, those hearing datagrams on the system's.
 const TICK: Duration = Duration::from_millis(250);
-#[cfg(test)]
-const TICK: Duration = Duration::from_millis(10);
 
 /// The most renderers kept: past it, the one heard from longest ago makes
 /// room for a new one, so adverts sent without end can't keep out a

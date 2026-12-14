@@ -59,6 +59,31 @@ slow_sleep(shared);
     assert_eq!(found(text), []);
 }
 
+/// A wait given no time is none, as it goes on at once; one given a time
+/// worked out from none, or none as well as a time, is one, as is one
+/// whose time is on a line after it.
+#[test]
+fn a_wait_given_no_time_isnt_a_timer() {
+    let text = "\
+let guard = wait_timeout(&changed, lock(&mutex), Duration::ZERO);
+let heard = heard.recv_timeout(std::time::Duration::ZERO);
+let heard = heard.recv_timeout(Duration::ZERO.max(left));
+let heard = heard.recv_timeout(Duration::from_millis(1));
+let guard = wait_timeout(&changed, lock(&mutex, Duration::ZERO), left);
+let guard = wait_timeout(&changed, guard,
+    Duration::ZERO);
+";
+    assert_eq!(
+        found(text),
+        [
+            (3, Kind::Timeout),
+            (4, Kind::Timeout),
+            (5, Kind::Timeout),
+            (6, Kind::Timeout)
+        ]
+    );
+}
+
 #[test]
 fn a_timer_written_in_a_string_or_a_comment_is_none() {
     let text = r##"

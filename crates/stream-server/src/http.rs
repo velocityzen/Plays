@@ -26,25 +26,15 @@ use network::sync::{Changing, Watched};
 use crate::job::Chunks;
 
 /// How long a kept-open connection waits for its next request, head and
-/// all: one sent a byte at a time takes no longer. A day in tests, which
-/// step a clock of their own past it, so none runs out as they wait.
-#[cfg(not(test))]
+/// all: one sent a byte at a time takes no longer.
 pub(crate) const IDLE: Duration = Duration::from_secs(30);
-#[cfg(test)]
-pub(crate) const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How many connections are served at once; more are closed as they come.
-#[cfg(not(test))]
 pub(crate) const MAX_CONNECTIONS: usize = 64;
-#[cfg(test)]
-pub(crate) const MAX_CONNECTIONS: usize = 4;
 /// How many of them one device may have: as many as a player opens at
 /// once, for the playlist, a segment or two ahead, and subtitles, but not
 /// so many that one, another app on a TV or a player gone wrong, keeps
 /// out the devices of other casts.
-#[cfg(not(test))]
 pub(crate) const MAX_PER_PEER: usize = 8;
-#[cfg(test)]
-pub(crate) const MAX_PER_PEER: usize = 2;
 /// How long to wait after taking a connection failed, as it does while
 /// the app is out of file descriptors, before trying again.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);

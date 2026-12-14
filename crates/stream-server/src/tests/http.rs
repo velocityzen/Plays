@@ -303,8 +303,10 @@ fn a_head_sent_a_byte_at_a_time_takes_no_longer_than_a_whole_one_may() {
     let mut slow = taken(address, &connections, 1);
     trickle(&mut slow, head, &clock, IDLE / 100);
     clock.step(IDLE - IDLE / 100 * head.len() as u32);
-    // Woken by the next, past its time.
+    // Woken by the next, past its time, and told no more comes: one that
+    // still took it would answer what it has, at once.
     slow.write_all(b"a").unwrap();
+    slow.shutdown(Shutdown::Write).unwrap();
     assert!(closed(&mut slow), "closed once its time is over");
 }
 

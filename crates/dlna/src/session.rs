@@ -27,19 +27,13 @@ use crate::media::{self, Media, Position, Status, TransportState, Volume};
 use crate::soap::{self, Answer, Fault};
 use crate::xml::Element;
 
-/// How often to ask where it is, and how long it has to say. A test asks
-/// more often, and waits for the answer longer than any test runs, so one
-/// it holds isn't given up on.
-#[cfg(not(test))]
+/// How often to ask where it is, on the session's clock, and how long it
+/// has to say, on the system's: a test that holds an answer lets it go
+/// within that.
 pub(crate) const POLL: Duration = Duration::from_secs(1);
-#[cfg(not(test))]
 const POLL_ANSWER: Duration = Duration::from_secs(3);
-#[cfg(test)]
-pub(crate) const POLL: Duration = Duration::from_millis(50);
-#[cfg(test)]
-const POLL_ANSWER: Duration = Duration::from_secs(3600);
 /// How many polls in a row may go unanswered before it's taken to be gone.
-const GONE_AFTER: u32 = 3;
+pub(crate) const GONE_AFTER: u32 = 3;
 /// Without events for the volume, how many polls go between asking it.
 const VOLUME_EVERY: u32 = 5;
 /// Polled more often than `POLL`, as for a picture following its sound,
@@ -55,12 +49,10 @@ const SHORTEST_SUBSCRIPTION: Duration = Duration::from_secs(30);
 const LONGEST_SUBSCRIPTION: Duration = Duration::from_secs(3600);
 /// How long an event or an unsubscribing has.
 const BRIEF: Duration = Duration::from_secs(2);
-/// How often the events listener looks for one: a renderer waits up to
-/// this for its event to be taken. Told to stop, it does at once.
-#[cfg(not(test))]
+/// How often the events listener looks for one, on the system's clock: a
+/// renderer waits up to this for its event to be taken. Told to stop, it
+/// does at once.
 const TICK: Duration = Duration::from_millis(50);
-#[cfg(test)]
-const TICK: Duration = Duration::from_millis(1);
 
 /// What a session says as it goes.
 #[derive(Clone, PartialEq, Debug)]

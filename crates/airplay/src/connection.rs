@@ -15,12 +15,8 @@ use crate::pairing::{Credentials, Setup, Verify};
 
 /// How long each address has to take the connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long a receiver has to answer a request (less in tests, which wait
-/// it out).
-#[cfg(not(test))]
+/// How long a receiver has to answer a request.
 pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(test)]
-pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 const USER_AGENT: &str = "AirPlay/550.10";
 
 /// A connection, plain or encrypted: over TCP, but in tests. Reads from

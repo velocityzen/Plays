@@ -176,15 +176,52 @@ fn sleeps(code: &str) -> usize {
 }
 
 /// A call to a name ending in `timeout`, given a time: `recv_timeout(…)`,
-/// `set_read_timeout(…)`; not `read_timeout()`, which reads one.
+/// `set_read_timeout(…)`; not `read_timeout()`, which reads one, nor one
+/// given `Duration::ZERO`, which waits for no time.
 fn timeouts(code: &str) -> usize {
     code.match_indices("timeout(")
         .filter(|&(at, found)| {
             let start = code[..at].trim_end_matches(is_ident).len();
-            let given = !code[at + found.len()..].starts_with(')');
-            given && !code[..start].trim_end().ends_with("fn")
+            let rest = &code[at + found.len()..];
+            let given = !rest.starts_with(')');
+            let zero = arguments(rest).any(|argument| {
+                argument == "Duration::ZERO" || argument.ends_with("::Duration::ZERO")
+            });
+            given && !zero && !code[..start].trim_end().ends_with("fn")
         })
         .count()
+}
+
+/// The arguments of a call whose `(` is just before `rest`, each trimmed:
+/// those up to its `)`, or to the line's end where it goes on past it.
+fn arguments(rest: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0usize;
+    let end = rest
+        .char_indices()
+        .find(|&(_, c)| match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                false
+            }
+            ')' | ']' | '}' if depth == 0 => true,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                false
+            }
+            _ => false,
+        })
+        .map_or(rest.len(), |(at, _)| at);
+    let mut depth = 0usize;
+    rest[..end]
+        .split(move |c| {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            c == ',' && depth == 0
+        })
+        .map(str::trim)
 }
 
 /// The clock read and compared: `Instant::now() < deadline`,

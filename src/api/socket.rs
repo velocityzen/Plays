@@ -51,10 +51,7 @@ const LOCK: &str = "plays.lock";
 /// no longer than taking or removing the socket takes, but for one
 /// stopped as it did, a `plays FILE` suspended with Ctrl-Z, say. Quitting,
 /// or turning control from the command line on, waits no longer.
-#[cfg(not(test))]
 const LOCK_WAIT: Duration = Duration::from_secs(2);
-#[cfg(test)]
-const LOCK_WAIT: Duration = Duration::from_millis(500);
 
 /// How often to try `LOCK` again while another holds it.
 const LOCK_POLL: Duration = Duration::from_millis(10);

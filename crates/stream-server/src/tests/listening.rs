@@ -157,9 +157,19 @@ fn a_place_lets_go_of_devices_cast_to_elsewhere() {
             device: this,
         },
     ]);
+    // Asked, it doesn't answer, where one still open would at once.
     let closed = |open: &mut TcpStream| {
+        if std::io::Write::write_all(open, b"HEAD / HTTP/1.1\r\n\r\n").is_err() {
+            return true;
+        }
         let read = std::io::Read::read(open, &mut [0; 1]);
-        matches!(read, Ok(0)) || read.is_err_and(|err| err.kind() == io::ErrorKind::ConnectionReset)
+        matches!(read, Ok(0))
+            || read.is_err_and(|err| {
+                matches!(
+                    err.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                )
+            })
     };
     assert!(closed(&mut at_first), "cast to elsewhere there");
     // Open, with nothing to read yet.
