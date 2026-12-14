@@ -36,6 +36,22 @@ const NOT_RUN: [(&str, &str); 3] = [
     ),
 ];
 
+/// What a file opened can tell as well as `opened`: the subtitle file
+/// beside it, picked once the file is known, turned on. A look made as
+/// the command is done, before that pick, tells these apart, after
+/// `opened`; a look after it tells `opened` alone, with them on.
+const PICKED_ONCE_OPENED: [&str; 2] = ["block.playback.track_changed", "block.subtitles.on"];
+
+/// What `spec` was `heard` telling that it says it does, or that it may:
+/// those it tells as a file it opens has its subtitles picked
+/// (`PICKED_ONCE_OPENED`).
+fn said<'a>(spec: &Spec, heard: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
+    let opened = heard.contains("block.playback.opened");
+    (heard.iter().copied())
+        .filter(|kind| !opened || !PICKED_ONCE_OPENED.contains(kind) || spec.tells.contains(kind))
+        .collect()
+}
+
 /// Whether the command `id` telling `kind` can be heard here.
 fn heard_here(id: &str, kind: &str) -> bool {
     !NOT_HEARD
@@ -792,6 +808,7 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
         }
         let (heard, mut failed) = hear(spec, &settings, &tv.id, cx);
         wrong.append(&mut failed);
+        let heard = said(spec, &heard);
         let declared: BTreeSet<&str> = spec
             .tells
             .iter()
@@ -806,6 +823,27 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_file_opened_may_tell_its_subtitles_picked_and_only_then() {
+    let spec = |id| all().find(|spec| spec.id == id).unwrap();
+    let picked = PICKED_ONCE_OPENED;
+    // Told as well as opened, they're not what it says it tells.
+    let opening = spec("app.playback.previous_file");
+    let heard = BTreeSet::from(["block.playback.opened", picked[0], picked[1]]);
+    assert_eq!(
+        said(opening, &heard),
+        BTreeSet::from(["block.playback.opened"])
+    );
+    // With no file opened, they are, so not saying them fails.
+    let pausing = spec("block.playback.pause");
+    let heard = BTreeSet::from([picked[0], picked[1]]);
+    assert_eq!(said(pausing, &heard), heard);
+    // Said, they're kept, a file opened or not.
+    let on = spec("block.subtitles.on");
+    let heard = BTreeSet::from(["block.playback.opened", picked[1]]);
+    assert_eq!(said(on, &heard), heard);
 }
 
 macro_rules! namespaces {
