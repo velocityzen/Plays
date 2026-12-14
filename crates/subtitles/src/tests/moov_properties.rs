@@ -9,9 +9,11 @@ use crate::testing::{Placed, mov_text_entry, mov_text_mp4_on, mov_text_sample};
 /// A timed text track's region on a picture of any size.
 #[hegel::composite]
 fn placed(tc: &TestCase) -> Placed {
-    let side = || gs::integers::<u32>().min_value(1).max_value(8000);
-    let at = || gs::integers::<i32>().min_value(-2000).max_value(2000);
-    let length = || gs::integers::<i32>().min_value(0).max_value(8000);
+    // As far as a header's 16.16 numbers hold: its size unsigned, its
+    // place either way.
+    let side = || gs::integers::<u32>().min_value(1).max_value(0xFFFF);
+    let at = || gs::integers::<i32>().min_value(-0x8000).max_value(0x7FFF);
+    let length = || gs::integers::<i32>().min_value(0).max_value(0xFFFF);
     (
         (tc.draw(side()), tc.draw(side())),
         [
