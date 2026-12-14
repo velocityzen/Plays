@@ -60,6 +60,50 @@ slow_sleep(shared);
 }
 
 #[test]
+fn a_timer_written_in_a_string_or_a_comment_is_none() {
+    let text = r##"
+let script = "plays.sleep(1) plays.wait(1)";
+let lua = r#"
+    plays.sleep(2)
+    print("stepped")
+"#;
+let bytes = b"sleep(3)"; let raw = br"sleep(4)";
+/* sleep(5)
+   /* recv_timeout(6) */ Instant::now() < deadline */
+let quote = '"'; thread::sleep(WAIT);
+let escaped = '\''; let lifetime: &'static str = "sleep(7)";
+let url = "http://example.com"; // and sleep(8)
+"##;
+    assert_eq!(found(text), [(10, Kind::Sleep)]);
+}
+
+#[test]
+fn a_string_left_open_or_a_comment_ends_with_the_file() {
+    assert_eq!(found("let a = \"sleep(1)"), []);
+    assert_eq!(found("let a = r#\"sleep(1)\""), []);
+    assert_eq!(found("/* sleep(1)"), []);
+    assert_eq!(found("let a = '\\"), []);
+    assert_eq!(found("sleep(1); let a = '"), [(1, Kind::Sleep)]);
+}
+
+#[test]
+fn code_after_a_string_or_a_character_is_read_again() {
+    assert_eq!(found(r#"let a = "\""; sleep(1)"#), [(1, Kind::Sleep)]);
+    assert_eq!(found(r#"let a = r"C:\"; sleep(1)"#), [(1, Kind::Sleep)]);
+    assert_eq!(
+        found(r##"let a = r#"a "b" c"#; sleep(1)"##),
+        [(1, Kind::Sleep)]
+    );
+    assert_eq!(found("let a = '\\''; sleep(1)"), [(1, Kind::Sleep)]);
+    assert_eq!(
+        found("fn a<'a>(b: &'a str) { sleep(1) }"),
+        [(1, Kind::Sleep)]
+    );
+    assert_eq!(found("/* a /* b */ c */ sleep(1)"), [(1, Kind::Sleep)]);
+    assert_eq!(found("bar(\"x\"); sleep(1)"), [(1, Kind::Sleep)]);
+}
+
+#[test]
 fn tests_code_is_in_tests_and_testing_folders_testing_and_fake_files() {
     for path in [
         "src/media/tests/player.rs",

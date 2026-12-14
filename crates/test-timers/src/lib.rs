@@ -33,11 +33,12 @@ pub struct Timer {
     pub kind: Kind,
 }
 
-/// The timers in a file's text, in order. Comments have none.
+/// The timers in a file's text, in order. Comments and the text of
+/// strings have none: a test script's `plays.sleep(1)` in a string isn't
+/// this test's.
 pub fn timers(text: &str) -> Vec<Timer> {
     let mut found = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let code = code(line);
+    for (index, code) in blanked(text).lines().enumerate() {
         let kinds = [
             (Kind::Sleep, sleeps(code)),
             (Kind::Elapsed, code.matches(".elapsed()").count()),
@@ -54,18 +55,104 @@ pub fn timers(text: &str) -> Vec<Timer> {
     found
 }
 
-/// A line without its comment: from the first `//` that doesn't follow a
-/// `:`, as a URL's does.
-fn code(line: &str) -> &str {
-    let mut from = 0;
-    while let Some(at) = line[from..].find("//") {
-        let at = from + at;
-        if !line[..at].ends_with(':') {
-            return &line[..at];
-        }
-        from = at + 2;
+/// `text` with its comments, strings and characters made spaces, so that
+/// only code is left, on the lines it was on.
+fn blanked(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut code = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let after = chars.get(at + 1).copied();
+        let follows_name = at > 0 && is_ident(chars[at - 1]);
+        let end = match chars[at] {
+            '/' if after == Some('/') => Some(line_end(&chars, at)),
+            '/' if after == Some('*') => Some(comment_end(&chars, at)),
+            '"' => Some(string_end(&chars, at + 1, None)),
+            '\'' => character_end(&chars, at),
+            'b' | 'c' | 'r' if !follows_name => {
+                raw_string(&chars, at).map(|(from, hashes)| string_end(&chars, from, Some(hashes)))
+            }
+            _ => None,
+        };
+        let Some(end) = end else {
+            code.push(chars[at]);
+            at += 1;
+            continue;
+        };
+        let end = end.min(chars.len());
+        let blank = |&c: &char| if c == '\n' { c } else { ' ' };
+        code.extend(chars[at..end].iter().map(blank));
+        at = end;
     }
-    line
+    code
+}
+
+/// Where the `//` comment at `at` ends: at its line's end.
+fn line_end(chars: &[char], at: usize) -> usize {
+    (at..chars.len())
+        .find(|&end| chars[end] == '\n')
+        .unwrap_or(chars.len())
+}
+
+/// Past the end of the `/* */` comment at `at`, and those in it.
+fn comment_end(chars: &[char], at: usize) -> usize {
+    let (mut depth, mut end) = (0, at);
+    while end + 1 < chars.len() {
+        match (chars[end], chars[end + 1]) {
+            ('/', '*') => depth += 1,
+            ('*', '/') => depth -= 1,
+            _ => {
+                end += 1;
+                continue;
+            }
+        }
+        end += 2;
+        if depth == 0 {
+            return end;
+        }
+    }
+    chars.len()
+}
+
+/// Where the text of a raw string opening at `at` starts, as `r#"`,
+/// `br"` or `cr"`, and how many `#` close it; none where there's none.
+fn raw_string(chars: &[char], at: usize) -> Option<(usize, usize)> {
+    let mut from = at + usize::from(chars[at] != 'r');
+    if chars.get(from) != Some(&'r') {
+        return None;
+    }
+    from += 1;
+    let hashes = chars[from..].iter().take_while(|&&c| c == '#').count();
+    from += hashes;
+    (chars.get(from) == Some(&'"')).then_some((from + 1, hashes))
+}
+
+/// Past the `"` that ends a string whose text starts at `from`: a raw
+/// one's, with as many `#` as it opened with, `raw`, after it; another's
+/// not escaped with `\\`.
+fn string_end(chars: &[char], from: usize, raw: Option<usize>) -> usize {
+    let mut end = from;
+    while end < chars.len() {
+        match (chars[end], raw) {
+            ('\\', None) => end += 2,
+            ('"', None) => return end + 1,
+            ('"', Some(hashes)) if chars[end + 1..].starts_with(&vec!['#'; hashes]) => {
+                return end + 1 + hashes;
+            }
+            _ => end += 1,
+        }
+    }
+    chars.len()
+}
+
+/// Past the character at `at`, as `'"'` or `'\\''`; none for a lifetime,
+/// as `'a`.
+fn character_end(chars: &[char], at: usize) -> Option<usize> {
+    if chars.get(at + 1) == Some(&'\\') {
+        let close = (at + 3..chars.len()).find(|&end| chars[end] == '\'')?;
+        return Some(close + 1);
+    }
+    (chars.get(at + 2) == Some(&'\'')).then_some(at + 3)
 }
 
 fn is_ident(c: char) -> bool {
