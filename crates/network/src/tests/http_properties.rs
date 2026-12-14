@@ -31,23 +31,38 @@ fn head(tc: &TestCase) -> Head {
     }
 }
 
-/// `head` and `body` as they'd come: with its length, or in chunks of
-/// the sizes given, over and over; its lines ending in CRLF or LF.
-fn framed(head: &Head, body: &[u8], chunks: Option<&[usize]>, crlf: bool) -> (Head, Vec<u8>) {
+/// How a body's end is told.
+enum Framing {
+    /// By its length.
+    Length,
+    /// By chunks of the sizes given, over and over.
+    Chunked(Vec<usize>),
+    /// By the end of the stream.
+    ToEnd,
+}
+
+/// `head` and `body` as they'd come, framed as said; its lines ending in
+/// CRLF or LF.
+fn framed(head: &Head, body: &[u8], framing: &Framing, crlf: bool) -> (Head, Vec<u8>) {
     let end = if crlf { "\r\n" } else { "\n" };
     let mut head = head.clone();
-    head.headers.push(match chunks {
-        Some(_) => ("Transfer-Encoding".into(), "chunked".into()),
-        None => ("Content-Length".into(), body.len().to_string()),
-    });
+    match framing {
+        Framing::Length => head
+            .headers
+            .push(("Content-Length".into(), body.len().to_string())),
+        Framing::Chunked(_) => head
+            .headers
+            .push(("Transfer-Encoding".into(), "chunked".into())),
+        Framing::ToEnd => {}
+    }
     let mut wire = format!("{}{end}", head.start);
     for (name, value) in &head.headers {
         wire.push_str(&format!("{name}: {value}{end}"));
     }
     wire.push_str(end);
     let mut wire = wire.into_bytes();
-    match chunks {
-        Some(sizes) => {
+    match framing {
+        Framing::Chunked(sizes) => {
             let mut rest = body;
             for size in sizes.iter().cycle() {
                 if rest.is_empty() {
@@ -61,7 +76,7 @@ fn framed(head: &Head, body: &[u8], chunks: Option<&[usize]>, crlf: bool) -> (He
             }
             wire.extend(format!("0{end}{end}").bytes());
         }
-        None => wire.extend(body),
+        Framing::Length | Framing::ToEnd => wire.extend(body),
     }
     (head, wire)
 }
@@ -85,35 +100,58 @@ fn a_head_is_its_lines_trimmed_whatever_the_text(tc: TestCase) {
 fn a_message_reads_back_as_it_was_sent_however_the_stream_cuts_it(tc: TestCase) {
     let head = tc.draw(head());
     let body = tc.draw(gs::binary().max_size(299));
-    let chunks = tc.draw(gs::optional(
-        gs::vecs(gs::integers::<usize>().min_value(1).max_value(63))
-            .min_size(1)
-            .max_size(5),
-    ));
+    let framing = match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => Framing::Length,
+        1 => Framing::Chunked(
+            tc.draw(
+                gs::vecs(gs::integers::<usize>().min_value(1).max_value(63))
+                    .min_size(1)
+                    .max_size(5),
+            ),
+        ),
+        _ => Framing::ToEnd,
+    };
+    let to_end = tc.draw(gs::booleans());
+    // A body that doesn't say how long it is is read to the end of the
+    // stream only when asked; else it's empty, and what follows the head
+    // is the next message.
+    let body = if matches!(framing, Framing::ToEnd) && !to_end {
+        Vec::new()
+    } else {
+        body
+    };
     let crlf = tc.draw(gs::booleans());
     let steps = tc.draw(
         gs::vecs(gs::integers::<usize>().min_value(1).max_value(39))
             .min_size(1)
             .max_size(5),
     );
-    let (head, wire) = framed(&head, &body, chunks.as_deref(), crlf);
+    let (head, wire) = framed(&head, &body, &framing, crlf);
     let mut stream = Pieces {
         bytes: &wire,
         steps,
         next: 0,
     };
     let mut reader = Reader::default();
-    let message = reader.read(&mut stream, false).unwrap().unwrap();
+    let message = reader.read(&mut stream, to_end).unwrap().unwrap();
     assert_eq!(message, Message { head, body });
-    assert_eq!(reader.read(&mut stream, false).unwrap(), None);
+    assert_eq!(reader.read(&mut stream, to_end).unwrap(), None);
 }
 
 #[hegel::test]
 fn a_body_past_the_most_is_refused_before_it_is_read(tc: TestCase) {
-    // Just past the most, past it as far as a number goes, and past what
-    // a number can be.
-    let past = MAX_BODY as u128 + 1;
+    let chunks = tc.draw(gs::optional(
+        gs::vecs(gs::integers::<usize>().min_value(1).max_value(99)).max_size(3),
+    ));
+    // Just past the most with the chunks before it, while short of the
+    // most alone; past it as far as a number goes; and past what a number
+    // can be.
+    let before = chunks.iter().flatten().sum::<usize>();
+    let past = (MAX_BODY - before) as u128 + 1;
     let length = tc.draw(hegel::one_of!(
+        gs::integers::<u128>()
+            .min_value(past)
+            .max_value(MAX_BODY as u128 + 1),
         gs::integers::<u128>()
             .min_value(past)
             .max_value(2 * MAX_BODY as u128),
@@ -121,9 +159,6 @@ fn a_body_past_the_most_is_refused_before_it_is_read(tc: TestCase) {
             .min_value(past)
             .max_value(u128::from(u64::MAX)),
         gs::integers::<u128>().min_value(u128::from(u64::MAX)),
-    ));
-    let chunks = tc.draw(gs::optional(
-        gs::vecs(gs::integers::<usize>().min_value(1).max_value(99)).max_size(3),
     ));
     // The stream ends where the body would start, so reading it would
     // end the stream instead.
