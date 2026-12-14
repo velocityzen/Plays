@@ -57,9 +57,10 @@ impl Element {
                         element.text.push_str(&text.xml10_content());
                     }
                 }
+                // Its line breaks read as line feeds, as in text.
                 Event::CData(data) => {
                     if let Some(element) = open.last_mut() {
-                        element.text.push_str(&data.into_inner());
+                        element.text.push_str(&data.xml10_content());
                     }
                 }
                 Event::GeneralRef(reference) => {

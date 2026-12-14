@@ -95,14 +95,18 @@ fn tree(tc: &TestCase, depth: usize) -> (Element, String) {
     };
     let mut inside = String::new();
     for i in 0..=children {
-        // XML reads a carriage return in text as a line feed.
-        let text = tc.draw(gs::text().max_size(8).exclude_characters("\r"));
+        let text = tc.draw(gs::text().max_size(8));
         if !text.contains("]]>") && tc.draw(gs::booleans()) {
             inside.push_str(&format!("<![CDATA[{text}]]>"));
+            // XML reads a line break as a line feed, in CDATA too.
+            element
+                .text
+                .push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
         } else {
+            // A carriage return is written as a reference, so it stays.
             inside.push_str(&escape(&text));
+            element.text.push_str(&text);
         }
-        element.text.push_str(&text);
         if i < children {
             let (child, child_written) = tree(tc, depth - 1);
             inside.push_str(&child_written);
