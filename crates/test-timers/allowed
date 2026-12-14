@@ -2,4 +2,3 @@
 # it has. A count only goes down, and a line goes once its file has none.
 # crates/test-timers/src/lib.rs says what a timer is.
 crates/stream-server/src/tests/sync.rs 1
-src/media/tests/mod.rs 3

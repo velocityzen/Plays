@@ -3601,6 +3601,8 @@ pub(crate) mod http {
         }
         let path = request.split_whitespace().nth(1).unwrap_or("/");
         asked.lock().unwrap().push(path.to_owned());
+        // A test waiting for it to be asked for looks again.
+        crate::testing::changed();
         if hold.holds(path) {
             // Till the client goes.
             let _ = reader.read(&mut [0; 1]);
@@ -3773,7 +3775,7 @@ fn plays_and_seeks_hls() {
 #[test]
 fn treats_playlists_without_an_end_as_live() {
     let dir = stream_media();
-    let (addr, asked) = http::serve_noting(dir, None);
+    let addr = http::serve(dir, None);
     let source = Source::parse_url(&format!("http://{addr}/hls/live.m3u8")).unwrap();
     let mut player = Player::open(source, None, options(true, false));
     until(|| {
@@ -3786,34 +3788,52 @@ fn treats_playlists_without_an_end_as_live() {
     let before = player.position();
     player.seek(before + 30.0);
     assert!(player.position() < before + 1.0);
-    // Closing must not wait for the playlist to be reloaded: closed just
-    // after it was, the next time is a second away, and it takes not much
-    // longer than closing one not live does here.
-    let vod = Source::parse_url(&format!("http://{addr}/hls/vod.m3u8")).unwrap();
-    let mut not_live = Player::open(vod, None, options(true, false));
-    until(|| {
-        not_live.tick();
-        not_live.frame_pts().is_some()
-    });
-    let start = Instant::now();
-    drop(not_live);
-    let usual = start.elapsed();
-    let reloads = || {
-        let asked = asked.lock().unwrap();
-        asked
-            .iter()
-            .filter(|path| path.ends_with("live.m3u8"))
-            .count()
-    };
-    let loaded = reloads();
-    until(|| reloads() > loaded);
-    let start = Instant::now();
-    drop(player);
-    let took = start.elapsed();
-    assert!(
-        took < usual + Duration::from_millis(500),
-        "closed in {took:?}, {usual:?} not live"
+}
+
+/// A live playlist whose last segment lasts an hour, so it's loaded again
+/// an hour after it was. Two empty segments end it. The first may be asked
+/// for as the one before it opens, to have it ready; the second only once
+/// all before it has been read, and nothing more is read till the playlist
+/// is.
+const LIVE_FOR_AN_HOUR: &str = "#EXTM3U
+#EXT-X-TARGETDURATION:3600
+#EXT-X-MEDIA-SEQUENCE:0
+#EXTINF:4,
+stream.ts
+#EXTINF:1,
+empty.ts
+#EXTINF:3600,
+last.ts
+";
+
+/// Closing a live stream doesn't wait for its playlist to be loaded again.
+/// If it did, this would hang for an hour.
+#[test]
+fn closing_a_live_stream_doesnt_wait_for_its_playlist() {
+    let stream = in_own_folder(
+        &stream_media().join("stream.ts"),
+        "closing_a_live_stream_doesnt_wait_for_its_playlist",
+        &[
+            ("live.m3u8", LIVE_FOR_AN_HOUR),
+            ("empty.ts", ""),
+            ("last.ts", ""),
+        ],
     );
+    let (addr, asked) = http::serve_noting(stream.parent().unwrap().to_owned(), None);
+    let source = Source::parse_url(&format!("http://{addr}/live.m3u8")).unwrap();
+    let mut player = Player::open(source, None, options(true, false));
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some()
+    });
+    assert!(player.is_live());
+    // All of it read, it waits for the playlist.
+    until(|| asked.lock().unwrap().iter().any(|path| path == "/last.ts"));
+    // Each of its threads holds what it shares with them, and with that
+    // the frames it keeps, which go once the last of them has ended.
+    let kept = Arc::downgrade(player.shared().cache());
+    drop(player);
+    until(|| kept.strong_count() == 0);
 }
 
 #[test]
@@ -3918,8 +3938,8 @@ fn closing_aborts_a_hanging_connection() {
     let mut request = [0u8; 4096];
     assert!(connection.read(&mut request).unwrap() > 0);
 
+    let given_up = player.shared().stops_interrupting();
     drop(player);
-    let start = Instant::now();
     // The connection is closed (read returns 0) once FFmpeg gives up.
     let closed = loop {
         match connection.read(&mut request) {
@@ -3929,7 +3949,9 @@ fn closing_aborts_a_hanging_connection() {
         }
     };
     assert!(closed, "the connection was left open");
-    assert!(start.elapsed() < Duration::from_secs(2));
+    // It gave up as it was told to. Its reads also time out, after 15
+    // seconds of nothing, and that would close it too.
+    assert!(given_up() >= 1, "the read wasn't told to give up");
 }
 
 /// Screenshots decode the frame shown again, at full size whatever the

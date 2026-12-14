@@ -211,6 +211,10 @@ pub struct Shared {
     /// for a seek, for tests.
     #[cfg(test)]
     seeks_interrupting: AtomicUsize,
+    /// How many times one was told to give up as the player went away,
+    /// for tests: kept by a test once the player's gone.
+    #[cfg(test)]
+    stops_interrupting: Arc<AtomicUsize>,
     /// How making its pictures goes, for tests.
     #[cfg(test)]
     converting: Mutex<Converting>,
@@ -338,6 +342,8 @@ impl Shared {
             taking: Mutex::new(Vec::new()),
             #[cfg(test)]
             seeks_interrupting: AtomicUsize::new(0),
+            #[cfg(test)]
+            stops_interrupting: Arc::default(),
             #[cfg(test)]
             converting: Mutex::default(),
             #[cfg(test)]
@@ -996,11 +1002,17 @@ impl Shared {
     /// Whether a read waiting on the network should give up: the player
     /// went away, or a seek waits.
     pub(super) fn interrupted(&self) -> bool {
+        if self.stopped() {
+            #[cfg(test)]
+            self.stops_interrupting.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        let seek_waits = self.seek_waits.load(Ordering::Relaxed);
         #[cfg(test)]
-        if self.seek_waits.load(Ordering::Relaxed) {
+        if seek_waits {
             self.seeks_interrupting.fetch_add(1, Ordering::Relaxed);
         }
-        self.stopped() || self.seek_waits.load(Ordering::Relaxed)
+        seek_waits
     }
 
     /// How many times a read waiting on the network was told to give up
@@ -1008,6 +1020,15 @@ impl Shared {
     #[cfg(test)]
     pub fn seeks_interrupting(&self) -> usize {
         self.seeks_interrupting.load(Ordering::Relaxed)
+    }
+
+    /// How many times a read waiting on the network was told to give up
+    /// as the player went away, when asked: for a test, which asks once
+    /// the player's gone.
+    #[cfg(test)]
+    pub fn stops_interrupting(&self) -> impl Fn() -> usize + use<> {
+        let stops = self.stops_interrupting.clone();
+        move || stops.load(Ordering::Relaxed)
     }
 
     /// Note a seek waiting for the demux thread, or taken.
