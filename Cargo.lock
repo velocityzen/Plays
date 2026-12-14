@@ -5112,6 +5112,7 @@ dependencies = [
  "objc2-io-bluetooth",
  "objc2-quartz-core",
  "parking_lot",
+ "parking_lot_core",
  "plist",
  "png",
  "pulldown-cmark",

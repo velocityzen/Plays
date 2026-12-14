@@ -139,10 +139,10 @@ pub(in crate::media) fn first_frame(
             ..options(false, false)
         },
     );
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     player.frame().unwrap()
 }
 
@@ -815,16 +815,16 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
                     ..options(false, false)
                 },
             );
-            assert!(wait_until(Duration::from_secs(10), || {
+            until(|| {
                 player.tick();
                 player.duration().is_some()
-            }));
+            });
             let time = (player.duration().unwrap() * share).round();
             player.seek(time);
-            assert!(wait_until(Duration::from_secs(30), || {
+            until(|| {
                 player.tick();
                 player.frame_pts().is_some_and(|pts| pts >= time - 1.0)
-            }));
+            });
             // Software frames are surfaces too: these are the GPU's.
             let decoded_on = player.info().unwrap().hardware;
             assert_eq!(

@@ -1,5 +1,4 @@
-use std::sync::{Arc, mpsc};
-use std::thread;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
@@ -10,18 +9,10 @@ use super::*;
 fn the_mixer_never_waits_for_the_clock() {
     let clock = Arc::new(Clock::new());
     clock.start();
-    let held = clock.inner.lock();
-    let (done, nudged) = mpsc::channel();
-    thread::spawn({
-        let clock = clock.clone();
-        move || {
-            clock.sync(5.0, Instant::now());
-            done.send(clock.try_now()).unwrap();
-        }
+    let now = crate::media::tests::read_while_held(&clock.inner, || {
+        clock.sync(5.0, Instant::now());
+        clock.try_now()
     });
-    let now = nudged.recv_timeout(Duration::from_secs(10));
-    drop(held);
-    let now = now.expect("waited for the clock");
     assert_eq!(now, None, "no time to tell while it's held");
     assert!(clock.now() < 1.0, "the nudge it skipped");
     clock.sync(5.0, Instant::now());

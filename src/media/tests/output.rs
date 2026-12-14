@@ -125,10 +125,7 @@ fn a_speaker_going_away_is_heard_and_one_let_go_is_not() {
     // On the event connection too, which the session's end comes by.
     assert!(speaker.wait_for(|state| { !state.packets.is_empty() && state.event_reply.is_some() }));
     speaker.end_session();
-    assert_eq!(
-        heard.recv_timeout(Duration::from_secs(5)),
-        Ok(DeviceEvent::Lost)
-    );
+    assert_eq!(heard.recv(), Ok(DeviceEvent::Lost));
 
     let again = FakeReceiver::start(Kind::Speaker);
     let (stream, events) = connect(&again);
@@ -147,10 +144,35 @@ fn a_speaker_going_away_is_heard_and_one_let_go_is_not() {
     assert!(again.wait_for(|state| !state.packets.is_empty()));
     output.play_nowhere();
     assert!(output.playing().is_none());
-    assert!(
-        heard.recv_timeout(Duration::from_millis(500)).is_err(),
+    // Its thread is done with, and what it was told to call with it.
+    assert_eq!(
+        heard.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected),
         "let go, it isn't lost"
     );
+}
+
+/// Played nowhere on a time the test steps, a mixer plays as far as the
+/// test moves that time on, which mixes it then, and no further. Once
+/// its output is gone, the test mixes none of it.
+#[test]
+fn played_nowhere_on_a_time_a_test_steps_it_plays_as_the_test_mixes_it() {
+    let time = Time::stepped(Instant::now());
+    let mixing = mixer(1.0, time.clone());
+    let output = AudioOutput::with_mixer(mixing.clone());
+    let source = playing_in(&mixing, 0.25, 10.0);
+    let queued = || source.queued().1;
+    assert_eq!(queued(), 2.0);
+    // Stepped, but not yet mixed: no thread mixes it.
+    time.step(Duration::from_millis(30));
+    assert_eq!(queued(), 2.0);
+    mixing.mix_driven(Duration::from_millis(30));
+    assert!((queued() - 1.97).abs() < 1e-9, "{} s left", queued());
+
+    drop(output);
+    time.step(Duration::from_millis(30));
+    mixing.mix_driven(Duration::from_millis(30));
+    assert!((queued() - 1.97).abs() < 1e-9, "{} s left", queued());
 }
 
 #[test]

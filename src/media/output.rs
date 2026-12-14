@@ -570,10 +570,10 @@ struct Silent {
 impl Silent {
     fn start(mixer: Arc<Mixer>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        // In a test, on the time of its UI, it plays as far as the test
-        // moves that time on, which mixes it then.
+        // In a test, on the time of its UI or a time the test steps, it
+        // plays as far as the test moves that time on, which mixes it then.
         #[cfg(test)]
-        if matches!(mixer.time(), Time::Executor(_)) {
+        if matches!(mixer.time(), Time::Executor(_) | Time::Stepped(_)) {
             mixer.set_driven(true);
             return Self {
                 stop,

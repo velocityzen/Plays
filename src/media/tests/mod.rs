@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use ffmpeg_next::Rational;
 
-use super::audio::Mixer;
+use super::audio::{Mixer, SOURCE_CHANNELS};
 use super::clock::Time;
 use super::external;
 use super::orientation::Orientation;
@@ -17,7 +17,7 @@ use super::picking::{Picked, Subtitles, Wanted};
 use super::player::{Player, PlayerOptions};
 use super::source::Source;
 use super::tracks::TrackKind;
-use crate::testing::Gate;
+use crate::testing::{Gate, until};
 
 mod limits;
 pub(crate) mod made;
@@ -59,10 +59,7 @@ fn a_decoder_thread_failing_says_so_and_stops_waiting() {
     let path = dir.join(format!("{}.mp4", super::decoder::PANICS_IN_DEMUX));
     std::fs::copy(fixtures.join("clip.mp4"), &path).unwrap();
     let mut player = Player::open(Source::File(path), None, options(true, false));
-    assert!(
-        wait_until(Duration::from_secs(5), || player.error().is_some()),
-        "no error said"
-    );
+    until(|| player.error().is_some());
     assert!(player.is_known(), "it had opened");
     assert!(player.error().unwrap().contains("as the test asked"));
     assert!(!player.is_buffering());
@@ -76,22 +73,23 @@ fn a_decoder_thread_failing_says_so_and_stops_waiting() {
 fn a_player_starts_once_it_moves_and_a_seek_doesnt_take_that_back() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mixer = Mixer::detached(48_000);
+    let (options, time) = stepped_options(true, false);
     let mut player = Player::open(
         Source::File(fixtures.join("clip.mp4")),
         Some(mixer.clone()),
-        options(true, false),
+        options,
     );
     assert!(
         player.is_playing() && !player.has_started(),
         "nothing there yet"
     );
     let moving = |player: &mut Player| {
-        wait_until(Duration::from_secs(5), || {
+        until(|| {
             player.tick();
             !player.is_buffering()
-        })
+        });
     };
-    assert!(moving(&mut player));
+    moving(&mut player);
     assert!(player.has_started());
 
     player.seek(1.0);
@@ -103,11 +101,10 @@ fn a_player_starts_once_it_moves_and_a_seek_doesnt_take_that_back() {
     assert!(!player.has_started());
     player.play();
     assert!(!player.has_started(), "waits for 1 s");
-    assert!(moving(&mut player));
+    moving(&mut player);
     assert!(player.has_started());
     let at = player.position();
-    std::thread::sleep(Duration::from_millis(100));
-    player.tick();
+    step(&mut player, &time, Duration::from_millis(100));
     assert!(
         player.position() > at,
         "moving: {at} s, then {} s",
@@ -116,31 +113,48 @@ fn a_player_starts_once_it_moves_and_a_seek_doesnt_take_that_back() {
 }
 
 /// A paused player with its queues full lets its decode thread sleep,
-/// rather than look for something to do hundreds of times a second.
+/// rather than look for something to do hundreds of times a second: once
+/// paused a while of its own time, it rests.
 #[test]
 fn a_paused_player_lets_its_decoder_sleep() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mixer = Mixer::detached(48_000);
+    let (options, time) = stepped_options(false, false);
     let mut player = Player::open(
         Source::File(fixtures.join("clip.mp4")),
         Some(mixer.clone()),
-        options(false, false),
+        options,
     );
-    assert!(wait_until(Duration::from_secs(5), || {
+    player.rest_after(Duration::from_secs(1), Duration::from_secs(60));
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
-    // The picture and sound queues fill, as soon as the machine lets
-    // them; then there's nothing to do, and half a second passes with
-    // hardly a look. Busy filling them, it looks more.
-    let mut looked = Vec::new();
-    let quiet = wait_until(Duration::from_secs(10), || {
-        let before = player.decoder_waits();
-        std::thread::sleep(Duration::from_millis(500));
-        looked.push(player.decoder_waits() - before);
-        looked.last() <= Some(&5)
     });
-    assert!(quiet, "it looked {looked:?} times in each half second");
+    assert!(!player.is_resting(), "not paused a while yet");
+    // The picture and sound queues fill, however long the machine takes:
+    // nothing more comes of its decoder looking again.
+    loop {
+        let queued = (player.queued().len(), player.shared().queued_audio());
+        player.decoder_looked_again();
+        player.tick();
+        if (player.queued().len(), player.shared().queued_audio()) == queued {
+            break;
+        }
+    }
+    // Then there's nothing to do, and its time moves on, its decoder
+    // looking again at each step.
+    let mut steps = 0;
+    while !player.is_resting() && steps < 30 {
+        time.step(Duration::from_millis(100));
+        player.decoder_looked_again();
+        player.tick();
+        steps += 1;
+    }
+    // A second with nothing to do, from the step its queues were full.
+    assert!(
+        (10..=11).contains(&steps),
+        "rested after {steps} steps of 100 ms"
+    );
 }
 
 /// What a file holds is shared with whatever asks, every frame, not
@@ -154,7 +168,7 @@ fn what_a_file_holds_is_shared_not_copied() {
         Some(Mixer::detached(48_000)),
         options(false, false),
     );
-    assert!(wait_until(Duration::from_secs(5), || player.is_known()));
+    until(|| player.is_known());
     let first = player.info().unwrap();
     assert!(Arc::ptr_eq(&first, &player.info().unwrap()), "copied");
     assert!(player.has_video() && player.has_audio());
@@ -209,27 +223,68 @@ pub(crate) fn grey_hdr10_444(luma: u16, alpha: bool) -> ffmpeg_next::frame::Vide
 }
 
 /// What `read` gives, read while another thread holds `lock`: it mustn't
-/// wait on it, which it's let go of after two seconds for.
+/// wait on it. The lock is let go of once `read` returns, or once a
+/// thread waits on it, which fails.
 pub(super) fn read_while_held<L: Send, T>(
     lock: &parking_lot::Mutex<L>,
     read: impl FnOnce() -> T,
 ) -> T {
     let (held, holding) = std::sync::mpsc::channel();
-    let (read_it, was_read) = std::sync::mpsc::channel::<()>();
+    let read_out = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let holder = scope.spawn(move || {
+        let holder = scope.spawn(|| {
             let guard = lock.lock();
             held.send(()).unwrap();
-            let waited = was_read.recv_timeout(Duration::from_secs(2)).is_err();
+            let waited = loop {
+                if read_out.load(std::sync::atomic::Ordering::Acquire) {
+                    break false;
+                }
+                if waited_on(lock) {
+                    break true;
+                }
+                std::thread::yield_now();
+            };
             drop(guard);
             waited
         });
         holding.recv().unwrap();
         let value = read();
-        let _ = read_it.send(());
+        read_out.store(true, std::sync::atomic::Ordering::Release);
         assert!(!holder.join().unwrap(), "it waited on the lock held");
         value
     })
+}
+
+/// Whether a thread waits on `lock` now, asleep till it's let go of.
+fn waited_on<L>(lock: &parking_lot::Mutex<L>) -> bool {
+    use parking_lot_core::{DEFAULT_UNPARK_TOKEN, FilterOp};
+    // SAFETY: the lock's raw mutex is only read for its address, where the
+    // threads that wait on it sleep.
+    let key = std::ptr::from_ref(unsafe { lock.raw() }).addr();
+    // SAFETY: the first thread found asleep there stops the search, and
+    // none is woken, so the lock goes on as it would.
+    let found = unsafe {
+        parking_lot_core::unpark_filter(key, |_| FilterOp::Stop, |_| DEFAULT_UNPARK_TOKEN)
+    };
+    found.have_more_threads
+}
+
+/// A read that takes no lock gives what it reads while another thread
+/// holds the lock, which is let go of as it returns.
+#[test]
+fn a_read_while_a_lock_is_held_gives_what_it_reads() {
+    let lock = parking_lot::Mutex::new(1);
+    let other = parking_lot::Mutex::new(2);
+    assert_eq!(read_while_held(&lock, || *other.lock()), 2);
+    assert_eq!(*lock.lock(), 1, "let go of");
+}
+
+/// A read that waits on the lock held is caught at it, let in, and fails.
+#[test]
+#[should_panic(expected = "it waited on the lock held")]
+fn a_read_that_waits_on_the_lock_held_fails() {
+    let lock = parking_lot::Mutex::new(1);
+    read_while_held(&lock, || *lock.lock());
 }
 
 /// `options`, on a time the test steps, which it gives too.
@@ -244,12 +299,26 @@ pub(super) fn stepped_options(autoplay: bool, looping: bool) -> (PlayerOptions, 
 
 /// Tick `player` till it has what's due in the next `by` of its time, or
 /// a thread the test slowed takes its time (`Player::has_what_is_due`):
-/// however long the machine takes.
+/// however long the machine takes. Where its sound or its picture has
+/// ended and the file hasn't, its decoder may be between the two in the
+/// round that ends them: it looks again first, so it's known whether the
+/// file has ended too, or it has more to come.
 pub(super) fn caught_up(player: &mut Player, by: Duration) {
-    crate::testing::until(|| {
+    loop {
+        crate::testing::until(|| {
+            player.tick();
+            player.has_what_is_due(by)
+        });
+        let shared = player.shared();
+        if shared.eof() || !(shared.audio_ended() || shared.video_ended()) {
+            return;
+        }
+        player.decoder_looked_again();
         player.tick();
-        player.has_what_is_due(by)
-    });
+        if player.has_what_is_due(by) {
+            return;
+        }
+    }
 }
 
 /// Step `time`, which `player` plays by, on by `by` once it has what's
@@ -278,40 +347,50 @@ pub(super) fn play_until(
     false
 }
 
-pub(super) fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        if done() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    false
+/// Step `time`, which `player` plays by, on by `by` once it has what's
+/// due in it (`step`), as an output plays it: what `mixer` mixes for the
+/// step as it starts, which it gives.
+pub(super) fn step_heard(
+    player: &mut Player,
+    time: &Time,
+    mixer: &Mixer,
+    by: Duration,
+) -> Vec<f32> {
+    caught_up(player, by);
+    let frames = (by.as_secs_f64() * f64::from(mixer.sample_rate())).round() as usize;
+    let mut heard = vec![0.0; frames * SOURCE_CHANNELS];
+    mixer.mix(&mut heard, 0.0, time.now());
+    time.step(by);
+    player.tick();
+    heard
 }
 
-/// The times of the first `count` frames `player` shows as it plays, each
-/// looked at by `check` as it's shown: paused on it meanwhile, so however
-/// long the machine takes to look, the next frame isn't due yet and none is
-/// passed over. Fewer if it doesn't show that many in thirty seconds, which
-/// the looking counts towards.
+/// The times of the first `count` frames `player` shows as it plays on
+/// `time`, each looked at by `check` as it's shown. Its time is stepped
+/// on 5 ms at a time, each step once what's due in it is there (`step`),
+/// so none is passed over. Fewer if it doesn't show that many in thirty
+/// seconds of its time.
 fn each_frame_shown(
     player: &mut Player,
+    time: &Time,
     count: usize,
     mut check: impl FnMut(&Player, f64),
 ) -> Vec<f64> {
+    let by = Duration::from_millis(5);
     let mut shown = Vec::new();
-    wait_until(Duration::from_secs(30), || {
-        player.tick();
+    player.tick();
+    for _ in 0..6000 {
         if let Some(pts) = player.frame_pts()
             && shown.last() != Some(&pts)
         {
-            player.pause();
             check(player, pts);
             shown.push(pts);
-            player.play();
         }
-        shown.len() == count
-    });
+        if shown.len() == count {
+            break;
+        }
+        step(player, time, by);
+    }
     shown
 }
 
@@ -333,10 +412,10 @@ fn opens_and_seeks_video_accurately() {
         ],
     );
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     let info = player.info().unwrap();
     assert!(info.has_video && !info.has_audio);
     assert_eq!(info.video_size, Some((320, 240)));
@@ -350,16 +429,12 @@ fn opens_and_seeks_video_accurately() {
     // 2.5 s is mid-GOP, so this has to decode forward from the keyframe at 0.
     for target in [2.5, 0.52, 3.9] {
         player.seek(target);
-        assert!(
-            wait_until(Duration::from_secs(5), || {
-                player.tick();
-                player
-                    .frame_pts()
-                    .is_some_and(|pts| (pts - target).abs() < 0.045)
-            }),
-            "seek to {target} landed on {:?}",
-            player.frame_pts()
-        );
+        until(|| {
+            player.tick();
+            player
+                .frame_pts()
+                .is_some_and(|pts| (pts - target).abs() < 0.045)
+        });
     }
 }
 
@@ -386,19 +461,17 @@ fn ends_apart(picture: u32, sound: u32, container: &str) -> PathBuf {
     )
 }
 
-/// A player of `path` that has opened it, and the mixer it plays to.
-fn opened(path: PathBuf) -> (Player, Arc<Mixer>) {
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(
-        Source::File(path),
-        Some(mixer.clone()),
-        options(true, false),
-    );
-    assert!(wait_until(Duration::from_secs(5), || {
+/// A player of `path` that has opened it, the mixer it plays to, and the
+/// time it plays by, which the test steps.
+fn opened(path: PathBuf) -> (Player, Arc<Mixer>, Time) {
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    until(|| {
         player.tick();
         player.info().is_some() && player.subtitles_settled()
-    }));
-    (player, mixer)
+    });
+    (player, mixer, time)
 }
 
 /// A clip of `seconds` of picture with a tone beside it, `sound` passed
@@ -411,40 +484,53 @@ fn with_sound(name: &str, seconds: u32, sound: &[&str]) -> PathBuf {
     media(name, &args)
 }
 
-/// Play on for `seconds`, as an output would, in real time: the frames
-/// shown, and the longest run of silence between the first sound and the
-/// last, in frames.
-pub(super) fn play_for(player: &mut Player, mixer: &Mixer, seconds: f64) -> (Vec<f64>, usize) {
-    let mut shown = Vec::new();
-    let (mut heard, mut silence, mut longest) = (false, 0, 0);
-    let mut buffer = vec![0.0f32; 480 * 2];
-    let (start, mut mixed) = (Instant::now(), 0);
-    while start.elapsed().as_secs_f64() < seconds {
-        player.tick();
-        // As much as is due by now, however long the last turn took.
-        let due = (start.elapsed().as_secs_f64() * 48_000.0) as usize;
-        while mixed < due {
-            mixer.mix(&mut buffer, 0.0, Instant::now());
-            mixed += 480;
-            for frame in buffer.as_chunks::<2>().0 {
-                if frame[0] == 0.0 {
-                    silence += 1;
-                } else {
-                    if heard {
-                        longest = longest.max(silence);
-                    }
-                    (heard, silence) = (true, 0);
+/// The longest run of silence between the first sound heard and the last,
+/// in frames, as the mixes it's given are heard in turn.
+#[derive(Default)]
+struct Silence {
+    heard: bool,
+    since: usize,
+    longest: usize,
+}
+
+impl Silence {
+    fn hear(&mut self, mix: &[f32]) {
+        for frame in mix.as_chunks::<2>().0 {
+            if frame[0] == 0.0 {
+                self.since += 1;
+            } else {
+                if self.heard {
+                    self.longest = self.longest.max(self.since);
                 }
+                (self.heard, self.since) = (true, 0);
             }
         }
+    }
+}
+
+/// Play on for `seconds` of its time, a time the test steps, 10 ms at a
+/// time (`step_heard`), as an output would: the frames shown, and the
+/// longest run of silence between the first sound and the last, in
+/// frames.
+fn play_for(player: &mut Player, mixer: &Mixer, seconds: f64) -> (Vec<f64>, usize) {
+    let mut shown = Vec::new();
+    let mut silence = Silence::default();
+    let mut note_shown = |player: &Player| {
         if let Some(pts) = player.frame_pts()
             && shown.last() != Some(&pts)
         {
             shown.push(pts);
         }
-        std::thread::sleep(Duration::from_millis(10));
+    };
+    let time = player.shared().time().clone();
+    let by = Duration::from_millis(10);
+    player.tick();
+    note_shown(player);
+    for _ in 0..(seconds / by.as_secs_f64()).round() as usize {
+        silence.hear(&step_heard(player, &time, mixer, by));
+        note_shown(player);
     }
-    (shown, longest)
+    (shown, silence.longest)
 }
 
 /// Whether a frame from `from` to `to` was shown.
@@ -466,7 +552,7 @@ fn sound_starting_after_the_picture_waits_for_it_in_silence() {
             "sine=frequency=440:sample_rate=48000:duration=1",
         ],
     );
-    let (mut player, mixer) = opened(path);
+    let (mut player, mixer, _) = opened(path);
     let (shown, _) = play_for(&mut player, &mixer, 0.8);
     assert!(
         showed(&shown, 0.2, 0.7),
@@ -496,7 +582,7 @@ fn with_a_sound_gap() -> PathBuf {
 
 #[test]
 fn a_gap_in_the_sound_plays_as_silence_and_the_picture_plays_through_it() {
-    let (mut player, mixer) = opened(with_a_sound_gap());
+    let (mut player, mixer, _) = opened(with_a_sound_gap());
     let (shown, longest) = play_for(&mut player, &mixer, 2.5);
     assert!(
         showed(&shown, 0.6, 0.9) && showed(&shown, 1.1, 1.4),
@@ -510,17 +596,14 @@ fn a_gap_in_the_sound_plays_as_silence_and_the_picture_plays_through_it() {
 
 #[test]
 fn a_seek_into_a_gap_in_the_sound_plays_on_from_there() {
-    let (mut player, mixer) = opened(with_a_sound_gap());
+    let (mut player, mixer, _) = opened(with_a_sound_gap());
     player.seek(0.7);
     // Its clock held till it lands, reading on to where the sound comes
     // back, as long as the machine takes to: it plays on once it has.
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            !player.is_buffering()
-        }),
-        "it lands"
-    );
+    until(|| {
+        player.tick();
+        !player.is_buffering()
+    });
     let (shown, _) = play_for(&mut player, &mixer, 0.7);
     assert!(
         showed(&shown, 0.9, 1.4),
@@ -540,7 +623,7 @@ fn sound_without_gaps_plays_without_any() {
             "sine=frequency=440:sample_rate=48000:duration=1",
         ],
     );
-    let (mut player, mixer) = opened(path);
+    let (mut player, mixer, _) = opened(path);
     let (_, longest) = play_for(&mut player, &mixer, 0.8);
     assert!(longest < 8, "silent for {longest} frames in it");
 }
@@ -550,9 +633,9 @@ fn sound_without_gaps_plays_without_any() {
 #[test]
 fn plays_on_from_a_seek_past_where_one_stream_ends() {
     for (picture, sound) in [(3, 1), (1, 3)] {
-        let (mut player, mixer) = opened(ends_apart(picture, sound, "mkv"));
+        let (mut player, mixer, time) = opened(ends_apart(picture, sound, "mkv"));
         player.seek(2.0);
-        let heard = drain_audio(&mut player, &mixer, Duration::from_secs(10), |_| false);
+        let heard = drain_audio(&mut player, &time, &mixer, |_| false);
         assert!(
             !player.is_playing(),
             "picture {picture} s, sound {sound} s: still buffering: {}",
@@ -579,12 +662,11 @@ fn plays_from_a_seek_into_one_stream_going_on_long_after_the_other() {
         (1, 300, "mkv"),
         (400, 1, "mkv"),
     ] {
-        let (mut player, mixer) = opened(ends_apart(picture, sound, container));
+        let (mut player, mixer, time) = opened(ends_apart(picture, sound, container));
         player.seek(10.0);
-        let [heard, _] =
-            drain_each_side(&mut player, &mixer, Duration::from_secs(10), |player, _| {
-                player.position() >= 10.5
-            });
+        let [heard, _] = drain_each_side(&mut player, &time, &mixer, |player, _| {
+            player.position() >= 10.5
+        });
         // Where it was asked to, not on from where the file read next.
         assert!(
             (10.5..11.5).contains(&player.position())
@@ -628,14 +710,14 @@ fn played_again_waits_for_its_picture_and_its_sound() {
     );
     for path in [picture, sound] {
         let name = path.file_name().unwrap().display().to_string();
-        let (mut player, mixer) = opened(path);
-        drain_audio(&mut player, &mixer, Duration::from_secs(5), |_| false);
+        let (mut player, mixer, time) = opened(path);
+        drain_audio(&mut player, &time, &mixer, |_| false);
         assert!(player.has_played_out(), "{name}");
         player.play();
-        assert!(wait_until(Duration::from_secs(5), || {
+        until(|| {
             player.tick();
             !player.is_buffering()
-        }));
+        });
         let info = player.info().unwrap();
         if info.has_video {
             assert!(
@@ -658,10 +740,11 @@ fn streams_on_past_where_the_sound_ends() {
     let addr = http::serve(path.parent().unwrap().to_path_buf(), None);
     let name = path.file_name().unwrap().to_str().unwrap();
     let source = Source::parse_url(&format!("http://{addr}/{name}")).unwrap();
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(source, Some(mixer.clone()), options(true, false));
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(source, Some(mixer.clone()), options);
     let (mut started, mut held) = (false, 0);
-    let [heard, _] = drain_each_side(&mut player, &mixer, Duration::from_secs(15), |player, _| {
+    let [heard, _] = drain_each_side(&mut player, &time, &mixer, |player, _| {
         started |= !player.is_buffering();
         held += usize::from(started && player.is_buffering());
         false
@@ -685,11 +768,10 @@ fn info_of(path: PathBuf) -> Arc<super::decoder::MediaInfo> {
         Some(Mixer::detached(48_000)),
         options(false, false),
     );
-    let opened = wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.info().is_some()
     });
-    assert!(opened);
     player.info().unwrap()
 }
 
@@ -866,14 +948,13 @@ fn plays_video_whose_colors_ffmpeg_has_no_names_for() {
     ffmpeg_next::init().unwrap();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let source = Source::File(fixtures.join("clip-odd-colors.mkv"));
-    let mut player = Player::open(source, None, options(true, false));
-    let start = Instant::now();
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(source, None, options);
     let mut last = None;
-    while player.is_playing() && start.elapsed() < Duration::from_secs(10) {
-        player.tick();
+    play_until(&mut player, &time, Duration::from_millis(20), |player| {
         last = player.frame_pts().or(last);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        !player.is_playing()
+    });
     assert!(player.error().is_none(), "{:?}", player.error());
     assert!(!player.is_playing(), "the player should get to the end");
     assert!(player.frame().is_some());
@@ -887,40 +968,51 @@ fn plays_video_whose_colors_ffmpeg_has_no_names_for() {
     );
 }
 
-/// Pull audio through a mixer until the player stops; returns non-silent frames heard.
-fn drain_audio(
-    player: &mut Player,
-    mixer: &Mixer,
-    timeout: Duration,
-    stop: impl Fn(usize) -> bool,
-) -> usize {
-    drain_each_side(player, mixer, timeout, |_, [left, _]| stop(left))[0]
+/// Tick `player` till it's done buffering, which it is with its time
+/// standing once what it reads comes.
+fn buffered(player: &mut Player) {
+    until(|| {
+        player.tick();
+        !player.is_buffering() || player.error().is_some()
+    });
 }
 
-/// Pull audio through a mixer until the player stops, or `stop` says to
-/// with the player and what's been heard; returns the non-silent frames
-/// heard on the left and on the right.
+/// Play `player` on `time` till it stops (`drain_each_side`): the frames
+/// heard on the left, not silent.
+fn drain_audio(
+    player: &mut Player,
+    time: &Time,
+    mixer: &Mixer,
+    stop: impl Fn(usize) -> bool,
+) -> usize {
+    drain_each_side(player, time, mixer, |_, [left, _]| stop(left))[0]
+}
+
+/// Play `player` on, `time` stepped on a buffer of sound at a time as it
+/// is mixed from `mixer` (`step_heard`), till it stops, or `stop` says to
+/// with the player and what's been heard, or 30 seconds of its time pass:
+/// the frames heard on the left and on the right, not silent. Its time
+/// stands while it buffers (`buffered`).
 fn drain_each_side(
     player: &mut Player,
+    time: &Time,
     mixer: &Mixer,
-    timeout: Duration,
     mut stop: impl FnMut(&Player, [usize; 2]) -> bool,
 ) -> [usize; 2] {
+    let by = Duration::from_secs_f64(512.0 / f64::from(mixer.sample_rate()));
     let mut heard = [0; 2];
-    let mut buffer = vec![0.0f32; 512 * 2];
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        player.tick();
+    player.tick();
+    for _ in 0..(30.0 / by.as_secs_f64()) as usize {
         if !player.is_playing() || stop(player, heard) {
             break;
         }
-        mixer.mix(&mut buffer, 0.0, Instant::now());
-        for frame in buffer.as_chunks::<2>().0 {
+        buffered(player);
+        let mix = step_heard(player, time, mixer, by);
+        for frame in mix.as_chunks::<2>().0 {
             for (side, sample) in frame.iter().enumerate() {
                 heard[side] += usize::from(sample.abs() > 1e-6);
             }
         }
-        std::thread::sleep(Duration::from_micros(300));
     }
     heard
 }
@@ -951,29 +1043,25 @@ fn a_player_opened_louder_than_full_plays_at_full() {
     assert_eq!(silent.volume(), 0.0);
     drop(silent);
 
-    let mixer = Mixer::detached(48_000);
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
     let mut player = Player::open(
         Source::File(path),
         Some(mixer.clone()),
         PlayerOptions {
             volume: 3.0,
-            ..options(true, false)
+            ..options
         },
     );
     assert_eq!(player.volume(), 1.0);
 
     // A tenth of a second of it, heard.
     let (mut loudest, mut heard) = (0.0f32, 0);
-    let mut buffer = vec![0.0f32; 512 * 2];
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) && heard < 4800 * 2 {
-        player.tick();
-        mixer.mix(&mut buffer, 0.0, Instant::now());
-        for sample in &buffer {
+    while heard < 4800 * 2 && player.is_playing() {
+        for sample in step_heard(&mut player, &time, &mixer, Duration::from_millis(10)) {
             loudest = loudest.max(sample.abs());
-            heard += usize::from(*sample != 0.0);
+            heard += usize::from(sample != 0.0);
         }
-        std::thread::sleep(Duration::from_micros(300));
     }
     assert!(
         (0.08..0.1).contains(&loudest),
@@ -994,13 +1082,10 @@ fn resamples_audio_and_stops_at_the_end() {
             "2",
         ],
     );
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(
-        Source::File(path),
-        Some(mixer.clone()),
-        options(true, false),
-    );
-    let heard = drain_audio(&mut player, &mixer, Duration::from_secs(10), |_| false);
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    let heard = drain_audio(&mut player, &time, &mixer, |_| false);
     assert!(!player.is_playing(), "player should stop at the end");
     // One second of audio, resampled from 44.1 kHz to 48 kHz.
     assert!((heard as i64 - 48_000).abs() < 480, "heard {heard} frames");
@@ -1025,13 +1110,10 @@ fn plays_on_when_the_sound_changes_its_channels() {
         &format!("{:?} then {:?}", args("1"), args("2")),
         |out| std::fs::write(out, [tone("1"), tone("2")].concat()).map_err(|err| err.to_string()),
     );
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(
-        Source::File(path),
-        Some(mixer.clone()),
-        options(true, false),
-    );
-    let heard = drain_audio(&mut player, &mixer, Duration::from_secs(10), |_| false);
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    let heard = drain_audio(&mut player, &time, &mixer, |_| false);
     assert!(!player.is_playing(), "player should stop at the end");
     // A second, and what the encoder adds before each half.
     assert!(
@@ -1045,13 +1127,10 @@ fn plays_on_when_the_sound_changes_its_channels() {
 #[test]
 fn plays_channels_kept_in_an_uncommon_order_on_their_sides() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/uncommon-order.mov");
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(
-        Source::File(path),
-        Some(mixer.clone()),
-        options(true, false),
-    );
-    let [left, right] = drain_each_side(&mut player, &mixer, Duration::from_secs(10), |_, _| false);
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    let [left, right] = drain_each_side(&mut player, &time, &mixer, |_, _| false);
     assert!(!player.is_playing(), "player should stop at the end");
     assert_eq!(left, 0, "the tone is on the right");
     // Half a second, resampled from 8 kHz to 48 kHz.
@@ -1071,22 +1150,30 @@ fn plays_on_in_time_with_no_device() {
             "2",
         ],
     );
-    // Plays nowhere until told where: nothing asks it for sound.
-    let mixer = output::mixer(1.0, crate::media::clock::Time::System);
+    // Plays nowhere until told where: nothing asks it for sound, but the
+    // test mixes it as it steps its time on.
+    let (options, time) = stepped_options(true, false);
+    let mixer = output::mixer(1.0, time.clone());
     let _output = AudioOutput::with_mixer(mixer.clone());
-    let mut player = Player::open(Source::File(path), Some(mixer), options(true, false));
-    let start = Instant::now();
-    while player.is_playing() && start.elapsed() < Duration::from_secs(10) {
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    // All of it queued, with its time standing: its decoder no longer
+    // holds the queue a mix reads, which the app's mixer would give up on
+    // for a while, as it does on a device.
+    until(|| {
         player.tick();
-        std::thread::sleep(Duration::from_millis(5));
+        player.shared().eof() || player.error().is_some()
+    });
+    let by = Duration::from_millis(10);
+    let mut steps = 0;
+    while player.is_playing() && steps < 1000 {
+        step(&mut player, &time, by);
+        mixer.mix_driven(by);
+        steps += 1;
     }
-    let took = start.elapsed().as_secs_f64();
     assert!(!player.is_playing(), "the player should get to the end");
-    // Not run free; a busy machine may take a while all the same.
-    assert!(
-        (0.45..6.0).contains(&took),
-        "half a second of sound took {took}s"
-    );
+    // Not run free, nor held: half a second of its time, 50 steps, and
+    // one more to see it's played out.
+    assert_eq!(steps, 51, "steps of 10 ms");
 }
 
 #[test]
@@ -1102,11 +1189,10 @@ fn loops_when_asked() {
             "2",
         ],
     );
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options(true, true));
-    let heard = drain_audio(&mut player, &mixer, Duration::from_secs(10), |heard| {
-        heard > 36_000
-    });
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, true);
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    let heard = drain_audio(&mut player, &time, &mixer, |heard| heard > 36_000);
     assert!(player.is_playing(), "looping player kept playing");
     assert!(
         heard > 36_000,
@@ -1126,27 +1212,25 @@ pub(super) fn subtitle_text(player: &Player) -> Vec<String> {
 /// Seek, and wait until the picture is there and the subtitles say `expected`.
 pub(super) fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) -> Vec<String> {
     player.seek(time);
-    let landed = wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player
             .frame_pts()
             .is_some_and(|pts| (pts - time).abs() < 0.045)
     });
-    assert!(landed, "seek to {time} landed on {:?}", player.frame_pts());
     if expected.is_empty() {
         // Nothing showing is also how it starts, so give a wrong cue time
         // to turn up: the subtitles read before the picture a fifth of a
         // second on have been decoded by the time it is.
-        let decoded_on = wait_until(Duration::from_secs(5), || {
+        until(|| {
             player
                 .queued()
                 .last()
                 .is_some_and(|&last| last > time + 0.2)
         });
-        assert!(decoded_on, "decoded only to {:?}", player.queued().last());
         player.tick();
     } else {
-        wait_until(Duration::from_secs(5), || {
+        until(|| {
             player.tick();
             subtitle_text(player) == expected
         });
@@ -1223,14 +1307,16 @@ fn tracks_media() -> PathBuf {
 }
 
 /// Mix up to `buffers` buffers of 512 frames, until `enough` frames have
-/// been heard; returns the non-silent frames heard. Mixing runs faster than
-/// real time, so this counts buffers rather than time.
+/// been heard; returns the non-silent frames heard. Each is mixed once
+/// what's due in it is there (`caught_up`), however long the machine
+/// takes to decode it, so this counts buffers rather than time.
 pub(super) fn mix(player: &mut Player, mixer: &Mixer, buffers: usize, enough: usize) -> usize {
     let mut heard = 0;
     let mut buffer = vec![0.0f32; 512 * 2];
+    let by = Duration::from_secs_f64(512.0 / f64::from(mixer.sample_rate()));
     for _ in 0..buffers {
-        player.tick();
-        mixer.mix(&mut buffer, 0.0, Instant::now());
+        caught_up(player, by);
+        mixer.mix(&mut buffer, 0.0, player.shared().time().now());
         heard += buffer
             .as_chunks::<2>()
             .0
@@ -1240,18 +1326,22 @@ pub(super) fn mix(player: &mut Player, mixer: &Mixer, buffers: usize, enough: us
         if heard >= enough {
             break;
         }
-        std::thread::sleep(Duration::from_millis(1));
     }
     heard
 }
 
-/// Mix until `enough` non-silent frames have been heard, for up to five
-/// seconds, as long as a slow machine takes to decode them; returns those
+/// Mix until `enough` non-silent frames have been heard, as long as a
+/// slow machine takes to decode them, or `player` has no more to hear:
+/// it stopped or failed, or all it has is queued and heard. Returns those
 /// heard.
 pub(super) fn mix_until(player: &mut Player, mixer: &Mixer, enough: usize) -> usize {
-    let start = Instant::now();
+    let heard_out = |player: &Player| {
+        let shared = player.shared();
+        let all_heard = shared.eof() && shared.queued_audio() == 0.0;
+        !player.is_playing() || player.error().is_some() || shared.audio().is_none() || all_heard
+    };
     let mut heard = 0;
-    while heard < enough && start.elapsed() < Duration::from_secs(5) {
+    while heard < enough && !heard_out(player) {
         heard += mix(player, mixer, 1, usize::MAX);
     }
     heard
@@ -1266,10 +1356,10 @@ fn switches_audio_and_subtitle_tracks() {
         Some(mixer.clone()),
         options(false, false),
     );
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
 
     let info = player.info().unwrap();
     let audio: Vec<_> = info.tracks(TrackKind::Audio).map(|t| t.index).collect();
@@ -1311,11 +1401,10 @@ fn switches_audio_and_subtitle_tracks() {
     assert_eq!(subtitles_at(&mut player, 1.5, &[]), Vec::<String>::new());
     let serial = player.serial();
     player.select_track(TrackKind::Subtitle, Some(subtitles[0]));
-    let shown = wait_until(Duration::from_secs(2), || {
+    until(|| {
         player.tick();
         subtitle_text(&player) == ["Hello there"]
     });
-    assert!(shown, "showing {:?}", subtitle_text(&player));
     assert_eq!(player.serial(), serial, "picking subtitles seeked");
     assert_eq!(
         subtitles_at(&mut player, 1.5, &["Hello there"]),
@@ -1359,13 +1448,13 @@ fn a_dvds_subpictures_are_drawn_in_the_palette_of_the_ifo_beside_its_vob() {
         subtitles::testing::ifo([81, 240, 90]),
     )
     .unwrap();
-    let (mut player, _mixer) = opened(title);
+    let (mut player, _mixer, _) = opened(title);
     let info = player.info().unwrap();
     let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
     player.select_track(TrackKind::Subtitle, Some(track));
     player.seek(0.5);
     let mut pixels = Vec::new();
-    let shown = wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         let cues = player.subtitles();
         if let Some(bitmap) = cues.iter().flat_map(|cue| &cue.bitmaps).next() {
@@ -1373,7 +1462,6 @@ fn a_dvds_subpictures_are_drawn_in_the_palette_of_the_ifo_beside_its_vob() {
         }
         !pixels.is_empty()
     });
-    assert!(shown, "no bitmap subtitle");
     let opaque: Vec<_> = pixels.chunks(4).filter(|pixel| pixel[3] == 255).collect();
     assert!(!opaque.is_empty());
     assert!(
@@ -1400,13 +1488,13 @@ fn bitmap_subtitles_are_placed_on_the_size_they_are_drawn_for() {
     // Its cues: 80×16 at (40, 96), then at (40, 8), of 160×120.
     let placed = |top: f32| [40. / 160., top / 120., 80. / 160., 16. / 120.];
     for path in [sized, sizeless] {
-        let (mut player, _mixer) = opened(path.clone());
+        let (mut player, _mixer, _) = opened(path.clone());
         let info = player.info().unwrap();
         let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
         player.select_track(TrackKind::Subtitle, Some(track));
         player.seek(0.5);
         let mut rect = None;
-        let shown = wait_until(Duration::from_secs(5), || {
+        until(|| {
             player.tick();
             let cues = player.subtitles();
             rect = cues
@@ -1416,7 +1504,6 @@ fn bitmap_subtitles_are_placed_on_the_size_they_are_drawn_for() {
                 .next();
             rect.is_some()
         });
-        assert!(shown, "{}: no bitmap subtitle", path.display());
         let rect = rect.unwrap();
         let at = |placed: [f32; 4]| rect.iter().zip(placed).all(|(a, b)| (a - b).abs() < 1e-3);
         assert!(
@@ -1436,10 +1523,10 @@ fn opened_wanting(wanted: Wanted, mixer: &Arc<Mixer>) -> (Player, Option<usize>,
             ..options(false, false)
         },
     );
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some() && player.subtitles_settled()
-    }));
+    });
     let info = player.info().unwrap();
     let (audio, subtitles) = (info.audio_track, info.subtitle_track);
     (player, audio, subtitles)
@@ -1536,13 +1623,18 @@ pub(crate) fn forced_media() -> PathBuf {
     )
 }
 
-/// Whether a bitmap subtitle shows at `time`, within a while.
+/// Whether a bitmap subtitle shows at `time`, sought to: looked at once
+/// the picture there shows, and the subtitles read with the picture a
+/// fifth of a second on are decoded.
 fn pictures_at(player: &mut Player, time: f64) -> bool {
     player.seek(time);
-    wait_until(Duration::from_secs(2), || {
+    until(|| {
         player.tick();
-        player.subtitles().iter().any(|cue| !cue.bitmaps.is_empty())
-    })
+        let landed = (player.frame_pts()).is_some_and(|pts| (pts - time).abs() < 0.045);
+        landed && (player.queued().last()).is_some_and(|&last| last > time + 0.2)
+    });
+    player.tick();
+    player.subtitles().iter().any(|cue| !cue.bitmaps.is_empty())
 }
 
 #[test]
@@ -1557,10 +1649,10 @@ fn where_nothing_else_shows_the_audios_pictures_show_their_forced_events_alone()
                 ..options(false, false)
             },
         );
-        assert!(wait_until(Duration::from_secs(5), || {
+        until(|| {
             player.tick();
             player.frame_pts().is_some() && player.subtitles_settled()
-        }));
+        });
         player
     };
     let showing = |player: &Player| {
@@ -1580,11 +1672,10 @@ fn where_nothing_else_shows_the_audios_pictures_show_their_forced_events_alone()
     assert!(!pictures_at(&mut player, 1.5), "alone again");
     // A track that can't play leaves them so.
     player.select_track(TrackKind::Subtitle, Some(99));
-    let put_back = wait_until(Duration::from_secs(2), || {
+    until(|| {
         player.tick();
         showing(&player) == (Some(2), true)
     });
-    assert!(put_back, "{:?}", showing(&player));
     player.select_track(TrackKind::Subtitle, None);
     assert_eq!(showing(&player), (None, false));
     assert!(!player.show_forced(true), "none show");
@@ -1647,23 +1738,17 @@ fn a_picture_file_gone_when_its_forced_events_turn_shows_nothing() {
             .info()
             .map(|info| (info.subtitle_track, info.forced_subtitles))
     };
-    let read = wait_until(Duration::from_secs(5), || {
-        showing(&mut player) == Some((Some(file), false))
-    });
-    assert!(read, "{:?}", showing(&mut player));
+    until(|| showing(&mut player) == Some((Some(file), false)));
 
     std::fs::remove_file(&sup).unwrap();
     assert!(player.show_forced(true));
-    let none = wait_until(Duration::from_secs(5), || {
-        showing(&mut player) == Some((None, false))
-    });
-    assert!(none, "{:?}", showing(&mut player));
+    until(|| showing(&mut player) == Some((None, false)));
 }
 
 /// Seek or skip, and wait until the picture and the playhead are at `expected`.
 fn lands_at(player: &mut Player, go: impl FnOnce(&mut Player), expected: f64) -> (f64, f64) {
     go(player);
-    wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         !player.is_buffering()
             && player
@@ -1694,10 +1779,10 @@ fn skips_land_on_keyframes_far_from_the_target() {
             ],
         );
         let mut player = Player::open(Source::File(path), None, options(false, false));
-        assert!(wait_until(Duration::from_secs(5), || {
+        until(|| {
             player.tick();
             player.frame_pts().is_some()
-        }));
+        });
         let near = |(pts, position): (f64, f64), time: f64| {
             (pts - time).abs() < 0.045 && (position - time).abs() < 0.045
         };
@@ -1762,26 +1847,18 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     );
     let mixer = Mixer::detached(48_000);
     let mut player = Player::open(Source::File(path), Some(mixer), options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some() && !player.is_buffering()
-    }));
+    });
     assert!(player.stats().queued_audio > 0.0, "sound is decoded ahead");
     let near = |time: f64, expected: f64| (time - expected).abs() < 0.045;
     // Not ticked meanwhile, so all it queued is there to see.
     let scrub = |player: &mut Player, time: f64| {
-        let start = Instant::now();
         player.scrub(time);
-        assert!(
-            wait_until(Duration::from_secs(5), || player
-                .queued()
-                .last()
-                .is_some_and(|&last| near(last, time))),
-            "a scrub to {time} queued {:?}",
-            player.queued()
-        );
-        // Nothing more comes, in as long again as getting there took.
-        std::thread::sleep(start.elapsed().max(Duration::from_millis(100)));
+        until(|| (player.queued().last()).is_some_and(|&last| near(last, time)));
+        // Nothing more comes, its decoder done with all it has to do.
+        player.decoder_looked_again();
         player.queued()
     };
 
@@ -1821,7 +1898,7 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     // decoded.
     player.scrub(7.0);
     assert!(player.frame_pts().is_some_and(|pts| near(pts, 7.0)));
-    std::thread::sleep(Duration::from_millis(200));
+    player.decoder_looked_again();
     assert!(
         player.queued().is_empty(),
         "nothing decoded: {:?}",
@@ -1831,10 +1908,10 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     // Let go: it reads ahead again, sound and all.
     let landed = lands_at(&mut player, |p| p.seek(5.0), 5.0);
     assert!(near(landed.0, 5.0) && near(landed.1, 5.0), "{landed:?}");
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.stats().queued_audio > 0.0 && !player.queued().is_empty()
-    }));
+    });
 
     // Pressed again.
     let queued = scrub(&mut player, 3.0);
@@ -1866,48 +1943,44 @@ fn a_drag_faster_than_frames_decode_shows_the_frames_it_waits_for() {
             "yuv420p",
         ],
     );
-    let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    let (options, time) = stepped_options(false, false);
+    let mut player = Player::open(Source::File(path), None, options);
+    until(|| {
         player.tick();
         player.frame_pts().is_some() && !player.is_buffering()
-    }));
+    });
     let near = |time: f64, expected: f64| (time - expected).abs() < 0.015;
-    // Once the decode thread has it, not before, so the next isn't taken
-    // with it as the latest.
-    let on_its_way = |player: &mut Player, time: f64| {
-        player.scrub(time);
-        assert!(wait_until(Duration::from_secs(5), || player.seek_started()));
-    };
 
     // On its way from the keyframe at 0 to 19 s, a scrub to 25 s, far from
     // where decoding is, that would go to the keyframe at 20 s: the frame
-    // it waited for, then its own. A busy machine may have the one before
-    // at its frame before the next is sent, which then has nothing to
-    // wait for: a few tries.
-    let waited = (0..3).any(|_| {
-        on_its_way(&mut player, 19.0);
-        player.scrub(25.0);
-        assert!(
-            wait_until(Duration::from_secs(10), || player
-                .queued()
-                .last()
-                .is_some_and(|&last| near(last, 25.0))),
-            "{:?}",
-            player.queued()
-        );
-        // Each after its keyframe, at 0 and 20 s.
-        let queued: Vec<f64> = (player.queued().into_iter())
-            .filter(|&pts| !near(pts, 0.0) && !near(pts, 20.0))
-            .collect();
-        player.tick();
-        assert!(player.frame_pts().is_some_and(|pts| near(pts, 25.0)));
-        assert!(queued.len() <= 2, "{queued:?}");
-        queued.len() == 2 && near(queued[0], 19.0)
-    });
-    assert!(waited, "never showed the frame of the scrub it waited for");
+    // it waited for, then its own. Its decoder is held at its first packet
+    // on its way, its decoding slowed by an hour of its time, a time the
+    // test steps, till the scrub to 25 s is sent.
+    player.decoder_looked_again();
+    player.shared().slow_decoding(Duration::from_secs(3600));
+    player.scrub(19.0);
+    until(|| player.seek_started() && player.shared().taking());
+    player.scrub(25.0);
+    player.shared().slow_decoding(Duration::ZERO);
+    time.step(Duration::from_secs(3600));
+    until(|| (player.queued().last()).is_some_and(|&last| near(last, 25.0)));
+    // Each after its keyframe, at 0 and 20 s.
+    let queued: Vec<f64> = (player.queued().into_iter())
+        .filter(|&pts| !near(pts, 0.0) && !near(pts, 20.0))
+        .collect();
+    player.tick();
+    assert!(player.frame_pts().is_some_and(|pts| near(pts, 25.0)));
+    assert!(
+        queued.len() == 2 && near(queued[0], 19.0),
+        "never showed the frame of the scrub it waited for: {queued:?}"
+    );
 
     // Let go while a scrub waits: where it's let go, the one waiting
     // forgotten.
+    let on_its_way = |player: &mut Player, time: f64| {
+        player.scrub(time);
+        until(|| player.seek_started());
+    };
     on_its_way(&mut player, 15.0);
     on_its_way(&mut player, 28.0);
     let landed = lands_at(&mut player, |p| p.seek(10.0), 10.0);
@@ -1942,23 +2015,19 @@ fn a_slow_scrub_forward_follows_the_slider_all_the_way() {
     );
     let mixer = Mixer::detached(48_000);
     let mut player = Player::open(Source::File(path), Some(mixer), options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some() && !player.is_buffering()
-    }));
+    });
     for step in 1..=36 {
         let time = f64::from(step) * 0.5;
         player.scrub(time);
-        assert!(
-            wait_until(Duration::from_secs(5), || {
-                player.tick();
-                player
-                    .frame_pts()
-                    .is_some_and(|pts| (pts - time).abs() < 0.045)
-            }),
-            "a scrub to {time} shows {:?}",
-            player.frame_pts()
-        );
+        until(|| {
+            player.tick();
+            player
+                .frame_pts()
+                .is_some_and(|pts| (pts - time).abs() < 0.045)
+        });
     }
 }
 
@@ -1995,10 +2064,10 @@ fn going_back_keeps_the_subtitles() {
         ],
     );
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     let track = player
         .info()
         .unwrap()
@@ -2049,10 +2118,10 @@ fn plays_subtitle_files_beside_the_video() {
     ];
     let path = in_own_folder(&clip, "beside", &files);
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some() && player.subtitles_settled()
-    }));
+    });
 
     let info = player.info().unwrap();
     let subtitles: Vec<_> = info.tracks(TrackKind::Subtitle).collect();
@@ -2113,13 +2182,13 @@ fn clip_at_25(dir: &str) -> PathBuf {
     )
 }
 
-/// Seek to `time`, and say whether a bitmap subtitle shows there.
-fn picture_shows_at(player: &mut Player, time: f64) -> bool {
+/// Seek to `time`, till a bitmap subtitle shows there.
+fn picture_shows_at(player: &mut Player, time: f64) {
     player.seek(time);
-    wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.subtitles().iter().any(|cue| !cue.bitmaps.is_empty())
-    })
+    });
 }
 
 #[test]
@@ -2154,15 +2223,15 @@ fn each_language_of_a_vobsub_index_beside_the_video_plays() {
         ("clip.idx", index.as_bytes().to_vec()),
         ("clip.sub", std::fs::read(pictures).unwrap()),
     ];
-    let (mut player, _mixer) = opened(in_own_folder(&clip, "vobsub-languages", &files));
+    let (mut player, _mixer, _) = opened(in_own_folder(&clip, "vobsub-languages", &files));
     let info = player.info().unwrap();
     let tracks: Vec<_> = info.tracks(TrackKind::Subtitle).cloned().collect();
     let labels: Vec<_> = tracks.iter().map(|track| track.label(0)).collect();
     assert_eq!(labels, ["English", "German"]);
     player.select_track(TrackKind::Subtitle, Some(tracks[1].index));
-    assert!(picture_shows_at(&mut player, 4.6), "German's");
+    picture_shows_at(&mut player, 4.6); // German's
     player.select_track(TrackKind::Subtitle, Some(tracks[0].index));
-    assert!(picture_shows_at(&mut player, 0.6), "English's");
+    picture_shows_at(&mut player, 0.6); // English's
 }
 
 #[test]
@@ -2171,7 +2240,7 @@ fn microdvd_beside_the_video_is_timed_in_its_frames() {
     // Frame 51 is 2.04 seconds in at 25 a second, 2.127 at 23.976.
     let lines = "{51}{100}Frames\n{150}{175}More\n{200}{225}And more\n";
     let path = in_own_folder(&clip, "microdvd-beside", &[("clip.sub", lines)]);
-    let (mut player, _mixer) = opened(path);
+    let (mut player, _mixer, _) = opened(path);
     let info = player.info().unwrap();
     let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
     player.select_track(TrackKind::Subtitle, Some(track));
@@ -2190,7 +2259,7 @@ fn each_language_of_a_sami_file_beside_the_video_shows_its_own() {
                 <SYNC Start=3000><P Class=KRCC>&nbsp;<P Class=ENCC>Bye\n\
                 </BODY>\n</SAMI>\n";
     let path = in_own_folder(&clip, "sami-languages", &[("clip.smi", sami)]);
-    let (mut player, _mixer) = opened(path);
+    let (mut player, _mixer, _) = opened(path);
     let info = player.info().unwrap();
     let tracks: Vec<_> = info.tracks(TrackKind::Subtitle).cloned().collect();
     let labels: Vec<_> = tracks.iter().map(|track| track.label(0)).collect();
@@ -2243,16 +2312,17 @@ fn keeps_playing_while_a_subtitle_file_is_read() {
         "slow-to-read",
         &[("clip.en.srt", "Hello"), ("clip.fr.srt", "Bonjour")],
     );
+    // The French file held unread till the test lets it be, as on a share
+    // far away.
+    let unread = Arc::new(Gate::default());
     let french = path.with_file_name("clip.fr.srt");
-    external::slow::TO_READ
-        .lock()
-        .unwrap()
-        .push((french, Duration::from_secs(3)));
-    let mut player = Player::open(Source::File(path), None, options(true, false));
-    assert!(wait_until(Duration::from_secs(5), || {
-        player.tick();
-        subtitle_text(&player) == ["Hello"]
-    }));
+    (external::slow::HELD_UNREAD.lock().unwrap()).push((french, unread.clone()));
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), None, options);
+    let hello = play_until(&mut player, &time, Duration::from_millis(40), |player| {
+        subtitle_text(player) == ["Hello"]
+    });
+    assert!(hello, "{:?}", subtitle_text(&player));
     let subtitles: Vec<_> = player
         .info()
         .unwrap()
@@ -2261,32 +2331,29 @@ fn keeps_playing_while_a_subtitle_file_is_read() {
         .collect();
 
     player.select_track(TrackKind::Subtitle, Some(subtitles[1]));
+    unread.wait_reached(1);
     let from = player.frame_pts().unwrap();
     let clock_from = player.position();
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(1500) {
-        player.tick();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    // The picture kept up with the clock, however fast the machine let
-    // the clock go: held up for the file, it would have stood still the
-    // while.
+    // A second of its time goes by with the file unread: the picture
+    // plays on with the clock. Held up for the file, it would stand still.
+    let on = play_until(&mut player, &time, Duration::from_millis(40), |player| {
+        player.position() - clock_from >= 1.0
+    });
+    assert!(on, "its clock stood at {}", player.position());
     let played = player.frame_pts().unwrap() - from;
     let clocked = player.position() - clock_from;
     assert!(
-        clocked > 0.75 && played > clocked / 2.0,
+        (played - clocked).abs() < 0.1,
         "played {played:.2}s of {clocked:.2} while it was read"
     );
     assert_eq!(player.info().unwrap().subtitle_track, Some(subtitles[1]));
+    assert_eq!(unread.reached(), 1, "still unread");
 
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            subtitle_text(&player) == ["Bonjour"]
-        }),
-        "showing {:?} once it was read",
-        subtitle_text(&player)
-    );
+    unread.open();
+    let bonjour = play_until(&mut player, &time, Duration::from_millis(40), |player| {
+        subtitle_text(player) == ["Bonjour"]
+    });
+    assert!(bonjour, "{:?}", subtitle_text(&player));
 }
 
 /// Subtitles picked that can't play, a file gone since it was found or
@@ -2298,11 +2365,12 @@ fn subtitles_that_cant_play_leave_those_that_played() {
         "gone-before-read",
         &[("clip.en.srt", "Hello"), ("clip.fr.srt", "Bonjour")],
     );
-    let mut player = Player::open(Source::File(path.clone()), None, options(true, false));
-    assert!(wait_until(Duration::from_secs(5), || {
-        player.tick();
-        subtitle_text(&player) == ["Hello"]
-    }));
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path.clone()), None, options);
+    let hello = play_until(&mut player, &time, Duration::from_millis(40), |player| {
+        subtitle_text(player) == ["Hello"]
+    });
+    assert!(hello, "{:?}", subtitle_text(&player));
     let subtitles: Vec<_> = player
         .info()
         .unwrap()
@@ -2314,22 +2382,16 @@ fn subtitles_that_cant_play_leave_those_that_played() {
     std::fs::remove_file(path.with_file_name("clip.fr.srt")).unwrap();
     player.select_track(TrackKind::Subtitle, Some(subtitles[1]));
     assert_eq!(shown(&player), Some(subtitles[1]), "at once");
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            shown(&player) == Some(subtitles[0])
-        }),
-        "put back once it couldn't be read"
-    );
+    until(|| {
+        player.tick();
+        shown(&player) == Some(subtitles[0])
+    });
 
     player.select_track(TrackKind::Subtitle, Some(99));
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            shown(&player) == Some(subtitles[0])
-        }),
-        "put back"
-    );
+    until(|| {
+        player.tick();
+        shown(&player) == Some(subtitles[0])
+    });
     assert_eq!(subtitle_text(&player), ["Hello"]);
 }
 
@@ -2388,7 +2450,7 @@ pub(super) fn picture_in(dir: &str, name: &str, size: &str) -> PathBuf {
 
 /// The size of the cover `player` shows, once it shows one.
 pub(super) fn cover_size(player: &mut Player) -> Option<(i32, i32)> {
-    wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.cover().is_some()
     });
@@ -2443,11 +2505,10 @@ fn sound_with_a_cover_of_its_own_shows_that_one() {
 /// Once `player` has looked for its cover, found or not, the cover it
 /// shows then.
 fn cover_once_known(player: &mut Player) -> Option<(i32, i32)> {
-    let known = wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.cover_known()
     });
-    assert!(known, "it looks for its cover");
     player.cover().map(|cover| {
         let size = cover.size(0);
         (size.width.0, size.height.0)
@@ -2497,15 +2558,12 @@ fn video_shows_no_cover_beside_it() {
     );
     picture_in("cover-video", "cover.png", "64x48");
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
-    // Longer than sound takes to show the cover beside it.
-    assert!(!wait_until(Duration::from_millis(500), || {
-        player.tick();
-        player.cover().is_some()
-    }));
+    });
+    // Done looking, as sound is once the cover beside it shows.
+    assert_eq!(cover_once_known(&mut player), None);
 }
 
 #[test]
@@ -2514,10 +2572,10 @@ fn reports_unplayable_files() {
     std::fs::write(&path, "definitely not a video").unwrap();
     ffmpeg_next::init().unwrap();
     let mut player = Player::open(Source::File(path.clone()), None, options(true, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.error().is_some()
-    }));
+    });
     std::fs::remove_file(path).ok();
 }
 
@@ -2551,10 +2609,10 @@ fn a_file_cut_short_plays_to_where_it_stops_and_out() {
     std::fs::create_dir_all(&folder).unwrap();
     for whole in [index_first, fixtures.join("clip-opus.mkv")] {
         let cut = cut_in_half(&whole, &folder);
-        let mut player = Player::open(Source::File(cut), None, options(true, false));
+        let (options, time) = stepped_options(true, false);
+        let mut player = Player::open(Source::File(cut), None, options);
         let played_out = |player: &mut Player| {
-            wait_until(Duration::from_secs(5), || {
-                player.tick();
+            play_until(player, &time, Duration::from_millis(40), |player| {
                 player.has_played_out()
             })
         };
@@ -2580,10 +2638,10 @@ fn an_mp4_cut_short_before_its_index_says_it_cant_be_played() {
     std::fs::create_dir_all(&folder).unwrap();
     let cut = cut_in_half(&crate::testing::fixture("clip.mp4"), &folder);
     let mut player = Player::open(Source::File(cut), None, options(true, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.error().is_some()
-    }));
+    });
     assert!(player.error().unwrap().contains("could not open"));
     assert!(!player.is_buffering() && player.frame_pts().is_none());
 }
@@ -2621,10 +2679,10 @@ fn reports_the_streams_orientation() {
         ],
     );
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     let info = player.info().unwrap();
     assert_eq!(info.video_size, Some((320, 240)));
     assert_eq!(
@@ -2660,22 +2718,17 @@ fn delays_the_sound_against_the_picture() {
             "2",
         ],
     );
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(
-        Source::File(path),
-        Some(mixer.clone()),
-        options(false, false),
-    );
-    assert!(wait_until(Duration::from_secs(5), || {
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(false, false);
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     player.set_audio_delay(2.0);
     assert_eq!(player.audio_delay(), 2.0);
     player.play();
-    let heard = drain_audio(&mut player, &mixer, Duration::from_secs(5), |heard| {
-        heard >= 24_000
-    });
+    let heard = drain_audio(&mut player, &time, &mixer, |heard| heard >= 24_000);
     let heard = heard as f64 / 48_000.0;
     let ahead = player.position() - heard;
     assert!(
@@ -2683,11 +2736,8 @@ fn delays_the_sound_against_the_picture() {
         "the playhead is {ahead:.3} s ahead of the sound"
     );
     assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            player.frame_pts().is_some_and(|pts| pts > heard + 1.8)
-        }),
-        "the picture is at {:?} after {heard:.2} s of sound",
+        player.frame_pts().is_some_and(|pts| pts > heard + 1.8),
+        "the picture is ahead too: {:?}",
         player.frame_pts()
     );
     player.set_audio_delay(-60.0);
@@ -2716,10 +2766,10 @@ fn delays_subtitles_against_the_picture() {
     let srt = "1\n00:00:01,000 --> 00:00:02,000\nRight on time\n";
     let path = in_own_folder(&clip, "delay", &[("clip.srt", srt)]);
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     let cue = ["Right on time"];
     let none = Vec::<String>::new();
     assert_eq!(subtitles_at(&mut player, 1.5, &cue), cue);
@@ -2746,10 +2796,10 @@ fn shows_subtitles_at_their_speed_then_their_delay() {
         None,
         options(false, false),
     );
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     player.select_track(TrackKind::Subtitle, Some(2));
     let (first, second) = (["First"], ["Second"]);
     let none = Vec::<String>::new();
@@ -2807,10 +2857,10 @@ fn shows_sped_subtitles_from_where_the_media_starts_in_its_file() {
         ],
     );
     let mut player = Player::open(Source::File(later), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     // About 10 s in, as each FFmpeg muxes it.
     let start = player.info().unwrap().start;
     assert!((start - 10.0).abs() < 0.1, "{start}");
@@ -2856,16 +2906,21 @@ fn keeps_up_when_frames_are_rarely_consumed() {
             "yuv420p",
         ],
     );
-    let mut player = Player::open(Source::File(path), None, options(true, false));
-    let start = Instant::now();
-    // Each time, 24 frames are due: more than the 16 the queue holds.
-    while start.elapsed() < Duration::from_millis(4400) {
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), None, options);
+    until(|| {
         player.tick();
-        std::thread::sleep(Duration::from_millis(400));
+        player.frame_pts().is_some()
+    });
+    // Each time, 24 frames are due: more than the 16 the queue holds. Its
+    // decoder does all it can before each, however long that takes.
+    for _ in 0..11 {
+        time.step(Duration::from_millis(400));
+        player.decoder_looked_again();
+        player.tick();
     }
-    player.tick();
     // Not skipping, 16 of each 24 frames, it'd be a second and a half
-    // behind by now; a busy machine may decode a few late all the same.
+    // behind by now.
     let behind = player.position() - player.frame_pts().unwrap();
     assert!(behind < 0.8, "video is {behind:.2}s behind the clock");
 }
@@ -2895,10 +2950,10 @@ fn decodes_on_the_gpu_when_available() {
             ..options(false, false)
         },
     );
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     let info = player.info().unwrap();
     assert_eq!(info.video_size, Some((640, 360)));
     if cfg!(target_os = "macos") {
@@ -2909,16 +2964,12 @@ fn decodes_on_the_gpu_when_available() {
     // Seeking flushes the hardware decoder and still lands on the right frame.
     for target in [1.5, 0.2, 2.9] {
         player.seek(target);
-        assert!(
-            wait_until(Duration::from_secs(5), || {
-                player.tick();
-                player
-                    .frame_pts()
-                    .is_some_and(|pts| (pts - target).abs() < 0.04)
-            }),
-            "seek to {target} landed on {:?}",
-            player.frame_pts()
-        );
+        until(|| {
+            player.tick();
+            player
+                .frame_pts()
+                .is_some_and(|pts| (pts - target).abs() < 0.04)
+        });
     }
 }
 
@@ -3224,28 +3275,26 @@ fn plays_a_dolby_vision_enhancement_layer_with_its_base_layer() {
     assert_eq!(tracks.iter().map(|t| t.index).collect::<Vec<_>>(), [1]);
     drop(input);
 
-    let mut player = Player::open(Source::File(path.clone()), None, options(true, false));
-    let shown = each_frame_shown(&mut player, 10, |_, _| {});
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path.clone()), None, options);
+    let shown = each_frame_shown(&mut player, &time, 10, |_, _| {});
     assert_eq!(shown.len(), 10, "{shown:?}");
     let info = player.info().unwrap();
     assert_eq!(info.tracks(TrackKind::Video).count(), 1);
     player.seek(0.5);
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player
             .frame_pts()
             .is_some_and(|pts| (0.5..0.6).contains(&pts))
-    }));
+    });
     player.scrub(0.35);
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            player
-                .frame_pts()
-                .is_some_and(|pts| (0.3..0.4).contains(&pts))
-        }),
-        "a scrub shows the frame it's to"
-    );
+    until(|| {
+        player.tick();
+        player
+            .frame_pts()
+            .is_some_and(|pts| (0.3..0.4).contains(&pts))
+    });
     let still = super::still::grab(&Source::File(path), None, 1, 5, false).unwrap();
     assert_eq!((still.width, still.height), (320, 180));
 }
@@ -3306,41 +3355,36 @@ fn plays_dolby_vision_profile_7_composed() {
         };
         for hardware in [false, true] {
             let what = format!("{layout:?}, hardware decoding {hardware}");
+            let (options, time) = stepped_options(true, false);
             let mut player = Player::open(
                 Source::File(path.clone()),
                 None,
                 PlayerOptions {
                     hardware_decoding: hardware,
-                    ..options(true, false)
+                    ..options
                 },
             );
-            let shown = each_frame_shown(&mut player, 10, |player, pts| {
+            let shown = each_frame_shown(&mut player, &time, 10, |player, pts| {
                 assert!(composed(player), "{what}: the frame at {pts}");
             });
             assert_eq!(shown.len(), 10, "{what}: {shown:?}");
             #[cfg(target_os = "macos")]
             macos::keeps_the_masters_peak(&player, &what);
             player.seek(0.5);
-            assert!(
-                wait_until(Duration::from_secs(5), || {
-                    player.tick();
-                    player
-                        .frame_pts()
-                        .is_some_and(|pts| (0.5..0.6).contains(&pts))
-                }),
-                "{what}: seeking"
-            );
+            until(|| {
+                player.tick();
+                player
+                    .frame_pts()
+                    .is_some_and(|pts| (0.5..0.6).contains(&pts))
+            });
             assert!(composed(&player), "{what}: after a seek");
             player.scrub(0.35);
-            assert!(
-                wait_until(Duration::from_secs(5), || {
-                    player.tick();
-                    player
-                        .frame_pts()
-                        .is_some_and(|pts| (0.3..0.4).contains(&pts))
-                }),
-                "{what}: scrubbing"
-            );
+            until(|| {
+                player.tick();
+                player
+                    .frame_pts()
+                    .is_some_and(|pts| (0.3..0.4).contains(&pts))
+            });
             assert!(composed(&player), "{what}: as it's scrubbed");
         }
     }
@@ -3353,32 +3397,30 @@ fn plays_dolby_vision_profile_7_composed() {
 fn plays_a_base_layer_whose_enhancement_layer_is_missing() {
     let plain = plain_green();
     let path = profile_7_media(Layout::Missing);
-    let mut player = Player::open(Source::File(path), None, options(true, false));
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), None, options);
     let as_it_is = |player: &Player| {
         let still = super::still::shown(&player.frame().unwrap(), true).unwrap();
         (green(&still) - plain).abs() < 0.05
     };
-    let shown = each_frame_shown(&mut player, 10, |player, pts| {
+    let shown = each_frame_shown(&mut player, &time, 10, |player, pts| {
         assert!(as_it_is(player), "the frame at {pts}");
     });
     assert_eq!(shown.len(), 10, "{shown:?}");
     player.seek(0.5);
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player
             .frame_pts()
             .is_some_and(|pts| (0.5..0.6).contains(&pts))
-    }));
+    });
     player.scrub(0.35);
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            player
-                .frame_pts()
-                .is_some_and(|pts| (0.3..0.4).contains(&pts))
-        }),
-        "a scrub shows the frame it's to"
-    );
+    until(|| {
+        player.tick();
+        player
+            .frame_pts()
+            .is_some_and(|pts| (0.3..0.4).contains(&pts))
+    });
     assert!(as_it_is(&player));
 }
 
@@ -3392,20 +3434,41 @@ pub(crate) mod http {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use crate::media::clock::Time;
+    use crate::testing::Gate;
+
     /// The paths asked for, in order.
     pub type Asked = Arc<Mutex<Vec<String>>>;
 
-    /// Serve files from `dir`, with byte ranges like a real web server. With
-    /// `stall`, ranges aren't offered and each response pauses for that long
-    /// halfway through, like a congested connection.
+    /// How each response pauses halfway through, like a congested
+    /// connection's, its ranges not offered: till its client goes, or till
+    /// the test opens a gate.
+    #[derive(Clone)]
+    enum Stall {
+        TillGone,
+        Till(Arc<Gate>),
+    }
+
+    /// Serve files from `dir`, with byte ranges like a real web server.
+    /// With `stall`, ranges aren't offered and each response stops halfway
+    /// through, like a congested connection: for longer than any test
+    /// waits, till its client goes, however long `stall` says.
     pub fn serve(dir: PathBuf, stall: Option<Duration>) -> SocketAddr {
         serve_noting(dir, stall).0
     }
 
     /// As `serve`, noting each path asked for.
     pub fn serve_noting(dir: PathBuf, stall: Option<Duration>) -> (SocketAddr, Asked) {
-        let (addr, asked, _) = serve_all(dir, stall);
+        let (addr, asked, _) = serve_all(dir, stall.map(|_| Stall::TillGone));
         (addr, asked)
+    }
+
+    /// As `serve`, each response paused halfway through till the gate it
+    /// gives is opened.
+    pub fn serve_stalling(dir: PathBuf) -> (SocketAddr, Arc<Gate>) {
+        let gate = Arc::new(Gate::default());
+        let (addr, _, _) = serve_all(dir, Some(Stall::Till(gate.clone())));
+        (addr, gate)
     }
 
     /// As `serve`, holding a request unanswered when told to (`Hold`).
@@ -3414,7 +3477,7 @@ pub(crate) mod http {
         (addr, hold)
     }
 
-    fn serve_all(dir: PathBuf, stall: Option<Duration>) -> (SocketAddr, Asked, Arc<Hold>) {
+    fn serve_all(dir: PathBuf, stall: Option<Stall>) -> (SocketAddr, Asked, Arc<Hold>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (asked, hold) = (Asked::default(), Arc::new(Hold::default()));
@@ -3423,6 +3486,7 @@ pub(crate) mod http {
             for stream in listener.incoming().flatten() {
                 let dir = dir.clone();
                 let (noting, holding) = (noting.clone(), holding.clone());
+                let stall = stall.clone();
                 std::thread::spawn(move || respond(stream, &dir, stall, &noting, &holding));
             }
         });
@@ -3454,7 +3518,8 @@ pub(crate) mod http {
             state.1
         }
 
-        /// Whether a request for `path` is to be held: once.
+        /// Whether a request for `path` is to be held: once. A test
+        /// waiting for it to be (`testing::until`) looks again then.
         fn holds(&self, path: &str) -> bool {
             let mut state = self.state.lock().unwrap();
             if state.0.as_deref() != Some(path) {
@@ -3462,26 +3527,33 @@ pub(crate) mod http {
             }
             *state = (None, true);
             self.changed.notify_all();
+            crate::testing::changed();
             true
         }
     }
 
     /// Serve `file`, at any path, as a live stream's server does: with no
-    /// length, as fast as it plays over `seconds`, then nothing more till
-    /// the client goes.
+    /// length, as fast as it plays over `seconds` of the system's time,
+    /// then nothing more till the client goes.
     pub fn serve_live(file: PathBuf, seconds: f64) -> SocketAddr {
+        serve_live_on(file, seconds, Time::System)
+    }
+
+    /// As `serve_live`, over `seconds` of `time`: one a test steps, as the
+    /// test steps it.
+    pub fn serve_live_on(file: PathBuf, seconds: f64, time: Time) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let file = file.clone();
-                std::thread::spawn(move || stream_live(stream, &file, seconds));
+                let (file, time) = (file.clone(), time.clone());
+                std::thread::spawn(move || stream_live(stream, &file, seconds, &time));
             }
         });
         addr
     }
 
-    fn stream_live(mut stream: TcpStream, file: &Path, seconds: f64) {
+    fn stream_live(mut stream: TcpStream, file: &Path, seconds: f64, time: &Time) {
         const CHUNKS: usize = 100;
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut line = String::new();
@@ -3492,11 +3564,13 @@ pub(crate) mod http {
         let header = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n";
         let _ = stream.write_all(header);
         let pause = Duration::from_secs_f64(seconds / CHUNKS as f64);
+        let mut due = time.now();
         for chunk in body.chunks(body.len().div_ceil(CHUNKS)) {
             if stream.write_all(chunk).is_err() {
                 return;
             }
-            std::thread::sleep(pause);
+            due += pause;
+            time.sleep_until(due);
         }
         let _ = reader.read(&mut [0; 1]);
     }
@@ -3504,7 +3578,7 @@ pub(crate) mod http {
     fn respond(
         mut stream: TcpStream,
         dir: &Path,
-        stall: Option<Duration>,
+        stall: Option<Stall>,
         asked: &Asked,
         hold: &Hold,
     ) {
@@ -3528,8 +3602,7 @@ pub(crate) mod http {
         let path = request.split_whitespace().nth(1).unwrap_or("/");
         asked.lock().unwrap().push(path.to_owned());
         if hold.holds(path) {
-            // Till the client goes, or long past any test.
-            stream.set_read_timeout(Some(Duration::from_secs(60))).ok();
+            // Till the client goes.
             let _ = reader.read(&mut [0; 1]);
             return;
         }
@@ -3573,7 +3646,13 @@ pub(crate) mod http {
             let _ = stream.flush();
             let address = stream.local_addr().map(|address| address.to_string());
             let _holding = address.map(crate::testing::HoldingBack::new);
-            std::thread::sleep(stall);
+            match stall {
+                Stall::TillGone => {
+                    let _ = reader.read(&mut [0; 1]);
+                    return;
+                }
+                Stall::Till(gate) => gate.pass(),
+            }
         }
         let _ = stream.write_all(rest);
     }
@@ -3651,10 +3730,11 @@ pub(crate) fn stream_media() -> PathBuf {
 fn plays_a_file_over_http() {
     let dir = stream_media();
     let addr = http::serve(dir, None);
-    let mixer = Mixer::detached(48_000);
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
     let source = Source::parse_url(&format!("http://{addr}/stream.ts")).unwrap();
-    let mut player = Player::open(source, Some(mixer.clone()), options(true, false));
-    let heard = drain_audio(&mut player, &mixer, Duration::from_secs(20), |_| false);
+    let mut player = Player::open(source, Some(mixer.clone()), options);
+    let heard = drain_audio(&mut player, &time, &mixer, |_| false);
     assert!(player.error().is_none(), "{:?}", player.error());
     let info = player.info().unwrap();
     assert!(info.has_video && info.has_audio && !info.live, "{info:?}");
@@ -3674,28 +3754,20 @@ fn plays_and_seeks_hls() {
     let addr = http::serve(dir, None);
     let source = Source::parse_url(&format!("http://{addr}/hls/vod.m3u8")).unwrap();
     let mut player = Player::open(source, None, options(false, false));
-    assert!(
-        wait_until(Duration::from_secs(10), || {
-            player.tick();
-            player.frame_pts().is_some()
-        }),
-        "{:?}",
-        player.error()
-    );
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some()
+    });
     let info = player.info().unwrap();
     assert!(!info.live);
     assert!((info.duration.unwrap() - 4.0).abs() < 0.2, "{info:?}");
     player.seek(2.5);
-    assert!(
-        wait_until(Duration::from_secs(10), || {
-            player.tick();
-            player
-                .frame_pts()
-                .is_some_and(|pts| (pts - 2.5).abs() < 0.045)
-        }),
-        "seek landed on {:?}",
-        player.frame_pts()
-    );
+    until(|| {
+        player.tick();
+        player
+            .frame_pts()
+            .is_some_and(|pts| (pts - 2.5).abs() < 0.045)
+    });
 }
 
 #[test]
@@ -3704,14 +3776,10 @@ fn treats_playlists_without_an_end_as_live() {
     let (addr, asked) = http::serve_noting(dir, None);
     let source = Source::parse_url(&format!("http://{addr}/hls/live.m3u8")).unwrap();
     let mut player = Player::open(source, None, options(true, false));
-    assert!(
-        wait_until(Duration::from_secs(10), || {
-            player.tick();
-            player.frame_pts().is_some()
-        }),
-        "{:?}",
-        player.error()
-    );
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some()
+    });
     assert!(player.is_live());
     assert_eq!(player.duration(), None);
     // Past the live edge, it stays live.
@@ -3723,10 +3791,10 @@ fn treats_playlists_without_an_end_as_live() {
     // longer than closing one not live does here.
     let vod = Source::parse_url(&format!("http://{addr}/hls/vod.m3u8")).unwrap();
     let mut not_live = Player::open(vod, None, options(true, false));
-    assert!(wait_until(Duration::from_secs(10), || {
+    until(|| {
         not_live.tick();
         not_live.frame_pts().is_some()
-    }));
+    });
     let start = Instant::now();
     drop(not_live);
     let usual = start.elapsed();
@@ -3738,10 +3806,7 @@ fn treats_playlists_without_an_end_as_live() {
             .count()
     };
     let loaded = reloads();
-    assert!(
-        wait_until(Duration::from_secs(5), || reloads() > loaded),
-        "never reloaded"
-    );
+    until(|| reloads() > loaded);
     let start = Instant::now();
     drop(player);
     let took = start.elapsed();
@@ -3754,30 +3819,62 @@ fn treats_playlists_without_an_end_as_live() {
 #[test]
 fn waits_for_a_stalled_stream_and_resumes() {
     let dir = stream_media();
-    let addr = http::serve(dir, Some(Duration::from_secs(3)));
-    let mixer = Mixer::detached(48_000);
-    let source = Source::parse_url(&format!("http://{addr}/stream.ts")).unwrap();
-    let mut player = Player::open(source, Some(mixer.clone()), options(true, false));
+    let (addr, gate) = http::serve_stalling(dir);
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
+    let url = format!("http://{addr}/stream.ts");
+    let source = Source::parse_url(&url).unwrap();
+    let mut player = Player::open(source, Some(mixer.clone()), options);
+    let rate = f64::from(mixer.sample_rate());
+    let queued = |player: &Player| (player.shared().queued_audio() * rate).ceil() as usize;
+    // What it has of the half the server sent, a buffer at a time, each
+    // at the time it's heard, till it runs dry.
     let mut heard = 0;
-    let mut stalled = false;
-    let mut buffer = vec![0.0f32; 512 * 2];
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(20) {
-        player.tick();
-        if !player.is_playing() {
+    let mut buffer = vec![0.0; 512 * SOURCE_CHANNELS];
+    loop {
+        until(|| {
+            player.tick();
+            player.error().is_some()
+                || !player.is_playing()
+                || if player.is_buffering() {
+                    heard > 0
+                } else {
+                    queued(&player) >= 512 || crate::testing::holds_back(&url)
+                }
+        });
+        if player.error().is_some() || !player.is_playing() || player.is_buffering() {
             break;
         }
-        stalled |= heard > 0 && player.is_buffering();
-        mixer.mix(&mut buffer, 0.0, Instant::now());
-        heard += buffer
+        if queued(&player) < 512 {
+            // Short of a buffer, the rest held back: what came may end
+            // there, once its decoder has looked at all it was given. Any
+            // still to come of it is heard once it's run dry, the stall
+            // then a little sooner.
+            player.decoder_looked_again();
+        }
+        let frames = queued(&player).min(512);
+        let mix = &mut buffer[..frames * SOURCE_CHANNELS];
+        mix.fill(0.0);
+        mixer.mix(mix, 0.0, time.now());
+        heard += mix
             .as_chunks::<2>()
             .0
             .iter()
             .filter(|f| f[0].abs() > 1e-6)
             .count();
-        std::thread::sleep(Duration::from_micros(300));
+        time.step(Duration::from_secs_f64(frames as f64 / rate));
     }
-    assert!(stalled, "the player never noticed the stall");
+    assert!(player.error().is_none(), "{:?}", player.error());
+    assert!(player.is_buffering(), "the player never noticed the stall");
+    // Three seconds go by with nothing more come: it waits, its clock held.
+    let at = player.position();
+    time.step(Duration::from_secs(3));
+    player.tick();
+    assert!(player.is_buffering());
+    assert_eq!(player.position(), at, "its clock held");
+    gate.open();
+    let [rest, _] = drain_each_side(&mut player, &time, &mixer, |_, _| false);
+    let heard = heard + rest;
     assert!(!player.is_playing(), "the stream should have ended");
     // Everything was heard despite the pause in the middle: the player held
     // the clock instead of skipping ahead.
@@ -3793,10 +3890,10 @@ fn reports_unreachable_streams() {
     // Nothing listens on port 9 (discard) on test machines.
     let source = Source::parse_url("http://127.0.0.1:9/missing.ts").unwrap();
     let mut player = Player::open(source, None, options(true, false));
-    assert!(wait_until(Duration::from_secs(10), || {
+    until(|| {
         player.tick();
         player.error().is_some()
-    }));
+    });
     let error = player.error().unwrap();
     assert!(
         error.contains("could not open http://127.0.0.1:9/missing.ts"),
@@ -3817,9 +3914,6 @@ fn closing_aborts_a_hanging_connection() {
     let source = Source::parse_url(&format!("http://{addr}/hang.ts")).unwrap();
     let player = Player::open(source, None, options(true, false));
     let (mut connection, _) = listener.accept().unwrap();
-    connection
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
     // Read the request; FFmpeg now waits for a response that never comes.
     let mut request = [0u8; 4096];
     assert!(connection.read(&mut request).unwrap() > 0);
@@ -3872,17 +3966,17 @@ fn stills_are_the_frame_shown_at_full_size() {
             ..options(false, false)
         },
     );
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     player.seek(1.0);
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player
             .frame_pts()
             .is_some_and(|pts| (pts - 1.0).abs() < 0.01)
-    }));
+    });
     assert_eq!(player.frame().unwrap().size(), (320, 180));
     let stream = player.info().unwrap().video_track.unwrap();
     let timestamp = player.frame_timestamp().unwrap();

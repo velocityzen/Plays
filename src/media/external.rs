@@ -49,17 +49,14 @@ const ENCODING_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 const LOOKBACK: f64 = 30.0;
 
 /// For tests: files that a test holds shut (`Found::track`) or unread
-/// (`SubtitleFile::open`) till it lets them be, as on a share far away; or
-/// that take this much longer to read.
+/// (`SubtitleFile::open`) till it lets them be, as on a share far away.
 #[cfg(test)]
 pub(super) mod slow {
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     use crate::testing::Gate;
 
-    pub static TO_READ: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
     pub static HELD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
     pub static HELD_UNREAD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
 
@@ -70,19 +67,6 @@ pub(super) mod slow {
             .map(|(_, gate)| gate.clone());
         if let Some(gate) = gate {
             gate.pass();
-        }
-    }
-
-    /// Take as long as `files` say `path` takes.
-    pub fn wait(files: &Mutex<Vec<(PathBuf, Duration)>>, path: &Path) {
-        let slow = files
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(slow, _)| slow == path)
-            .map(|(_, took)| *took);
-        if let Some(took) = slow {
-            std::thread::sleep(took);
         }
     }
 }
@@ -498,10 +482,7 @@ impl SubtitleFile {
         stop: &AtomicBool,
     ) -> Result<(SubtitleDecoder, Self)> {
         #[cfg(test)]
-        {
-            slow::wait(&slow::TO_READ, path);
-            slow::held(&slow::HELD_UNREAD, path);
-        }
+        slow::held(&slow::HELD_UNREAD, path);
         if ttml::is_named(path) {
             return Ok((SubtitleDecoder::given(index), Self::ttml(path)?));
         }

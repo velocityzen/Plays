@@ -2,10 +2,12 @@
 
 use std::time::Duration;
 
+use super::clock::Time;
 use super::picture::Picture;
 use super::player::PlayerOptions;
 use super::still;
-use super::tests::{cover_size, options, picture_in, wait_until};
+use super::tests::{cover_size, options, picture_in, play_until, stepped_options};
+use crate::testing::until;
 
 use super::audio::Mixer;
 use super::player::Player;
@@ -51,10 +53,10 @@ fn prores_4444s_alpha_is_kept_in_the_frame_shown_and_its_screenshot() {
                 ..options(false, false)
             },
         );
-        assert!(wait_until(Duration::from_secs(10), || {
+        until(|| {
             player.tick();
             player.frame().is_some()
-        }));
+        });
         let info = player.info().unwrap();
         assert!(info.alpha, "said, hardware {hardware_decoding}");
         let frame = player.frame().unwrap();
@@ -75,10 +77,10 @@ fn prores_4444s_alpha_is_kept_in_the_frame_shown_and_its_screenshot() {
     };
     let source = Source::File(path);
     let mut player = Player::open(source.clone(), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(10), || {
+    until(|| {
         player.tick();
         player.frame().is_some()
-    }));
+    });
     let info = player.info().unwrap();
     assert!(!info.alpha);
     let timestamp = player.frame_timestamp().unwrap();
@@ -177,22 +179,20 @@ fn every_prores_sample_shows_on_the_gpu_and_the_cpu_alike() {
         };
         let (mut stills, mut firsts) = (Vec::new(), Vec::new());
         for hardware_decoding in [false, true] {
+            let (options, time) = stepped_options(frames.is_some(), false);
             let mut player = Player::open(
                 Source::File(path.clone()),
                 None,
                 PlayerOptions {
                     hardware_decoding,
-                    ..options(frames.is_some(), false)
+                    ..options
                 },
             );
             let on = format!("{name}, hardware {hardware_decoding}");
-            assert!(
-                wait_until(Duration::from_secs(15), || {
-                    player.tick();
-                    player.frame().is_some() || player.error().is_some()
-                }),
-                "{on}: nothing shown"
-            );
+            until(|| {
+                player.tick();
+                player.frame().is_some() || player.error().is_some()
+            });
             assert_eq!(player.error(), None, "{on}");
             assert_eq!(player.info().unwrap().video_size, Some(size), "{on}");
             let frame = player.frame().unwrap();
@@ -228,13 +228,10 @@ fn every_prores_sample_shows_on_the_gpu_and_the_cpu_alike() {
                 );
             }
             if let Some(frames) = frames {
-                assert!(
-                    wait_until(Duration::from_secs(10), || {
-                        player.tick();
-                        player.has_played_out()
-                    }),
-                    "{on}: not played out"
-                );
+                let out = play_until(&mut player, &time, Duration::from_millis(5), |player| {
+                    player.has_played_out()
+                });
+                assert!(out, "{on}: not played out");
                 // The first, shown as it opens, isn't counted.
                 let stats = player.stats();
                 assert_eq!((stats.shown, stats.dropped), (frames - 1, 0), "{on}");
@@ -304,10 +301,10 @@ fn prores_in_matroska_decodes_where_prores_in_quicktime_does() {
                 ..options(false, false)
             },
         );
-        assert!(wait_until(Duration::from_secs(15), || {
+        until(|| {
             player.tick();
             player.frame().is_some()
-        }));
+        });
         player.info().unwrap().hardware
     };
     assert_eq!(decoded_on(mkv), decoded_on(mov));
@@ -335,18 +332,17 @@ fn shows_sped_up_subtitles_sent_long_before_the_picture_they_show_over() {
         .find(|&&(start, end)| start > 1200.0 && end - start > 1.2)
         .unwrap();
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(10), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some()
-    }));
+    });
     player.select_track(TrackKind::Subtitle, Some(14));
     let at = (start * 25.0).round() / 25.0 + 0.6;
     player.seek(at);
-    let shows = wait_until(Duration::from_secs(10), || {
+    until(|| {
         player.tick();
         !subtitle_text(&player).is_empty()
     });
-    assert!(shows, "nothing at {at}");
     let line = subtitle_text(&player);
     let line: Vec<&str> = line.iter().map(String::as_str).collect();
 
@@ -387,37 +383,36 @@ fn opened_filtering(
     path: &std::path::Path,
     filters: filters::Filters,
     hardware: bool,
-) -> (Player, Vec<f64>) {
+) -> (Player, Vec<f64>, Time) {
     let shared = super::filtering::SharedFilters::default();
     shared.set(filters);
+    let (options, time) = stepped_options(false, false);
     let mut player = Player::open(
         Source::File(path.to_path_buf()),
         None,
         PlayerOptions {
             hardware_decoding: hardware,
             filters: shared,
-            ..options(false, false)
+            ..options
         },
     );
-    assert!(wait_until(Duration::from_secs(10), || {
+    until(|| {
         player.tick();
         player.frame_pts().is_some() && player.queued().len() >= 8
-    }));
+    });
     let opened = player.queued();
-    (player, opened)
+    (player, opened, time)
 }
 
 /// What a player of `path` queues, its frames filtered as `filters` say,
 /// decoded on the GPU where `hardware`.
 fn filtered_times(path: &std::path::Path, filters: filters::Filters, hardware: bool) -> Queued {
-    let (mut player, opened) = opened_filtering(path, filters, hardware);
-    // What's queued once something is, and nothing more comes in as long
-    // again as that took.
+    let (mut player, opened, time) = opened_filtering(path, filters, hardware);
+    // What's queued once something is, and its decoder has done all it
+    // has to.
     let queued = |player: &mut Player| {
-        let start = std::time::Instant::now();
-        let some = wait_until(Duration::from_secs(10), || !player.queued().is_empty());
-        assert!(some, "{path:?} filtered as {filters:?} queued nothing");
-        std::thread::sleep(start.elapsed().max(Duration::from_millis(300)));
+        until(|| !player.queued().is_empty());
+        player.decoder_looked_again();
         player.queued()
     };
     // The decoder holds the frame after those queued, for the one after it.
@@ -430,8 +425,7 @@ fn filtered_times(path: &std::path::Path, filters: filters::Filters, hardware: b
     player.seek(5.5);
     player.play();
     let mut last = 0.0;
-    let ended = wait_until(Duration::from_secs(10), || {
-        player.tick();
+    let ended = play_until(&mut player, &time, Duration::from_millis(5), |player| {
         last = player.frame_pts().unwrap_or(last);
         !player.is_playing()
     });
@@ -521,8 +515,8 @@ fn interlaced_video_deinterlaced_shows_a_frame_each_field() {
         deblock: Deblock::Light,
     };
     for hardware in [false, true] {
-        let (plain, as_is) = opened_filtering(&progressive, Filters::default(), hardware);
-        let (player, filtered) = opened_filtering(&progressive, deinterlaced, hardware);
+        let (plain, as_is, _) = opened_filtering(&progressive, Filters::default(), hardware);
+        let (player, filtered, _) = opened_filtering(&progressive, deinterlaced, hardware);
         assert_eq!(filtered[..8], as_is[..8], "progressive frames as they come");
         // Deblocked where they're decoded, on the GPU or not.
         let kind = |player: &Player| match player.frame() {

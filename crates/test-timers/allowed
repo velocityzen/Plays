@@ -14,14 +14,8 @@ src/cast/tests/dlna.rs 13
 src/cast/tests/link.rs 6
 src/cast/tests/pairing.rs 2
 src/cast/tests/pairings.rs 2
-src/media/tests/audio.rs 3
-src/media/tests/clock.rs 1
-src/media/tests/made.rs 1
-src/media/tests/mod.rs 35
-src/media/tests/mod_samples.rs 2
-src/media/tests/output.rs 2
+src/media/tests/mod.rs 3
 src/media/tests/player_hardware.rs 1
-src/media/tests/playlists.rs 2
 src/player_window/tests/casting+macos.rs 1
 src/player_window/tests/casting.rs 5
 src/player_window/tests/casting_to_dlna.rs 3

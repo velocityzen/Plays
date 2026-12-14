@@ -144,7 +144,16 @@ pub fn made_in(
         .truncate(false)
         .open(path.with_added_extension("made"))
         .unwrap();
-    how.lock().unwrap();
+    match how.try_lock() {
+        Ok(()) => {}
+        // Made by another now: waited for, as a test sees.
+        Err(fs::TryLockError::WouldBlock) => {
+            WAITED.lock().unwrap().push(path.clone());
+            crate::testing::changed();
+            how.lock().unwrap();
+        }
+        Err(fs::TryLockError::Error(err)) => panic!("{err}"),
+    }
     let mut was = String::new();
     how.read_to_string(&mut was).unwrap();
     if was == recipe && path.exists() {
@@ -162,6 +171,9 @@ pub fn made_in(
     how.write_all(recipe.as_bytes()).unwrap();
     path
 }
+
+/// Those whose making `made_in` found another making, and waited for.
+static WAITED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// A folder in `folder` to make something in, of its own.
 fn making(folder: &Path) -> PathBuf {
@@ -245,8 +257,7 @@ fn made_once_and_whole_as_others_wait() {
         let half_made_seen = path.exists();
         let second =
             scope.spawn(|| made_in(folder, "clip.txt", "whole", |_| Err("made twice".into())));
-        // Long enough for it to wait.
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        crate::testing::until(|| WAITED.lock().unwrap().contains(&path));
         go_on.send(()).unwrap();
         for made in [first, second] {
             assert_eq!(fs::read_to_string(made.join().unwrap()).unwrap(), "whole");

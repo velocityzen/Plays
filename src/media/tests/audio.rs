@@ -1,6 +1,6 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::thread::{self, JoinHandle};
+use std::thread;
 
 use super::*;
 
@@ -242,34 +242,35 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
     assert!(!waiting.playing.load(Ordering::Relaxed));
 }
 
-/// Mix once on another thread; how long it took.
-fn mix_elsewhere(mixer: &Arc<Mixer>) -> JoinHandle<Duration> {
-    let mixer = mixer.clone();
-    thread::spawn(move || {
-        let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
-        let start = Instant::now();
-        mixer.mix(&mut mix, 0.0, Instant::now());
-        start.elapsed()
-    })
-}
-
+/// A mix while another thread holds a player's queue, or the list of
+/// players, waits for neither: it goes on without them, silent.
 #[test]
 fn a_mix_waits_for_no_other_thread() {
+    use crate::media::tests::read_while_held;
     let mixer = Mixer::detached(48_000);
     let source = playing_in(&mixer);
-    let hold = Duration::from_millis(200);
+    let mut mix = vec![1.0; 480 * SOURCE_CHANNELS];
+    let silent = |mix: &[f32]| mix.iter().all(|&sample| sample == 0.0);
 
-    let queue = source.queue.lock();
-    let mixing = mix_elsewhere(&mixer);
-    thread::sleep(hold);
-    drop(queue);
-    assert!(mixing.join().unwrap() < hold / 4, "waited for the queue");
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(silent(&mix), "heard the queue held");
+    mix.fill(1.0);
+    read_while_held(&mixer.sources, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(silent(&mix), "heard with the list held");
+    // Let go, it's heard.
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert!(!silent(&mix));
+}
 
-    let list = mixer.sources.lock();
-    let mixing = mix_elsewhere(&mixer);
-    thread::sleep(hold);
-    drop(list);
-    assert!(mixing.join().unwrap() < hold / 4, "waited for the list");
+/// A mixer that waits for each lock, as a test's may, is caught waiting.
+#[test]
+#[should_panic(expected = "it waited on the lock held")]
+fn a_mix_that_waits_for_the_queue_held_is_caught() {
+    use crate::media::tests::read_while_held;
+    let mixer = Mixer::patient(48_000);
+    let source = playing_in(&mixer);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
 }
 
 /// Where what `source` has queued is heard from, and how much there is.

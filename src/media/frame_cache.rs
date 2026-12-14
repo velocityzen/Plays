@@ -12,7 +12,9 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::Bound;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as Atomic};
+#[cfg(test)]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering as Atomic};
 
 use parking_lot::Mutex;
 
@@ -90,7 +92,9 @@ impl Found {
 /// Frames decoded, kept while its player is paused.
 pub struct FrameCache {
     kept: Mutex<Kept>,
-    /// How many frames it has taken in all, to tell it's being filled.
+    /// How many frames it has taken in all, for tests to tell it's being
+    /// filled.
+    #[cfg(test)]
     taken: AtomicU64,
     /// Whether it's open, taking frames, to tell without waiting.
     takes: AtomicBool,
@@ -163,6 +167,7 @@ impl FrameCache {
                 frames: BTreeMap::new(),
                 keys: BTreeMap::new(),
             }),
+            #[cfg(test)]
             taken: AtomicU64::new(0),
             takes: AtomicBool::new(false),
         }
@@ -202,6 +207,7 @@ impl FrameCache {
             return false;
         }
         let keeps = kept.keep(decoded, keeper);
+        #[cfg(test)]
         if keeps {
             self.taken.fetch_add(1, Atomic::Relaxed);
         }
@@ -332,6 +338,16 @@ impl FrameCache {
     #[cfg(test)]
     pub fn taken(&self) -> u64 {
         self.taken.load(Atomic::Relaxed)
+    }
+}
+
+/// A test waiting for a cache to go (`testing::until`) looks again as it
+/// goes, the last hold on it let go of on a thread whose last change was
+/// said before.
+#[cfg(test)]
+impl Drop for FrameCache {
+    fn drop(&mut self) {
+        crate::testing::changed();
     }
 }
 

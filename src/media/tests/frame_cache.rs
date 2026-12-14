@@ -257,3 +257,28 @@ fn a_skip_before_any_keyframe_known_isnt_landed() {
         "the next unknown"
     );
 }
+
+/// A cache going, the last hold on it let go of, is a change: a test
+/// waiting for it to go looks again then.
+#[test]
+fn a_cache_going_is_a_change() {
+    let cache = Arc::new(opened(8));
+    let gone = Arc::downgrade(&cache);
+    let seen = crate::testing::changes();
+    drop(cache);
+    assert!(crate::testing::changes() > seen, "no change said");
+    assert_eq!(gone.strong_count(), 0);
+}
+
+/// A hold let go of while another is kept leaves the cache, which a test
+/// waiting for it to go waits on.
+#[test]
+fn a_cache_still_held_elsewhere_stays() {
+    let cache = Arc::new(opened(8));
+    let gone = Arc::downgrade(&cache);
+    let kept = cache.clone();
+    drop(cache);
+    assert_eq!(gone.strong_count(), 1, "kept");
+    drop(kept);
+    assert_eq!(gone.strong_count(), 0);
+}
