@@ -716,11 +716,14 @@ impl Rest {
             Some(Duration::ZERO) => Duration::MAX,
             _ => Duration::from_secs_f64((until - shown).max(0.0)),
         };
-        if shared.rests_now(&mut self.still, busy, waking, lasting) {
+        let now = Instant::now();
+        if shared.rests_now(now, &mut self.still, busy, waking, lasting) {
             decoders.rest(demuxer);
-            self.rested = Some(Instant::now());
+            self.rested = Some(now);
         }
-        if self.rested.is_some_and(|since| shared.rested_long(since)) {
+        if let Some(since) = self.rested
+            && shared.rested_long(since, now)
+        {
             self.rested = None;
             shared.cache().close();
         }

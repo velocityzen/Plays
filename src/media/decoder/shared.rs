@@ -449,14 +449,15 @@ impl Shared {
         self.rest.lock().wake_most = most;
     }
 
-    /// On the decode thread, once round: whether it rests from now on,
-    /// having had nothing to do, not `busy`, since `still`, for long
-    /// enough, waking it taking `waking` and the frames queued `lasting`.
-    /// Stirred meanwhile, it's busy; and it stays awake where waking takes
-    /// longer than half what the frames queued last, which play while it
-    /// wakes, or how long isn't known.
+    /// On the decode thread, once a round, at `now`: whether it rests from
+    /// now on, having had nothing to do, not `busy`, since `still`, for
+    /// long enough, waking it taking `waking` and the frames queued
+    /// `lasting`. Stirred meanwhile, it's busy; and it stays awake where
+    /// waking takes longer than half what the frames queued last, which
+    /// play while it wakes, or how long isn't known.
     pub(super) fn rests_now(
         &self,
+        now: Instant,
         still: &mut Option<Instant>,
         busy: bool,
         waking: Option<Duration>,
@@ -468,7 +469,6 @@ impl Shared {
             *still = None;
             return false;
         }
-        let now = Instant::now();
         let since = *still.get_or_insert(now);
         if now.duration_since(since) < rest.after {
             return false;
@@ -478,10 +478,10 @@ impl Shared {
         true
     }
 
-    /// Whether it's rested long enough, since `rested`, for the frames
-    /// kept to go.
-    pub(super) fn rested_long(&self, rested: Instant) -> bool {
-        rested.elapsed() >= self.rest.lock().pictures_after
+    /// Whether it's rested long enough by `now`, since `rested`, for the
+    /// frames kept to go.
+    pub(super) fn rested_long(&self, rested: Instant, now: Instant) -> bool {
+        now.saturating_duration_since(rested) >= self.rest.lock().pictures_after
     }
 
     /// On the decode thread: it's awake again, its video decoder open.
