@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{App, TestAppContext, VisualTestContext};
@@ -127,14 +127,6 @@ const NO_TWO_VIDEO_TRACKS: &str = "no file here has two video tracks";
 
 /// Why Picture in Picture's events can't be heard here.
 const PIP: &str = "Picture in Picture is the system's";
-
-/// How long nothing new is told before a way of running a command, but
-/// the last, is taken to be done.
-const QUIET: Duration = Duration::from_millis(300);
-/// How long nothing new is told before the last way is taken to be done,
-/// without all the command says it tells: under load, what's told can
-/// come late.
-const ALL_TOLD: Duration = Duration::from_secs(5);
 
 /// What each command runs in: two player windows, the front one, in
 /// front, with a file of several tracks (block 1, keys going to it) and
@@ -632,51 +624,73 @@ fn world(settings: &Settings, device: &str, cx: &mut TestAppContext) -> World {
     }
 }
 
-/// Whether every file in every window has opened, or failed to.
-fn all_open(cx: &mut TestAppContext) -> bool {
+/// What a block not at rest yet is at: whether its file has opened,
+/// whether it has moved since it was set to play, its frame's time, and
+/// where it seeks to. While drawing changes it, it's drawn again at once.
+type Restless = (bool, bool, Option<f64>, Option<f64>);
+
+/// Each block in every window not at rest yet: its file not opened, nor
+/// failed to; set to play, and not moved since; its video's first frame
+/// not shown yet; or a seek or a frame step on its way.
+fn restless(cx: &mut TestAppContext) -> Vec<Restless> {
     cx.update(|cx| {
-        let windows = cx.windows();
+        let windows = cx.windows().into_iter();
         windows
-            .into_iter()
             .filter_map(PlayerWindowHandle::of)
             .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
             .flatten()
-            .all(|player| {
-                let player = player.read(cx).player();
-                (player.is_known() && player.subtitles_settled()) || player.error().is_some()
+            .filter_map(|block| {
+                let block = block.read(cx);
+                let player = block.player();
+                let failed = player.error().is_some();
+                let open = (player.is_known() && player.subtitles_settled()) || failed;
+                // A file set to play is seen paused till it moves.
+                let moved = !block.is_playing() || block.has_started();
+                let frame = player.frame_pts();
+                let video = player.info().is_some_and(|info| info.has_video);
+                let unshown = video && frame.is_none() && !failed;
+                let seeking = player.seeking_to();
+                let restless = !open || !moved || unshown || seeking.is_some();
+                restless.then_some((open, moved, frame, seeking))
             })
+            .collect()
     })
 }
 
-/// Whether every file set to play, in every window, has moved since: a
-/// video moves only as its window draws (`settle`).
-fn all_moved(cx: &mut TestAppContext) -> bool {
-    cx.update(|cx| {
-        cx.windows()
-            .into_iter()
-            .filter_map(PlayerWindowHandle::of)
-            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
-            .flatten()
-            .all(|player| {
-                let player = player.read(cx);
-                !player.is_playing() || player.has_started()
-            })
-    })
-}
-
-/// Run what's left to, wait for the files to open, and draw every
-/// window, which the test platform does only when asked: a block shows a
-/// frame, to step from, only once drawn.
+/// Once the app is at rest, however long the machine takes: what's ready
+/// has run, every file has opened, and every player has what's due now,
+/// as the app's clock stands still. Every window is drawn, which the test
+/// platform does only when asked: a block shows a frame, to step from,
+/// only once drawn. At rest, nothing more is told until something else
+/// is done.
+///
+/// The rest of what a command sets off is done by then too. Settings and
+/// screenshots are saved on the app's executor, which runs what's ready.
+/// The sound of tests plays nowhere, so no output is routed. A block
+/// looks at the device it casts to, and pairing at the device it pairs
+/// with, only on the app's clock. Till then, a block shows what it asked
+/// the device for, which is what the fake device does.
 fn settle(cx: &mut TestAppContext) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(testing::wait_until(cx, all_open), "the files didn't open");
-    for window in cx.windows() {
-        let mut visual = VisualTestContext::from_window(window, cx);
-        visual.update(|window, _| window.refresh());
-        visual.run_until_parked();
+    let mut was = None;
+    loop {
+        let seen = testing::changes();
+        // Its blocks ticked meanwhile, so what's set to play moves.
+        testing::caught_up(cx, Duration::ZERO);
+        for window in cx.windows() {
+            let mut visual = VisualTestContext::from_window(window, cx);
+            visual.update(|window, _| window.refresh());
+            visual.run_until_parked();
+        }
+        let now = restless(cx);
+        if now.is_empty() {
+            return;
+        }
+        // Drawn again at once while drawing moves it on, else once a
+        // thread has more.
+        if was.as_ref() == Some(&now) {
+            testing::changed_since(seen);
+        }
+        was = Some(now);
     }
 }
 
@@ -695,12 +709,6 @@ fn hear(
     device: &str,
     cx: &mut TestAppContext,
 ) -> (BTreeSet<&'static str>, Vec<String>) {
-    let declared: BTreeSet<&str> = spec
-        .tells
-        .iter()
-        .copied()
-        .filter(|&kind| heard_here(spec.id, kind))
-        .collect();
     let mut heard = BTreeSet::new();
     let mut wrong = Vec::new();
     let unseen = World {
@@ -725,11 +733,7 @@ fn hear(
         }
         // Listening sees what it hears from as it starts: a file set to play
         // that hasn't moved yet is seen paused, and pausing it tells nothing.
-        let waiting = Instant::now();
-        while !all_moved(cx) {
-            assert!(waiting.elapsed() < ALL_TOLD, "what plays didn't move");
-            settle(cx);
-        }
+        settle(cx);
         let mut listener = cx.update(|cx| events::listen(Heard::All, false, cx));
         for (run_at, invocation) in way.runs.into_iter().enumerate() {
             let done = cx.update(|cx| run(invocation, cx));
@@ -743,22 +747,9 @@ fn hear(
         if spec.id == "app.quit" {
             cx.update(events::quit);
         }
-        // Until all it says it tells is heard. A way but the last stops
-        // once nothing more is told: the ways left tell the rest.
-        let enough = if at + 1 == count { ALL_TOLD } else { QUIET };
-        let mut last = Instant::now();
-        loop {
-            settle(cx);
-            cx.update(events::look);
-            let before = heard.len();
-            heard.extend(told(&mut listener));
-            if heard.len() > before {
-                last = Instant::now();
-            }
-            if declared.is_subset(&heard) || last.elapsed() >= enough {
-                break;
-            }
-        }
+        // At rest, all the way tells is there to see.
+        cx.update(events::look);
+        heard.extend(told(&mut listener));
     }
     (heard, wrong)
 }
