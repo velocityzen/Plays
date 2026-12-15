@@ -2740,9 +2740,14 @@ fn resting_at(fixture: &str, mixer: &Arc<Mixer>, pictures: Duration, time: f64) 
     (player, at)
 }
 
-/// Step the time of `player`, paused, on by `by`, ticking it till its
-/// decoder has looked at the time again: whether it rests then.
+/// Step the time of `player`, paused, on by `by` once its decoder has
+/// looked again at all it has to do, ticking it till it has looked at the
+/// time again: whether it rests then. Stepped on in the middle of a
+/// packet, past its slowing, the decoder would take the step as what
+/// decoding the packet took, as it does any time stepped meanwhile, and
+/// find waking slow.
 fn rests_after(player: &mut Player, by: Duration) -> bool {
+    looked_again(player);
     time_of(player).step(by);
     looked_again(player);
     player.shared.is_resting()
@@ -2963,7 +2968,6 @@ fn paused_where_waking_would_take_too_long_it_never_rests_and_where_its_quick_it
     let at = *shown_till_landed(&mut player).last().unwrap();
     // Paused five times as long as it rests after, its decoder looking
     // at the time each half of that.
-    looked_again(&mut player);
     for _ in 0..10 {
         assert!(
             !rests_after(&mut player, REST / 2),
@@ -2978,6 +2982,34 @@ fn paused_where_waking_would_take_too_long_it_never_rests_and_where_its_quick_it
     player.shared.wake_within(Duration::from_secs(1));
     rested(&mut player);
     assert!(frame_number(&player).is_some_and(|shown| shown >= at));
+}
+
+#[test]
+fn paused_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_waking_is_quick() {
+    let mixer = Mixer::patient(48_000);
+    // Its one keyframe a hundred frames back, each packet on to where it
+    // lands taking two milliseconds of its time to decode: waking it
+    // there takes some, under half what the frames it queues last.
+    let path = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(path), Some(mixer), stepped(false, false));
+    player.shared.rest_after(REST, Duration::from_secs(60));
+    player.shared.wake_within(Duration::from_secs(1));
+    player.shared.slow_decoding(2 * TAKING_STEP);
+    shown_till_landed(&mut player);
+    player.seek(4.0);
+    let at = *shown_till_landed(&mut player).last().unwrap();
+    // Held in the middle of the next packet it decodes, past its slowing,
+    // as a busy machine holds it, the packets after it decoded at once;
+    // let on once it's rung.
+    looked_again(&mut player);
+    let gate = Arc::new(Gate::default());
+    player.shared.hold_decoding(gate.clone());
+    time_of(&player).step(2 * TAKING_STEP);
+    gate.wait_reached(1);
+    player.shared.slow_decoding(Duration::ZERO);
+    player.shared.open_when_rung(gate);
+    rested(&mut player);
+    assert_eq!(frame_number(&player), Some(at));
 }
 
 #[test]

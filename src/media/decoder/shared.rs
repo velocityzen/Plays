@@ -89,6 +89,9 @@ struct Doorbell {
     /// How many of those waits have ended.
     #[cfg(test)]
     ended: AtomicU64,
+    /// What a test opens the next time it rings.
+    #[cfg(test)]
+    opens: Mutex<Option<Arc<Gate>>>,
 }
 
 #[cfg(test)]
@@ -100,6 +103,10 @@ impl Wake for Doorbell {
 
 impl Doorbell {
     fn ring(&self) {
+        #[cfg(test)]
+        if let Some(gate) = self.opens.lock().take() {
+            gate.open();
+        }
         *self.rung.lock() = true;
         self.bell.notify_one();
     }
@@ -231,6 +238,10 @@ pub struct Shared {
     /// queued.
     #[cfg(test)]
     all_queued: Mutex<Option<Arc<Gate>>>,
+    /// Where a test holds its decode thread in the middle of the next
+    /// packet of its picture it decodes.
+    #[cfg(test)]
+    decoding_held: Mutex<Option<Arc<Gate>>>,
     /// How many frames it queued following another player of the file,
     /// for benchmarks.
     #[cfg(test)]
@@ -384,6 +395,8 @@ impl Shared {
             #[cfg(test)]
             all_queued: Mutex::new(None),
             #[cfg(test)]
+            decoding_held: Mutex::new(None),
+            #[cfg(test)]
             followed: AtomicU64::new(0),
         }
     }
@@ -393,6 +406,32 @@ impl Shared {
     #[cfg(test)]
     pub fn hold_all_queued(&self, gate: Arc<Gate>) {
         *self.all_queued.lock() = Some(gate);
+    }
+
+    /// Hold its decode thread at `gate` in the middle of the next packet
+    /// of its picture it decodes, once it has read the time that what
+    /// decoding the packet takes is read from: as a busy machine holds
+    /// it there, for tests.
+    #[cfg(test)]
+    pub fn hold_decoding(&self, gate: Arc<Gate>) {
+        *self.decoding_held.lock() = Some(gate);
+    }
+
+    /// On the decode thread, in the middle of a packet: wait at the gate
+    /// a test holds it at, if one does, once.
+    #[cfg(test)]
+    pub(super) fn held_decoding(&self) {
+        let gate = self.decoding_held.lock().take();
+        if let Some(gate) = gate {
+            gate.pass();
+        }
+    }
+
+    /// Open `gate` the next time its decode thread is rung: by a test
+    /// that looks again at what it does, or moves its time on.
+    #[cfg(test)]
+    pub fn open_when_rung(&self, gate: Arc<Gate>) {
+        *self.wake.opens.lock() = Some(gate);
     }
 
     /// Have decoding each of the picture's packets take `each` at least,

@@ -801,6 +801,8 @@ impl VideoDecoder {
             Discard::Default
         });
         let started = session.shared.time().cost_now();
+        #[cfg(test)]
+        session.shared.held_decoding();
         self.decoder.send(packet);
         self.decoding += (session.shared.time().cost_now()).saturating_duration_since(started);
         self.drain(session);
