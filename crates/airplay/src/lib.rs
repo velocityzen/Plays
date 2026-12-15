@@ -38,4 +38,4 @@ pub use network::clock::Clock;
 pub use pairing::Credentials;
 pub use screen::{Hdr, Screen};
 pub use session::{Event, Sender};
-pub use video::{PinPairing, PlaybackInfo, PlaybackState, VideoSession};
+pub use video::{PasswordPairing, PinPairing, PlaybackInfo, PlaybackState, VideoSession};

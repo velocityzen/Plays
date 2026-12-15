@@ -17,7 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ::airplay::{
-    Browser, Clock, Event, PinPairing, PlaybackInfo, PlaybackState, Screen, VideoSession,
+    Browser, Clock, Credentials, Event, PasswordPairing, PinPairing, PlaybackInfo, PlaybackState,
+    Screen, VideoSession,
 };
 use futures::channel::mpsc::Receiver;
 use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
@@ -25,7 +26,7 @@ use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec
 use super::pairings::Pairings;
 use super::session::{Core, Playback, Remote};
 use super::target::{
-    Device, Error, Load, Pairing, Protocol, Session, Shows, State, Status, Subtitles, Target,
+    Asks, Device, Error, Load, Pairing, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 
 /// How long a receiver has to start playing what it was given: one that
@@ -138,6 +139,7 @@ impl Target for AirPlayTarget {
                 profile(&receiver.model, screen.as_ref()),
             ))),
             Err(::airplay::Error::NeedsPin) => Err(Error::NeedsPin),
+            Err(::airplay::Error::NeedsPassword) => Err(Error::NeedsPassword),
             // It no longer knows us, as after it's reset: paired again,
             // which replaces what's kept. Kept till then: a receiver turning
             // its pairing down isn't to be taken at its word.
@@ -151,6 +153,20 @@ impl Target for AirPlayTarget {
 
     fn pair(&self, device: &Device) -> Result<Box<dyn Pairing>, Error> {
         AirPlayPairing::start(self.receiver(device)?, Arc::clone(&self.pairings))
+    }
+
+    fn asks(&self, device: &Device) -> Asks {
+        self.receiver(device)
+            .map_or(Asks::Pin, |receiver| asks(&receiver))
+    }
+}
+
+/// What pairing with `receiver` asks for: its password, where it has one,
+/// or the PIN it shows.
+pub(crate) fn asks(receiver: &::airplay::Device) -> Asks {
+    match receiver.pairing() {
+        ::airplay::Pairing::Password => Asks::Password,
+        _ => Asks::Pin,
     }
 }
 
@@ -276,22 +292,32 @@ fn apple_tv(model: &str) -> Option<u32> {
     generation.parse().ok()
 }
 
-/// Pairing with the PIN a receiver shows, kept once it's done: a TV cast
-/// to, or a speaker played through.
+/// Pairing with the PIN a receiver shows, or giving it its password, kept
+/// once it's done: a TV cast to, or a speaker played through.
 pub(crate) struct AirPlayPairing {
-    pairing: PinPairing,
+    pairing: Started,
     receiver: ::airplay::Device,
     pairings: Arc<Pairings>,
 }
 
+/// Pairing started, by what it asks for.
+enum Started {
+    Pin(PinPairing),
+    Password(PasswordPairing),
+}
+
 impl AirPlayPairing {
-    /// Have `receiver` show a PIN, to finish pairing with, kept in
-    /// `pairings`. Waits on the network.
+    /// Have `receiver` show a PIN, or reach it for its password, to finish
+    /// pairing with, kept in `pairings`. Waits on the network.
     pub(crate) fn start(
         receiver: ::airplay::Device,
         pairings: Arc<Pairings>,
     ) -> Result<Box<dyn Pairing>, Error> {
-        let pairing = PinPairing::start(&receiver).map_err(|err| failed_at(&receiver, &err))?;
+        let pairing = match asks(&receiver) {
+            Asks::Pin => PinPairing::start(&receiver).map(Started::Pin),
+            Asks::Password => PasswordPairing::start(&receiver).map(Started::Password),
+        }
+        .map_err(|err| failed_at(&receiver, &err))?;
         Ok(Box::new(Self {
             pairing,
             receiver,
@@ -302,10 +328,11 @@ impl AirPlayPairing {
 
 impl Pairing for AirPlayPairing {
     fn finish(self: Box<Self>, pin: &str) -> Result<(), Error> {
-        let credentials = self
-            .pairing
-            .finish(pin)
-            .map_err(|err| failed_at(&self.receiver, &err))?;
+        let credentials: Credentials = match self.pairing {
+            Started::Pin(pairing) => pairing.finish(pin),
+            Started::Password(pairing) => pairing.finish(pin),
+        }
+        .map_err(|err| failed_at(&self.receiver, &err))?;
         self.pairings
             .keep(&self.receiver.id, &self.receiver.name, &credentials);
         Ok(())

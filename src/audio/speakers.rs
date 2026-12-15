@@ -219,6 +219,7 @@ impl Speakers {
             match AudioStream::connect(&receiver, credentials.as_ref(), &sender) {
                 Ok(connected) => connected,
                 Err(airplay::Error::NeedsPin) => return Err(OpenError::NeedsPin),
+                Err(airplay::Error::NeedsPassword) => return Err(OpenError::NeedsPassword),
                 // It no longer knows us, as after it's reset: paired again,
                 // which replaces what's kept. Kept till then: a receiver
                 // turning its pairing down isn't to be taken at its word.
@@ -247,8 +248,8 @@ impl Speakers {
             .cloned()
     }
 
-    /// Start pairing with speaker `id`, which said it needs its PIN: it
-    /// shows one. Waits on the network.
+    /// Start pairing with speaker `id`, which said it needs its PIN, which
+    /// it shows then, or its password. Waits on the network.
     pub fn pair(&self, id: &str) -> Result<Box<dyn Pairing>, Error> {
         let receiver = self.receiver(id).ok_or(Error::Gone)?;
         AirPlayPairing::start(receiver, Arc::clone(&self.pairings))

@@ -90,13 +90,13 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "cast.pair",
         "Pair and Play On",
-        "Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block \
-         on it.",
+        "Pair with a TV that shows a PIN for you to type, such as an Apple TV, or that asks for \
+         its password. Then play the block on it.",
         Scope::Block,
         DEVICE,
         pair_with,
     )
-    .keywords(&["cast", "pin", "code", "apple tv", "airplay"]),
+    .keywords(&["cast", "pin", "code", "password", "apple tv", "airplay"]),
 ];
 
 /// Casting's events.

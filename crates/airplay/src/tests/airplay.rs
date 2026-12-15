@@ -72,7 +72,7 @@ fn a_tv_pairs_once_with_its_pin_and_is_verified_after() {
     ));
 
     let credentials = pair(&fake);
-    assert_eq!(fake.paired(), std::slice::from_ref(&credentials.id));
+    assert_eq!(fake.paired(), [credentials.id()]);
     // What pairing leaves is kept as text, and does for every session.
     let kept = Credentials::from_text(&credentials.to_text()).unwrap();
     for _ in 0..2 {
@@ -637,6 +637,106 @@ fn a_tv_asking_for_a_code_not_known_needs_its_pin() {
     );
 }
 
+/// A TV with a password is never paired with: it's given its password, by
+/// HTTP Digest, once on each connection, and once when it's checked.
+#[test]
+fn a_tv_with_a_password_is_given_it_on_each_connection() {
+    let fake = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let device = fake.device();
+    assert_eq!(device.pairing(), Pairing::Password);
+    assert!(matches!(
+        VideoSession::connect(&device, None, &sender()),
+        Err(Error::NeedsPassword)
+    ));
+    assert!(fake.state().requests.is_empty(), "asked nothing first");
+
+    let credentials = PasswordPairing::start(&device)
+        .and_then(|pairing| pairing.finish("aaa"))
+        .unwrap();
+    assert!(credentials.is_password());
+    let kept = Credentials::from_text(&credentials.to_text()).unwrap();
+    for _ in 0..2 {
+        let (mut session, _events) =
+            VideoSession::connect(&device, Some(&kept), &sender()).unwrap();
+        session
+            .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+            .unwrap();
+        assert_eq!(
+            session.playback_info().unwrap().state,
+            PlaybackState::Playing
+        );
+        session.stop();
+    }
+    let state = fake.state();
+    let given: Vec<_> = state
+        .requests
+        .iter()
+        .filter(|request| request.header("Authorization").is_some())
+        .map(|request| request.method.as_str())
+        .collect();
+    assert_eq!(given, ["GET", "SETUP", "SETUP"]);
+    assert!(state.requests.iter().all(|request| !request.sealed));
+    assert!(
+        state
+            .requests
+            .iter()
+            .all(|request| !request.path().starts_with("/pair-")),
+        "never paired with"
+    );
+}
+
+/// A wrong password isn't taken, and a TV whose password is changed since
+/// asks for it again.
+#[test]
+fn a_tv_refusing_a_password_asks_for_it_again() {
+    let fake = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let device = fake.device();
+    let wrong = PasswordPairing::start(&device).and_then(|pairing| pairing.finish("aab"));
+    assert!(
+        matches!(&wrong, Err(Error::Pairing(why)) if why == "the password is wrong"),
+        "{wrong:?}"
+    );
+    let credentials = PasswordPairing::start(&device)
+        .and_then(|pairing| pairing.finish("aaa"))
+        .unwrap();
+    fake.change_password("bbb");
+    assert!(matches!(
+        VideoSession::connect(&device, Some(&credentials), &sender()),
+        Err(Error::NeedsPassword)
+    ));
+}
+
+/// A receiver is given only what it asks for: a TV with a password, still
+/// paired with from before it had one, its password; a TV that pairs, a
+/// pairing; and one open to everyone, a password from before, nothing.
+#[test]
+fn a_receiver_is_given_only_what_it_asks_for() {
+    let tv = FakeReceiver::start(Kind::Tv { pin: PIN });
+    let paired = pair(&tv);
+    let with_password = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    assert!(matches!(
+        VideoSession::connect(&with_password.device(), Some(&paired), &sender()),
+        Err(Error::NeedsPassword)
+    ));
+    assert!(with_password.state().requests.is_empty(), "no pair-verify");
+
+    let password = Credentials::password("aaa");
+    assert!(matches!(
+        VideoSession::connect(&tv.device(), Some(&password), &sender()),
+        Err(Error::NeedsPin)
+    ));
+    let open = FakeReceiver::start(Kind::OldTv);
+    let (session, _events) =
+        VideoSession::connect(&open.device(), Some(&password), &sender()).unwrap();
+    session.stop();
+    assert!(
+        open.state()
+            .requests
+            .iter()
+            .all(|request| request.header("Authorization").is_none())
+    );
+}
+
 #[test]
 fn a_receiver_knows_the_sender_by_its_id() {
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
@@ -926,6 +1026,33 @@ fn an_airplay_1_speaker_going_away_ends_the_session() {
     clock.step(FEEDBACK);
     assert_eq!(wait(&mut events), Some(Event::Gone));
     stream.stop();
+}
+
+/// Sound to an AirPlay 1 TV with a password needs it; given it, once, the
+/// TV plays what it's sent.
+#[test]
+fn an_airplay_1_tv_with_a_password_plays_sound_once_given_it() {
+    let fake = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let device = fake.device();
+    assert!(matches!(
+        AudioStream::connect(&device, None, &sender()),
+        Err(Error::NeedsPassword)
+    ));
+    let clock = stepped();
+    let password = Credentials::password("aaa");
+    let (mut stream, _events) =
+        AudioStream::connect_by(&device, Some(&password), &sender(), clock.clone()).unwrap();
+    let sound = sound(3 * FRAMES_PER_PACKET);
+    write_due(&mut stream, &clock, &sound);
+    assert!(fake.wait_for(|state| state.packets.len() == 3));
+    assert_eq!(fake.state().samples(), sound);
+    let given = fake
+        .state()
+        .requests
+        .iter()
+        .filter(|request| request.header("Authorization").is_some())
+        .count();
+    assert_eq!(given, 1);
 }
 
 #[test]

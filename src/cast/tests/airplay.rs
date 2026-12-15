@@ -129,6 +129,68 @@ fn an_older_apple_tv_asking_for_its_code_needs_it_while_it_shows_it() {
     target.connect(&device).unwrap().stop().unwrap();
 }
 
+/// An Apple TV 3 with a password asks for it, and is cast to once given
+/// it, after a restart too, as it's kept; a wrong one isn't kept, and one
+/// changed since asks for it again.
+#[test]
+fn an_older_apple_tv_with_a_password_is_cast_to_once_given_it() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let folder = crate::files::Folder::for_test("airplay-password-tv");
+    let pairings = Arc::new(Pairings::load(&folder, None));
+    let target = AirPlayTarget::with(vec![tv.device()], Arc::clone(&pairings));
+    let device = target.devices().remove(0);
+    assert_eq!(target.asks(&device), Asks::Password);
+    assert!(matches!(target.connect(&device), Err(Error::NeedsPassword)));
+    let wrong = target
+        .pair(&device)
+        .and_then(|pairing| pairing.finish("aab"));
+    assert!(
+        matches!(&wrong, Err(Error::Failed(why)) if why.contains("the password is wrong")),
+        "{wrong:?}"
+    );
+    assert!(pairings.paired().is_empty(), "a wrong one isn't kept");
+    target
+        .pair(&device)
+        .and_then(|pairing| pairing.finish("aaa"))
+        .unwrap();
+    for _ in 0..2 {
+        target.connect(&device).unwrap().stop().unwrap();
+    }
+
+    let restarted = AirPlayTarget::with(vec![tv.device()], Arc::new(Pairings::load(&folder, None)));
+    restarted.connect(&device).unwrap().stop().unwrap();
+    assert_eq!(
+        tv.state().requests("POST", "/play").len(),
+        0,
+        "nothing played"
+    );
+
+    tv.change_password("bbb");
+    assert!(matches!(
+        restarted.connect(&device),
+        Err(Error::NeedsPassword)
+    ));
+}
+
+/// A TV that shows a PIN is asked for it, not a password.
+#[test]
+fn a_tv_that_shows_a_pin_is_asked_for_it() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    for kind in [Kind::Tv { pin: "1234" }, Kind::CodeTv { code: "1234" }] {
+        let tv = FakeReceiver::start(kind);
+        let pairings = Arc::new(Pairings::load(
+            &crate::files::Folder::for_test("airplay-pin-tv"),
+            None,
+        ));
+        let target = AirPlayTarget::with(vec![tv.device()], pairings);
+        let device = target.devices().remove(0);
+        assert_eq!(target.asks(&device), Asks::Pin);
+    }
+}
+
 #[test]
 fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4() {
     for model in ["AppleTV6,2", "AppleTV11,1", "AppleTV14,1"] {

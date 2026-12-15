@@ -227,7 +227,7 @@ impl PlayerWindowView {
         if self.sheets.pairing.is_some() && matches!(pin.then, Then::Play(_)) {
             return;
         }
-        let dialog = cx.new(|cx| PairingDialog::new(pin.name, pin.start, cx));
+        let dialog = cx.new(|cx| PairingDialog::new(pin.name, pin.asks, pin.start, cx));
         let events = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
             let Some(pairing) = this.sheets.pairing.take() else {
                 return;

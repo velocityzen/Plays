@@ -214,7 +214,11 @@ impl Pairings {
         };
         let text = credentials.to_text();
         let key = credentials.id().to_owned();
-        let label = format!("Plays: AirPlay pairing with {name}");
+        let label = if credentials.is_password() {
+            format!("Plays: AirPlay password for {name}")
+        } else {
+            format!("Plays: AirPlay pairing with {name}")
+        };
         let in_keys = self.keys.as_ref().map(|keys| keys.set(&key, &label, &text));
         let paired = match in_keys {
             Some(Ok(())) => Paired {

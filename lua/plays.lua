@@ -3092,7 +3092,7 @@ do
 
   ---**Pair and Play On**
   ---
-  ---Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block on it.
+  ---Pair with a TV that shows a PIN for you to type, such as an Apple TV, or that asks for its password. Then play the block on it.
   ---@param args plays.cast.pair.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4369,7 +4369,7 @@ do
 
   ---**Pair and Play On**
   ---
-  ---Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block on it.
+  ---Pair with a TV that shows a PIN for you to type, such as an Apple TV, or that asks for its password. Then play the block on it.
   ---@param args plays.Block.cast.pair.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.

@@ -1,7 +1,8 @@
 //! The PIN sheet: a modal sheet over the window whose block was cast to
-//! a TV or speaker that asks for the PIN it shows, or in front as it's
-//! played through. It shows how pairing goes (`pairing`), looking at its
-//! thread as it goes, and takes the PIN typed.
+//! a TV or speaker that asks for the PIN it shows, or its password, or in
+//! front as it's played through. It shows how pairing goes (`pairing`),
+//! looking at its thread as it goes, and takes the PIN typed, or the
+//! password, hidden as it's typed.
 
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use gpui::{
 
 use super::Casting;
 use super::pairing::{Pairer, StartPairing, Step};
+use super::target::Asks;
 use crate::ui::components::{Button, Icon, Panel, Sizable};
 use crate::ui::text_input::TextInput;
 use crate::ui::theme::text::TextStyle;
@@ -42,6 +44,8 @@ pub enum PairingEvent {
 pub struct PairingDialog {
     /// What it pairs with is called.
     name: String,
+    /// What it asks for.
+    asks: Asks,
     input: Entity<TextInput>,
     /// How pairing goes, as last shown.
     step: Step,
@@ -55,8 +59,9 @@ pub struct PairingDialog {
 impl EventEmitter<PairingEvent> for PairingDialog {}
 
 impl PairingDialog {
-    /// Pair with what's called `name`, starting with `start`.
-    pub fn new(name: String, start: StartPairing, cx: &mut Context<Self>) -> Self {
+    /// Pair with what's called `name`, which `asks` for a PIN or its
+    /// password, starting with `start`.
+    pub fn new(name: String, asks: Asks, start: StartPairing, cx: &mut Context<Self>) -> Self {
         let pairer = Pairer::start(&name, start, Casting::spawner(cx));
         let follow = cx.spawn(async move |this, cx| {
             loop {
@@ -67,9 +72,14 @@ impl PairingDialog {
                 }
             }
         });
+        let input = cx.new(|cx| match asks {
+            Asks::Pin => TextInput::new("PIN", cx).large(),
+            Asks::Password => TextInput::new("Password", cx).large().masked(),
+        });
         Self {
             name,
-            input: cx.new(|cx| TextInput::new("PIN", cx).large()),
+            asks,
+            input,
             step: Step::Asking,
             pairer,
             focused: false,
@@ -80,7 +90,13 @@ impl PairingDialog {
     /// What it says now.
     #[cfg(test)]
     pub fn says(&self) -> String {
-        self.step.says(&self.name).0
+        self.step.says(&self.name, self.asks).0
+    }
+
+    /// Its field, for tests to type into and look at.
+    #[cfg(test)]
+    pub fn input(&self) -> &Entity<TextInput> {
+        &self.input
     }
 
     /// The TV shows a PIN, and the sheet waits for it to be typed.
@@ -138,7 +154,7 @@ impl Render for PairingDialog {
             self.focused = true;
             window.focus(&self.input.focus_handle(cx));
         }
-        let (says, failure) = self.step.says(&self.name);
+        let (says, failure) = self.step.says(&self.name, self.asks);
         let failed = matches!(self.step, Step::Failed(_));
         let field = matches!(self.step, Step::Showing { .. } | Step::Checking);
 

@@ -317,6 +317,80 @@ fn ime_is_told_where_wide_characters_are_drawn(cx: &mut TestAppContext) {
     }
 }
 
+/// A hidden field's offsets go to its dots, three bytes each, and back,
+/// whatever the characters are.
+#[test]
+fn a_hidden_fields_offsets_go_between_its_text_and_its_dots() {
+    // a, é, 中, 😀 and b start at bytes 0, 1, 3, 6 and 10.
+    let starts = [0, 1, 3, 6, 10, 11];
+    for (dots, &start) in starts.iter().enumerate() {
+        assert_eq!(masked_offset(WIDE, start), dots * 3, "{start}");
+        assert_eq!(unmasked_offset(WIDE, dots * 3), start, "{dots}");
+    }
+    // Within é, within a dot and past the end.
+    assert_eq!(masked_offset(WIDE, 2), 3);
+    assert_eq!(unmasked_offset(WIDE, 4), 1);
+    assert_eq!(masked_offset(WIDE, 99), 15);
+    assert_eq!(unmasked_offset(WIDE, 99), WIDE.len());
+    assert_eq!((masked_offset("", 0), unmasked_offset("", 3)), (0, 0));
+}
+
+/// A hidden field shows a dot for each character, its cursor and the
+/// places IME is told where they are among the dots, and it copies and
+/// cuts nothing.
+#[gpui::test]
+fn a_hidden_field_shows_dots_and_keeps_its_text_off_the_clipboard(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_global(UiFont("Plays Test".into())));
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("Password", cx).masked());
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    type_text(cx, &input, WIDE);
+    draw(cx);
+    let shown = cx.update(|_, cx| {
+        let input = input.read(cx);
+        input.last_layout.as_ref().map(|line| line.text.to_string())
+    });
+    assert_eq!(shown.as_deref(), Some("•••••"));
+    assert_eq!(
+        state(cx, &input),
+        (WIDE.to_owned(), 11..11),
+        "the text is kept"
+    );
+
+    let field = Bounds::new(point(px(10.), px(20.)), size(px(400.), px(30.)));
+    let at = |cx: &mut VisualTestContext, range: Range<usize>| {
+        edit(cx, &input, |input, window, cx| {
+            input.bounds_for_range(range, field, window, cx)
+        })
+        .expect("drawn")
+    };
+    // In UTF-16, 中 is 2 and 😀 3 to 5: each a dot as wide as a's.
+    let (a, cjk, emoji) = (at(cx, 0..1), at(cx, 2..3), at(cx, 3..5));
+    let close = |x: Pixels, y: Pixels| (x - y).abs() < px(0.01);
+    assert!(a.size.width > px(0.));
+    assert!(close(cjk.size.width, a.size.width) && close(emoji.size.width, a.size.width));
+    assert!(close(cjk.left(), a.left() + a.size.width * 2.));
+    // Halfway into the fourth dot, as it was drawn.
+    let index = edit(cx, &input, |input, window, cx| {
+        let drawn = input.last_bounds.expect("drawn");
+        let x = drawn.left() + a.size.width * 3.5;
+        input.character_index_for_point(point(x, drawn.top()), window, cx)
+    });
+    assert_eq!(index, Some(3), "😀, as UTF-16 counts");
+
+    cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    edit(cx, &input, |input, window, cx| {
+        input.select_all(&SelectAll, window, cx);
+        input.copy(&Copy, window, cx);
+        input.cut(&Cut, window, cx);
+    });
+    let clipboard = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard.as_deref(), Some("before"));
+    assert_eq!(state(cx, &input).0, WIDE, "nothing cut");
+}
+
 /// It says its text changed when typed, deleted, composed or set; not when
 /// only the cursor or the selection moved.
 #[gpui::test]

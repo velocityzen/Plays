@@ -269,8 +269,7 @@ supports, see [docs/airplay.md](docs/airplay.md).
   side that they are on.
 - When Plays repackages Dolby Vision, it keeps the Dolby Vision signaling
   only in HLS of fragmented MP4. Otherwise, Plays sends it as HDR10 or HLG.
-- Plays cannot play through AirPlay speakers that have a password, or
-  through several speakers as a group.
+- Plays cannot play through several AirPlay speakers as a group.
 - Plays does not check the certificate of a Chromecast against Google's.
 
 ### Casting hardware checklist

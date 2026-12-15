@@ -191,6 +191,8 @@ pub enum OpenError {
     /// It is there, but wants to be paired with the PIN it shows first, as
     /// an AirPlay receiver may.
     NeedsPin,
+    /// It is there, but asks for its password first.
+    NeedsPassword,
     /// It is there but wouldn't play.
     Failed(anyhow::Error),
 }
@@ -200,6 +202,7 @@ impl std::fmt::Display for OpenError {
         match self {
             Self::Missing => f.write_str("not connected"),
             Self::NeedsPin => f.write_str("it needs to be paired with the PIN it shows"),
+            Self::NeedsPassword => f.write_str("it asks for its password"),
             Self::Failed(err) => write!(f, "{err:#}"),
         }
     }

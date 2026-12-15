@@ -12,6 +12,15 @@ fn going(outcome: Outcome) {
     assert!(matches!(outcome, Outcome::Going), "a secret too soon");
 }
 
+/// What pairing with `accessory` with `pin` left, for pair-verify.
+fn paired(accessory: &mut Accessory, pin: &str) -> Paired {
+    pair(accessory, pin)
+        .unwrap()
+        .pairing()
+        .expect("a pairing")
+        .clone()
+}
+
 fn pair(accessory: &mut Accessory, pin: &str) -> Result<Credentials> {
     let mut setup = Setup::new(pin);
     let (m2, outcome) = accessory.setup(&setup.m1())?;
@@ -27,7 +36,7 @@ fn pair(accessory: &mut Accessory, pin: &str) -> Result<Credentials> {
 #[test]
 fn pairing_with_the_pin_then_verifying_gives_both_sides_the_same_secret() {
     let mut accessory = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
-    let credentials = pair(&mut accessory, "1234").unwrap();
+    let credentials = paired(&mut accessory, "1234");
     assert_eq!(credentials.receiver, "AA:BB:CC:DD:EE:FF");
     assert_eq!(accessory.paired(), std::slice::from_ref(&credentials.id));
 
@@ -107,7 +116,7 @@ fn transient_pairing_gives_a_secret_after_four_steps() {
 fn verifying_with_another_receivers_credentials_fails() {
     let mut ours = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
     let mut other = Accessory::new("11:22:33:44:55:66", "1234");
-    let credentials = pair(&mut ours, "1234").unwrap();
+    let credentials = paired(&mut ours, "1234");
     pair(&mut other, "1234").unwrap();
     let mut verify = Verify::new(&credentials);
     let (m2, _) = other.verify(&verify.m1()).unwrap();
@@ -118,7 +127,7 @@ fn verifying_with_another_receivers_credentials_fails() {
 #[test]
 fn a_receiver_signing_with_another_key_is_taken_for_one_reset() {
     let mut ours = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
-    let credentials = pair(&mut ours, "1234").unwrap();
+    let credentials = paired(&mut ours, "1234");
     let mut reset = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
     let mut verify = Verify::new(&credentials);
     let (m2, _) = reset.verify(&verify.m1()).unwrap();
@@ -131,7 +140,7 @@ fn a_receiver_signing_with_another_key_is_taken_for_one_reset() {
 #[test]
 fn a_receiver_turning_verifying_down_for_now_hasnt_forgotten() {
     let mut accessory = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
-    let credentials = pair(&mut accessory, "1234").unwrap();
+    let credentials = paired(&mut accessory, "1234");
     let refused = |state: u8, code: u8| {
         Tlv::new()
             .byte(Tag::State, state)
@@ -154,7 +163,7 @@ fn a_receiver_turning_verifying_down_for_now_hasnt_forgotten() {
 #[test]
 fn a_receiver_doesnt_verify_a_sender_it_never_paired() {
     let mut accessory = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
-    let mut credentials = pair(&mut accessory, "1234").unwrap();
+    let mut credentials = paired(&mut accessory, "1234");
     credentials.id = "someone else".into();
     let mut verify = Verify::new(&credentials);
     let (m2, _) = accessory.verify(&verify.m1()).unwrap();
@@ -188,6 +197,42 @@ fn the_code_a_receiver_showed_is_never_kept_as_text_nor_shown() {
     assert_eq!(read.code(), None);
     assert_eq!(read, paired);
     assert_eq!(format!("{coded:?}"), format!("{paired:?}"));
+}
+
+/// A password comes back from its text, any characters in it, with an id
+/// of its own each time; and is never shown in a log.
+#[test]
+fn a_password_comes_back_from_its_text_and_is_never_shown() {
+    for password in ["aaa", "", "a:b c", "пароль 中 😀"] {
+        let credentials = Credentials::password(password);
+        assert!(credentials.is_password());
+        assert_eq!(credentials.digest(), Some(password));
+        assert_eq!(credentials.code(), None);
+        let text = credentials.to_text();
+        assert!(text.starts_with("password:"), "{text}");
+        let read = Credentials::from_text(&text).unwrap();
+        assert_eq!(read, credentials);
+        assert_eq!(read.id(), credentials.id());
+        assert_eq!(credentials.clone().with_code("1234"), credentials);
+        assert!(!format!("{credentials:?}").contains(&format!("{password:?}")));
+    }
+    assert_ne!(
+        Credentials::password("aaa").id(),
+        Credentials::password("aaa").id()
+    );
+}
+
+#[test]
+fn text_that_isnt_a_password_is_none() {
+    for text in [
+        "password:",
+        "password:6964",
+        "password:6964:zz",
+        "password:6964:616161:00",
+        "password:ff:616161",
+    ] {
+        assert_eq!(Credentials::from_text(text), None, "{text}");
+    }
 }
 
 /// Each pairing has an id of its own, which its text keeps.

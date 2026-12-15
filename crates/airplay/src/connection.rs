@@ -1,6 +1,6 @@
 //! The control connection to a receiver: RTSP and HTTP requests on one
-//! TCP connection, encrypted once paired. A TV that asks for the code it
-//! shows, by HTTP Digest, is given it once.
+//! TCP connection, encrypted once paired. A receiver that asks for the
+//! code it shows, or its password, by HTTP Digest, is given it once.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
@@ -13,7 +13,7 @@ use crate::channel::{Keys, Sealed};
 use crate::digest::Challenge;
 use crate::error::{Error, Result};
 use crate::message::{Message, Reader};
-use crate::pairing::{Credentials, Setup, Verify};
+use crate::pairing::{Credentials, Paired, Setup, Verify};
 
 /// How long each address has to take the connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -166,9 +166,12 @@ pub(crate) struct Connection {
     /// Who we are to the receiver, should it talk back.
     dacp_id: String,
     active_remote: u32,
-    /// The code the receiver showed when paired with, for a TV that asks
-    /// for it.
-    pub code: Option<String>,
+    /// What a receiver asking by HTTP Digest is given: the code it showed
+    /// when paired with, or its password.
+    pub digest: Option<String>,
+    /// Whether it has a password, which it asks for, not the code it
+    /// shows.
+    pub has_password: bool,
 }
 
 impl Connection {
@@ -196,7 +199,8 @@ impl Connection {
             session: rand::random(),
             dacp_id: format!("{:016X}", rand::random::<u64>()),
             active_remote: rand::random(),
-            code: None,
+            digest: None,
+            has_password: false,
         })
     }
 
@@ -274,22 +278,22 @@ impl Connection {
     }
 
     /// Send `request`, which is to succeed. Asked for the code the
-    /// receiver shows, it's given the one known, and sent again: with none
-    /// known, or that one refused, the receiver needs its PIN again, which
-    /// has it show the code it asks for now.
+    /// receiver shows, or its password, it's given what's known, and sent
+    /// again: with none known, or that refused, the receiver needs its PIN
+    /// again, which has it show the code it asks for now, or its password.
     pub fn exchange(&mut self, request: Request) -> Result<Response> {
         let describe = request.describe();
         let mut response = self.send(&request)?;
         if let Some(challenge) = asks_for_code(&response) {
-            let Some(code) = &self.code else {
-                log::info!("airplay: {describe}: it asks for the code it shows");
-                return Err(Error::NeedsPin);
+            let Some(digest) = &self.digest else {
+                log::info!("airplay: {describe}: it asks for {}", self.asked_for());
+                return Err(self.needs());
             };
-            let answer = challenge.answer(&request.method, &request.uri, code);
+            let answer = challenge.answer(&request.method, &request.uri, digest);
             response = self.send(&request.header("Authorization", answer))?;
             if asks_for_code(&response).is_some() {
-                log::info!("airplay: {describe}: it shows another code now");
-                return Err(Error::NeedsPin);
+                log::info!("airplay: {describe}: it refused {}", self.asked_for());
+                return Err(self.needs());
             }
         }
         match response.status() {
@@ -319,7 +323,7 @@ impl Connection {
     }
 
     /// Pair-verify with what pairing with a PIN left, then encrypt.
-    pub fn verify(&mut self, credentials: &Credentials) -> Result<Vec<u8>> {
+    pub fn verify(&mut self, credentials: &Paired) -> Result<Vec<u8>> {
         let mut verify = Verify::new(credentials);
         let m2 = self.pairing("/pair-verify", 3, verify.m1())?;
         let m4 = self.pairing("/pair-verify", 3, verify.m3(&m2)?)?;
@@ -343,6 +347,39 @@ impl Connection {
         setup.m4(&m4)?;
         let m6 = self.pairing("/pair-setup", 3, setup.m5()?)?;
         Ok(setup.m6(&m6)?.with_code(pin))
+    }
+}
+
+impl Connection {
+    /// What the receiver asks for by HTTP Digest.
+    fn asked_for(&self) -> &'static str {
+        if self.has_password {
+            "its password"
+        } else {
+            "the code it shows"
+        }
+    }
+
+    /// What it needs, asking by HTTP Digest for what it isn't given.
+    fn needs(&self) -> Error {
+        if self.has_password {
+            Error::NeedsPassword
+        } else {
+            Error::NeedsPin
+        }
+    }
+
+    /// Whether the receiver takes `password`: asked for it by HTTP Digest,
+    /// it doesn't ask again.
+    pub fn try_password(&mut self, password: &str) -> Result<()> {
+        self.has_password = true;
+        self.digest = Some(password.to_owned());
+        match self.exchange(Request::http("GET", "/playback-info")) {
+            // Its answer is to the password, whatever it is.
+            Ok(_) | Err(Error::Status { .. }) => Ok(()),
+            Err(Error::NeedsPassword) => Err(Error::pairing("the password is wrong")),
+            Err(err) => Err(err),
+        }
     }
 }
 

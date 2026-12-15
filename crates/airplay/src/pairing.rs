@@ -32,79 +32,172 @@ fn proves(proof: &[u8], expected: &[u8]) -> bool {
     proof.ct_eq(expected).into()
 }
 
-/// What pairing with a PIN leaves: who we are to the receiver, and how to
-/// tell it's the receiver. Kept, to verify on each connection. And the PIN,
-/// the code it showed, which an AirPlay 1 TV may ask for on each
-/// connection too: never kept as text, as the TV changes it.
+/// What lets Plays in to a receiver, kept to connect with each time: what
+/// pairing with the PIN it shows left, verified on each connection, or the
+/// password it asks for on each connection. With a pairing, the code it
+/// showed, which an AirPlay 1 TV may ask for on each connection too: never
+/// kept as text, as the TV changes it. Never shown in a log.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
-    /// Our pairing id, which the receiver keeps.
-    pub(crate) id: String,
-    /// The seed of our long-term key.
-    pub(crate) secret: [u8; 32],
-    /// The receiver's pairing id.
-    pub(crate) receiver: String,
-    /// The receiver's long-term public key.
-    pub(crate) receiver_key: [u8; 32],
-    /// The code it showed, while it's known.
-    pub(crate) code: Option<String>,
+    pub(crate) by: By,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum By {
+    /// Pairing with its PIN, and the code it showed, while it's known.
+    Pin {
+        paired: Paired,
+        code: Option<String>,
+    },
+    /// Its password, and an id of its own, which it's kept by.
+    Password { id: String, password: String },
+}
+
+/// What pairing with a PIN leaves: who we are to the receiver, and how to
+/// tell it's the receiver.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Paired {
+    /// Our pairing id, which the receiver keeps.
+    pub id: String,
+    /// The seed of our long-term key.
+    pub secret: [u8; 32],
+    /// The receiver's pairing id.
+    pub receiver: String,
+    /// The receiver's long-term public key.
+    pub receiver_key: [u8; 32],
+}
+
+/// What starts a password's text.
+const PASSWORD: &str = "password:";
+
 impl Credentials {
-    /// Our pairing id, one of its own each pairing, which the receiver
-    /// keeps.
-    pub fn id(&self) -> &str {
-        &self.id
+    /// A receiver's password, with an id of its own.
+    pub fn password(password: impl Into<String>) -> Self {
+        Self {
+            by: By::Password {
+                id: uuid(),
+                password: password.into(),
+            },
+        }
     }
 
-    /// These, with the code the receiver showed when paired with.
-    pub fn with_code(self, code: impl Into<String>) -> Self {
+    pub(crate) fn paired(paired: Paired) -> Self {
         Self {
-            code: Some(code.into()),
-            ..self
+            by: By::Pin { paired, code: None },
+        }
+    }
+
+    /// Their own id, one of its own each time: a pairing's, which the
+    /// receiver keeps, or a password's.
+    pub fn id(&self) -> &str {
+        match &self.by {
+            By::Pin { paired, .. } => &paired.id,
+            By::Password { id, .. } => id,
+        }
+    }
+
+    /// What pairing left, if they're a pairing.
+    pub(crate) fn pairing(&self) -> Option<&Paired> {
+        match &self.by {
+            By::Pin { paired, .. } => Some(paired),
+            By::Password { .. } => None,
+        }
+    }
+
+    /// Whether they're a password.
+    pub fn is_password(&self) -> bool {
+        matches!(self.by, By::Password { .. })
+    }
+
+    /// A pairing, with the code the receiver showed when paired with; a
+    /// password as it is.
+    pub fn with_code(self, code: impl Into<String>) -> Self {
+        match self.by {
+            By::Pin { paired, .. } => Self {
+                by: By::Pin {
+                    paired,
+                    code: Some(code.into()),
+                },
+            },
+            by @ By::Password { .. } => Self { by },
         }
     }
 
     /// The code the receiver showed when paired with, if it's known.
     pub fn code(&self) -> Option<&str> {
-        self.code.as_deref()
+        match &self.by {
+            By::Pin { code, .. } => code.as_deref(),
+            By::Password { .. } => None,
+        }
     }
 
-    /// As text to keep: four fields in hex, by colons. The code isn't
-    /// among them.
+    /// What a receiver asking by HTTP Digest is given: the code it showed,
+    /// or its password.
+    pub(crate) fn digest(&self) -> Option<&str> {
+        match &self.by {
+            By::Pin { code, .. } => code.as_deref(),
+            By::Password { password, .. } => Some(password),
+        }
+    }
+
+    /// As text to keep: a pairing's four fields in hex, by colons, the code
+    /// not among them; or a password's id and password in hex, after
+    /// `password:`.
     pub fn to_text(&self) -> String {
-        [
-            hex(self.id.as_bytes()),
-            hex(&self.secret),
-            hex(self.receiver.as_bytes()),
-            hex(&self.receiver_key),
-        ]
-        .join(":")
+        match &self.by {
+            By::Pin { paired, .. } => [
+                hex(paired.id.as_bytes()),
+                hex(&paired.secret),
+                hex(paired.receiver.as_bytes()),
+                hex(&paired.receiver_key),
+            ]
+            .join(":"),
+            By::Password { id, password } => {
+                format!(
+                    "{PASSWORD}{}:{}",
+                    hex(id.as_bytes()),
+                    hex(password.as_bytes())
+                )
+            }
+        }
     }
 
     /// From what `to_text` gave.
     pub fn from_text(text: &str) -> Option<Self> {
-        let mut fields = text.trim().split(':').map(unhex);
-        let id = String::from_utf8(fields.next()??).ok()?;
+        let text = text.trim();
+        let text_of = |bytes: Vec<u8>| String::from_utf8(bytes).ok();
+        if let Some(password) = text.strip_prefix(PASSWORD) {
+            let mut fields = password.split(':').map(unhex);
+            let id = text_of(fields.next()??)?;
+            let password = text_of(fields.next()??)?;
+            return fields.next().is_none().then_some(Self {
+                by: By::Password { id, password },
+            });
+        }
+        let mut fields = text.split(':').map(unhex);
+        let id = text_of(fields.next()??)?;
         let secret = fields.next()??.try_into().ok()?;
-        let receiver = String::from_utf8(fields.next()??).ok()?;
+        let receiver = text_of(fields.next()??)?;
         let receiver_key = fields.next()??.try_into().ok()?;
-        fields.next().is_none().then_some(Self {
-            id,
-            secret,
-            receiver,
-            receiver_key,
-            code: None,
+        fields.next().is_none().then(|| {
+            Self::paired(Paired {
+                id,
+                secret,
+                receiver,
+                receiver_key,
+            })
         })
     }
 }
 
 impl fmt::Debug for Credentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Credentials")
-            .field("id", &self.id)
-            .field("receiver", &self.receiver)
-            .finish_non_exhaustive()
+        let mut debug = f.debug_struct("Credentials");
+        debug.field("id", &self.id());
+        if let Some(paired) = self.pairing() {
+            debug.field("receiver", &paired.receiver);
+        }
+        debug.finish_non_exhaustive()
     }
 }
 
@@ -263,13 +356,12 @@ impl Setup {
             &[&x[..], receiver, &receiver_key].concat(),
             inner.need(Tag::Signature)?,
         )?;
-        Ok(Credentials {
+        Ok(Credentials::paired(Paired {
             id: self.id.clone(),
             secret: self.signing.to_bytes(),
             receiver: String::from_utf8_lossy(receiver).into_owned(),
             receiver_key,
-            code: None,
-        })
+        }))
     }
 
     fn session(&self) -> Result<&srp::Session> {
@@ -289,14 +381,14 @@ impl Setup {
 
 /// Pair-verify, from our side: M1 and M3 out, M2 and M4 in.
 pub struct Verify {
-    credentials: Credentials,
+    credentials: Paired,
     secret: StaticSecret,
     public: PublicKey,
     shared: Option<[u8; 32]>,
 }
 
 impl Verify {
-    pub fn new(credentials: &Credentials) -> Self {
+    pub(crate) fn new(credentials: &Paired) -> Self {
         let secret = StaticSecret::from(rand::random::<[u8; 32]>());
         Self {
             credentials: credentials.clone(),

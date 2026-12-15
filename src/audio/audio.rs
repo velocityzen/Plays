@@ -29,7 +29,7 @@ use super::speakers::Speakers;
 use crate::api::{self, Target};
 use crate::cast::AppPairings;
 use crate::cast::pairing::StartPairing;
-use crate::cast::target::{Error as PairingError, Pairing};
+use crate::cast::target::{Asks, Error as PairingError, Pairing};
 use crate::media::clock::Time;
 use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
@@ -93,9 +93,9 @@ struct Routed {
     route: Route,
     /// The device to look for while it can't be played through.
     watch: Option<WatchFor>,
-    /// The device wanted, which wants to be paired with the PIN it shows
-    /// before it plays.
-    needs_pin: Option<AudioDevice>,
+    /// The device wanted, which wants to be paired with the PIN it shows,
+    /// or asks for its password, before it plays; and which.
+    needs_pin: Option<(AudioDevice, Asks)>,
 }
 
 /// A device that couldn't be played through: `id`, or with `None` the
@@ -193,7 +193,12 @@ fn route(
         (Err(err), Some(device)) => {
             log::info!("audio output {}: {err}", device.name);
             let missing = matches!(err, OpenError::Missing);
-            let needs_pin = matches!(err, OpenError::NeedsPin);
+            let asks = match err {
+                OpenError::NeedsPin => Some(Asks::Pin),
+                OpenError::NeedsPassword => Some(Asks::Password),
+                _ => None,
+            };
+            let needs_pin = asks.is_some();
             // Trying one that is there but wouldn't play again would break
             // the sound standing in for it each time: only while nothing
             // is heard. One that wants its PIN is tried again once paired.
@@ -218,7 +223,7 @@ fn route(
             Routed {
                 route,
                 watch,
-                needs_pin: needs_pin.then(|| device.clone()),
+                needs_pin: asks.map(|asks| (device.clone(), asks)),
             }
         }
         (Err(err), None) => {
@@ -556,8 +561,8 @@ impl AudioEngine {
                 });
                 if let Some(needs_pin) = routed {
                     cx.refresh_windows();
-                    if let Some(device) = needs_pin {
-                        Self::ask_for_pin(device, devices, cx);
+                    if let Some((device, asks)) = needs_pin {
+                        Self::ask_for_pin(device, asks, devices, cx);
                     }
                 }
                 return;
@@ -605,13 +610,13 @@ impl AudioEngine {
         Self::list_devices(cx);
     }
 
-    /// Output device `device`, among `devices`, wants the PIN it shows:
-    /// the window in front asks for it.
-    fn ask_for_pin(device: AudioDevice, devices: Arc<Devices>, cx: &mut App) {
+    /// Output device `device`, among `devices`, wants the PIN it shows, or
+    /// its password, as `asks` says: the window in front asks for it.
+    fn ask_for_pin(device: AudioDevice, asks: Asks, devices: Arc<Devices>, cx: &mut App) {
         let id = device.id.clone();
         let start: StartPairing = Arc::new(move || devices.pair(&id));
         api::in_window_later(Target::default(), cx, move |player_window, _, cx| {
-            player_window.pair_output(device, start, cx);
+            player_window.pair_output(device, asks, start, cx);
         });
     }
 
@@ -1013,13 +1018,13 @@ impl Output {
 
     /// Its device thread routed it, as `routed`: it looks among `devices`
     /// for the device wanted, telling `events` once it is back, if it must.
-    /// The device wanted, if it wants its PIN.
+    /// The device wanted, if it wants its PIN or its password, and which.
     fn routed(
         &mut self,
         routed: Routed,
         devices: &Arc<Devices>,
         events: &UnboundedSender<Event>,
-    ) -> Option<AudioDevice> {
+    ) -> Option<(AudioDevice, Asks)> {
         self.route = routed.route;
         self.watch = routed
             .watch
@@ -1037,7 +1042,7 @@ impl Output {
 fn unavailable(err: &OpenError) -> String {
     match err {
         OpenError::Missing => "no audio output".into(),
-        OpenError::NeedsPin => err.to_string(),
+        OpenError::NeedsPin | OpenError::NeedsPassword => err.to_string(),
         OpenError::Failed(err) => format!("{err:#}"),
     }
 }

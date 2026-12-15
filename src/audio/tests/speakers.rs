@@ -85,6 +85,34 @@ fn one_not_found_is_missing_and_a_tv_wants_its_pin_until_paired() {
     assert!(tv.wait_for(|state| !state.packets.is_empty()));
 }
 
+/// A TV with a password plays the sound once given it, and a wrong one
+/// isn't taken.
+#[test]
+fn a_tv_with_a_password_wants_it_until_given_it() {
+    let tv = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let speakers = speakers(&[&tv]);
+    let id = speakers.list()[0].id.clone();
+    let mut output = output();
+    let asked = speakers.open(&mut output, &id, |_| {});
+    assert!(matches!(asked, Err(OpenError::NeedsPassword)), "{asked:?}");
+    assert!(
+        speakers
+            .pair(&id)
+            .and_then(|pairing| pairing.finish("aab"))
+            .is_err()
+    );
+    let asked = speakers.open(&mut output, &id, |_| {});
+    assert!(matches!(asked, Err(OpenError::NeedsPassword)), "{asked:?}");
+
+    speakers
+        .pair(&id)
+        .and_then(|pairing| pairing.finish("aaa"))
+        .expect("given it");
+    let playing = speakers.open(&mut output, &id, |_| {}).expect("playing");
+    assert_eq!(playing.name, "Fake Password TV");
+    assert!(tv.wait_for(|state| !state.packets.is_empty()));
+}
+
 #[test]
 fn one_that_turns_this_computer_away_says_what_lets_it_in() {
     let speaker = FakeReceiver::start(Kind::Speaker);

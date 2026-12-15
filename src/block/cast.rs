@@ -285,7 +285,7 @@ impl Block {
                 }
             }
             Phase::On { .. } => {}
-            Phase::Over(Error::NeedsPin) => {
+            Phase::Over(Error::NeedsPin | Error::NeedsPassword) => {
                 let device = cast.link.device().clone();
                 self.end_cast(cx);
                 self.send_run(pair_and_cast(&device), cx);

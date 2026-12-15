@@ -9,6 +9,8 @@ use super::*;
 #[derive(Default)]
 struct TestKeys {
     kept: Mutex<HashMap<String, String>>,
+    /// What each is called in the keychain.
+    labels: Mutex<HashMap<String, String>>,
     refusing: bool,
     /// Where a delete stops, once it's noted the thread it's on.
     deleting: Mutex<Option<Arc<crate::testing::Gate>>>,
@@ -35,10 +37,13 @@ impl Keys for TestKeys {
         Ok(self.kept.lock().get(account).cloned())
     }
 
-    fn set(&self, account: &str, _: &str, secret: &str) -> Result<(), keychain::Error> {
+    fn set(&self, account: &str, label: &str, secret: &str) -> Result<(), keychain::Error> {
         if self.refusing {
             return Err(keychain::Error::new("the keychain is locked"));
         }
+        self.labels
+            .lock()
+            .insert(account.to_owned(), label.to_owned());
         self.kept
             .lock()
             .insert(account.to_owned(), secret.to_owned());
@@ -187,6 +192,34 @@ fn credentials_are_kept_in_the_keychain_not_the_file() {
     let again = Pairings::load(&folder, Some(keys.clone()));
     assert_eq!(again.credentials("TV1"), Some(credentials));
     assert_eq!(again.paired(), [("TV1".to_owned(), "Den".to_owned())]);
+}
+
+/// A password is kept in the keychain, called so, never in the file, and
+/// goes with the receiver; where the keychain won't keep it, the file does.
+#[test]
+fn a_password_is_kept_in_the_keychain_and_goes_with_the_receiver() {
+    let folder = Folder::for_test("airplay-pairings-password");
+    let keys = Arc::new(TestKeys::default());
+    let password = Credentials::password("secret words");
+    let pairings = Pairings::load(&folder, Some(keys.clone())).deleting_by(Spawner::Here);
+    pairings.keep("TV1", "Den", &password);
+    assert_eq!(keys.accounts(), [password.id()]);
+    assert_eq!(
+        keys.labels.lock().get(password.id()).map(String::as_str),
+        Some("Plays: AirPlay password for Den")
+    );
+    let file = fs::read_to_string(folder.file(FILE).unwrap()).unwrap();
+    // "secret words", as its text has it.
+    assert!(!file.contains("73656372657420776f726473"), "{file}");
+    let again = Pairings::load(&folder, Some(keys.clone())).deleting_by(Spawner::Here);
+    assert_eq!(again.credentials("TV1"), Some(password.clone()));
+    again.forget("TV1");
+    assert!(keys.accounts().is_empty());
+
+    let refused = Folder::for_test("airplay-pairings-password-file");
+    Pairings::load(&refused, Some(TestKeys::refusing())).keep("TV1", "Den", &password);
+    let read = Pairings::load(&refused, None);
+    assert_eq!(read.credentials("TV1"), Some(password));
 }
 
 /// A receiver forgotten, or paired with again, lets go of what the

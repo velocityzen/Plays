@@ -280,6 +280,75 @@ fn a_tv_asks_for_the_pin_it_shows_once_and_a_wrong_one_has_it_show_another(
     assert_eq!(tv.paired().len(), 1, "paired once");
 }
 
+/// Whether the pairing sheet's field hides what's typed.
+fn sheet_hides(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> bool {
+    window
+        .view()
+        .read_with(cx, |view, cx| {
+            view.pairing()
+                .is_some_and(|sheet| sheet.read(cx).input().read(cx).is_masked())
+        })
+        .unwrap()
+}
+
+/// A TV with a password asks for it in the sheet, hidden as it's typed;
+/// a wrong one asks for it again, and given it, it's cast to, and isn't
+/// asked for it again.
+#[gpui::test]
+fn a_tv_with_a_password_asks_for_it_hidden_and_again_if_wrong(cx: &mut TestAppContext) {
+    let tv = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", false);
+    let played = |tv: &FakeReceiver| tv.state().requests("POST", "/play").len();
+    pick(&mut cx);
+    wait(&mut cx, "a sheet to ask for the password", |cx| {
+        wants_pin(window, cx)
+    });
+    assert_eq!(
+        sheet_says(window, &mut cx),
+        "Enter the password for Fake Password TV."
+    );
+    assert!(sheet_hides(window, &mut cx));
+    assert_eq!(played(&tv), 0, "not till it's given it");
+
+    cx.simulate_input("aab");
+    press(&mut cx, "enter");
+    wait(&mut cx, "a wrong password to be asked for again", |cx| {
+        wants_pin(window, cx) && sheet_says(window, cx).contains("wrong")
+    });
+    let says = sheet_says(window, &mut cx);
+    assert_eq!(
+        says,
+        "Pairing failed: the password is wrong. Enter the password for Fake Password TV."
+    );
+
+    cx.simulate_input("aaa");
+    press(&mut cx, "enter");
+    wait(&mut cx, "it to play once given it", |_| played(&tv) == 1);
+    assert!(!shows(&mut cx, "pairing"), "the sheet goes");
+    let kept = pairings(&mut cx).paired();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].1, "Fake Password TV");
+    assert!(tv.paired().is_empty(), "never paired with");
+
+    let view = block(window, &cx);
+    view.update(&mut cx, |view, cx| view.cast_to(None, cx));
+    pick(&mut cx);
+    wait(&mut cx, "it to play again", |_| played(&tv) == 2);
+    assert!(!shows(&mut cx, "pairing"), "not asked for again");
+}
+
+/// A TV that shows a PIN has the sheet show what's typed.
+#[gpui::test]
+fn a_tv_that_shows_a_pin_has_it_typed_in_the_open(cx: &mut TestAppContext) {
+    let tv = tv();
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", false);
+    pick(&mut cx);
+    wait(&mut cx, "a sheet to ask for the PIN", |cx| {
+        wants_pin(window, cx)
+    });
+    assert!(!sheet_hides(window, &mut cx));
+}
+
 #[gpui::test]
 fn a_tv_that_turns_this_computer_away_says_what_lets_it_in(cx: &mut TestAppContext) {
     let tv = tv();

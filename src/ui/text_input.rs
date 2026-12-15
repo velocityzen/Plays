@@ -1,6 +1,7 @@
 //! A single-line text field, adapted from gpui's input example: selection with
 //! mouse and keyboard, clipboard, IME composition, and horizontal scrolling
-//! so the cursor stays visible in long URLs.
+//! so the cursor stays visible in long URLs. A field for a password hides
+//! it, a dot for each character, and keeps it off the clipboard.
 
 use std::ops::Range;
 
@@ -74,7 +75,13 @@ pub struct TextInput {
     size: ComponentSize,
     /// Drawn with no frame of its own, inside one that holds more.
     bare: bool,
+    /// Its text hidden, a dot for each character, as a password's is,
+    /// and never copied or cut.
+    masked: bool,
 }
+
+/// What a hidden field shows for each character.
+const DOT: char = '•';
 
 /// Its text changed: typed, deleted, pasted, composed or set; not the
 /// cursor or the selection alone moving, which only redraws it.
@@ -110,6 +117,46 @@ impl TextInput {
             },
             size: ComponentSize::Medium,
             bare: false,
+            masked: false,
+        }
+    }
+
+    /// Its text hidden, as a password's is.
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
+    }
+
+    /// Whether it hides its text.
+    #[cfg(test)]
+    pub fn is_masked(&self) -> bool {
+        self.masked
+    }
+
+    /// What it shows of its text: the text, or a dot for each character.
+    fn shown(&self) -> SharedString {
+        if self.masked {
+            DOT.to_string().repeat(self.content.chars().count()).into()
+        } else {
+            self.content.clone()
+        }
+    }
+
+    /// Where `offset` in its text is in what it shows.
+    fn shown_offset(&self, offset: usize) -> usize {
+        if self.masked {
+            masked_offset(&self.content, offset)
+        } else {
+            offset
+        }
+    }
+
+    /// Where `offset` in what it shows is in its text.
+    fn text_offset(&self, shown: usize) -> usize {
+        if self.masked {
+            unmasked_offset(&self.content, shown)
+        } else {
+            shown
         }
     }
 
@@ -240,13 +287,13 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text().to_owned()));
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text().to_owned()));
             self.replace_text_in_range(None, "", window, cx)
         }
@@ -279,7 +326,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        self.text_offset(line.closest_index_for_x(position.x - bounds.left() + self.scroll_x))
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -423,9 +470,10 @@ impl EntityInputHandler for TextInput {
         let last_layout = self.last_layout.as_ref()?;
         let range = self.range_from_utf16(&range_utf16);
         let left = bounds.left() - self.scroll_x;
+        let x = |offset| last_layout.x_for_index(self.shown_offset(offset));
         Some(Bounds::from_corners(
-            point(left + last_layout.x_for_index(range.start), bounds.top()),
-            point(left + last_layout.x_for_index(range.end), bounds.bottom()),
+            point(left + x(range.start), bounds.top()),
+            point(left + x(range.end), bounds.bottom()),
         ))
     }
 
@@ -437,8 +485,8 @@ impl EntityInputHandler for TextInput {
     ) -> Option<usize> {
         let bounds = self.last_bounds?;
         let last_layout = self.last_layout.as_ref()?;
-        let utf8_index = last_layout.index_for_x(point.x - bounds.left() + self.scroll_x)?;
-        Some(self.offset_to_utf16(utf8_index))
+        let shown = last_layout.index_for_x(point.x - bounds.left() + self.scroll_x)?;
+        Some(self.offset_to_utf16(self.text_offset(shown)))
     }
 }
 
@@ -476,6 +524,20 @@ fn utf8_range(text: &str, range_utf16: &Range<usize>) -> Range<usize> {
         text,
         utf8_offset(text, range_utf16.start)..utf8_offset(text, range_utf16.end),
     )
+}
+
+/// Where byte `offset` of `text` is in its dots, a dot for each character
+/// before it.
+fn masked_offset(text: &str, offset: usize) -> usize {
+    text[..text.floor_char_boundary(offset)].chars().count() * DOT.len_utf8()
+}
+
+/// Where byte `offset` of the dots `text` shows as is in `text`: at the
+/// character of the dot it's at, or its end.
+fn unmasked_offset(text: &str, offset: usize) -> usize {
+    text.char_indices()
+        .nth(offset / DOT.len_utf8())
+        .map_or(text.len(), |(at, _)| at)
 }
 
 /// `range` made safe to slice `text` with: in order, no further than its
@@ -541,9 +603,15 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let content = input.shown();
+        // Where things are in what it shows, which hides its text if masked.
+        let selected_range = input.shown_offset(input.selected_range.start)
+            ..input.shown_offset(input.selected_range.end);
+        let cursor = input.shown_offset(input.cursor_offset());
+        let marked_range = input
+            .marked_range
+            .as_ref()
+            .map(|marked| input.shown_offset(marked.start)..input.shown_offset(marked.end));
         let colors = input.colors;
         let style = window.text_style();
 
@@ -560,7 +628,7 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = match input.marked_range.as_ref().filter(|_| !content.is_empty()) {
+        let runs = match marked_range.as_ref().filter(|_| !content.is_empty()) {
             Some(marked) => [
                 TextRun {
                     len: marked.start,

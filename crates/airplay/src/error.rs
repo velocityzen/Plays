@@ -10,6 +10,8 @@ pub enum Error {
     Status { request: String, status: u16 },
     /// It wants to be paired with a PIN first.
     NeedsPin,
+    /// It asks for its password, and isn't given it, or refused it.
+    NeedsPassword,
     /// Pairing failed: a wrong PIN, or the receiver turned it down for
     /// now, busy or asking to wait.
     Pairing(String),
@@ -55,6 +57,7 @@ impl fmt::Display for Error {
             Self::Io(err) => write!(f, "{err}"),
             Self::Status { request, status } => write!(f, "{request} was answered {status}"),
             Self::NeedsPin => f.write_str("it needs to be paired with the PIN it shows"),
+            Self::NeedsPassword => f.write_str("it asks for its password"),
             Self::Pairing(why) => write!(f, "pairing failed: {why}"),
             Self::Forgotten(why) => write!(f, "to be paired again: {why}"),
             Self::Refused => f.write_str("it doesn't let this computer play to it"),

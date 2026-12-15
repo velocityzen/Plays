@@ -210,6 +210,30 @@ fn a_tv_wants_its_pin_before_it_plays_the_apps_sound(cx: &mut TestAppContext) {
     assert_eq!(kept[0].1, "Fake TV");
 }
 
+/// A TV with a password picked as the output asks for it, and plays the
+/// app's sound once given it.
+#[gpui::test]
+fn a_tv_with_a_password_wants_it_before_it_plays_the_apps_sound(cx: &mut TestAppContext) {
+    let tv = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let (window, mut cx, _) = start(cx, &[&tv], false);
+    let device = output(&mut cx, &tv);
+    cx.dispatch_action(output::set_device(Some(&device)));
+    wait(&mut cx, "a sheet to ask for the password", |cx| {
+        wants_pin(window, cx)
+    });
+    assert_eq!(
+        sheet_says(window, &mut cx),
+        "Enter the password for Fake Password TV."
+    );
+    assert!(tv.state().packets.is_empty(), "not till it's given it");
+    cx.simulate_input("aaa");
+    press(&mut cx, "enter");
+    wait(&mut cx, "it to play once given it", |cx| {
+        plays_through(cx, "Fake Password TV") && heard(&tv)
+    });
+    assert!(!shows(&mut cx, "pairing"), "the sheet goes");
+}
+
 #[gpui::test]
 fn a_tv_a_block_plays_through_wants_its_pin_too(cx: &mut TestAppContext) {
     let tv = FakeReceiver::start(Kind::Tv { pin: PIN });

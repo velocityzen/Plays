@@ -122,22 +122,31 @@ pub(crate) struct Control {
 
 impl Control {
     /// Connect, and pair as `device` wants: with `credentials`, or
-    /// transiently. The session goes by `clock`.
+    /// transiently, giving it its password where it asks for one. The
+    /// session goes by `clock`.
     pub fn connect(
         device: &Device,
         credentials: Option<&Credentials>,
         clock: Clock,
     ) -> Result<(Self, network::events::Receiver<Event>)> {
         let mut connection = Connection::open_by(&device.addresses, clock.clone())?;
-        connection.code = credentials.and_then(Credentials::code).map(str::to_owned);
-        let secret = match (credentials, device.pairing()) {
-            (Some(credentials), _) => Some(connection.verify(credentials)?),
+        connection.has_password = device.pairing() == Pairing::Password;
+        // A password for a receiver with one, a pairing for any other, as
+        // what's kept from before it was set otherwise isn't.
+        let credentials =
+            credentials.filter(|credentials| credentials.is_password() == connection.has_password);
+        connection.digest = credentials.and_then(Credentials::digest).map(str::to_owned);
+        let paired = credentials.and_then(Credentials::pairing);
+        let secret = match (paired, device.pairing()) {
+            (Some(paired), _) => Some(connection.verify(paired)?),
             (None, Pairing::Pin) => return Err(Error::NeedsPin),
-            (None, Pairing::Password) => {
-                return Err(Error::pairing("it has a password, which isn't supported"));
+            (None, Pairing::Password) if connection.digest.is_none() => {
+                return Err(Error::NeedsPassword);
             }
+            // Its password is asked for after pairing, as it'd pair without.
+            (None, Pairing::Password) if device.airplay2() => Some(connection.pair_transient()?),
             (None, Pairing::Transient) => Some(connection.pair_transient()?),
-            (None, Pairing::None) => None,
+            (None, Pairing::Password | Pairing::None) => None,
         };
         let stop = Arc::new(Stop::default());
         let timing = UdpSocket::bind((connection.local, 0))?;

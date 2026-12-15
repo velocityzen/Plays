@@ -10,7 +10,8 @@
 //! ```
 //!
 //! `screen` says what the TV's `/info` says its screen shows; `pair` asks
-//! for the PIN the TV shows and keeps what pairing leaves in the file;
+//! for the PIN the TV shows, or its password, hidden as it's typed, and
+//! keeps what pairing leaves in the file, for its owner alone;
 //! `play` has the TV play the URL to the end, or for two minutes, giving
 //! the code it showed when paired with to a TV that asks for it; `tone`
 //! plays two seconds of a quiet tone at the volume given, then puts the
@@ -22,8 +23,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use airplay::{
-    AudioStream, Browser, Credentials, Device, PinPairing, PlaybackState, Screen, Sender,
-    VideoSession,
+    AudioStream, Browser, Credentials, Device, Pairing, PasswordPairing, PinPairing, PlaybackState,
+    Screen, Sender, VideoSession,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -99,14 +100,37 @@ fn find(name: &str) -> Result<Device> {
 }
 
 fn pair(name: &str, file: &str) -> Result<()> {
-    let pairing = PinPairing::start(&find(name)?)?;
-    println!("The PIN {name} shows:");
-    let mut pin = String::new();
-    std::io::stdin().lock().read_line(&mut pin)?;
-    let credentials = pairing.finish(pin.trim())?;
-    std::fs::write(file, credentials.to_text())?;
+    let device = find(name)?;
+    let credentials = if device.pairing() == Pairing::Password {
+        let pairing = PasswordPairing::start(&device)?;
+        println!("The password for {name}:");
+        pairing.finish(&hidden_line()?)?
+    } else {
+        let pairing = PinPairing::start(&device)?;
+        println!("The PIN {name} shows:");
+        let mut pin = String::new();
+        std::io::stdin().lock().read_line(&mut pin)?;
+        pairing.finish(pin.trim())?
+    };
+    let mut kept = std::fs::OpenOptions::new();
+    kept.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut kept, 0o600);
+    std::io::Write::write_all(&mut kept.open(file)?, credentials.to_text().as_bytes())?;
     println!("paired; kept in {file}");
     Ok(())
+}
+
+/// A line typed at the terminal, not shown as it's typed.
+fn hidden_line() -> Result<String> {
+    let stty = |arg| std::process::Command::new("stty").arg(arg).status();
+    stty("-echo")?;
+    let mut line = String::new();
+    let read = std::io::stdin().lock().read_line(&mut line);
+    stty("echo")?;
+    println!();
+    read?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 fn play(name: &str, url: &str, file: Option<&str>, code: Option<&str>) -> Result<()> {

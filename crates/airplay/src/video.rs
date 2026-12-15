@@ -61,6 +61,25 @@ impl PinPairing {
     }
 }
 
+/// Giving a receiver its password: started, which reaches it, then
+/// finished with the password, which it checks.
+pub struct PasswordPairing {
+    connection: Connection,
+}
+
+impl PasswordPairing {
+    pub fn start(device: &Device) -> Result<Self> {
+        let connection = Connection::open(&device.addresses)?;
+        Ok(Self { connection })
+    }
+
+    /// The password, once the receiver takes it: a wrong one fails.
+    pub fn finish(mut self, password: &str) -> Result<Credentials> {
+        self.connection.try_password(password)?;
+        Ok(Credentials::password(password))
+    }
+}
+
 /// How a TV is told what to play.
 enum Way {
     /// Queued on the remote-control stream with this id.

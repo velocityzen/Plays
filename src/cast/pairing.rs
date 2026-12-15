@@ -1,9 +1,10 @@
 //! Pairing with a TV or speaker that asks for the PIN it shows, as an
-//! AirPlay receiver does the first time. It shows a PIN once pairing
-//! starts; a wrong one has it show another. Each step waits on the
-//! network, so each goes where a `Spawner` says, a thread of its own in
-//! the app, and says how pairing goes (`Step`); the sheet
-//! (`pairing_view`) looks at it as it goes, and hands it the PINs typed.
+//! AirPlay receiver does the first time, or for its password. It shows a
+//! PIN once pairing starts; a wrong one has it show another. A wrong
+//! password has it asked for again. Each step waits on the network, so
+//! each goes where a `Spawner` says, a thread of its own in the app, and
+//! says how pairing goes (`Step`); the sheet (`pairing_view`) looks at it
+//! as it goes, and hands it the PINs or passwords typed.
 
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use parking_lot::Mutex;
 
 use super::Error;
 use super::spawner::Spawner;
-use super::target::Pairing;
+use super::target::{Asks, Pairing};
 use crate::ui::sentence::capitalized;
 
 /// Starts pairing, having the device show a PIN; waits on the network.
@@ -34,18 +35,31 @@ pub enum Step {
 }
 
 impl Step {
-    /// What pairing with what's called `name` says now, and whether it's
-    /// a failure.
-    pub fn says(&self, name: &str) -> (String, bool) {
-        match self {
-            Step::Asking => (format!("Asking {name} for a PIN…"), false),
-            Step::Showing { wrong: None } => (format!("Enter the PIN {name} shows."), false),
-            Step::Showing { wrong: Some(why) } => (
+    /// What pairing with what's called `name`, which `asks` for a PIN or
+    /// its password, says now, and whether it's a failure.
+    pub fn says(&self, name: &str, asks: Asks) -> (String, bool) {
+        match (self, asks) {
+            (Step::Asking, Asks::Pin) => (format!("Asking {name} for a PIN…"), false),
+            (Step::Asking, Asks::Password) => (format!("Connecting to {name}…"), false),
+            (Step::Showing { wrong: None }, Asks::Pin) => {
+                (format!("Enter the PIN {name} shows."), false)
+            }
+            (Step::Showing { wrong: None }, Asks::Password) => {
+                (format!("Enter the password for {name}."), false)
+            }
+            (Step::Showing { wrong: Some(why) }, Asks::Pin) => (
                 format!("{}. Enter the new PIN {name} shows.", capitalized(why)),
                 true,
             ),
-            Step::Checking | Step::Paired => (format!("Pairing with {name}…"), false),
-            Step::Failed(why) => (format!("Can't pair with {name}: {why}"), true),
+            (Step::Showing { wrong: Some(why) }, Asks::Password) => (
+                format!("{}. Enter the password for {name}.", capitalized(why)),
+                true,
+            ),
+            (Step::Checking | Step::Paired, Asks::Pin) => (format!("Pairing with {name}…"), false),
+            (Step::Checking | Step::Paired, Asks::Password) => {
+                (format!("Checking the password with {name}…"), false)
+            }
+            (Step::Failed(why), _) => (format!("Can't pair with {name}: {why}"), true),
         }
     }
 

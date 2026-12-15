@@ -1,5 +1,6 @@
 //! A pretend receiver on this computer, for tests: a TV that pairs with a
-//! PIN, an AirPlay 1 TV open to everyone or asking for the code it shows,
+//! PIN, an AirPlay 1 TV open to everyone, asking for the code it shows or
+//! with a password,
 //! an AirPlay 2 speaker open to
 //! everyone, or an AirPlay 1 speaker, plain or encrypted. It pairs,
 //! encrypts, answers as a receiver does, keeps every request, and turns
@@ -48,6 +49,11 @@ pub enum Kind {
     /// HTTP Digest once on each connection, before all but pairing. It may
     /// show another (`show_code`).
     CodeTv { code: &'static str },
+    /// The AirPlay 1 TV with a password, as an Apple TV 3 set to Require
+    /// Password: asked for it by HTTP Digest once on each connection,
+    /// before all but pairing, and never paired with. It may be changed
+    /// (`change_password`).
+    PasswordTv { password: &'static str },
     /// An AirPlay 2 speaker, open to everyone: transient pairing.
     Speaker,
     /// An AirPlay 1 speaker: no pairing, unencrypted sound.
@@ -66,7 +72,10 @@ impl Kind {
 
     /// Whether it's an AirPlay 1 TV, which takes AirPlay 2's session.
     fn old_tv(self) -> bool {
-        matches!(self, Self::OldTv | Self::CodeTv { .. })
+        matches!(
+            self,
+            Self::OldTv | Self::CodeTv { .. } | Self::PasswordTv { .. }
+        )
     }
 }
 
@@ -227,8 +236,9 @@ pub struct State {
     pub closed: usize,
     /// Whether the sender closed the event connection.
     pub events_closed: bool,
-    /// The code it shows, which it asks for, as `Kind::CodeTv`.
-    code: String,
+    /// What it asks for by HTTP Digest: the code it shows, as
+    /// `Kind::CodeTv`, or its password, as `Kind::PasswordTv`.
+    digest: String,
     /// Where the sender's clock is.
     clock: Option<SocketAddr>,
     /// Where the sender takes resend requests, and the socket to ask from.
@@ -405,7 +415,15 @@ impl FakeReceiver {
         let pin = match kind {
             Kind::Tv { pin } => pin,
             Kind::CodeTv { code } => code,
-            Kind::OldTv | Kind::Speaker | Kind::OldSpeaker | Kind::EncryptedSpeaker => "",
+            Kind::OldTv
+            | Kind::PasswordTv { .. }
+            | Kind::Speaker
+            | Kind::OldSpeaker
+            | Kind::EncryptedSpeaker => "",
+        };
+        let digest = match kind {
+            Kind::PasswordTv { password } => password,
+            _ => pin,
         };
         let shared = Arc::new(Shared {
             kind,
@@ -441,7 +459,7 @@ impl FakeReceiver {
                 connections: 0,
                 closed: 0,
                 events_closed: false,
-                code: pin.to_owned(),
+                digest: digest.to_owned(),
                 clock: None,
                 resends: None,
                 announced: Encryption::None,
@@ -523,6 +541,18 @@ impl FakeReceiver {
                     "cn=0,1,2,3 et=0,3,5 sf=0x4c",
                 )),
             ),
+            Kind::PasswordTv { .. } => Device::from_records(
+                Some(&record(
+                    "Fake Password TV".into(),
+                    &format!(
+                        "deviceid={id} features=0x5A7FFFF7,0xE flags=0xc4 model=AppleTV3,1 pw=1"
+                    ),
+                )),
+                Some(&record(
+                    raop_name("Fake Password TV"),
+                    "cn=0,1,2,3 et=0,3,5 pw=true sf=0xc4",
+                )),
+            ),
             Kind::Speaker => Device::from_records(
                 Some(&record(
                     "Fake Speaker".into(),
@@ -591,8 +621,13 @@ impl FakeReceiver {
     /// Show another code, as the TV asking for it does after a while: the
     /// one it asks for, and pairs with, from now on.
     pub fn show_code(&self, code: &str) {
-        self.state().code = code.to_owned();
+        self.state().digest = code.to_owned();
         lock(&self.shared.accessory).set_pin(code);
+    }
+
+    /// Ask for `password` from now on, as a TV whose password is changed.
+    pub fn change_password(&self, password: &str) {
+        self.state().digest = password.to_owned();
     }
 
     /// Say `command` on the event connection, once the sender's on it.
@@ -640,6 +675,7 @@ fn id(kind: Kind) -> &'static str {
         Kind::EncryptedSpeaker => "02:00:00:00:00:04",
         Kind::OldTv => "02:00:00:00:00:05",
         Kind::CodeTv { .. } => "02:00:00:00:00:06",
+        Kind::PasswordTv { .. } => "02:00:00:00:00:07",
     }
 }
 
@@ -696,7 +732,8 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
     let mut reader = Reader::default();
     // The session's secret, for the event connection's keys.
     let mut secret: Option<Vec<u8>> = None;
-    // What a TV that asks for its code asks with, and whether it was given.
+    // What a TV that asks by HTTP Digest asks with, and whether it was
+    // given what it asks for.
     let nonce = crate::hex::uuid();
     let mut let_in = false;
     while let Ok(Some(request)) = reader.read(&mut link) {
@@ -709,7 +746,7 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
             sealed: matches!(link, Link::Sealed(_)),
         };
         shared.state().requests.push(received.clone());
-        let reply = if asks_for_code(shared, &received, &nonce, &mut let_in) {
+        let reply = if asks_by_digest(shared, &received, &nonce, &mut let_in) {
             Reply::status(401).header(
                 "WWW-Authenticate",
                 format!("Digest realm=\"airplay\", nonce=\"{nonce}\""),
@@ -748,18 +785,18 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
     }
 }
 
-/// Whether `request` is to be answered 401, asking for the code: by a TV
-/// that asks for it, on a connection not let in yet, for all but pairing.
-/// Given the code it shows, by HTTP Digest with `nonce`, the connection is
-/// let in.
-fn asks_for_code(shared: &Shared, request: &Received, nonce: &str, let_in: &mut bool) -> bool {
+/// Whether `request` is to be answered 401, asking by HTTP Digest for the
+/// code it shows or its password: by a TV that asks for it, on a connection
+/// not let in yet, for all but pairing. Given it, with `nonce`, the
+/// connection is let in.
+fn asks_by_digest(shared: &Shared, request: &Received, nonce: &str, let_in: &mut bool) -> bool {
     if *let_in
-        || !matches!(shared.kind, Kind::CodeTv { .. })
+        || !matches!(shared.kind, Kind::CodeTv { .. } | Kind::PasswordTv { .. })
         || request.path().starts_with("/pair-")
     {
         return false;
     }
-    let code = shared.state().code.clone();
+    let code = shared.state().digest.clone();
     let given = request
         .header("Authorization")
         .and_then(|header| header.strip_prefix("Digest "))

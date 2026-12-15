@@ -102,17 +102,32 @@ pub trait Target: Send + Sync {
     fn connect(&self, device: &Device) -> Result<Box<dyn Session>, Error>;
 
     /// Start pairing with a device whose `connect` said `Error::NeedsPin`,
-    /// which has it show a PIN. Waits on the network too.
+    /// which has it show a PIN, or `Error::NeedsPassword`. Waits on the
+    /// network too.
     fn pair(&self, device: &Device) -> Result<Box<dyn Pairing>, Error> {
         Err(Error::Failed(format!("{} doesn't pair", device.name)))
     }
+
+    /// What pairing with `device` asks for.
+    fn asks(&self, _device: &Device) -> Asks {
+        Asks::Pin
+    }
 }
 
-/// Pairing with a device, which shows a PIN: finished with it, the target
-/// keeps what pairing left, and connects with that from then on.
+/// What pairing with a device asks for: the PIN it shows, or its password.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Asks {
+    Pin,
+    Password,
+}
+
+/// Pairing with a device, which shows a PIN, or asks for its password:
+/// finished with it, the target keeps what pairing left, and connects with
+/// that from then on.
 pub trait Pairing: Send {
     /// Waits on the network. A wrong PIN fails, and the device shows no
-    /// PIN any more: pairing starts again for another.
+    /// PIN any more: pairing starts again for another. A wrong password
+    /// fails, and pairing starts again too.
     fn finish(self: Box<Self>, pin: &str) -> Result<(), Error>;
 }
 
@@ -131,6 +146,8 @@ pub enum Error {
     NotStarted,
     /// It needs to be paired with the PIN it shows first (`Target::pair`).
     NeedsPin,
+    /// It asks for its password first (`Target::pair`).
+    NeedsPassword,
     /// It refused, or said something unexpected.
     Failed(String),
 }
@@ -144,6 +161,7 @@ impl fmt::Display for Error {
             Self::Unplayable => f.write_str("it can't play this"),
             Self::NotStarted => f.write_str("it didn't start playing"),
             Self::NeedsPin => f.write_str("it needs to be paired with the PIN it shows"),
+            Self::NeedsPassword => f.write_str("it asks for its password"),
             Self::Failed(why) => f.write_str(why),
         }
     }

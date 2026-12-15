@@ -4256,7 +4256,7 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 
 #### Pair and Play On
 
-`cast.pair`: Pair with a TV that shows a PIN for you to type, such as an Apple TV. Then play the block on it.
+`cast.pair`: Pair with a TV that shows a PIN for you to type, such as an Apple TV, or that asks for its password. Then play the block on it.
 
 - Acts on a block.
 - Arguments:
