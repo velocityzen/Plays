@@ -1,15 +1,16 @@
 use std::net::{SocketAddr, TcpListener};
+use std::path::PathBuf;
 use std::thread;
 
 use gpui::TestAppContext;
-use stream_server::Profile;
+use stream_server::{Hdr, Profile, Segments, UHD, VideoCodec, VideoPlan};
 
 use super::*;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
 use crate::media::hdr::{ToneCurve, ToneMapping};
-use crate::testing::fixture;
+use crate::testing::{fixture, ignored};
 
 #[test]
 fn keeps_only_the_last_of_seeks_in_a_row() {
@@ -135,13 +136,23 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
 /// The clip cast to `device`, as the link's task casts it, and what the
 /// task tells the block.
 pub(super) fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {
+    worker_for(fake, device, request())
+}
+
+/// `request` cast to `device`, as the link's task casts it, and what the
+/// task tells the block.
+pub(super) fn worker_for(
+    fake: &FakeTarget,
+    device: &Device,
+    request: Request,
+) -> (Worker, Arc<Mutex<Shared>>) {
     let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
     let shared = connecting();
     let worker = Worker::start(
         fake,
         device,
         (Arc::new(server), Arc::default()),
-        request(),
+        request,
         Arc::clone(&shared),
     );
     (worker.unwrap(), shared)
@@ -176,7 +187,7 @@ fn a_link_let_go_of_as_its_cast_is_made_has_the_device_play_nothing() {
 }
 
 /// The clip to cast, from the start, playing.
-fn request() -> Request {
+pub(super) fn request() -> Request {
     Request {
         source: Source::File(fixture("clip.mp4")),
         title: "clip.mp4".into(),
@@ -384,7 +395,8 @@ pub(super) fn loaded_from(fake: &FakeTarget, device: &Device) -> Vec<f64> {
         .collect()
 }
 
-fn changes(changes: Changes) -> Command {
+/// The block asking for `changes`, from 1 s, playing.
+pub(super) fn changes(changes: Changes) -> Command {
     Command::Changes {
         changes,
         start: 1.0,
@@ -445,6 +457,96 @@ fn serves_the_media_again_for_other_delays() {
         [0.0, 1.0, 1.0, 1.0],
         "sped already"
     );
+}
+
+/// An Apple TV 4K, as AirPlay says: Dolby Vision profiles 5 and 8, in
+/// fragmented MP4.
+pub(super) fn apple_tv_4k() -> Profile {
+    Profile {
+        files: Vec::new(),
+        hls: Some(Segments::Fmp4),
+        video: vec![VideoCodec::H264, VideoCodec::Hevc],
+        max_size: Some(UHD),
+        max_bit_depth: 10,
+        hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
+        dolby_vision: Some(vec![5, 8]),
+        ..Profile::default()
+    }
+}
+
+/// The block's HDR gamma alone, for a device to do.
+pub(super) fn gamma_alone() -> Changes {
+    Changes {
+        adjustments: Some(Adjustments {
+            gamma: 1.15,
+            ..Adjustments::default()
+        }),
+        ..Changes::default()
+    }
+}
+
+/// `video` cast to `device`, an Apple TV 4K, the block's HDR gamma alone
+/// asked of it.
+pub(super) fn cast_bent(
+    fake: &FakeTarget,
+    device: &Device,
+    video: PathBuf,
+) -> (Worker, Arc<Mutex<Shared>>) {
+    fake.screen(device).lock().profile = apple_tv_4k();
+    let request = Request {
+        source: Source::File(video),
+        changes: gamma_alone(),
+        ..request()
+    };
+    worker_for(fake, device, request)
+}
+
+/// Dolby Vision the device shows goes as it is, with it, for the block's
+/// HDR gamma alone, which the cast doesn't say it does; another gamma
+/// leaves it so.
+#[test]
+fn leaves_dolby_vision_the_device_shows_as_it_is_for_a_gamma_alone() {
+    let Some(video) = ignored("DV8_TEST.mp4") else {
+        return;
+    };
+    let fake = FakeTarget::default();
+    let device = fake.add("Apple TV", Shows::Video);
+    let (mut worker, shared) = cast_bent(&fake, &device, video);
+    assert!(
+        matches!(
+            worker.cast.plan().video,
+            Some(VideoPlan::Copy {
+                dolby_vision: true,
+                ..
+            })
+        ),
+        "{:?}",
+        worker.cast.plan()
+    );
+    assert!(matches!(
+        shared.lock().phase,
+        Phase::On {
+            adjusts_picture: false,
+            ..
+        }
+    ));
+    let brighter = Changes {
+        adjustments: Some(Adjustments {
+            gamma: 1.3,
+            ..Adjustments::default()
+        }),
+        ..Changes::default()
+    };
+    worker.apply(changes(brighter)).unwrap();
+    assert_eq!(loaded_from(&fake, &device), [0.0], "served again");
+    assert_eq!(worker.request.adjustments, brighter.adjustments);
+    assert!(matches!(
+        shared.lock().phase,
+        Phase::On {
+            adjusts_picture: false,
+            ..
+        }
+    ));
 }
 
 /// A device that takes only files gets the media as it is: asked to

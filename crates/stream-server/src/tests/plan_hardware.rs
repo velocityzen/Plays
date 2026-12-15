@@ -1,6 +1,6 @@
 //! The plans that re-encode, which need a hardware encoder.
 
-use super::tests::{hdr_media, with_pictures};
+use super::tests::{apple_tv_4k, dolby_vision_media, hdr_media, with_pictures};
 use super::*;
 use crate::testing::encodes_here;
 use ::hdr::ToneCurve;
@@ -826,6 +826,69 @@ fn repackages_dolby_vision_as_its_base_layer() {
     }
     let hdr10 = hdr_media(VideoCodec::Hevc, Hdr::Hdr10, Some(Hdr::Hdr10), false);
     assert_eq!(planned(&hdr10, listing).delivery, Delivery::File);
+}
+
+/// Dolby Vision re-encoded anyway is bent by the gamma asked too: cropped,
+/// with bitmap subtitles drawn in, for a device without Dolby Vision or
+/// HDR, or in MPEG-TS, which carries none of it. So is HDR10, which has
+/// no Dolby Vision to keep.
+#[test]
+fn bends_dolby_vision_re_encoded_anyway() {
+    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
+        return;
+    }
+    let gamma = Adjustments {
+        gamma: 1.15,
+        ..Adjustments::default()
+    };
+    let cropped = Adjustments {
+        crop: Some(1.0),
+        ..gamma
+    };
+    let bitmaps = Some(SubtitleSource::Track(2));
+    // The HDR the re-encoding keeps.
+    let kept = |media: &MediaInfo, profile: Profile, adjustments, subtitles| {
+        let request = CastRequest {
+            adjustments: Some(adjustments),
+            subtitles,
+            ..CastRequest::new(Source::File("film.mkv".into()), profile)
+        };
+        let planned = plan(media, &request).unwrap();
+        let Some(VideoPlan::Encode { hdr, .. }) = planned.video else {
+            panic!("{planned:?}");
+        };
+        assert_eq!(planned.adjustments, Some(adjustments));
+        hdr
+    };
+    let profile_8_1 = dolby_vision_media(8, Some(Hdr::Hdr10), false);
+    assert_eq!(
+        kept(&profile_8_1, apple_tv_4k(), cropped, None),
+        Some(Hdr::Hdr10)
+    );
+    assert_eq!(
+        kept(&profile_8_1, apple_tv_4k(), gamma, bitmaps),
+        Some(Hdr::Hdr10)
+    );
+    let no_dolby_vision = Profile {
+        hdr: vec![Hdr::Hdr10, Hdr::Hlg],
+        ..apple_tv_4k()
+    };
+    assert_eq!(
+        kept(&profile_8_1, no_dolby_vision, gamma, None),
+        Some(Hdr::Hdr10)
+    );
+    let sdr = Profile {
+        hdr: Vec::new(),
+        ..apple_tv_4k()
+    };
+    assert_eq!(kept(&profile_8_1, sdr, gamma, None), None);
+    let ts = Profile {
+        hls: Some(Segments::Ts),
+        ..apple_tv_4k()
+    };
+    assert_eq!(kept(&profile_8_1, ts, gamma, None), Some(Hdr::Hdr10));
+    let hdr10 = hdr_media(VideoCodec::Hevc, Hdr::Hdr10, Some(Hdr::Hdr10), false);
+    assert_eq!(kept(&hdr10, apple_tv_4k(), gamma, None), Some(Hdr::Hdr10));
 }
 
 /// Text subtitles drawn as the app draws them, always, if so.

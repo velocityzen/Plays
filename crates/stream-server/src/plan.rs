@@ -3,7 +3,9 @@
 //! with each track copied when the device decodes it and re-encoded when
 //! it doesn't. Bitmap subtitles picked from the media are drawn into the
 //! video, and adjustments done to its picture, which is re-encoded for
-//! them where it can be; where it can't, it's copied without them. Text
+//! them where it can be; where it can't, it's copied without them. A gamma
+//! alone isn't worth Dolby Vision the device shows: that video goes with
+//! it, unbent, and is bent only where it's re-encoded anyway. Text
 //! subtitles are drawn in too where the video is re-encoded anyway, and
 //! are re-encoded for as bitmaps are where the device can't show them as
 //! here: styled ones (ASS, SSA), any to a device that shows none it's
@@ -209,6 +211,24 @@ impl Plan {
         }
     }
 
+    /// Whether its video goes with its Dolby Vision, for the device to
+    /// show: repackaged with it, or in its file, which only a device that
+    /// shows it gets.
+    fn sends_dolby_vision(&self, media: &MediaInfo) -> bool {
+        match self.video {
+            Some(VideoPlan::Copy {
+                dolby_vision: true, ..
+            }) => true,
+            Some(VideoPlan::Copy { stream, .. }) => {
+                matches!(self.delivery, Delivery::Direct | Delivery::File)
+                    && media
+                        .video(stream)
+                        .is_some_and(|video| video.hdr == Some(Hdr::DolbyVision))
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn audio_stream(&self) -> Option<usize> {
         self.audio.as_ref().map(|audio| match audio {
             AudioPlan::Copy { stream, .. } | AudioPlan::Encode { stream, .. } => *stream,
@@ -302,14 +322,38 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 /// The plan for playing the streams `request` picks of `media` on the
 /// device it goes to, with as much of what else it asks as the device can
 /// be given: bitmap subtitles, text ones the device can't show as here,
-/// adjustments, and a shape other than the screen's of a device that
-/// stretches it to fill that have the video re-encoded for them, and a
-/// sound delay has the media sent other than as it is.
+/// adjustments (but a gamma alone, for Dolby Vision it shows), and a shape
+/// other than the screen's of a device that stretches it to fill that have
+/// the video re-encoded for them, and a sound delay has the media sent
+/// other than as it is.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
     let draw = bitmaps(media, request.subtitles.as_ref()).is_some()
         || draws_text(media, request)
-        || request.adjustments.is_some()
         || misshapen(media, request);
+    // A gamma alone gives way to Dolby Vision the device shows: the video
+    // goes with it, unbent.
+    if !draw
+        && request.adjustments.as_ref().is_some_and(bends_only)
+        && let Ok(plan) = settled(media, request, false)
+        && plan.sends_dolby_vision(media)
+    {
+        return Ok(plan);
+    }
+    settled(media, request, draw || request.adjustments.is_some())
+}
+
+/// Whether `adjustments` do no more than bend the picture's signal by a
+/// gamma, its shape left as it is.
+fn bends_only(adjustments: &Adjustments) -> bool {
+    Adjustments {
+        gamma: 1.0,
+        ..*adjustments
+    } == Adjustments::default()
+}
+
+/// The plan for `request`, its video re-encoded to be drawn into where
+/// `draw` and it can be.
+fn settled(media: &MediaInfo, request: &CastRequest, draw: bool) -> Result<Plan, Error> {
     let delay = request.audio_delay != 0.0;
     if draw
         && let Ok(plan) = planned(media, request, Asked { draw: true, delay })

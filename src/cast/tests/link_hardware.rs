@@ -1,13 +1,13 @@
 //! Casts that re-encode, which need a hardware encoder.
 
-use super::tests::{loaded_from, worker};
+use super::tests::{cast_bent, changes, gamma_alone, loaded_from, worker};
 
 use super::*;
-use stream_server::{Profile, VideoCodec};
+use stream_server::{Hdr, Profile, VideoCodec, VideoPlan};
 
 use crate::cast::fake::FakeTarget;
 use crate::cast::target::Shows;
-use crate::testing::fixture;
+use crate::testing::{fixture, ignored};
 
 /// Text subtitles drawn into the video it re-encodes serve it again from
 /// where it was as they're picked, and as they're to be drawn otherwise;
@@ -61,6 +61,68 @@ fn serves_the_media_again_to_draw_text_subtitles_into_it() {
     assert_eq!(loaded_from(&fake, &beside), [0.0, 1.0], "always drawn in");
     assert!(copying.cast.plan().subtitles.is_some());
     cx.quit();
+}
+
+/// Dolby Vision cropped too is served again re-encoded to HDR10, the
+/// gamma done with the crop, and the cast says it adjusts the picture;
+/// with the gamma alone again, it goes as it is once more.
+#[test]
+fn bends_dolby_vision_cropped_too() {
+    if !stream_server::testing::encodes_here(VideoCodec::Hevc, true) {
+        return;
+    }
+    let Some(video) = ignored("DV8_TEST.mp4") else {
+        return;
+    };
+    let fake = FakeTarget::default();
+    let device = fake.add("Apple TV", Shows::Video);
+    let (mut worker, shared) = cast_bent(&fake, &device, video);
+    let alone = gamma_alone();
+    let cropped = Changes {
+        adjustments: alone.adjustments.map(|gamma| Adjustments {
+            crop: Some(1.0),
+            ..gamma
+        }),
+        ..alone
+    };
+    worker.apply(changes(cropped)).unwrap();
+    assert_eq!(loaded_from(&fake, &device), [0.0, 1.0], "cropped");
+    let plan = worker.cast.plan();
+    assert!(
+        matches!(
+            plan.video,
+            Some(VideoPlan::Encode {
+                hdr: Some(Hdr::Hdr10),
+                ..
+            })
+        ),
+        "{plan:?}"
+    );
+    assert_eq!(plan.adjustments, cropped.adjustments);
+    assert!(matches!(
+        shared.lock().phase,
+        Phase::On {
+            adjusts_picture: true,
+            ..
+        }
+    ));
+
+    worker.apply(changes(alone)).unwrap();
+    assert_eq!(loaded_from(&fake, &device), [0.0, 1.0, 1.0], "gamma alone");
+    assert!(matches!(
+        worker.cast.plan().video,
+        Some(VideoPlan::Copy {
+            dolby_vision: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        shared.lock().phase,
+        Phase::On {
+            adjusts_picture: false,
+            ..
+        }
+    ));
 }
 
 /// The clip's subtitle file picked, drawn in as `font` says, from 1s.

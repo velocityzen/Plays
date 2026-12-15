@@ -135,7 +135,8 @@ in code. If a sample is missing, the tests skip it.
   - Text subtitles drawn in as the player draws them, with an ASS line at
     its place and in its own font. This happens where the video is
     re-encoded, for ASS and SSA, for a DLNA TV, or always
-  - Turned and cropped video, and gamma
+  - Turned and cropped video, and gamma. A gamma alone leaves Dolby
+    Vision that the device shows as it is, without the gamma
   - Video fitted to the screen of a device that stretches it, with black
     around it (AirPlay TVs of other makes)
 - MPEG-TS from a start time (DLNA), with SubRip

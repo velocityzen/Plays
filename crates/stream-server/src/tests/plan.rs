@@ -187,7 +187,7 @@ pub(super) fn hdr_media(
 
 /// An Apple TV 4K, as AirPlay says: Dolby Vision profiles 5 and 8, in
 /// fragmented MP4.
-fn apple_tv_4k() -> Profile {
+pub(super) fn apple_tv_4k() -> Profile {
     Profile {
         files: Vec::new(),
         hls: Some(Segments::Fmp4),
@@ -200,7 +200,7 @@ fn apple_tv_4k() -> Profile {
 }
 
 /// HEVC Dolby Vision of `profile`, on a `base` layer, IPT or not.
-fn dolby_vision_media(profile: u8, base: Option<Hdr>, ipt: bool) -> MediaInfo {
+pub(super) fn dolby_vision_media(profile: u8, base: Option<Hdr>, ipt: bool) -> MediaInfo {
     let mut media = hdr_media(VideoCodec::Hevc, Hdr::DolbyVision, base, ipt);
     if let StreamKind::Video(video) = &mut media.streams[0].kind {
         video.dolby_vision = Some(profile);
@@ -244,6 +244,51 @@ fn repackages_dolby_vision_as_it_is_where_hls_names_it() {
         );
         assert_eq!(copied.shown_hdr(&media), Some(shown));
     }
+}
+
+/// A gamma alone leaves Dolby Vision that the device shows as it is,
+/// unbent: repackaged with it, its sound delayed too, or its file sent to
+/// a device that plays it.
+#[test]
+fn leaves_dolby_vision_the_device_shows_as_it_is_for_a_gamma_alone() {
+    let gamma = Adjustments {
+        gamma: 1.15,
+        ..Adjustments::default()
+    };
+    let bent = |profile: Profile, delay| CastRequest {
+        adjustments: Some(gamma),
+        audio_delay: delay,
+        ..CastRequest::new(Source::File("film.mkv".into()), profile)
+    };
+    for media in [
+        dolby_vision_media(8, Some(Hdr::Hdr10), false),
+        dolby_vision_media(5, None, true),
+    ] {
+        for delay in [0.0, 0.25] {
+            let copied = plan(&media, &bent(apple_tv_4k(), delay)).unwrap();
+            assert!(
+                matches!(
+                    copied.video,
+                    Some(VideoPlan::Copy {
+                        dolby_vision: true,
+                        ..
+                    })
+                ),
+                "{copied:?}"
+            );
+            assert_eq!(copied.adjustments, None);
+            assert_eq!(copied.audio_delay, delay);
+            assert_eq!(copied.describe(), "repackaged");
+        }
+    }
+    let plays_it = Profile {
+        files: vec![Container::Matroska],
+        ..apple_tv_4k()
+    };
+    let profile_8_1 = dolby_vision_media(8, Some(Hdr::Hdr10), false);
+    let as_is = plan(&profile_8_1, &bent(plays_it, 0.0)).unwrap();
+    assert_eq!(as_is.delivery, Delivery::File, "{as_is:?}");
+    assert_eq!(as_is.adjustments, None);
 }
 
 /// Elsewhere Dolby Vision goes as before: 8.2's SDR, 7, 5 on a base layer
