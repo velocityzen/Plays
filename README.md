@@ -135,19 +135,28 @@ GPU-accelerated UI framework of Zed.
 
 ## Getting Plays
 
-Download the latest release from
-[Releases](https://github.com/velocityzen/Plays/releases/latest). Each
-release includes FFmpeg.
+Each [release](https://github.com/velocityzen/Plays/releases/latest)
+includes FFmpeg.
 
 ### macOS
 
-`Plays-VERSION-macos-aarch64.dmg` is for Apple silicon. It is signed and
-notarized. Open it. Then drag Plays to Applications.
+Plays is for Apple silicon. Install it with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask velocityzen/tap/plays
+```
+
+Plays updates itself, so `brew upgrade` skips it unless you add `--greedy`.
+
+Or download `Plays-VERSION-macos-aarch64.dmg` from
+[Releases](https://github.com/velocityzen/Plays/releases/latest). It is
+signed and notarized. Open it. Then drag Plays to Applications.
 
 ### Linux
 
-`Plays-VERSION-linux-x86_64.tar.gz`, or `linux-aarch64`, is for Ubuntu
-24.04 and newer distributions:
+Download `Plays-VERSION-linux-x86_64.tar.gz`, or `linux-aarch64`, from
+[Releases](https://github.com/velocityzen/Plays/releases/latest). It is for
+Ubuntu 24.04 and newer distributions:
 
 ```bash
 tar -xzf Plays-*-linux-x86_64.tar.gz
@@ -188,7 +197,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#building).
 - To use an AirPlay TV or projector as a screen, connect it from Control
   Center → Screen Mirroring. Then pick it in Output Device.
 - Plays updates itself only where it owns its install. It does not update a
-  build in `target/` or a copy that a package manager installed.
+  build in `target/` or a copy that a Linux package manager installed.
 
 ## Command line
 
