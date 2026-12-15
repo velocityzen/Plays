@@ -13,7 +13,7 @@ mod keys;
 mod tests;
 mod values;
 
-pub use changes::{Gate, HoldingBack, changed, changed_since, changes, holds_back, until};
+pub use changes::{Ending, Gate, HoldingBack, changed, changed_since, changes, holds_back, until};
 
 pub use keys::{lit, open_tabbed, ringed, tab_to};
 pub use stream_server::testing::ffmpeg;
@@ -21,6 +21,7 @@ pub use values::{json, key, keys_in};
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::process::{Child, Output};
 use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
@@ -230,6 +231,19 @@ pub fn open_about(cx: &mut VisualTestContext) -> VisualTestContext {
 /// holds the test till its job runs out of time.
 pub fn wait_until(cx: &mut TestAppContext, done: impl FnMut(&mut TestAppContext) -> bool) {
     wait(cx, done);
+}
+
+/// How `child` ended, and what it wrote, what's ready run meanwhile, so
+/// the app answers what the child asks of it. Its end is a change
+/// (`Ending`): the app's last may come before it.
+pub fn ended(cx: &mut TestAppContext, child: Child) -> Output {
+    let ending = Ending::of(child);
+    let mut output = None;
+    wait_until(cx, |_| {
+        output = ending.output();
+        output.is_some()
+    });
+    output.expect("ended")
 }
 
 /// As `wait_until`, given the window, to look at what it draws.

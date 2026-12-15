@@ -1241,7 +1241,7 @@ fn hand_over_as_another_process() {
 /// running, exits: as this test binary, running only
 /// `hand_over_as_another_process`.
 fn another_plays(cx: &mut TestAppContext, path: &Path, args: &[&str]) -> Option<i32> {
-    let mut plays = Command::new(std::env::current_exe().unwrap())
+    let plays = Command::new(std::env::current_exe().unwrap())
         .args([
             "--ignored",
             "--exact",
@@ -1253,12 +1253,7 @@ fn another_plays(cx: &mut TestAppContext, path: &Path, args: &[&str]) -> Option<
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let mut exited = None;
-    wait_until(cx, |_| {
-        exited = plays.try_wait().unwrap();
-        exited.is_some()
-    });
-    exited.unwrap().code()
+    testing::ended(cx, plays).status.code()
 }
 
 #[gpui::test]

@@ -1,8 +1,11 @@
+use std::io::Write;
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use crate::testing::{Gate, HoldingBack, changed, holds_back, until};
+use crate::testing::{Ending, Gate, HoldingBack, changed, holds_back, until};
 
 #[test]
 fn a_test_waiting_for_a_state_is_woken_as_another_thread_changes_it() {
@@ -70,4 +73,50 @@ fn a_stream_is_held_back_while_its_own_server_holds_it_and_no_longer() {
     assert!(!holds_back("http://127.0.0.1:10/stream.ts"));
     drop(holding);
     assert!(!holds_back(stream));
+}
+
+#[test]
+fn a_wait_for_a_child_process_ends_as_it_ends_after_the_last_change() {
+    let mut cat = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = cat.stdin.take();
+    input.as_mut().unwrap().write_all(b"said").unwrap();
+    let ending = Ending::of(cat);
+    let mut output = None;
+    let mut looks = 0;
+    until(|| {
+        looks += 1;
+        output = ending.output();
+        // It ends once its input closes: after the first look, nothing
+        // else changing.
+        input.take();
+        output.is_some()
+    });
+    let Output { status, stdout, .. } = output.unwrap();
+    assert!(status.success(), "{status}");
+    assert_eq!(stdout, b"said");
+    assert!(looks > 1, "it couldn't end before the first look");
+    assert!(ending.output().is_none(), "given once");
+}
+
+#[test]
+fn a_wait_for_a_child_process_killed_ends_with_its_signal() {
+    let mut cat = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    cat.kill().unwrap();
+    let ending = Ending::of(cat);
+    let mut output = None;
+    until(|| {
+        output = ending.output();
+        output.is_some()
+    });
+    let Output { status, stdout, .. } = output.unwrap();
+    assert_eq!(status.signal(), Some(libc::SIGKILL), "{status}");
+    assert!(stdout.is_empty());
 }

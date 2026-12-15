@@ -1648,6 +1648,10 @@ fn command_line_as_another_process() {
         return;
     };
     let args: Vec<OsString> = args.lines().map(OsString::from).collect();
+    // Ctrl-C ends it, as in a terminal, though the tests were started with
+    // it ignored, as a script's `&` starts them.
+    // SAFETY: signal(2) with SIGINT and its default action.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
     io::stdout().flush().ok();
     std::process::exit(main(args).into());
 }
@@ -1677,13 +1681,7 @@ fn another_process(
     path: &Path,
     args: &[&str],
 ) -> (Option<i32>, String, String) {
-    let mut plays = start_another_process(path, args);
-    let mut exited = None;
-    wait_until(cx, |_| {
-        exited = plays.try_wait().unwrap();
-        exited.is_some()
-    });
-    let output = plays.wait_with_output().unwrap();
+    let output = testing::ended(cx, start_another_process(path, args));
     // After what the test harness says as it starts.
     let out = String::from_utf8(output.stdout).unwrap();
     let out = out
@@ -1691,7 +1689,7 @@ fn another_process(
         .map_or(out.as_str(), |(_, out)| out)
         .to_owned();
     (
-        exited.unwrap().code(),
+        output.status.code(),
         out,
         String::from_utf8(output.stderr).unwrap(),
     )
@@ -1714,19 +1712,14 @@ fn ctrl_c_stops_a_script_where_it_is_and_runs_its_on_stop_function(cx: &mut Test
     let on_stop = "local went_on plays.on_stop(function() \
                    plays.window.rename{label = went_on and 'Went on' or 'Stopped'} end)";
     let ctrl_c = |cx: &mut TestAppContext, code: &str| {
-        let mut plays = start_another_process(&path, &["do", "-e", code]);
+        let plays = start_another_process(&path, &["do", "-e", code]);
         wait_until(cx, |cx| label(cx).as_deref() == Some("Waiting"));
         let pid = i32::try_from(plays.id()).unwrap();
         // SAFETY: kill(2) of the child this test started, which hasn't
         // been waited for, so its id is still its own.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
-        let mut exited = None;
-        wait_until(cx, |_| {
-            exited = plays.try_wait().unwrap();
-            exited.is_some()
-        });
-        let said = plays.wait_with_output().unwrap().stderr;
-        (exited.unwrap(), String::from_utf8(said).unwrap())
+        let output = testing::ended(cx, plays);
+        (output.status, String::from_utf8(output.stderr).unwrap())
     };
     for (stopped, code) in [
         ("a sleep", "plays.sleep(60) went_on = true"),

@@ -1,7 +1,13 @@
-//! What a test waits for is done on another thread: a decoder's, or one
-//! a test stops at a gate. Each such thread says when it changed
+//! What a test waits for is done on another thread: a decoder's, one a
+//! test stops at a gate, or one waiting for a child process to end
+//! (`Ending`). Each such thread says when it changed
 //! something (`changed`), and a test waiting for a state (`until`) looks
 //! again then, however long the machine takes, with no deadline.
+
+use std::io;
+use std::process::{Child, Output};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 
 use parking_lot::{Condvar, Mutex};
 
@@ -36,6 +42,29 @@ pub fn until(mut done: impl FnMut() -> bool) {
             return;
         }
         changed_since(seen);
+    }
+}
+
+/// A child process's end, as a change: a thread of its own waits for it,
+/// reading what it writes, and says it ended, as nothing else does.
+pub struct Ending(Receiver<io::Result<Output>>);
+
+impl Ending {
+    /// Wait for `child` to end.
+    pub fn of(child: Child) -> Self {
+        let (ended, ending) = mpsc::channel();
+        thread::spawn(move || {
+            // Sent before it's said, so the look the change brings finds it.
+            ended.send(child.wait_with_output()).ok();
+            changed();
+        });
+        Self(ending)
+    }
+
+    /// How it ended, and what it wrote, once it has: given once.
+    pub fn output(&self) -> Option<Output> {
+        let output = self.0.try_recv().ok()?;
+        Some(output.expect("waiting for a child process"))
     }
 }
 
