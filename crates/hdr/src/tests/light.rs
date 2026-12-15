@@ -92,6 +92,24 @@ fn pq_decodes_any_signal_within_a_few_millionths_of_its_light(tc: TestCase) {
     );
 }
 
+/// Within 3e-7 of its signal, past PQ's ends too: ST 2084's ratio as
+/// written, near 1 and raised to its 79th power, left it up to 1.4e-5
+/// out, and a light could code lower than a dimmer one.
+#[hegel::test]
+fn pq_codes_any_light_within_a_few_ten_millionths_of_its_signal(tc: TestCase) {
+    let nits = tc.draw(
+        gs::floats::<f32>()
+            .min_value(-1.0)
+            .max_value(2.0 * PQ_PEAK_NITS),
+    );
+    let signal = f64::from(nits_to_pq(nits));
+    let exact = pq(f64::from(nits.clamp(0.0, PQ_PEAK_NITS)));
+    assert!(
+        (signal - exact).abs() <= 3e-7,
+        "{nits} nits: {signal}, not {exact}"
+    );
+}
+
 #[test]
 fn encodes_light_back_into_signals() {
     for signal in [0.0, 0.1, 0.5081, 0.5806, 0.9, 1.0] {

@@ -104,6 +104,15 @@ fn bt2390_leaves_alone_what_fits_and_dim_light_but_black() {
     assert!(dim > 1.0 / REFERENCE_WHITE_NITS, "{dim}");
 }
 
+/// On an SDR screen, SDR white is a third of the way along BT.2390's
+/// spline, where a light six millionths brighter is fitted brighter too.
+/// PQ's coding of the two was off by more than they differ.
+#[test]
+fn bt2390_on_an_sdr_screen_fits_a_light_over_white_above_it() {
+    let [white, brighter] = [1.0, 1.000_006_2].map(|x| light(ToneCurve::Bt2390, x, 1.0, None));
+    assert!(white < brighter, "{white} then {brighter}");
+}
+
 #[test]
 fn an_unknown_peak_is_taken_as_1000_nits() {
     for curve in [ToneCurve::Bt2390, ToneCurve::DolbyStatic] {

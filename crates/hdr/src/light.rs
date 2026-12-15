@@ -31,9 +31,20 @@ pub fn pq_to_nits(signal: f32) -> f32 {
 }
 
 /// PQ's inverse EOTF: nits to a signal in 0..=1.
+///
+/// With `y` the light's `m1`th power, ST 2084 raises `(c1 + c2 y) / (1 +
+/// c3 y)` to `m2`, near 79. That ratio is near 1, where f32's steps are
+/// 6e-8, and the power made its rounding up to 1.4e-5 of the signal, which
+/// could put a light under a dimmer one. So how far the ratio is under 1
+/// is worked out apart, as `1 − c1` is `c2 − c3`, and what the ratio's
+/// rounding loses of it, exactly, is put back after the power, by its
+/// slope. The signal is within 3e-7.
 pub fn nits_to_pq(nits: f32) -> f32 {
     let y = (nits / PQ_PEAK_NITS).clamp(0.0, 1.0).powf(PQ_M1);
-    ((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y)).powf(PQ_M2)
+    let under = (1.0 - PQ_C1) * (1.0 - y) / (1.0 + PQ_C3 * y);
+    let ratio = 1.0 - under;
+    let lost = (1.0 - ratio) - under;
+    ratio.powf(PQ_M2) * (1.0 + PQ_M2 * lost / ratio)
 }
 
 /// HLG's inverse OETF: a signal in 0..=1 to scene light in 0..=1.

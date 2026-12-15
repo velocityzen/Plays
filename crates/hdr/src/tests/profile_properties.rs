@@ -44,8 +44,8 @@ fn light(fit: &Fit, x: f32, headroom: f32, peak: Option<f32>) -> f32 {
 }
 
 /// As close as f32's rounding of PQ, a few ulps through its powers, leaves
-/// two lights the curves take the same way: a hundred ulps. None has been
-/// seen to need any.
+/// two lights the curves take the same way: a hundred ulps. BT.2390's have
+/// been seen to need a quarter of it.
 fn alike(a: f32, b: f32) -> bool {
     (a - b).abs() <= 1e-5 * a.abs().max(b.abs()).max(1e-3)
 }

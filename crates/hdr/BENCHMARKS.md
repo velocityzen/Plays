@@ -49,18 +49,20 @@ Measured with MM-685 and MM-686.
 ## light, worked out
 
 `pq_to_nits` measured with MM-805, which works out `1 − p` apart.
+`nits_to_pq` and `sdr_to_pq` measured with MM-1581, which puts back what
+PQ's ratio loses to rounding.
 
 | | Allocations | Bytes | Time | Per value |
 |-|-:|-:|-:|-:|
 | `pq_to_nits` | 0 | 0 B | 24.3 µs | 6.33 ns |
-| `nits_to_pq` | 0 | 0 B | 26.5 µs | 6.91 ns |
+| `nits_to_pq` | 0 | 0 B | 28.2 µs | 7.34 ns |
 | `hlg_to_scene` | 0 | 0 B | 4.96 µs | 1.29 ns |
 | `scene_to_hlg` | 0 | 0 B | 6.33 µs | 1.65 ns |
 | `srgb_encode` | 0 | 0 B | 8.71 µs | 2.27 ns |
 | `srgb_decode` | 0 | 0 B | 9.04 µs | 2.36 ns |
 | `bt2020_to_bt709`: a color | 0 | 0 B | 1.29 µs | 0.34 ns |
 | `hlg_scene_to_nits`: a color | 0 | 0 B | 10.8 µs | 2.81 ns |
-| `sdr_to_pq`: a color | 0 | 0 B | 115 µs | 29.9 ns |
+| `sdr_to_pq`: a color | 0 | 0 B | 124 µs | 32.3 ns |
 | `sdr_to_hlg`: a color | 0 | 0 B | 91.1 µs | 23.7 ns |
 
 ## tables, read
@@ -101,7 +103,7 @@ its loop and after.
 | `TvMapper::reshaped_hdr10_row` | 1365 | 862 | 46 | 18 | 0 | try_map 1, memcpy 1 |
 | `Reshaping::lms_signal` | 352 | 127 | 54 | 0 | 0 | none |
 | `pq_to_nits in a loop` | 244 | 6 | 17 | 2 | 0 | logf 1, expm1f 1, powf 1 |
-| `nits_to_pq in a loop` | 350 | 45 | 17 | 4 | 0 | powf 10 |
+| `nits_to_pq in a loop` | 367 | 57 | 23 | 6 | 0 | powf 10 |
 | `hlg_to_scene in a loop` | 331 | 37 | 18 | 6 | 0 | expf 5 |
 | `srgb_encode in a loop` | 239 | 5 | 9 | 0 | 0 | powf 1 |
 | `bt2020_to_bt709 in a loop` | 301 | 38 | 7 | 0 | 0 | none |
