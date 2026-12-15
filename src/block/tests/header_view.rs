@@ -44,6 +44,41 @@ fn each_button_says_what_it_does_and_its_keys(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn a_press_on_a_button_is_its_own_not_the_windows_to_move(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let name = block.read_with(&cx, |block, _| block.id().to_string());
+    cx.update(|_, cx| api::intercept(cx));
+    let sent = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|_, cx| api::recorded(cx))
+    };
+
+    // Alone, a press anywhere else on the header moves the window.
+    testing::hover(&mut cx, "block-0");
+    for button in ["maximize", "close"] {
+        testing::drag_by(&mut cx, button, point(px(-40.), px(30.)));
+    }
+    let view = testing::view_of(window, &block, &cx);
+    assert_eq!(view.read_with(&cx, |view, _| view.window_moves), 0);
+    assert_eq!(sent(&mut cx), [], "let go off them, they aren't clicked");
+
+    testing::click(&mut cx, "close");
+    assert_eq!(
+        sent(&mut cx),
+        [Invocation::new("block.close").on_block(name)]
+    );
+}
+
 #[test]
 fn what_the_file_is_goes_first_then_the_titles_extension() {
     let widths = Widths {

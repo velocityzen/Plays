@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, Hsla, Pixels, Rems, TextRun, Window, div, font, linear_color_stop,
+    Context, Div, Hsla, MouseButton, Pixels, Rems, TextRun, Window, div, font, linear_color_stop,
     linear_gradient, px,
 };
 use serde_json::Value;
@@ -53,7 +53,7 @@ impl BlockHeaderView {
         window: &Window,
         cx: &Context<BlockView>,
     ) -> Div {
-        let (layout, pip) = (view.layout, view.pip.is_some());
+        let layout = view.layout;
         let settings = cx.global::<Settings>();
         let shown = (settings.file_names, settings.file_details);
         // The block in front, among others seen, as Settings may mark it.
@@ -64,19 +64,6 @@ impl BlockHeaderView {
         } else {
             Mark::Room
         };
-        let expanded = if layout.alone {
-            window.is_fullscreen()
-        } else {
-            layout.maximized
-        };
-        // Maximized or full screen, it says it puts the block back, which
-        // the same keys do.
-        let zoom = command_tooltip("block.zoom", cx);
-        let zoom = if expanded {
-            zoom.text("Restore Block")
-        } else {
-            zoom
-        };
         // Full screen hides the traffic lights.
         let under_traffic_lights =
             cfg!(target_os = "macos") && layout.top_left && !window.is_fullscreen();
@@ -84,6 +71,7 @@ impl BlockHeaderView {
         reveal
             .apply(
                 div()
+                    .debug_selector(|| "block-header".into())
                     .absolute()
                     .top_0()
                     .left_0()
@@ -114,47 +102,81 @@ impl BlockHeaderView {
                 window,
                 cx,
             ))
-            .when(
-                pip::supported() && block.player().frame().is_some() && !block.casts_picture(),
-                |this| {
-                    this.child(
-                        Button::icon("pip", "pip")
-                            .overlay()
-                            .selected(pip)
-                            .tooltip(command_tooltip("block.picture_in_picture.toggle", cx))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send("block.picture_in_picture.toggle", Value::Null, cx);
-                            })),
-                    )
-                },
-            )
-            .when(!layout.alone, |this| {
+            .child(render_buttons(view, block, window, cx))
+    }
+}
+
+/// The header's buttons, laid out in its window as `view` is: Picture in
+/// Picture where `block` can go into it, lit while the view's in it; Move
+/// to New Window among others; Maximize, or Restore once expanded; and
+/// Close. A press on them is theirs, not the header's, which may move the
+/// window (`drag_by_header`).
+fn render_buttons(
+    view: &BlockView,
+    block: &Block,
+    window: &Window,
+    cx: &Context<BlockView>,
+) -> Div {
+    let (layout, pip) = (view.layout, view.pip.is_some());
+    let expanded = if layout.alone {
+        window.is_fullscreen()
+    } else {
+        layout.maximized
+    };
+    // Maximized or full screen, it says it puts the block back, which the
+    // same keys do.
+    let zoom = command_tooltip("block.zoom", cx);
+    let zoom = if expanded {
+        zoom.text("Restore Block")
+    } else {
+        zoom
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(
+            pip::supported() && block.player().frame().is_some() && !block.casts_picture(),
+            |this| {
                 this.child(
-                    Button::icon("pop-out", "pop-out")
+                    Button::icon("pip", "pip")
                         .overlay()
-                        .tooltip(command_tooltip("block.move_to_new_window", cx))
+                        .selected(pip)
+                        .tooltip(command_tooltip("block.picture_in_picture.toggle", cx))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("block.move_to_new_window", Value::Null, cx);
+                            this.send("block.picture_in_picture.toggle", Value::Null, cx);
                         })),
                 )
-            })
-            .child(
-                Button::icon("maximize", if expanded { "minimize" } else { "maximize" })
+            },
+        )
+        .when(!layout.alone, |this| {
+            this.child(
+                Button::icon("pop-out", "pop-out")
                     .overlay()
-                    .tooltip(zoom)
+                    .tooltip(command_tooltip("block.move_to_new_window", cx))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.zoom", Value::Null, cx);
+                        this.send("block.move_to_new_window", Value::Null, cx);
                     })),
             )
-            .child(
-                Button::icon("close", "close")
-                    .overlay()
-                    .tooltip(command_tooltip("block.close", cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.close", Value::Null, cx);
-                    })),
-            )
-    }
+        })
+        .child(
+            Button::icon("maximize", if expanded { "minimize" } else { "maximize" })
+                .overlay()
+                .tooltip(zoom)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send("block.zoom", Value::Null, cx);
+                })),
+        )
+        .child(
+            Button::icon("close", "close")
+                .overlay()
+                .tooltip(command_tooltip("block.close", cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send("block.close", Value::Null, cx);
+                })),
+        )
 }
 
 /// What the header says `block` plays: its title (or label, which shows

@@ -16,6 +16,8 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+use gpui::Point;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Keystroke, Pixels, Size, px, size};
 use serde_json::Value;
 
@@ -27,9 +29,15 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::progress;
+#[cfg(target_os = "macos")]
+use crate::settings::ControlsVisibility;
 use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Save, Settings};
+#[cfg(target_os = "macos")]
+use crate::ui::theme::layout::PLAYER_TRAFFIC_LIGHTS;
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
+#[cfg(target_os = "macos")]
+use crate::ui::traffic_lights;
 
 #[cfg(target_os = "macos")]
 #[path = "smoke+macos.rs"]
@@ -138,10 +146,13 @@ pub enum Scenario {
     /// A video opened, closed partway and opened again, showing first the
     /// frame where it was left; how long each took said.
     Resume,
+    /// A player window's traffic lights where it puts them as they fade
+    /// out and in again; macOS only.
+    TrafficLights,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -160,6 +171,7 @@ impl Scenario {
         Self::HeldUp,
         Self::AddDialogs,
         Self::Resume,
+        Self::TrafficLights,
     ];
 
     pub fn name(self) -> &'static str {
@@ -182,6 +194,7 @@ impl Scenario {
             Self::HeldUp => "held-up",
             Self::AddDialogs => "add-dialogs",
             Self::Resume => "resume",
+            Self::TrafficLights => "traffic-lights",
         }
     }
 
@@ -257,7 +270,11 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
     }
     if matches!(
         scenario,
-        Scenario::HelpMenu | Scenario::EditingKeys | Scenario::HeldUp | Scenario::AddDialogs
+        Scenario::HelpMenu
+            | Scenario::EditingKeys
+            | Scenario::HeldUp
+            | Scenario::AddDialogs
+            | Scenario::TrafficLights
     ) && !cfg!(target_os = "macos")
     {
         println!("smoke {}: skipped, macOS only", scenario.name());
@@ -386,11 +403,14 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::HeldUp => held_up(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::AddDialogs => add_dialogs(cx).await,
+            #[cfg(target_os = "macos")]
+            Scenario::TrafficLights => traffic_lights(cx).await,
             #[cfg(not(target_os = "macos"))]
             Scenario::HelpMenu
             | Scenario::EditingKeys
             | Scenario::HeldUp
-            | Scenario::AddDialogs => Ok(()),
+            | Scenario::AddDialogs
+            | Scenario::TrafficLights => Ok(()),
         };
         finish(scenario, started, result)
     })
@@ -927,6 +947,76 @@ async fn held_up(cx: &mut AsyncApp) -> Result<(), String> {
         ));
     }
     check_playing(cx).await
+}
+
+/// The traffic lights stay where a player window puts them
+/// (`PLAYER_TRAFFIC_LIGHTS`) as they fade out, the window showing its video
+/// only, and in again: AppKit lays them out where it puts them itself as
+/// they fade.
+#[cfg(target_os = "macos")]
+async fn traffic_lights(cx: &mut AsyncApp) -> Result<(), String> {
+    open(cx, &["clip.mp4"]).await?;
+    settle(cx).await?;
+    // Showing wherever the mouse is, but for video only.
+    cx.update(|cx| {
+        Settings::update(cx, Save::Later, |settings| {
+            settings.controls = ControlsVisibility::Always;
+        });
+    })
+    .map_err(|_| "the app went away")?;
+    check_traffic_lights(cx, "as the window opened")?;
+    for shown in [false, true, false, true] {
+        cx.update(|cx| {
+            in_front(cx)?
+                .update(cx, |player_window, window, cx| {
+                    player_window.set_video_only(!shown, window, cx);
+                })
+                .map_err(|_| "the window went away".to_string())
+        })
+        .map_err(|_| "the app went away")??;
+        let (to, once) = if shown {
+            ("show again", "once shown again")
+        } else {
+            ("hide", "once hidden")
+        };
+        wait_for(cx, &format!("the traffic lights to {to}"), |cx| {
+            traffic_lights_placed(cx).is_some_and(|(_, showing)| showing == shown)
+        })
+        .await?;
+        check_traffic_lights(cx, once)?;
+    }
+    Ok(())
+}
+
+/// The traffic lights where a player window puts them
+/// (`PLAYER_TRAFFIC_LIGHTS`), `when` says.
+#[cfg(target_os = "macos")]
+fn check_traffic_lights(cx: &mut AsyncApp, when: &str) -> Result<(), String> {
+    let at = cx
+        .update(traffic_lights_placed)
+        .map_err(|_| "the app went away")?
+        .ok_or("no traffic lights")?
+        .0;
+    let off = (at.x - PLAYER_TRAFFIC_LIGHTS.x)
+        .abs()
+        .max((at.y - PLAYER_TRAFFIC_LIGHTS.y).abs());
+    if off > px(0.5) {
+        return Err(format!(
+            "the traffic lights are at {at:?} {when}, not {PLAYER_TRAFFIC_LIGHTS:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Where the window in front's close button's top-left corner is, and
+/// whether the traffic lights show.
+#[cfg(target_os = "macos")]
+fn traffic_lights_placed(cx: &mut App) -> Option<(Point<Pixels>, bool)> {
+    let window = in_front(cx).ok()?;
+    window
+        .update(cx, |_, window, _| traffic_lights::placed(window))
+        .ok()
+        .flatten()
 }
 
 /// Each dialog that adds to a block, a file of tracks or files to its

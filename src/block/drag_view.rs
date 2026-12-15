@@ -1,8 +1,8 @@
 //! Dragging a block by its picture: onto another block in its window, to
 //! take that one's place, or out of it, into a window of its own; or, as
 //! the only block there or maximized, the window with it, as its title bar
-//! does. Not in full screen, where the
-//! window stays put.
+//! does. Dragging the window by a block's header, as by its title bar.
+//! Not in full screen, where the window stays put.
 
 use gpui::prelude::*;
 use gpui::{
@@ -13,7 +13,9 @@ use gpui::{
 use super::block::Block;
 use super::block_view::BlockView;
 use crate::ui::components::Panel;
-use crate::ui::theme::layout::{DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET};
+use crate::ui::theme::layout::{
+    DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET, WINDOW_DRAG_HEIGHT,
+};
 use crate::ui::theme::overlay;
 
 /// A block being dragged onto another's place: which one.
@@ -106,6 +108,46 @@ impl BlockView {
                 }
             }))
     }
+
+    /// Let a press on its header, `header`, dragged, move the window, as
+    /// one on a title bar does: in the window's top `WINDOW_DRAG_HEIGHT`,
+    /// lower than the macOS title bar goes, or anywhere on it with no
+    /// other block showing, as the picture does. A press on the header is
+    /// never the picture's under it, to drag or expand the block.
+    pub(super) fn drag_by_header(
+        &self,
+        header: Stateful<Div>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let moves = !window.is_fullscreen();
+        let anywhere = self.layout.alone || self.layout.maximized;
+        header
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let at = event.position;
+                    this.window_press =
+                        (moves && (anywhere || at.y <= WINDOW_DRAG_HEIGHT)).then_some(at);
+                    cx.stop_propagation();
+                }),
+            )
+            .when(moves, |header| {
+                header
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, _| this.window_press = None),
+                    )
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
+                        if move_window_once_dragged(&mut this.window_press, event, window) {
+                            #[cfg(test)]
+                            {
+                                this.window_moves += 1;
+                            }
+                        }
+                    }))
+            })
+    }
 }
 
 /// With the left button pressed at `press`, and the mouse moved to where
@@ -132,3 +174,7 @@ pub fn move_window_once_dragged(
     window.start_window_move();
     true
 }
+
+#[cfg(test)]
+#[path = "tests/drag_view.rs"]
+mod tests;

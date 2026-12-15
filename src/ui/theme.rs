@@ -541,6 +541,11 @@ pub mod layout {
     /// traffic lights: the 60 AppKit draws the three across, from where
     /// they go, and a little after them.
     pub const TRAFFIC_LIGHTS_WIDTH: Pixels = px(84.);
+    /// How far down from a player window's top the headers of the blocks
+    /// there move the window, as a title bar does, where the macOS one
+    /// stops above their names: past their buttons, which are 8 px from
+    /// the top and 28 px high, by as much again as they are from the top.
+    pub const WINDOW_DRAG_HEIGHT: Pixels = px(44.);
     /// The toolbar's height on Linux and Windows (macOS has none), without
     /// the 1px border under it.
     pub const TOOLBAR_HEIGHT: Pixels = px(44.);

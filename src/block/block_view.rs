@@ -120,7 +120,8 @@ pub struct BlockView {
     /// How far in what's over the video is, fading out as its window shows
     /// video only and in after.
     overlays: Fade,
-    /// Where the picture was pressed, while that may yet move the window.
+    /// Where the picture or the header was pressed, while that may yet move
+    /// the window.
     pub(super) window_press: Option<Point<Pixels>>,
     /// The last press brought the block, or its window, in front: it
     /// wasn't the one shortcuts went to, or the window wasn't active.
@@ -134,7 +135,7 @@ pub struct BlockView {
     /// The blur of the cover it shows, a sound file's, that fills it, as
     /// Music Mode says.
     pub(super) cover_background: CoverBackground,
-    /// How many times the picture has moved the window.
+    /// How many times the picture or the header has moved the window.
     #[cfg(test)]
     pub window_moves: usize,
     /// What drawing it next panics with, for tests.
@@ -642,13 +643,11 @@ impl BlockView {
         // either: an occluding child stops its parent counting as hovered,
         // which would hide the bars as soon as the pointer moved onto them.
         let header = header.map(|header| {
-            header
-                .id("header")
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    this.header.hovered = *hovered;
-                    cx.notify();
-                }))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            let hovered = cx.listener(|this, hovered: &bool, _, cx| {
+                this.header.hovered = *hovered;
+                cx.notify();
+            });
+            self.drag_by_header(header.id("header").on_hover(hovered), window, cx)
         });
         let controls = controls.map(|controls| {
             controls
