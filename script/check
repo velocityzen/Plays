@@ -11,12 +11,19 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 failed=()
+# Runs a command and returns its status, noting the command if it fails.
 check() {
     echo "== $*"
-    "$@" || failed+=("$*")
+    "$@" || {
+        failed+=("$*")
+        return 1
+    }
 }
 check cargo fmt --all -- --check
-check cargo clippy --workspace --all-targets --all-features -- -D warnings
+# Run again by future_proof, word for word, so that cargo finds it built.
+clippy=(cargo clippy --workspace --all-targets --all-features -- -D warnings)
+check "${clippy[@]}"
+clippy_status=$?
 # Again as a release is built, what ships: what only debug builds use, such
 # as the gallery, warns as unused only there.
 check cargo clippy --release --workspace --all-features -- -D warnings
@@ -36,12 +43,17 @@ echo "== requiring ${PLAYS_REQUIRE:-nothing} (PLAYS_REQUIRE)"
 check cargo test --workspace
 script/skipped "$PLAYS_SKIPPED"
 # No crate in the build that a future Rust will reject, as cargo says at
-# the end of one.
+# the end of one. The clippy above, run again, finds everything built and
+# says it again, so nothing is checked twice. Cargo keeps clippy's checks
+# of the workspace apart from cargo check's, so cargo check would do them
+# all again. It runs only where that clippy failed and stopped early.
 future_proof() {
     local built
-    if ! built=$(cargo check --workspace --all-targets --all-features 2>&1); then
-        echo "$built"
-        return 1
+    if [ "$clippy_status" -ne 0 ] || ! built=$("${clippy[@]}" 2>&1); then
+        if ! built=$(cargo check --workspace --all-targets --all-features 2>&1); then
+            echo "$built"
+            return 1
+        fi
     fi
     ! grep "future version of Rust" <<<"$built"
 }
