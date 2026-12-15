@@ -22,8 +22,9 @@ fn a_time_typed_in_hours_minutes_or_seconds_is_read(tc: TestCase) {
     assert!((read(&typed).unwrap() - at).abs() < 1e-6, "{typed}");
     let typed = format!("{}:{whole}.{hundredths:02}", hours * 60 + minutes);
     assert!((read(&typed).unwrap() - at).abs() < 1e-6, "{typed}");
+    // A number of seconds as Rust writes it, which reads back exactly.
     let typed = at.to_string();
-    assert!((read(&typed).unwrap() - at).abs() < 1e-6, "{typed}");
+    assert_eq!(read(&typed), Some(at), "{typed}");
 }
 
 #[hegel::test]

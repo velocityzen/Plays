@@ -24,7 +24,11 @@ fn any_script_off_by_a_frame_rate_and_an_offset_is_put_back_or_left(tc: TestCase
     );
     let speeds = speeds();
     let speed = speeds[tc.draw(gs::integers::<usize>().max_value(speeds.len() - 1))];
-    let offset = tc.draw(gs::floats::<f64>().min_value(-55.0).max_value(55.0));
+    let offset = tc.draw(
+        gs::floats::<f64>()
+            .min_value(-MAX_SUBTITLE_DELAY)
+            .max_value(MAX_SUBTITLE_DELAY),
+    );
     let mut at = 1.0;
     let lines: Vec<(f64, f64)> = lengths
         .iter()

@@ -218,11 +218,16 @@ impl Played {
 fn edits_and_steps_in_any_order_keep_its_files_and_the_one_playing(tc: TestCase) {
     let names = gs::sampled_from(NAMES[..3].to_vec());
     let sources: Vec<Source> = tc
-        .draw(gs::vecs(names).min_size(2).max_size(6))
+        .draw(gs::vecs(names).max_size(6))
         .into_iter()
         .map(file)
         .collect();
-    let list = Playlist::new(sources.clone()).expect("two files or more");
+    let Some(list) = Playlist::new(sources.clone()) else {
+        // None of fewer than two.
+        assert!(sources.len() < 2, "{sources:?}");
+        return;
+    };
+    assert!(sources.len() >= 2, "a list of {sources:?}");
     hegel::stateful::machine(Played {
         list,
         rows: sources.into_iter().map(Row::In).collect(),

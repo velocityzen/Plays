@@ -153,37 +153,51 @@ fn each_keyframe_kept_is_where_it_was_recorded(tc: TestCase) {
 #[hegel::test]
 fn a_seek_lands_on_the_last_keyframe_before_it(tc: TestCase) {
     let mut recorder = recording("timeshift-seek", CAPACITY);
-    // The picture's keyframes kept: those a tenth of a second from the
-    // last kept, as many as are kept at most.
-    let mut times = std::collections::VecDeque::new();
-    let mut last: Option<i64> = None;
+    // The keyframes kept, by stream: the picture's a tenth of a second from
+    // the last kept, the sound's a second, as many as are kept at most in
+    // all.
+    let mut kept = std::collections::VecDeque::new();
+    let mut last: [Option<i64>; 2] = [None; 2];
     for _ in 0..tc.draw(gs::integers::<usize>().max_value(30)) {
+        let stream = tc.draw(gs::integers::<usize>().max_value(1));
         let millis = tc.draw(gs::integers::<i64>().min_value(-100_000).max_value(100_000));
         let key = tc.draw(gs::booleans());
         assert!(
             recorder
-                .record(&tests::packet(0, millis, key, b""))
+                .record(&tests::packet(stream, millis, key, b""))
                 .unwrap()
         );
-        if key && last.is_none_or(|last| (millis - last).abs() >= 100) {
-            last = Some(millis);
-            if times.len() == MOST_KEYS {
-                times.pop_front();
+        let spacing = [100, 1000][stream];
+        if key && last[stream].is_none_or(|last| (millis - last).abs() >= spacing) {
+            last[stream] = Some(millis);
+            if kept.len() == MOST_KEYS {
+                kept.pop_front();
             }
-            times.push_back(millis);
+            kept.push_back((stream, millis));
         }
     }
     let mut reader = recorder.reader(|| false);
+    // Seeks go by the picture unless told otherwise.
+    let by = tc.draw(gs::optional(gs::integers::<usize>().max_value(1)));
+    let times: Vec<i64> = kept
+        .iter()
+        .filter(|&&(stream, _)| stream == by.unwrap_or(0))
+        .map(|&(_, millis)| millis)
+        .collect();
     let target = tc.draw(gs::integers::<i64>().min_value(-200_000).max_value(200_000));
-    reader.seek_before(target * 1000, None).unwrap();
+    reader.seek_before(target * 1000, by).unwrap();
     let seconds = (target * 1000) as f64 / AV_TIME_BASE;
     let wanted = times
         .iter()
         .rev()
         .find(|&&millis| millis as f64 * (1.0 / 1000.0) <= seconds)
-        .or(times.front());
+        .or(times.first());
     if let Some(&wanted) = wanted {
-        assert_eq!(reader.read().unwrap().pts(), Some(wanted));
+        let packet = reader.read().unwrap();
+        assert_eq!(
+            (packet.stream(), packet.pts()),
+            (by.unwrap_or(0), Some(wanted))
+        );
     } else {
         assert_eq!(reader.at, 0, "with none, from the start");
     }

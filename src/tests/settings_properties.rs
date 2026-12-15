@@ -54,7 +54,7 @@ fn any_text_imports_or_says_why(tc: TestCase) {
 }
 
 /// Plays' settings, as exported, with each number and yes-or-no among
-/// them drawn anew.
+/// them drawn anew, and each setting of a few choices set to any of them.
 #[hegel::composite]
 fn changed(tc: &TestCase) -> Value {
     fn change(tc: &TestCase, value: &mut Value) {
@@ -72,6 +72,14 @@ fn changed(tc: &TestCase) -> Value {
     }
     let mut settings = serde_json::to_value(Settings::default()).unwrap();
     change(tc, &mut settings);
+    for field in fields::all(&[]) {
+        if let fields::Kind::Choice(choices) = field.kind {
+            let values: Vec<Value> = choices().into_iter().map(|(value, _)| value).collect();
+            let at = format!("/{}", field.key.replace('.', "/"));
+            *settings.pointer_mut(&at).expect("each setting is exported") =
+                tc.draw(gs::sampled_from(values));
+        }
+    }
     settings
 }
 

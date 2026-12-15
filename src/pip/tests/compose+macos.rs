@@ -109,6 +109,46 @@ impl Planes {
         self.width.div_ceil(2)
     }
 
+    /// As `orientation` shows them: each plane mirrored left to right if
+    /// it's mirrored, then turned a quarter clockwise as many times as it
+    /// turns.
+    fn oriented(&self, orientation: Orientation) -> Self {
+        /// `samples`, `width` wide, so; and how wide they are then.
+        fn plane<T: Copy>(
+            samples: &[T],
+            width: usize,
+            orientation: Orientation,
+        ) -> (Vec<T>, usize) {
+            let mut samples = samples.to_vec();
+            let mut width = width;
+            if orientation.is_mirrored() {
+                for row in samples.chunks_mut(width) {
+                    row.reverse();
+                }
+            }
+            for _ in 0..orientation.clockwise_turns() {
+                // A quarter turn clockwise: the left column, bottom up, is
+                // the top row.
+                let height = samples.len() / width;
+                let turned = (0..width)
+                    .flat_map(|x| (0..height).rev().map(move |y| (x, y)))
+                    .map(|(x, y)| samples[y * width + x])
+                    .collect();
+                samples = turned;
+                width = height;
+            }
+            (samples, width)
+        }
+        let (luma, width) = plane(&self.luma, self.width, orientation);
+        let (chroma, _) = plane(&self.chroma, self.chroma_width(), orientation);
+        Self {
+            width,
+            height: self.luma.len() / width,
+            luma,
+            chroma,
+        }
+    }
+
     /// A buffer of `format` with these samples, tagged with `transfer`.
     fn buffer(&self, buffers: &mut Buffers, format: u32) -> CVPixelBuffer {
         let buffer = buffers.get(format, self.width, self.height).unwrap();
@@ -403,6 +443,10 @@ fn any_frame_is_made_as_its_steps_make_it_within_a_code(tc: TestCase) {
     };
     let width = tc.draw(gs::integers::<usize>().min_value(1).max_value(9));
     let height = tc.draw(gs::integers::<usize>().min_value(1).max_value(9));
+    let orientation = Orientation::new(
+        tc.draw(gs::integers::<i32>().min_value(0).max_value(3)),
+        tc.draw(gs::booleans()),
+    );
     let codes = |count: usize| {
         let code = gs::integers::<u32>().max_value(ycc.max());
         let codes = tc.draw(gs::vecs(code).min_size(count).max_size(count));
@@ -452,41 +496,48 @@ fn any_frame_is_made_as_its_steps_make_it_within_a_code(tc: TestCase) {
     } else {
         Layout::Planes8(ycc)
     };
-    let make = |planes: &Planes, steps: (Option<&Reshaping>, f32, bool)| {
+    // The frame as it shows, which the subtitles are drawn over.
+    let shown = planes.oriented(orientation);
+    let make = |planes: &Planes, steps: (Option<&Reshaping>, f32, bool), orientation| {
         GPU.with(|(device, composer)| {
             let mut buffers = (Buffers::default(), Buffers::default());
             let from = planes.buffer(&mut buffers.0, format);
-            let into = buffers.1.get(format, width, height).unwrap();
+            let into = (buffers.1).get(format, shown.width, shown.height).unwrap();
             let drawn = subtitles
                 .as_ref()
                 .filter(|_| steps.2)
-                .map(|pixels| drawn(device, width, height, pixels));
+                .map(|pixels| drawn(device, shown.width, shown.height, pixels));
             let work = Work {
                 reshaping: steps.0,
                 gamma: steps.1,
                 transfer,
                 subtitles: drawn.as_deref(),
-                orientation: Orientation::UPRIGHT,
+                orientation,
             };
             composer.compose(&from, &into, made_layout, &work).unwrap();
             Planes::of(&into, format)
         })
     };
-    let made = make(&planes, (reshaping.as_ref(), gamma, subtitles.is_some()));
-    // Each step on its own, from what the one before made: within a code of
-    // what it makes on the CPU, where a code's difference may grow through
-    // the next step's curve.
+    let made = make(
+        &planes,
+        (reshaping.as_ref(), gamma, subtitles.is_some()),
+        orientation,
+    );
+    // Each step on its own, from the frame turned as it shows and then
+    // from what the one before made: within a code of what it makes on the
+    // CPU, where a code's difference may grow through the next step's
+    // curve.
     let steps = [
         (reshaping.is_some(), (reshaping.as_ref(), 1.0, false)),
         (gamma != 1.0, (None, gamma, false)),
         (subtitles.is_some(), (None, 1.0, true)),
     ];
-    let mut stepped = planes.clone();
+    let mut stepped = shown.clone();
     for (_, step) in steps.into_iter().filter(|(done, _)| *done) {
         let (reshaping, gamma, laid) = step;
         let laid_over = subtitles.as_deref().filter(|_| laid);
         let expected = model(&stepped, &ycc, unit, reshaping, gamma, transfer, laid_over);
-        stepped = make(&stepped, step);
+        stepped = make(&stepped, step, Orientation::UPRIGHT);
         if let Err(why) = within_a_code(&stepped, &expected, &ycc) {
             panic!(
                 "{format:#x} {width} × {height}, {ycc:?}, reshaped {}, gamma {gamma}, \
@@ -495,7 +546,10 @@ fn any_frame_is_made_as_its_steps_make_it_within_a_code(tc: TestCase) {
             );
         }
     }
-    assert_eq!(made, stepped, "all at once, as one after another");
+    assert_eq!(
+        made, stepped,
+        "all at once and {orientation:?}, as turned first and one after another"
+    );
 }
 
 #[test]

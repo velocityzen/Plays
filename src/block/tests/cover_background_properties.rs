@@ -10,6 +10,12 @@ fn side(tc: &TestCase) -> u32 {
     tc.draw(gs::integers::<u32>().min_value(1).max_value(300))
 }
 
+/// A cover's side, from one texel to as many as a large cover has, where
+/// only some of its texels are read.
+fn any_side(tc: &TestCase) -> u32 {
+    tc.draw(gs::integers::<u32>().min_value(1).max_value(2048))
+}
+
 /// Any cover makes a background no larger than its side, nor than the
 /// cover, in its shape; or none where it is all clear.
 #[hegel::test]
@@ -49,7 +55,7 @@ fn any_cover_makes_a_background_in_its_shape(tc: TestCase) {
 #[hegel::test]
 fn a_cover_of_any_one_color_makes_one_color_all_over(tc: TestCase) {
     let [b, g, r] = [0; 3].map(|_| tc.draw(gs::integers::<u8>()));
-    let blurred = blur(&cover(side(&tc), side(&tc), |_, _| [b, g, r, 255])).unwrap();
+    let blurred = blur(&cover(any_side(&tc), any_side(&tc), |_, _| [b, g, r, 255])).unwrap();
     let texels = texels(&blurred).1;
     assert!(texels.iter().all(|&texel| texel == texels[0]), "all over");
     let [nb, ng, nr, na] = texels[0];

@@ -70,7 +70,9 @@ fn a_flat_enhancement_layer_stays_flat(tc: TestCase) {
 fn mapped_as_it_is_the_base_layer_comes_back(tc: TestCase) {
     let bl_depth = int(&tc, 8, 10) as u32;
     let s = int(&tc, 0, (1 << bl_depth) - 1);
-    let mapped = polynomial(s, 1, &[0, 1 << 23, 0], bl_depth, 23);
+    // A slope of one, in whatever fixed point the stream says.
+    let denom = int(&tc, 13, 32) as u32;
+    let mapped = polynomial(s, 1, &[0, 1 << denom, 0], bl_depth, denom);
     assert_eq!(i64::from(mapped), s << (16 - bl_depth));
     assert_eq!(i64::from(reconstruct(mapped, 0)), s << (10 - bl_depth));
 }
