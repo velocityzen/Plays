@@ -1,13 +1,14 @@
 //! What sound and video sessions share: the control connection, paired
-//! and encrypted; with AirPlay 2, the session set up on it, the event
-//! connection the receiver talks back on, and feedback every two seconds
+//! and encrypted where the receiver wants it; with AirPlay 2, the session
+//! set up on it, the event connection the receiver talks back on,
+//! encrypted as the control connection is, and feedback every two seconds
 //! that keeps it all alive, which AirPlay 1 has in OPTIONS instead. Also
 //! the answers to the receiver's clock requests, and commands: property
 //! lists in a property list, as both sides send them. A session goes by a
 //! clock it's given, the system's in the app: what it waits for, it waits
 //! for on that clock, so a test steps it.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -241,7 +242,9 @@ impl Control {
         self.keep_alive(|| Request::rtsp("POST", "/feedback"))
     }
 
-    /// Connect to where the receiver talks back, and answer it.
+    /// Connect to where the receiver talks back, and answer it: encrypted
+    /// once paired, and plain where it isn't, as an AirPlay 1 TV open to
+    /// everyone gives it.
     fn listen_for_events(&mut self, port: u16) -> Result<()> {
         let address = SocketAddr::new(self.remote.ip(), port);
         // It may not be listening yet.
@@ -257,11 +260,7 @@ impl Control {
                 Err(err) => return Err(err.into()),
             }
         };
-        let keys = self
-            .secret
-            .as_deref()
-            .map(Keys::events)
-            .ok_or_else(|| Error::protocol("an event connection without pairing"))?;
+        let keys = self.secret.as_deref().map(Keys::events);
         self.event_stream = Some(stream.try_clone()?);
         let (stop, gone) = (Arc::clone(&self.stop), Arc::clone(&self.gone));
         let events = self.events.clone();
@@ -273,7 +272,10 @@ impl Control {
                 events: &events,
                 answers: answers.as_ref(),
             };
-            answer_events(Sealed::new(stream, keys), &listening);
+            match keys {
+                Some(keys) => answer_events(Sealed::new(stream, keys), &listening),
+                None => answer_events(stream, &listening),
+            }
         })?);
         Ok(())
     }
@@ -452,7 +454,7 @@ struct Listening<'a> {
 /// Answer what the receiver sends on the event connection, until it
 /// closes it or we stop: commands that say what it does, and answers to
 /// ours, which go to whoever asked.
-fn answer_events(mut stream: Sealed<TcpStream>, listening: &Listening<'_>) {
+fn answer_events(mut stream: impl Read + Write, listening: &Listening<'_>) {
     let mut reader = Reader::default();
     while let Ok(Some(request)) = reader.read(&mut stream) {
         match command_in(&request.body) {

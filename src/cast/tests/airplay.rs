@@ -61,6 +61,41 @@ fn a_tv_that_turns_this_computer_away_later_says_what_lets_it_in() {
     assert!(turned_away(target.connect(&device).map(drop)));
 }
 
+/// An Apple TV 3 open to everyone is cast to without a PIN, and the block
+/// shows it playing as it plays, though it says its buffer is empty.
+#[test]
+fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::OldTv);
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
+    let target = AirPlayTarget::with(vec![tv.device()], pairings);
+    let device = target.devices().remove(0);
+    let mut session = target.connect(&device).unwrap();
+    assert_eq!(session.profile(), profile("AppleTV3,1", None));
+    session
+        .load(&Load {
+            url: "http://192.0.2.1:8080/stream/master.m3u8".into(),
+            mime: "application/vnd.apple.mpegurl".into(),
+            protocol_info: String::new(),
+            title: "Clip".into(),
+            duration: Some(60.0),
+            live: false,
+            segments: Some(Segments::Ts),
+            start: 0.0,
+            autoplay: true,
+            volume: 1.0,
+            muted: false,
+            subtitles: None,
+            picture_here: false,
+            starts_at_url: false,
+        })
+        .unwrap();
+    assert_eq!(session.status().unwrap().state, State::Playing);
+    assert_eq!(tv.state().requests("POST", "/play").len(), 1);
+    session.stop().unwrap();
+}
+
 #[test]
 fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4() {
     for model in ["AppleTV6,2", "AppleTV11,1", "AppleTV14,1"] {

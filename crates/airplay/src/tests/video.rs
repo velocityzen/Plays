@@ -190,3 +190,57 @@ fn what_the_queue_says_of_the_item_before_is_loading_the_one_given() {
         }
     );
 }
+
+/// An Apple TV 3 says its buffer is empty all the while it plays, and that
+/// it's likely to keep up: it's playing. Saying it won't keep up, it's
+/// waiting for more.
+#[test]
+fn a_tv_saying_its_buffer_is_empty_and_it_keeps_up_is_playing() {
+    // What an Apple TV 3 answered, six seconds into an HLS stream.
+    let playing = info(&[
+        ("duration", 1800.0.into()),
+        (
+            "loadedTimeRanges",
+            Value::Array(vec![
+                info(&[
+                    ("duration", 19.969_160_997_732_427.into()),
+                    ("start", 0.0.into()),
+                ])
+                .into(),
+            ]),
+        ),
+        ("playbackBufferEmpty", true.into()),
+        ("playbackBufferFull", false.into()),
+        ("playbackLikelyToKeepUp", true.into()),
+        ("position", 2.801_289_581.into()),
+        ("rate", 1.0.into()),
+        ("readyToPlay", true.into()),
+        ("readyToPlayMs", 3222.into()),
+        ("stallCount", 0.into()),
+        ("uuid", "09DB3E02-7285-4B7D-B9EA-B67327257CAA".into()),
+    ]);
+    assert_eq!(
+        read_playback_info(&playing, true),
+        PlaybackInfo {
+            state: PlaybackState::Playing,
+            position: 2.801_289_581,
+            duration: Some(1800.0),
+        }
+    );
+    let mut stalled = playing.clone();
+    stalled.insert("playbackLikelyToKeepUp".into(), false.into());
+    assert_eq!(
+        read_playback_info(&stalled, true).state,
+        PlaybackState::Loading
+    );
+    // Paused, it's paused, whether it would keep up or not.
+    for keeps_up in [true, false] {
+        let mut paused = playing.clone();
+        paused.insert("rate".into(), 0.0.into());
+        paused.insert("playbackLikelyToKeepUp".into(), keeps_up.into());
+        assert_eq!(
+            read_playback_info(&paused, true).state,
+            PlaybackState::Paused
+        );
+    }
+}

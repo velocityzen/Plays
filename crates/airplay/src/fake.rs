@@ -1,13 +1,14 @@
 //! A pretend receiver on this computer, for tests: a TV that pairs with a
-//! PIN, an AirPlay 2 speaker open to everyone, or an AirPlay 1 speaker,
-//! plain or encrypted. It pairs, encrypts, answers as a receiver does,
-//! keeps every request, and turns the sound it's sent back into samples,
-//! each packet with when it came on a clock it's given. The TV queues what
-//! it's told to play on a remote-control stream, as tvOS does, or,
-//! refusing the stream, is told with `/play`.
+//! PIN, an AirPlay 1 TV open to everyone, an AirPlay 2 speaker open to
+//! everyone, or an AirPlay 1 speaker, plain or encrypted. It pairs,
+//! encrypts, answers as a receiver does, keeps every request, and turns
+//! the sound it's sent back into samples, each packet with when it came on
+//! a clock it's given. The TV queues what it's told to play on a
+//! remote-control stream, as tvOS does, or, refusing the stream, is told
+//! with `/play`, as the AirPlay 1 TV always is.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,11 @@ use crate::video::{seconds, time};
 pub enum Kind {
     /// An Apple TV, which pairs once with this PIN.
     Tv { pin: &'static str },
+    /// An AirPlay 1 TV open to everyone, as an Apple TV 3: no pairing, yet
+    /// AirPlay 2's session taken, with an event connection, plain; a
+    /// remote-control stream answered with nothing, so it's told with
+    /// `/play`; and its buffer said to be empty all the while it plays.
+    OldTv,
     /// An AirPlay 2 speaker, open to everyone: transient pairing.
     Speaker,
     /// An AirPlay 1 speaker: no pairing, unencrypted sound.
@@ -48,7 +54,10 @@ pub enum Kind {
 
 impl Kind {
     fn airplay2(self) -> bool {
-        !matches!(self, Self::OldSpeaker | Self::EncryptedSpeaker)
+        !matches!(
+            self,
+            Self::OldTv | Self::OldSpeaker | Self::EncryptedSpeaker
+        )
     }
 }
 
@@ -263,12 +272,15 @@ impl Waits {
     }
 }
 
+/// The event connection's writing half, from its side.
+type Writing = Box<dyn Write + Send>;
+
 /// What it says to the sender on the event connection.
 #[derive(Default)]
 struct Outbox {
     /// The connection's writing half, once the sender's on it, and the
     /// last CSeq.
-    link: Option<(Sealed<TcpStream>, u32)>,
+    link: Option<(Writing, u32)>,
     /// What's to be said once it is.
     queued: Vec<Dictionary>,
 }
@@ -277,8 +289,8 @@ impl Outbox {
     /// Say `command`, or queue it till the sender's on the connection.
     fn say(&mut self, command: Dictionary) {
         match &mut self.link {
-            Some((sealed, cseq)) => {
-                if let Err(err) = post(sealed, cseq, Some(command)) {
+            Some((writing, cseq)) => {
+                if let Err(err) = post(writing, cseq, Some(command)) {
                     log::debug!("fake receiver: saying: {err}");
                 }
             }
@@ -289,11 +301,7 @@ impl Outbox {
 
 /// Post `command`, or nothing, as receivers do at first, on the event
 /// connection: its answer comes to the thread that reads it.
-fn post(
-    sealed: &mut Sealed<TcpStream>,
-    cseq: &mut u32,
-    command: Option<Dictionary>,
-) -> io::Result<()> {
+fn post(writing: &mut Writing, cseq: &mut u32, command: Option<Dictionary>) -> io::Result<()> {
     *cseq += 1;
     let mut body = Vec::new();
     if let Some(command) = command {
@@ -311,7 +319,7 @@ fn post(
         ],
         body,
     };
-    sealed.write_all(&message.encode())
+    writing.write_all(&message.encode())
 }
 
 struct Shared {
@@ -385,7 +393,7 @@ impl FakeReceiver {
         let address = listener.local_addr().expect("the fake's address");
         let pin = match kind {
             Kind::Tv { pin } => pin,
-            Kind::Speaker | Kind::OldSpeaker | Kind::EncryptedSpeaker => "",
+            Kind::OldTv | Kind::Speaker | Kind::OldSpeaker | Kind::EncryptedSpeaker => "",
         };
         let shared = Arc::new(Shared {
             kind,
@@ -482,6 +490,13 @@ impl FakeReceiver {
                     ),
                 )),
                 Some(&record(raop_name("Fake TV"), "cn=0,1,2,3 et=0,3,5")),
+            ),
+            Kind::OldTv => Device::from_records(
+                Some(&record(
+                    "Fake Old TV".into(),
+                    &format!("deviceid={id} features=0x5A7FFFF7,0xE flags=0x44 model=AppleTV3,1"),
+                )),
+                Some(&record(raop_name("Fake Old TV"), "cn=0,1,2,3 et=0,3,5")),
             ),
             Kind::Speaker => Device::from_records(
                 Some(&record(
@@ -591,6 +606,7 @@ fn id(kind: Kind) -> &'static str {
         Kind::Speaker => "02:00:00:00:00:02",
         Kind::OldSpeaker => "02:00:00:00:00:03",
         Kind::EncryptedSpeaker => "02:00:00:00:00:04",
+        Kind::OldTv => "02:00:00:00:00:05",
     }
 }
 
@@ -827,6 +843,10 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Rep
         .and_then(|streams| streams.first())
         .and_then(Value::as_dictionary);
     if stream.is_some_and(|stream| unsigned(stream.get("type")) == Some(130)) {
+        // It takes the stream, and gives it no id.
+        if shared.kind == Kind::OldTv {
+            return Reply::ok().plist(Dictionary::new());
+        }
         if !matches!(shared.kind, Kind::Tv { .. }) || shared.state().no_queue {
             return Reply::status(400);
         }
@@ -862,11 +882,16 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Rep
         ask_the_time(shared, SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port));
     }
     let mut answer = Dictionary::new();
-    let events = !shared.state().no_events;
-    if let Some(secret) = secret
-        && events
+    // Encrypted once paired; the AirPlay 1 TV's plain, as it doesn't pair.
+    let keys = match (secret, shared.kind) {
+        (Some(secret), _) => Some(Some(Keys::events(secret).swapped())),
+        (None, Kind::OldTv) => Some(None),
+        (None, _) => None,
+    };
+    if let Some(keys) = keys
+        && !shared.state().no_events
     {
-        let port = talk_back(shared, Keys::events(secret).swapped());
+        let port = talk_back(shared, keys);
         answer.insert("eventPort".into(), int(port.into()));
     }
     answer.insert("timingPort".into(), int(0));
@@ -904,6 +929,12 @@ fn told(shared: &Shared, request: &Received) -> Reply {
             state.asked = 0;
             let rate = body.get("rate").and_then(Value::as_real).unwrap_or(1.0);
             state.playback = ready(start, state.duration, rate);
+            if shared.kind == Kind::OldTv {
+                // As an Apple TV 3 says, playing on.
+                let playback = &mut state.playback;
+                playback.insert("playbackBufferEmpty".into(), true.into());
+                playback.insert("playbackLikelyToKeepUp".into(), true.into());
+            }
             Reply::ok()
         }
         ("POST", "/rate") => {
@@ -1072,10 +1103,10 @@ fn time_at(to: SocketAddr) -> Option<(u64, Vec<u8>)> {
     Some((sent, answer[..n].to_vec()))
 }
 
-/// Listen for the event connection; once the sender's on it, say something,
-/// then what it's given to, keeping the status of the sender's answers,
-/// until either side closes it.
-fn talk_back(shared: &Arc<Shared>, keys: Keys) -> u16 {
+/// Listen for the event connection, encrypted with `keys` or plain; once
+/// the sender's on it, say something, then what it's given to, keeping the
+/// status of the sender's answers, until either side closes it.
+fn talk_back(shared: &Arc<Shared>, keys: Option<Keys>) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for events");
     let at = listener.local_addr().expect("the event port");
     *lock(&shared.outbox) = Some(Outbox::default());
@@ -1099,18 +1130,25 @@ fn talk_back(shared: &Arc<Shared>, keys: Keys) -> u16 {
         {
             let mut outbox = lock(&shared.outbox);
             let outbox = outbox.get_or_insert_default();
-            let (mut sealed, mut cseq) = (Sealed::new(writing, keys), 0);
+            let mut writing: Writing = match keys {
+                Some(keys) => Box::new(Sealed::new(writing, keys)),
+                None => Box::new(writing),
+            };
+            let mut cseq = 0;
             let queued = std::mem::take(&mut outbox.queued);
             let said = std::iter::once(None).chain(queued.into_iter().map(Some));
             for command in said {
-                if let Err(err) = post(&mut sealed, &mut cseq, command) {
+                if let Err(err) = post(&mut writing, &mut cseq, command) {
                     log::debug!("fake receiver: saying: {err}");
                 }
             }
-            outbox.link = Some((sealed, cseq));
+            outbox.link = Some((writing, cseq));
         }
         // Its answers, in turn: the first to saying nothing.
-        let mut reading = Sealed::new(stream, keys);
+        let mut reading: Box<dyn Read> = match keys {
+            Some(keys) => Box::new(Sealed::new(stream, keys)),
+            None => Box::new(stream),
+        };
         let mut reader = Reader::default();
         let mut answers = 0;
         while let Ok(Some(answer)) = reader.read(&mut reading) {

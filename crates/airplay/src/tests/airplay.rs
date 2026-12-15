@@ -462,6 +462,82 @@ fn a_tv_without_an_event_connection_is_told_with_play() {
     session.stop();
 }
 
+/// An AirPlay 1 TV open to everyone, as an Apple TV 3, takes AirPlay 2's
+/// session unpaired, with an event connection all the same, and no
+/// remote-control stream: it's told with `/play`, plain, and plays.
+#[test]
+fn an_airplay_1_tv_open_to_everyone_plays_a_url_unpaired() {
+    let fake = FakeReceiver::start(Kind::OldTv);
+    let device = fake.device();
+    assert_eq!(device.pairing(), Pairing::None);
+    assert!(device.shows_video() && !device.airplay2());
+    let (mut session, _events) = VideoSession::connect(&device, None, &sender()).unwrap();
+    let url = "http://192.0.2.1:8080/stream/master.m3u8";
+    session.play(url, 12.0, true).unwrap();
+    // It says its buffer is empty, as it plays on.
+    assert_eq!(
+        session.playback_info().unwrap(),
+        PlaybackInfo {
+            state: PlaybackState::Playing,
+            position: 12.0,
+            duration: Some(60.0),
+        }
+    );
+    session.pause().unwrap();
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Paused
+    );
+    session.resume().unwrap();
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Playing
+    );
+    // Answered on the event connection.
+    assert!(fake.wait_for(|state| state.event_reply == Some(200)));
+    {
+        let state = fake.state();
+        assert!(
+            state
+                .requests
+                .iter()
+                .all(|request| !request.path().starts_with("/pair-")),
+            "nothing paired"
+        );
+        assert!(state.commands.is_empty());
+        let play = state.requests("POST", "/play")[0];
+        assert!(!play.sealed, "it's said plain");
+        assert_eq!(play.dictionary()["Content-Location"].as_string(), Some(url));
+        assert_eq!(state.items.len(), 1);
+    }
+    let setups = setups(&fake);
+    assert_eq!(setups.len(), 2, "the session's, then the stream asked for");
+    session.stop();
+    let state = fake.state();
+    assert_eq!(state.requests("POST", "/stop").len(), 1);
+    assert!(
+        state
+            .requests
+            .iter()
+            .any(|request| request.method == "TEARDOWN")
+    );
+}
+
+/// An AirPlay 1 TV that ends the session ends it here too, as an AirPlay 2
+/// one does.
+#[test]
+fn an_airplay_1_tv_ending_the_session_is_stopped_without_asking_it() {
+    let fake = FakeReceiver::start(Kind::OldTv);
+    let (session, mut events) =
+        VideoSession::connect_by(&fake.device(), None, &sender(), stepped()).unwrap();
+    assert!(fake.wait_for(|state| state.event_reply.is_some()));
+    fake.end_session();
+    assert_eq!(wait(&mut events), Some(Event::Gone));
+    session.stop();
+    let state = fake.state();
+    assert!(state.requests("POST", "/stop").is_empty());
+}
+
 #[test]
 fn a_receiver_knows_the_sender_by_its_id() {
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });

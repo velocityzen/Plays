@@ -138,3 +138,37 @@ fn the_event_connection_closing_ends_the_wait_for_an_answer_at_once() {
     assert!(control.gone());
     control.stop();
 }
+
+/// An AirPlay 1 TV open to everyone, as an Apple TV 3, gives an event
+/// connection without pairing: it's plain, as the control connection is,
+/// and what it says and answers on it is heard.
+#[test]
+fn an_airplay_1_tv_open_to_everyone_talks_back_plainly() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = FakeReceiver::start(Kind::OldTv);
+    let control = set_up(&fake, &clock);
+    assert!(control.secret.is_none(), "not paired");
+    assert!(control.hears());
+    // What it said first is answered.
+    assert!(fake.wait_for(|state| state.event_reply == Some(200)));
+    let asking = asking(control, 3);
+    clock.until_waiting(2);
+    fake.say(response(3));
+    let (answered, control) = asking.join().unwrap();
+    assert_eq!(unsigned(answered.unwrap().get("messageID")), Some(3));
+    control.stop();
+}
+
+/// The AirPlay 1 TV closing its plain event connection ends the session.
+#[test]
+fn an_airplay_1_tv_closing_its_event_connection_ends_the_session() {
+    let fake = FakeReceiver::start(Kind::OldTv);
+    let clock = Clock::stepped(Instant::now());
+    let (mut control, mut events) = Control::connect(&fake.device(), None, clock).unwrap();
+    control.setup(&Sender::new("Plays test")).unwrap();
+    assert!(fake.wait_for(|state| state.event_reply.is_some()));
+    fake.end_session();
+    assert_eq!(network::events::wait(&mut events), Some(Event::Gone));
+    assert!(control.gone());
+    control.stop();
+}

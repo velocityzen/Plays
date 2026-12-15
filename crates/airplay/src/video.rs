@@ -450,6 +450,13 @@ fn failure(info: &Dictionary) -> Option<String> {
     })
 }
 
+/// Whether it's waiting for more of what plays: its buffer empty, and not
+/// likely to keep up. An Apple TV 3 says its buffer is empty all the while
+/// it plays on.
+fn stalled(info: &Dictionary) -> bool {
+    flag(info, "playbackBufferEmpty") && !flag(info, "playbackLikelyToKeepUp")
+}
+
 /// What `/playback-info` says; `started` is whether it was seen playing,
 /// as it says nothing at all both before and after.
 fn read_playback_info(info: &Dictionary, started: bool) -> PlaybackInfo {
@@ -460,7 +467,7 @@ fn read_playback_info(info: &Dictionary, started: bool) -> PlaybackInfo {
         None if started => PlaybackState::Ended,
         None => PlaybackState::Loading,
         Some(_) if !flag(info, "readyToPlay") => PlaybackState::Loading,
-        Some(_) if rate > 0.0 && flag(info, "playbackBufferEmpty") => PlaybackState::Loading,
+        Some(_) if rate > 0.0 && stalled(info) => PlaybackState::Loading,
         Some(_) if rate > 0.0 => PlaybackState::Playing,
         Some(duration) if position >= duration - END => PlaybackState::Ended,
         Some(_) => PlaybackState::Paused,
