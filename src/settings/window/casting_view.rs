@@ -10,6 +10,7 @@ use gpui::{Context, SharedString, Window, div};
 use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::audio::{AudioEngine, airplay_id, forget_receiver};
+use crate::cast::target::Asks;
 use crate::cast::{AppPairings, Casting, Device, Looking, Protocol, Shows};
 use crate::media::output::DeviceInfo;
 use crate::settings::fields::setting;
@@ -140,7 +141,8 @@ impl Pane for CastingPane {
 }
 
 /// The AirPlay TVs paired with, each of which can be forgotten, to ask for
-/// its PIN again and be played through no longer (`forget_receiver`).
+/// its PIN, or its password, again and be played through no longer
+/// (`forget_receiver`).
 fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
     let Some(pairings) = cx
         .try_global::<AppPairings>()
@@ -152,6 +154,10 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
         .paired()
         .into_iter()
         .map(|(id, name)| {
+            let hint = match pairings.asks(&id) {
+                Asks::Pin => "AirPlay: asks for its PIN again once forgotten",
+                Asks::Password => "AirPlay: asks for its password again once forgotten",
+            };
             // Tests find its button by the TV's name: "forget-{name}",
             // which only test builds make.
             let forget = div().debug_selector(|| format!("forget-{name}")).child(
@@ -162,11 +168,7 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
                     }),
                 ),
             );
-            row(
-                name,
-                Some("AirPlay: asks for its PIN again once forgotten".into()),
-                forget,
-            )
+            row(name, Some(hint.into()), forget)
         })
         .collect()
 }

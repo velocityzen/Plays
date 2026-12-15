@@ -63,6 +63,48 @@ fn devices_found_say_what_they_show() {
     assert_eq!(shows(Shows::Sound), "Sound only");
 }
 
+/// A TV paired with says it asks for its PIN again once forgotten; one
+/// given its password, its password.
+#[gpui::test]
+fn a_tv_kept_says_what_it_asks_for_again_once_forgotten(cx: &mut gpui::TestAppContext) {
+    use ::airplay::fake::{FakeReceiver, Kind};
+    use ::airplay::{Credentials, PinPairing};
+
+    let (_, mut cx) = crate::testing::start(cx);
+    let tv = FakeReceiver::start(Kind::Tv { pin: "1234" });
+    let credentials = PinPairing::start(&tv.device())
+        .and_then(|pairing| pairing.finish("1234"))
+        .expect("paired with the fake");
+    let pairings = cx.update(|_, cx| Arc::clone(&cx.global::<AppPairings>().0));
+    pairings.keep("TV1", "Den", &credentials);
+    pairings.keep("TV2", "Bedroom", &Credentials::password("aaa"));
+    let settings = crate::testing::open_settings(&mut cx);
+    let view = settings
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<SettingsView>())
+        .expect("a Settings window");
+    let mut settings = settings;
+    let rows = view
+        .update(&mut settings, |_, _, cx| {
+            paired(cx)
+                .into_iter()
+                .map(|row| row.text.iter().map(ToString::to_string).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            [
+                "Bedroom",
+                "AirPlay: asks for its password again once forgotten"
+            ],
+            ["Den", "AirPlay: asks for its PIN again once forgotten"],
+        ]
+    );
+}
+
 #[gpui::test]
 fn drawing_text_subtitles_into_cast_video_is_switched_here(cx: &mut gpui::TestAppContext) {
     use crate::testing::{self, click};

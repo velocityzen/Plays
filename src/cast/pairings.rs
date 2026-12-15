@@ -19,6 +19,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::spawner::Spawner;
+use super::target::Asks;
 use crate::files::{self, Folder, Saver};
 
 const FILE: &str = "airplay.json";
@@ -81,6 +82,10 @@ struct Paired {
     /// keep them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     credentials: Option<String>,
+    /// Whether they're its password, not a pairing: what it asks for,
+    /// known without the keychain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    password: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -225,6 +230,7 @@ impl Pairings {
                 name: name.to_owned(),
                 key: Some(key.clone()),
                 credentials: None,
+                password: credentials.is_password(),
             },
             in_keys => {
                 if let Some(Err(err)) = in_keys {
@@ -234,6 +240,7 @@ impl Pairings {
                     name: name.to_owned(),
                     key: None,
                     credentials: Some(text),
+                    password: credentials.is_password(),
                 }
             }
         };
@@ -250,7 +257,8 @@ impl Pairings {
         }
     }
 
-    /// Forget the receiver `id`, which then asks for its PIN again.
+    /// Forget the receiver `id`, which then asks for its PIN, or its
+    /// password, again.
     pub fn forget(&self, id: &str) {
         self.codes.lock().remove(id);
         let removed = {
@@ -285,6 +293,15 @@ impl Pairings {
     }
 
     /// The receivers paired with, by name: id and name.
+    /// What the receiver `id` asks for again once forgotten: its password,
+    /// if that's what's kept for it, or the PIN it shows.
+    pub fn asks(&self, id: &str) -> Asks {
+        match self.kept.lock().receivers.get(id) {
+            Some(paired) if paired.password => Asks::Password,
+            _ => Asks::Pin,
+        }
+    }
+
     pub fn paired(&self) -> Vec<(String, String)> {
         let kept = self.kept.lock();
         let mut paired: Vec<(String, String)> = kept

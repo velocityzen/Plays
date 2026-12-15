@@ -42,9 +42,10 @@ pub fn output_kind(id: &str) -> Option<Protocol> {
     airplay_id(id).map(|_| Protocol::AirPlay)
 }
 
-/// Forget AirPlay receiver `id`, which then asks for its PIN again, and
-/// play through it no longer: what picked it as an output no longer does
-/// (`AudioEngine::unpick`), and a block cast to it plays here again.
+/// Forget AirPlay receiver `id`, which then asks for its PIN, or its
+/// password, again, and play through it no longer: what picked it as an
+/// output no longer does (`AudioEngine::unpick`), and a block cast to it
+/// plays here again.
 pub fn forget_receiver(id: &str, cx: &mut App) {
     if let Some(pairings) = cx.try_global::<AppPairings>() {
         pairings.0.forget(id);
