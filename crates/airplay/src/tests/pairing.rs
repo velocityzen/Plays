@@ -174,6 +174,22 @@ fn credentials_come_back_from_their_text() {
     assert_eq!(Credentials::from_text(&format!("{text}:00")), None);
 }
 
+/// The code a receiver showed goes with the credentials while they're held,
+/// and is never kept as text, nor shown in a log.
+#[test]
+fn the_code_a_receiver_showed_is_never_kept_as_text_nor_shown() {
+    let mut accessory = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
+    let paired = pair(&mut accessory, "1234").unwrap();
+    assert_eq!(paired.code(), None);
+    let coded = paired.clone().with_code("6268");
+    assert_eq!(coded.code(), Some("6268"));
+    assert_eq!(coded.to_text(), paired.to_text());
+    let read = Credentials::from_text(&coded.to_text()).unwrap();
+    assert_eq!(read.code(), None);
+    assert_eq!(read, paired);
+    assert_eq!(format!("{coded:?}"), format!("{paired:?}"));
+}
+
 /// Each pairing has an id of its own, which its text keeps.
 #[test]
 fn each_pairing_has_an_id_of_its_own() {

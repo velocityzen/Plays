@@ -129,6 +129,7 @@ impl Control {
         clock: Clock,
     ) -> Result<(Self, network::events::Receiver<Event>)> {
         let mut connection = Connection::open_by(&device.addresses, clock.clone())?;
+        connection.code = credentials.and_then(Credentials::code).map(str::to_owned);
         let secret = match (credentials, device.pairing()) {
             (Some(credentials), _) => Some(connection.verify(credentials)?),
             (None, Pairing::Pin) => return Err(Error::NeedsPin),

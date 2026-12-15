@@ -1,5 +1,6 @@
 //! A pretend receiver on this computer, for tests: a TV that pairs with a
-//! PIN, an AirPlay 1 TV open to everyone, an AirPlay 2 speaker open to
+//! PIN, an AirPlay 1 TV open to everyone or asking for the code it shows,
+//! an AirPlay 2 speaker open to
 //! everyone, or an AirPlay 1 speaker, plain or encrypted. It pairs,
 //! encrypts, answers as a receiver does, keeps every request, and turns
 //! the sound it's sent back into samples, each packet with when it came on
@@ -24,6 +25,7 @@ use crate::channel::{Keys, Sealed};
 use crate::connection::Link;
 use crate::crypto;
 use crate::device::{Device, Record};
+use crate::digest;
 use crate::message::{Message, Reader};
 use crate::pairing::receiver::{Accessory, Outcome};
 use crate::rsa::PrivateKey;
@@ -41,6 +43,11 @@ pub enum Kind {
     /// remote-control stream answered with nothing, so it's told with
     /// `/play`; and its buffer said to be empty all the while it plays.
     OldTv,
+    /// The AirPlay 1 TV set to ask for the code it shows, as an Apple TV 3
+    /// set to Onscreen Code: paired with that code, and asked for it by
+    /// HTTP Digest once on each connection, before all but pairing. It may
+    /// show another (`show_code`).
+    CodeTv { code: &'static str },
     /// An AirPlay 2 speaker, open to everyone: transient pairing.
     Speaker,
     /// An AirPlay 1 speaker: no pairing, unencrypted sound.
@@ -54,10 +61,12 @@ pub enum Kind {
 
 impl Kind {
     fn airplay2(self) -> bool {
-        !matches!(
-            self,
-            Self::OldTv | Self::OldSpeaker | Self::EncryptedSpeaker
-        )
+        !self.old_tv() && !matches!(self, Self::OldSpeaker | Self::EncryptedSpeaker)
+    }
+
+    /// Whether it's an AirPlay 1 TV, which takes AirPlay 2's session.
+    fn old_tv(self) -> bool {
+        matches!(self, Self::OldTv | Self::CodeTv { .. })
     }
 }
 
@@ -218,6 +227,8 @@ pub struct State {
     pub closed: usize,
     /// Whether the sender closed the event connection.
     pub events_closed: bool,
+    /// The code it shows, which it asks for, as `Kind::CodeTv`.
+    code: String,
     /// Where the sender's clock is.
     clock: Option<SocketAddr>,
     /// Where the sender takes resend requests, and the socket to ask from.
@@ -393,6 +404,7 @@ impl FakeReceiver {
         let address = listener.local_addr().expect("the fake's address");
         let pin = match kind {
             Kind::Tv { pin } => pin,
+            Kind::CodeTv { code } => code,
             Kind::OldTv | Kind::Speaker | Kind::OldSpeaker | Kind::EncryptedSpeaker => "",
         };
         let shared = Arc::new(Shared {
@@ -429,6 +441,7 @@ impl FakeReceiver {
                 connections: 0,
                 closed: 0,
                 events_closed: false,
+                code: pin.to_owned(),
                 clock: None,
                 resends: None,
                 announced: Encryption::None,
@@ -498,6 +511,18 @@ impl FakeReceiver {
                 )),
                 Some(&record(raop_name("Fake Old TV"), "cn=0,1,2,3 et=0,3,5")),
             ),
+            Kind::CodeTv { .. } => Device::from_records(
+                Some(&record(
+                    "Fake Coded TV".into(),
+                    &format!(
+                        "deviceid={id} features=0x5A7FFFF7,0xE flags=0x4c model=AppleTV3,1 pin=1"
+                    ),
+                )),
+                Some(&record(
+                    raop_name("Fake Coded TV"),
+                    "cn=0,1,2,3 et=0,3,5 sf=0x4c",
+                )),
+            ),
             Kind::Speaker => Device::from_records(
                 Some(&record(
                     "Fake Speaker".into(),
@@ -563,6 +588,13 @@ impl FakeReceiver {
         drop(self.state());
     }
 
+    /// Show another code, as the TV asking for it does after a while: the
+    /// one it asks for, and pairs with, from now on.
+    pub fn show_code(&self, code: &str) {
+        self.state().code = code.to_owned();
+        lock(&self.shared.accessory).set_pin(code);
+    }
+
     /// Say `command` on the event connection, once the sender's on it.
     pub fn say(&self, command: Dictionary) {
         if let Some(outbox) = lock(&self.shared.outbox).as_mut() {
@@ -607,6 +639,7 @@ fn id(kind: Kind) -> &'static str {
         Kind::OldSpeaker => "02:00:00:00:00:03",
         Kind::EncryptedSpeaker => "02:00:00:00:00:04",
         Kind::OldTv => "02:00:00:00:00:05",
+        Kind::CodeTv { .. } => "02:00:00:00:00:06",
     }
 }
 
@@ -663,6 +696,9 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
     let mut reader = Reader::default();
     // The session's secret, for the event connection's keys.
     let mut secret: Option<Vec<u8>> = None;
+    // What a TV that asks for its code asks with, and whether it was given.
+    let nonce = crate::hex::uuid();
+    let mut let_in = false;
     while let Ok(Some(request)) = reader.read(&mut link) {
         let (method, uri, version) = request.words();
         let received = Received {
@@ -673,7 +709,14 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
             sealed: matches!(link, Link::Sealed(_)),
         };
         shared.state().requests.push(received.clone());
-        let reply = answer(shared, &received, secret.as_deref());
+        let reply = if asks_for_code(shared, &received, &nonce, &mut let_in) {
+            Reply::status(401).header(
+                "WWW-Authenticate",
+                format!("Digest realm=\"airplay\", nonce=\"{nonce}\""),
+            )
+        } else {
+            answer(shared, &received, secret.as_deref())
+        };
         let let_go = shared
             .state
             .wait_until(|state| shared.gone() || state.held != Some(received.path()));
@@ -703,6 +746,37 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
             secret = Some(paired);
         }
     }
+}
+
+/// Whether `request` is to be answered 401, asking for the code: by a TV
+/// that asks for it, on a connection not let in yet, for all but pairing.
+/// Given the code it shows, by HTTP Digest with `nonce`, the connection is
+/// let in.
+fn asks_for_code(shared: &Shared, request: &Received, nonce: &str, let_in: &mut bool) -> bool {
+    if *let_in
+        || !matches!(shared.kind, Kind::CodeTv { .. })
+        || request.path().starts_with("/pair-")
+    {
+        return false;
+    }
+    let code = shared.state().code.clone();
+    let given = request
+        .header("Authorization")
+        .and_then(|header| header.strip_prefix("Digest "))
+        .and_then(digest::fields)
+        .unwrap_or_default();
+    let field = |name: &str| {
+        given
+            .iter()
+            .find(|(found, _)| found == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let expected = digest::response(&request.method, &request.uri, "airplay", nonce, &code);
+    *let_in = field("username") == Some(digest::USER)
+        && field("nonce") == Some(nonce)
+        && field("uri") == Some(request.uri.as_str())
+        && field("response") == Some(expected.as_str());
+    !*let_in
 }
 
 fn answer(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Reply {
@@ -844,7 +918,7 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Rep
         .and_then(Value::as_dictionary);
     if stream.is_some_and(|stream| unsigned(stream.get("type")) == Some(130)) {
         // It takes the stream, and gives it no id.
-        if shared.kind == Kind::OldTv {
+        if shared.kind.old_tv() {
             return Reply::ok().plist(Dictionary::new());
         }
         if !matches!(shared.kind, Kind::Tv { .. }) || shared.state().no_queue {
@@ -885,7 +959,7 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Rep
     // Encrypted once paired; the AirPlay 1 TV's plain, as it doesn't pair.
     let keys = match (secret, shared.kind) {
         (Some(secret), _) => Some(Some(Keys::events(secret).swapped())),
-        (None, Kind::OldTv) => Some(None),
+        (None, kind) if kind.old_tv() => Some(None),
         (None, _) => None,
     };
     if let Some(keys) = keys
@@ -929,7 +1003,7 @@ fn told(shared: &Shared, request: &Received) -> Reply {
             state.asked = 0;
             let rate = body.get("rate").and_then(Value::as_real).unwrap_or(1.0);
             state.playback = ready(start, state.duration, rate);
-            if shared.kind == Kind::OldTv {
+            if shared.kind.old_tv() {
                 // As an Apple TV 3 says, playing on.
                 let playback = &mut state.playback;
                 playback.insert("playbackBufferEmpty".into(), true.into());

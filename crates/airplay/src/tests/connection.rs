@@ -142,7 +142,7 @@ fn over_tcp_the_socket_waits_no_longer_than_the_time_left() {
     assert_eq!(socket.write_timeout().unwrap(), None, "none till it's sent");
     assert_eq!(
         connection
-            .send(Request::rtsp("OPTIONS", "*"))
+            .send(&Request::rtsp("OPTIONS", "*"))
             .unwrap()
             .status(),
         200
@@ -159,7 +159,7 @@ fn an_answer_longer_than_any_may_be_is_an_error() {
         );
     });
     let mut connection = Connection::open(&[address]).unwrap();
-    assert!(connection.send(Request::rtsp("OPTIONS", "*")).is_err());
+    assert!(connection.send(&Request::rtsp("OPTIONS", "*")).is_err());
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn an_answer_past_the_most_a_body_may_be_is_an_error_though_it_all_comes() {
         let _ = stream.write_all(&answer);
     });
     let mut connection = Connection::open(&[address]).unwrap();
-    assert!(connection.send(Request::rtsp("OPTIONS", "*")).is_err());
+    assert!(connection.send(&Request::rtsp("OPTIONS", "*")).is_err());
 }
 
 /// An answer sent a byte at a time, each well within the wait but never
@@ -211,11 +211,11 @@ fn an_answer_to_another_request_is_refused_and_the_connection_let_go() {
     });
     let mut connection = Connection::open(&[address]).unwrap();
     assert!(matches!(
-        connection.send(Request::rtsp("OPTIONS", "*")),
+        connection.send(&Request::rtsp("OPTIONS", "*")),
         Err(Error::Protocol(_))
     ));
     assert!(matches!(
-        connection.send(Request::rtsp("OPTIONS", "*")),
+        connection.send(&Request::rtsp("OPTIONS", "*")),
         Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotConnected
     ));
     assert!(receiver.join().unwrap(), "the connection is still open");

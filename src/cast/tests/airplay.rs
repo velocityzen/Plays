@@ -96,6 +96,39 @@ fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
     session.stop().unwrap();
 }
 
+/// An Apple TV 3 asking for the code it shows is cast to once paired with
+/// it, while the app runs; started again, or showing another code, it
+/// needs its PIN again.
+#[test]
+fn an_older_apple_tv_asking_for_its_code_needs_it_while_it_shows_it() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::CodeTv { code: "6268" });
+    let folder = crate::files::Folder::for_test("airplay-code-tv");
+    let pairings = Arc::new(Pairings::load(&folder, None));
+    let target = AirPlayTarget::with(vec![tv.device()], Arc::clone(&pairings));
+    let device = target.devices().remove(0);
+    assert!(matches!(target.connect(&device), Err(Error::NeedsPin)));
+    target
+        .pair(&device)
+        .and_then(|pairing| pairing.finish("6268"))
+        .unwrap();
+    for _ in 0..2 {
+        target.connect(&device).unwrap().stop().unwrap();
+    }
+
+    let restarted = AirPlayTarget::with(vec![tv.device()], Arc::new(Pairings::load(&folder, None)));
+    assert!(matches!(restarted.connect(&device), Err(Error::NeedsPin)));
+
+    tv.show_code("8259");
+    assert!(matches!(target.connect(&device), Err(Error::NeedsPin)));
+    target
+        .pair(&device)
+        .and_then(|pairing| pairing.finish("8259"))
+        .unwrap();
+    target.connect(&device).unwrap().stop().unwrap();
+}
+
 #[test]
 fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4() {
     for model in ["AppleTV6,2", "AppleTV11,1", "AppleTV14,1"] {

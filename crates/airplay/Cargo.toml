@@ -19,6 +19,8 @@ aes = "0.8"
 chacha20poly1305 = "0.10"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 hkdf = "0.12"
+# HTTP Digest, which an AirPlay 1 TV asks for the code it shows by.
+md-5 = "0.10"
 # This computer's own addresses, where its own AirPlay Receiver is found.
 if-addrs = { workspace = true }
 log = { workspace = true }

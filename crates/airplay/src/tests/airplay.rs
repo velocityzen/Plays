@@ -538,6 +538,105 @@ fn an_airplay_1_tv_ending_the_session_is_stopped_without_asking_it() {
     assert!(state.requests("POST", "/stop").is_empty());
 }
 
+/// An AirPlay 1 TV set to ask for the code it shows is paired with that
+/// code, and given it again, by HTTP Digest, on each connection: once,
+/// which lets the connection in.
+#[test]
+fn a_tv_asking_for_its_code_is_paired_with_it_and_given_it_on_each_connection() {
+    let fake = FakeReceiver::start(Kind::CodeTv { code: "6268" });
+    let device = fake.device();
+    assert_eq!(device.pairing(), Pairing::Pin);
+    assert!(matches!(
+        VideoSession::connect(&device, None, &sender()),
+        Err(Error::NeedsPin)
+    ));
+    let pairing = PinPairing::start(&device).unwrap();
+    assert!(fake.state().pin_shown);
+    let credentials = pairing.finish("6268").unwrap();
+    assert_eq!(credentials.code(), Some("6268"));
+
+    for _ in 0..2 {
+        let (mut session, _events) =
+            VideoSession::connect(&device, Some(&credentials), &sender()).unwrap();
+        session
+            .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+            .unwrap();
+        assert_eq!(
+            session.playback_info().unwrap().state,
+            PlaybackState::Playing
+        );
+        session.stop();
+    }
+    let state = fake.state();
+    let given: Vec<_> = state
+        .requests
+        .iter()
+        .filter(|request| request.header("Authorization").is_some())
+        .collect();
+    assert_eq!(given.len(), 2, "once on each connection");
+    for request in given {
+        assert_eq!(request.method, "SETUP");
+        assert!(request.sealed, "on the paired connection, encrypted");
+    }
+}
+
+/// A TV that shows another code since needs its PIN again: pairing anew
+/// with the code it shows now lets it play.
+#[test]
+fn a_tv_that_shows_another_code_needs_its_pin_again() {
+    let fake = FakeReceiver::start(Kind::CodeTv { code: "6268" });
+    let device = fake.device();
+    let credentials = PinPairing::start(&device)
+        .and_then(|pairing| pairing.finish("6268"))
+        .unwrap();
+    fake.show_code("8259");
+    assert!(matches!(
+        VideoSession::connect(&device, Some(&credentials), &sender()),
+        Err(Error::NeedsPin)
+    ));
+    let setups = fake
+        .state()
+        .requests
+        .iter()
+        .filter(|request| request.method == "SETUP")
+        .count();
+    assert_eq!(
+        setups, 2,
+        "asked, then given the old code, which it refused"
+    );
+
+    let credentials = PinPairing::start(&device)
+        .and_then(|pairing| pairing.finish("8259"))
+        .unwrap();
+    let (session, _events) = VideoSession::connect(&device, Some(&credentials), &sender()).unwrap();
+    session.stop();
+}
+
+/// Credentials without the code, as read back from where they're kept,
+/// pair-verify, but the TV asking for its code needs its PIN again.
+#[test]
+fn a_tv_asking_for_a_code_not_known_needs_its_pin() {
+    let fake = FakeReceiver::start(Kind::CodeTv { code: "6268" });
+    let device = fake.device();
+    let credentials = PinPairing::start(&device)
+        .and_then(|pairing| pairing.finish("6268"))
+        .unwrap();
+    let kept = Credentials::from_text(&credentials.to_text()).unwrap();
+    assert!(matches!(
+        VideoSession::connect(&device, Some(&kept), &sender()),
+        Err(Error::NeedsPin)
+    ));
+    let state = fake.state();
+    assert_eq!(state.requests("POST", "/pair-verify").len(), 2);
+    assert!(
+        state
+            .requests
+            .iter()
+            .all(|request| request.header("Authorization").is_none()),
+        "nothing to give"
+    );
+}
+
 #[test]
 fn a_receiver_knows_the_sender_by_its_id() {
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });

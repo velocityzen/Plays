@@ -4,6 +4,8 @@
 //! again by. Each receiver's credentials, the key Plays proves itself with
 //! among them, are kept in the system's keychain (`Keys`), as the
 //! pairing's own id; or in the file, where the keychain doesn't take them.
+//! The code each receiver showed is kept while the app runs, never saved,
+//! as a TV that asks for it again changes it.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -99,6 +101,8 @@ pub struct Pairings {
     kept: Mutex<Kept>,
     saver: Option<Saver>,
     keys: Option<Arc<dyn Keys>>,
+    /// The code each receiver showed when paired with, by receiver id.
+    codes: Mutex<BTreeMap<String, String>>,
     /// Where what the keychain kept is deleted.
     spawner: Spawner,
 }
@@ -129,6 +133,7 @@ impl Pairings {
             kept: Mutex::new(kept),
             saver: None,
             keys,
+            codes: Mutex::default(),
             spawner: Spawner::Threads,
         }
     }
@@ -164,9 +169,18 @@ impl Pairings {
 
     /// What pairing with the receiver `id` left, if it was paired with and
     /// it can be read: none where the keychain no longer has it, or won't
-    /// say, so it's paired with again. The keychain may ask the user
+    /// say, so it's paired with again. With the code it showed, if it was
+    /// paired with while the app runs. The keychain may ask the user
     /// first, so it's asked off the UI thread, as connecting is.
     pub fn credentials(&self, id: &str) -> Option<Credentials> {
+        let credentials = self.kept_credentials(id)?;
+        Some(match self.codes.lock().get(id) {
+            Some(code) => credentials.with_code(code.as_str()),
+            None => credentials,
+        })
+    }
+
+    fn kept_credentials(&self, id: &str) -> Option<Credentials> {
         // Not held while the keychain's asked.
         let paired = self.kept.lock().receivers.get(id)?.clone();
         if let Some(text) = &paired.credentials {
@@ -190,9 +204,14 @@ impl Pairings {
     }
 
     /// Keep what pairing with the receiver `id`, called `name`, left: in
-    /// the keychain, or where it doesn't take it, the file. What an
-    /// earlier pairing with it left is let go of.
+    /// the keychain, or where it doesn't take it, the file; and the code
+    /// it showed, while the app runs. What an earlier pairing with it left
+    /// is let go of.
     pub fn keep(&self, id: &str, name: &str, credentials: &Credentials) {
+        match credentials.code() {
+            Some(code) => self.codes.lock().insert(id.to_owned(), code.to_owned()),
+            None => self.codes.lock().remove(id),
+        };
         let text = credentials.to_text();
         let key = credentials.id().to_owned();
         let label = format!("Plays: AirPlay pairing with {name}");
@@ -229,6 +248,7 @@ impl Pairings {
 
     /// Forget the receiver `id`, which then asks for its PIN again.
     pub fn forget(&self, id: &str) {
+        self.codes.lock().remove(id);
         let removed = {
             let mut kept = self.kept.lock();
             let removed = kept.receivers.remove(id);

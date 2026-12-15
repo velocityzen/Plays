@@ -11,6 +11,7 @@ mod channel;
 mod connection;
 mod crypto;
 mod device;
+mod digest;
 mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;

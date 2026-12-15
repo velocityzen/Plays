@@ -5,12 +5,14 @@
 //! cargo run -p airplay --example airplay -- screen "Living Room"
 //! cargo run -p airplay --example airplay -- pair "Living Room" tv.pairing
 //! cargo run -p airplay --example airplay -- play "Living Room" http://…/clip.mp4 tv.pairing
+//! cargo run -p airplay --example airplay -- play "Apple TV" http://…/clip.mp4 tv.pairing 1234
 //! cargo run -p airplay --example airplay -- tone Kitchen 0.2
 //! ```
 //!
 //! `screen` says what the TV's `/info` says its screen shows; `pair` asks
 //! for the PIN the TV shows and keeps what pairing leaves in the file;
-//! `play` has the TV play the URL to the end, or for two minutes; `tone`
+//! `play` has the TV play the URL to the end, or for two minutes, giving
+//! the code it showed when paired with to a TV that asks for it; `tone`
 //! plays two seconds of a quiet tone at the volume given, then puts the
 //! volume back.
 
@@ -33,14 +35,16 @@ fn main() {
         ["list"] => list(),
         ["screen", name] => screen(name),
         ["pair", name, file] => pair(name, file),
-        ["play", name, url] => play(name, url, None),
-        ["play", name, url, file] => play(name, url, Some(file)),
+        ["play", name, url] => play(name, url, None, None),
+        ["play", name, url, file] => play(name, url, Some(file), None),
+        ["play", name, url, file, code] => play(name, url, Some(file), Some(code)),
         ["tone", name, volume] => volume
             .parse()
             .map_err(Into::into)
             .and_then(|volume| tone(name, volume)),
         _ => Err(
-            "list | screen NAME | pair NAME FILE | play NAME URL [FILE] | tone NAME VOLUME".into(),
+            "list | screen NAME | pair NAME FILE | play NAME URL [FILE [CODE]] | tone NAME VOLUME"
+                .into(),
         ),
     };
     if let Err(err) = done {
@@ -105,12 +109,16 @@ fn pair(name: &str, file: &str) -> Result<()> {
     Ok(())
 }
 
-fn play(name: &str, url: &str, file: Option<&str>) -> Result<()> {
+fn play(name: &str, url: &str, file: Option<&str>, code: Option<&str>) -> Result<()> {
     let device = find(name)?;
     let credentials = file
         .map(|file| -> Result<Credentials> {
             let text = std::fs::read_to_string(file)?;
-            Ok(Credentials::from_text(&text).ok_or("not what pairing leaves")?)
+            let credentials = Credentials::from_text(&text).ok_or("not what pairing leaves")?;
+            Ok(match code {
+                Some(code) => credentials.with_code(code),
+                None => credentials,
+            })
         })
         .transpose()?;
     let (mut session, mut events) =

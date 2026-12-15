@@ -56,12 +56,18 @@ impl Keys for TestKeys {
     }
 }
 
-/// Credentials from pairing with a fake TV.
-fn credentials() -> Credentials {
+/// What pairing with a fake TV left, with the code it showed.
+fn paired() -> Credentials {
     let tv = FakeReceiver::start(Kind::Tv { pin: "1234" });
     PinPairing::start(&tv.device())
         .and_then(|pairing| pairing.finish("1234"))
         .expect("paired with the fake")
+}
+
+/// Credentials from pairing with a fake TV, as they're read back: without
+/// the code it showed.
+fn credentials() -> Credentials {
+    Credentials::from_text(&paired().to_text()).unwrap()
 }
 
 #[test]
@@ -135,6 +141,28 @@ fn without_a_folder_they_are_kept_while_the_app_runs() {
     assert_eq!(pairings.sender().id, id);
     pairings.keep("TV1", "Den", &credentials());
     assert!(pairings.credentials("TV1").is_some());
+}
+
+/// The code a receiver showed goes with its credentials while the app runs,
+/// and goes with the receiver forgotten or paired with again.
+#[test]
+fn the_code_a_receiver_showed_is_kept_while_the_app_runs() {
+    let folder = Folder::for_test("airplay-pairings-codes");
+    let pairings = Pairings::load(&folder, None);
+    let paired = paired();
+    assert_eq!(paired.code(), Some("1234"));
+    pairings.keep("TV1", "Den", &paired);
+    pairings.keep("TV2", "Bedroom", &paired);
+    assert_eq!(pairings.credentials("TV1"), Some(paired.clone()));
+    let read = Pairings::load(&folder, None).credentials("TV1").unwrap();
+    assert_eq!(read.code(), None, "not saved");
+
+    let without = Credentials::from_text(&paired.to_text()).unwrap();
+    pairings.keep("TV1", "Den", &without);
+    assert_eq!(pairings.credentials("TV1"), Some(without.clone()));
+    pairings.forget("TV2");
+    pairings.keep("TV2", "Bedroom", &without);
+    assert_eq!(pairings.credentials("TV2"), Some(without));
 }
 
 /// The key Plays proves itself with, in its credentials' text.

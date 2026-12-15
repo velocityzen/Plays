@@ -33,7 +33,9 @@ fn proves(proof: &[u8], expected: &[u8]) -> bool {
 }
 
 /// What pairing with a PIN leaves: who we are to the receiver, and how to
-/// tell it's the receiver. Kept, to verify on each connection.
+/// tell it's the receiver. Kept, to verify on each connection. And the PIN,
+/// the code it showed, which an AirPlay 1 TV may ask for on each
+/// connection too: never kept as text, as the TV changes it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     /// Our pairing id, which the receiver keeps.
@@ -44,6 +46,8 @@ pub struct Credentials {
     pub(crate) receiver: String,
     /// The receiver's long-term public key.
     pub(crate) receiver_key: [u8; 32],
+    /// The code it showed, while it's known.
+    pub(crate) code: Option<String>,
 }
 
 impl Credentials {
@@ -53,7 +57,21 @@ impl Credentials {
         &self.id
     }
 
-    /// As text to keep: four fields in hex, by colons.
+    /// These, with the code the receiver showed when paired with.
+    pub fn with_code(self, code: impl Into<String>) -> Self {
+        Self {
+            code: Some(code.into()),
+            ..self
+        }
+    }
+
+    /// The code the receiver showed when paired with, if it's known.
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    /// As text to keep: four fields in hex, by colons. The code isn't
+    /// among them.
     pub fn to_text(&self) -> String {
         [
             hex(self.id.as_bytes()),
@@ -76,6 +94,7 @@ impl Credentials {
             secret,
             receiver,
             receiver_key,
+            code: None,
         })
     }
 }
@@ -249,6 +268,7 @@ impl Setup {
             secret: self.signing.to_bytes(),
             receiver: String::from_utf8_lossy(receiver).into_owned(),
             receiver_key,
+            code: None,
         })
     }
 
@@ -389,6 +409,11 @@ pub mod receiver {
                 session: None,
                 verify: None,
             }
+        }
+
+        /// Pair with `pin` from now on, as a TV that shows another does.
+        pub fn set_pin(&mut self, pin: &str) {
+            pin.clone_into(&mut self.pin);
         }
 
         /// The ids of the senders paired with a PIN.

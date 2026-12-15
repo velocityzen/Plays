@@ -1,5 +1,6 @@
 //! The control connection to a receiver: RTSP and HTTP requests on one
-//! TCP connection, encrypted once paired.
+//! TCP connection, encrypted once paired. A TV that asks for the code it
+//! shows, by HTTP Digest, is given it once.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
@@ -9,6 +10,7 @@ use network::clock::Clock;
 use network::http::{Deadline, ReadTimeout, WriteTimeout};
 
 use crate::channel::{Keys, Sealed};
+use crate::digest::Challenge;
 use crate::error::{Error, Result};
 use crate::message::{Message, Reader};
 use crate::pairing::{Credentials, Setup, Verify};
@@ -164,6 +166,9 @@ pub(crate) struct Connection {
     /// Who we are to the receiver, should it talk back.
     dacp_id: String,
     active_remote: u32,
+    /// The code the receiver showed when paired with, for a TV that asks
+    /// for it.
+    pub code: Option<String>,
 }
 
 impl Connection {
@@ -191,6 +196,7 @@ impl Connection {
             session: rand::random(),
             dacp_id: format!("{:016X}", rand::random::<u64>()),
             active_remote: rand::random(),
+            code: None,
         })
     }
 
@@ -223,7 +229,7 @@ impl Connection {
     /// connection goes if it fails or the answer is to another request:
     /// what came next could be this one's answer, late, or the rest of a
     /// frame cut short. Later requests fail at once.
-    pub fn send(&mut self, request: Request) -> Result<Response> {
+    pub fn send(&mut self, request: &Request) -> Result<Response> {
         let Some(link) = self.link.as_mut() else {
             return Err(std::io::Error::from(std::io::ErrorKind::NotConnected).into());
         };
@@ -267,10 +273,25 @@ impl Connection {
         Ok(response)
     }
 
-    /// Send `request`, which is to succeed.
+    /// Send `request`, which is to succeed. Asked for the code the
+    /// receiver shows, it's given the one known, and sent again: with none
+    /// known, or that one refused, the receiver needs its PIN again, which
+    /// has it show the code it asks for now.
     pub fn exchange(&mut self, request: Request) -> Result<Response> {
         let describe = request.describe();
-        let response = self.send(request)?;
+        let mut response = self.send(&request)?;
+        if let Some(challenge) = asks_for_code(&response) {
+            let Some(code) = &self.code else {
+                log::info!("airplay: {describe}: it asks for the code it shows");
+                return Err(Error::NeedsPin);
+            };
+            let answer = challenge.answer(&request.method, &request.uri, code);
+            response = self.send(&request.header("Authorization", answer))?;
+            if asks_for_code(&response).is_some() {
+                log::info!("airplay: {describe}: it shows another code now");
+                return Err(Error::NeedsPin);
+            }
+        }
         match response.status() {
             200..=299 => Ok(response),
             status => Err(Error::Status {
@@ -321,8 +342,18 @@ impl Connection {
         let m4 = self.pairing("/pair-setup", 3, setup.m3(&m2)?)?;
         setup.m4(&m4)?;
         let m6 = self.pairing("/pair-setup", 3, setup.m5()?)?;
-        setup.m6(&m6)
+        Ok(setup.m6(&m6)?.with_code(pin))
     }
+}
+
+/// What `response` asks for, if it's 401 asking for a code by Digest.
+fn asks_for_code(response: &Response) -> Option<Challenge> {
+    if response.status() != 401 {
+        return None;
+    }
+    response
+        .header("WWW-Authenticate")
+        .and_then(Challenge::parse)
 }
 
 /// A pairing request answered `403 Forbidden`: the receiver lets only
