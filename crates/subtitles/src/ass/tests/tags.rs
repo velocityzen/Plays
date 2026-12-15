@@ -716,6 +716,36 @@ fn a_move_goes_from_one_point_to_the_other_as_the_line_shows() {
 }
 
 #[test]
+fn a_point_is_read_no_further_than_an_i32_goes() {
+    let script = script();
+    let styled = |source| line(&script, "Default", [0; 3], source).styled.unwrap();
+    let (most, least) = (i32::MAX as f32, i32::MIN as f32);
+    assert_eq!(styled(r"{\pos(3e38,-1e39)}x").position, Some((most, least)));
+    assert_eq!(styled(r"{\org(-3e38,5)}x").origin, Some((least, 5.0)));
+    assert_eq!(styled(r"{\pos(2.5,-7e3)}x").position, Some((2.5, -7000.0)));
+    let moving = r"{\move(3e38,0,0,-3e38)}x";
+    assert_eq!(position_at(&script, moving, 0), Some((most, 0.0)));
+    assert_eq!(position_at(&script, moving, 1000), Some((0.0, least)));
+}
+
+#[test]
+fn a_slant_is_a_thousand_at_most_either_way() {
+    let script = script();
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"a{\fax3e38\fay-1e4}b{\fax-2e3\fay999.5}c",
+    );
+    let slants: Vec<[f32; 2]> = text
+        .spans
+        .iter()
+        .map(|span| span.look.unwrap().turn.slant)
+        .collect();
+    assert_eq!(slants, [[0.0; 2], [1000.0, -1000.0], [-1000.0, 999.5]]);
+}
+
+#[test]
 fn fades_fade_the_whole_line_in_and_out_as_it_shows() {
     let script = script();
     let fade = r"x{\fad(100,200)}y";

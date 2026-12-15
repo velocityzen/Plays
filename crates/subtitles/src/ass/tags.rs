@@ -55,6 +55,14 @@ fn float(arg: &str) -> f32 {
     double(arg).clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
 }
 
+/// A point's number, as libass reads a tag's, no further than an i32
+/// goes, as libass reads a rectangle's and a drawing's: a point further
+/// is off any picture all the same, and one near the most an f32 holds
+/// would be past it once scaled to the picture.
+fn coordinate(arg: &str) -> f32 {
+    double(arg).clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as f32
+}
+
 /// A number as libass reads a tag's, as a double.
 fn double(arg: &str) -> f64 {
     let arg = arg.trim_start();
@@ -1241,7 +1249,7 @@ fn aligned(style: &Style, name: &str, arg: Option<&str>) -> u8 {
 /// `(x,y)`.
 fn point(args: Args) -> Option<(f32, f32)> {
     match args.all() {
-        (2, [x, y, ..]) => Some((float(x), float(y))),
+        (2, [x, y, ..]) => Some((coordinate(x), coordinate(y))),
         _ => None,
     }
 }
@@ -1258,8 +1266,8 @@ fn moving(args: Args) -> Option<Position> {
         _ => return None,
     };
     Some(Position::Moving {
-        from: (float(x1), float(y1)),
-        to: (float(x2), float(y2)),
+        from: (coordinate(x1), coordinate(y1)),
+        to: (coordinate(x2), coordinate(y2)),
         times,
     })
 }
@@ -1316,8 +1324,10 @@ fn change(name: &str, args: Args) -> Option<Change> {
         "frx" => Change::Turn(0, number),
         "fry" => Change::Turn(1, number),
         "frz" | "fr" => Change::Turn(2, number),
-        "fax" => Change::Slant(0, number),
-        "fay" => Change::Slant(1, number),
+        // A thousand at most either way, as a stretch is: slanted
+        // further, a line is as flat.
+        "fax" => Change::Slant(0, number.map(|slant| slant.clamp(-1e3, 1e3))),
+        "fay" => Change::Slant(1, number.map(|slant| slant.clamp(-1e3, 1e3))),
         "shad" => Change::Shadow(Axes::Both, number),
         "xshad" => Change::Shadow(Axes::Across, number),
         "yshad" => Change::Shadow(Axes::Down, number),
