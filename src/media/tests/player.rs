@@ -75,10 +75,13 @@ fn waited_till(player: &Player, mut done: impl FnMut(&Player) -> bool) {
 }
 
 /// Play `player` on, its time a step of `by` on at a time once it has
-/// what's due in it (`caught_up`), till `done`, or for 10 seconds of its
+/// what's due in it (`caught_up`) and its decoder has looked again at all
+/// it has to do (`looked_again`), till `done`, or for 10 seconds of its
 /// time at most: whether it was done. `done` looks at it before each
 /// step, with the sound heard in the step before, a frame at a time, as
-/// `mixer` mixed it as it was heard, if it plays to one.
+/// `mixer` mixed it as it was heard, if it plays to one. Stepped on in
+/// the middle of a packet, past its slowing, the decoder would take the
+/// step as what decoding the packet took (`rests_after`).
 fn play_on(
     player: &mut Player,
     mixer: Option<&Mixer>,
@@ -101,6 +104,7 @@ fn play_on(
             mixer.mix(&mut buffer, 0.0, time.now());
             heard = frames;
         }
+        looked_again(player);
         time.step(by);
     }
     false
@@ -3010,6 +3014,41 @@ fn paused_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_wak
     player.shared.open_when_rung(gate);
     rested(&mut player);
     assert_eq!(frame_number(&player), Some(at));
+}
+
+#[test]
+fn played_on_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_waking_is_quick() {
+    // Its one keyframe a hundred frames back, each packet on to where it
+    // lands taking two milliseconds of its time to decode: waking it
+    // there takes some, under half what the frames it queues last.
+    let path = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(path), None, stepped(false, false));
+    player.shared.rest_after(REST, Duration::from_secs(60));
+    player.shared.wake_within(Duration::from_secs(1));
+    player.shared.slow_decoding(2 * TAKING_STEP);
+    shown_till_landed(&mut player);
+    player.seek(4.0);
+    shown_till_landed(&mut player);
+    // A frame queued past the one shown, to play on to while it's held.
+    let shown = player.frame_pts().unwrap();
+    let ahead = ticked_on(&mut player, Duration::from_secs(1), |player| {
+        player.shared.queued_until() > Some(shown)
+    });
+    assert!(ahead, "nothing queued past {shown}");
+    // Held in the middle of the next packet it decodes, past its slowing,
+    // the packets after it decoded at once; let on once it's rung.
+    looked_again(&mut player);
+    let gate = Arc::new(Gate::default());
+    player.shared.hold_decoding(gate.clone());
+    time_of(&player).step(2 * TAKING_STEP);
+    gate.wait_reached(1);
+    player.shared.slow_decoding(Duration::ZERO);
+    player.shared.open_when_rung(gate);
+    // Played on a step as long as a rest, then paused.
+    player.play();
+    played_steps(&mut player, None, REST, 1);
+    player.pause();
+    rested(&mut player);
 }
 
 #[test]
