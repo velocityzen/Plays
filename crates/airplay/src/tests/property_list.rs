@@ -243,3 +243,19 @@ fn a_reference_past_the_objects_is_refused() {
 fn a_list_too_short_for_a_trailer_is_refused() {
     assert!(!Binary::fits(b"bplist00"));
 }
+
+#[test]
+fn a_text_list_shorter_than_plist_reads_to_tell_its_format_is_read() {
+    assert_eq!(read(b"()"), Some(Value::Array(Vec::new())));
+    assert_eq!(read(b"{}"), Some(Value::Dictionary(Dictionary::new())));
+    let one = Value::Array(vec![Value::String("a".into())]);
+    assert_eq!(read(b"(a)"), Some(one));
+    assert_eq!(read(b"a"), Some(Value::String("a".into())));
+}
+
+#[test]
+fn a_short_list_that_isnt_one_is_refused() {
+    for bytes in [&b""[..], b"(", b"(a", b")", b"{a}"] {
+        assert_eq!(read(bytes), None, "{:?}", String::from_utf8_lossy(bytes));
+    }
+}

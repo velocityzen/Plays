@@ -15,6 +15,9 @@ pub(crate) const MOST_BYTES: usize = 64 * 1024;
 pub(crate) const MOST_VALUES: usize = 10_000;
 /// How deep arrays and dictionaries nest in one at most.
 pub(crate) const MOST_DEPTH: usize = 32;
+/// How many bytes plist reads first to tell a list's format: it reads a
+/// shorter one, which only OpenStep's text can be, with spaces after it.
+const FORMAT_BYTES: usize = 8;
 
 /// `bytes` as a property list dictionary, if they're one within the
 /// limits.
@@ -27,6 +30,13 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Value> {
     if bytes.len() > MOST_BYTES || bytes.starts_with(b"bplist00") && !Binary::fits(bytes) {
         return None;
     }
+    let padded;
+    let bytes = if bytes.len() < FORMAT_BYTES {
+        padded = [bytes, &[b' '; FORMAT_BYTES]].concat();
+        &padded[..]
+    } else {
+        bytes
+    };
     let value = Value::from_reader(Cursor::new(bytes)).ok()?;
     if fits(&value) {
         Some(value)
