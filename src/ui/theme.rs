@@ -532,11 +532,12 @@ pub mod layout {
     /// Where the macOS traffic lights go in the other windows without a
     /// title bar: Settings, About and the gallery.
     pub const TRAFFIC_LIGHTS: Point<Pixels> = point(px(14.), px(14.));
-    /// Where they go in player windows: their circles, which AppKit draws a
-    /// point under their buttons' tops, as far in from the window's top
-    /// and left as the ✕ of a block's close button is from its top and
-    /// right.
-    pub const PLAYER_TRAFFIC_LIGHTS: Point<Pixels> = point(px(18.), px(17.));
+    /// Where they go in player windows: as far in from the left as in the
+    /// other windows, and level with the buttons of the block's header
+    /// beside them. AppKit draws each light 14 across, at its button's top
+    /// left, so their middles are 22 down, as the middles of the header's
+    /// buttons are, which are 8 from the top and 28 high.
+    pub const PLAYER_TRAFFIC_LIGHTS: Point<Pixels> = point(TRAFFIC_LIGHTS.x, px(15.));
     /// The room a block's header leaves on its left under a player window's
     /// traffic lights: the 60 AppKit draws the three across, from where
     /// they go, and a little after them.

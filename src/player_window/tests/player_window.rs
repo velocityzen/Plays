@@ -1,17 +1,14 @@
 //! A player window's blocks as Settings change, and where its traffic
 //! lights go.
 
-use std::f32::consts::FRAC_1_SQRT_2;
-
-use gpui::{Bounds, Entity, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Entity, TestAppContext, VisualTestContext, px};
 
 use super::open;
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Deblocking, Save, Settings, Upscaling, VideoFit};
 use crate::testing::{self, find};
-use crate::ui::theme::controls;
-use crate::ui::theme::layout::WINDOW_SIZE;
+use crate::ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_SIZE};
 
 fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
@@ -203,7 +200,7 @@ fn blocks_scale_up_again_as_settings_say_once_that_changes(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn the_traffic_lights_are_as_far_in_from_the_top_left_as_a_blocks_close_button_from_the_top_right(
+fn the_traffic_lights_are_level_with_a_blocks_buttons_and_as_far_in_as_in_other_windows(
     cx: &mut TestAppContext,
 ) {
     let (window, mut cx) = testing::start(cx);
@@ -212,35 +209,29 @@ fn the_traffic_lights_are_as_far_in_from_the_top_left_as_a_blocks_close_button_f
     let lights = (options.titlebar)
         .and_then(|titlebar| titlebar.traffic_light_position)
         .expect("traffic lights placed");
-    // AppKit draws each circle a point under its button's top.
-    let circles = lights + point(px(0.), px(1.));
-    // From the block's corner, which is the window's but on Linux, where
-    // the toolbar is over it.
+    // AppKit draws each light 14 across, at its button's top left.
+    let middle = lights.y + px(14.) / 2.;
+    // From the block's top, which is the window's but on Linux, where the
+    // toolbar is over it.
     let block = find(&mut cx, "block-0");
-    let close = find(&mut cx, "close");
-    // The ✕ in the close button's icon: close.svg's cross, 16 of its 24
-    // across and 3 thick, turned 45°, leaving the rest on its sides.
-    let icon = controls::ICON[1];
-    let margin = icon * ((24. - 19. * FRAC_1_SQRT_2) / 2. / 24.);
-    let inset = (close.size.height - icon) / 2. + margin;
-    let top = close.top() - block.top() + inset;
-    let right = block.right() - close.right() + inset;
-    // Where a line lands is rounded to the screen's pixels.
-    assert!(
-        (circles.y - top).abs() <= px(0.5),
-        "{circles:?}: from the top, as the ✕ is, {top:?}"
-    );
-    assert!(
-        (circles.x - right).abs() <= px(0.5),
-        "{circles:?}: from the left, as the ✕ is from the right, {right:?}"
-    );
-    // On macOS, where they are, what the block plays is named a little
-    // after them, the three 60 across as AppKit draws them.
-    if cfg!(target_os = "macos") {
-        let names = find(&mut cx, "block-names");
-        assert!(
-            names.left() - block.left() >= lights.x + px(60. + 6.),
-            "{names:?}"
+    for button in ["close", "maximize"] {
+        let at = find(&mut cx, button);
+        assert_eq!(
+            at.center().y - block.top(),
+            middle,
+            "level with the {button} button: {at:?}"
         );
+    }
+    assert_eq!(lights.x, TRAFFIC_LIGHTS.x, "as far in as in Settings");
+    // On macOS, where they are, what the block plays is named a little
+    // after them, the three 60 across as AppKit draws them. Full screen
+    // hides them, and the name goes back to the left.
+    if cfg!(target_os = "macos") {
+        let names = |cx: &mut VisualTestContext| find(cx, "block-names").left() - block.left();
+        let after = names(&mut cx);
+        assert!(after >= lights.x + px(60. + 6.), "{after:?}");
+        cx.update(|window, _| window.toggle_fullscreen());
+        let full_screen = names(&mut cx);
+        assert!(full_screen < lights.x, "{full_screen:?}");
     }
 }
