@@ -52,6 +52,32 @@ pub fn tone_map(rgb: [f32; 3], headroom: f32, peak: Option<f32>) -> [f32; 3] {
     rgb.map(|c| c * scale)
 }
 
+/// Give `frame` `nits` as its MaxCLL, the peak its video showed with or
+/// was mastered at, for `peak_nits` to find again: false where there's no
+/// memory for it.
+pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> bool {
+    // SAFETY: the side data FFmpeg makes for the frame is as big as asked,
+    // and this kind is `ContentLightLevel`.
+    unsafe {
+        let side = ffmpeg_next::ffi::av_frame_new_side_data(
+            frame.as_mut_ptr(),
+            ffmpeg_next::ffi::AVFrameSideDataType::AV_FRAME_DATA_CONTENT_LIGHT_LEVEL,
+            size_of::<sys::ContentLightLevel>(),
+        );
+        if side.is_null() || (*side).data.is_null() {
+            return false;
+        }
+        (*side)
+            .data
+            .cast::<sys::ContentLightLevel>()
+            .write(sys::ContentLightLevel {
+                max_cll: nits.round() as u32,
+                max_fall: 0,
+            });
+    }
+    true
+}
+
 /// The brightest `frame`'s video gets, in nits, as far as anything says.
 /// HLG is always as on its nominal display. PQ's HDR10 metadata says: the
 /// brightest pixel of the whole video (MaxCLL), or the peak of the display

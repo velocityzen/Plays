@@ -15,17 +15,16 @@ use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
 use super::Orientation;
-use super::decoder::layers::{self, Found, Layers};
 use super::decoder::{
-    best_video, convert_pixels, open_input, open_video, output_size, set_aspect, set_colors,
-    set_colorspace,
+    Threading, best_video, convert_pixels, open_input, open_video, output_size, set_aspect,
+    set_colors, set_colorspace, thread_count,
 };
 use super::dovi::{self, Reshaping};
-use super::enhancement::Composer;
 use super::hdr::{self, ToneMapper, Transfer};
-use super::picture::{Picture, rows};
+use super::picture::{self, Picture, rows};
 use super::raw::Developer;
 use super::source::Source;
+use enhancement::{Composer, Found, Layers};
 use ffmpeg_safe::Colors;
 
 #[cfg(target_os = "macos")]
@@ -285,8 +284,8 @@ impl Layer {
             .streams()
             .map(|s| (s.index(), s.parameters(), s.time_base(), s.avg_frame_rate()))
             .collect();
-        fn view((index, parameters, time_base, _): &StreamOf) -> layers::Stream<'_> {
-            layers::Stream {
+        fn view((index, parameters, time_base, _): &StreamOf) -> enhancement::Stream<'_> {
+            enhancement::Stream {
                 index: *index,
                 parameters,
                 time_base: *time_base,
@@ -299,11 +298,9 @@ impl Layer {
         } else {
             1.0 / 25.0
         };
-        let layers = Layers::of(
-            view(streams.iter().find(|s| s.0 == stream)?),
-            frame_duration,
-            &views,
-        )?;
+        let base = streams.iter().find(|s| s.0 == stream)?;
+        let threads = thread_count(&base.1, Threading::Playback, false);
+        let layers = Layers::of(view(base), frame_duration, &views, threads)?;
         let from = layers
             .stream
             .and_then(|index| streams.iter().find(|s| s.0 == index))
@@ -388,8 +385,7 @@ impl Reading<'_> {
 fn compose(base: &frame::Video, enhancement: &frame::Video) -> Option<frame::Video> {
     let composer = Composer::of(base).or_else(|| Composer::of(enhancement))?;
     let mut composed = frame::Video::empty();
-    composer
-        .compose(base, enhancement, &mut composed)
+    picture::in_pool(|| composer.compose(base, enhancement, &mut composed))
         .inspect_err(|err| log::warn!("a screenshot of the base layer: {err:#}"))
         .ok()?;
     Some(composed)

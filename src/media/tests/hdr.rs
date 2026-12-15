@@ -4,15 +4,6 @@ use ffmpeg::util::format::Pixel;
 use super::*;
 
 #[test]
-fn a_peak_attached_is_found_again() {
-    let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
-    frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
-    assert_eq!(peak_nits(&frame), None);
-    attach_peak(&mut frame, 812.4).unwrap();
-    assert_eq!(peak_nits(&frame), Some(812.0));
-}
-
-#[test]
 fn runs_over_rows_with_padding() {
     let mapper = ToneMapper::new(Transfer::Pq);
     let (width, height, stride) = (3, 200, 3 * 6 + 10);

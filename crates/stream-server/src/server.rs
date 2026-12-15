@@ -221,7 +221,8 @@ impl Server {
         crate::init();
         let stop = Arc::new(AtomicBool::new(false));
         let mut input = media::open(&request.source, Arc::clone(cancel))?;
-        let info = MediaInfo::read(&input, &request.source.location());
+        let mut info = MediaInfo::read(&input, &request.source.location());
+        info.find_enhancements(&mut input);
         let mut plan = plan::plan(&info, &request)?;
         let live = request.source.is_live() || info.duration.is_none();
         let segment = self.shared.segment;

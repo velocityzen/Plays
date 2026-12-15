@@ -46,7 +46,8 @@ pub use profile::{Bt2390, Fit, TONE_PARAMS, ToneCurve, ToneMapping, UNKNOWN_PEAK
 pub use shot::{GRADED_WHITE_NITS, MOST_TRIMS, SHOT_PARAMS, ShotCurve, ShotFit, Trim, fit};
 pub use tables::Tables;
 pub use tone::{
-    hdr10_plus_peak, peak_nits, plausible_peak, reinhard, scene_peak, tone_curve, tone_map,
+    attach_peak, hdr10_plus_peak, peak_nits, plausible_peak, reinhard, scene_peak, tone_curve,
+    tone_map,
 };
 
 /// HDR reference white (BT.2408), shown as SDR white.

@@ -31,7 +31,6 @@ mod decoders;
 mod demux;
 pub(super) mod fetch;
 mod hls;
-pub(super) mod layers;
 mod open;
 pub mod pool;
 mod prefetch;
@@ -65,7 +64,7 @@ pub(super) use open::{best_video, chapters, open_input};
 pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};
 pub use shared::{Shared, VideoFrame};
-pub(super) use video::open_video;
+pub(super) use video::{Threading, open_video, thread_count};
 
 use super::chapters::Chapter;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
@@ -430,8 +429,8 @@ impl StreamInfo {
     }
 
     /// As finding a video's enhancement layer takes it.
-    fn as_layer(&self) -> layers::Stream<'_> {
-        layers::Stream {
+    fn as_layer(&self) -> enhancement::Stream<'_> {
+        enhancement::Stream {
             index: self.index,
             parameters: &self.parameters,
             time_base: self.time_base,

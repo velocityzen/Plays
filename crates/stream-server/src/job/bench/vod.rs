@@ -80,7 +80,8 @@ fn bench_reencoding() {
         crate::init();
         let source = Source::File(path);
         let mut input = media::open(&source, Arc::default()).unwrap();
-        let info = MediaInfo::read(&input, &source.location());
+        let mut info = MediaInfo::read(&input, &source.location());
+        info.find_enhancements(&mut input);
         let profile = Profile {
             video: vec![to],
             hls: Some(Segments::Ts),

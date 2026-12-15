@@ -295,6 +295,7 @@ fn an_encoded_videos_codec_is_named_once_for_what_its_encoded_as() {
         hdr: None,
         bit_rate,
         fitted: None,
+        composed: false,
     };
     let key = |bit_rate| {
         let rate = Some((25_000, 1000));
@@ -368,6 +369,7 @@ fn encoded(encoder: &'static str, bit_rate: u64, hdr: Option<Hdr>) -> VideoPlan 
         hdr,
         bit_rate,
         fitted: None,
+        composed: false,
     }
 }
 

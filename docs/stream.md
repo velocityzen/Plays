@@ -148,6 +148,10 @@ in code. If a sample is missing, the tests skip it.
 - Dolby Vision in IPT (profiles 5, 10.0 and 20). Plays never sends it
   repackaged without its signaling. Plays reshapes it by its RPU into
   HDR10, or fits it to SDR
+- Dolby Vision 7 with a full enhancement layer, in one track or in two:
+  both layers composed, as the player composes them, then sent as HDR10
+  or fitted to SDR. A minimal enhancement layer adds nothing, so the base
+  layer goes alone
 - Dolby Vision 5, 8.1 and 8.4 repackaged as they are
   in fragmented MP4, as `dvh1`, or as `hvc1` and `SUPPLEMENTAL-CODECS`.
   Parameter sets that only the samples carry go into the record
@@ -161,6 +165,9 @@ These samples are too big to commit. They are in `ignore/`:
 
 - HEVC Main 10 HLG, 4K60, Dolby Vision 8.4, AAC (MOV)
 - HEVC 4K Dolby Vision 7 FEL: Matroska, MP4 with AC-3 5.1, and DTS 5.1
+- HEVC 4K Dolby Vision 7 FEL in one track, no sound: cast composed from
+  the middle, to an Apple TV 4K as HDR10, made 3.5 times as fast as it
+  plays, and to an Apple TV 3 fitted to SDR. Both play it
 - HEVC Dolby Vision 8.1, 3840×2014, no sound: repackaged as it is for an
   Apple TV 4K, and as HDR10 only. AVPlayer plays both
 - HEVC Dolby Vision 20 (MV-HEVC), 24 fps: its first view on VideoToolbox,

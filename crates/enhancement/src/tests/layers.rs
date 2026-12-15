@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::tests::{Layout, profile_7_media};
+use crate::testing::{Layout, profile_7_media};
 
 /// A configuration record of profile 7 with an RPU, the enhancement layer
 /// and the base layer as asked.
@@ -48,7 +48,7 @@ fn layers() -> Layers {
     let base = parameters(codec::Id::HEVC, None);
     let layer = parameters(codec::Id::HEVC, Some(record(true, false)));
     let streams = [stream(0, &base), stream(1, &layer)];
-    Layers::of(streams[0], 1.0 / 24.0, &streams).unwrap()
+    Layers::of(streams[0], 1.0 / 24.0, &streams, 2).unwrap()
 }
 
 /// A frame of nothing at `time`, as a decoder makes it.
@@ -70,12 +70,12 @@ fn finds_the_enhancement_layer_in_a_track_of_its_own_or_in_the_videos() {
     let avc_layer = parameters(codec::Id::H264, Some(record(true, false)));
 
     let streams = [stream(0, &base), stream(1, &other), stream(2, &layer)];
-    let found = Layers::of(streams[0], 1.0 / 24.0, &streams).unwrap();
+    let found = Layers::of(streams[0], 1.0 / 24.0, &streams, 2).unwrap();
     assert_eq!(found.stream, Some(2));
     assert!(found.split.is_none());
     assert_eq!(found.tolerance, 20, "half a frame, in milliseconds");
 
-    let found = Layers::of(stream(0, &both), 1.0 / 24.0, &[stream(0, &both)]).unwrap();
+    let found = Layers::of(stream(0, &both), 1.0 / 24.0, &[stream(0, &both)], 2).unwrap();
     assert_eq!(found.stream, None, "split out of the video's own track");
     assert!(found.split.is_some());
 
@@ -90,7 +90,7 @@ fn finds_the_enhancement_layer_in_a_track_of_its_own_or_in_the_videos() {
         ("itself", &layer, vec![stream(0, &layer)]),
     ] {
         assert!(
-            Layers::of(stream(0, base), 1.0 / 24.0, &streams).is_none(),
+            Layers::of(stream(0, base), 1.0 / 24.0, &streams, 2).is_none(),
             "{what}"
         );
     }
@@ -195,7 +195,7 @@ fn decodes_a_track_of_its_own_and_finds_each_frame_by_its_time() {
         time_base,
     };
     let base = stream(1, &base_parameters);
-    let layers = Layers::of(base, 0.1, &[layer, base]).unwrap();
+    let layers = Layers::of(base, 0.1, &[layer, base], 2).unwrap();
     assert_eq!(layers.stream, Some(0));
     finds_each_frame(layers, &packets);
 }
@@ -208,7 +208,7 @@ fn splits_the_enhancement_layer_out_of_the_videos_track() {
         parameters: &parameters,
         time_base,
     };
-    let layers = Layers::of(video, 0.1, &[video]).unwrap();
+    let layers = Layers::of(video, 0.1, &[video], 2).unwrap();
     assert!(layers.split.is_some());
     finds_each_frame(layers, &packets);
 }
@@ -221,7 +221,7 @@ fn a_track_with_no_enhancement_layer_in_it_splits_into_nothing() {
         parameters: &parameters,
         time_base,
     };
-    let mut layers = Layers::of(video, 0.1, &[video]).unwrap();
+    let mut layers = Layers::of(video, 0.1, &[video], 2).unwrap();
     for packet in &packets {
         layers.decode(packet);
     }
@@ -231,4 +231,96 @@ fn a_track_with_no_enhancement_layer_in_it_splits_into_nothing() {
     assert!(matches!(layers.take(0), Found::Missing));
     layers.reset();
     assert!(matches!(layers.take(0), Found::Later));
+}
+
+/// `packets` over again, `passes` times, each pass after the last: more
+/// frames than are kept ahead, each pass from the keyframe.
+fn passes(packets: &[Packet], passes: i64) -> Vec<Packet> {
+    let step = packets[1].pts().unwrap() - packets[0].pts().unwrap();
+    let span = step * packets.len() as i64;
+    (0..passes)
+        .flat_map(|pass| {
+            packets.iter().map(move |packet| {
+                let mut packet = packet.clone();
+                packet.set_pts(packet.pts().map(|pts| pts + pass * span));
+                packet.set_dts(packet.dts().map(|dts| dts + pass * span));
+                packet
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn holds_packets_to_decode_once_their_frames_are_asked_for() {
+    let base_parameters = parameters(codec::Id::HEVC, None);
+    for layout in [Layout::TwoTracks, Layout::OneTrack] {
+        let (packets, parameters, time_base) = packets(layout);
+        let video = Stream {
+            index: 0,
+            parameters: &parameters,
+            time_base,
+        };
+        let base = stream(1, &base_parameters);
+        let mut layers = match layout {
+            Layout::TwoTracks => Layers::of(base, 0.1, &[video, base], 2),
+            _ => Layers::of(video, 0.1, &[video], 2),
+        }
+        .unwrap();
+        // Read long before the base layer asks for any of them.
+        let held = passes(&packets, 4);
+        assert!(held.len() > MOST_AHEAD);
+        for packet in &held {
+            layers.hold(packet);
+        }
+        assert!(layers.frames.is_empty(), "{layout:?}: none decoded yet");
+        let times: Vec<i64> = held.iter().filter_map(Packet::pts).collect();
+        let (last, before) = times.split_last().unwrap();
+        for time in before {
+            assert!(
+                matches!(layers.take(*time), Found::Frame(_)),
+                "{layout:?}: the frame at {time}"
+            );
+            assert!(layers.frames.len() < MOST_AHEAD);
+        }
+        // The last comes out of the decoder only once it's told they end.
+        assert!(
+            matches!(layers.take(*last), Found::Later),
+            "{layout:?}: the last, before the end"
+        );
+        layers.finish();
+        assert!(matches!(layers.take(*last), Found::Frame(_)));
+        assert!(matches!(layers.take(last + 1000), Found::Missing));
+    }
+}
+
+#[test]
+fn holds_nothing_once_reset_or_where_the_layer_is_missing() {
+    let (read, parameters, time_base) = packets(Layout::OneTrack);
+    let video = Stream {
+        index: 0,
+        parameters: &parameters,
+        time_base,
+    };
+    let mut layers = Layers::of(video, 0.1, &[video], 2).unwrap();
+    for packet in &read {
+        layers.hold(packet);
+    }
+    layers.finish();
+    layers.reset();
+    assert!(layers.held.is_empty());
+    assert!(matches!(layers.take(read[0].pts().unwrap()), Found::Later));
+
+    let (read, parameters, time_base) = packets(Layout::Missing);
+    let video = Stream {
+        index: 0,
+        parameters: &parameters,
+        time_base,
+    };
+    let mut layers = Layers::of(video, 0.1, &[video], 2).unwrap();
+    for packet in &read {
+        layers.hold(packet);
+    }
+    assert!(layers.held.is_empty(), "nothing split out");
+    layers.finish();
+    assert!(matches!(layers.take(0), Found::Missing));
 }

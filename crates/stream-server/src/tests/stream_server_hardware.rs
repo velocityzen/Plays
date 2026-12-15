@@ -103,6 +103,103 @@ fn reshapes_dolby_visions_ipt_for_a_device() {
     }
 }
 
+/// Dolby Vision profile 7 whose enhancement layer adds to its base layer
+/// is cast composed, as the player shows it, where the base layer alone
+/// would be copied: in HDR10, its luma a quarter higher, give or take the
+/// enhancement layer's sixteenth, whether that's in a track of its own or
+/// the video's; in SDR, fitted by BT.2390, a good deal brighter than the
+/// base layer alone where that's near gray. (The picture's middle is a
+/// blue past PQ's peak, which fitting darkens alike either way.)
+#[test]
+fn casts_dolby_vision_profile_7_composed() {
+    use crate::Hdr;
+    use enhancement::testing::{Layout, pq_media, profile_7_media};
+
+    if !(encodes_here(VideoCodec::Hevc, true) && encodes_here(VideoCodec::H264, false)) {
+        return;
+    }
+    let server = server();
+    let apple_tv = Profile {
+        video: vec![VideoCodec::H264, VideoCodec::Hevc],
+        max_bit_depth: 10,
+        hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
+        ..hls(Segments::Fmp4)
+    };
+    // The middle of a frame's luma, in 10-bit codes.
+    let middle = |frame: &ffmpeg::frame::Video| {
+        let (data, stride) = ffmpeg_safe::plane(frame, 0).unwrap();
+        let at = stride * (frame.height() as usize / 2) + 2 * (frame.width() as usize / 2);
+        i32::from(u16::from_le_bytes([data[at], data[at + 1]]))
+    };
+    // Where an SDR frame is near gray: its chroma within 20 codes of none.
+    let grays = |frame: &ffmpeg::frame::Video| -> Vec<(usize, usize)> {
+        let (blue, blue_stride) = ffmpeg_safe::plane(frame, 1).unwrap();
+        let (red, red_stride) = ffmpeg_safe::plane(frame, 2).unwrap();
+        let (width, height) = (frame.width() as usize, frame.height() as usize);
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let none = |code: u8| code.abs_diff(128) <= 20;
+                none(blue[blue_stride * (y / 2) + x / 2]) && none(red[red_stride * (y / 2) + x / 2])
+            })
+            .collect()
+    };
+    // The mean of an SDR frame's luma at `at`, in 8-bit codes.
+    let mean = |frame: &ffmpeg::frame::Video, at: &[(usize, usize)]| {
+        let (data, stride) = ffmpeg_safe::plane(frame, 0).unwrap();
+        let sum: usize = at
+            .iter()
+            .map(|&(x, y)| usize::from(data[stride * y + x]))
+            .sum();
+        i32::try_from(sum / at.len()).unwrap()
+    };
+    for (profile, kind) in [
+        (apple_tv, Segments::Fmp4),
+        (hls(Segments::Ts), Segments::Ts),
+    ] {
+        let cast = |path| CastRequest {
+            tone: ::hdr::ToneMapping {
+                own: false,
+                ..::hdr::ToneMapping::default()
+            },
+            ..CastRequest::new(Source::File(path), profile.clone())
+        };
+        let alone = server.add(cast(pq_media()), LOCALHOST).unwrap();
+        assert!(!alone.plan().composes());
+        let alone = first_frame(&alone, kind);
+        let gray = match kind {
+            Segments::Fmp4 => Vec::new(),
+            Segments::Ts => grays(&alone),
+        };
+        assert!(
+            kind == Segments::Fmp4 || gray.len() > 1000,
+            "{} gray",
+            gray.len()
+        );
+        let luma = |frame: &ffmpeg::frame::Video| match kind {
+            Segments::Fmp4 => middle(frame),
+            Segments::Ts => mean(frame, &gray),
+        };
+        let base = luma(&alone);
+        for layout in [Layout::TwoTracks, Layout::OneTrack] {
+            let what = format!("{kind:?}, {layout:?}");
+            let composed = server
+                .add(cast(profile_7_media(layout)), LOCALHOST)
+                .unwrap();
+            assert!(composed.plan().composes(), "{what}: {:?}", composed.plan());
+            let raised = luma(&first_frame(&composed, kind)) - base;
+            let enough = match kind {
+                Segments::Fmp4 => 256 - 40..=256 + 40,
+                Segments::Ts => 48..=255,
+            };
+            assert!(
+                enough.contains(&raised),
+                "{what}: raised {raised} from {base}"
+            );
+        }
+    }
+}
+
 #[test]
 fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
     if !encodes_here(VideoCodec::H264, false) {

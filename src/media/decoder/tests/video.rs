@@ -1016,7 +1016,7 @@ fn played_faster_than_its_screen_refreshes_frames_filtered_are_each_queued() {
 #[test]
 fn played_faster_than_its_screen_refreshes_frames_composed_of_two_layers_are_each_queued() {
     // Dolby Vision profile 7, its enhancement layer in the video's track.
-    let path = crate::media::tests::profile_7_media(crate::media::tests::Layout::OneTrack);
+    let path = enhancement::testing::profile_7_media(enhancement::testing::Layout::OneTrack);
     let (stream, packets) = video(&path);
     let decoder = (VideoDecoder::new(&stream, None, false).unwrap())
         .with_layers(&stream, std::slice::from_ref(&stream));

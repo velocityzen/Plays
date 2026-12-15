@@ -8,7 +8,6 @@ pub mod clock;
 pub mod decoder;
 pub mod details;
 pub mod dovi;
-pub mod enhancement;
 mod external;
 pub mod filtering;
 pub mod fitting;

@@ -146,6 +146,15 @@ fn a_pq_videos_peak_is_the_lower_of_what_its_metadata_says() {
 }
 
 #[test]
+fn a_peak_attached_is_found_again() {
+    let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
+    frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    assert_eq!(peak_nits(&frame), None);
+    assert!(attach_peak(&mut frame, 812.4));
+    assert_eq!(peak_nits(&frame), Some(812.0));
+}
+
+#[test]
 fn hdr10_plus_lowers_a_pq_videos_peak_to_its_scenes() {
     let peak = |transfer, max_cll, maxscl| {
         let mut frame = frame_with(transfer, max_cll, None);

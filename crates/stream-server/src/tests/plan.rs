@@ -59,6 +59,7 @@ pub(super) fn with_pictures(codec: VideoCodec) -> MediaInfo {
         dolby_vision: None,
         picture: false,
         layer_only: false,
+        enhanced: false,
         own: Adjustments::default(),
         container_aspect: false,
         interlaced: false,
@@ -243,6 +244,64 @@ fn repackages_dolby_vision_as_it_is_where_hls_names_it() {
             "{copied:?}"
         );
         assert_eq!(copied.shown_hdr(&media), Some(shown));
+    }
+}
+
+/// Profile 7 whose enhancement layer adds to its base layer is composed,
+/// HDR10 for a device that shows that, fitted to SDR for one that doesn't,
+/// and never copied as its base layer alone; where
+/// there's no encoder for it, it goes as its base layer, as a player
+/// without Dolby Vision shows it.
+#[test]
+fn composes_a_full_enhancement_layer_where_it_can() {
+    use crate::testing::encodes_here;
+
+    let mut media = dolby_vision_media(7, Some(Hdr::Hdr10), false);
+    if let StreamKind::Video(video) = &mut media.streams[0].kind {
+        video.enhanced = true;
+    }
+    let sdr = Profile {
+        hls: Some(Segments::Ts),
+        ..Profile::default()
+    };
+    for (profile, hdr, ten_bit) in [(apple_tv_4k(), Some(Hdr::Hdr10), true), (sdr, None, false)] {
+        let request = CastRequest::new(Source::File("film.mkv".into()), profile.clone());
+        let planned = plan(&media, &request).unwrap();
+        let codec = if ten_bit {
+            VideoCodec::Hevc
+        } else {
+            VideoCodec::H264
+        };
+        if !encodes_here(codec, ten_bit) {
+            let copied = profile.hls == Some(Segments::Fmp4);
+            assert_eq!(
+                matches!(
+                    planned.video,
+                    Some(VideoPlan::Copy {
+                        dolby_vision: false,
+                        ..
+                    })
+                ),
+                copied,
+                "{profile:?}: {planned:?}"
+            );
+            continue;
+        }
+        assert!(
+            matches!(
+                planned.video,
+                Some(VideoPlan::Encode { hdr: planned_hdr, composed: true, .. }) if planned_hdr == hdr
+            ),
+            "{profile:?}: {planned:?}"
+        );
+        assert!(planned.composes());
+        assert!(
+            planned
+                .describe()
+                .ends_with(", Dolby Vision's layers composed"),
+            "{}",
+            planned.describe()
+        );
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::yuv::tests::stored_bottom_up;
+use crate::testing::{pq_media, rpu_nal};
 use ::hdr::testing::{attach_hdr10, attach_rpu};
 
 /// A profile 7 RPU, as ffprobe prints a Blu-ray's but plainer: 10-bit
@@ -464,6 +464,31 @@ fn composing_adds_the_residual_to_the_mapped_base_layer() {
 }
 
 #[test]
+fn a_minimal_enhancement_layer_adds_nothing_where_a_full_one_does() {
+    assert!(composer().adds(), "a sixteenth of each code's way from 512");
+    // A minimal one, as a Blu-ray's RPU has it: no offset, a maximum of 1,
+    // no slope and no dead zone.
+    let (header, mut mapping, color) = profile7();
+    mapping.nlq = [sys::NlqParams {
+        nlq_offset: 0,
+        vdr_in_max: 1 << 23,
+        linear_deadzone_slope: 0,
+        linear_deadzone_threshold: 0,
+    }; 3];
+    let minimal = Composer::new(&header, &mapping, &color).unwrap();
+    assert!(!minimal.adds());
+    let base = frame(Pixel::YUV420P10LE, (8, 4), |c, x, _| {
+        [400, 500, 600][c] + x as u16
+    });
+    let mut out = frame::Video::empty();
+    for code in [0, 512, 1023] {
+        let layer = frame(Pixel::YUV420P10LE, (8, 4), |_, _, _| code);
+        minimal.compose(&base, &layer, &mut out).unwrap();
+        assert_eq!(codes(&out), codes(&base), "the base layer, under {code}");
+    }
+}
+
+#[test]
 fn an_enhancement_layer_as_big_as_the_base_layer_goes_sample_for_sample() {
     let composer = composer();
     let base = frame(Pixel::YUV420P10LE, (8, 4), |_, _, _| 400);
@@ -484,9 +509,26 @@ fn refuses_a_layer_stored_bottom_up() {
     let flat = || frame(Pixel::YUV420P10LE, (8, 4), |_, _, _| 512);
     let mut out = frame::Video::empty();
     assert!(composer.compose(&flat(), &flat(), &mut out).is_ok());
-    let flipped = stored_bottom_up(flat(), 1);
+    let flipped = bottom_up(flat());
     assert!(composer.compose(&flipped, &flat(), &mut out).is_err());
     assert!(composer.compose(&flat(), &flipped, &mut out).is_err());
+}
+
+/// `frame` stored bottom up: each plane pointed at its last row and read
+/// backwards, as a decoder flipping it does.
+fn bottom_up(mut frame: frame::Video) -> frame::Video {
+    // SAFETY: the frame is ours, and FFmpeg frees its buffers, not where
+    // its planes start.
+    unsafe {
+        let raw = frame.as_mut_ptr();
+        for index in 0..3 {
+            let rows = if index == 0 { 4 } else { 2 };
+            let linesize = (*raw).linesize[index];
+            (*raw).data[index] = (*raw).data[index].offset((linesize * (rows - 1)) as isize);
+            (*raw).linesize[index] = -linesize;
+        }
+    }
+    frame
 }
 
 #[test]
@@ -756,218 +798,9 @@ fn a_frames_composing_is_the_last_ones_where_its_rpu_says_the_same() {
     assert!(composing.of(&with(&mapping, None)).is_none());
 }
 
-/// Bits written most significant first, as an RPU's are.
-#[derive(Default)]
-pub(crate) struct Bits {
-    bytes: Vec<u8>,
-    /// Bits taken in the last byte, 0 when it's full or there's none.
-    used: u32,
-}
-
-impl Bits {
-    pub(crate) fn put(&mut self, value: u64, bits: u32) {
-        for bit in (0..bits).rev() {
-            if self.used == 0 {
-                self.bytes.push(0);
-            }
-            let last = self.bytes.last_mut().unwrap();
-            *last |= (((value >> bit) & 1) as u8) << (7 - self.used);
-            self.used = (self.used + 1) % 8;
-        }
-    }
-
-    /// Exp-Golomb, unsigned.
-    pub(crate) fn ue(&mut self, value: u64) {
-        let coded = value + 1;
-        let bits = u64::BITS - coded.leading_zeros();
-        self.put(0, bits - 1);
-        self.put(coded, bits);
-    }
-
-    /// Exp-Golomb, signed.
-    fn se(&mut self, value: i64) {
-        let magnitude = value.unsigned_abs();
-        self.ue(if value > 0 {
-            2 * magnitude - 1
-        } else {
-            2 * magnitude
-        });
-    }
-
-    /// A coefficient with `DENOM` bits of fraction: its whole part,
-    /// rounded down, Exp-Golomb, then the fraction. Only a signed one is
-    /// under 0.
-    pub(crate) fn coefficient(&mut self, value: i64, signed: bool) {
-        let whole = value >> DENOM;
-        if signed {
-            self.se(whole);
-        } else {
-            self.ue(whole.try_into().unwrap());
-        }
-        self.put((value & ((1 << DENOM) - 1)).cast_unsigned(), DENOM);
-    }
-
-    fn align(&mut self) {
-        if self.used > 0 {
-            self.put(0, 8 - self.used);
-        }
-    }
-}
-
-/// The bits of fraction a test RPU's coefficients have.
-pub(crate) const DENOM: u32 = 23;
-
-/// CRC-32/MPEG-2, which an RPU ends with.
-fn crc32(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(u32::MAX, |mut crc, &byte| {
-        crc ^= u32::from(byte) << 24;
-        for _ in 0..8 {
-            crc = if crc & 0x8000_0000 == 0 {
-                crc << 1
-            } else {
-                (crc << 1) ^ 0x04c1_1db7
-            };
-        }
-        crc
-    })
-}
-
-/// A Dolby Vision profile 7 RPU as an encoder writes it, an HEVC NAL unit
-/// of type 62: 10-bit layers, luma raised by a quarter, chroma as it is,
-/// and from the enhancement layer about a sixteenth of each code's way from
-/// 512, mastered on a display whose peak is `source_max_pq`.
-pub(crate) fn rpu_nal(source_max_pq: u16) -> Vec<u8> {
-    let mut bits = Bits::default();
-    // The header: type 2, format 18, profile 1, level 0, then the sequence:
-    // fixed point, normalized, limited range, 10-bit layers, 12-bit master.
-    bits.put(2, 6);
-    bits.put(18, 11);
-    bits.put(1, 4);
-    bits.put(0, 4);
-    for (value, width) in [(1, 1), (0, 1), (0, 2)] {
-        bits.put(value, width);
-    }
-    bits.ue(u64::from(DENOM));
-    bits.put(1, 2);
-    bits.put(0, 1);
-    for depth in [10, 10, 12] {
-        bits.ue(depth - 8);
-    }
-    // No filters, no compression, a residual; metadata, all of it anew.
-    for (value, width) in [(0, 1), (0, 3), (0, 1), (0, 1), (1, 1), (0, 1)] {
-        bits.put(value, width);
-    }
-    // Mapping 0, in Y'CbCr 4:2:0: each component one piece over all codes.
-    for _ in 0..3 {
-        bits.ue(0);
-    }
-    for _ in 0..3 {
-        bits.ue(0);
-        bits.put(0, 10);
-        bits.put(1023, 10);
-    }
-    // Dequantized linearly with a dead zone, over all codes, in one
-    // partition.
-    bits.put(0, 3);
-    bits.put(0, 10);
-    bits.put(1023, 10);
-    bits.ue(0);
-    bits.ue(0);
-    // First-order polynomials, not interpolated: a quarter and x for
-    // luma, x for chroma.
-    for constant in [1 << (DENOM - 2), 0, 0] {
-        bits.ue(0);
-        bits.ue(0);
-        bits.put(0, 1);
-        bits.coefficient(constant, true);
-        bits.coefficient(1 << DENOM, true);
-    }
-    // Around 512, a sixteenth of a 10-bit code a code, at most an eighth
-    // of the range, no dead zone.
-    for _ in 0..3 {
-        bits.put(512, 10);
-        for coefficient in [1 << (DENOM - 3), 1 << (DENOM - 14), 0] {
-            bits.coefficient(coefficient, false);
-        }
-    }
-    // Display management: ids, no scene cut, BT.2020's matrices, PQ.
-    bits.ue(0);
-    bits.ue(0);
-    bits.ue(0);
-    for value in [
-        9575u64, 0, 13802, 9575, 0xfe9c, 0xfaa8, 9575, 17610, 0, // Y'CbCr to RGB
-    ] {
-        bits.put(value, 16);
-    }
-    for _ in 0..3 {
-        bits.put(0, 32);
-    }
-    for value in [7222u64, 8771, 390, 2654, 12430, 1300, 0, 422, 15962] {
-        bits.put(value, 16);
-    }
-    bits.put(65535, 16);
-    bits.put(0, 16);
-    bits.put(0, 16);
-    bits.put(0, 32);
-    bits.put(12, 5);
-    bits.put(0, 2);
-    bits.put(0, 2);
-    bits.put(0, 2);
-    bits.put(62, 12);
-    bits.put(u64::from(source_max_pq), 12);
-    bits.put(42, 10);
-    // No extension blocks.
-    bits.ue(0);
-    rpu_unit(bits)
-}
-
-/// An RPU, `bits` but its end, as an HEVC NAL unit of type 62.
-pub(crate) fn rpu_unit(mut bits: Bits) -> Vec<u8> {
-    bits.align();
-    let crc = crc32(&bits.bytes);
-    let mut payload = vec![0x19];
-    payload.extend(bits.bytes);
-    payload.extend(crc.to_be_bytes());
-    payload.push(0x80);
-    // A NAL unit's header, then its payload with emulation prevention.
-    let mut nal = vec![62 << 1, 1];
-    let mut zeros = 0;
-    for byte in payload {
-        if zeros == 2 && byte <= 3 {
-            nal.push(3);
-            zeros = 0;
-        }
-        nal.push(byte);
-        zeros = if byte == 0 { zeros + 1 } else { 0 };
-    }
-    nal
-}
-
-#[test]
-fn writes_bits_as_an_rpu_has_them() {
-    let mut bits = Bits::default();
-    bits.put(0b101, 3);
-    bits.ue(0);
-    bits.ue(4);
-    bits.se(-2);
-    bits.align();
-    // 101, 1, 00101, 00101, then nothing to the byte.
-    assert_eq!(bits.bytes, [0b1011_0010, 0b1001_0100]);
-    let mut bits = Bits::default();
-    bits.coefficient(3 << (DENOM - 1), true);
-    // 1.5: a whole 1, se 010, then a half in 23 bits.
-    assert_eq!(bits.bytes, [0b0101_0000, 0, 0, 0]);
-    assert_eq!(bits.used, 26 % 8);
-    let mut bits = Bits::default();
-    bits.coefficient(-(1 << (DENOM - 1)), true);
-    // -0.5: a whole -1, se 011, then a half.
-    assert_eq!(bits.bytes, [0b0111_0000, 0, 0, 0]);
-    assert_eq!(crc32(b"123456789"), 0x0376_e6e7, "CRC-32/MPEG-2's check");
-}
-
 #[test]
 fn ffmpeg_reads_a_written_rpu_with_the_frame_it_comes_with() {
-    let path = crate::media::tests::pq_media();
+    let path = pq_media();
     let mut input = ffmpeg_safe::input_file(&path).unwrap();
     let parameters = input.stream(0).unwrap().parameters();
     let mut decoder = ffmpeg::codec::Context::from_parameters(parameters)

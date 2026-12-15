@@ -1,10 +1,10 @@
-//! Dolby Vision profile 7's enhancement layer (`media::enhancement`),
-//! decoded beside the base layer and paired with its frames by time. In
-//! the base layer's own track (Blu-ray remuxes), its NAL units come in the
-//! same packets, and FFmpeg's `dovi_split` takes them out; in a track of
-//! its own (a Blu-ray's transport stream, MP4), its packets come in the
-//! video's queue, in the base layer's time base (`demux`). Screenshots
-//! decode it with theirs (`still`).
+//! The enhancement layer, decoded beside the base layer and paired with its
+//! frames by time. In the base layer's own track (Blu-ray remuxes), its NAL
+//! units come in the same packets, and FFmpeg's `dovi_split` takes them
+//! out; in a track of its own (a Blu-ray's transport stream, MP4), its
+//! packets are the caller's to give it, in the base layer's time base. It
+//! decodes in software: it's no bigger than the base layer, and often a
+//! quarter of it.
 
 use std::collections::VecDeque;
 use std::ptr;
@@ -14,21 +14,26 @@ use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::{Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
 
-use super::video::open_video;
+use decoders::Opening;
 use ffmpeg_safe::DolbyVision;
 
 /// Enhancement layer frames kept ahead of the base layer's, at most.
 const MOST_AHEAD: usize = 32;
 
-pub(in crate::media) struct Layers {
+pub struct Layers {
     /// The enhancement layer's own stream, when it isn't in the base
     /// layer's.
-    pub(in crate::media) stream: Option<usize>,
+    pub stream: Option<usize>,
     split: Option<Split>,
     decoder: ffmpeg::decoder::Video,
     decoded: frame::Video,
     /// Decoded, oldest first.
     frames: VecDeque<frame::Video>,
+    /// Its packets kept to decode once their frames are asked for, oldest
+    /// first.
+    held: VecDeque<Packet>,
+    /// Told that its packets end, with some still held.
+    ending: bool,
     /// How far apart two frames can be and be of one picture, in the base
     /// layer's time base: half a frame.
     tolerance: i64,
@@ -37,14 +42,14 @@ pub(in crate::media) struct Layers {
 
 /// What finding a video's enhancement layer takes of a stream.
 #[derive(Clone, Copy)]
-pub(in crate::media) struct Stream<'a> {
+pub struct Stream<'a> {
     pub index: usize,
     pub parameters: &'a codec::Parameters,
     pub time_base: Rational,
 }
 
 /// What became of the enhancement layer of a picture.
-pub(in crate::media) enum Found {
+pub enum Found {
     Frame(frame::Video),
     /// Not decoded yet.
     Later,
@@ -55,13 +60,14 @@ pub(in crate::media) enum Found {
 impl Layers {
     /// The enhancement layer of the video `base`, whose frames last
     /// `frame_duration` seconds, among `streams`, if it has one that can be
-    /// decoded.
-    pub(in crate::media) fn of(
+    /// decoded, on `threads` threads.
+    pub fn of(
         base: Stream,
         frame_duration: f64,
         streams: &[Stream],
+        threads: usize,
     ) -> Option<Self> {
-        Self::open(base, frame_duration, streams)
+        Self::open(base, frame_duration, streams, threads)
             .inspect_err(|err| {
                 log::warn!("Dolby Vision's enhancement layer: {err:#}; showing its base layer");
             })
@@ -69,7 +75,12 @@ impl Layers {
             .flatten()
     }
 
-    fn open(base: Stream, frame_duration: f64, streams: &[Stream]) -> Result<Option<Self>> {
+    fn open(
+        base: Stream,
+        frame_duration: f64,
+        streams: &[Stream],
+        threads: usize,
+    ) -> Result<Option<Self>> {
         if base.parameters.id() != codec::Id::HEVC {
             return Ok(None);
         }
@@ -90,7 +101,14 @@ impl Layers {
                 (Some(layer.index), None, layer.parameters.clone())
             }
         };
-        let (decoder, _) = open_video(&parameters, false)?;
+        let (decoder, _) = decoders::open(
+            &parameters,
+            Opening {
+                hardware: false,
+                threads: &|_| threads,
+                set_up: &|_| {},
+            },
+        )?;
         let tolerance = (frame_duration / 2.0 / f64::from(base.time_base)).max(1.0) as i64;
         log::info!(
             "decoding Dolby Vision's enhancement layer, {}",
@@ -106,6 +124,8 @@ impl Layers {
             decoder,
             decoded: frame::Video::empty(),
             frames: VecDeque::new(),
+            held: VecDeque::new(),
+            ending: false,
             tolerance,
             finished: false,
         }))
@@ -113,7 +133,7 @@ impl Layers {
 
     /// Decode what `packet` has of the enhancement layer: a packet of its
     /// own stream, or of the base layer's, to split it out of.
-    pub(in crate::media) fn decode(&mut self, packet: &Packet) {
+    pub fn decode(&mut self, packet: &Packet) {
         match &mut self.split {
             Some(split) => {
                 for packet in split.run(packet) {
@@ -121,6 +141,18 @@ impl Layers {
                 }
             }
             None => self.send(packet),
+        }
+    }
+
+    /// Keep what `packet` has of the enhancement layer, as `decode` takes
+    /// it, to decode only once a frame of it is asked for (`take`): for a
+    /// base layer whose frames come long after their packets are read, as
+    /// they do from a decoder on a thread of its own, past any number of
+    /// frames kept ahead.
+    pub fn hold(&mut self, packet: &Packet) {
+        match &mut self.split {
+            Some(split) => self.held.extend(split.run(packet)),
+            None => self.held.push_back(packet.clone()),
         }
     }
 
@@ -146,38 +178,55 @@ impl Layers {
     }
 
     /// The frame of the picture at `timestamp`, in the base layer's time
-    /// base. Those before it are of pictures not shown, and go.
-    pub(in crate::media) fn take(&mut self, timestamp: i64) -> Found {
-        while let Some(front) = self.frames.front() {
-            match front.timestamp() {
-                Some(time) if time > timestamp + self.tolerance => return Found::Missing,
-                Some(time) if time >= timestamp - self.tolerance => {
-                    return self.frames.pop_front().map_or(Found::Missing, Found::Frame);
-                }
-                _ => {
-                    self.frames.pop_front();
+    /// base, decoding what's held, a packet at a time, until it's there.
+    /// Those before it are of pictures not shown, and go.
+    pub fn take(&mut self, timestamp: i64) -> Found {
+        loop {
+            while let Some(front) = self.frames.front() {
+                match front.timestamp() {
+                    Some(time) if time > timestamp + self.tolerance => return Found::Missing,
+                    Some(time) if time >= timestamp - self.tolerance => {
+                        return self.frames.pop_front().map_or(Found::Missing, Found::Frame);
+                    }
+                    _ => {
+                        self.frames.pop_front();
+                    }
                 }
             }
-        }
-        if self.finished {
-            Found::Missing
-        } else {
-            Found::Later
+            if let Some(packet) = self.held.pop_front() {
+                self.send(&packet);
+            } else if self.ending && !self.finished {
+                self.end();
+            } else if self.finished {
+                return Found::Missing;
+            } else {
+                return Found::Later;
+            }
         }
     }
 
     /// After a seek.
-    pub(in crate::media) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.decoder.flush();
         if let Some(split) = &mut self.split {
             split.flush();
         }
         self.frames.clear();
+        self.held.clear();
+        self.ending = false;
         self.finished = false;
     }
 
-    /// At the end: decode what's left. `dovi_split` keeps nothing back.
-    pub(in crate::media) fn finish(&mut self) {
+    /// At the end: decode what's left, where it's held once it's asked
+    /// for. `dovi_split` keeps nothing back.
+    pub fn finish(&mut self) {
+        self.ending = true;
+        if self.held.is_empty() {
+            self.end();
+        }
+    }
+
+    fn end(&mut self) {
         let _ = self.decoder.send_eof();
         self.drain();
         self.finished = true;

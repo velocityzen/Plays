@@ -1,0 +1,38 @@
+[package]
+name = "enhancement"
+version = "0.1.0"
+edition = "2024"
+description = "Dolby Vision profile 7's enhancement layer, decoded beside its base layer and composed with it into the master it was cut from, as HDR10"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# `testing`: a profile 7 RPU written as an encoder writes it, and profile 7
+# files made of two HEVC videos, for other crates' tests.
+testing = []
+
+[dependencies]
+anyhow = { workspace = true }
+# The enhancement layer's decoder, opened as the base layer's are.
+decoders = { workspace = true }
+# The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
+ffmpeg-next = { workspace = true }
+# Frames' planes, their RPUs and side data, read soundly.
+ffmpeg-safe = { workspace = true }
+# The master's peak, and Dolby Vision's curve for each shot.
+hdr = { workspace = true }
+log = { workspace = true }
+# A frame's rows composed in parallel.
+rayon = { workspace = true }
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }
+
+[dev-dependencies]
+# HDR10's metadata and an RPU on frames.
+hdr = { workspace = true, features = ["testing"] }
+# The property tests.
+hegeltest = { workspace = true }

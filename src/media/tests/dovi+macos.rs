@@ -2,7 +2,7 @@ use super::*;
 
 /// `profile5`'s RPU as an encoder writes it, an HEVC NAL unit of type 62.
 fn profile5_rpu_unit() -> Vec<u8> {
-    use crate::media::enhancement::tests::{Bits, DENOM, rpu_unit};
+    use enhancement::testing::{Bits, DENOM, rpu_unit};
 
     let mut bits = Bits::default();
     // The header: type 2, format 18, profile 0, level 0, then the sequence:
@@ -130,7 +130,7 @@ fn profile_20_media() -> std::path::PathBuf {
 /// `from`'s video as Dolby Vision profile 20, each frame with
 /// `profile5_rpu_unit`, into `to`.
 fn as_profile_20(from: &std::path::Path, to: &std::path::Path) -> Result<(), ffmpeg::Error> {
-    use crate::media::tests::{appended, set_dovi_configuration, video_packets};
+    use enhancement::testing::{appended, set_dovi_configuration, video_packets};
     use ffmpeg::ffi;
 
     let (parameters, from_base, packets) = video_packets(from)?;

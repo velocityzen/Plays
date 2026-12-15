@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use decoders::{Decoder, Hardware, Opening, Setup, Threads};
+use enhancement::{Composing, Found, Layers};
 use ffmpeg::format::Pixel;
 use ffmpeg::{Discard, Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
@@ -18,15 +19,13 @@ use gpui::RenderImage;
 
 use super::convert::{Scaler, convert, output_size, set_aspect, set_colors};
 use super::demux::packet_time;
-use super::layers::{Found, Layers};
 use super::pool;
 use super::{Session, Shared, StreamInfo, VideoFrame, codec_name};
 use crate::media::clock::{Clock, Time};
-use crate::media::enhancement::Composing;
 use crate::media::filtering;
 use crate::media::frame_cache::{FrameCache, Keeper, Made};
 use crate::media::orientation::Orientation;
-use crate::media::picture::{Look, Picture};
+use crate::media::picture::{self, Look, Picture};
 use crate::media::raw::{Developed, Developer, ForGpu};
 
 #[path = "converting.rs"]
@@ -379,7 +378,11 @@ pub(super) fn setup_of(stream: &StreamInfo, threading: Threading) -> Setup {
 /// given to the software decoder in its place, even at the end (as frames
 /// are decoded on the GPU one at a time anyway). Any does on hardware that
 /// decodes a frame at a time, whose frames threads would hold back.
-fn thread_count(parameters: &codec::Parameters, threading: Threading, on_gpu: bool) -> usize {
+pub(in crate::media) fn thread_count(
+    parameters: &codec::Parameters,
+    threading: Threading,
+    on_gpu: bool,
+) -> usize {
     if threading == Threading::One
         || (on_gpu
             && ((decoders::ONE_AT_A_TIME && threading == Threading::Playback)
@@ -551,7 +554,8 @@ impl VideoDecoder {
     /// `stream` has one among `streams`.
     pub(super) fn with_layers(mut self, stream: &StreamInfo, streams: &[StreamInfo]) -> Self {
         let streams: Vec<_> = streams.iter().map(StreamInfo::as_layer).collect();
-        self.layers = Layers::of(stream.as_layer(), self.frame_duration, &streams);
+        let threads = thread_count(&stream.parameters, Threading::Playback, false);
+        self.layers = Layers::of(stream.as_layer(), self.frame_duration, &streams, threads);
         if self.layers.is_some()
             && self.decoder.hardware().is_some()
             && decoders::ONE_AT_A_TIME
@@ -1657,7 +1661,9 @@ impl Pictures {
             Some(composer) => composer,
             None => self.composing.of(enhancement)?,
         };
-        if let Err(err) = composer.compose(base, enhancement, &mut self.composed) {
+        // On the threads that convert pictures.
+        let composed = &mut self.composed;
+        if let Err(err) = picture::in_pool(|| composer.compose(base, enhancement, composed)) {
             if !std::mem::replace(&mut self.failed, true) {
                 log::warn!("{}: {err:#}; showing the base layer", session.name);
             }

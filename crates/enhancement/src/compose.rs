@@ -1,11 +1,9 @@
-//! Dolby Vision profile 7 (UHD Blu-ray): an HDR10 base layer, and an
-//! enhancement layer that brings it back to the 12-bit master it was cut
-//! from. Each frame's RPU maps the base layer's samples by curves (the
-//! ones `dovi` reshapes profile 5 by) and dequantizes the enhancement
-//! layer's into a residual added to them: the highlights past the base
-//! layer's peak, and the detail and precision it lost. A minimal
-//! enhancement layer (MEL) adds nothing; a full one (FEL) is what makes
-//! profile 7 more than HDR10.
+//! Profile 7's two layers composed. Each frame's RPU maps the base layer's
+//! samples by curves (the ones the `hdr` crate reshapes profile 5 by) and
+//! dequantizes the enhancement layer's into a residual added to them: the
+//! highlights past the base layer's peak, and the detail and precision it
+//! lost. A minimal enhancement layer (MEL) adds nothing; a full one (FEL)
+//! is what makes profile 7 more than HDR10.
 //!
 //! The math is ETSI GS CCM 001's composer (clause 5.4), in its integer
 //! arithmetic, with the enhancement layer brought to the base layer's size
@@ -28,7 +26,7 @@ use ffmpeg::util::format::Pixel;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
 
-use super::{hdr, picture};
+use crate::rows;
 
 /// Bits a composed sample has.
 const OUT_DEPTH: u32 = 10;
@@ -142,6 +140,16 @@ impl Composer {
         Some(composer)
     }
 
+    /// Whether its enhancement layer adds to the base layer: a full one
+    /// (FEL) does, and a minimal one's (MEL) residual is nothing for every
+    /// code.
+    pub fn adds(&self) -> bool {
+        self.residuals
+            .iter()
+            .flatten()
+            .any(|&residual| residual != 0)
+    }
+
     /// Whether it composes as `rpu` says, but for the peak.
     fn is_of(&self, rpu: &ffmpeg_safe::Rpu) -> bool {
         *self.made_of == (rpu.header.clone(), rpu.mapping.clone())
@@ -251,7 +259,7 @@ impl Composer {
             let layer = Codes::of(&el.0[c]);
             let (plane, stride) =
                 ffmpeg_safe::plane_mut(out, c).context("the frame made for it has no plane")?;
-            picture::in_rows_with(plane, stride, Rows::default, |rows, y, row| {
+            rows::in_rows_with(plane, stride, Rows::default, |rows, y, row| {
                 if upscale {
                     enhancement_row_upscaled(&layer, c > 0, y, width, rows);
                 } else {
@@ -358,7 +366,7 @@ impl Composer {
     /// by, but for Dolby Vision's curve for its shot, which it may still
     /// be tone mapped by: an RPU of that alone (`ShotCurve::attach`).
     fn tag(&self, base: &frame::Video, out: &mut frame::Video) -> Result<()> {
-        let shot_curve = hdr::ShotCurve::of(base);
+        let shot_curve = ::hdr::ShotCurve::of(base);
         // SAFETY: both frames are valid; the composed one's side data and
         // metadata are freed before the base layer's are copied over, which
         // FFmpeg merges into what's there, so none is kept from a frame
@@ -394,10 +402,16 @@ impl Composer {
                     ffi::av_frame_remove_side_data(out.as_mut_ptr(), kind);
                 }
             }
-            hdr::attach_peak(out, nits)?;
+            ensure!(
+                ::hdr::attach_peak(out, nits),
+                "no memory for a frame's peak"
+            );
         }
         if let Some(curve) = &shot_curve {
-            hdr::attach_shot_curve(out, curve)?;
+            ensure!(
+                curve.attach(out),
+                "no memory for a frame's Dolby Vision RPU"
+            );
         }
         Ok(())
     }
@@ -654,7 +668,7 @@ struct Codes {
 impl Codes {
     fn of(plane: &Plane) -> Self {
         Self {
-            codes: picture::rows(plane.width, plane.height, |y, out| plane.read(y, out)),
+            codes: rows::rows(plane.width, plane.height, |y, out| plane.read(y, out)),
             width: plane.width,
             height: plane.height,
         }
@@ -711,9 +725,9 @@ impl<'a> Planes<'a> {
 }
 
 #[cfg(test)]
-#[path = "tests/enhancement.rs"]
-pub(crate) mod tests;
+#[path = "tests/compose.rs"]
+mod tests;
 
 #[cfg(test)]
-#[path = "tests/enhancement_properties.rs"]
+#[path = "tests/compose_properties.rs"]
 mod properties;

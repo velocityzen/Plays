@@ -199,7 +199,8 @@ fn hdr_with_alpha_keeps_it_kept_or_tone_mapped() {
 #[test]
 fn a_screenshot_of_dolby_vision_profile_7_is_composed() {
     use crate::media::hdr::Transfer;
-    use crate::media::tests::{Layout, green, plain_green, profile_7_media};
+    use crate::media::tests::{green, plain_green};
+    use enhancement::testing::{Layout, profile_7_media};
 
     let plain = plain_green();
     for (layout, stream, composed) in [

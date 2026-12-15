@@ -7,9 +7,8 @@
 //! profiles 5 and 20 need more before they are HDR like the rest (`dovi`).
 
 use anyhow::{Result, ensure};
-use ffmpeg::{ffi, frame};
+use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
-use ffmpeg_safe::sys;
 
 pub use ::hdr::{
     SceneCurve, ShotCurve, ToneCurve, ToneMapper, ToneMapping, Transfer, encode, peak_nits,
@@ -126,26 +125,10 @@ pub fn attach_shot_curve(frame: &mut frame::Video, curve: &ShotCurve) -> Result<
 /// Give a frame read back from the GPU the peak its video showed with, as
 /// its MaxCLL, for `peak_nits` to find again.
 pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> Result<()> {
-    // SAFETY: the side data FFmpeg makes for the frame is as big as asked,
-    // and this kind is `ContentLightLevel`.
-    unsafe {
-        let side = ffi::av_frame_new_side_data(
-            frame.as_mut_ptr(),
-            ffi::AVFrameSideDataType::AV_FRAME_DATA_CONTENT_LIGHT_LEVEL,
-            size_of::<sys::ContentLightLevel>(),
-        );
-        ensure!(
-            !side.is_null() && !(*side).data.is_null(),
-            "no memory for a frame's peak"
-        );
-        (*side)
-            .data
-            .cast::<sys::ContentLightLevel>()
-            .write(sys::ContentLightLevel {
-                max_cll: nits.round() as u32,
-                max_fall: 0,
-            });
-    }
+    ensure!(
+        ::hdr::attach_peak(frame, nits),
+        "no memory for a frame's peak"
+    );
     Ok(())
 }
 

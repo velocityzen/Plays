@@ -49,6 +49,7 @@ socket2 = "0.6"
 url = "2.5.9"
 # The crates beside Plays that others use.
 decoders = { path = "crates/decoders" }
+enhancement = { path = "crates/enhancement" }
 ffmpeg-link = { path = "crates/ffmpeg-link" }
 ffmpeg-safe = { path = "crates/ffmpeg-safe" }
 filters = { path = "crates/filters" }
@@ -94,6 +95,8 @@ full_moon = { version = "3.1", default-features = false, features = ["lua54"] }
 hdr = { workspace = true }
 # Video decoded on the GPU, and the pool of its decoders.
 decoders = { workspace = true }
+# Dolby Vision profile 7's two layers composed, shared with the stream server.
+enhancement = { workspace = true }
 gpui = { workspace = true }
 # JPEG for screenshots; PNG goes straight through `png`, which can tag HDR.
 image = { workspace = true, features = ["jpeg"] }
@@ -288,6 +291,8 @@ plist = { workspace = true }
 hegeltest = { workspace = true }
 # Profile 5's RPU and HDR10's metadata on frames.
 hdr = { workspace = true, features = ["testing"] }
+# A written RPU, and profile 7 files.
+enhancement = { workspace = true, features = ["testing"] }
 # PGS tracks made from bytes.
 subtitles = { workspace = true, features = ["gpui", "testing"] }
 # Whether video can be re-encoded here, for the casting tests that do.

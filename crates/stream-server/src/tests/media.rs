@@ -306,6 +306,45 @@ fn reads_an_enhancement_layer_alone() {
     assert_eq!(media.first(Track::Video), Some(1));
 }
 
+/// Of profile 7, a video whose enhancement layer adds to it, in its own
+/// track or in a track of its own, is found so, and its file read from its
+/// start again; not one whose enhancement layer is missing, nor the layer
+/// itself, nor other video.
+#[test]
+fn finds_the_videos_an_enhancement_layer_adds_to() {
+    use enhancement::testing::{Layout, pq_media, profile_7_media};
+
+    crate::init();
+    let enhanced = |path: PathBuf| {
+        let mut input = ffmpeg_safe::input_file(&path).unwrap();
+        let mut media = MediaInfo::read(&input, &path.to_string_lossy());
+        let read = |media: &MediaInfo| -> Vec<(usize, bool)> {
+            (media.streams.iter())
+                .filter_map(|stream| match &stream.kind {
+                    StreamKind::Video(video) => Some((stream.index, video.enhanced)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(
+            read(&media).iter().all(|(_, enhanced)| !enhanced),
+            "not yet"
+        );
+        media.find_enhancements(&mut input);
+        let (_, packet) = input.packets().next().unwrap();
+        assert!(packet.pts().is_some_and(|pts| pts <= 0), "from the start");
+        read(&media)
+    };
+    assert_eq!(enhanced(profile_7_media(Layout::OneTrack)), [(0, true)]);
+    assert_eq!(
+        enhanced(profile_7_media(Layout::TwoTracks)),
+        [(0, false), (1, true)],
+        "the layer's track first"
+    );
+    assert_eq!(enhanced(profile_7_media(Layout::Missing)), [(0, false)]);
+    assert_eq!(enhanced(pq_media()), [(0, false)]);
+}
+
 /// A video's frame rate is as the player takes it
 /// (`ffmpeg_safe::frame_rate`).
 #[test]

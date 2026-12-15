@@ -27,6 +27,8 @@ ffmpeg-safe = { workspace = true }
 # Video decoded on the GPU where it can, on a thread of its own, as the
 # player decodes it, with decoders a pool the player shares keeps.
 decoders = { workspace = true }
+# Dolby Vision profile 7's two layers composed, as the player composes them.
+enhancement = { workspace = true }
 # Frames deinterlaced and deblocked on the GPU as the player has them,
 # before they're scaled for the encoder; how their planes lie, for the
 # GPU's pass that converts them.
@@ -75,6 +77,8 @@ libc = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }
 # Profile 5's RPU and HDR10's metadata on frames.
 hdr = { workspace = true, features = ["testing"] }
+# Profile 7 files of two layers.
+enhancement = { workspace = true, features = ["testing"] }
 # PGS tracks made from bytes.
 subtitles = { workspace = true, features = ["gpui", "testing"] }
 # Benchmarks, with each run's allocations counted, as the subtitles crate's.

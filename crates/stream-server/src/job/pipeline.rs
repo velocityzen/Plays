@@ -1,6 +1,7 @@
 //! Reading the source from where a job starts, turning each track's
 //! packets into output packets and writing them through a muxer.
 
+mod composed;
 mod work;
 
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use network::lock;
 use super::{Broken, EPSILON, Keys, Mark, Media, Out, Start};
 use crate::Error;
 use crate::encode::{AudioEncoder, VideoEncoder};
-use crate::media;
+use crate::media::{self, StreamKind};
 use crate::mux::Muxer;
 use crate::segments::{Domain, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
@@ -132,8 +133,21 @@ impl Pipeline {
         let mut input = media::open(&media.source, stop)?;
         let video = media.plan.video_stream();
         let audio = media.plan.audio_stream();
+        // Dolby Vision's enhancement layer, where it's composed and has a
+        // track of its own.
+        let layer = media.plan.composes().then(|| {
+            media
+                .info
+                .streams
+                .iter()
+                .find_map(|stream| match &stream.kind {
+                    StreamKind::Video(video) if video.layer_only => Some(stream.index),
+                    _ => None,
+                })
+        });
         let keep: Vec<usize> = video
             .into_iter()
+            .chain(layer.flatten())
             .chain(audio)
             .chain(
                 media
@@ -261,6 +275,13 @@ impl Pipeline {
             {
                 overlay.take(&packet);
             }
+            if let Work::Video(VideoWork {
+                composed: Some(composed),
+                ..
+            }) = &mut track.work
+            {
+                composed.read(&packet, index, track.input);
+            }
         }
         if let Some(track) = self.tracks.iter().position(|track| track.input == index) {
             self.process(track, Some(packet), outs)?;
@@ -380,11 +401,16 @@ fn reencode_video(
         text,
         adjustments,
         fitted,
+        composed,
     } = video;
     let end = packet.is_none();
     // Each frame to encode, and when it shows in ticks of `time_base`.
     let mut frames = Vec::new();
-    for decoded in decoded(decoding, stopped, packet)? {
+    let mut decoded = decoded(decoding, stopped, packet)?;
+    if let Some(composed) = composed {
+        decoded = composed.compose(decoded, end, *from);
+    }
+    for decoded in decoded {
         let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
             continue;
         };

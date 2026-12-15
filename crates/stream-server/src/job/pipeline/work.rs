@@ -28,6 +28,8 @@ use crate::segments::Domain;
 use crate::subtitles::SubtitleSource;
 use crate::text::{self, TextOverlay};
 
+use super::composed::Composed;
+
 pub(super) enum Work {
     CopyVideo {
         started: bool,
@@ -75,6 +77,9 @@ pub(super) struct VideoWork {
     pub(super) adjustments: Option<Adjustments>,
     /// Where the picture goes in each frame, black around it.
     pub(super) fitted: Option<[u32; 4]>,
+    /// Dolby Vision's enhancement layer, decoded beside it and composed
+    /// with it.
+    pub(super) composed: Option<Box<Composed>>,
 }
 
 /// The video track's work and output stream, and its stream's index and
@@ -98,14 +103,7 @@ pub(super) fn video_work(
                 domain,
             },
             OutStream {
-                parameters: match &media.hvcc {
-                    Some(record) => ffmpeg_safe::with_extradata(&parameters, record)
-                        .unwrap_or_else(|| {
-                            log::warn!("the parameter sets go in the samples alone");
-                            parameters
-                        }),
-                    None => parameters,
-                },
+                parameters: copied_parameters(media, parameters),
                 time_base,
                 dolby_vision: *dolby_vision,
             },
@@ -120,10 +118,16 @@ pub(super) fn video_work(
             hdr,
             bit_rate,
             fitted,
+            composed,
             ..
         } => {
+            let composed = composed
+                .then(|| Composed::of(input, stream_index, frame_rate))
+                .flatten();
+            // Frames to compose are copied from the GPU as they're decoded.
+            let in_memory = composed.is_some();
             let (decoding, stopped) =
-                open_video_decoder(media, &parameters, time_base, frame_rate)?;
+                open_video_decoder(media, &parameters, time_base, frame_rate, in_memory)?;
             let filters = media.plan.filters;
             let by_field = filters.deinterlace;
             let filter = filters
@@ -184,12 +188,25 @@ pub(super) fn video_work(
                     text: text.map(Box::new),
                     adjustments: media.plan.adjustments,
                     fitted: *fitted,
+                    composed: composed.map(Box::new),
                 }),
                 out,
             )
         }
     };
     Ok((stream_index, time_base, work, out))
+}
+
+/// The parameters of video copied, with the parameter sets `media` found
+/// in its samples where it has them.
+fn copied_parameters(media: &Media, parameters: codec::Parameters) -> codec::Parameters {
+    match &media.hvcc {
+        Some(record) => ffmpeg_safe::with_extradata(&parameters, record).unwrap_or_else(|| {
+            log::warn!("the parameter sets go in the samples alone");
+            parameters
+        }),
+        None => parameters,
+    }
 }
 
 /// The subtitles drawn into video re-encoded from `from_time`, of the
@@ -350,6 +367,7 @@ fn open_video_decoder(
     parameters: &codec::Parameters,
     time_base: Rational,
     frame_rate: Option<Rational>,
+    in_memory: bool,
 ) -> Result<(Decoding, Arc<Stopped>), Error> {
     let threads = thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
     let setup = Setup {
@@ -364,7 +382,7 @@ fn open_video_decoder(
         most_ahead: FRAMES_AHEAD,
         // On macOS frames stay on the GPU, where they're converted for
         // the encoder (`convert`); elsewhere the CPU converts them.
-        in_memory: !cfg!(target_os = "macos"),
+        in_memory: in_memory || !cfg!(target_os = "macos"),
         gpu_only: false,
         // As playback, which the background makes room for.
         playing: true,

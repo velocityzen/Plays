@@ -86,6 +86,10 @@ pub enum VideoPlan {
         /// stretches whatever it's given to fill it (`Profile::fills`).
         /// None, all of it.
         fitted: Option<[u32; 4]>,
+        /// Dolby Vision profile 7's two layers composed into the master
+        /// first, where its enhancement layer adds to its base layer
+        /// (`VideoInfo::enhanced`).
+        composed: bool,
     },
 }
 
@@ -143,6 +147,9 @@ impl Plan {
         if self.filters.deblock != Deblock::Off {
             said.push_str(", deblocked");
         }
+        if let Some(VideoPlan::Encode { composed: true, .. }) = self.video {
+            said.push_str(", Dolby Vision's layers composed");
+        }
         if let Some(VideoPlan::Encode {
             fitted: Some(_), ..
         }) = self.video
@@ -181,6 +188,12 @@ impl Plan {
         } else {
             rate
         })
+    }
+
+    /// Whether its video is re-encoded with Dolby Vision's two layers
+    /// composed.
+    pub(crate) fn composes(&self) -> bool {
+        matches!(self.video, Some(VideoPlan::Encode { composed: true, .. }))
     }
 
     pub(crate) fn video_stream(&self) -> Option<usize> {
@@ -752,7 +765,8 @@ enum Copied {
     InItsFile,
     /// Repackaged, keeping its Dolby Vision.
     WithDolbyVision,
-    /// Repackaged as its base layer alone, which IPT's is no picture of.
+    /// Repackaged as its base layer alone, which IPT's is no picture of,
+    /// nor one a full enhancement layer adds to.
     BaseLayer,
 }
 
@@ -760,7 +774,7 @@ enum Copied {
 /// with its Dolby Vision, Dolby Vision of a profile it shows.
 fn fits(video: &VideoInfo, profile: &Profile, copied: Copied) -> bool {
     let hdr = if copied == Copied::BaseLayer {
-        !video.ipt && video.base_hdr.is_none_or(|hdr| profile.hdr.contains(&hdr))
+        !video.ipt && !video.enhanced && video.base_hdr.is_none_or(|hdr| profile.hdr.contains(&hdr))
     } else {
         video.hdr.is_none_or(|hdr| profile.hdr.contains(&hdr)) && shows_profile(video, profile)
     };
@@ -839,7 +853,26 @@ fn plan_video(
         }
         return Ok(copy);
     }
-    encoded_video(info, profile, encoding)
+    let encoded = encoded_video(info, profile, encoding);
+    // With no encoder for it, a full enhancement layer is left out: its
+    // base layer goes alone, as a player without Dolby Vision shows it.
+    let base = VideoInfo {
+        enhanced: false,
+        ..info.clone()
+    };
+    if info.enhanced
+        && encoded.is_err()
+        && fits(&base, profile, copied)
+        && segments.carries_video(info.codec)
+        && !copy_misshapes(info, segments)
+    {
+        return Ok(VideoPlan::Copy {
+            stream,
+            codec: info.codec,
+            dolby_vision,
+        });
+    }
+    encoded
 }
 
 /// Re-encode the video `plan` copies, with the subtitles and adjustments
@@ -938,6 +971,7 @@ fn encoded_video(
                 hdr,
                 bit_rate: video_bit_rate(width, height, frame_rate, to),
                 fitted,
+                composed: info.enhanced,
             });
         }
     }

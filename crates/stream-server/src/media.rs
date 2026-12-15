@@ -195,6 +195,12 @@ pub struct VideoInfo {
     /// Dolby Vision's enhancement layer alone, a track of its own beside
     /// its base layer's, which never shows alone.
     pub layer_only: bool,
+    /// Dolby Vision profile 7 whose enhancement layer adds to its base
+    /// layer (FEL), as the RPU of its first picture says: re-encoded, the
+    /// master is composed of the two, which the base layer alone is no
+    /// picture of. False for a minimal one (MEL), which adds nothing, and
+    /// until `MediaInfo::find_enhancements` looks.
+    pub enhanced: bool,
     /// What a player does to show it as its file says: turns and mirrors
     /// it as its display matrix asks, and shows it at the shape its pixels
     /// make where they aren't square, by its container's else its coded
@@ -260,6 +266,21 @@ impl MediaInfo {
             },
             bit_rate: (bit_rate > 0).then_some(bit_rate as u64),
             streams,
+        }
+    }
+
+    /// Find which of its HEVC videos have an enhancement layer that adds
+    /// to them (`VideoInfo::enhanced`), from their first pictures
+    /// (`enhancement::adds_to`).
+    pub(crate) fn find_enhancements(&mut self, input: &mut Input) {
+        for stream in &mut self.streams {
+            if let StreamKind::Video(video) = &mut stream.kind
+                && video.codec == VideoCodec::Hevc
+                && !video.layer_only
+                && !video.picture
+            {
+                video.enhanced = enhancement::adds_to(input, stream.index);
+            }
         }
     }
 
@@ -390,6 +411,7 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
         layer_only: dolby_vision
             .flatten()
             .is_some_and(DolbyVision::is_layer_only),
+        enhanced: false,
         own,
         container_aspect: container_shape
             .is_some_and(|shape| (shape - coded_shape.unwrap_or(1.0)).abs() > 1e-9),

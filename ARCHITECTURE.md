@@ -167,6 +167,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `stream-server` | Serves media to devices over HTTP: as is, repackaged or re-encoded |
 | `subtitles` | Subtitles read and timed; drawn, with its `gpui` feature |
 | `hdr` | PQ, HLG, tone mapping, Dolby Vision's reshaping |
+| `enhancement` | Dolby Vision profile 7's enhancement layer, decoded and composed with its base layer, for the app and the stream server |
 | `filters` | Video deinterlaced and deblocked on the GPU |
 | `decoders` | The video decoder the app and the stream server share, on the GPU where it can, its thread with a frame queue, and a pool of its decoders |
 | `ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all |
