@@ -172,11 +172,15 @@ pub fn unescape(text: &str) -> Cow<'_, str> {
                 "apos" => '\'',
                 reference => {
                     let number = reference.strip_prefix('#')?;
-                    let code = match number.strip_prefix(['x', 'X']) {
-                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                        None => number.parse().ok()?,
+                    // Digits alone: a number's parse takes a sign too.
+                    let (digits, radix) = match number.strip_prefix(['x', 'X']) {
+                        Some(hex) => (hex, 16),
+                        None => (number, 10),
                     };
-                    char::from_u32(code)?
+                    if !digits.chars().all(|c| c.is_digit(radix)) {
+                        return None;
+                    }
+                    char::from_u32(u32::from_str_radix(digits, radix).ok()?)?
                 }
             };
             Some((character, end + 1))

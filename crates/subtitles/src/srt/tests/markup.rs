@@ -156,6 +156,12 @@ fn entities_are_read() {
 }
 
 #[test]
+fn a_number_with_a_sign_is_no_entity() {
+    assert_eq!(ass("&#+65;&#x+41;&#-1;"), "&#+65;&#x+41;&#-1;");
+    assert_eq!(ass("&#65;&#x41;"), "AA");
+}
+
+#[test]
 fn coordinates_place_the_cue_on_ffmpegs_canvas() {
     // A box's middle, or where its text starts, from 720 × 480.
     assert_eq!(placed("a", [0, 0, 720, 480]), r"{\an5}{\pos(192,144)}a");
