@@ -777,7 +777,15 @@ fn past_white(rows: [&[f32]; 5], x: usize) -> bool {
 fn with_hue(color: [f32; 3], hue: [f32; 3]) -> [f32; 3] {
     let mean = |[r, g, b]: [f32; 3]| (r + g + b) / 3.0;
     let length = |[r, g, b]: [f32; 3]| (r * r + g * g + b * b).sqrt();
-    let (bright, from) = (mean(color), mean(hue));
+    let bright = mean(color);
+    // Only its direction counts, measured with its largest part 1: the
+    // squares of a faint hue's parts are too small for f32 to keep.
+    let most = hue.iter().fold(0.0_f32, |most, c| most.max(c.abs()));
+    if most == 0.0 {
+        return [bright; 3];
+    }
+    let hue = hue.map(|c| c / most);
+    let from = mean(hue);
     let direction = hue.map(|c| c - from);
     // Rounding its mean leaves it a little along grey, which isn't a hue:
     // a grey's, magnified, would make it brighter or darker.
@@ -785,8 +793,7 @@ fn with_hue(color: [f32; 3], hue: [f32; 3]) -> [f32; 3] {
     let direction = direction.map(|d| d - grey);
     let along = length(direction);
     // Within what rounding its mean can leave, it's grey.
-    let most = hue.iter().fold(0.0_f32, |most, c| most.max(c.abs()));
-    if along <= 4.0 * f32::EPSILON * most {
+    if along <= 4.0 * f32::EPSILON {
         return [bright; 3];
     }
     let mut colorful = length(color.map(|c| c - bright)) / along;

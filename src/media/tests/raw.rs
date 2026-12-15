@@ -818,6 +818,21 @@ fn a_hue_given_a_color_keeps_it_within_white_as_bright_as_it_was(tc: hegel::Test
 }
 
 #[test]
+fn a_faint_hue_gives_a_color_as_a_bright_one_does() {
+    // The squares of these hues' parts are below f32's normal numbers,
+    // which keep too few bits to measure a direction by.
+    let blue = [0.0, 0.0, 1.0];
+    for faint in [3.9e-21, 1e-30, 1.1e-44] {
+        let given = with_hue(blue, [0.0, 0.0, faint]);
+        assert!(
+            given.iter().zip(blue).all(|(a, b)| (a - b).abs() <= 1e-6),
+            "{faint}: {given:?}"
+        );
+    }
+    assert_eq!(with_hue(blue, [0.0; 3]), [1.0 / 3.0; 3], "none is grey");
+}
+
+#[test]
 fn a_hue_within_rounding_of_grey_is_grey() {
     // Its mean rounded, it's a little yellow: blue isn't made yellow.
     let given = with_hue([0.0, 0.0, 1.0], [1.0, 1.0, 0.9999995]);
