@@ -13,7 +13,8 @@ use crate::media::decoder::{MediaInfo, Prefetch, Previewed};
 use crate::media::frame_cache::CACHE_BYTES;
 use crate::media::still::{self, Still};
 use crate::media::tests::{
-    caught_up, http, made, play_until, stepped_options, stream_media, subtitle_text,
+    caught_up, http, looked_again, made, play_until, settled, step, step_heard, stepped_options,
+    stream_media, subtitle_text,
 };
 use crate::media::tracks::TrackKind;
 use crate::testing::{Gate, changed_since, changes, until};
@@ -3016,11 +3017,12 @@ fn paused_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_wak
     assert_eq!(frame_number(&player), Some(at));
 }
 
-#[test]
-fn played_on_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_waking_is_quick() {
-    // Its one keyframe a hundred frames back, each packet on to where it
-    // lands taking two milliseconds of its time to decode: waking it
-    // there takes some, under half what the frames it queues last.
+/// A player of a silent clip with one keyframe, landed at 4 s with a
+/// frame queued past the one shown, playing, its decoder held in the
+/// middle of a packet till it's rung. Each packet on to where it lands
+/// took two milliseconds of its time to decode: waking it there takes
+/// some, under half what the frames it queues last.
+fn playing_held_in_a_packet() -> Player {
     let path = crate::testing::fixture("clip-one-key.mp4");
     let mut player = Player::open(Source::File(path), None, stepped(false, false));
     player.shared.rest_after(REST, Duration::from_secs(60));
@@ -3029,14 +3031,13 @@ fn played_on_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_
     shown_till_landed(&mut player);
     player.seek(4.0);
     shown_till_landed(&mut player);
-    // A frame queued past the one shown, to play on to while it's held.
     let shown = player.frame_pts().unwrap();
     let ahead = ticked_on(&mut player, Duration::from_secs(1), |player| {
         player.shared.queued_until() > Some(shown)
     });
     assert!(ahead, "nothing queued past {shown}");
     // Held in the middle of the next packet it decodes, past its slowing,
-    // the packets after it decoded at once; let on once it's rung.
+    // the packets after it decoded at once.
     looked_again(&mut player);
     let gate = Arc::new(Gate::default());
     player.shared.hold_decoding(gate.clone());
@@ -3044,9 +3045,33 @@ fn played_on_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_
     gate.wait_reached(1);
     player.shared.slow_decoding(Duration::ZERO);
     player.shared.open_when_rung(gate);
-    // Played on a step as long as a rest, then paused.
     player.play();
+    player
+}
+
+#[test]
+fn played_on_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_waking_is_quick() {
+    let mut player = playing_held_in_a_packet();
+    // Played on a step as long as a rest, then paused.
     played_steps(&mut player, None, REST, 1);
+    player.pause();
+    rested(&mut player);
+}
+
+#[test]
+fn stepped_on_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_waking_is_quick() {
+    let mut player = playing_held_in_a_packet();
+    let time = time_of(&player);
+    step(&mut player, &time, REST);
+    player.pause();
+    rested(&mut player);
+}
+
+#[test]
+fn stepped_on_heard_while_its_decoder_is_held_in_a_packet_it_rests_where_waking_is_quick() {
+    let mut player = playing_held_in_a_packet();
+    let time = time_of(&player);
+    step_heard(&mut player, &time, &Mixer::patient(48_000), REST);
     player.pause();
     rested(&mut player);
 }
@@ -3215,41 +3240,6 @@ fn kept_awake_or_a_stream_it_never_rests() {
 
     kept.stay_awake(false);
     rested(&mut kept);
-}
-
-/// Tick `player` till its decoder can do nothing more till its time
-/// moves on: it takes the time a test slowed it by, or it has looked
-/// again at all it has to do and waits. `done` looks at it after each
-/// tick: whether it was done first.
-fn settled(player: &mut Player, done: &mut impl FnMut(&mut Player) -> bool) -> bool {
-    let from = player.decoder_waits();
-    // Rung, it looks again, from the wait it's in, or after the look it
-    // may be in now. Rung again once it waits after that, it looks once
-    // more, where it would otherwise wait out a whole wait first.
-    player.shared.ring();
-    let mut rung = false;
-    loop {
-        let seen = changes();
-        player.tick();
-        if done(player) {
-            return true;
-        }
-        let waits = player.decoder_waits();
-        if waits > from && !rung {
-            player.shared.ring();
-            rung = true;
-        }
-        if player.shared.taking() || waits >= from + 2 || player.error().is_some() {
-            return false;
-        }
-        changed_since(seen);
-    }
-}
-
-/// Tick `player` till its decoder has looked again at all it has to do,
-/// as its time reads now (`settled`).
-fn looked_again(player: &mut Player) {
-    settled(player, &mut |_| false);
 }
 
 /// Step the time of `player` on a millisecond at a time, each once it has

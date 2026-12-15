@@ -358,12 +358,56 @@ pub(super) fn caught_up(player: &mut Player, by: Duration) {
     }
 }
 
-/// Step `time`, which `player` plays by, on by `by` once it has what's
-/// due in it, and tick it.
-pub(super) fn step(player: &mut Player, time: &Time, by: Duration) {
-    caught_up(player, by);
+/// Tick `player` till its decoder can do nothing more till its time
+/// moves on: it takes the time a test slowed it by, or it has looked
+/// again at all it has to do and waits. `done` looks at it after each
+/// tick: whether it was done first.
+pub(super) fn settled(player: &mut Player, done: &mut impl FnMut(&mut Player) -> bool) -> bool {
+    let from = player.decoder_waits();
+    // Rung, it looks again, from the wait it's in, or after the look it
+    // may be in now. Rung again once it waits after that, it looks once
+    // more, where it would otherwise wait out a whole wait first.
+    player.shared().ring();
+    let mut rung = false;
+    loop {
+        let seen = crate::testing::changes();
+        player.tick();
+        if done(player) {
+            return true;
+        }
+        let waits = player.decoder_waits();
+        if waits > from && !rung {
+            player.shared().ring();
+            rung = true;
+        }
+        if player.shared().taking() || waits >= from + 2 || player.error().is_some() {
+            return false;
+        }
+        crate::testing::changed_since(seen);
+    }
+}
+
+/// Tick `player` till its decoder has looked again at all it has to do,
+/// as its time reads now (`settled`).
+pub(super) fn looked_again(player: &mut Player) {
+    settled(player, &mut |_| false);
+}
+
+/// Step `time`, which `player` plays by, on by `by` once its decoder has
+/// looked again at all it has to do (`looked_again`), and tick it.
+/// Stepped on in the middle of a packet, past its slowing, the decoder
+/// would take the step as what decoding the packet took.
+fn step_once_looked(player: &mut Player, time: &Time, by: Duration) {
+    looked_again(player);
     time.step(by);
     player.tick();
+}
+
+/// Step `time`, which `player` plays by, on by `by` once it has what's
+/// due in it (`step_once_looked`), and tick it.
+pub(super) fn step(player: &mut Player, time: &Time, by: Duration) {
+    caught_up(player, by);
+    step_once_looked(player, time, by);
 }
 
 /// Play `player` on, `time` a step of `by` on at a time (`step`), till
@@ -397,8 +441,7 @@ pub(super) fn step_heard(
     let frames = (by.as_secs_f64() * f64::from(mixer.sample_rate())).round() as usize;
     let mut heard = vec![0.0; frames * SOURCE_CHANNELS];
     mixer.mix(&mut heard, 0.0, time.now());
-    time.step(by);
-    player.tick();
+    step_once_looked(player, time, by);
     heard
 }
 
