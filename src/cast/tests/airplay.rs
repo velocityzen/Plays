@@ -226,13 +226,38 @@ fn an_apple_tv_hd_gets_hevc_without_hdr_up_to_1080p() {
     assert_eq!(hd.max_channels, 8);
 }
 
+/// An Apple TV 3 refuses a stream whose sound is AC-3 or E-AC-3, and takes
+/// AAC 5.1: an older Apple TV gets AAC alone, up to 5.1, and what else
+/// there is re-encoded to it; an Apple TV HD and later get all four.
+#[test]
+fn an_older_apple_tv_gets_aac_sound_alone_up_to_5_1() {
+    for model in ["AppleTV2,1", "AppleTV3,1", "AppleTV3,2"] {
+        let old = profile(model, None);
+        assert_eq!(old.audio, [AudioCodec::Aac], "{model}");
+        assert_eq!(old.max_channels, 6, "{model}");
+    }
+    for model in ["AppleTV5,3", "AppleTV6,2", "AppleTV14,1"] {
+        let newer = profile(model, None);
+        assert_eq!(
+            newer.audio,
+            [
+                AudioCodec::Aac,
+                AudioCodec::Ac3,
+                AudioCodec::Eac3,
+                AudioCodec::Alac
+            ],
+            "{model}"
+        );
+        assert_eq!(newer.max_channels, 8, "{model}");
+    }
+}
+
 #[test]
 fn an_older_apple_tv_and_any_other_tv_get_h264() {
     let old = profile("AppleTV3,2", None);
     assert_eq!(old.video, [VideoCodec::H264]);
     assert_eq!(old.max_size, Some(FULL_HD));
     assert_eq!(old.hls, Some(Segments::Ts));
-    assert!(old.audio.contains(&AudioCodec::Ac3));
     for model in ["UN55TU8000", "VisionMaster", "AppleTV", "", "AppleTVx,1"] {
         let other = profile(model, None);
         assert_eq!(other.video, [VideoCodec::H264], "{model}");

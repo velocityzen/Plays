@@ -216,8 +216,10 @@ pub(crate) fn turned_away(receiver: &::airplay::Device) -> String {
 /// How the stream server serves a receiver, by its model: an Apple TV 4K
 /// (`AppleTV6,2` and later) HEVC up to 2160p with HDR10, HLG and Dolby
 /// Vision, profiles 5 and 8 as they are; an Apple TV HD (`AppleTV5,3`) HEVC up to 1080p; an older Apple
-/// TV H.264. Apple TVs take AC-3, E-AC-3 and ALAC too, up to 7.1, in HLS of
-/// fragmented MP4, which HEVC and HDR need. Any other TV gets what nearly
+/// TV H.264. An Apple TV 4K or HD takes AC-3, E-AC-3 and ALAC too, up to
+/// 7.1, in HLS of fragmented MP4, which HEVC and HDR need. An older Apple TV takes AAC
+/// alone, up to 5.1: an Apple TV 3 refuses a stream whose sound is AC-3 or
+/// E-AC-3, before it fetches any of it. Any other TV gets what nearly
 /// every TV plays: H.264 and AAC in MPEG-TS, its HDR fitted to SDR, whatever
 /// HDR its screen lists: a TV's own player may show no HEVC, as a Google
 /// TV's plays its sound over a black picture, nor start on fragmented MP4,
@@ -237,7 +239,7 @@ fn profile(model: &str, screen: Option<&Screen>) -> Profile {
             ..plain
         };
     };
-    let apple = Profile {
+    let tvos = Profile {
         audio: vec![
             AudioCodec::Aac,
             AudioCodec::Ac3,
@@ -245,7 +247,7 @@ fn profile(model: &str, screen: Option<&Screen>) -> Profile {
             AudioCodec::Alac,
         ],
         max_channels: 8,
-        ..plain
+        ..plain.clone()
     };
     match generation {
         6.. => Profile {
@@ -255,16 +257,19 @@ fn profile(model: &str, screen: Option<&Screen>) -> Profile {
             max_bit_depth: 10,
             hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
             dolby_vision: Some(vec![5, 8]),
-            ..apple
+            ..tvos
         },
         5 => Profile {
             hls: Some(Segments::Fmp4),
             video: vec![VideoCodec::H264, VideoCodec::Hevc],
             max_size: Some(FULL_HD),
             max_bit_depth: 10,
-            ..apple
+            ..tvos
         },
-        _ => apple,
+        _ => Profile {
+            max_channels: 6,
+            ..plain
+        },
     }
 }
 
