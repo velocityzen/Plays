@@ -20,13 +20,19 @@ check() {
     }
 }
 check cargo fmt --all -- --check
+# Warnings fail clippy through cargo's build.warnings, not clippy's
+# -D warnings. Cargo keeps the arguments given to clippy with each crate it
+# checked, so a plain cargo clippy, given none, would check every crate
+# again after this one, and this one after it. It fails on a warning in
+# vendor/ too, which -D warnings let by.
+deny_warnings=(--config 'build.warnings="deny"')
 # Run again by future_proof, word for word, so that cargo finds it built.
-clippy=(cargo clippy --workspace --all-targets --all-features -- -D warnings)
+clippy=(cargo clippy --workspace --all-targets --all-features "${deny_warnings[@]}")
 check "${clippy[@]}"
 clippy_status=$?
 # Again as a release is built, what ships: what only debug builds use, such
 # as the gallery, warns as unused only there.
-check cargo clippy --release --workspace --all-features -- -D warnings
+check cargo clippy --release --workspace --all-features "${deny_warnings[@]}"
 # The tests that can't run here, for what this machine lacks, each listed
 # as what it needs, why and which (crates/skipped), then summed up.
 PLAYS_SKIPPED=$(mktemp "${TMPDIR:-/tmp}/plays-skipped.XXXXXX")
