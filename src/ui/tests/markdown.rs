@@ -116,6 +116,43 @@ fn links_open_where_they_go() {
     );
 }
 
+/// A link in a link's text, as an autolink can be, has that text to
+/// itself, as the innermost does in CommonMark: the link around it has
+/// the rest, and no two links are over the same text. One in it that
+/// doesn't open leaves its text a link to neither.
+#[test]
+fn a_link_in_a_link_has_its_own_text() {
+    let page = |url: &str| url.to_owned();
+    let text = paragraph("[<https://a.b>](https://a.b/x)");
+    assert_eq!(text.text, "https://a.b");
+    assert_eq!(text.links, [(0..11, page("https://a.b"))]);
+    let text = paragraph("[a <https://a.b> b](https://x.y)");
+    assert_eq!(text.text, "a https://a.b b");
+    assert_eq!(
+        text.links,
+        [
+            (0..2, page("https://x.y")),
+            (2..13, page("https://a.b")),
+            (13..15, page("https://x.y")),
+        ]
+    );
+    let text = paragraph("[a <http://a.b> b](https://x.y)");
+    assert_eq!(text.text, "a http://a.b b");
+    assert_eq!(
+        text.links,
+        [(0..2, page("https://x.y")), (12..14, page("https://x.y"))]
+    );
+    let link = Look {
+        link: true,
+        ..Look::default()
+    };
+    assert_eq!(
+        text.runs,
+        [(0..2, link), (12..14, link)],
+        "not shown as a link"
+    );
+}
+
 /// A link opens only an `https` page, however its scheme's written; one
 /// going anywhere else, a script, a file, another app, a page over plain
 /// HTTP or one with no scheme, is its text, though what else it looks

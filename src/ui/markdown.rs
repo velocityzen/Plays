@@ -99,9 +99,19 @@ struct Parsing {
     strong: usize,
     emphasis: usize,
     struck: usize,
-    /// Each link it's in: where its run starts, and where it goes, if it
-    /// opens.
-    links: Vec<(usize, Option<String>)>,
+    /// Each link it's in, the innermost last.
+    links: Vec<Link>,
+}
+
+/// A link under way.
+struct Link {
+    /// Where its run starts.
+    start: usize,
+    /// Where it goes, if it opens.
+    opens: Option<String>,
+    /// The text of the links in it, in order: theirs, as the innermost
+    /// link's is in CommonMark. An autolink can be in a link.
+    inner: Vec<Range<usize>>,
 }
 
 impl Parsing {
@@ -167,9 +177,13 @@ impl Parsing {
             Tag::Emphasis => self.emphasis += 1,
             Tag::Strikethrough => self.struck += 1,
             Tag::Link { dest_url, .. } => {
-                let at = self.text.as_ref().map_or(0, |text| text.text.len());
+                let start = self.text.as_ref().map_or(0, |text| text.text.len());
                 let opens = opens(&dest_url).then(|| dest_url.to_string());
-                self.links.push((at, opens));
+                self.links.push(Link {
+                    start,
+                    opens,
+                    inner: Vec::new(),
+                });
             }
             _ => {}
         }
@@ -212,10 +226,24 @@ impl Parsing {
             TagEnd::Emphasis => self.emphasis = self.emphasis.saturating_sub(1),
             TagEnd::Strikethrough => self.struck = self.struck.saturating_sub(1),
             TagEnd::Link => {
-                if let (Some((start, Some(url))), Some(text)) = (self.links.pop(), &mut self.text)
-                    && start < text.text.len()
+                if let (Some(link), Some(text)) = (self.links.pop(), &mut self.text)
+                    && link.start < text.text.len()
                 {
-                    text.links.push((start..text.text.len(), url));
+                    let end = text.text.len();
+                    if let Some(url) = link.opens {
+                        // Its text but the links' in it.
+                        let mut from = link.start;
+                        for inner in link.inner.iter().chain([&(end..end)]) {
+                            if from < inner.start {
+                                text.links.push((from..inner.start, url.clone()));
+                            }
+                            from = from.max(inner.end);
+                        }
+                        text.links.sort_by_key(|(range, _)| range.start);
+                    }
+                    if let Some(outer) = self.links.last_mut() {
+                        outer.inner.push(link.start..end);
+                    }
                 }
             }
             _ => {}
@@ -229,7 +257,7 @@ impl Parsing {
             emphasis: self.emphasis > 0,
             struck: self.struck > 0,
             code: false,
-            link: self.links.iter().any(|(_, url)| url.is_some()),
+            link: self.links.last().is_some_and(|link| link.opens.is_some()),
         };
     }
 
