@@ -4,20 +4,33 @@ use hegel::generators as gs;
 use super::*;
 use crate::cue::properties::assert_well_formed;
 
-/// Paragraphs one after another, each its start and end in milliseconds
-/// and its words.
+/// A paragraph's start and end in milliseconds, whether it says its end
+/// or how long it lasts, its words, and the runs of spaces between them.
+type Paragraph = (u32, u32, bool, Vec<String>, Vec<String>);
+
+/// Paragraphs one after another, each its start and end in milliseconds,
+/// some for no time, whether it says its end or how long it lasts, and
+/// its words, each run of spaces, tabs and line breaks between them as
+/// written.
 #[hegel::composite]
-fn paragraphs(tc: &TestCase) -> Vec<(u32, u32, String)> {
+fn paragraphs(tc: &TestCase) -> Vec<Paragraph> {
     let count = tc.draw(gs::integers::<usize>().max_value(5));
     let mut at = 0;
     (0..count)
         .map(|_| {
             let start = at + tc.draw(gs::integers::<u32>().max_value(5000));
-            let end = start + tc.draw(gs::integers::<u32>().min_value(1).max_value(5000));
+            let end = start + tc.draw(gs::integers::<u32>().max_value(5000));
             at = end;
-            let words = tc
-                .draw(gs::from_regex(r"[A-Za-z0-9]{1,6}( [A-Za-z0-9]{1,6}){0,3}").fullmatch(true));
-            (start, end, words)
+            let lasting = tc.draw(gs::booleans());
+            let words = tc.draw(
+                gs::vecs(gs::from_regex(r"[A-Za-z0-9]{1,6}").fullmatch(true))
+                    .min_size(1)
+                    .max_size(4),
+            );
+            let spaces = (1..words.len())
+                .map(|_| tc.draw(gs::from_regex(r"[ \t\n]{1,3}").fullmatch(true)))
+                .collect();
+            (start, end, lasting, words, spaces)
         })
         .collect()
 }
@@ -27,13 +40,35 @@ fn paragraphs_one_after_another_show_as_written(tc: TestCase) {
     let paragraphs = tc.draw(paragraphs());
     let body: String = paragraphs
         .iter()
-        .map(|(start, end, words)| format!("<p begin='{start}ms' end='{end}ms'>{words}</p>"))
+        .map(|(start, end, lasting, words, spaces)| {
+            let till = if *lasting {
+                format!("dur='{}ms'", end - start)
+            } else {
+                format!("end='{end}ms'")
+            };
+            let mut text = words[0].clone();
+            for (space, word) in spaces.iter().zip(&words[1..]) {
+                text.push_str(space);
+                text.push_str(word);
+            }
+            format!("<p begin='{start}ms' {till}>{text}</p>")
+        })
         .collect();
+    // Its language, spaced or not, or none.
+    let language = tc.draw(gs::optional(
+        gs::from_regex(r"[ \t]{0,2}([a-z]{2}(-[A-Z]{2})?)?[ \t]{0,2}").fullmatch(true),
+    ));
+    let lang = language
+        .as_ref()
+        .map_or(String::new(), |language| format!(" xml:lang='{language}'"));
     let document = format!(
-        "<?xml version='1.0'?><tt xmlns='http://www.w3.org/ns/ttml' xml:lang='en'><body><div>{body}</div></body></tt>"
+        "<?xml version='1.0'?><tt xmlns='http://www.w3.org/ns/ttml'{lang}><body><div>{body}</div></body></tt>"
     );
     let read = Document::read(document.as_bytes()).unwrap();
-    assert_eq!(read.language.as_deref(), Some("en"));
+    let language = language
+        .map(|language| language.trim().to_owned())
+        .filter(|language| !language.is_empty());
+    assert_eq!(read.language, language);
     let shown: Vec<(f64, Option<f64>, Vec<String>)> = read
         .cues
         .iter()
@@ -45,10 +80,22 @@ fn paragraphs_one_after_another_show_as_written(tc: TestCase) {
             (cue.start, cue.end, texts)
         })
         .collect();
-    // One running on into the next of the same words, one cue.
+    // Each showing for some time, its words a space apart; one running on
+    // into the next of the same words, one cue.
     let mut expected: Vec<(f64, Option<f64>, Vec<String>)> = Vec::new();
-    for (start, end, words) in paragraphs {
-        let (start, end) = (f64::from(start) / 1000.0, Some(f64::from(end) / 1000.0));
+    for (start, end, lasting, words, _) in paragraphs {
+        if start == end {
+            continue;
+        }
+        let words = words.join(" ");
+        // One that says how long it lasts ends that long after it starts,
+        // in seconds.
+        let end = if lasting {
+            f64::from(start) / 1000.0 + f64::from(end - start) / 1000.0
+        } else {
+            f64::from(end) / 1000.0
+        };
+        let (start, end) = (f64::from(start) / 1000.0, Some(end));
         match expected.last_mut() {
             Some(last) if last.1 == Some(start) && last.2 == [words.as_str()] => last.1 = end,
             _ => expected.push((start, end, vec![words])),
@@ -59,9 +106,12 @@ fn paragraphs_one_after_another_show_as_written(tc: TestCase) {
 
 #[hegel::test]
 fn any_document_is_cues_in_order_each_shown_a_while(tc: TestCase) {
+    // Any bytes are TTML or not, its language read alone as read with it.
     let bytes = tc.draw(gs::binary().max_size(200));
-    let _ = Document::read(&bytes);
-    let _ = Document::language(&bytes);
+    assert_eq!(
+        Document::language(&bytes),
+        Document::read(&bytes).map(|document| document.language)
+    );
     let markup = tc.draw(
         gs::from_regex(r"(<(p|span|br|div|body|region|style|set|layout|head|styling)( (begin|end|dur|region|style|tts:color|xml:space)='[0-9a-z.:#]{0,6}')*/?>|</(p|span|div|body)>|[a-z ]{0,4}|&amp;)*")
             .fullmatch(true),
@@ -72,11 +122,12 @@ fn any_document_is_cues_in_order_each_shown_a_while(tc: TestCase) {
     let Some(read) = Document::read(document.as_bytes()) else {
         panic!("a tt is TTML");
     };
+    // One after another: each from when the one before ends or later.
     let mut last = f64::NEG_INFINITY;
     for cue in &read.cues {
         assert!(cue.start >= last, "{document}");
         assert!(cue.end.is_none_or(|end| cue.start < end), "{document}");
-        last = cue.start;
+        last = cue.end.unwrap_or(f64::INFINITY);
         assert!(!cue.texts.is_empty());
         for text in &cue.texts {
             assert_well_formed(text);
@@ -150,8 +201,8 @@ fn what_a_document_shows_is_kept_in_proportion_to_it(tc: TestCase) {
         .flat_map(|cue| &cue.texts)
         .map(|text| text.text.len() + text.spans.len() * size_of::<Span>())
         .sum();
-    // Past the most, a moment more, no bigger than all that's read.
-    let most = (KEPT * read).max(KEPT_AT_LEAST) + read;
+    // A moment that would take it past the most isn't kept.
+    let most = (KEPT * read).max(KEPT_AT_LEAST);
     assert!(kept <= most, "{kept} kept of {read} read");
     assert_eq!(shown.cues.first().map(|cue| cue.start), Some(0.0));
 }
