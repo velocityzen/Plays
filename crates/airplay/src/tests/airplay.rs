@@ -299,6 +299,85 @@ fn a_tv_plays_a_url_queued_and_is_driven_while_it_does() {
     );
 }
 
+/// tvOS holds an item set still before it's ready as loading, ready and
+/// still, till it's set still again: set still again once it's ready, it
+/// says it's paused, and is set nothing more.
+#[test]
+fn a_tv_given_a_url_paused_before_its_ready_is_paused_again_once_it_is() {
+    let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
+    let credentials = pair(&fake);
+    let (mut session, _events) =
+        VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
+    fake.state().ready_after = 2;
+    let url = "http://192.0.2.1:8080/stream/master.m3u8";
+    session.play(url, 12.0, Some(60.0), false).unwrap();
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Loading,
+        "not ready yet"
+    );
+    assert_eq!(fake.state().rates, [0.0]);
+    // Ready, it says it's loading, and it's set still again.
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Loading
+    );
+    assert_eq!(fake.state().rates, [0.0, 0.0]);
+    for _ in 0..3 {
+        assert_eq!(
+            session.playback_info().unwrap(),
+            PlaybackInfo {
+                state: PlaybackState::Paused,
+                position: 12.0,
+                duration: Some(60.0),
+            }
+        );
+    }
+    assert_eq!(fake.state().rates, [0.0, 0.0], "once");
+    session.resume().unwrap();
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Playing
+    );
+    session.stop();
+}
+
+/// Given a URL to play, or one that never comes, it's set going once:
+/// nothing is set again.
+#[test]
+fn a_tv_given_a_url_playing_or_one_never_ready_is_set_once() {
+    let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
+    let credentials = pair(&fake);
+    let (mut session, _events) =
+        VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
+    fake.state().ready_after = 2;
+    let url = "http://192.0.2.1:8080/stream/master.m3u8";
+    session.play(url, 12.0, Some(60.0), true).unwrap();
+    let states: Vec<_> = (0..3)
+        .map(|_| session.playback_info().unwrap().state)
+        .collect();
+    assert_eq!(
+        states,
+        [
+            PlaybackState::Loading,
+            PlaybackState::Playing,
+            PlaybackState::Playing
+        ]
+    );
+    assert_eq!(fake.state().rates, [1.0]);
+
+    fake.state().never_ready = true;
+    session.play(url, 5.0, Some(60.0), false).unwrap();
+    for _ in 0..4 {
+        assert_eq!(
+            session.playback_info().unwrap().state,
+            PlaybackState::Loading
+        );
+    }
+    assert_eq!(fake.state().rates, [1.0, 0.0]);
+    session.stop();
+}
+
 /// What it says to a command given up on isn't taken for the answer to the
 /// next.
 #[test]

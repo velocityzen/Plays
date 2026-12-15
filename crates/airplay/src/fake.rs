@@ -194,6 +194,13 @@ pub struct State {
     /// Whether what it's given never comes, as when it can't fetch it: it
     /// says it isn't ready to play it, and nothing of why.
     pub never_ready: bool,
+    /// How many times the queue is asked what it's doing before an item
+    /// it's given is ready, as a TV takes a while to load one: none, ready
+    /// at once, by default. An item set still before it's ready says it's
+    /// loading, ready and still, till it's set a rate again, as tvOS does.
+    pub ready_after: usize,
+    /// Whether the item playing was set a rate since it was ready.
+    rated_ready: bool,
     /// Whether it answers `/playback-info` with 500, as tvOS 18 and later
     /// do, playing nothing it was told to with `/play`.
     pub refuse_playback_info: bool,
@@ -440,6 +447,8 @@ impl FakeReceiver {
                 no_events: false,
                 info: None,
                 never_ready: false,
+                ready_after: 0,
+                rated_ready: true,
                 refuse_playback_info: false,
                 playback: Dictionary::new(),
                 duration: 60.0,
@@ -1108,6 +1117,7 @@ fn command(shared: &Shared, request: &Received) -> Reply {
                 .push((string(field("uuid")).unwrap_or_default(), start));
             if state.queue.len() == 1 {
                 state.playback = ready(start, state.duration, 0.0);
+                state.rated_ready = false;
             }
         }
         "removePlayQueueItem" => {
@@ -1128,6 +1138,7 @@ fn command(shared: &Shared, request: &Received) -> Reply {
             let rate = command.get("rate").and_then(Value::as_real).unwrap_or(0.0);
             state.rates.push(rate);
             state.playback.insert("rate".into(), rate.into());
+            state.rated_ready |= state.asked >= state.ready_after;
         }
         // Only the item playing goes anywhere.
         "seek" if named("item") == state.queue.first().map(|(uuid, _)| uuid.clone()) => {
@@ -1175,7 +1186,7 @@ fn queue_info(state: &State) -> Dictionary {
         }
     }
     let ready = playback.get("readyToPlay").and_then(Value::as_boolean);
-    let ready = ready.unwrap_or(false) && !state.never_ready;
+    let ready = ready.unwrap_or(false) && !state.never_ready && state.asked >= state.ready_after;
     info.insert("readyToPlay".into(), ready.into());
     // Till it's ready, it says no more, as tvOS does.
     if !ready {
@@ -1188,7 +1199,11 @@ fn queue_info(state: &State) -> Dictionary {
     }
     let rate = playback.get("rate").and_then(Value::as_real).unwrap_or(0.0);
     info.insert("rate".into(), rate.into());
-    let said = if rate > 0.0 { "playing" } else { "paused" };
+    let said = match rate {
+        rate if rate > 0.0 => "playing",
+        _ if state.rated_ready => "paused",
+        _ => "loading",
+    };
     let said = playback
         .get("playbackState")
         .cloned()

@@ -191,6 +191,33 @@ fn what_the_queue_says_of_the_item_before_is_loading_the_one_given() {
     );
 }
 
+/// tvOS holds an item set still before it was ready as loading, though
+/// it's ready and still: only that, of the item given, is held.
+#[test]
+fn the_queue_holds_an_item_ready_and_still_as_loading() {
+    let of = |uuid: &str, pairs: &[(&str, Value)]| {
+        let mut said = info(&[
+            ("item", info(&[("uuid", uuid.into())]).into()),
+            ("readyToPlay", true.into()),
+            ("playbackState", "loading".into()),
+            ("rate", 0.0.into()),
+        ]);
+        said.extend(info(pairs));
+        said
+    };
+    // As Beamer, an Apple TV 4K, answered, ten seconds in.
+    assert!(held_loading(&of(ITEM, &[]), ITEM));
+    let other = "1F0B7C55-2D1E-4E0A-9C11-0A5B3D2E4F60";
+    assert!(!held_loading(&of(other, &[]), ITEM), "another item");
+    let not_ready = of(ITEM, &[("readyToPlay", false.into())]);
+    assert!(!held_loading(&not_ready, ITEM));
+    let going = of(ITEM, &[("rate", 1.0.into())]);
+    assert!(!held_loading(&going, ITEM), "set going, it's loading more");
+    let paused = of(ITEM, &[("playbackState", "paused".into())]);
+    assert!(!held_loading(&paused, ITEM));
+    assert!(!held_loading(&info(&[]), ITEM), "saying nothing");
+}
+
 /// An Apple TV 3 says its buffer is empty all the while it plays, and that
 /// it's likely to keep up: it's playing. Saying it won't keep up, it's
 /// waiting for more.

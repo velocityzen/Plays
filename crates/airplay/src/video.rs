@@ -102,6 +102,10 @@ pub struct VideoSession {
     sender_id: String,
     /// The last command that asked, by number.
     asked: u64,
+    /// Whether the queue was last set still: tvOS holds an item set still
+    /// before it's ready as loading, ready and still, till it's set a rate
+    /// again, and never says it's paused.
+    still: bool,
 }
 
 fn int(n: i64) -> Value {
@@ -160,6 +164,7 @@ impl VideoSession {
                 queued: false,
                 sender_id: sender.id.clone(),
                 asked: 0,
+                still: false,
             },
             events,
         ))
@@ -297,9 +302,12 @@ impl VideoSession {
         Ok(())
     }
 
-    fn set_rate(&self, rate: f64) -> Result<()> {
+    fn set_rate(&mut self, rate: f64) -> Result<()> {
         match self.way {
-            Way::Queue { .. } => self.command("setRate", [("rate", rate.into())]),
+            Way::Queue { .. } => {
+                self.still = rate <= 0.0;
+                self.command("setRate", [("rate", rate.into())])
+            }
             Way::Play => self.post(format!("/rate?value={rate:.6}")),
         }
     }
@@ -340,6 +348,11 @@ impl VideoSession {
             let info = self.ask_queue()?;
             if let Some(why) = failure(&info) {
                 return Err(Error::Unplayable(why));
+            }
+            // Set still before it was ready, it's set still again, once.
+            if self.still && held_loading(&info, &self.uuid) {
+                self.still = false;
+                self.command("setRate", [("rate", 0.0.into())])?;
             }
             return Ok(read_queue_info(&info, &self.uuid));
         }
@@ -514,6 +527,20 @@ fn read_playback_info(info: &Dictionary, started: bool) -> PlaybackInfo {
         position,
         duration,
     }
+}
+
+/// Whether the queue says `item` is ready and still, but loading: as tvOS
+/// holds one set still before it was ready.
+fn held_loading(info: &Dictionary, item: &str) -> bool {
+    let of = info
+        .get("item")
+        .and_then(Value::as_dictionary)
+        .and_then(|of| of.get("uuid"))
+        .and_then(Value::as_string);
+    of == Some(item)
+        && flag(info, "readyToPlay")
+        && info.get("playbackState").and_then(Value::as_string) == Some("loading")
+        && number(info, "rate").unwrap_or(0.0) <= 0.0
 }
 
 /// What the queue says of `item`, the one it was last given: its own

@@ -703,6 +703,41 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
     assert!((here - sent).abs() < 0.1, "here, from {here}, not {sent}");
 }
 
+/// A TV given a paused block before it's ready to play it, as an Apple TV
+/// 4K, holds it as loading till it's paused again: paused again, it's
+/// cast to paused, past the time it has to start in, and plays when told.
+#[gpui::test]
+fn a_tv_given_a_paused_block_before_its_ready_stays_cast_to_paused(cx: &mut TestAppContext) {
+    let tv = tv();
+    tv.state().ready_after = 2;
+    let clock = Clock::stepped(Instant::now());
+    let (window, mut cx) = start_timed_by(cx, &tv, "clip.mp4", false, clock.clone());
+    paired_before(&mut cx, &tv);
+    let view = block(window, &cx);
+    cast(&mut cx, &tv);
+    assert_eq!(last_play(&tv).rate, 0.0, "paused, as the block was");
+    wait(&mut cx, "it to be asked till it's ready, and after", |_| {
+        tv.state().asked >= 3
+    });
+    assert_eq!(rates(&tv), [0.0, 0.0], "paused again once it was ready");
+
+    clock.step(START_LIMIT + Duration::from_secs(1));
+    let asked = tv.state().asked;
+    wait(&mut cx, "it to be asked twice more", |_| {
+        tv.state().asked >= asked + 2
+    });
+    assert!(view.read_with(&cx, |view, _| view.casting().is_some()));
+    assert!(tv.state().requests("POST", "/stop").is_empty());
+    assert!(!view.read_with(&cx, |view, _| view.is_playing()));
+    assert_eq!(rates(&tv), [0.0, 0.0], "once");
+
+    press(&mut cx, "space");
+    wait(&mut cx, "it to play", |_| rates(&tv).last() == Some(&1.0));
+    wait(&mut cx, "the block to say it plays", |cx| {
+        view.read_with(cx, |view, _| view.is_playing())
+    });
+}
+
 /// Cast block `at` to `device` (`cast.to`), as its menu does.
 fn cast_block(
     window: PlayerWindowHandle,
