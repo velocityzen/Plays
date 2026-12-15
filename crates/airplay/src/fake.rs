@@ -1028,10 +1028,14 @@ fn told(shared: &Shared, request: &Received) -> Reply {
             let body = request.dictionary();
             let mut state = shared.state();
             let url = body.get("Content-Location").and_then(Value::as_string);
-            let start = body
-                .get("Start-Position-Seconds")
-                .and_then(Value::as_real)
-                .unwrap_or(0.0);
+            let real = |key: &str| body.get(key).and_then(Value::as_real);
+            // An Apple TV 3 goes by the share of the length alone, and
+            // starts at the start without it.
+            let start = if shared.kind.old_tv() {
+                real("Start-Position").map_or(0.0, |share| share * state.duration)
+            } else {
+                real("Start-Position-Seconds").unwrap_or(0.0)
+            };
             let item = Item {
                 url: url.unwrap_or_default().to_owned(),
                 start,

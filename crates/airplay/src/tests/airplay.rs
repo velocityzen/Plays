@@ -133,7 +133,12 @@ fn a_tv_that_cant_play_the_url_says_why() {
     let (mut session, _events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
     session
-        .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+        .play(
+            "http://192.0.2.1:8080/stream/master.m3u8",
+            0.0,
+            Some(60.0),
+            true,
+        )
         .unwrap();
     // As it says why, once it couldn't.
     let mut error = plist::Dictionary::new();
@@ -202,7 +207,7 @@ fn a_tv_plays_a_url_queued_and_is_driven_while_it_does() {
     let (mut session, _events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
     let url = "http://192.0.2.1:8080/stream/master.m3u8";
-    session.play(url, 12.0, true).unwrap();
+    session.play(url, 12.0, Some(60.0), true).unwrap();
     assert_eq!(
         session.playback_info().unwrap(),
         PlaybackInfo {
@@ -254,7 +259,7 @@ fn a_tv_plays_a_url_queued_and_is_driven_while_it_does() {
     commands_go_on_the_stream(&fake);
 
     // Given again, the one before goes, and it plays the new one.
-    session.play(url, 5.0, false).unwrap();
+    session.play(url, 5.0, Some(60.0), false).unwrap();
     assert_eq!(
         session.playback_info().unwrap(),
         PlaybackInfo {
@@ -303,7 +308,12 @@ fn an_answer_to_another_command_isnt_taken_for_this_ones() {
     let (mut session, _events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
     session
-        .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+        .play(
+            "http://192.0.2.1:8080/stream/master.m3u8",
+            0.0,
+            Some(60.0),
+            true,
+        )
         .unwrap();
     let mut info = plist::Dictionary::new();
     info.insert("playbackState".into(), "stopped".into());
@@ -346,7 +356,12 @@ fn answers_nobody_asked_for_are_kept_a_few_at_most() {
     let (mut session, _events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
     session
-        .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+        .play(
+            "http://192.0.2.1:8080/stream/master.m3u8",
+            0.0,
+            Some(60.0),
+            true,
+        )
         .unwrap();
     unasked(50);
     assert_eq!(
@@ -365,7 +380,7 @@ fn a_tv_without_the_queue_is_told_with_play_and_driven_while_it_plays() {
     let (mut session, _events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender).unwrap();
     let url = "http://192.0.2.1:8080/stream/master.m3u8";
-    session.play(url, 12.0, true).unwrap();
+    session.play(url, 12.0, Some(60.0), true).unwrap();
     assert_eq!(
         session.playback_info().unwrap(),
         PlaybackInfo {
@@ -446,7 +461,12 @@ fn a_tv_without_an_event_connection_is_told_with_play() {
     let (mut session, _events) =
         VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
     session
-        .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+        .play(
+            "http://192.0.2.1:8080/stream/master.m3u8",
+            0.0,
+            Some(60.0),
+            true,
+        )
         .unwrap();
     assert_eq!(
         session.playback_info().unwrap().state,
@@ -473,7 +493,7 @@ fn an_airplay_1_tv_open_to_everyone_plays_a_url_unpaired() {
     assert!(device.shows_video() && !device.airplay2());
     let (mut session, _events) = VideoSession::connect(&device, None, &sender()).unwrap();
     let url = "http://192.0.2.1:8080/stream/master.m3u8";
-    session.play(url, 12.0, true).unwrap();
+    session.play(url, 12.0, Some(60.0), true).unwrap();
     // It says its buffer is empty, as it plays on.
     assert_eq!(
         session.playback_info().unwrap(),
@@ -523,6 +543,34 @@ fn an_airplay_1_tv_open_to_everyone_plays_a_url_unpaired() {
     );
 }
 
+/// An AirPlay 1 TV, as an Apple TV 3, starts where it's told by the share
+/// of the length it's told too, and not by the seconds a later one goes
+/// by; with no length, as a live stream has, it starts at the start.
+#[test]
+fn an_airplay_1_tv_starts_where_it_is_told_as_a_share_of_the_length() {
+    let fake = FakeReceiver::start(Kind::OldTv);
+    fake.state().duration = 1404.0;
+    let (mut session, _events) = VideoSession::connect(&fake.device(), None, &sender()).unwrap();
+    let url = "http://192.0.2.1:8080/stream/master.m3u8";
+    let started = |session: &mut VideoSession| session.playback_info().unwrap().position;
+
+    session.play(url, 300.0, Some(1404.0), true).unwrap();
+    assert!((started(&mut session) - 300.0).abs() < 1e-9);
+    let play = fake.state().requests("POST", "/play")[0].dictionary();
+    assert_eq!(play["Start-Position-Seconds"].as_real(), Some(300.0));
+    assert_eq!(play["Start-Position"].as_real(), Some(300.0 / 1404.0));
+
+    // Past the end, at the end.
+    session.play(url, 2000.0, Some(1404.0), true).unwrap();
+    assert_eq!(started(&mut session), 1404.0);
+
+    session.play(url, 300.0, None, true).unwrap();
+    assert_eq!(started(&mut session), 0.0, "nothing to go by");
+    let play = fake.state().requests("POST", "/play")[2].dictionary();
+    assert!(play.get("Start-Position").is_none());
+    session.stop();
+}
+
 /// An AirPlay 1 TV that ends the session ends it here too, as an AirPlay 2
 /// one does.
 #[test]
@@ -559,7 +607,12 @@ fn a_tv_asking_for_its_code_is_paired_with_it_and_given_it_on_each_connection() 
         let (mut session, _events) =
             VideoSession::connect(&device, Some(&credentials), &sender()).unwrap();
         session
-            .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+            .play(
+                "http://192.0.2.1:8080/stream/master.m3u8",
+                0.0,
+                Some(60.0),
+                true,
+            )
             .unwrap();
         assert_eq!(
             session.playback_info().unwrap().state,
@@ -659,7 +712,12 @@ fn a_tv_with_a_password_is_given_it_on_each_connection() {
         let (mut session, _events) =
             VideoSession::connect(&device, Some(&kept), &sender()).unwrap();
         session
-            .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+            .play(
+                "http://192.0.2.1:8080/stream/master.m3u8",
+                0.0,
+                Some(60.0),
+                true,
+            )
             .unwrap();
         assert_eq!(
             session.playback_info().unwrap().state,

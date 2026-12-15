@@ -420,7 +420,9 @@ impl AirPlaySession {
     /// Give it the media to play from `start`, and play it with `play`.
     fn give(&mut self, play: bool, start: f64) -> Result<(), Error> {
         let url = self.url().ok_or(Error::Unplayable)?;
-        self.core.tell(|session| session.play(&url, start, play))?;
+        let duration = self.info.duration;
+        self.core
+            .tell(|session| session.play(&url, start, duration, play))?;
         self.playback = Playback::given(play);
         self.waiting = Some(self.clock.now());
         self.info = PlaybackInfo {

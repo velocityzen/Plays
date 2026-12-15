@@ -96,6 +96,44 @@ fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
     session.stop().unwrap();
 }
 
+/// An Apple TV 3 plays from where the block is, which it's told as a
+/// share of the media's length; a live stream, of no length, from its
+/// start.
+#[test]
+fn an_older_apple_tv_plays_from_where_the_block_is() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::OldTv);
+    tv.state().duration = 1404.0;
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
+    let target = AirPlayTarget::with(vec![tv.device()], pairings);
+    let device = target.devices().remove(0);
+    let mut session = target.connect(&device).unwrap();
+    let load = |duration: Option<f64>| Load {
+        url: "http://192.0.2.1:8080/stream/master.m3u8".into(),
+        mime: "application/vnd.apple.mpegurl".into(),
+        protocol_info: String::new(),
+        title: "Episode".into(),
+        duration,
+        live: duration.is_none(),
+        segments: Some(Segments::Ts),
+        start: 300.0,
+        autoplay: true,
+        volume: 1.0,
+        muted: false,
+        subtitles: None,
+        picture_here: false,
+        starts_at_url: false,
+    };
+    session.load(&load(Some(1404.0))).unwrap();
+    let given = tv.state().items[0].start;
+    assert!((given - 300.0).abs() < 1e-9, "from 300 s: {given}");
+
+    session.load(&load(None)).unwrap();
+    assert_eq!(tv.state().items[1].start, 0.0);
+    session.stop().unwrap();
+}
+
 /// An Apple TV 3 asking for the code it shows is cast to once paired with
 /// it, while the app runs; started again, or showing another code, it
 /// needs its PIN again.

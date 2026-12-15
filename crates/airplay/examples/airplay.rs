@@ -147,7 +147,7 @@ fn play(name: &str, url: &str, file: Option<&str>, code: Option<&str>) -> Result
         .transpose()?;
     let (mut session, mut events) =
         VideoSession::connect(&device, credentials.as_ref(), &sender())?;
-    session.play(url, 0.0, true)?;
+    session.play(url, 0.0, None, true)?;
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         thread::sleep(Duration::from_secs(1));

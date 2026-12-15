@@ -205,10 +205,17 @@ impl VideoSession {
         Ok(())
     }
 
-    /// Play `url` from `start` seconds in; paused there unless `autoplay`.
-    pub fn play(&mut self, url: &str, start: f64, autoplay: bool) -> Result<()> {
+    /// Play `url` from `start` seconds in, of its `duration` where that's
+    /// known; paused there unless `autoplay`.
+    pub fn play(
+        &mut self,
+        url: &str,
+        start: f64,
+        duration: Option<f64>,
+        autoplay: bool,
+    ) -> Result<()> {
         if matches!(self.way, Way::Play) {
-            return self.play_url(url, start, autoplay);
+            return self.play_url(url, start, duration, autoplay);
         }
         let before = std::mem::replace(&mut self.uuid, uuid());
         let mut item = Dictionary::new();
@@ -231,13 +238,24 @@ impl VideoSession {
         self.set_rate(if autoplay { 1.0 } else { 0.0 })
     }
 
-    fn play_url(&mut self, url: &str, start: f64, autoplay: bool) -> Result<()> {
+    fn play_url(
+        &mut self,
+        url: &str,
+        start: f64,
+        duration: Option<f64>,
+        autoplay: bool,
+    ) -> Result<()> {
         let mut body = Dictionary::new();
         let mut put = |key: &str, value: Value| {
             body.insert(key.to_owned(), value);
         };
         put("Content-Location", url.into());
         put("Start-Position-Seconds", start.into());
+        // What an Apple TV 3 goes by: the share of the length, without
+        // which it starts at the start.
+        if let Some(duration) = duration.filter(|duration| *duration > 0.0) {
+            put("Start-Position", (start / duration).clamp(0.0, 1.0).into());
+        }
         put("uuid", self.uuid.clone().into());
         put("streamType", int(1));
         put("mediaType", "file".into());
