@@ -35,8 +35,16 @@ fn areas_fitted_in_in_turn_never_overlap(tc: TestCase) {
         if clear {
             assert_eq!(at, area);
         }
+        // As tall as f32 keeps a height moved to another top: to a few
+        // ulps of how far from 0 its sides are.
         let (height, now) = (area.bottom - area.top, at.bottom - at.top);
-        assert!((height - now).abs() <= height.abs() * 1e-5 + 1e-3);
+        let far = [area.top, area.bottom, at.top, at.bottom]
+            .iter()
+            .fold(1.0_f32, |far, side| far.max(side.abs()));
+        assert!(
+            (height - now).abs() <= 4.0 * f32::EPSILON * far,
+            "{area:?} {at:?}"
+        );
         assert!(used.contains(&at));
         assert!(used.is_sorted_by(|a, b| a.top <= b.top));
     }

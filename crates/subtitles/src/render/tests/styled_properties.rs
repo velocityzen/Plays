@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use gpui::{TestAppContext, point, size};
 use hegel::TestCase;
 use hegel::generators as gs;
@@ -52,11 +54,16 @@ fn baselines(marks: &[TextMark], baselines: &mut Vec<f32>) {
 
 #[hegel::test(test_cases = 30)]
 fn runs_in_any_fonts_and_sizes_share_their_rows_baseline(tc: TestCase) {
-    let script = Script::parse(
-        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
+    // A script of any size, on a picture of any size.
+    let side = || tc.draw(gs::integers::<u16>().min_value(16).max_value(4000));
+    let script = Script::parse(&format!(
+        "[Script Info]\nPlayResX: {}\nPlayResY: {}\n[V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment\n\
          Style: Default,Helvetica,36,0,0,5\n",
-    );
+        side(),
+        side(),
+    ));
+    let (width, height) = (f32::from(side()), f32::from(side()));
     let runs = tc.draw(gs::vecs(sized_run()).min_size(1).max_size(5));
     // On one row, unwrapped.
     let source = format!(r"0,0,Default,,0,0,0,,{{\q2}}{}", runs.concat());
@@ -66,7 +73,7 @@ fn runs_in_any_fonts_and_sizes_share_their_rows_baseline(tc: TestCase) {
     };
     let picture = Bounds {
         origin: point(px(0.), px(0.)),
-        size: size(px(640.), px(360.)),
+        size: size(px(width), px(height)),
     };
     let place = TextPlace {
         picture,
@@ -94,8 +101,11 @@ fn runs_in_any_fonts_and_sizes_share_their_rows_baseline(tc: TestCase) {
     let Some(&first) = found.first() else {
         return;
     };
+    // As f32 rounds each run's place on a line no taller than the
+    // picture: a few ulps of its height.
+    let slack = 16.0 * f32::EPSILON * height;
     for baseline in found {
-        assert!((baseline - first).abs() < 1e-3, "{baseline} {first}");
+        assert!((baseline - first).abs() <= slack, "{baseline} {first}");
     }
 }
 
@@ -158,33 +168,45 @@ fn a_placed_line_is_laid_out_the_same_whatever_size_the_settings_ask_for(tc: Tes
 }
 
 #[hegel::test(test_cases = 30)]
-fn placed_lines_move_up_with_the_bottom_line_or_stay(tc: TestCase) {
+fn placed_lines_move_up_with_the_bottom_lines_or_stay(tc: TestCase) {
     let script = Script::parse(
         "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment, MarginV\n\
          Style: Default,Helvetica,36,0,0,2,20\n",
     );
-    let big = tc.draw(gs::integers::<u16>().min_value(8).max_value(100));
-    let y = tc.draw(gs::integers::<u16>().max_value(360));
+    // Lines at the bottom of any sizes, each on a layer of its own so
+    // none moves out of another's way, and lines placed anywhere down.
+    let (bottom, placed) = (
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(3)),
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(3)),
+    );
+    let mut sources = Vec::new();
+    for at in 0..bottom {
+        let big = tc.draw(gs::integers::<u16>().min_value(8).max_value(100));
+        sources.push(format!(r"0,{at},Default,,0,0,0,,{{\fs{big}}}Bottom{at}"));
+    }
+    for at in 0..placed {
+        let y = tc.draw(gs::integers::<u16>().max_value(360));
+        sources.push(format!(
+            r"0,0,Default,,0,0,0,,{{\an5\pos(320,{y})}}Placed{at}"
+        ));
+    }
     let controls = tc.draw(gs::integers::<u16>().min_value(150).max_value(380));
-    let texts: Vec<Text> = [
-        format!(r"{{\fs{big}}}Bottom"),
-        format!(r"{{\an5\pos(320,{y})}}Placed"),
-    ]
-    .iter()
-    .map(|source| {
-        let source = format!("0,0,Default,,0,0,0,,{source}");
-        let line = Dialogue::parse(&source);
-        parse(line.text, Some((&script, &line))).unwrap()
-    })
-    .collect();
+    let texts: Vec<Text> = sources
+        .iter()
+        .map(|source| {
+            let line = Dialogue::parse(source);
+            parse(line.text, Some((&script, &line))).unwrap()
+        })
+        .collect();
     let picture = Bounds {
         origin: point(px(0.), px(0.)),
         size: size(px(640.), px(360.)),
     };
     let mut cx = TestAppContext::with_native_text();
     let family = SharedString::from("Helvetica");
-    let mut areas = |controls_top: Option<Pixels>| -> Vec<(f32, f32)> {
+    // Each line's top and bottom, by its words.
+    let mut areas = |controls_top: Option<Pixels>| -> BTreeMap<String, (f32, f32)> {
         let place = TextPlace {
             picture,
             framing: None,
@@ -207,24 +229,39 @@ fn placed_lines_move_up_with_the_bottom_line_or_stay(tc: TestCase) {
         marks
             .iter()
             .filter_map(|mark| match mark {
-                TextMark::Line { area, .. } => {
-                    Some((f32::from(area.top()), f32::from(area.bottom())))
-                }
+                TextMark::Line { line, area, .. } => Some((
+                    line.text.to_string(),
+                    (f32::from(area.top()), f32::from(area.bottom())),
+                )),
                 _ => None,
             })
             .collect()
     };
     let (still, moved) = (areas(None), areas(Some(px(f32::from(controls)))));
     cx.quit();
-    let [(bottom_top, _), (placed_top, placed_bottom)] = still[..] else {
-        panic!("{still:?}");
-    };
-    let lifted = bottom_top - moved[0].0;
-    let followed = placed_top - moved[1].0;
-    assert!(lifted >= 0.0, "{still:?} {moved:?}");
-    if lifted > 0.0 && placed_bottom > bottom_top.min(f32::from(controls)) {
-        assert!((followed - lifted).abs() < 1e-3, "{still:?} {moved:?}");
-    } else {
-        assert_eq!(followed, 0.0, "{still:?} {moved:?}");
+    // As far as the bottom line that moves furthest, if any line placed
+    // reaches down past the top of the controls or of one that moved.
+    let mut lift = 0.0_f32;
+    let mut from = f32::from(controls);
+    for at in 0..bottom {
+        let name = format!("Bottom{at}");
+        let lifted = still[&name].0 - moved[&name].0;
+        assert!(lifted >= 0.0, "{still:?} {moved:?}");
+        if lifted > 0.0 {
+            lift = lift.max(lifted);
+            from = from.min(still[&name].0);
+        }
+    }
+    for at in 0..placed {
+        let name = format!("Placed{at}");
+        let ((top, bottom), followed) = (still[&name], still[&name].0 - moved[&name].0);
+        // To a few ulps of where lines up to 380 pixels down are, as f32
+        // rounds them moved and back.
+        if lift > 0.0 && bottom > from {
+            let slack = 8.0 * f32::EPSILON * 380.0;
+            assert!((followed - lift).abs() <= slack, "{still:?} {moved:?}");
+        } else {
+            assert_eq!(followed, 0.0, "{top} {still:?} {moved:?}");
+        }
     }
 }

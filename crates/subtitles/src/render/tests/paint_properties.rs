@@ -38,25 +38,34 @@ fn what_shows_around_a_clip_is_the_rest_of_the_window(tc: TestCase) {
     assert_eq!(covered, area(&outer) - area(&inner.intersect(&outer)));
 }
 
-/// Bitmaps anywhere on a picture, laid out for any height the setting
-/// may have and with the controls anywhere or not showing: those in the
-/// lower half come down no lower than text at the bottom does, all as
-/// far as the lowest must, keeping their places to each other and their
-/// sizes, and never go down; the rest stay where they are.
+/// Bitmaps anywhere on a picture anywhere, and a little past it, laid
+/// out for any height the setting may have and with the controls
+/// anywhere or not showing: those in the lower half come down no lower
+/// than text at the bottom does, all as far as the lowest must, keeping
+/// their places to each other and their sizes, and never go down; the
+/// rest stay where they are.
 #[hegel::test]
 fn bitmaps_at_the_bottom_come_down_no_lower_than_text_together(tc: TestCase) {
-    let picture = bounds_of(0.0, 0.0, 640.0, 360.0);
+    let at = || tc.draw(gs::floats::<f32>().min_value(-500.0).max_value(500.0));
+    let side = || tc.draw(gs::floats::<f32>().min_value(1.0).max_value(2000.0));
+    let ((left, top), (width, height)) = ((at(), at()), (side(), side()));
+    let picture = bounds_of(left, top, left + width, top + height);
+    // From a quarter of the picture before it to a quarter past it.
+    let across = || left + width * tc.draw(gs::floats::<f32>().min_value(-0.25).max_value(1.25));
+    let down = || top + height * tc.draw(gs::floats::<f32>().min_value(-0.25).max_value(1.25));
     let rects: Vec<Bounds<Pixels>> = (0..tc.draw(gs::integers::<usize>().max_value(4)))
-        .map(|_| tc.draw(rectangle()))
-        .map(|rect| Bounds {
-            origin: point(rect.origin.x * 4.0, rect.origin.y * 2.0),
-            size: size(rect.size.width * 4.0, rect.size.height * 2.0),
+        .map(|_| {
+            let (x1, y1, x2, y2) = (across(), down(), across(), down());
+            bounds_of(x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2))
         })
         .collect();
     let position = tc.draw(gs::floats::<f32>().min_value(-1.0).max_value(2.0));
     let controls = tc.draw(gs::optional(
-        gs::floats::<f32>().min_value(-50.0).max_value(400.0),
+        gs::floats::<f32>().min_value(-0.25).max_value(1.25),
     ));
+    let controls = controls.map(|at| top + height * at);
+    // What f32 rounds positions so far from 0 to, a few times over.
+    let slack = 8.0 * f32::EPSILON * (top.abs() + 1.25 * height);
     let place = TextPlace {
         picture,
         framing: None,
@@ -78,7 +87,7 @@ fn bitmaps_at_the_bottom_come_down_no_lower_than_text_together(tc: TestCase) {
         .map(|(rect, risen)| {
             assert_eq!(rect.size, risen.size);
             assert_eq!(rect.origin.x, risen.origin.x);
-            f32::from(rect.origin.y - risen.origin.y)
+            f32::from(rect.origin.y) - f32::from(risen.origin.y)
         })
         .collect();
     let low: Vec<usize> = (0..rects.len())
@@ -88,11 +97,11 @@ fn bitmaps_at_the_bottom_come_down_no_lower_than_text_together(tc: TestCase) {
         assert!(*rise >= 0.0, "{rise}");
         if low.contains(&at) {
             assert!(
-                f32::from(risen[at].bottom()) <= lowest + 1e-3,
+                f32::from(risen[at].bottom()) <= lowest + slack,
                 "{:?} {lowest}",
                 risen[at]
             );
-            assert_eq!(*rise, rises[low[0]], "together");
+            assert!((rise - rises[low[0]]).abs() <= slack, "together");
         } else {
             assert_eq!(*rise, 0.0, "{:?} isn't at the bottom", rects[at]);
         }
@@ -103,7 +112,7 @@ fn bitmaps_at_the_bottom_come_down_no_lower_than_text_together(tc: TestCase) {
             .iter()
             .map(|&at| f32::from(rects[at].bottom()))
             .fold(f32::MIN, f32::max);
-        assert!((rises[first] - (reach - lowest).max(0.0)).abs() < 1e-3);
+        assert!((rises[first] - (reach - lowest).max(0.0)).abs() <= slack);
     }
 }
 
