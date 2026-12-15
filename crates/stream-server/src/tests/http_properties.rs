@@ -1,5 +1,5 @@
 use hegel::TestCase;
-use hegel::generators::{self as gs, Generator};
+use hegel::generators::{self as gs, Generator, PrintableGenerator};
 
 use super::tests::read_from;
 use super::*;
@@ -58,17 +58,26 @@ fn a_range_is_within_what_there_is(tc: TestCase) {
     }
 }
 
+/// What might come before a number in a range: nothing, or what makes it
+/// not a number, or several ranges.
+fn junk() -> impl PrintableGenerator<&'static str> {
+    gs::sampled_from(vec!["", "", "", "+", "x", "-", ","])
+}
+
 #[hegel::test]
 fn a_range_is_what_it_asks_for_of_what_there_is(tc: TestCase) {
     let first = tc.draw(gs::optional(offset()));
     let last = tc.draw(gs::optional(offset()));
     let len = tc.draw(length());
+    let (before_first, before_last) = (tc.draw(junk()), tc.draw(junk()));
     let header = format!(
-        "bytes={}-{}",
+        "bytes={before_first}{}-{before_last}{}",
         first.map(|first| first.to_string()).unwrap_or_default(),
         last.map(|last| last.to_string()).unwrap_or_default(),
     );
     let expected = match (first, last) {
+        // Ill-formed, or several: ignored, all of it sent.
+        _ if !before_first.is_empty() || !before_last.is_empty() => Ok(None),
         // Not a byte range: ignored, all of it sent.
         (None, None) => Ok(None),
         (Some(first), Some(last)) if last < first => Ok(None),
@@ -90,6 +99,7 @@ fn a_range_is_what_it_asks_for_of_what_there_is(tc: TestCase) {
     path = "/".to_owned(),
     query = None::<String>,
     headers = vec![("<".to_owned(), String::new()), ("<".to_owned(), "0".to_owned())],
+    connection = None::<(String, String)>,
     http_1_0 = false,
     body = Vec::<u8>::new(),
     blank_before = 0usize,
@@ -105,7 +115,17 @@ fn a_request_is_read_as_it_was_sent_and_the_next_after_it(tc: TestCase) {
         !name.eq_ignore_ascii_case("content-length") && !name.eq_ignore_ascii_case("connection")
     });
     let value = gs::from_regex("([!-~]{1,8}( [!-~]{1,8}){0,2})?");
-    let headers = tc.draw(gs::vecs(hegel::tuples!(name, value)).max_size(5));
+    let mut headers = tc.draw(gs::vecs(hegel::tuples!(name, value)).max_size(5));
+    // Whether the connection is kept open, in any case, among the others.
+    let connection = tc.draw(gs::optional(hegel::tuples!(
+        gs::from_regex("[cC][oO][nN][nN][eE][cC][tT][iI][oO][nN]").fullmatch(true),
+        gs::from_regex("[kK][eE][eE][pP]-[aA][lL][iI][vV][eE]|[cC][lL][oO][sS][eE]|[uU][pP][gG][rR][aA][dD][eE]")
+            .fullmatch(true),
+    )));
+    if let Some(connection) = &connection {
+        let at = tc.draw(gs::integers::<usize>().max_value(headers.len()));
+        headers.insert(at, connection.clone());
+    }
     let http_1_0 = tc.draw(gs::booleans());
     let body = tc.draw(gs::binary().max_size(63));
     let blank_before = tc.draw(gs::integers::<usize>().max_value(2));
@@ -146,7 +166,15 @@ fn a_request_is_read_as_it_was_sent_and_the_next_after_it(tc: TestCase) {
             .map(|(_, value)| value.as_str());
         assert_eq!(request.header(&name.to_ascii_lowercase()), first);
     }
-    assert_eq!(keep_alive, !http_1_0);
+    // HTTP/1.0 closes the connection unless asked to keep it, and 1.1
+    // keeps it unless asked to close it.
+    let asked = connection.map(|(_, value)| value.to_ascii_lowercase());
+    let kept = if http_1_0 {
+        asked.as_deref() == Some("keep-alive")
+    } else {
+        asked.as_deref() != Some("close")
+    };
+    assert_eq!(keep_alive, kept);
     let (next, _) = read_request(&mut reader).unwrap().unwrap();
     assert_eq!(next.path, "/next");
     assert!(read_request(&mut reader).unwrap().is_none());

@@ -131,25 +131,27 @@ fn keeps_one_resampler_for_channels_in_an_uncommon_order() {
 }
 
 /// The times, in samples, of the packets made of a tenth of a second of
-/// silent stereo sound at 48 kHz sent from each of `from`, to the end.
-pub(crate) fn encoded_from(from: &[f64]) -> Vec<i64> {
+/// silent stereo sound at `rate` sent from each of `from`, a hundredth at
+/// a time, to the end.
+pub(crate) fn encoded_from(from: &[f64], rate: u32) -> Vec<i64> {
     let mut encoder = aac();
     let mut encoded = Packet::empty();
     let mut times = Vec::new();
+    // Where each hundredth starts, in samples, as near as there are.
+    let start = |at: u32| (f64::from(at) * f64::from(rate) / 100.0).round() as usize;
     for &time in from {
         for at in 0..10 {
             let mut decoded = frame::Audio::new(
                 Sample::F32(ffmpeg::format::sample::Type::Planar),
-                480,
+                start(at + 1) - start(at),
                 ChannelLayout::STEREO,
             );
-            decoded.set_rate(48_000);
+            decoded.set_rate(rate);
             for plane in 0..decoded.planes() {
                 decoded.data_mut(plane).fill(0);
             }
-            encoder
-                .send(&mut decoded, time + f64::from(at) * 0.01, 0.0)
-                .unwrap();
+            let after = start(at) as f64 / f64::from(rate);
+            encoder.send(&mut decoded, time + after, 0.0).unwrap();
             while encoder.receive(&mut encoded) {
                 times.push(encoded.pts().unwrap());
             }
@@ -171,7 +173,7 @@ fn sound_going_on_an_hour_after_it_stopped_goes_on_from_there() {
     let frame = 1024;
     let at = |seconds: i64| seconds * 48_000;
 
-    let times = encoded_from(&[0.0, 3600.0]);
+    let times = encoded_from(&[0.0, 3600.0], 48_000);
     assert!(times.is_sorted(), "{times:?}");
     assert!(times.len() < 20, "{} packets", times.len());
     let (before, after): (Vec<i64>, Vec<i64>) = times.iter().partition(|&&time| time < at(1));
@@ -188,7 +190,7 @@ fn sound_going_on_an_hour_after_it_stopped_goes_on_from_there() {
         "{after:?}"
     );
 
-    let times = encoded_from(&[0.0, 5.0]);
+    let times = encoded_from(&[0.0, 5.0], 48_000);
     assert!(times.is_sorted(), "{times:?}");
     assert!(
         times.windows(2).all(|pair| pair[1] - pair[0] == frame),

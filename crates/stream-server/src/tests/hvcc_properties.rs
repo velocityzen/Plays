@@ -9,7 +9,13 @@ const KINDS: [u8; 6] = [32, 33, 34, 39, 19, 1];
 
 #[hegel::test]
 fn any_bytes_are_read_without_panicking(tc: TestCase) {
-    let record = tc.draw(gs::binary().max_size(64));
+    let mut record = tc.draw(gs::binary().max_size(64));
+    // Half the time it starts as a record does, so its arrays are read.
+    if tc.draw(gs::booleans())
+        && let Some(first) = record.first_mut()
+    {
+        *first = 1;
+    }
     let sample = tc.draw(gs::binary().max_size(64));
     if let Some(out) = completed(&record, &sample) {
         assert!(lacks_parameter_sets(&record));
@@ -37,7 +43,12 @@ fn a_completed_record_has_each_parameter_set_from_the_record_or_the_keyframe(tc:
     }
     let units: Vec<Vec<u8>> = (0..tc.draw(gs::integers::<usize>().max_value(8)))
         .map(|_| {
-            let layer = tc.draw(gs::sampled_from(vec![0_u8, 1]));
+            // Six bits: the base layer often, the top bit alone, any.
+            let layer = tc.draw(hegel::one_of!(
+                gs::just(0_u8),
+                gs::just(32),
+                gs::integers::<u8>().max_value(63),
+            ));
             unit(tc.draw(kind()), layer, &tc.draw(body()))
         })
         .collect();
@@ -54,7 +65,8 @@ fn a_completed_record_has_each_parameter_set_from_the_record_or_the_keyframe(tc:
     let in_keyframe = |kind: u8| -> Vec<Vec<u8>> {
         let mut found: Vec<Vec<u8>> = Vec::new();
         for unit in &units {
-            if (unit[0] >> 1) & 0x3f == kind && unit[1] >> 3 == 0 && !found.contains(unit) {
+            let layer = ((unit[0] & 1) << 5) | (unit[1] >> 3);
+            if (unit[0] >> 1) & 0x3f == kind && layer == 0 && !found.contains(unit) {
                 found.push(unit.clone());
             }
         }
