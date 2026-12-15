@@ -7,9 +7,28 @@ use super::*;
 /// of its names, their strings, and its language tags.
 type NameTable = (u16, Vec<[u16; 4]>, Vec<Vec<u8>>, Vec<Vec<u8>>);
 
+/// Any bytes, or now and then a few of them over and over, as long as a
+/// name table's 16 bits can say or nearly: so long that a table renamed
+/// may not hold them.
+#[hegel::composite]
+fn string(tc: &TestCase, most: usize) -> Vec<u8> {
+    let bytes = tc.draw(gs::binary().max_size(most));
+    if tc.draw(gs::integers::<u8>().max_value(7)) > 0 {
+        return bytes;
+    }
+    let long = tc.draw(hegel::one_of!(
+        gs::integers::<usize>().max_value(0xFFFF),
+        gs::integers::<usize>()
+            .min_value(0xFFFF - 40)
+            .max_value(0xFFFF),
+    ));
+    let pattern = if bytes.is_empty() { vec![0] } else { bytes };
+    pattern.into_iter().cycle().take(long).collect()
+}
+
 /// A name table: of format 0 or 1, the latter with language tags, its
 /// names of the platforms renamed and others, the IDs of the names faces
-/// are found by and others, their strings of any bytes.
+/// are found by and others, their strings of any bytes, a few long.
 #[hegel::composite]
 fn name_table(tc: &TestCase) -> NameTable {
     let format = tc.draw(gs::sampled_from(vec![0_u16, 1]));
@@ -24,10 +43,30 @@ fn name_table(tc: &TestCase) -> NameTable {
         let id = tc.draw(field(NAMES.to_vec()));
         let (encoding, language) = (tc.draw(field(vec![0, 1])), tc.draw(gs::integers()));
         fields.push([platform, encoding, language, id]);
-        strings.push(tc.draw(gs::binary().max_size(40)));
+        strings.push(tc.draw(string(40)));
+    }
+    // Now and then its last name one faces are found by, nearly as long
+    // as 16 bits can say: renamed, it may be too long on its own, with no
+    // string after it too far in.
+    if count > 0 && tc.draw(gs::integers::<u8>().max_value(3)) == 0 {
+        let last = count - 1;
+        fields[last][0] = tc.draw(gs::sampled_from(vec![UNICODE, MACINTOSH, WINDOWS]));
+        fields[last][3] = tc.draw(gs::sampled_from(NAMES.to_vec()));
+        let long = tc.draw(
+            gs::integers::<usize>()
+                .min_value(0xFFFF - 40)
+                .max_value(0xFFFF),
+        );
+        strings[last] = tc
+            .draw(string(4))
+            .into_iter()
+            .chain([0])
+            .cycle()
+            .take(long)
+            .collect();
     }
     let tags = if format == 1 {
-        tc.draw(gs::vecs(gs::binary().max_size(12)).max_size(3))
+        tc.draw(gs::vecs(string(12)).max_size(3))
     } else {
         Vec::new()
     };
@@ -67,13 +106,40 @@ fn a_name_table_renamed_has_each_name_faces_are_found_by_prefixed_the_rest_as_th
     tc: TestCase,
 ) {
     let (format, fields, strings, tags) = tc.draw(name_table());
-    let table = table_of(format, &fields, &strings, &tags);
     let prefix = tc.draw(gs::from_regex(r"[0-9a-f]{0,16}-?").fullmatch(true));
-    let renamed = renamed(&table, &prefix).expect("fits");
+    let wide: Vec<u8> = prefix.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    // Whether strings of these lengths, one after another, each start and
+    // are as long as 16 bits can say.
+    fn held(lengths: impl IntoIterator<Item = usize>) -> bool {
+        let mut at = 0;
+        lengths.into_iter().all(|length| {
+            let held = at <= 0xFFFF && length <= 0xFFFF;
+            at += length;
+            held
+        })
+    }
+    // A table with its strings where they are, as one is written.
+    tc.assume(held(strings.iter().chain(&tags).map(Vec::len)));
+    let table = table_of(format, &fields, &strings, &tags);
+    // Renamed, the names faces are found by have the prefix before them;
+    // it holds them all or none.
+    let prefixed = fields.iter().zip(&strings).map(|(fields, string)| {
+        let before = match (fields[0], NAMES.contains(&fields[3])) {
+            (UNICODE | WINDOWS, true) => wide.len(),
+            (MACINTOSH, true) => prefix.len(),
+            _ => 0,
+        };
+        before + string.len()
+    });
+    let fits = held(prefixed.chain(tags.iter().map(Vec::len)));
+    let renamed = renamed(&table, &prefix);
+    assert_eq!(renamed.is_some(), fits);
+    let Some(renamed) = renamed else {
+        return;
+    };
     assert_eq!(u16_at(&renamed, 0), Some(format));
     let names = records(&renamed).expect("readable");
     assert_eq!(names.len(), fields.len());
-    let wide: Vec<u8> = prefix.encode_utf16().flat_map(u16::to_be_bytes).collect();
     for ((name, fields), string) in names.iter().zip(&fields).zip(&strings) {
         assert_eq!(
             [name.platform, name.encoding, name.language, name.id],

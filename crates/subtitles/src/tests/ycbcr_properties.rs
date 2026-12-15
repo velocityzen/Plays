@@ -30,8 +30,25 @@ fn a_colour_encoded_decodes_to_itself_but_for_rounding(tc: TestCase) {
     let encoding = tc.draw(encoding());
     let rgb = tc.draw(gs::arrays::<_, u8, 3>(gs::integers::<u8>()));
     let back = encoding.decoded(encoding.encoded(rgb));
-    for (back, was) in back.into_iter().zip(rgb) {
-        assert!(back.abs_diff(was) <= 3, "{rgb:?} as {back}");
+    // Each code is rounded, so off by half of one at most: in R'G'B',
+    // half of 255 over luma's range for Y, and half of 255 over chroma's
+    // for Cb and Cr, as much as each channel takes of them; then the
+    // channel is rounded again.
+    let (kr, kb) = encoding.matrix.weights();
+    let (_, luma, chroma) = encoding.levels();
+    let (y, c) = (127.5 / luma, 127.5 / chroma);
+    let kg = 1.0 - kr - kb;
+    let takes = [
+        2.0 * (1.0 - kr),
+        (2.0 * kr * (1.0 - kr) + 2.0 * kb * (1.0 - kb)) / kg,
+        2.0 * (1.0 - kb),
+    ];
+    for ((back, was), takes) in back.into_iter().zip(rgb).zip(takes) {
+        let most = (y + takes * c + 0.5).floor();
+        assert!(
+            f32::from(back.abs_diff(was)) <= most,
+            "{rgb:?} as {back}, {most}"
+        );
     }
 }
 
