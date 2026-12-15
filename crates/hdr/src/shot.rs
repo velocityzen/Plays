@@ -44,7 +44,7 @@ const NEUTRAL: u16 = 2048;
 const BRIGHTEST_AT_LEAST: u16 = 2081;
 
 /// Steps in a fitted curve's table, over PQ signals.
-const TABLE_STEPS: usize = 4096;
+pub(crate) const TABLE_STEPS: usize = 4096;
 
 /// The peaks of the displays level 8 names by number, in nits, as Dolby's
 /// tools number them; level 10 says any others'.

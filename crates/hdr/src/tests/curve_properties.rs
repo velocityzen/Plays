@@ -16,6 +16,16 @@ fn nits(tc: &TestCase) -> f32 {
     )
 }
 
+/// A screen a curve is made for, in nits: from a nit, as HDR10+ gives
+/// whole ones, to PQ's peak.
+fn target(tc: &TestCase) -> f32 {
+    tc.draw(
+        gs::floats::<f32>()
+            .min_value(1.0)
+            .max_value(crate::PQ_PEAK_NITS),
+    )
+}
+
 /// Any curve HDR10+ could give, its anchors rising if `rising`.
 fn curve(tc: &TestCase, rising: bool) -> SceneCurve {
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(MOST_ANCHORS));
@@ -24,10 +34,10 @@ fn curve(tc: &TestCase, rising: bool) -> SceneCurve {
         anchors.sort_by(f32::total_cmp);
     }
     let knee = [
-        tc.draw(gs::floats::<f32>().min_value(0.0).max_value(0.95)),
+        tc.draw(gs::floats::<f32>().min_value(0.0).max_value_exclusive(1.0)),
         unit(tc),
     ];
-    SceneCurve::new(nits(tc), nits(tc), knee, &anchors).unwrap()
+    SceneCurve::new(target(tc), nits(tc), knee, &anchors).unwrap()
 }
 
 /// A curve and a screen it doesn't fit on, dimmer than its target if
@@ -54,7 +64,12 @@ fn alike(a: f32, b: f32) -> bool {
 fn a_fitted_curve_goes_from_black_to_the_screens_peak_and_never_past_it(tc: TestCase) {
     let (_, _, fitted) = fitted(&tc, false, false);
     assert_eq!(fitted.at(0.0), 0.0);
-    assert!(alike(fitted.at(1.0), 1.0), "{}", fitted.at(1.0));
+    // The Bézier curve's last point is 1, which its sums keep to an ulp.
+    assert!(
+        (fitted.at(1.0) - 1.0).abs() <= f32::EPSILON,
+        "{}",
+        fitted.at(1.0)
+    );
     let y = fitted.at(unit(&tc));
     assert!((0.0..=1.0 + 1e-6).contains(&y), "{y}");
 }
@@ -64,7 +79,7 @@ fn a_fitted_curve_has_no_seam_at_its_knee(tc: TestCase) {
     let (_, _, fitted) = fitted(&tc, false, false);
     let [knee_x, knee_y] = fitted.knee;
     assert!(alike(fitted.at(knee_x), knee_y));
-    assert!(alike(fitted.at(knee_x + 1e-7), knee_y));
+    assert!(alike(fitted.at(knee_x + (1.0 - knee_x) * 1e-6), knee_y));
 }
 
 #[hegel::test]
@@ -116,6 +131,12 @@ fn a_curves_table_fits_light_under_the_headroom(tc: TestCase) {
     if let Some(table) = table {
         let light = tc.draw(gs::floats::<f32>().min_value(0.0).max_value(100.0));
         let y = table.tone(light);
-        assert!((0.0..=headroom * (1.0 + 1e-6)).contains(&y), "{light}: {y}");
+        // Within what `tests/curve.rs` finds the table off by.
+        let fitted = curve.fitted(headroom * REFERENCE_WHITE_NITS).unwrap();
+        let exact = fitted.at(light * REFERENCE_WHITE_NITS / curve.peak) * headroom;
+        assert!(
+            (y - exact).abs() <= 1e-6 + 1e-4 * exact,
+            "{light}: {y}, not {exact}"
+        );
     }
 }
