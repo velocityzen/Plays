@@ -4,18 +4,48 @@ use hegel::generators as gs;
 use super::*;
 use crate::webvtt::parse;
 
+/// A share of 255 as a percentage, to a ten thousandth of one.
+fn percent(of: u32) -> String {
+    format!("{:.4}%", f64::from(of) * 100.0 / 255.0)
+}
+
+/// A colour of channels `rgb` and `alpha` as CSS writes it: in hex, in
+/// `rgba()` with an alpha of a fraction, in `rgb()` with one after a
+/// slash as a percentage, its channels percentages, or with no alpha
+/// where it's opaque.
+#[hegel::composite]
+fn written(tc: &TestCase, rgb: u32, alpha: u8) -> String {
+    let [r, g, b] = [rgb >> 16, rgb >> 8 & 0xFF, rgb & 0xFF];
+    let alpha = u32::from(alpha);
+    let mut forms = vec![
+        format!("#{rgb:06x}{alpha:02X}"),
+        format!("rgba({r}, {g}, {b}, {})", alpha as f32 / 255.0),
+        format!("RGB({r} {g} {b} / {})", percent(alpha)),
+        format!(
+            "rgba({},{},{},{})",
+            percent(r),
+            percent(g),
+            percent(b),
+            percent(alpha)
+        ),
+    ];
+    if alpha == 0xFF {
+        forms.extend([format!("#{rgb:06x}"), format!("rgb({r},{g},{b})")]);
+    }
+    tc.draw(gs::sampled_from(forms))
+}
+
 #[hegel::test]
 fn a_rules_colour_and_background_go_to_what_it_matches(tc: TestCase) {
     let class = tc.draw(gs::from_regex(r"[a-z][a-z0-9_\-]{0,8}").fullmatch(true));
     let rgb = tc.draw(gs::integers::<u32>().max_value(0xFF_FFFF));
     let behind = tc.draw(gs::integers::<u32>().max_value(0xFF_FFFF));
-    let alpha = tc.draw(gs::integers::<u8>().min_value(1));
+    // Any alpha: none is no background at all.
+    let alpha = tc.draw(gs::integers::<u8>());
     let css = format!(
-        "::cue(.{class}) {{ color: #{rgb:06x}; background-color: rgba({}, {}, {}, {}) }}",
-        behind >> 16,
-        behind >> 8 & 0xFF,
-        behind & 0xFF,
-        f32::from(alpha) / 255.0,
+        "::cue(.{class}) {{ color: {}; background-color: {} }}",
+        tc.draw(written(rgb, 0xFF)),
+        tc.draw(written(behind, alpha)),
     );
     let sheet = Sheet::parse(&css);
     let text = parse(&format!("<c.{class}>x</c>y"), &sheet, None).unwrap();
@@ -25,7 +55,7 @@ fn a_rules_colour_and_background_go_to_what_it_matches(tc: TestCase) {
     assert_eq!(matched.color, Some(rgb), "{css}");
     assert_eq!(
         matched.background,
-        Some(behind << 8 | u32::from(alpha)),
+        (alpha > 0).then_some(behind << 8 | u32::from(alpha)),
         "{css}"
     );
     assert_eq!((other.color, other.background), (None, None));
@@ -34,15 +64,34 @@ fn a_rules_colour_and_background_go_to_what_it_matches(tc: TestCase) {
 #[hegel::test]
 fn colours_read_back_as_css_writes_them(tc: TestCase) {
     let rgb = tc.draw(gs::integers::<u32>().max_value(0xFF_FFFF));
-    let [r, g, b] = [rgb >> 16, rgb >> 8 & 0xFF, rgb & 0xFF];
+    let alpha = tc.draw(gs::integers::<u8>());
+    let written = tc.draw(written(rgb, alpha));
+    assert_eq!(color(&written), Some((rgb, alpha)), "{written}");
+    // A digit each, each meaning itself twice.
+    let [r, g, b, a] = [(); 4].map(|()| tc.draw(gs::integers::<u32>().max_value(15)));
+    let doubled = (r << 16 | g << 8 | b) * 0x11;
+    assert_eq!(color(&format!("#{r:x}{g:X}{b:x}")), Some((doubled, 0xFF)));
+    let short = format!("#{r:x}{g:x}{b:x}{a:X}");
+    assert_eq!(color(&short), Some((doubled, (a * 0x11) as u8)));
+}
+
+/// A colour in hex of a number of digits CSS doesn't write, or with
+/// other than hex digits, or `rgb()` with fewer than three channels or
+/// one not a number, is none.
+#[hegel::test]
+fn colours_not_as_css_writes_them_are_none(tc: TestCase) {
+    let digits = tc.draw(
+        gs::from_regex(r"[0-9a-fA-F]{0,2}|[0-9a-fA-F]{5}|[0-9a-fA-F]{7}|[0-9a-fA-F]{9,10}|[0-9a-f]{2}[g-z][0-9a-f]{3}")
+            .fullmatch(true),
+    );
+    assert_eq!(color(&format!("#{digits}")), None, "#{digits}");
+    let [r, g] = [(); 2].map(|()| tc.draw(gs::integers::<u8>()));
     for written in [
-        format!("#{rgb:06x}"),
-        format!("#{rgb:06X}FF"),
-        format!("rgb({r}, {g}, {b})"),
-        format!("RGB({r} {g} {b})"),
-        format!("rgba({r},{g},{b},1)"),
+        format!("rgb({r}, {g})"),
+        format!("rgba({r}, {g}, x)"),
+        "rgb()".to_owned(),
     ] {
-        assert_eq!(color(&written), Some((rgb, 0xFF)), "{written}");
+        assert_eq!(color(&written), None, "{written}");
     }
 }
 

@@ -16,14 +16,16 @@ fn percent(tc: &TestCase) -> (String, f32) {
 fn a_regions_settings_read_back_as_written_the_last_of_an_id_kept(tc: TestCase) {
     let id = tc.draw(gs::from_regex(r"[A-Za-z0-9_\-]{1,8}").fullmatch(true));
     let (width, wide) = tc.draw(percent());
-    let lines = tc.draw(gs::integers::<u32>());
+    // Any number of rows, as many as a u32 holds at most.
+    let written_lines = tc.draw(gs::from_regex(r"[0-9]{1,12}").fullmatch(true));
+    let lines = written_lines.parse::<u32>().unwrap_or(u32::MAX);
     let [(ax, x), (ay, y), (vx, x2), (vy, y2)] = [(); 4].map(|()| tc.draw(percent()));
     let mut regions = Regions::default();
     regions.add(&format!("id:{id} lines:0"));
     let mut settings = vec![
         format!("id:{id}"),
         format!("width:{width}"),
-        format!("lines:{lines}"),
+        format!("lines:{written_lines}"),
         format!("regionanchor:{ax},{ay}"),
         format!("viewportanchor:{vx},{vy}"),
         "scroll:up".to_owned(),
@@ -38,9 +40,32 @@ fn a_regions_settings_read_back_as_written_the_last_of_an_id_kept(tc: TestCase) 
         viewport: (x2, y2),
     };
     assert_eq!(regions.named(&id), Some(region));
-    let (left, across) = region.across();
-    assert_eq!(across, wide);
-    assert!((left - (x2 - x * wide)).abs() <= f32::EPSILON * 4.0);
+}
+
+/// A region is as wide as it says and as tall as its rows, its anchor's
+/// point of it where its viewport anchor is.
+#[hegel::test]
+fn a_region_is_where_its_anchor_puts_it(tc: TestCase) {
+    let share = || tc.draw(percent()).1;
+    let region = Region {
+        width: share(),
+        lines: tc.draw(gs::integers::<u32>().max_value(1000)),
+        anchor: (share(), share()),
+        viewport: (share(), share()),
+    };
+    let row = tc.draw(gs::floats::<f32>().min_value(0.0).max_value(1.0));
+    let height = region.lines as f32 * row;
+    assert_eq!(
+        region.across(),
+        (
+            region.viewport.0 - region.anchor.0 * region.width,
+            region.width
+        )
+    );
+    assert_eq!(
+        region.down(row),
+        (region.viewport.1 - region.anchor.1 * height, height)
+    );
 }
 
 #[hegel::test]

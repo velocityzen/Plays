@@ -16,7 +16,12 @@ fn cues(tc: &TestCase) -> Vec<Written> {
             // Some starting together, out of order.
             let start = tc.draw(gs::sampled_from(vec![0, 1000, 59_999, 3_600_000]))
                 + tc.draw(gs::integers::<u64>().max_value(3));
-            let end = start + tc.draw(gs::integers::<u64>().min_value(1).max_value(400_000_000));
+            // Some ending when they start or before, which show nothing.
+            let end = if tc.draw(gs::integers::<u8>().max_value(3)) == 0 {
+                start.saturating_sub(tc.draw(gs::integers::<u64>().max_value(2000)))
+            } else {
+                start + tc.draw(gs::integers::<u64>().max_value(400_000_000))
+            };
             let identifier = tc.draw(gs::optional(
                 gs::from_regex(r"[a-z0-9][a-z0-9 -]{0,6}").fullmatch(true),
             ));
@@ -68,8 +73,9 @@ fn cues_read_back_as_written_with_or_without_blank_lines_between_them(tc: TestCa
     }
     let file = file.replace('\n', newline);
     let read = File::read(&file).unwrap();
-    let mut expected = cues.clone();
-    // By start, then the one ending last first; stable.
+    // Those that show for some time, by start, then the one ending last
+    // first; stable.
+    let mut expected: Vec<Written> = cues.iter().filter(|cue| cue.1 > cue.0).cloned().collect();
     expected.sort_by_key(|cue| (cue.0, std::cmp::Reverse(cue.1)));
     assert_eq!(read.cues.len(), expected.len());
     for (cue, (start, end, _, lines)) in read.cues.iter().zip(&expected) {
@@ -111,7 +117,15 @@ fn any_text_is_read_as_cues_that_show_by_start_then_the_last_to_end(tc: TestCase
         )
         .fullmatch(true),
     ));
-    let Some(read) = File::read(&text) else {
+    // A file if it starts with the word WEBVTT, after a byte order mark
+    // or not.
+    let unmarked = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+    let webvtt = unmarked
+        .strip_prefix("WEBVTT")
+        .is_some_and(|after| after.is_empty() || after.starts_with([' ', '\t', '\n', '\r']));
+    let read = File::read(&text);
+    assert_eq!(read.is_some(), webvtt, "{text:?}");
+    let Some(read) = read else {
         return;
     };
     for pair in read.cues.windows(2) {
