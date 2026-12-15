@@ -69,6 +69,15 @@ const OPENING_HELD_UP: Duration = Duration::from_millis(100);
 /// 1.5, between its keyframes.
 const LEFT_AT: f64 = 0.75;
 
+/// Whether this run fails on what it times, on an idle machine: video
+/// under `MIN_FPS`, the main thread held up as a file opens, and frames
+/// passed over as it is held up. `script/smoke --timed` sets
+/// `PLAYS_SMOKE_TIMED`. Other runs say the times, and check only that
+/// video plays.
+fn is_timed() -> bool {
+    std::env::var_os("PLAYS_SMOKE_TIMED").is_some()
+}
+
 /// Error records logged so far, from any crate.
 static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Errors gpui logs about the machine rather than the app, which aren't
@@ -424,7 +433,7 @@ async fn first_open(cx: &mut AsyncApp) -> Result<(), String> {
         ms(opened.resized),
         ms(opened.held_up),
     );
-    if cfg!(target_os = "macos") && opened.held_up > OPENING_HELD_UP {
+    if is_timed() && cfg!(target_os = "macos") && opened.held_up > OPENING_HELD_UP {
         return Err(format!(
             "the main thread was held up {:.0} ms as the window fitted the video",
             ms(opened.held_up)
@@ -911,7 +920,7 @@ async fn held_up(cx: &mut AsyncApp) -> Result<(), String> {
         })
         .map_err(|_| "the app went away")??;
     let due = HELD_UP.as_secs_f64() / FRAME;
-    if (moved_on as f64) < due / 2.0 {
+    if moved_on == 0 || (is_timed() && (moved_on as f64) < due / 2.0) {
         return Err(format!(
             "the picture moved on {moved_on} frames while the main thread was held up \
              for {HELD_UP:?}, of {due:.0} due"
@@ -952,7 +961,7 @@ async fn add_dialogs(cx: &mut AsyncApp) -> Result<(), String> {
         // Those shown between ticks are counted at the next.
         sleep(cx, Duration::from_millis(200)).await;
         let passed = passed_over(cx)? - before;
-        if passed > 0 {
+        if is_timed() && passed > 0 {
             return Err(format!(
                 "{passed} frames passed over as {command}'s dialog opened, in {opened:?}, \
                  and closed"
@@ -1337,8 +1346,12 @@ async fn check_playing(cx: &mut AsyncApp) -> Result<(), String> {
         if !after.playing {
             return Err(format!("{name} isn't playing"));
         }
-        let fps = (after.shown - before.shown) as f64 / WATCH.as_secs_f64();
-        if fps < MIN_FPS {
+        let shown = after.shown - before.shown;
+        if shown == 0 {
+            return Err(format!("{name} showed no frame in {WATCH:?}"));
+        }
+        let fps = shown as f64 / WATCH.as_secs_f64();
+        if is_timed() && fps < MIN_FPS {
             return Err(format!(
                 "{name} showed {fps:.1} frames a second, under {MIN_FPS}: \
                  the window doesn't draw (is it covered?)"

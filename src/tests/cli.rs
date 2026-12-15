@@ -9,14 +9,15 @@ use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
+use std::time::Duration;
 
 use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, point};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::api::events::cues;
-use crate::api::socket::tests::{serving, socket, talk};
+use crate::api::socket::clock::Clock;
+use crate::api::socket::tests::{Talking, drive, serving, socket, talk};
 use crate::files::permissions_hold_here;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, fixture, wait_until};
@@ -50,17 +51,18 @@ impl Ran {
 }
 
 /// Run `plays ARGS` with Plays answering at `socket`, if anywhere, doing
-/// as `unanswered` says if none does.
+/// as `unanswered` says if none does. Its clock stands still.
 pub(super) fn command_line(socket: Option<PathBuf>, unanswered: Unanswered, args: &[&str]) -> Ran {
-    command_line_reading(socket, unanswered, args, b"")
+    command_line_by(socket, unanswered, args, b"", Clock::stepped())
 }
 
-/// As `command_line`, with `input` on stdin.
-fn command_line_reading(
+/// As `command_line`, with `input` on stdin, its waits going by `clock`.
+fn command_line_by(
     socket: Option<PathBuf>,
     unanswered: Unanswered,
     args: &[&str],
     mut input: &[u8],
+    clock: Clock,
 ) -> Ran {
     let args = args.iter().map(OsString::from).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -69,7 +71,7 @@ fn command_line_reading(
         out: &mut out,
         err: &mut err,
     };
-    let status = run(args, socket, unanswered, streams);
+    let status = run(args, socket, unanswered, streams, clock);
     Ran {
         status,
         out: String::from_utf8(out).unwrap(),
@@ -77,8 +79,13 @@ fn command_line_reading(
     }
 }
 
+/// How far `plays` steps its clock: past the short waits that tests
+/// time out, short of the long ones they wait out.
+const SHORT: Duration = Duration::from_secs(1);
+
 /// Run `plays ARGS` against the Plays answering at `path`, on a thread of
-/// its own, as the app answers.
+/// its own, as the app answers. Its clock is stepped to each time it
+/// waits for, up to `SHORT` on.
 pub(super) fn plays(cx: &mut TestAppContext, path: &Path, args: &[&str]) -> Ran {
     plays_reading(cx, path, args, b"")
 }
@@ -90,37 +97,85 @@ pub(super) fn plays_reading(
     args: &[&str],
     input: &[u8],
 ) -> Ran {
+    let clock = Clock::stepped();
+    let running = start_plays(path, args, input, clock.clone());
+    stepped(cx, running, &clock, SHORT)
+}
+
+/// `plays ARGS` started on a thread of its own against the Plays
+/// answering at `path`, its waits going by `clock`.
+fn start_plays(path: &Path, args: &[&str], input: &[u8], clock: Clock) -> Talking<Ran> {
     let (path, input) = (path.to_owned(), input.to_owned());
     let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
-    talk(cx, move || {
+    Talking::start(move || {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        command_line_reading(Some(path), Unanswered::Fails, &args, &input)
+        command_line_by(Some(path), Unanswered::Fails, &args, &input, clock)
     })
 }
 
-/// Run `plays ARGS` on a thread of its own, while `meanwhile` runs
-/// command lines of its own until it's done, at most a hundred times: as
-/// `events` and `wait` hear what those do.
+/// Run `plays ARGS` on a thread of its own, its clock standing still,
+/// while `meanwhile` runs command lines of its own once it's started: as
+/// `events` and `wait` hear what those do. The app answers until it ends.
 pub(super) fn plays_while(
     cx: &mut TestAppContext,
     path: &Path,
     args: &[&str],
-    mut meanwhile: impl FnMut(&mut TestAppContext, usize),
+    meanwhile: impl FnOnce(&mut TestAppContext),
 ) -> Ran {
-    let path_now = path.to_owned();
-    let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
-    let running = thread::spawn(move || {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        command_line(Some(path_now), Unanswered::Fails, &args)
-    });
-    for time in 0..100 {
-        if running.is_finished() {
-            break;
+    plays_timed(cx, path, args, &Clock::stepped(), Duration::ZERO, meanwhile)
+}
+
+/// As `plays_while`, its waits going by `clock`: once `meanwhile` is done,
+/// the clock is stepped to each time the command line waits for, as it
+/// waits for it, up to `up_to` from where the clock started.
+pub(super) fn plays_timed(
+    cx: &mut TestAppContext,
+    path: &Path,
+    args: &[&str],
+    clock: &Clock,
+    up_to: Duration,
+    meanwhile: impl FnOnce(&mut TestAppContext),
+) -> Ran {
+    let running = start_plays(path, args, b"", clock.clone());
+    meanwhile(cx);
+    stepped(cx, running, clock, up_to)
+}
+
+/// What `running` came to, the app answering it and `clock` stepped to
+/// each time it waits for, up to `up_to` from where the clock started.
+fn stepped(cx: &mut TestAppContext, running: Talking<Ran>, clock: &Clock, up_to: Duration) -> Ran {
+    let last = clock.started() + up_to;
+    drive(cx, |_| {
+        if let Some(due) = clock.soonest_alarm().filter(|due| *due <= last) {
+            clock.step_to(due);
         }
-        meanwhile(cx, time);
+        running.ended()
+    });
+    running.join()
+}
+
+/// Run `plays ARGS` on a thread of its own while `step` moves the app's
+/// clock on and lets its blocks play, until it ends: as `events` and
+/// `wait` hear what playing does. After each step, its own clock is
+/// stepped to the time it waits for, up to `SHORT` on.
+pub(super) fn plays_stepping(
+    cx: &mut TestAppContext,
+    path: &Path,
+    args: &[&str],
+    mut step: impl FnMut(&mut TestAppContext, usize),
+) -> Ran {
+    let clock = Clock::stepped();
+    let running = start_plays(path, args, b"", clock.clone());
+    let last = clock.started() + SHORT;
+    let mut time = 0;
+    while !running.ended() {
+        step(cx, time);
+        if let Some(due) = clock.soonest_alarm().filter(|due| *due <= last) {
+            clock.step_to(due);
+        }
+        time += 1;
     }
-    assert!(wait_until(cx, |_| running.is_finished()), "it finished");
-    running.join().unwrap()
+    running.join()
 }
 
 pub(super) fn window_id(window: PlayerWindowHandle, cx: &TestAppContext) -> String {
@@ -666,13 +721,15 @@ fn windows_and_their_blocks_are_listed(cx: &mut TestAppContext) {
         &["open", "tests/fixtures/clip.mp4", "tests/fixtures/tone.m4a"],
     );
     assert_eq!((ran.status, ran.out.as_str()), (0, ""), "{ran:?}");
-    let opened = wait_until(&mut cx, |cx| {
+    // Both opened, as the blocks' states listed are those of files open.
+    wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, cx| {
+                let blocks = player_window.players();
+                blocks.len() == 2 && (blocks.iter()).all(|block| block.read(cx).player().is_known())
+            })
             .unwrap()
-            == 2
     });
-    assert!(opened);
     let id = window_id(window, &cx);
 
     let ran = plays(&mut cx, &path, &["ls"]);
@@ -821,13 +878,12 @@ fn blocks_are_focused_maximized_renamed_moved_and_closed(cx: &mut TestAppContext
             "tests/fixtures/clip-ip.mkv",
         ],
     );
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 3
     });
-    assert!(opened);
     let names = |cx: &mut TestAppContext| -> Vec<String> {
         let blocks = plays(cx, &path, &["--json", "block", "ls"]).json();
         listed(&blocks)
@@ -889,24 +945,22 @@ fn files_open_by_their_full_paths_in_a_new_window_or_the_one_named(cx: &mut Test
     let opened_in = ran.json()["window"].as_str().unwrap().to_owned();
     assert_ne!(opened_in, window_id(first, &cx), "a new window");
     let clip = fixture("clip.mp4").display().to_string();
-    let shown = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let blocks = plays(cx, &path, &["--json", "-w", "2", "block", "ls"]).json();
         blocks[0]["file"] == clip.as_str()
     });
-    assert!(shown, "by its full path");
 
     plays(
         &mut cx,
         &path,
         &["-w", "1", "open", "tests/fixtures/tone.m4a"],
     );
-    let shown = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         first
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 1
     });
-    assert!(shown, "in the window named");
     let ran = plays(&mut cx, &path, &["open", "gopher://example.com/film"]);
     assert_eq!(ran.status, 2, "{ran:?}");
 
@@ -930,7 +984,8 @@ fn files_open_by_their_full_paths_in_a_new_window_or_the_one_named(cx: &mut Test
 fn events_print_as_they_happen(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("cli-events", cx);
     // Each command line connecting is heard.
-    let ran = plays_while(&mut cx, &path, &["events", "--count", "2"], |cx, _| {
+    let ran = plays_while(&mut cx, &path, &["events", "--count", "2"], |cx| {
+        listening(cx, 1);
         plays(cx, &path, &["version"]);
     });
     assert_eq!(ran.status, 0, "{ran:?}");
@@ -941,17 +996,15 @@ fn events_print_as_they_happen(cx: &mut TestAppContext) {
         "{lines:?}"
     );
 
+    // Gone, so the next one's listening is its own.
+    listening(&mut cx, 0);
     let ran = plays_while(
         &mut cx,
         &path,
         &["--json", "-w", "1", "events", "--count", "1"],
-        |cx, time| {
-            let label = if time % 2 == 0 {
-                "label=Den"
-            } else {
-                "label=Hall"
-            };
-            plays(cx, &path, &["-w", "1", "do", "window.rename", label]);
+        |cx| {
+            listening(cx, 1);
+            plays(cx, &path, &["-w", "1", "do", "window.rename", "label=Den"]);
         },
     );
     let event: Value = serde_json::from_str(ran.out.trim_end()).unwrap();
@@ -966,7 +1019,7 @@ fn events_print_as_they_happen(cx: &mut TestAppContext) {
 fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("cli-events-all", cx);
     let playing = move |cx: &mut TestAppContext, playing: bool| {
-        let now = wait_until(cx, |cx| {
+        wait_until(cx, |cx| {
             playing == testing::all_started(window, 1, cx)
                 && window
                     .read_with(cx, |player_window, cx| {
@@ -977,11 +1030,10 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
                     })
                     .unwrap()
         });
-        assert!(now, "playing: {playing}");
         // What changed is told now, as the app does every `LOOK_EVERY`.
         cx.update(api::events::look);
     };
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &["--json", "events", "--count", "60"],
@@ -991,8 +1043,7 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
                 plays(cx, &path, &["version"]);
                 return;
             }
-            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-            assert!(listens, "it listens");
+            listening(cx, 1);
             plays(cx, &path, &["open", "tests/fixtures/clip.mp4"]);
             playing(cx, true);
             // Paused as soon as it plays: a busy machine may otherwise
@@ -1086,7 +1137,7 @@ fn drop_files(window: PlayerWindowHandle, cx: &TestAppContext, files: &[PathBuf]
 fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("cli-events-dropped", cx);
     let files = ["clip.mp4", "clip-ip.mkv", "clip-chapters.mkv"].map(fixture);
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &["--json", "events", "--count", "40"],
@@ -1096,11 +1147,9 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
                 plays(cx, &path, &["version"]);
                 return;
             }
-            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-            assert!(listens, "it listens");
+            listening(cx, 1);
             drop_files(window, cx, &files);
-            let playing = wait_until(cx, |cx| testing::all_started(window, files.len(), cx));
-            assert!(playing, "each file dropped plays");
+            wait_until(cx, |cx| testing::all_started(window, files.len(), cx));
             // What changed is told now, as the app does every `LOOK_EVERY`.
             cx.update(api::events::look);
         },
@@ -1157,12 +1206,16 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
 /// Wait until `plays wait`, on another thread, has looked at the block it
 /// waits for, hearing already: what happens to it from then on is heard.
 fn looked(cx: &mut TestAppContext) {
-    let inspected = wait_until(cx, |cx| {
+    drive(cx, |cx| {
         let ran = cx.update(api::recorded);
         ran.iter()
             .any(|invocation| invocation.command == "block.inspect")
     });
-    assert!(inspected, "it looked at the block");
+}
+
+/// Run the app until `count` clients listen for events.
+pub(super) fn listening(cx: &mut TestAppContext, count: usize) {
+    drive(cx, |cx| cx.update(api::events::listeners) == count);
 }
 
 #[gpui::test]
@@ -1173,24 +1226,21 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
         &path,
         &["open", "tests/fixtures/clip.mp4", "tests/fixtures/tone.m4a"],
     );
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });
-    assert!(opened);
 
     TestAppContext::update(&cx, api::record);
     let ran = plays_while(
         &mut cx,
         &path,
         &["wait", "block.label_changed", "-b", "2"],
-        |cx, time| {
-            if time == 0 {
-                looked(cx);
-                plays(cx, &path, &["-b", "2", "do", "block.rename", "label=Low"]);
-            }
+        |cx| {
+            looked(cx);
+            plays(cx, &path, &["-b", "2", "do", "block.rename", "label=Low"]);
         },
     );
     assert_eq!(ran.status, 0, "{ran:?}");
@@ -1200,22 +1250,23 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
     );
     assert_eq!(ran.out.lines().count(), 1);
 
-    let ran = plays(
-        &mut cx,
-        &path,
-        &[
-            "wait",
-            "block.playback.playing",
-            "-b",
-            "1",
-            "--timeout",
-            "0.2",
-        ],
-    );
+    // Its clock stepped to the timeout, as it waits for it, not past it.
+    let clock = Clock::stepped();
+    let args = [
+        "wait",
+        "block.playback.playing",
+        "-b",
+        "1",
+        "--timeout",
+        "0.2",
+    ];
+    let up_to = Duration::from_secs(1);
+    let ran = plays_timed(&mut cx, &path, &args, &clock, up_to, |_| {});
     assert_eq!(
         ran.failed(),
         (1, "plays: no block.playback.playing in 0.2 seconds")
     );
+    assert_eq!(clock.stepped_by(), Duration::from_millis(200));
     let ran = plays(
         &mut cx,
         &path,
@@ -1225,7 +1276,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
 
     // Where a block is, told only to those who ask, as waiting for it does.
     TestAppContext::update(&cx, api::record);
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &[
@@ -1241,10 +1292,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
                 looked(cx);
                 plays(cx, &path, &["-b", "1", "do", "block.playback.play_pause"]);
             }
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(100));
-            cx.run_until_parked();
-            thread::sleep(std::time::Duration::from_millis(20));
+            step(cx);
         },
     );
     assert_eq!(ran.status, 0, "{ran:?}");
@@ -1258,12 +1306,10 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
         &mut cx,
         &path,
         &["wait", "block.playback.ended", "-b", "1"],
-        |cx, time| {
-            if time == 0 {
-                // Closed first, the other would be block 1.
-                looked(cx);
-                plays(cx, &path, &["block", "close", "1"]);
-            }
+        |cx| {
+            // Closed first, the other would be block 1.
+            looked(cx);
+            plays(cx, &path, &["block", "close", "1"]);
         },
     );
     assert_eq!(
@@ -1275,7 +1321,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
 /// Open the clip in `window`, and wait until it plays.
 pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: PlayerWindowHandle) {
     plays(cx, path, &["open", "tests/fixtures/clip.mp4"]);
-    let playing = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 let players = player_window.players();
@@ -1284,15 +1330,12 @@ pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: Pla
             })
             .unwrap()
     });
-    assert!(playing, "the clip plays");
 }
 
-/// The app's clock moving on a step, as a block plays.
+/// The app's clock moving on a step, as a block plays: once what plays
+/// has what's due.
 pub(super) fn step(cx: &mut TestAppContext) {
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(100));
-    cx.run_until_parked();
-    thread::sleep(std::time::Duration::from_millis(20));
+    testing::step_clock(cx, testing::STEP);
 }
 
 #[gpui::test]
@@ -1312,8 +1355,8 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     // cue as it's set, which then waits for the block to come to it again.
     let from_the_start = |cx: &mut TestAppContext, time: usize| {
         if time == 0 {
-            let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
-            assert!(set, "it set its cue");
+            // It set its cue.
+            drive(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
             plays(
                 cx,
                 &path,
@@ -1327,7 +1370,7 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     // Among a window's events, though the block is another's: a window of
     // its own, where nothing else happens.
     plays(&mut cx, &path, &["window", "new"]);
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &["--json", "-w", "2", "events", "--cue", &cue, "--count", "1"],
@@ -1339,7 +1382,7 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     assert_eq!(heard["payload"]["block_id"], json!(block));
     assert!(heard["payload"]["time"].as_f64().unwrap() >= 1.0, "{ran:?}");
 
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &["wait", &cue, "--timeout", "10"],
@@ -1359,12 +1402,9 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     assert_eq!(ran.status, 2, "{ran:?}");
 
     let late = format!("block.{block}.position@60s");
-    let ran = plays_while(&mut cx, &path, &["wait", &late], |cx, time| {
-        if time == 0 {
-            let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
-            assert!(set, "it set its cue");
-            plays(cx, &path, &["block", "close", &block]);
-        }
+    let ran = plays_while(&mut cx, &path, &["wait", &late], |cx| {
+        drive(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+        plays(cx, &path, &["block", "close", &block]);
     });
     let closed = format!("plays: the block closed before its {late}");
     assert_eq!(ran.failed(), (1, closed.as_str()));
@@ -1385,30 +1425,25 @@ fn events_end_and_waits_fail_as_plays_quits(cx: &mut TestAppContext) {
         &["wait", "app.quit"],
         &["-w", "1", "wait", "block.playback.ended"],
     ];
-    let running: Vec<thread::JoinHandle<Ran>> = lines
+    let running: Vec<Talking<Ran>> = lines
         .iter()
-        .map(|args| {
-            let (path, args) = (path.clone(), args.to_vec());
-            thread::spawn(move || command_line(Some(path), Unanswered::Fails, &args))
-        })
+        .map(|args| start_plays(&path, args, b"", Clock::stepped()))
         .collect();
-    let listening = wait_until(&mut cx, |cx| {
-        let inspected = cx
+    // Each listens, a window inspected: as told, once.
+    let mut inspected = false;
+    drive(&mut cx, |cx| {
+        inspected |= cx
             .update(api::recorded)
             .iter()
             .any(|invocation| invocation.command == "window.inspect");
         inspected && cx.update(api::events::listeners) == lines.len()
     });
-    assert!(listening, "each listens");
 
     cx.quit();
-    let ended = wait_until(&mut cx, |_| {
-        running.iter().all(thread::JoinHandle::is_finished)
-    });
-    assert!(ended, "each ended");
+    drive(&mut cx, |_| running.iter().all(Talking::ended));
     let [all, first, ended, quit, closed] = running
         .into_iter()
-        .map(|running| running.join().unwrap())
+        .map(Talking::join)
         .collect::<Vec<_>>()
         .try_into()
         .unwrap();
@@ -1589,7 +1624,7 @@ fn output_closed_ends_it_quietly_and_other_trouble_says_so() {
             out: &mut Closed(kind),
             err: &mut err,
         };
-        let status = run(args, None, Unanswered::Fails, streams);
+        let status = run(args, None, Unanswered::Fails, streams, Clock::stepped());
         (status, String::from_utf8(err).unwrap())
     };
     assert_eq!(
@@ -1644,10 +1679,10 @@ fn another_process(
 ) -> (Option<i32>, String, String) {
     let mut plays = start_another_process(path, args);
     let mut exited = None;
-    assert!(wait_until(cx, |_| {
+    wait_until(cx, |_| {
         exited = plays.try_wait().unwrap();
         exited.is_some()
-    }));
+    });
     let output = plays.wait_with_output().unwrap();
     // After what the test harness says as it starts.
     let out = String::from_utf8(output.stdout).unwrap();
@@ -1680,25 +1715,16 @@ fn ctrl_c_stops_a_script_where_it_is_and_runs_its_on_stop_function(cx: &mut Test
                    plays.window.rename{label = went_on and 'Went on' or 'Stopped'} end)";
     let ctrl_c = |cx: &mut TestAppContext, code: &str| {
         let mut plays = start_another_process(&path, &["do", "-e", code]);
-        let waiting = wait_until(cx, |cx| label(cx).as_deref() == Some("Waiting"));
-        if !waiting {
-            plays.kill().ok();
-            let output = plays.wait_with_output().unwrap();
-            panic!(
-                "{code}: it didn't get going: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        wait_until(cx, |cx| label(cx).as_deref() == Some("Waiting"));
         let pid = i32::try_from(plays.id()).unwrap();
         // SAFETY: kill(2) of the child this test started, which hasn't
         // been waited for, so its id is still its own.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
         let mut exited = None;
-        assert!(wait_until(cx, |_| {
+        wait_until(cx, |_| {
             exited = plays.try_wait().unwrap();
             exited.is_some()
-        }));
+        });
         let said = plays.wait_with_output().unwrap().stderr;
         (exited.unwrap(), String::from_utf8(said).unwrap())
     };

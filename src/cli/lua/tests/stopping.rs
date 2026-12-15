@@ -8,10 +8,13 @@ use std::time::Duration;
 use gpui::TestAppContext;
 use serde_json::{Value, json};
 
-use crate::api;
+use crate::api::socket::clock::Clock;
 use crate::api::socket::tests::serving;
-use crate::cli::tests::{plays, plays_while};
-use crate::testing::wait_until;
+use crate::cli::tests::{listening, plays, plays_timed, plays_while};
+
+/// As far as a test's clock runs on as a script waits: short of how long
+/// an answer may take.
+const SECONDS: Duration = Duration::from_secs(5);
 
 /// Renames the window "Stopped" and says so, as the script ends.
 const ON_STOP: &str = r#"
@@ -27,7 +30,8 @@ fn label(cx: &mut TestAppContext, path: &Path) -> Value {
     plays(cx, path, &["--json", "do", "-e", code]).json()
 }
 
-/// Run `plays do OPTIONS -e CODE`, the app answering, as time goes.
+/// Run `plays do OPTIONS -e CODE`, the app answering, its clock stepped
+/// as it waits.
 fn script(
     cx: &mut TestAppContext,
     path: &Path,
@@ -35,10 +39,7 @@ fn script(
     code: &str,
 ) -> crate::cli::tests::Ran {
     let args = [&["do"], options, &["-e", code]].concat();
-    plays_while(cx, path, &args, |cx, _| {
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
-    })
+    plays_timed(cx, path, &args, &Clock::stepped(), SECONDS, |_| {})
 }
 
 #[gpui::test]
@@ -127,16 +128,11 @@ fn the_function_failing_fails_the_script(cx: &mut TestAppContext) {
 fn the_function_doesnt_run_as_plays_goes(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-on-stop-quit", cx);
     let code = format!("{ON_STOP}\nplays.on('window.label_changed', function() end)");
-    let ran = plays_while(&mut cx, &path, &["do", "-e", &code], |cx, time| {
+    let ran = plays_while(&mut cx, &path, &["do", "-e", &code], |cx| {
         // Gone once it listens, as slow as the machine is to start it: gone
         // before, it would never have heard Plays go.
-        if time == 0 {
-            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-            assert!(listens, "it listens");
-            cx.quit();
-        }
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
+        listening(cx, 1);
+        cx.quit();
     });
     assert_eq!(ran.out, "", "{ran:?}");
 }

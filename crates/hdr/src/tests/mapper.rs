@@ -2,7 +2,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
-use crate::shot::ShotTable;
+use crate::shot::{GRADED_WHITE_NITS, TABLE_STEPS, saturated};
 use crate::{MOST_ANCHORS, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
@@ -240,11 +240,12 @@ fn gamma_bends_highlights_toward_white_and_keeps_the_sign() {
 }
 
 /// Whether `bgra` is `light` encoded by `mapper`'s table, within a
-/// thousandth of the light, `slack` of SDR white, and a byte.
-fn encodes(mapper: &ToneMapper, light: [f32; 3], bgra: &[u8], slack: f32) -> bool {
+/// thousandth of the light, `slack`, and a byte.
+fn encodes(mapper: &ToneMapper, light: [f32; 3], bgra: &[u8], slack: Slack) -> bool {
     let at = |c: f32| ((c.clamp(0.0, 1.0) * ENCODE_STEPS as f32 + 0.5) as usize).min(ENCODE_STEPS);
+    let (low, high) = slack.around();
     let near = |c: f32, got: u8| {
-        let bytes = &mapper.encode[at(c * 0.999 - slack)..=at(c * 1.001 + slack)];
+        let bytes = &mapper.encode[at(low(c))..=at(high(c))];
         let (low, high) = (bytes.iter().min().unwrap(), bytes.iter().max().unwrap());
         (low.saturating_sub(1)..=high.saturating_add(1)).contains(&got)
     };
@@ -286,29 +287,29 @@ fn scene_curve(tc: &TestCase) -> Option<SceneCurve> {
         let mut anchors: Vec<f32> = (0..count).map(|_| unit()).collect();
         anchors.sort_by(f32::total_cmp);
         let knee = [
-            tc.draw(gs::floats::<f32>().min_value(0.0).max_value(0.9)),
+            tc.draw(gs::floats::<f32>().min_value(0.0).max_value_exclusive(1.0)),
             unit(),
         ];
         SceneCurve::new(nits(), nits(), knee, &anchors).unwrap()
     })
 }
 
-/// Maybe Dolby Vision's curve for a shot as videos have them, with up to
-/// two trims: its darkest near black, and trims that don't lift black,
-/// which would show the tables' error in the faintest light's color.
+/// Maybe Dolby Vision's curve for a shot, any of its 12-bit codes, with
+/// level 3's offsets and up to two trims.
 fn shot_curve(tc: &TestCase) -> Option<ShotCurve> {
     tc.draw(gs::booleans()).then(|| {
-        let code = |max: u16| tc.draw(gs::integers::<u16>().min_value(0).max_value(max));
-        let mut level1 = [code(64), code(4095), code(4095)];
+        let code = || tc.draw(gs::integers::<u16>().max_value(4095));
+        let mut level1 = [code(), code(), code()];
         level1.sort_unstable();
+        let level3 = [code(), code(), code()];
         let count = tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
         let trims: Vec<Trim> = (0..count)
             .map(|_| Trim {
-                target: code(4095),
-                codes: [code(4095), code(2048), code(4095), code(4095), code(4095)],
+                target: code(),
+                codes: std::array::from_fn(|_| code()),
             })
             .collect();
-        ShotCurve::new(level1, [2048; 3], code(4095), &trims)
+        ShotCurve::new(level1, level3, code(), &trims)
     })
 }
 
@@ -321,26 +322,98 @@ fn tone_curve(tc: &TestCase) -> ToneCurve {
     )]
 }
 
-/// Light a shot's curve gives the faintest light as at least, its screen's
-/// black at most a little lifted and saturated: what the tables' error
-/// there may come to; as much, a table of an own curve.
-const SHOT_BLACK: f32 = 1e-3;
+/// What the table of an own curve may be off by near black, in SDR white.
+const TABLED_BLACK: f32 = 1e-3;
 
-/// The slack in SDR white a row's light has: a millionth, or `SHOT_BLACK`
-/// by a shot's curve or a table of an own curve.
-fn slack(shot: &Option<ShotCurve>, own: ToneCurve) -> f32 {
-    let tabled = !matches!(own.fitted(1.0, None), Fit::Reinhard(_));
-    if shot.is_some() || tabled {
-        SHOT_BLACK
-    } else {
-        1e-6
+/// How far a row's light may be from its curves worked out, besides a
+/// thousandth of it: `relative` more of it, and `absolute` of SDR white.
+#[derive(Clone, Copy, Debug)]
+struct Slack {
+    relative: f32,
+    absolute: f32,
+}
+
+impl Slack {
+    /// The least and the most light `c` may come out as.
+    fn around(self) -> (impl Fn(f32) -> f32, impl Fn(f32) -> f32) {
+        let Self { relative, absolute } = self;
+        (
+            move |c: f32| c * (0.999 - relative) - absolute,
+            move |c: f32| c * (1.001 + relative) + absolute,
+        )
     }
 }
 
+/// The slack the row's light for BT.2020 `light` has: what the table it's
+/// looked up in may be off by. A shot's table is within 2e-3 of the light,
+/// or of a hundredth of SDR white where it's fainter (`tests/shot.rs`),
+/// but for what `faint` adds; its trims' saturation may make that up to
+/// four times as much in a channel. A scene's is within 1e-4 and a
+/// millionth (`tests/curve.rs`); an own curve's within `TABLED_BLACK`; and
+/// Reinhard, worked out, a millionth.
+fn slack(
+    light: [f32; 3],
+    shot: Option<&ShotCurve>,
+    curve: Option<&SceneCurve>,
+    own: ToneCurve,
+) -> Slack {
+    let tabled = !matches!(own.fitted(1.0, None), Fit::Reinhard(_));
+    if let Some(shot) = shot {
+        Slack {
+            relative: 2e-3,
+            absolute: 4.0 * (2e-3 * 0.01 + faint(shot, light)),
+        }
+    } else if curve.is_some_and(|curve| curve.fitted(REFERENCE_WHITE_NITS).is_some()) {
+        Slack {
+            relative: 1e-4,
+            absolute: 1e-6,
+        }
+    } else if tabled {
+        Slack {
+            relative: 0.0,
+            absolute: TABLED_BLACK,
+        }
+    } else {
+        Slack {
+            relative: 0.0,
+            absolute: 1e-6,
+        }
+    }
+}
+
+/// What more a shot's table may be off by for BT.2020 `light`. A black
+/// shot's curve climbs from black within a few of the table's steps, more
+/// sharply than they follow: in a step it climbs over, the table may be
+/// off by as much as it climbs there. And light the curve gives little
+/// more than its black came from light too faint for the tables to tell
+/// its channels' shares apart: each channel may be off by as much as that
+/// light.
+fn faint(shot: &ShotCurve, light: [f32; 3]) -> f32 {
+    let brightest = crate::bt2020_to_bt709(light)
+        .into_iter()
+        .fold(0.0, f32::max);
+    let fitted = shot.fitted(GRADED_WHITE_NITS);
+    let steps = TABLE_STEPS as f32;
+    let mut faint = 0.0;
+    let [darkest, brightest_in_shot] = fitted.source;
+    if (brightest_in_shot - darkest) * steps <= 4.0 {
+        let step = (nits_to_pq(brightest * REFERENCE_WHITE_NITS) * steps)
+            .floor()
+            .min(steps - 1.0);
+        let at = |step: f32| fitted.light(pq_to_nits(step / steps) / REFERENCE_WHITE_NITS);
+        faint += (at(step + 1.0) - at(step)).abs();
+    }
+    let lit = fitted.light(brightest);
+    if lit <= 2.0 * fitted.light(0.0) {
+        faint += lit;
+    }
+    faint
+}
+
 /// Light worked out exactly, in BT.709: by Dolby Vision's `shot` curve,
-/// where there's one, as its table has it; else fitted under SDR white by
-/// HDR10+'s `curve` for its scene, where there's one and the scene doesn't
-/// fit, or else by the `own` curve to the video's `peak`.
+/// where there's one; else fitted under SDR white by HDR10+'s `curve` for
+/// its scene, where there's one and the scene doesn't fit, or else by the
+/// `own` curve to the video's `peak`.
 fn fitted_by(
     light: [f32; 3],
     peak: Option<f32>,
@@ -349,9 +422,22 @@ fn fitted_by(
     own: ToneCurve,
 ) -> [f32; 3] {
     if let Some(shot) = shot {
-        return ShotTable::new(shot).tone(crate::bt2020_to_bt709(light));
+        let rgb = crate::bt2020_to_bt709(light);
+        let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+        if brightest <= 0.0 {
+            return rgb;
+        }
+        let fitted = shot.fitted(GRADED_WHITE_NITS);
+        let lit = fitted.light(brightest);
+        let [.., chroma, saturation] = fitted.trims;
+        let rgb = rgb.map(|c| c * lit / brightest);
+        return saturated(rgb, chroma, saturation, fitted.peak_light);
     }
-    let Some(table) = curve.and_then(|curve| CurveTable::new(curve, 1.0)) else {
+    let fitted = curve.and_then(|curve| {
+        let peak = curve.peak / REFERENCE_WHITE_NITS;
+        Some((curve.fitted(REFERENCE_WHITE_NITS)?, peak))
+    });
+    let Some((fitted, peak)) = fitted else {
         let rgb = crate::bt2020_to_bt709(light);
         let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
         if brightest <= 0.0 {
@@ -372,7 +458,7 @@ fn fitted_by(
     if brightest <= 0.0 {
         return rgb;
     }
-    rgb.map(|c| c * table.tone(brightest) / brightest)
+    rgb.map(|c| c * fitted.at(brightest / peak) / brightest)
 }
 
 #[hegel::test]
@@ -416,7 +502,17 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
         );
         let light = [b, g, r];
         assert!(
-            encodes(&mapper, light, out, slack(&shot, own)),
+            encodes(
+                &mapper,
+                light,
+                out,
+                slack(
+                    nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+                    shot.as_ref(),
+                    curve.as_ref(),
+                    own
+                )
+            ),
             "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?} at gamma {gamma}: \
              {out:?}, not {light:?}"
         );
@@ -452,7 +548,17 @@ fn a_reshaped_row_comes_out_as_its_curves_work_out(tc: TestCase) {
         );
         let light = [b, g, r];
         assert!(
-            encodes(&mapper, light, out, slack(&shot, ToneCurve::Reinhard)),
+            encodes(
+                &mapper,
+                light,
+                out,
+                slack(
+                    nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+                    shot.as_ref(),
+                    None,
+                    ToneCurve::Reinhard
+                )
+            ),
             "{codes:?} of {peak:?}, {shot:?}: {out:?}, not {light:?}"
         );
     }
@@ -474,11 +580,12 @@ fn codes_light_for_a_tv_by_bt1886() {
 }
 
 /// Whether `rgb48` is `light` encoded by `mapper`'s table, within a
-/// thousandth of the light, `slack` of SDR white, and a code.
-fn tv_encodes(mapper: &TvMapper, light: [f32; 3], rgb48: &[u8], slack: f32) -> bool {
+/// thousandth of the light, `slack`, and a code.
+fn tv_encodes(mapper: &TvMapper, light: [f32; 3], rgb48: &[u8], slack: Slack) -> bool {
     let at = |c: f32| ((c.clamp(0.0, 1.0) * ENCODE_STEPS as f32 + 0.5) as usize).min(ENCODE_STEPS);
+    let (low, high) = slack.around();
     let near = |c: f32, got: u16| {
-        let samples = &mapper.encode[at(c * 0.999 - slack)..=at(c * 1.001 + slack)];
+        let samples = &mapper.encode[at(low(c))..=at(high(c))];
         let (low, high) = (samples.iter().min().unwrap(), samples.iter().max().unwrap());
         (low.saturating_sub(1)..=high.saturating_add(1)).contains(&got)
     };
@@ -527,7 +634,17 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
             own,
         );
         assert!(
-            tv_encodes(&mapper, light, out, slack(&shot, own)),
+            tv_encodes(
+                &mapper,
+                light,
+                out,
+                slack(
+                    nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+                    shot.as_ref(),
+                    curve.as_ref(),
+                    own
+                )
+            ),
             "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?}: {out:?}, \
              not {light:?}"
         );
@@ -578,12 +695,18 @@ fn a_reshaped_tv_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             ToneCurve::Reinhard,
         );
         assert!(
-            tv_encodes(
-                &mapper,
-                light,
-                out,
-                slack(&shot, ToneCurve::Reinhard).max(3e-4)
-            ),
+            tv_encodes(&mapper, light, out, {
+                let slack = slack(
+                    nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+                    shot.as_ref(),
+                    None,
+                    ToneCurve::Reinhard,
+                );
+                Slack {
+                    absolute: slack.absolute.max(3e-4),
+                    ..slack
+                }
+            }),
             "{codes:?} of {peak:?}, {shot:?}: {out:?}, not {light:?}"
         );
     }

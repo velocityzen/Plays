@@ -1,9 +1,18 @@
 //! Events, sent from the threads they happen on to whoever reads them,
 //! never more than so many waiting: a device saying more than is read
 //! can't have it held without end. How what sends them ended, the last,
-//! always gets there.
+//! always gets there. A test's thread, with nothing else to do, waits
+//! for the next (`wait`, with the `testing` feature).
 
+#[cfg(any(test, feature = "testing"))]
+use std::future::Future;
+#[cfg(any(test, feature = "testing"))]
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+#[cfg(any(test, feature = "testing"))]
+use std::task::{Context, Poll, Wake, Waker};
+#[cfg(any(test, feature = "testing"))]
+use std::thread::{self, Thread};
 
 pub use futures_channel::mpsc::Receiver;
 use futures_channel::mpsc::{Sender, channel};
@@ -50,6 +59,49 @@ impl<T> Clone for Events<T> {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
+}
+
+/// Wakes the thread waiting for an event.
+#[cfg(any(test, feature = "testing"))]
+struct Unpark(Thread);
+
+#[cfg(any(test, feature = "testing"))]
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// The next event, waited for as long as it takes, on this thread: `None`
+/// once the last is read, or nothing is left to send them.
+#[cfg(any(test, feature = "testing"))]
+pub fn wait<T>(receiver: &mut Receiver<T>) -> Option<T> {
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut next = receiver.recv();
+    loop {
+        match Pin::new(&mut next).poll(&mut context) {
+            Poll::Ready(event) => return event.ok(),
+            // Woken as one comes, or for nothing, it looks again.
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
+/// The first event `wanted` picks, those before it let go of, waited for
+/// as long as it takes: `None` if they end first.
+#[cfg(any(test, feature = "testing"))]
+pub fn wait_for<T>(receiver: &mut Receiver<T>, mut wanted: impl FnMut(&T) -> bool) -> Option<T> {
+    while let Some(event) = wait(receiver) {
+        if wanted(&event) {
+            return Some(event);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

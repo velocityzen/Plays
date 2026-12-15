@@ -14,8 +14,9 @@ pub mod smoke;
 pub mod updates;
 mod windows;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -43,9 +44,6 @@ use crate::screens::{self, blackout};
 use crate::settings::Settings;
 use crate::ui::fade::Fades;
 use crate::ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
-
-/// How often quitting looks whether the devices cast to have stopped.
-const STOP_POLL: Duration = Duration::from_millis(5);
 
 /// With `settings` from the app's folder: `opened` brings the URLs the
 /// system asks the app to open; `listener`, if it took the socket, the
@@ -97,10 +95,21 @@ fn open_at_launch(sources: Vec<Source>, cx: &mut App) {
 }
 
 /// Closing the last player window quits, even if the Settings window is
-/// still open, as Settings say (`quit_with_last_window`).
+/// still open, as Settings say (`quit_with_last_window`). Closing any other
+/// window, as Settings, About, a playlist or a console, leaves it running,
+/// also with no player window open, as when Plays launches with none.
 fn quit_with_last_window(cx: &mut App) {
-    cx.on_window_closed(|cx| {
-        if cx.global::<Settings>().quit_with_last_window && api::front_window(cx).is_none() {
+    let players_open = Rc::new(Cell::new(api::front_window(cx).is_some()));
+    let opened = Rc::clone(&players_open);
+    cx.observe_new::<PlayerWindow>(move |_, window, _| {
+        if window.is_some() {
+            opened.set(true);
+        }
+    })
+    .detach();
+    cx.on_window_closed(move |cx| {
+        let were_open = players_open.replace(api::front_window(cx).is_some());
+        if were_open && !players_open.get() && cx.global::<Settings>().quit_with_last_window {
             cx.quit();
         }
     })
@@ -220,21 +229,18 @@ fn keep_progress(cx: &mut App) {
 /// server that's gone; the app waits a moment for them.
 fn stop_casts_on_quit(cx: &mut App) {
     cx.on_app_quit(|cx| {
-        let stopping = stop_all_casts(cx);
-        let executor = cx.background_executor().clone();
+        let stopping = futures::future::join_all(stop_all_casts(cx));
         async move {
-            while !stopping.iter().all(|thread| thread.is_finished()) {
-                executor.timer(STOP_POLL).await;
-            }
+            stopping.await;
         }
     })
     .detach();
 }
 
 /// Stop every device cast to from the windows open, handing back the
-/// threads stopping them and those stopping devices cast to from windows
+/// tasks stopping them and those stopping devices cast to from windows
 /// closed before.
-pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
+pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<gpui::Task<()>> {
     let mut stopping: Vec<_> = cx
         .windows()
         .into_iter()

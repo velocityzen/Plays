@@ -451,7 +451,7 @@ fn with_no_other_block_showing_the_picture_drags_the_window(cx: &mut TestAppCont
             player_window.open_paths(vec![fixture("clip-ip.mkv")], cx);
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks().len() == 2
@@ -459,7 +459,6 @@ fn with_no_other_block_showing_the_picture_drags_the_window(cx: &mut TestAppCont
             })
             .unwrap()
     });
-    assert!(opened, "the second file didn't open");
     double_click(&mut cx, "block-1");
     assert!(!shows(&mut cx, "block-0"));
     drag_by(&mut cx, "block-1", by);

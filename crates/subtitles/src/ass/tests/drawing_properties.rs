@@ -16,6 +16,22 @@ fn commands(tc: &TestCase) -> String {
     tc.draw(gs::vecs(piece).max_size(40)).concat()
 }
 
+/// A shape: a move, then lines and curves to whole points.
+#[hegel::composite]
+fn shape(tc: &TestCase) -> String {
+    let point = || gs::integers::<i16>().min_value(-300).max_value(300);
+    let at = |tc: &TestCase| format!(" {} {}", tc.draw(point()), tc.draw(point()));
+    let mut source = format!("m{}", at(tc));
+    for _ in 0..tc.draw(gs::integers::<usize>().max_value(6)) {
+        if tc.draw(gs::booleans()) {
+            source += &format!(" l{}", at(tc));
+        } else {
+            source += &format!(" b{}{}{}", at(tc), at(tc), at(tc));
+        }
+    }
+    source
+}
+
 /// A drawing's edges at `scale`, where its points are.
 fn edges_of(drawing: &Drawing) -> Vec<Edge> {
     let mut edges = Vec::new();
@@ -45,11 +61,13 @@ fn any_commands_make_closed_contours_of_finite_edges(tc: TestCase) {
     assert_eq!(ends(0), ends(1), "{source:?}");
 }
 
+/// A scale halves coordinates as many times as it's past 1; one under 1
+/// is 1.
 #[hegel::test]
 fn a_scale_only_divides_coordinates(tc: TestCase) {
-    let source = tc.draw(commands());
-    let scale = tc.draw(gs::integers::<i32>().min_value(1).max_value(8));
-    let unit = 0.5_f32.powi(scale - 1);
+    let source = tc.draw(hegel::one_of!(commands(), shape()));
+    let scale = tc.draw(gs::integers::<i32>().min_value(-4).max_value(8));
+    let unit = 0.5_f32.powi(scale.max(1) - 1);
     let mut scaled = Vec::new();
     // Curves are cut where they're drawn, as finely whatever the scale.
     Drawing::parse(&source, 1).edges(|point| point.map(|at| at * unit), 0.25, &mut scaled);
@@ -148,7 +166,10 @@ fn a_bezier_is_cut_into_lines_no_further_from_it_than_the_tolerance(tc: TestCase
     }
     let points = points.map(|point| point.map(f32::from));
     let curve = |t: f32| bezier(points, t);
-    // The line nearest each point along the curve is near enough.
+    // The curve is cut evenly along it, its edges in order from its start,
+    // the last back to it if it ends elsewhere: each point along it is
+    // near the line of the piece it's in.
+    let pieces = edges.len() - usize::from(p3 != p0);
     let distance = |[x, y]: [f32; 2], [[x0, y0], [x1, y1]]: Edge| {
         let (dx, dy) = (x1 - x0, y1 - y0);
         let along = ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy);
@@ -160,14 +181,55 @@ fn a_bezier_is_cut_into_lines_no_further_from_it_than_the_tolerance(tc: TestCase
         (x - x0 - along * dx).hypot(y - y0 - along * dy)
     };
     for step in 0..=200 {
-        let point = curve(step as f32 / 200.0);
-        let nearest = edges
-            .iter()
-            .map(|edge| distance(point, *edge))
-            .fold(f32::INFINITY, f32::min);
+        let t = step as f32 / 200.0;
+        let piece = ((t * pieces as f32) as usize).min(pieces - 1);
+        let off = distance(curve(t), edges[piece]);
+        // Its points are worked out in f32 near 600, where an ulp is 6e-5:
+        // within 1e-3 of where they are.
         assert!(
-            nearest <= tolerance * 1.01 + 1e-3,
-            "{source:?} at {step}: {nearest} past {tolerance}"
+            off <= tolerance + 1e-3,
+            "{source:?} at {step}: {off} past {tolerance} from piece {piece} of {pieces}"
         );
     }
+}
+
+/// A drawing of more curves than can be cut as finely within
+/// `MOST_EDGES` is cut more coarsely, to no more than that, or each of
+/// its curves to one line.
+#[hegel::test]
+fn a_drawing_of_many_curves_is_cut_to_at_most_the_most_edges(tc: TestCase) {
+    // Often bent enough, and finely enough cut, that each curve would be
+    // 150 lines or more, and over 16,500 of them in all.
+    let past = tc.draw(gs::booleans());
+    let curves = tc.draw(
+        gs::integers::<i32>()
+            .min_value(if past { 110 } else { 1 })
+            .max_value(3_000),
+    );
+    let bend = tc.draw(
+        gs::integers::<i32>()
+            .min_value(if past { 500 } else { 0 })
+            .max_value(1_000),
+    );
+    let tolerance =
+        tc.draw(
+            gs::floats::<f32>()
+                .min_value(0.01)
+                .max_value(if past { 0.05 } else { 4.0 }),
+        );
+    let mut source = String::from("m 0 0");
+    for at in 1..=curves {
+        let x = at * 10;
+        source += &format!(" b {} {bend} {} -{bend} {x} 0", x - 7, x - 3);
+    }
+    let drawing = Drawing::parse(&source, 1);
+    let mut edges = Vec::new();
+    drawing.edges(|point| point, tolerance, &mut edges);
+    let mut straight = Vec::new();
+    drawing.edges(|point| point, f32::INFINITY, &mut straight);
+    assert!(
+        edges.len() <= MOST_EDGES || edges == straight,
+        "{curves} curves bent {bend} cut into {} edges",
+        edges.len()
+    );
 }

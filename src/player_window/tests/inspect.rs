@@ -219,12 +219,11 @@ fn block_ls_says_whether_a_blocks_file_opened_is_opening_or_couldnt(cx: &mut Tes
             .map(|block| (block["opened"].clone(), block["error"].clone()))
             .collect()
     };
-    let settled = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let state = state(cx);
         state.len() == 3 && state[0].0 == true && !state[1].1.is_null()
     });
     let listed = state(&mut cx);
-    assert!(settled, "{listed:?}");
     assert_eq!(listed[2], (json!(false), Value::Null), "still opening");
     let ids = block_ids(window, &cx);
     let opening = Invocation::new("block.inspect").on_block(ids[2].clone());
@@ -241,13 +240,12 @@ fn block_ls_says_whether_a_blocks_file_opened_is_opening_or_couldnt(cx: &mut Tes
 
     // Nothing written: it can't open either.
     drop(std::fs::File::create(&waiting).unwrap());
-    let failed = wait_until(&mut cx, |cx| !state(cx)[2].1.is_null());
-    assert!(failed, "{:?}", state(&mut cx));
+    wait_until(&mut cx, |cx| !state(cx)[2].1.is_null());
 }
 
 /// Tick `window`'s blocks, as drawing does, until none is buffering: a
-/// seek has its frame. Whether that was in time.
-fn buffered(window: PlayerWindowHandle, cx: &mut TestAppContext) -> bool {
+/// seek has its frame.
+fn buffered(window: PlayerWindowHandle, cx: &mut TestAppContext) {
     wait_until(cx, |cx| {
         window
             .update(cx, |player_window, _, cx| {
@@ -259,7 +257,7 @@ fn buffered(window: PlayerWindowHandle, cx: &mut TestAppContext) -> bool {
                 })
             })
             .unwrap()
-    })
+    });
 }
 
 /// One of this computer's outputs, by id and name.
@@ -304,7 +302,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
     ] {
         on_block(&mut cx, command, args, &subs);
     }
-    assert!(buffered(window, &mut cx), "the seek's frame didn't come");
+    buffered(window, &mut cx);
     let track = |codec: &str, format: Option<&str>| {
         json!({
             "number": 1,
@@ -473,10 +471,9 @@ fn output_screen_and_cast_ls_list_whats_there(cx: &mut TestAppContext) {
         ])
     );
 
-    let found = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         TestAppContext::read(cx, |cx| Casting::devices(cx).len() == 2)
     });
-    assert!(found, "the fake devices weren't found");
     assert_eq!(
         query(&mut cx, Invocation::new("cast.ls")),
         json!({"Fake": [
@@ -568,12 +565,11 @@ fn a_streams_url_shows_without_its_user_password_or_query(cx: &mut TestAppContex
             player_window.open_sources(vec![Source::Url(url.into())], cx);
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.block_count() == 1)
             .unwrap()
     });
-    assert!(opened, "no block for the stream");
     let listed = query(&mut cx, Invocation::new("block.ls"));
     assert_eq!(
         (&listed[0]["file"], &listed[0]["url"]),

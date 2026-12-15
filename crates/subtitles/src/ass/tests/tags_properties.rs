@@ -14,7 +14,7 @@ fn ass(tc: &TestCase) -> String {
     let piece = hegel::one_of!(
         gs::text(),
         gs::from_regex(
-            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|fscy|fr|frx|fry|frz|fax|fay|blur|be|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip|iclip|fad|fade|org)\([-0-9,.]{0,16}\)?|\\i?clip\(([0-9],)?[-mnlbspc 0-9]{0,24}\))*\}"
+            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|fscy|fr|frx|fry|frz|fax|fay|blur|be|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip|iclip|fad|fade|org)\([-0-9,.]{0,16}\)?|\\i?clip\(([0-9],)?[-mnlbspc 0-9]{0,24}\)|\\(blur|be)[0-9]{1,4}(\.[0-9])?)*\}"
         ),
         gs::from_regex(concat!(
             r"\{(\\move\(([-0-9]{1,4},){3,5}[-0-9]{1,4}\)|\\fade?\(([-0-9]{1,4},){1,6}[-0-9]{1,4}\)",
@@ -88,20 +88,40 @@ fn a_line_of_a_plain_script_reads_as_it_does_without_one(tc: TestCase) {
     assert!(bare.styled.is_some() && unstyled.styled.is_none());
 }
 
+/// Karaoke syllables, each as long as an `i32` of milliseconds holds,
+/// which together can be longer.
+#[hegel::composite]
+fn syllables(tc: &TestCase) -> String {
+    let syllable = hegel::tuples!(
+        gs::sampled_from(vec!["k", "K", "kf", "ko"]),
+        gs::integers::<i32>().min_value(0).max_value(i32::MAX / 10),
+        gs::from_regex("[a-z ]{1,3}").fullmatch(true),
+    );
+    let syllables = tc.draw(gs::vecs(syllable).max_size(6));
+    syllables
+        .into_iter()
+        .map(|(tag, length, text)| format!("{{\\{tag}{length}}}{text}"))
+        .collect()
+}
+
 #[hegel::test]
 fn karaoke_syllables_never_go_back(tc: TestCase) {
-    let source = tc.draw(ass());
-    // But for `\kt`, which sets when the next starts, and lengths less
-    // than none or past an `i32`.
-    let backwards = source.split('\\').skip(1).any(|tag| {
-        let length = ["kf", "ko", "k", "K"]
-            .iter()
-            .find_map(|name| tag.strip_prefix(name));
-        length.is_some_and(|length| {
-            let length = double(length.trim_start_matches('('));
-            length < 0.0 || length * 10.0 >= f64::from(i32::MAX)
+    let source = tc.draw(hegel::one_of!(ass(), syllables()));
+    // But for `\kt`, which sets when the next starts, lengths less than
+    // none, and lengths that add up past an `i32`, where times wrap as
+    // libass's do.
+    let lengths: Vec<f64> = source
+        .split('\\')
+        .skip(1)
+        .filter_map(|tag| {
+            let length = ["kf", "ko", "k", "K"]
+                .iter()
+                .find_map(|name| tag.strip_prefix(name))?;
+            Some(double(length.trim_start_matches('(')) * 10.0)
         })
-    });
+        .collect();
+    let backwards = lengths.iter().any(|&length| length < 0.0)
+        || lengths.iter().sum::<f64>() >= f64::from(i32::MAX);
     if source.contains(r"\kt") || backwards {
         return;
     }
@@ -129,24 +149,45 @@ fn moment(tc: &TestCase) -> Moment {
     }
 }
 
-#[hegel::test]
-fn a_line_reads_as_the_same_words_at_any_moment_and_can_be_drawn(tc: TestCase) {
-    let source = tc.draw(ass());
-    let script = Script::parse("");
-    let line = Dialogue::parse("0,0,Default,,0,0,0,,");
-    let Some(start) = parse(&source, Some((&script, &line))) else {
-        return;
-    };
-    let Some(timed) = &start.timed else {
-        return;
-    };
+/// A timed line, in a script of any header and any of its styles, how
+/// it is at a moment into it, and its style's size; none if it isn't
+/// timed.
+fn timed_line(tc: &TestCase) -> Option<(Text, Text, f32)> {
+    let script = Script::parse(&tc.draw(header()));
+    let name = tc.draw(gs::sampled_from(vec!["Default", "Other", "missing"]));
+    let line = format!("0,0,{name},,0,0,0,,");
+    let line = Dialogue::parse(&line);
+    let start = parse(&tc.draw(ass()), Some((&script, &line)))?;
+    let timed = start.timed.as_ref()?;
     let text = at(timed, tc.draw(moment())).unwrap();
+    Some((start, text, script.style(line.style).size))
+}
+
+#[hegel::test]
+fn a_line_reads_as_the_same_words_at_any_moment(tc: TestCase) {
+    let Some((start, text, _)) = timed_line(&tc) else {
+        return;
+    };
     assert_well_formed(&text);
     assert_eq!(text.text, start.text);
     assert_eq!(styled_chars(&text), styled_chars(&start));
     assert_eq!(text.placement, start.placement);
+}
+
+#[hegel::test]
+fn a_line_at_any_moment_can_be_drawn(tc: TestCase) {
+    let Some((_, text, style_size)) = timed_line(&tc) else {
+        return;
+    };
     let styled = text.styled.unwrap();
-    assert!(styled.size > 0.0 && styled.size.is_finite());
+    // A size of 0 or less is the style's, and a style's is as its script
+    // writes it.
+    assert!(styled.size.is_finite());
+    assert!(
+        styled.size > 0.0 || style_size <= 0.0,
+        "{} in {style_size}",
+        styled.size
+    );
     assert!(styled.outline.iter().all(|&width| width >= 0.0));
     assert!(styled.shadow.iter().all(|offset| offset.is_finite()));
     assert!(
@@ -199,24 +240,38 @@ fn any_header_gives_a_canvas_and_styles_lines_can_be_drawn_in(tc: TestCase) {
     }
 }
 
+/// Any of a line's four colors, and its alpha or every color's, set in
+/// either order.
 #[hegel::test]
 fn a_color_and_its_alpha_are_set_in_either_order(tc: TestCase) {
     let (rgb, alpha) = (
         tc.draw(gs::integers::<u32>().max_value(0xff_ffff)),
         tc.draw(gs::integers::<u8>()),
     );
+    let slot = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
     let [red, green, blue, _] = (rgb << 8).to_be_bytes();
-    let color = format!(r"\c&H{blue:02X}{green:02X}{red:02X}&");
-    let see_through = format!(r"\1a&H{alpha:02X}&");
+    // The fill's is `\c` too.
+    let name = if slot == 1 && tc.draw(gs::booleans()) {
+        String::new()
+    } else {
+        slot.to_string()
+    };
+    let color = format!(r"\{name}c&H{blue:02X}{green:02X}{red:02X}&");
+    let alpha_name = if tc.draw(gs::booleans()) {
+        "alpha".to_owned()
+    } else {
+        format!("{slot}a")
+    };
+    let see_through = format!(r"\{alpha_name}&H{alpha:02X}&");
     let script = Script::parse("");
     let line = Dialogue::parse("0,0,Default,,0,0,0,,");
-    let fill = |tags: String| {
+    let set = |tags: String| {
         let text = parse(&format!("{{{tags}}}x"), Some((&script, &line))).unwrap();
-        text.spans[0].look.unwrap().fill
+        Slot::ALL[slot - 1].of(&text.spans[0].look.unwrap())
     };
     let expected = (rgb << 8) | u32::from(255 - alpha);
-    assert_eq!(fill(format!("{color}{see_through}")), expected);
-    assert_eq!(fill(format!("{see_through}{color}")), expected);
+    assert_eq!(set(format!("{color}{see_through}")), expected);
+    assert_eq!(set(format!("{see_through}{color}")), expected);
 }
 
 #[hegel::test]
@@ -240,9 +295,14 @@ fn a_line_is_script_sized_if_placed_or_more_of_its_styles_lines_are_than_not(tc:
     let mut counts = [[0_u32; 2]; 2];
     let lines = tc.draw(gs::vecs(hegel::tuples!(gs::booleans(), gs::booleans())).max_size(24));
     for (sign, placed) in lines {
+        // Placed where it is, or where it moves.
+        let place = tc.draw(gs::sampled_from(vec![
+            r"{\pos(1,2)}x",
+            r"{\move(1,2,3,4)}x",
+        ]));
         let (style, source) = (
             if sign { "Sign" } else { "Default" },
-            if placed { r"{\pos(1,2)}x" } else { "x" },
+            if placed { place } else { "x" },
         );
         let event = format!("0,0,{style},,0,0,0,,{source}");
         let text = parse_event(&event, Some(&mut script), &Defaults::default()).unwrap();

@@ -18,6 +18,7 @@ use cpal::{
 use futures::channel::mpsc::Receiver;
 
 use super::audio::{Mixer, SOURCE_CHANNELS};
+use super::clock::Time;
 
 /// The rate a mixer starts at, before there is a device to ask.
 const FIRST_RATE: u32 = 48_000;
@@ -50,9 +51,10 @@ pub struct DeviceInfo {
 }
 
 /// A mixer for an output, at `master_volume`, made before the output so
-/// that players can play into it while the output is made elsewhere.
-pub fn mixer(master_volume: f32) -> Arc<Mixer> {
-    Mixer::new(FIRST_RATE, master_volume)
+/// that players can play into it while the output is made elsewhere. It
+/// plays nowhere by `time`.
+pub fn mixer(master_volume: f32, time: Time) -> Arc<Mixer> {
+    Mixer::on(FIRST_RATE, master_volume, time)
 }
 
 /// Every output device connected now that can play. Slow on some systems
@@ -560,23 +562,38 @@ fn speak(
 struct Silent {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Its mixer, where a test mixes it in place of a thread.
+    #[cfg(test)]
+    driven: Option<Arc<Mixer>>,
 }
 
 impl Silent {
     fn start(mixer: Arc<Mixer>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        // In a test, on the time of its UI or a time the test steps, it
+        // plays as far as the test moves that time on, which mixes it then.
+        #[cfg(test)]
+        if matches!(mixer.time(), Time::Executor(_) | Time::Stepped(_)) {
+            mixer.set_driven(true);
+            return Self {
+                stop,
+                thread: None,
+                driven: Some(mixer),
+            };
+        }
         let thread = std::thread::Builder::new()
             .name("silent audio".into())
             .spawn({
                 let stop = stop.clone();
                 move || {
+                    let time = mixer.time().clone();
                     let mut mix = Vec::new();
-                    let mut since = Instant::now();
+                    let mut since = time.now();
                     // Frames due, as the rate doesn't divide the period.
                     let mut due = 0.0;
                     while !stop.load(Ordering::Relaxed) {
                         std::thread::sleep(SILENT_PERIOD);
-                        let now = Instant::now();
+                        let now = time.now();
                         due += (now - since).as_secs_f64() * f64::from(mixer.sample_rate());
                         let frames = due as usize;
                         due -= frames as f64;
@@ -589,7 +606,12 @@ impl Silent {
             })
             .inspect_err(|err| log::error!("can't keep time without audio: {err}"))
             .ok();
-        Self { stop, thread }
+        Self {
+            stop,
+            thread,
+            #[cfg(test)]
+            driven: None,
+        }
     }
 }
 
@@ -600,12 +622,18 @@ impl Silent {
         Self {
             stop: Arc::new(AtomicBool::new(true)),
             thread: None,
+            #[cfg(test)]
+            driven: None,
         }
     }
 
     /// Stop mixing, once it has.
     fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        #[cfg(test)]
+        if let Some(mixer) = self.driven.take() {
+            mixer.set_driven(false);
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

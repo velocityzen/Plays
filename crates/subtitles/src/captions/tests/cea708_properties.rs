@@ -21,16 +21,27 @@ fn packet(blocks: &[&[u8]]) -> Vec<[u8; 3]> {
         .collect()
 }
 
+/// Words of the characters of G0 and G1, Latin-1's, and the definition
+/// of any window as shown, one row as wide as them, at the bottom middle.
+fn window_and_words(tc: &TestCase) -> ([u8; 7], String) {
+    let words = tc.draw(gs::from_regex(r"[!-~¡-ÿ]{1,6}( [!-~¡-ÿ]{1,6}){0,3}").fullmatch(true));
+    let window = tc.draw(gs::integers::<u8>().max_value(7));
+    let columns = u8::try_from(words.chars().count()).unwrap();
+    let define = [0x98 + window, 0x20, 74, 105, 0x70, columns - 1, 1 << 3 | 1];
+    (define, words)
+}
+
+/// Each character's code, a byte.
+fn latin1(words: &str) -> Vec<u8> {
+    words.chars().map(|c| u8::try_from(c).unwrap()).collect()
+}
+
 #[hegel::test]
 fn words_written_to_a_visible_window_show(tc: TestCase) {
-    let words = tc.draw(gs::from_regex(r"[!-~]{1,6}( [!-~]{1,6}){0,3}").fullmatch(true));
-    let wide = tc.draw(gs::booleans());
-    // Window 0, shown, one row as wide as the words, at the bottom middle.
-    let columns = u8::try_from(words.len()).unwrap();
-    let define = [0x98, 0x20, 74, 105, 0x70, columns - 1, 1 << 3 | 1];
-    let mut captions = Cea708::new(wide);
+    let (define, words) = window_and_words(&tc);
+    let mut captions = Cea708::new(tc.draw(gs::booleans()));
     let mut changed = false;
-    for triplet in packet(&[&define, words.as_bytes()]) {
+    for triplet in packet(&[&define, &latin1(&words)]) {
         changed |= captions.push(triplet);
     }
     assert!(changed);
@@ -41,9 +52,32 @@ fn words_written_to_a_visible_window_show(tc: TestCase) {
     };
     assert_well_formed(text);
     assert_eq!(text.text, words);
+}
+
+/// Cleared, after a seek, part way through a packet or not, it shows
+/// nothing, and drops what it gathered: the next packet shows alone.
+#[hegel::test]
+fn cleared_anywhere_it_starts_afresh(tc: TestCase) {
+    let (define, words) = window_and_words(&tc);
+    let before = packet(&[&define, &latin1(&words)]);
+    let cut = tc.draw(gs::integers::<usize>().max_value(before.len()));
+    let mut captions = Cea708::new(tc.draw(gs::booleans()));
+    for &triplet in &before[..cut] {
+        captions.push(triplet);
+    }
     captions.clear();
+    let mut texts = Vec::new();
     captions.shown(&mut texts);
-    assert!(texts.is_empty());
+    assert!(texts.is_empty(), "{texts:?}");
+    let (define, words) = window_and_words(&tc);
+    for triplet in packet(&[&define, &latin1(&words)]) {
+        captions.push(triplet);
+    }
+    captions.shown(&mut texts);
+    let [text] = &texts[..] else {
+        panic!("one window, not {}", texts.len());
+    };
+    assert_eq!(text.text, words, "cut at {cut} of {}", before.len());
 }
 
 #[hegel::test]

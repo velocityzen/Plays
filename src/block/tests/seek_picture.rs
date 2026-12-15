@@ -35,8 +35,7 @@ fn opened_with(
             player_window.open_paths(vec![path], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = block_of(window, &cx);
     block.update(&mut cx, |block, _| block.pause());
     testing::hover(&mut cx, "block-0");
@@ -84,20 +83,12 @@ fn shown(cx: &mut VisualTestContext, view: &Entity<BlockView>) -> Option<Thumbna
 /// Draw till the picture of frame `frame` of 25 a second shows over the
 /// tip, or `None` none does, drawing as the window does: the frame it's
 /// drawn last.
-#[track_caller]
 fn drawn_till(cx: &mut VisualTestContext, view: &Entity<BlockView>, frame: Option<i64>) {
     let number = |thumbnail: Thumbnail| (thumbnail.time * 25.0).round() as i64;
-    let mut last = None;
-    let start = std::time::Instant::now();
-    while start.elapsed() < testing::OPEN_WAIT {
+    testing::wait_in_window(cx, |cx| {
         let drawn = testing::shows(cx, "seek-picture");
-        last = shown(cx, view).map(number);
-        if last == frame && drawn == frame.is_some() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("{last:?} shows, not {frame:?}");
+        shown(cx, view).map(number) == frame && drawn == frame.is_some()
+    });
 }
 
 #[gpui::test]
@@ -138,13 +129,9 @@ fn with_previews_off_hovering_the_seek_bar_shows_its_time_alone(cx: &mut TestApp
     };
     assert!(!previews(&cx), "none to decode");
     hover_at(&mut cx, &block, 0.5);
-    // Drawn on past when a picture would have come.
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_millis(300) {
-        assert!(testing::shows(&mut cx, "seek-tip"));
-        assert!(!testing::shows(&mut cx, "seek-picture"));
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // With nothing to make one, none comes later.
+    assert!(testing::shows(&mut cx, "seek-tip"));
+    assert!(!testing::shows(&mut cx, "seek-picture"));
     assert!(shown(&mut cx, &view).is_none());
     assert!(!previews(&cx));
 }
@@ -167,8 +154,7 @@ fn previews_turned_off_while_it_plays_go_and_turned_on_come_back(cx: &mut TestAp
         (block.player().previews().is_none(), block.is_playing())
     });
     assert!(none && playing);
-    let stopped = testing::wait_until(&mut cx, |_| !previews.is_running());
-    assert!(stopped, "still previewing");
+    testing::wait_until(&mut cx, |_| !previews.is_running());
     hover_at(&mut cx, &block, 1.5);
     drawn_till(&mut cx, &view, None);
 
@@ -201,17 +187,20 @@ fn a_spot_that_wont_decode_shows_no_picture_not_the_one_before(cx: &mut TestAppC
     std::fs::remove_file(path).unwrap();
 }
 
-/// Draw till the picture `thumbnail` is dropped from gpui's atlas.
+/// A display's frame, on the app's clock.
+const FRAME: Duration = Duration::from_millis(8);
+
+/// Draw a display frame at a time, the app's clock moving on, till the
+/// picture `thumbnail` is dropped from gpui's atlas, within a second.
 #[track_caller]
 fn dropped(cx: &mut VisualTestContext, view: &Entity<BlockView>, thumbnail: &Thumbnail) {
     let id = thumbnail.image.id;
-    let start = std::time::Instant::now();
-    while start.elapsed() < testing::OPEN_WAIT {
+    for _ in 0..125 {
         testing::shows(cx, "block-0");
         if view.read_with(cx, |view, _| view.graveyard.dropped().contains(&id)) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(FRAME);
     }
     panic!("still in the atlas");
 }
@@ -229,12 +218,12 @@ fn a_picture_shown_again_before_it_goes_from_the_atlas_stays_in_it(cx: &mut Test
     drawn_till(&mut cx, &view, Some(12));
     let second = shown(&mut cx, &view).unwrap();
     assert_eq!(second.image.id, first.image.id);
-    // Drawn on past when it would have gone, it's still in the atlas,
-    // and the one turned back from goes.
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_millis(200) {
+    // Drawn on past when it would have gone, a display frame at a time
+    // of the app's clock, it's still in the atlas, and the one turned
+    // back from goes.
+    for _ in 0..25 {
         testing::shows(&mut cx, "seek-picture");
-        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(FRAME);
     }
     let (dropped, buried) = view.read_with(&cx, |view, _| {
         (view.graveyard.dropped(), view.graveyard.buried())

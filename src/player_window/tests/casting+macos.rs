@@ -67,7 +67,8 @@ fn deblocking_goes_with_video_re_encoded_for_something_else(cx: &mut TestAppCont
     assert!(deblocked.segments.is_some(), "re-encoded into HLS");
     assert!(stays_here(window, &mut cx).is_empty());
     view.update(&mut cx, |view, cx| view.turn_deinterlace(|_| true, cx));
-    std::thread::sleep(Duration::from_millis(100));
+    // The link does what it's sent as the test runs what's ready.
+    cx.run_until_parked();
     assert_eq!(loads(&fake, &tv).len(), 3, "nothing to deinterlace");
 
     view.update(&mut cx, |view, cx| view.set_deblocking(Deblocking::Off, cx));

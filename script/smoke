@@ -5,6 +5,11 @@
 #
 #   script/smoke                   all of them
 #   script/smoke close subtitles   just these
+#   script/smoke --timed           all of them, failing on what they time
+#
+# A timed run fails on video under 15 frames a second, the main thread
+# held up as a file opens, and frames passed over as it is held up. Run it
+# on an idle machine. Other runs say the times, and check that video plays.
 #
 # Each opens a window and plays, at no volume, for a few seconds. Leave the
 # window uncovered: one that doesn't draw fails. On Linux with no display,
@@ -12,6 +17,11 @@
 # window manager) and PulseAudio, whose null sink plays in real time.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+
+if [ "${1:-}" = --timed ]; then
+    export PLAYS_SMOKE_TIMED=1
+    shift
+fi
 
 cargo build --profile smoke --features smoke || exit 1
 plays=target/smoke/plays

@@ -4,6 +4,7 @@
 //! is held up, as while a menu opens.
 
 use std::sync::Arc;
+#[cfg(any(test, feature = "smoke"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -25,6 +26,8 @@ pub struct PlayerFeed {
     /// under it, one thread at a time, as that tags them.
     tone: Mutex<Option<ToneMapping>>,
     /// How many frames it's put on screen, between the player's ticks.
+    /// Only tests and smoke runs count them.
+    #[cfg(any(test, feature = "smoke"))]
     moved_on: AtomicU64,
 }
 
@@ -34,11 +37,13 @@ impl PlayerFeed {
             shared,
             on_screen,
             tone: Mutex::new(None),
+            #[cfg(any(test, feature = "smoke"))]
             moved_on: AtomicU64::new(0),
         }
     }
 
     /// How many frames it's put on screen, between the player's ticks.
+    #[cfg(any(test, feature = "smoke"))]
     pub fn moved_on(&self) -> u64 {
         self.moved_on.load(Ordering::Relaxed)
     }
@@ -67,10 +72,11 @@ impl VideoFeed for PlayerFeed {
             return None;
         }
         let moved = on_screen.move_on(&self.shared, &mut passed, shows_at);
+        #[cfg(any(test, feature = "smoke"))]
         if moved.off.is_some() {
             self.moved_on.fetch_add(1, Ordering::Relaxed);
         }
-        let now = Instant::now();
+        let now = self.shared.time().now();
         on_screen.note_between_ticks(moved, now);
         let gone = on_screen.let_go_of_gone(now);
         let frame = match on_screen.current().map(|frame| &frame.picture) {

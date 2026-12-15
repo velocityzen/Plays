@@ -807,7 +807,8 @@ fn a_hue_given_a_color_keeps_it_within_white_as_bright_as_it_was(tc: hegel::Test
     // than rounding away from grey: measured in f64, whose squares of the
     // least hue aren't too small to keep.
     let away = given.map(|c| f64::from(c - bright));
-    let toward = hue.map(|c| f64::from(c - mean(hue)));
+    let hue_f64 = hue.map(f64::from);
+    let toward = hue_f64.map(|c| c - hue_f64.iter().sum::<f64>() / 3.0);
     let length = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>().sqrt();
     let most = f64::from(hue.into_iter().fold(0.0, f32::max));
     if length(away) > 1e-4 && length(toward) > 1e-3 * most {
@@ -815,6 +816,36 @@ fn a_hue_given_a_color_keeps_it_within_white_as_bright_as_it_was(tc: hegel::Test
         let cosine = along / (length(away) * length(toward));
         assert!(cosine > 0.999, "{given:?} isn't {hue:?}'s hue");
     }
+    // As colorful as it was, or less only as far as one color reaches none
+    // or white.
+    let was = length(color.map(|c| f64::from(c - bright)));
+    if length(toward) > 1e-3 * most {
+        assert!(
+            length(away) <= was + 1e-5,
+            "{given:?} more colorful than {color:?}"
+        );
+        if length(away) < was - 1e-5 {
+            assert!(
+                given.iter().any(|&c| c <= 1e-5 || c >= 1.0 - 1e-5),
+                "{given:?} less colorful than {color:?}, within white"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_faint_hue_gives_a_color_as_a_bright_one_does() {
+    // The squares of these hues' parts are below f32's normal numbers,
+    // which keep too few bits to measure a direction by.
+    let blue = [0.0, 0.0, 1.0];
+    for faint in [3.9e-21, 1e-30, 1.1e-44] {
+        let given = with_hue(blue, [0.0, 0.0, faint]);
+        assert!(
+            given.iter().zip(blue).all(|(a, b)| (a - b).abs() <= 1e-6),
+            "{faint}: {given:?}"
+        );
+    }
+    assert_eq!(with_hue(blue, [0.0; 3]), [1.0 / 3.0; 3], "none is grey");
 }
 
 #[test]

@@ -83,9 +83,6 @@ impl Keep {
 pub(super) struct Converting {
     control: Arc<Control>,
     thread: Option<JoinHandle<()>>,
-    /// Told each time one waits for the picture being made, for tests.
-    #[cfg(test)]
-    shared: Arc<Shared>,
 }
 
 #[derive(Default)]
@@ -102,6 +99,9 @@ struct Slot {
     stop: bool,
     /// The thread's ended, by a panic.
     gone: bool,
+    /// How many threads wait for the picture being made, for tests.
+    #[cfg(test)]
+    waiting: usize,
 }
 
 impl Converting {
@@ -116,8 +116,6 @@ impl Converting {
         let control = Arc::new(Control::default());
         let tone = picture::followed();
         let thread_control = control.clone();
-        #[cfg(test)]
-        let told = shared.clone();
         let own_name = name.to_owned();
         let spawned = thread::Builder::new()
             .name(format!("convert {name}"))
@@ -136,8 +134,6 @@ impl Converting {
             Ok(thread) => Some(Self {
                 control,
                 thread: Some(thread),
-                #[cfg(test)]
-                shared: told,
             }),
             Err(err) => {
                 log::warn!("{name}: couldn't start converting frames apart: {err}");
@@ -151,13 +147,7 @@ impl Converting {
     /// where it came from.
     pub(super) fn convert(&self, job: Job) -> bool {
         let mut slot = self.control.slot.lock();
-        #[cfg(test)]
-        if slot.busy && !slot.gone {
-            self.shared.waited_for_converting();
-        }
-        while slot.busy && !slot.gone {
-            self.control.changed.wait(&mut slot);
-        }
+        self.control.made(&mut slot);
         if slot.gone {
             return false;
         }
@@ -171,13 +161,7 @@ impl Converting {
     /// or let go of.
     pub(super) fn wait(&self) {
         let mut slot = self.control.slot.lock();
-        #[cfg(test)]
-        if slot.busy && !slot.gone {
-            self.shared.waited_for_converting();
-        }
-        while slot.busy && !slot.gone {
-            self.control.changed.wait(&mut slot);
-        }
+        self.control.made(&mut slot);
     }
 
     /// How many frames are given whose pictures aren't queued yet: none or
@@ -186,12 +170,42 @@ impl Converting {
         let slot = self.control.slot.lock();
         usize::from(slot.busy && !slot.gone)
     }
+
+    /// What a test sees of it from another thread.
+    #[cfg(test)]
+    pub(super) fn watch(&self) -> Watch {
+        Watch(self.control.clone())
+    }
+}
+
+/// What a test sees of the thread from another, while the thread that
+/// gives it frames may wait on it.
+#[cfg(test)]
+#[derive(Clone)]
+pub(in crate::media::decoder) struct Watch(Arc<Control>);
+
+#[cfg(test)]
+impl Watch {
+    /// Whether a frame's given whose picture isn't queued, and whether a
+    /// thread waits for it to be.
+    pub(in crate::media::decoder) fn making(&self) -> (bool, bool) {
+        let slot = self.0.slot.lock();
+        let busy = slot.busy && !slot.gone;
+        (busy, busy && slot.waiting > 0)
+    }
+
+    /// Whether it's been let go of, to stop once it's queued what it has.
+    pub(in crate::media::decoder) fn stopped(&self) -> bool {
+        self.0.slot.lock().stop
+    }
 }
 
 impl Drop for Converting {
     fn drop(&mut self) {
         self.control.slot.lock().stop = true;
         self.control.changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -199,6 +213,25 @@ impl Drop for Converting {
 }
 
 impl Control {
+    /// Once the picture of the frame given last, if any, is queued or let
+    /// go of, or the thread's gone.
+    fn made(&self, slot: &mut parking_lot::MutexGuard<Slot>) {
+        #[cfg(test)]
+        let waits = slot.busy && !slot.gone;
+        #[cfg(test)]
+        if waits {
+            slot.waiting += 1;
+            crate::testing::changed();
+        }
+        while slot.busy && !slot.gone {
+            self.changed.wait(slot);
+        }
+        #[cfg(test)]
+        if waits {
+            slot.waiting -= 1;
+        }
+    }
+
     /// The next frame given, once there's one; `None` once it stops.
     fn next(&self) -> Option<Job> {
         let mut slot = self.slot.lock();
@@ -217,6 +250,8 @@ impl Control {
     fn done(&self) {
         self.slot.lock().busy = false;
         self.changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 }
 
@@ -231,6 +266,8 @@ impl Drop for Gone<'_> {
         slot.busy = false;
         slot.job = None;
         self.0.changed.notify_all();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 }
 

@@ -5,7 +5,9 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Global};
+use gpui::App;
+#[cfg(test)]
+use gpui::Global;
 
 use super::theme::motion::{FADE_IN, FADE_OUT};
 
@@ -16,6 +18,7 @@ pub struct Fades {
     pub fade_out: Duration,
 }
 
+#[cfg(test)]
 impl Global for Fades {}
 
 impl Fades {
@@ -27,6 +30,7 @@ impl Fades {
     };
     /// At once, as tests have them, but for those of fading, and as they
     /// are till set.
+    #[cfg(test)]
     pub const NONE: Self = Self::both(Duration::ZERO);
 
     /// As long each way.
@@ -37,15 +41,27 @@ impl Fades {
         }
     }
 
-    /// Make these the app's panels, menus and tooltips'.
+    /// Make these the app's panels, menus and tooltips'. Only tests set
+    /// any but `UI`, so only they keep what's set for `get`.
     pub fn set(self, cx: &mut App) {
+        #[cfg(test)]
         cx.set_global(self);
+        #[cfg(not(test))]
+        debug_assert_eq!(self, Self::UI, "only tests fade otherwise");
         cx.set_tooltip_fades(self.fade_in, self.fade_out);
     }
 
     /// The app's panels, menus and tooltips', as set: none till they are.
+    #[cfg(test)]
     pub fn get(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or(Self::NONE)
+    }
+
+    /// The app's panels, menus and tooltips': `UI`, the only fades the app
+    /// sets, before it opens a window.
+    #[cfg(not(test))]
+    pub fn get(_: &App) -> Self {
+        Self::UI
     }
 }
 

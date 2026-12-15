@@ -28,6 +28,7 @@ use gpui::{App, BorrowAppContext, Global};
 use updater::{Release, Version};
 
 use crate::settings::Settings;
+use crate::ui;
 pub use moving::Moving;
 
 /// How long after starting Plays first checks.
@@ -263,7 +264,7 @@ pub fn state(cx: &App) -> State {
 /// last check.
 fn due(cx: &App) -> bool {
     let updates = cx.global::<Updates>();
-    let now = cx.background_executor().now();
+    let now = ui::now(cx);
     cx.global::<Settings>().check_for_updates
         && updates.state.may_check()
         && updates
@@ -281,7 +282,7 @@ pub fn check(cx: &mut App) {
         return;
     };
     let cancel = Arc::clone(&updates.cancel);
-    let now = cx.background_executor().now();
+    let now = ui::now(cx);
     set(cx, |updates| {
         updates.state = State::Checking;
         updates.checked = Some(now);

@@ -297,16 +297,20 @@ pub fn frame_fields(
 }
 
 /// The formats frames in memory are tested in: planar and interleaved
-/// chroma, 4:2:0, 4:2:2 and 4:4:4, grey, 8 bits and 10, low in two bytes
-/// or high.
-pub const FORMATS: [Pixel; 9] = [
+/// chroma, 4:2:0, 4:2:2, 4:4:4, 4:1:1 and 4:4:0, grey, 8 bits, 10, 12
+/// and 16, low in two bytes or high.
+pub const FORMATS: [Pixel; 13] = [
     Pixel::YUV420P,
     Pixel::NV12,
     Pixel::YUV422P,
     Pixel::YUV444P,
+    Pixel::YUV411P,
+    Pixel::YUV440P,
     Pixel::GRAY8,
     Pixel::YUV420P10LE,
+    Pixel::YUV420P12LE,
     Pixel::P010LE,
+    Pixel::P016LE,
     Pixel::YUV422P10LE,
     Pixel::NV16,
 ];

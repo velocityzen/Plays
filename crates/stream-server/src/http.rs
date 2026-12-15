@@ -7,39 +7,39 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(test))]
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use network::http::Head;
-use network::{Accepted, lock};
+use network::Accepted;
+use network::clock::Clock;
+use network::http::{Deadline, Head};
+#[cfg(not(test))]
+use network::lock;
+use network::sync::Stop;
+#[cfg(test)]
+use network::sync::{Changing, Watched};
+
+use crate::job::Chunks;
 
 /// How long a kept-open connection waits for its next request, head and
 /// all: one sent a byte at a time takes no longer.
-#[cfg(not(test))]
 pub(crate) const IDLE: Duration = Duration::from_secs(30);
-#[cfg(test)]
-pub(crate) const IDLE: Duration = Duration::from_secs(1);
 /// How many connections are served at once; more are closed as they come.
-#[cfg(not(test))]
 pub(crate) const MAX_CONNECTIONS: usize = 64;
-#[cfg(test)]
-pub(crate) const MAX_CONNECTIONS: usize = 4;
 /// How many of them one device may have: as many as a player opens at
 /// once, for the playlist, a segment or two ahead, and subtitles, but not
 /// so many that one, another app on a TV or a player gone wrong, keeps
 /// out the devices of other casts.
-#[cfg(not(test))]
 pub(crate) const MAX_PER_PEER: usize = 8;
-#[cfg(test)]
-pub(crate) const MAX_PER_PEER: usize = 2;
 /// How long to wait after taking a connection failed, as it does while
 /// the app is out of file descriptors, before trying again.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
-/// How often the listener sees whether there's a connection to take, or
-/// it's to stop.
+/// How often the listener sees whether there's a connection to take; told
+/// to stop, it does at once.
 const TICK: Duration = Duration::from_millis(50);
 /// How long a write may stall, as a paused TV's does, before giving up.
 const STALL: Duration = Duration::from_secs(300);
@@ -91,9 +91,9 @@ pub(crate) enum Body {
         path: PathBuf,
         len: u64,
     },
-    /// Of no known length, sent until the sender stops; the connection
+    /// Of no known length, sent until the stream ends; the connection
     /// closes after it.
-    Stream(Receiver<Vec<u8>>),
+    Stream(Chunks),
 }
 
 impl Body {
@@ -133,8 +133,7 @@ impl Response {
     /// What a HEAD of something not made yet is answered with: what a
     /// GET is, but of no length known, as making it is what a GET does.
     pub fn unmade(content_type: &str) -> Self {
-        let (_, nothing) = std::sync::mpsc::channel();
-        Self::new(200, Body::Stream(nothing)).with("Content-Type", content_type)
+        Self::new(200, Body::Stream(Chunks::none())).with("Content-Type", content_type)
     }
 
     pub fn status(status: u16) -> Self {
@@ -155,17 +154,18 @@ impl Response {
 
 pub(crate) type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 
-/// Accept connections from the peers `admit` lets in until `stop` is set,
-/// each kept in `connections` while it's open. Others are closed as they
-/// come, before they take one of the places or a thread. Each is
-/// `Accepted` as it's taken, so it closes for the device however it's let
-/// go of.
+/// Accept connections from the peers `admit` lets in until told to
+/// `stop`, each kept in `connections` while it's open, its requests timed
+/// by `clock`. Others are closed as they come, before they take one of
+/// the places or a thread. Each is `Accepted` as it's taken, so it closes
+/// for the device however it's let go of.
 pub(crate) fn serve(
     listener: TcpListener,
     handler: Handler,
     admit: impl Fn(IpAddr) -> bool,
     connections: Arc<Connections>,
-    stop: Arc<AtomicBool>,
+    stop: &Stop,
+    clock: &Clock,
 ) {
     // Not waiting in accept, which nothing may wake: where this computer
     // can't connect to the address listened at, as where it isn't let on
@@ -174,7 +174,7 @@ pub(crate) fn serve(
         log::warn!("stream server: can't listen: {err}");
         return;
     }
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.stopped() {
         let stream = match listener.accept() {
             Ok((stream, _)) => Accepted::from(stream),
             Err(err) => {
@@ -182,11 +182,14 @@ pub(crate) fn serve(
                     err.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 );
-                if waiting {
-                    thread::sleep(TICK);
+                let again = if waiting {
+                    TICK
                 } else {
                     log::debug!("can't take a connection: {err}");
-                    thread::sleep(ACCEPT_AGAIN);
+                    ACCEPT_AGAIN
+                };
+                if stop.wait(again) {
+                    return;
                 }
                 continue;
             }
@@ -209,15 +212,18 @@ pub(crate) fn serve(
                 continue;
             }
         };
+        // Its first request is timed from when it's taken.
+        let taken = clock.now();
         let Some(slot) = connections.take(&stream, peer) else {
             continue;
         };
         let handler = Arc::clone(&handler);
+        let clock = clock.clone();
         let spawned = thread::Builder::new()
             .name("stream-server connection".into())
             .spawn(move || {
                 let _slot = slot;
-                if let Err(err) = connection(stream, &handler) {
+                if let Err(err) = connection(stream, (taken, clock), &handler) {
                     log::debug!("a connection ended: {err}");
                 }
             });
@@ -231,11 +237,29 @@ pub(crate) fn serve(
 /// no longer served.
 #[derive(Default)]
 pub(crate) struct Connections {
-    open: Mutex<HashMap<u64, (IpAddr, TcpStream)>>,
+    #[cfg(not(test))]
+    open: Mutex<Open>,
+    /// In tests, watched, so a test waits for as many as it looks for.
+    #[cfg(test)]
+    open: Watched<Open>,
     taken: AtomicU64,
 }
 
+/// Each connection open, by its number, with the peer it's from.
+type Open = HashMap<u64, (IpAddr, TcpStream)>;
+
 impl Connections {
+    #[cfg(not(test))]
+    fn open(&self) -> MutexGuard<'_, Open> {
+        lock(&self.open)
+    }
+
+    /// The connections open, those waiting on them told once let go of.
+    #[cfg(test)]
+    fn open(&self) -> Changing<'_, Open> {
+        self.open.lock()
+    }
+
     /// A place for `stream`, from `peer`, unless `MAX_CONNECTIONS` are
     /// open, or `MAX_PER_PEER` from `peer`.
     fn take(self: &Arc<Self>, stream: &TcpStream, peer: IpAddr) -> Option<Slot> {
@@ -243,7 +267,7 @@ impl Connections {
             .try_clone()
             .inspect_err(|err| log::debug!("can't take a connection: {err}"))
             .ok()?;
-        let mut open = lock(&self.open);
+        let mut open = self.open();
         if open.len() >= MAX_CONNECTIONS {
             log::debug!("{MAX_CONNECTIONS} connections open; closing {peer}'s");
             return None;
@@ -263,7 +287,7 @@ impl Connections {
     /// Close those from the peers `keep` doesn't keep, whatever they're
     /// doing: waiting for a request, or sending one's answer.
     pub(crate) fn close_unless(&self, keep: impl Fn(IpAddr) -> bool) {
-        for (peer, stream) in lock(&self.open).values() {
+        for (peer, stream) in self.open().values() {
             if !keep(*peer) {
                 let _ = stream.shutdown(Shutdown::Both);
             }
@@ -273,7 +297,13 @@ impl Connections {
     /// How many are open.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        lock(&self.open).len()
+        self.open().len()
+    }
+
+    /// Once `count` are open, however long that takes.
+    #[cfg(test)]
+    pub(crate) fn wait_for(&self, count: usize) {
+        self.open.wait_until(|open| open.len() == count);
     }
 }
 
@@ -285,42 +315,25 @@ struct Slot {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        lock(&self.connections.open).remove(&self.id);
+        self.connections.open().remove(&self.id);
     }
 }
 
-/// A connection's reading half, each read waiting only as long as is left
-/// until `until`.
-struct Timed {
-    stream: TcpStream,
-    until: Instant,
-}
-
-impl Read for Timed {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let left = self.until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "no whole request in time",
-            ));
-        }
-        self.stream.set_read_timeout(Some(left))?;
-        self.stream.read(buf)
-    }
-}
-
-fn connection(stream: Accepted, handler: &Handler) -> io::Result<()> {
+/// Serve the requests on `stream`, timed by the clock: each read whole
+/// within `IDLE` of the last answer, the first of when it was `taken`.
+fn connection(
+    stream: Accepted,
+    (taken, clock): (Instant, Clock),
+    handler: &Handler,
+) -> io::Result<()> {
     stream.set_write_timeout(Some(STALL))?;
     let _ = stream.set_nodelay(true);
-    let mut reader = BufReader::new(Timed {
-        stream: stream.try_clone()?,
-        until: Instant::now(),
-    });
+    let mut reader = Deadline::timed_by(stream.try_clone()?, clock);
+    reader.start_from(taken, IDLE);
+    let mut reader = BufReader::new(reader);
     let peer = stream.peer_addr()?.ip().to_canonical();
     let mut writer = stream;
     loop {
-        reader.get_mut().until = Instant::now() + IDLE;
         let Some((mut request, keep_alive)) = read_request(&mut reader)? else {
             return Ok(());
         };
@@ -344,6 +357,7 @@ fn connection(stream: Accepted, handler: &Handler) -> io::Result<()> {
         if !keep_alive {
             return Ok(());
         }
+        reader.get_mut().start(IDLE);
     }
 }
 

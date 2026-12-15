@@ -25,16 +25,23 @@ fn a_process_running_is_accounted_for_and_its_cpu_time_grows() {
         .unwrap();
     let watched = Watched::new(i32::try_from(busy.id()).unwrap(), decoders());
     let before = watched.usage();
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let after = watched.usage();
+    // However long a loaded machine takes to give it a tenth of a second.
+    let mut after = watched.usage();
+    while after.cpu_seconds - before.cpu_seconds < 0.1 {
+        std::thread::yield_now();
+        after = watched.usage();
+    }
     busy.kill().unwrap();
     busy.wait().unwrap();
     assert!(before.footprint > 0, "{before:?}");
     assert_eq!(before.processes, 1, "{before:?}");
-    assert!(after.time - before.time >= 0.3);
-    // Counted in seconds: about as long as it was watched, on one core.
+    // Counted in seconds, on one core: no more than passed as it was
+    // watched.
     let cpu = after.cpu_seconds - before.cpu_seconds;
-    assert!((0.15..0.45).contains(&cpu), "{before:?} {after:?}");
+    assert!(
+        cpu <= after.time - before.time + 1e-3,
+        "{before:?} {after:?}"
+    );
     // Some of it on performance cores, maybe all, never more.
     let performance = after.performance_seconds - before.performance_seconds;
     assert!(

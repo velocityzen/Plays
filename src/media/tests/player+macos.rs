@@ -23,9 +23,11 @@ fn surface_at(converter: &mut Converter, pts: f64) -> Queued {
     }
 }
 
-/// A feed of a player's queue of `frames`, its clock at the first, playing.
+/// A feed of a player's queue of `frames`, its clock at the first, playing,
+/// on a time that stands still.
 fn feed_of(frames: Vec<Queued>) -> (Arc<Shared>, PlayerFeed) {
-    let shared = Arc::new(Shared::new(None, 1.0));
+    let time = crate::media::clock::Time::stepped(Instant::now());
+    let shared = Arc::new(Shared::on(None, 1.0, time));
     shared.clock().set(frames[0].pts);
     shared.queue(frames);
     let on_screen = Arc::new(Mutex::new(OnScreen {
@@ -152,7 +154,7 @@ fn a_feed_hands_over_the_frame_due_when_the_refresh_its_drawn_for_shows() {
     };
     feed.for_drawing(&painted, ToneMapping::default());
     shared.clock().start();
-    let now = Instant::now();
+    let now = shared.time().now();
     assert_eq!(feed.frame(Some(now)).map(|frame| frame.id), Some(ids[0]));
     let later = now + Duration::from_millis(50);
     assert_eq!(
@@ -166,7 +168,7 @@ fn a_feed_hands_over_the_frame_due_when_the_refresh_its_drawn_for_shows() {
 fn a_feed_notes_when_each_refresh_its_drawn_for_shows_for_how_long_they_last() {
     let mut converter = Converter::new().unwrap();
     let (shared, feed) = feed_of(vec![surface_at(&mut converter, 0.0)]);
-    let start = Instant::now();
+    let start = shared.time().now();
     for refresh in 0..4 {
         feed.frame(Some(start + Duration::from_micros(8_333 * refresh)));
     }

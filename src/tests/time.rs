@@ -77,6 +77,21 @@ fn a_time_is_nothing_else() {
 }
 
 #[test]
+fn a_time_is_read_as_far_as_its_minutes_can_be_counted() {
+    // `u64::MAX` minutes: 307445734561825860 hours and 15 minutes.
+    let most = u64::MAX as f64 * 60.0;
+    assert_eq!(read("307445734561825860:15:00"), Some(most));
+    assert_eq!(read("18446744073709551615:00"), Some(most));
+    for given in [
+        "307445734561825860:16:00",
+        "307445734561825861:00:00",
+        "18446744073709551615:00:00",
+    ] {
+        assert_eq!(read(given), None, "{given}");
+    }
+}
+
+#[test]
 fn a_whole_number_is_only_digits() {
     assert_eq!(whole("2000"), Some(2000));
     for given in ["", "+1", "-1", "1.5", " 1", "1e3"] {

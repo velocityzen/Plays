@@ -5,7 +5,8 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::time::Duration;
 
-use network::http::Deadline;
+use network::clock::Clock;
+use network::http::{Deadline, ReadTimeout, WriteTimeout};
 
 use crate::channel::{Keys, Sealed};
 use crate::error::{Error, Result};
@@ -14,28 +15,24 @@ use crate::pairing::{Credentials, Setup, Verify};
 
 /// How long each address has to take the connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long a receiver has to answer a request (less in tests, which wait
-/// it out).
-#[cfg(not(test))]
+/// How long a receiver has to answer a request.
 pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(test)]
-pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 const USER_AGENT: &str = "AirPlay/550.10";
 
-/// A connection, plain or encrypted. Reads from and writes to its TCP
-/// stream end by the deadline last started, which is under the
-/// encryption: a frame is read as one, and each byte of it isn't to have
-/// all the time left afresh.
-pub(crate) enum Link {
-    Plain(Deadline<TcpStream>),
-    Sealed(Sealed<Deadline<TcpStream>>),
+/// A connection, plain or encrypted: over TCP, but in tests. Reads from
+/// and writes to its stream end by the deadline last started, which is
+/// under the encryption: a frame is read as one, and each byte of it
+/// isn't to have all the time left afresh.
+pub(crate) enum Link<S = TcpStream> {
+    Plain(Deadline<S>),
+    Sealed(Sealed<Deadline<S>>),
 }
 
 impl Link {
     /// Over `stream`, reads waiting as long as it says until a deadline is
-    /// started.
-    pub fn plain(stream: TcpStream) -> Self {
-        Self::Plain(Deadline::unset(stream))
+    /// started, its deadlines read off `clock`.
+    pub fn timed_by(stream: TcpStream, clock: Clock) -> Self {
+        Self::Plain(Deadline::timed_by(stream, clock))
     }
 
     fn tcp(&self) -> &TcpStream {
@@ -44,7 +41,9 @@ impl Link {
             Self::Sealed(sealed) => sealed.get_ref().get_ref(),
         }
     }
+}
 
+impl<S> Link<S> {
     /// What's read from now on is to come `within` from now.
     fn deadline(&mut self, within: Duration) {
         match self {
@@ -54,7 +53,7 @@ impl Link {
     }
 }
 
-impl Read for Link {
+impl<S: Read + ReadTimeout> Read for Link<S> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
             Self::Plain(stream) => stream.read(buf),
@@ -63,7 +62,7 @@ impl Read for Link {
     }
 }
 
-impl Write for Link {
+impl<S: Write + WriteTimeout> Write for Link<S> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             Self::Plain(stream) => stream.write(buf),
@@ -170,11 +169,22 @@ pub(crate) struct Connection {
 impl Connection {
     /// Connect at the first of `addresses` that takes it.
     pub fn open(addresses: &[SocketAddr]) -> Result<Self> {
-        let (stream, remote) = network::connect_first(addresses, CONNECT_TIMEOUT)?;
+        Self::open_by(addresses, Clock::system())
+    }
+
+    /// As `open`, how long each request has, and how long connecting had,
+    /// read off `clock`.
+    pub fn open_by(addresses: &[SocketAddr], clock: Clock) -> Result<Self> {
+        let (stream, remote) = network::connect_first_by(
+            addresses,
+            CONNECT_TIMEOUT,
+            &clock,
+            TcpStream::connect_timeout,
+        )?;
         stream.set_nodelay(true)?;
         Ok(Self {
             local: stream.local_addr()?.ip(),
-            link: Some(Link::plain(stream)),
+            link: Some(Link::timed_by(stream, clock)),
             reader: Reader::default(),
             cseq: 0,
             remote,
@@ -326,7 +336,10 @@ fn turned_away(err: Error) -> Error {
 
 /// Write a request, which is to go whole within `REPLY_TIMEOUT`, and read
 /// what comes back, which is to come whole within it after.
-fn round_trip(link: &mut Link, reader: &mut Reader, request: &[u8]) -> Result<Response> {
+fn round_trip<S>(link: &mut Link<S>, reader: &mut Reader, request: &[u8]) -> Result<Response>
+where
+    S: Read + Write + ReadTimeout + WriteTimeout,
+{
     link.deadline(REPLY_TIMEOUT);
     link.write_all(request)?;
     link.deadline(REPLY_TIMEOUT);

@@ -24,14 +24,39 @@ pub(crate) fn assert_well_formed(text: &Text) {
     }
 }
 
+/// A text of `chars`, each in its style, as a writer may be given one and
+/// a builder wouldn't make it: spaced at the ends of its lines, some lines
+/// blank, broken by `\r` too.
+pub(crate) fn text_of(chars: &[(char, Span)]) -> Text {
+    let mut text = TextBuilder::with_capacity(1);
+    text.push('x', Span::default());
+    let mut text = text
+        .finish((Placement::Bottom, Align::Center), None)
+        .unwrap();
+    text.text = chars.iter().map(|(c, _)| *c).collect();
+    text.spans.clear();
+    for (c, style) in chars {
+        match text.spans.last_mut() {
+            Some(span) if Span { len: 0, ..*span } == Span { len: 0, ..*style } => {
+                span.len += c.len_utf8();
+            }
+            _ => text.spans.push(Span {
+                len: c.len_utf8(),
+                ..*style
+            }),
+        }
+    }
+    text
+}
+
 /// Karaoke syllables of any kinds and lengths, in hundredths of a second,
-/// each with a word.
+/// less than none too, each with a word.
 #[hegel::composite]
-fn karaoke(tc: &TestCase) -> Vec<(&'static str, u32, String)> {
+fn karaoke(tc: &TestCase) -> Vec<(&'static str, i32, String)> {
     let syllable = || {
         hegel::compose!(|tc| {
             let name = tc.draw(gs::sampled_from(vec!["k", "K", "kf", "ko"]));
-            let length = tc.draw(gs::integers::<u32>().max_value(999));
+            let length = tc.draw(gs::integers::<i32>().min_value(-999).max_value(999));
             (
                 name,
                 length,
@@ -43,9 +68,10 @@ fn karaoke(tc: &TestCase) -> Vec<(&'static str, u32, String)> {
 }
 
 /// When each letter of `syllables` is sung, in milliseconds, for how long
-/// and how, as libass times them: a syllable of no length sung as the one
-/// before is part of it.
-fn timed(syllables: &[(&str, u32, String)]) -> Vec<(f64, f64, KaraokeEffect)> {
+/// and how, as libass times them: each from when the one before ends, so
+/// earlier after one less than none long; a syllable of no length sung as
+/// the one before is part of it.
+fn timed(syllables: &[(&str, i32, String)]) -> Vec<(f64, f64, KaraokeEffect)> {
     let mut letters = Vec::new();
     let mut run: Option<(f64, f64, KaraokeEffect)> = None;
     for (name, length, word) in syllables {
@@ -65,9 +91,8 @@ fn timed(syllables: &[(&str, u32, String)]) -> Vec<(f64, f64, KaraokeEffect)> {
     letters
 }
 
-#[hegel::test]
-fn karaoke_shows_sung_what_is_due_by_then(tc: TestCase) {
-    let syllables = tc.draw(karaoke());
+/// A cue of `syllables`, as decoded, and a queue showing it from 0.
+fn sung(syllables: &[(&str, i32, String)]) -> (Text, CueQueue) {
     let words: String = syllables
         .iter()
         .map(|(name, length, word)| format!(r"{{\{name}{length}}}{word}"))
@@ -82,57 +107,85 @@ fn karaoke_shows_sung_what_is_due_by_then(tc: TestCase) {
     });
     let mut queue = CueQueue::default();
     queue.push(Cue::new(0.0, None, Some(content)));
+    (text, queue)
+}
+
+/// Each letter's look in `text`.
+fn looks(text: &Text) -> Vec<Look> {
+    text.spans
+        .iter()
+        .flat_map(|span| std::iter::repeat_n(span.look.unwrap(), span.len))
+        .collect()
+}
+
+/// Karaoke shown at two times, the second no earlier: each letter before
+/// its syllable starts is in its secondary color, outlined unless it's
+/// `\ko`'s; while it's sung, in its color and part way through, a sweep
+/// no less far on later and the others all through; once it's over,
+/// or from its start if it's less than none long, as it was decoded.
+#[hegel::test]
+fn karaoke_shows_sung_what_is_due_by_then(tc: TestCase) {
+    let syllables = tc.draw(karaoke());
+    let (text, mut queue) = sung(&syllables);
+    let first = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(10.0));
+    let then = tc.draw(gs::floats::<f64>().min_value(first).max_value(10.0));
+    let mut sweeps = Vec::new();
+    for time in [first, then] {
+        let showing = queue.showing(time);
+        let shown = &showing[0].texts[0];
+        assert_eq!(shown.text, text.text);
+        let ms = time * 1000.0;
+        let mut parts = Vec::new();
+        for ((look, decoded), (start, length, effect)) in looks(shown)
+            .into_iter()
+            .zip(looks(&text))
+            .zip(timed(&syllables))
+        {
+            assert_eq!(look.syllable(), None);
+            let outlined = effect != KaraokeEffect::Outline;
+            if ms < start {
+                assert_eq!(look.fill, decoded.secondary);
+                let outline = decoded.outline & if outlined { !0 } else { 0xffff_ff00 };
+                assert_eq!(look.outline, outline);
+                assert_eq!(look.singing(), None);
+                parts.push(0.0);
+            } else if ms < start + length {
+                assert_eq!((look.fill, look.outline), (decoded.fill, decoded.outline));
+                let singing = look.singing().unwrap();
+                assert_eq!(singing.outlined, outlined);
+                if effect == KaraokeEffect::Sweep {
+                    assert!((0.0..=1.0).contains(&singing.part), "{singing:?}");
+                } else {
+                    assert_eq!(singing.part, 1.0);
+                }
+                parts.push(singing.part);
+            } else {
+                assert_eq!((look.fill, look.outline), (decoded.fill, decoded.outline));
+                assert_eq!(look.singing(), None);
+                parts.push(1.0);
+            }
+        }
+        sweeps.push(parts);
+    }
+    for (first, then) in sweeps[0].iter().zip(&sweeps[1]) {
+        assert!(first <= then, "{sweeps:?}");
+    }
+}
+
+/// A cue shown again at the same time, unchanged, is the one shown.
+#[hegel::test]
+fn a_cue_shown_again_at_the_same_time_is_the_same(tc: TestCase) {
+    let (_, mut queue) = sung(&tc.draw(karaoke()));
     let time = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(10.0));
     let showing = queue.showing(time);
-    let shown = &showing[0].texts[0];
-    assert_eq!(shown.text, text.text);
-    let looks = |text: &Text| -> Vec<Look> {
-        text.spans
-            .iter()
-            .flat_map(|span| std::iter::repeat_n(span.look.unwrap(), span.len))
-            .collect()
-    };
-    let ms = time * 1000.0;
-    for ((look, decoded), (start, length, effect)) in looks(shown)
-        .into_iter()
-        .zip(looks(&text))
-        .zip(timed(&syllables))
-    {
-        assert_eq!(look.syllable(), None);
-        let outlined = effect != KaraokeEffect::Outline;
-        let (fill, outline, singing) = if ms < start {
-            let outline = if outlined {
-                decoded.outline
-            } else {
-                decoded.outline & 0xffff_ff00
-            };
-            (decoded.secondary, outline, None)
-        } else if ms < start + length {
-            let part = match effect {
-                KaraokeEffect::Sweep => ((ms - start) / length) as f32,
-                _ => 1.0,
-            };
-            (
-                decoded.fill,
-                decoded.outline,
-                Some(Singing { part, outlined }),
-            )
-        } else {
-            (decoded.fill, decoded.outline, None)
-        };
-        assert_eq!(
-            (look.fill, look.outline, look.singing()),
-            (fill, outline, singing)
-        );
-    }
-    // Shown again, unchanged, it's the same.
     assert!(Arc::ptr_eq(&showing[0], &queue.showing(time)[0]));
 }
 
 /// What can happen to a queue: a cue decoded (starting, perhaps ending,
 /// and saying a letter or clearing the screen), a seek, the delay set,
 /// and the cues showing asked for; times in quarter seconds, so cues
-/// start together or well apart.
+/// start together or well apart, a cue's start maybe a little after,
+/// within or past when a queue takes two as starting together.
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Push(f64, Option<f64>, Option<char>),
@@ -158,7 +211,7 @@ fn step(tc: &TestCase) -> Step {
                 tc.draw(quarters(8))
             } else {
                 tc.draw(quarters(400))
-            };
+            } + tc.draw(gs::sampled_from(vec![0.0, 0.0004, 0.002]));
             let lasting = tc.draw(gs::optional(quarters(40)));
             let letter = tc.draw(gs::optional(gs::sampled_from(vec!['a', 'b'])));
             Step::Push(start, lasting.map(|lasting| start + lasting), letter)
@@ -175,13 +228,15 @@ fn step(tc: &TestCase) -> Step {
         5 => match tc.draw(gs::booleans()) {
             true => Step::Delay(tc.draw(quarters(40)) - 5.0),
             // 25 frames a second to 23.976, and back; one as it's timed;
-            // and none or less, which is taken as one.
+            // and none or less, or no number, which is taken as one.
             false => Step::Speed(tc.draw(gs::sampled_from(vec![
                 25.0 / (24000.0 / 1001.0),
                 24000.0 / 1001.0 / 25.0,
                 1.0,
                 0.0,
                 -2.0,
+                f64::NAN,
+                f64::INFINITY,
             ]))),
         },
         _ => {
@@ -217,7 +272,8 @@ impl Model {
         match self
             .cues
             .iter_mut()
-            .find(|cue| cue.0 == start && cue.2 == letter)
+            // One decoded twice if it starts within a millisecond.
+            .find(|cue| (cue.0 - start).abs() < 0.001 && cue.2 == letter)
         {
             Some(known) => known.1 = end,
             None => {
@@ -280,7 +336,11 @@ fn the_cues_showing_are_those_whose_time_it_is(tc: TestCase) {
             }
             Step::Speed(speed) => {
                 queue.set_speed(speed);
-                model.speed = if speed > 0.0 { speed } else { 1.0 };
+                model.speed = if speed > 0.0 && speed.is_finite() {
+                    speed
+                } else {
+                    1.0
+                };
                 assert_eq!(queue.speed(), model.speed);
             }
             Step::Show(time) => {

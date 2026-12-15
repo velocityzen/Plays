@@ -71,6 +71,22 @@ impl PlayerWindow {
         let blocks = self.block_ids();
         self.block_history
             .note(id, |other| !blocks.contains(&other));
+        self.close_order.note(id, |other| !blocks.contains(&other));
+    }
+
+    /// The block `id` opened here, or moved in: once the one in front
+    /// closes, it comes in front as one put in front then would, but
+    /// `block.back` and `block.recent` pass it over till it's in front.
+    pub(in crate::player_window) fn note_added_block(&mut self, id: EntityId) {
+        let blocks = self.block_ids();
+        self.close_order.note(id, |other| !blocks.contains(&other));
+    }
+
+    /// The block to put in front as the one in front closes: of those
+    /// left, the one put in front, opened or moved in last.
+    pub(in crate::player_window) fn front_after_close(&self) -> Option<EntityId> {
+        let blocks = self.block_ids();
+        self.close_order.recent(None, |id| blocks.contains(&id))
     }
 
     /// Put the block `id` in front from the keyboard, with a ring; while

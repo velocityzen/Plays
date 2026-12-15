@@ -43,7 +43,7 @@ fn skipping_plays_the_next_file_while_next_episode_shows(cx: &mut TestAppContext
         "and the button, once going on is called off"
     );
     block.update(&mut cx, |view, cx| view.skip(cx));
-    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
+    comes_to(&block, &next, &mut cx);
 }
 
 #[gpui::test]
@@ -112,7 +112,7 @@ fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestA
 
     // The button plays the next by hand, which counts down again.
     testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
+    comes_to(&block, &next, &mut cx);
     assert!(!block.read_with(&cx, |view, _| view.stays()));
 }
 
@@ -126,7 +126,7 @@ fn the_next_episode_button_plays_it_while_counting_down(cx: &mut TestAppContext)
     let block = opened_before(window, &long, &next, &mut cx);
     before_the_end(&block, 10., &mut cx);
     testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &next, &mut cx));
+    comes_to(&block, &next, &mut cx);
 }
 
 #[gpui::test]
@@ -172,7 +172,7 @@ fn the_countdown_shows_in_place_of_skip_credits_and_skipping_follows_it(cx: &mut
         Some(Skip::Next { countdown: Some(_) })
     ));
     block.update(&mut cx, |view, cx| view.skip(cx));
-    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
+    comes_to(&block, &next, &mut cx);
 }
 
 #[gpui::test]
@@ -183,7 +183,7 @@ fn a_video_with_nothing_next_counts_nothing_down(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     let block = opened_before(window, &fixture("clip.mp4"), &long, &mut cx);
     block.update(&mut cx, |view, cx| view.open_next_episode(cx));
-    assert!(comes_to(&block, &long, &mut cx));
+    comes_to(&block, &long, &mut cx);
     before_the_end(&block, 5., &mut cx);
     assert_eq!(
         block.read_with(&cx, |view, cx| view.skip_now(cx)),

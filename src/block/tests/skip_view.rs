@@ -40,11 +40,11 @@ fn numbered() -> (PathBuf, PathBuf, PathBuf) {
     )
 }
 
-/// Whether `block` comes to play `path`.
-pub(super) fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> bool {
+/// Wait till `block` comes to play `path`.
+pub(super) fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) {
     testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| view.file() == Some(path))
-    })
+    });
 }
 
 /// The block `window` opens `path` in, paused, once it's open and its
@@ -67,14 +67,13 @@ pub(super) fn opened(
             })
             .unwrap()
     };
-    let ready = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block(cx).is_some_and(|block| {
             block.read_with(cx, |view, _| {
                 view.player().is_known() && view.folder_files().is_some()
             })
         })
     });
-    assert!(ready, "{} opens", path.display());
     let block = block(cx).unwrap();
     block.update(cx, |view, cx| {
         view.pause();
@@ -94,14 +93,9 @@ pub(super) fn skip_at(
         view.seek(time);
         cx.notify();
     });
-    let there = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| (view.position() - time).abs() < 0.05)
     });
-    assert!(
-        there,
-        "at {}",
-        block.read_with(cx, |view, _| view.position())
-    );
     block.read_with(cx, |view, cx| view.skip_now(cx))
 }
 
@@ -178,10 +172,9 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     let id = block.read_with(&cx, |view, _| view.id().to_string());
     let skip = Invocation::new("block.playback.skip").on_block(&id);
     testing::click(&mut cx, "skip");
-    let past = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| (view.position() - 1.0).abs() < 0.05)
     });
-    assert!(past, "past the intro");
     assert_eq!(
         cx.update(|_, cx| api::recorded(cx)),
         std::slice::from_ref(&skip)
@@ -200,7 +193,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
         Some(Skip::Next { countdown: None })
     );
     testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &second, &mut cx), "the next episode plays");
+    comes_to(&block, &second, &mut cx);
     assert_eq!(cx.update(|_, cx| api::recorded(cx)).first(), Some(&skip));
 }
 
@@ -214,7 +207,7 @@ fn the_next_episode_is_the_one_numbered_one_more_not_the_next_by_name(cx: &mut T
         Some(Skip::Next { countdown: None })
     );
     testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &two, &mut cx), "2.mkv plays, not 10.mkv");
+    comes_to(&block, &two, &mut cx);
 }
 
 #[gpui::test]
@@ -243,7 +236,7 @@ fn in_a_playlist_the_next_episode_is_its_next_file(cx: &mut TestAppContext) {
         Some(Skip::Next { countdown: None })
     );
     testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &ten, &mut cx), "its next, numbered or not");
+    comes_to(&block, &ten, &mut cx);
 }
 
 #[gpui::test]
@@ -291,8 +284,7 @@ pub(super) fn opened_before(
             })
             .unwrap()
     };
-    let ready = testing::wait_until(cx, |cx| block(cx).is_some());
-    assert!(ready, "{} opens", first.display());
+    testing::wait_until(cx, |cx| block(cx).is_some());
     let block = block(cx).unwrap();
     known(&block, cx);
     let playlist = [first, then].map(|file| Source::File(file.to_owned()));
@@ -307,12 +299,11 @@ pub(super) fn opened_before(
 
 /// Wait till `block`'s file has opened, and how long it is is known.
 fn known(block: &Entity<Block>, cx: &mut VisualTestContext) {
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().is_known() && view.duration().is_some()
         })
     });
-    assert!(known, "its file opens");
 }
 
 /// `block`, paused, `left` seconds before its end, as it shows there.
@@ -325,21 +316,23 @@ pub(super) fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTe
         cx.notify();
         time
     });
-    let there = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| (view.position() - time).abs() < 0.05)
     });
-    assert!(there, "{left} s before its end");
 }
 
 /// Play `block` from just before its end, ticking it as its window does,
-/// till it has played out, and on a while: whether it played out.
+/// the app's clock a tenth of a second on each time once it has what's
+/// due, till it has played out, and on a while: whether it played out
+/// within 10 seconds of it.
 pub(super) fn play_out(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
         view.seek_to(duration - 0.2, cx);
         view.play();
     });
-    let ended = testing::wait_until(cx, |cx| {
+    let ended = (0..100).any(|_| {
+        testing::step_clock(cx, Duration::from_millis(100));
         block.update(cx, |view, cx| view.background_tick(cx));
         block.read_with(cx, |view, _| view.player().has_played_out())
     });
@@ -385,7 +378,7 @@ fn a_file_stays_at_its_end_once_going_on_is_called_off(cx: &mut TestAppContext) 
 
     // The next goes on again, as files do; the last has nothing to.
     block.update(&mut cx, |view, cx| view.open_next_episode(cx));
-    assert!(comes_to(&block, &next, &mut cx));
+    comes_to(&block, &next, &mut cx);
     assert_eq!(stays(&mut cx), Ok(json!(false)));
     block.update(&mut cx, |view, cx| view.stay(cx));
     assert_eq!(noted(&block, &cx).as_deref(), Some("Nothing plays next"));
@@ -408,15 +401,14 @@ fn a_file_without_a_playlist_goes_on_to_its_next_episode_as_settings_say(cx: &mu
             })
             .unwrap()
     };
-    assert!(testing::wait_until(&mut cx, |cx| block(cx).is_some()));
+    testing::wait_until(&mut cx, |cx| block(cx).is_some());
     let block = block(&cx).unwrap();
     // A video's: once it's known to be one.
-    let known = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().is_known() && view.folder_files().is_some()
         })
     });
-    assert!(known, "it's known, and its folder looked through");
     assert_eq!(
         block.read_with(&cx, |view, cx| view.skip_state(cx).after),
         After::GoesOn

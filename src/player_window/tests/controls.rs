@@ -3,8 +3,6 @@
 //! without running it, so one block can have every control clicked; what
 //! the commands do is tested with them.
 
-use std::time::{Duration, Instant};
-
 use gpui::{TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
@@ -13,7 +11,7 @@ use crate::api::{self, Invocation};
 use crate::pip;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{
-    self, OPEN_WAIT, click, double_click, drag, drag_from, find, hover, press, shows, wait_until,
+    self, click, double_click, drag, drag_from, find, hover, press, shows, wait_until,
 };
 
 /// A stream's URL, at an address kept for examples, with the user and
@@ -63,10 +61,9 @@ fn each_of_a_blocks_controls_sends_its_command_to_it(cx: &mut TestAppContext) {
     let view = window
         .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
-    let neighbors = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         view.read_with(cx, |view, _| view.knows_neighbors())
     });
-    assert!(neighbors, "the files beside it weren't found");
     let duration = view
         .read_with(&cx, |view, _| view.duration())
         .expect("its length");
@@ -95,10 +92,7 @@ fn each_of_a_blocks_controls_sends_its_command_to_it(cx: &mut TestAppContext) {
     }
     if pip::supported() {
         // Once it shows a picture, drawn.
-        let start = Instant::now();
-        while !shows(&mut cx, "pip") && start.elapsed() < OPEN_WAIT {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        testing::wait_in_window(&mut cx, |cx| shows(cx, "pip"));
         click(&mut cx, "pip");
         assert_eq!(
             sent(&mut cx),

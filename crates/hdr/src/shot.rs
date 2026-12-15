@@ -44,7 +44,7 @@ const NEUTRAL: u16 = 2048;
 const BRIGHTEST_AT_LEAST: u16 = 2081;
 
 /// Steps in a fitted curve's table, over PQ signals.
-const TABLE_STEPS: usize = 4096;
+pub(crate) const TABLE_STEPS: usize = 4096;
 
 /// The peaks of the displays level 8 names by number, in nits, as Dolby's
 /// tools number them; level 10 says any others'.
@@ -511,17 +511,15 @@ pub(crate) fn saturated(rgb: [f32; 3], chroma: f32, saturation: f32, peak: f32) 
     })
 }
 
-/// An extension block of an RPU.
+/// An extension block of an RPU. Only tests make levels 8 and 10.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    allow(dead_code, reason = "only tests make levels 8 and 10")
-)]
 pub enum Block {
     L1(sys::DmLevel1),
     L2(sys::DmLevel2),
     L3(sys::DmLevel3),
+    #[cfg(any(test, feature = "testing"))]
     L8(sys::DmLevel8),
+    #[cfg(any(test, feature = "testing"))]
     L10(sys::DmLevel10),
 }
 
@@ -561,7 +559,9 @@ pub(crate) fn attach_rpu(
                 Block::L1(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L2(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L3(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                #[cfg(any(test, feature = "testing"))]
                 Block::L8(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                #[cfg(any(test, feature = "testing"))]
                 Block::L10(value) => put(bytes, at(index), &sys::DmData::new(value)),
             })
 }

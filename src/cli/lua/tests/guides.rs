@@ -2,9 +2,9 @@
 //! them is Lua, and the scripts they name do as they say, run against a
 //! Plays of the test's own.
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui::TestAppContext;
 use mlua::Lua;
@@ -12,12 +12,17 @@ use serde_json::{Value, json};
 
 use crate::api;
 use crate::api::events::cues;
-use crate::api::socket::tests::serving;
-use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
+use crate::api::socket::clock::Clock;
+use crate::api::socket::tests::{drive, serving};
+use crate::cli::tests::{listening, playing_the_clip, plays, plays_timed, step};
 use crate::files;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::OverVideo;
 use crate::testing::{self, fixture, wait_until};
+
+/// As far as a test's clock runs on as a script waits: short of how long
+/// an answer may take.
+const SECONDS: Duration = Duration::from_secs(5);
 
 const SCRIPTS: &str = include_str!("../../../../docs/lua.md");
 const EVENTS: &str = include_str!("../../../../docs/lua-events.md");
@@ -70,15 +75,13 @@ fn open(
 ) {
     let args = [&["open"], files].concat();
     plays(cx, path, &args);
-    let opened = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == blocks
     });
-    assert!(opened, "{files:?} opened");
-    let started = wait_until(cx, |cx| testing::all_started(window, blocks, cx));
-    assert!(started, "{files:?} started");
+    wait_until(cx, |cx| testing::all_started(window, blocks, cx));
 }
 
 /// Whether `times` are two, each within a frame of `time`.
@@ -146,7 +149,7 @@ fn the_scripts_the_scripts_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     let where_ = folder.script(SCRIPTS, "where.lua");
     let to = folder.path("where.json");
     let to_arg = format!("to={to}");
-    // Long enough to save once however slow the machine, not twice.
+    // Its clock stepped to the end of --for, short of a second save.
     let ran = plays(&mut cx, &path, &["do", "--for", "1", &where_, &to_arg]);
     assert_eq!(
         (ran.status, ran.err.as_str()),
@@ -163,19 +166,25 @@ fn the_scripts_the_scripts_guide_names_do_as_it_says(cx: &mut TestAppContext) {
 
     let newest = folder.script(SCRIPTS, "newest.lua");
     let videos = Folder::new("lua-guide-newest");
-    fs::copy(fixture("clip.mp4"), videos.path("old.mp4")).unwrap();
-    std::thread::sleep(Duration::from_millis(20));
-    fs::copy(fixture("clip.mp4"), videos.path("new.mp4")).unwrap();
+    // The older a minute before the newer.
+    let newer = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for (name, modified) in [
+        ("old.mp4", newer - Duration::from_secs(60)),
+        ("new.mp4", newer),
+    ] {
+        fs::copy(fixture("clip.mp4"), videos.path(name)).unwrap();
+        let file = File::options().write(true).open(videos.path(name)).unwrap();
+        file.set_modified(modified).unwrap();
+    }
     let in_folder = format!("folder={}", videos.0.display());
     let ran = plays(&mut cx, &path, &["do", &newest, &in_folder]);
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
     let files = "local f = {} for _, b in ipairs(plays.block.ls()) do f[#f + 1] = b.file end \
                  return f";
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let files = returned(cx, &path, files);
         files.as_array().is_some_and(|files| files.len() == 3)
     });
-    assert!(opened, "the newest opened");
     assert_eq!(
         returned(&mut cx, &path, files)[2],
         json!(videos.path("new.mp4"))
@@ -215,18 +224,35 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     plays(&mut cx, &path, &["-b", "1", "do", "block.playback.play"]);
     plays(&mut cx, &path, &["-b", "2", "do", "block.playback.pause"]);
     assert_eq!(returned(&mut cx, &path, playing), json!([true, false]));
+    // Gone, so the next one's listening is its own: counted still, the
+    // script could listen only once the second plays, and never hear it.
+    listening(&mut cx, 0);
 
     // The second plays, once the script listens, as slow as the machine is
     // to start it: the first pauses.
     let solo = folder.script(EVENTS, "solo.lua");
-    let ran = plays_while(&mut cx, &path, &["do", "--for", "5", &solo], |cx, time| {
-        if time == 0 {
-            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-            assert!(listens, "it listens");
-            plays(cx, &path, &["-b", "2", "do", "block.playback.play"]);
-        }
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
+    let args = ["do", "--for", "5", &solo];
+    TestAppContext::update(&cx, api::record);
+    let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
+        listening(cx, 1);
+        plays(cx, &path, &["-b", "2", "do", "block.playback.play"]);
+        // Told once it plays, as slow as the machine is to play it, as the
+        // app tells what changed every `LOOK_EVERY`.
+        let second = |cx: &mut TestAppContext| {
+            window
+                .read_with(cx, |player_window, cx| {
+                    player_window.players()[1].read(cx).has_started()
+                })
+                .unwrap()
+        };
+        wait_until(cx, second);
+        cx.update(api::events::look);
+        // Its handler paused the other, then --for is up.
+        drive(cx, |cx| {
+            let ran = cx.update(api::recorded);
+            ran.iter()
+                .any(|invocation| invocation.command == "block.playback.pause")
+        });
     });
     assert_eq!(
         (ran.status, ran.err.as_str()),
@@ -235,27 +261,31 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     );
     assert_eq!(returned(&mut cx, &path, playing), json!([false, true]));
     // Gone, so the next one's listening is its own.
-    let gone = wait_until(&mut cx, |cx| cx.update(api::events::listeners) == 0);
-    assert!(gone, "it stopped listening");
+    listening(&mut cx, 0);
 
     let opened = folder.script(EVENTS, "opened.lua");
     let log = folder.path("opened.log");
     let to = format!("to={log}");
-    let ran = plays_while(
-        &mut cx,
-        &path,
-        &["do", "--for", "5", &opened, &to],
-        |cx, time| {
-            if time == 0 {
-                let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-                assert!(listens, "it listens");
-                plays(cx, &path, &["open", "tests/fixtures/tone.m4a"]);
-            }
-            cx.executor().advance_clock(Duration::from_millis(100));
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(20));
-        },
-    );
+    let args = ["do", "--for", "5", &opened, &to];
+    let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
+        listening(cx, 1);
+        plays(cx, &path, &["open", "tests/fixtures/tone.m4a"]);
+        // Told once it has opened, as slow as the machine is to open it,
+        // as the app tells what changed every `LOOK_EVERY`.
+        wait_until(cx, |cx| {
+            window
+                .read_with(cx, |player_window, cx| {
+                    let players = player_window.players();
+                    players.len() == 3 && players[2].read(cx).seen().opened.is_some()
+                })
+                .unwrap()
+        });
+        cx.update(api::events::look);
+        // Its handler wrote its line, then --for is up.
+        drive(cx, |_| {
+            fs::read_to_string(&log).is_ok_and(|logged| logged.ends_with('\n'))
+        });
+    });
     assert_eq!(
         (ran.status, ran.err.as_str()),
         (0, "listening: 1 handler; Ctrl-C to stop\n"),
@@ -285,19 +315,15 @@ fn the_events_guides_clean_script_hides_the_panels_while_the_window_is_full_scre
     let clean = folder.script(EVENTS, "clean.lua");
     let (mut full_screen, mut out_of_it) = (None, None);
     // Each step once the last is done, as slow as the machine is.
-    let ran = plays_while(&mut cx, &path, &["do", "--for", "5", &clean], |cx, time| {
-        if time == 0 {
-            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-            assert!(listens, "it listens");
-            plays(cx, &path, &["do", "window.full_screen.on"]);
-            wait_until(cx, |cx| shown(cx) == OverVideo::NONE);
-            full_screen = Some(shown(cx));
-            plays(cx, &path, &["do", "window.full_screen.off"]);
-            wait_until(cx, |cx| shown(cx) == OverVideo::default());
-            out_of_it = Some(shown(cx));
-        }
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
+    let args = ["do", "--for", "5", &clean];
+    let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
+        listening(cx, 1);
+        plays(cx, &path, &["do", "window.full_screen.on"]);
+        drive(cx, |cx| shown(cx) == OverVideo::NONE);
+        full_screen = Some(shown(cx));
+        plays(cx, &path, &["do", "window.full_screen.off"]);
+        drive(cx, |cx| shown(cx) == OverVideo::default());
+        out_of_it = Some(shown(cx));
     });
     assert_eq!(
         (ran.status, ran.err.as_str()),
@@ -325,20 +351,22 @@ fn the_cue_the_events_guide_sets_pauses_the_block_at_its_frame(cx: &mut TestAppC
     plays(&mut cx, &path, &["do", "block.playback.pause"]);
     plays(&mut cx, &path, &["do", "block.playback.seek", "time=0"]);
     let stop_at = folder.script(EVENTS, "stop-at.lua");
-    let ran = plays_while(
-        &mut cx,
-        &path,
-        &["do", "--for", "10", &stop_at, "frame=30"],
-        |cx, time| {
-            if time == 0 {
-                let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
-                assert!(set, "it set its cue");
-                let played = plays(cx, &path, &["do", "block.playback.play"]);
-                assert_eq!(played.status, 0, "{played:?}");
-            }
+    let args = ["do", "--for", "5", &stop_at, "frame=30"];
+    TestAppContext::update(&cx, api::record);
+    let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
+        // It set its cue.
+        drive(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+        let played = plays(cx, &path, &["do", "block.playback.play"]);
+        assert_eq!(played.status, 0, "{played:?}");
+        // Played on till its handler paused it, then --for is up.
+        while !cx
+            .update(api::recorded)
+            .iter()
+            .any(|invocation| invocation.command == "block.playback.pause")
+        {
             step(cx);
-        },
-    );
+        }
+    });
     let (listening, paused) = ran.err.split_once('\n').unwrap_or_default();
     assert_eq!(
         (ran.status, listening),

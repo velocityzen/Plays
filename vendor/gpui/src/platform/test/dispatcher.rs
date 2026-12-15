@@ -9,11 +9,16 @@ use std::{
     future::Future,
     ops::RangeInclusive,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     task::{Context, Poll},
+    thread::{self, ThreadId},
     time::{Duration, Instant},
 };
 use util::post_inc;
+
+/// Plays: what to call once a thread other than a test's own queues a task
+/// of the test (`TestDispatcher::on_task_from_another_thread`).
+static FROM_ANOTHER_THREAD: OnceLock<fn()> = OnceLock::new();
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash)]
 struct TestDispatcherId(usize);
@@ -40,9 +45,20 @@ struct TestDispatcherState {
     deprioritized_task_labels: HashSet<TaskLabel>,
     block_on_ticks: RangeInclusive<usize>,
     last_parked: Option<Unparker>,
+    /// Plays: the test's thread, which runs its tasks.
+    test_thread: ThreadId,
 }
 
 impl TestDispatcher {
+    /// Plays: call `hook` each time a thread other than a test's own
+    /// queues a task of the test, as a socket's or a channel's thread wakes
+    /// one, once it's queued. The test's thread runs it only once the test
+    /// runs what's ready, so a test waiting for it can look again then.
+    /// The first hook set is kept, for every test in the process.
+    pub fn on_task_from_another_thread(hook: fn()) {
+        FROM_ANOTHER_THREAD.get_or_init(|| hook);
+    }
+
     pub fn new(random: StdRng) -> Self {
         let state = TestDispatcherState {
             random,
@@ -60,6 +76,7 @@ impl TestDispatcher {
             deprioritized_task_labels: Default::default(),
             block_on_ticks: 0..=1000,
             last_parked: None,
+            test_thread: thread::current().id(),
         };
 
         TestDispatcher {
@@ -257,6 +274,13 @@ impl TestDispatcher {
     }
 }
 
+/// Plays: call the hook set, if one is (`on_task_from_another_thread`).
+fn queued_from_another_thread() {
+    if let Some(hook) = FROM_ANOTHER_THREAD.get() {
+        hook();
+    }
+}
+
 impl Clone for TestDispatcher {
     fn clone(&self) -> Self {
         let id = post_inc(&mut self.state.lock().next_id.0);
@@ -278,25 +302,35 @@ impl PlatformDispatcher for TestDispatcher {
     }
 
     fn dispatch(&self, runnable: Runnable, label: Option<TaskLabel>) {
-        {
+        let from_another_thread = {
             let mut state = self.state.lock();
             if label.is_some_and(|label| state.deprioritized_task_labels.contains(&label)) {
                 state.deprioritized_background.push(runnable);
             } else {
                 state.background.push(runnable);
             }
-        }
+            thread::current().id() != state.test_thread
+        };
         self.unpark_last();
+        if from_another_thread {
+            queued_from_another_thread();
+        }
     }
 
     fn dispatch_on_main_thread(&self, runnable: Runnable) {
-        self.state
-            .lock()
-            .foreground
-            .entry(self.id)
-            .or_default()
-            .push_back(runnable);
+        let from_another_thread = {
+            let mut state = self.state.lock();
+            state
+                .foreground
+                .entry(self.id)
+                .or_default()
+                .push_back(runnable);
+            thread::current().id() != state.test_thread
+        };
         self.unpark_last();
+        if from_another_thread {
+            queued_from_another_thread();
+        }
     }
 
     fn dispatch_after(&self, duration: std::time::Duration, runnable: Runnable) {

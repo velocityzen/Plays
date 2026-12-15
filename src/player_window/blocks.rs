@@ -28,8 +28,10 @@ impl PlayerWindow {
         cx: &mut Context<Self>,
     ) {
         self.play_here(&block, cx);
-        self.arrange_added(block.entity_id());
+        let id = block.entity_id();
+        self.arrange_added(id);
         self.blocks.push(block);
+        self.note_added_block(id);
     }
 
     /// The blocks changed, or where they are: they're in the order they're
@@ -49,8 +51,12 @@ impl PlayerWindow {
         self.blocks.iter().find(|block| block.entity_id() == id)
     }
 
-    /// Close the block `id`; the window stays, empty after the last.
+    /// Close the block `id`; the window stays, empty after the last. If it
+    /// was in front, the one in front before it, or opened last, comes in
+    /// front (`front_after_close`): ⌘W again and again closes the blocks
+    /// newest first.
     pub fn close(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        let in_front = self.shortcut_block().map(Entity::entity_id) == Some(id);
         if let Some(index) = self.place_of(id) {
             let block = self.blocks.remove(index);
             self.arrange_without(id);
@@ -67,6 +73,9 @@ impl PlayerWindow {
         }
         if self.active == Some(id) {
             self.active = None;
+        }
+        if in_front {
+            self.active = self.front_after_close();
         }
         self.blocks_changed(cx);
     }
@@ -369,8 +378,8 @@ impl PlayerWindow {
     }
 
     /// Stop every device its blocks cast to, as the app quits or the window
-    /// closes, handing back the threads stopping them.
-    pub fn stop_casts(&mut self, cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
+    /// closes, handing back the tasks stopping them.
+    pub fn stop_casts(&mut self, cx: &mut App) -> Vec<gpui::Task<()>> {
         self.blocks
             .iter()
             .filter_map(|block| block.update(cx, |block, _| block.stop_cast()))

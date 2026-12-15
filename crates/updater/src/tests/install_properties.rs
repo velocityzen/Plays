@@ -89,12 +89,22 @@ impl Updates {
         let now = self.places();
         if let (Some(_), Some(staged)) = (before.install, before.staging) {
             swapped.unwrap();
-            // What was left aside stays where the system swaps at once.
-            assert!(now.old.is_none() || now.old == before.old, "{now:?}");
+            // What was aside stays where the system swaps at once: macOS
+            // on the APFS a temporary folder is on, and Linux renaming over
+            // a binary. Linux moves a bundle aside and throws it away, and
+            // Windows keeps what it replaced aside until `clean`.
+            let old = if cfg!(windows) {
+                before.install
+            } else if cfg!(target_os = "linux") && self.folder {
+                None
+            } else {
+                before.old
+            };
+            assert_eq!(now.old, old, "{now:?}");
             self.model = Places {
                 install: Some(staged),
                 staging: None,
-                old: now.old,
+                old,
             };
         } else {
             assert!(swapped.is_err(), "nothing to swap, swapped");

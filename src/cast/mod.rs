@@ -2,8 +2,9 @@
 //! finds devices and connects to one for a `Session` that plays what the
 //! stream server serves. `Casting` keeps the protocols, looking with those
 //! Settings have on, the devices they have found, and the stream server,
-//! started for the first cast; a block's `Link` drives its device on a
-//! thread of its own.
+//! started for the first cast; a block's `Link` drives its device in a
+//! task of its own. Work that waits away from the windows goes where a
+//! `Spawner` says.
 
 pub mod airplay;
 pub mod chromecast;
@@ -15,37 +16,36 @@ pub mod pairing;
 pub mod pairing_view;
 pub mod pairings;
 mod session;
+pub mod spawner;
 pub mod target;
 
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use gpui::{App, BorrowAppContext, Global};
+use gpui::{App, BorrowAppContext, Global, Task};
 use stream_server::Server;
 
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
+pub use spawner::Spawner;
 pub use target::{Device, Error, Protocol, Shows, Target};
 
 use crate::settings::Settings;
 
-/// The threads stopping devices cast to from windows already closed, for
+/// The tasks stopping devices cast to from windows already closed, for
 /// the app to wait for as it quits, as closing the last window quits it.
 #[derive(Default)]
-pub struct Stopping(Vec<JoinHandle<()>>);
+pub struct Stopping(Vec<Task<()>>);
 
 impl Global for Stopping {}
 
 impl Stopping {
-    pub fn add(threads: Vec<JoinHandle<()>>, cx: &mut App) {
-        let stopping = cx.default_global::<Self>();
-        stopping.0.retain(|thread| !thread.is_finished());
-        stopping.0.extend(threads);
+    pub fn add(tasks: Vec<Task<()>>, cx: &mut App) {
+        cx.default_global::<Self>().0.extend(tasks);
     }
 
-    pub fn take(cx: &mut App) -> Vec<JoinHandle<()>> {
+    pub fn take(cx: &mut App) -> Vec<Task<()>> {
         std::mem::take(&mut cx.default_global::<Self>().0)
     }
 }
@@ -53,14 +53,18 @@ impl Stopping {
 /// How often the targets are asked what they have found.
 const DEVICES_POLL: Duration = Duration::from_secs(1);
 
-/// Let go of a target that has stopped looking, on a thread of its own: it
-/// waits for its threads to end as it goes, which can take a second, and
-/// the windows would stop drawing meanwhile. A cast to one of its devices
-/// keeps it until the cast ends.
-fn let_go(target: Arc<dyn Target>) {
-    let spawned = thread::Builder::new()
-        .name("cast stop looking".into())
-        .spawn(move || drop(target));
+/// Let go of a target that has stopped looking, away from the windows, as
+/// `spawner` says: it waits for its threads to end as it goes, which can
+/// take a second, and the windows would stop drawing meanwhile. A cast to
+/// one of its devices keeps it until the cast ends. In a test, stopped is
+/// a change.
+fn let_go(target: Arc<dyn Target>, spawner: Spawner) {
+    let protocol = target.kind().name();
+    let spawned = spawner.spawn("cast stop looking", protocol, move || {
+        drop(target);
+        #[cfg(test)]
+        crate::testing::changed();
+    });
     if let Err(err) = spawned {
         log::warn!("cast: no thread to stop looking on, so it stops here: {err}");
     }
@@ -141,6 +145,8 @@ pub struct Casting {
     devices: Vec<Device>,
     /// The stream server, which listens only while a cast has a URL of it.
     server: Arc<Server>,
+    /// Where protocols stop looking and pairing goes on.
+    spawner: Spawner,
 }
 
 impl Global for Casting {}
@@ -163,7 +169,8 @@ impl Casting {
 
     /// For tests: these targets, looking already, each a protocol of its
     /// own which starts it again when turned on; serving this computer
-    /// only, where fake devices are, so no firewall asks about it.
+    /// only, where fake devices are, so no firewall asks about it. They
+    /// stop looking, and pair, on the caller's thread.
     #[cfg(test)]
     pub fn local(targets: Vec<Arc<dyn Target>>) -> Self {
         let kept = targets
@@ -176,7 +183,10 @@ impl Casting {
                 }
             })
             .collect();
-        Self::serving_on(kept, SocketAddr::from(([127, 0, 0, 1], 0)))
+        Self {
+            spawner: Spawner::Here,
+            ..Self::serving_on(kept, SocketAddr::from(([127, 0, 0, 1], 0)))
+        }
     }
 
     fn serving_on(protocols: Vec<Kept>, address: SocketAddr) -> Self {
@@ -184,9 +194,24 @@ impl Casting {
             protocols,
             devices: Vec::new(),
             server: Arc::new(Server::on(address)),
+            spawner: Spawner::Threads,
         };
         casting.devices = casting.found();
         casting
+    }
+
+    /// Where work that waits goes: on threads of its own in the app; in a
+    /// test, as its casting says, on threads where casting isn't set up.
+    pub fn spawner(cx: &App) -> Spawner {
+        #[cfg(test)]
+        return cx
+            .try_global::<Self>()
+            .map_or(Spawner::Threads, |casting| casting.spawner);
+        #[cfg(not(test))]
+        {
+            let _ = cx;
+            Spawner::Threads
+        }
     }
 
     /// Start the protocols Settings have on looking, and stop those off,
@@ -211,7 +236,7 @@ impl Casting {
                 let on = set.looks_with(kept.looker.protocol);
                 if !on {
                     if let Some(Ok(target)) = kept.target.take() {
-                        let_go(target);
+                        let_go(target, casting.spawner);
                     }
                 } else if kept.target.is_none() {
                     let started = (kept.looker.start)();
@@ -293,11 +318,18 @@ impl Casting {
     }
 
     /// Start casting `request` to `device`: connecting, serving and
-    /// loading go on on the link's thread.
+    /// loading go on in the link's task.
     pub fn link(cx: &App, device: &Device, request: Request) -> Result<Link, String> {
         let target = Self::target(cx, device)?;
         let server = Arc::clone(&cx.global::<Self>().server);
-        Ok(Link::start(target, device.clone(), server, request))
+        let executor = cx.background_executor();
+        Ok(Link::start(
+            target,
+            device.clone(),
+            server,
+            request,
+            executor,
+        ))
     }
 
     /// The target `device` was found by, while it's looking.

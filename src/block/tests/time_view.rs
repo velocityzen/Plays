@@ -201,8 +201,7 @@ fn times_drawn(file: &str, precision: TimePrecision, times: &[f64]) -> Vec<(Stri
             player_window.open_paths(vec![fixture(file)], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "{file} opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
@@ -290,8 +289,7 @@ fn right_clicked_the_time_picks_how_it_shows(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip-one-key.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     // Paused where it is, six seconds long, at 25 frames a second.
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
@@ -364,8 +362,7 @@ fn the_seek_bar_tells_the_time_under_the_mouse_and_its_chapter(cx: &mut TestAppC
             player_window.open_paths(vec![fixture("clip-chapters.mkv")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();

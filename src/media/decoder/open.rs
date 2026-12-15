@@ -27,6 +27,7 @@ use super::video::VideoDecoder;
 use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, hls, timeshift};
 use crate::media::added::{Added, AddedKind};
 use crate::media::chapters::Chapter;
+use crate::media::clock::Time;
 use crate::media::details::{AudioDetails, ContainerDetails, VideoDetails};
 use crate::media::external;
 use crate::media::picking::{Showing, Wanted};
@@ -139,30 +140,18 @@ pub(super) struct Looking {
 }
 
 impl Looking {
-    pub(super) fn new(found: Receiver<Vec<Track>>, wanted: Wanted) -> Self {
+    /// Picking by `PICK_WAIT` after `now`.
+    pub(super) fn new(found: Receiver<Vec<Track>>, wanted: Wanted, now: Instant) -> Self {
         Self {
             found,
             wanted,
-            pick_by: Some(Instant::now() + PICK_WAIT),
+            pick_by: Some(now + PICK_WAIT),
         }
     }
 
     /// Whether the subtitles to show are yet to be picked.
     pub(super) fn picking(&self) -> bool {
         self.pick_by.is_some()
-    }
-
-    /// Whether it's waited long enough for the files beside it to pick
-    /// the subtitles without them.
-    #[cfg(not(test))]
-    fn waited(&self, _: &Shared) -> bool {
-        self.pick_by.is_some_and(|by| Instant::now() >= by)
-    }
-
-    /// In tests, as long as the test says.
-    #[cfg(test)]
-    fn waited(&self, shared: &Shared) -> bool {
-        self.picking() && shared.files_waited_for()
     }
 
     /// Add the tracks found, if they are, to those it has; and pick the
@@ -182,7 +171,7 @@ impl Looking {
             // It failed, finding nothing.
             Err(TryRecvError::Disconnected) => Vec::new(),
             Err(TryRecvError::Empty) => {
-                if self.waited(shared) {
+                if self.pick_by.is_some_and(|by| shared.time().now() >= by) {
                     log::info!(
                         "{name}: picking its subtitles before the subtitle files beside it are found"
                     );
@@ -218,7 +207,7 @@ impl Looking {
             .and_then(|info| self.wanted.subtitle_track(&info.tracks, audio));
         if let Some(Showing { index, forced }) = showing {
             #[cfg(test)]
-            shared.pick_gate().pass();
+            shared.take(shared.slowed_picking());
             let index = Some(index);
             decoders.switch(TrackKind::Subtitle, index, 0, demuxer, shared, session);
             if forced {
@@ -271,14 +260,14 @@ pub(super) fn open_best_video(
     input: &ffmpeg::format::context::Input,
     decoders: &mut Decoders,
     options: DecodeOptions,
-    source: &Source,
+    (source, time): (&Source, &Time),
 ) -> Option<VideoDecoder> {
     let mut cover: Option<VideoDecoder> = None;
     if let Some(stream) = best_video(input) {
         let is_cover = stream.disposition().contains(Disposition::ATTACHED_PIC);
         let hardware = options.hardware && !is_cover;
         let info = &decoders.streams[stream.index()];
-        match VideoDecoder::new(info, options.max_short_side, hardware) {
+        match VideoDecoder::timed(info, options.max_short_side, hardware, time) {
             Ok(decoder) if is_cover => cover = Some(decoder),
             Ok(decoder) => {
                 decoders.canvas = info.coded_size();

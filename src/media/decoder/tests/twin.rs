@@ -1,7 +1,7 @@
 use super::*;
 use crate::media::decoder::video::tests::video;
 use crate::media::decoder::video::{Threading, setup_of};
-use crate::testing::fixture;
+use crate::testing::{fixture, until};
 
 /// A twin decoding `clip`'s picture, with the player it decodes for and
 /// the clip's packets.
@@ -17,7 +17,10 @@ fn twin_of(clip: &str) -> (Twin, Arc<Shared>, Vec<ffmpeg::Packet>) {
 fn where_it_cant_decode_on_the_gpu_its_gone_taking_nothing() {
     // FFV1, which no GPU decodes.
     let (twin, shared, packets) = twin_of("clip-hdr10.mkv");
+    let seen = twin.seen();
     assert!(!twin.opened());
+    assert_eq!(seen.changes(), 1, "gone, having taken nothing");
+    assert!(!seen.at_work());
     assert!(!twin.give(Job::Packet {
         packet: packets[0].clone(),
         left_out: false,
@@ -39,6 +42,42 @@ fn one_that_panics_fails_its_player_saying_why() {
     assert!(twin.next_out().is_none(), "gone");
     let error = shared.error().unwrap_or_default();
     assert!(error.contains("panicking for a test"), "{error}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn it_is_at_work_while_it_decodes_or_has_room_for_a_packet_given() {
+    use crate::media::decoder::tests::stepped_shared;
+
+    let (stream, packets) = video(&fixture("clip-ip.mkv"));
+    let (shared, time) = stepped_shared();
+    let each = std::time::Duration::from_millis(10);
+    shared.slow_decoding(each);
+    // Decoding one frame ahead.
+    let setup = setup_of(&stream, Threading::Playback);
+    let twin = spawn(stream.parameters.clone(), setup, shared.clone(), "test", 1).unwrap();
+    let seen = twin.seen();
+    assert!(twin.opened());
+    assert!(!seen.at_work(), "given nothing");
+    for packet in &packets[..3] {
+        assert!(twin.give(Job::Packet {
+            packet: packet.clone(),
+            left_out: false,
+        }));
+    }
+    until(|| shared.taking());
+    assert!(seen.at_work(), "decoding");
+    assert_eq!(seen.changes(), 1, "the packet taken");
+    time.step(each);
+    until(|| !seen.at_work());
+    assert_eq!(seen.changes(), 2, "and decoded");
+    assert_eq!(twin.waiting(), 2, "no room");
+    assert!(matches!(twin.take(), Some(Out::Frame(_))));
+    assert!(seen.at_work(), "room for one more");
+    until(|| shared.taking());
+    time.step(each);
+    until(|| !seen.at_work());
+    assert_eq!(seen.changes(), 4);
 }
 
 #[test]

@@ -63,7 +63,7 @@ fn a_sound_with_no_cover_has_no_blur_of_one(cx: &mut gpui::TestAppContext) {
             player_window.open_paths(vec![crate::testing::fixture("tone.m4a")], cx)
         })
         .unwrap();
-    let looked = crate::testing::wait_until(&mut cx, |cx| {
+    crate::testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 (player_window.players().first())
@@ -71,7 +71,6 @@ fn a_sound_with_no_cover_has_no_blur_of_one(cx: &mut gpui::TestAppContext) {
             })
             .unwrap()
     });
-    assert!(looked, "it looks for its cover");
     assert!(crate::testing::shows(&mut cx, "sound-no-cover"));
     assert!(!crate::testing::shows(&mut cx, "sound-cover-background"));
 }
@@ -104,13 +103,12 @@ fn a_blocks_frame_is_drawn_scaled_up_as_the_block_says(cx: &mut gpui::TestAppCon
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    let framed = crate::testing::wait_until(&mut cx, |cx| {
+    crate::testing::wait_until(&mut cx, |cx| {
         crate::testing::all_started(window, 2, cx)
             && blocks(cx)
                 .first()
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
     });
-    assert!(framed, "a frame to draw");
     let [video, sound] = &blocks(&cx)[..] else {
         panic!("two blocks");
     };
@@ -256,13 +254,12 @@ fn a_blocks_frame_is_painted_as_a_video_its_players_feed_draws(cx: &mut gpui::Te
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    let framed = crate::testing::wait_until(&mut cx, |cx| {
+    crate::testing::wait_until(&mut cx, |cx| {
         crate::testing::all_started(window, 2, cx)
             && blocks(cx)
                 .first()
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
     });
-    assert!(framed, "a frame to draw");
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let videos = cx.update(|window, _| window.painted_videos());
@@ -291,9 +288,5 @@ fn a_blocks_frame_is_painted_as_a_video_its_players_feed_draws(cx: &mut gpui::Te
         let videos = videos.unwrap().into_iter();
         videos.map(|(_, _, under)| under).collect::<Vec<_>>()
     };
-    let drawn_over = crate::testing::wait_until(&mut cx, |cx| unders(cx) == [shows_over]);
-    assert!(
-        drawn_over,
-        "with alpha, its layer draws it over what it shows over"
-    );
+    crate::testing::wait_until(&mut cx, |cx| unders(cx) == [shows_over]);
 }

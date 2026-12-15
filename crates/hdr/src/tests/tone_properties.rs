@@ -54,10 +54,16 @@ fn brightness_keeps_its_order_and_fits_the_headroom(tc: TestCase) {
 #[hegel::test]
 fn a_known_peak_reaches_the_headroom_there_and_only_there(tc: TestCase) {
     let headroom = headroom(&tc);
-    let peak = peak(&tc, headroom * 1.01);
+    let peak = peak(&tc, headroom);
     assert!(alike(tone_curve(peak, headroom, Some(peak)), headroom));
+    // Anywhere from the knee to just short of the peak is under it, often
+    // as near the peak as that.
     let knee = KNEE * headroom;
-    let under = knee + (peak - knee) * 0.9;
+    let short = tc.draw(hegel::one_of!(
+        gs::just(0.99),
+        gs::floats::<f32>().min_value(0.0).max_value(0.99)
+    ));
+    let under = knee + (peak - knee) * short;
     assert!(tone_curve(under, headroom, Some(peak)) < headroom);
     let over = peak + brightness(&tc);
     assert!(alike(tone_curve(over, headroom, Some(peak)), headroom));

@@ -9,9 +9,8 @@ use serde_json::{Map, Value};
 
 use super::Answer;
 use super::inbox::Inbox;
-use super::stopping::{self, unless_caught};
+use super::stopping::unless_caught;
 use crate::api::events::cues::is_cue;
-use crate::cli::after;
 
 /// What a wait comes back with once its time is up.
 const TIMEOUT: &str = "timeout";
@@ -28,8 +27,7 @@ pub fn add<'s, 'env>(
 ) -> mlua::Result<()> {
     // Each cut short by Ctrl-C, or `--for`, fails, not as if it waited.
     let sleeps = scope.create_function(|lua, seconds: f64| {
-        let ends = inbox.borrow().ends();
-        sleep(seconds, ends)?;
+        sleep(inbox, seconds)?;
         inbox.borrow_mut().unless_over(lua)
     })?;
     plays.set("sleep", sleeps)?;
@@ -47,13 +45,12 @@ pub fn add<'s, 'env>(
     plays.set("mark", marks)
 }
 
-/// `plays.sleep`: wait `seconds`, or till the script `ends`, if sooner.
-fn sleep(seconds: f64, ends: Option<Instant>) -> mlua::Result<()> {
-    let mut asked = duration("plays.sleep can't sleep", seconds)?;
-    if let Some(ends) = ends {
-        asked = asked.min(ends.saturating_duration_since(Instant::now()));
-    }
-    stopping::sleep(asked);
+/// `plays.sleep`: wait `seconds`, or till the script ends, if sooner, as
+/// its inbox does.
+fn sleep(inbox: &RefCell<Inbox>, seconds: f64) -> mlua::Result<()> {
+    let asked = duration("plays.sleep can't sleep", seconds)?;
+    let until = inbox.borrow().after(asked);
+    inbox.borrow_mut().sleep(until);
     unless_caught()
 }
 
@@ -95,7 +92,11 @@ fn wait(
 ) -> mlua::Result<Waited> {
     let (kinds, listed) = read_kinds(lua, kinds)?;
     let by = match timeout {
-        Some(seconds) => Some(after(duration("plays.wait can't wait", seconds)?)),
+        Some(seconds) => Some(
+            inbox
+                .borrow()
+                .after(duration("plays.wait can't wait", seconds)?),
+        ),
         None => None,
     };
     let filter = Filter::read(lua, filter)?;

@@ -96,7 +96,7 @@ pub(crate) fn completed(record: &[u8], sample: &[u8]) -> Option<Vec<u8>> {
         if let Some((_, units)) = found.iter_mut().find(|(first, _)| first & 0x3f == kind)
             && layer == 0
             && units.len() < MOST_OF_A_KIND
-            && !units.contains(&unit)
+            && !has(units, unit)
         {
             units.push(unit);
         }
@@ -124,6 +124,19 @@ pub(crate) fn completed(record: &[u8], sample: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Whether `units` has `unit`, compared with each.
+fn has(units: &[&[u8]], unit: &[u8]) -> bool {
+    #[cfg(test)]
+    COMPARED.with(|compared| compared.set(compared.get() + units.len()));
+    units.contains(&unit)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many units the units found have been compared with.
+    pub(crate) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The copied HEVC video's record with the parameter sets its first

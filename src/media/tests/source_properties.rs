@@ -71,18 +71,27 @@ fn no_name_is_its_own_next_episode(tc: TestCase) {
 fn the_next_episode_is_in_the_folder_and_numbered_one_more(tc: TestCase) {
     let names = tc.draw(gs::vecs(gs::text().alphabet("S0E1-2 9.").max_size(8)).max_size(12));
     let name = tc.draw(gs::text().alphabet("S0E1-2 9.").max_size(8));
+    // A folder's files, by name, as it's listed.
+    let mut all: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+    all.sort();
     let folder = Neighbors {
-        all: names.iter().map(PathBuf::from).collect(),
+        all,
         ..Neighbors::default()
     };
     if let Some(next) = folder.next_episode(Path::new(&name)) {
         assert!(folder.all.iter().any(|path| path == next));
-        let next = next.as_os_str().as_encoded_bytes();
-        let at = numbered_after(name.as_bytes(), next).expect("numbered one more");
-        // None the same further in.
-        assert!(folder.all.iter().all(|other| {
-            numbered_after(name.as_bytes(), other.as_os_str().as_encoded_bytes())
-                .is_none_or(|other| other <= at)
-        }));
+        let at = numbered_after(name.as_bytes(), next.as_os_str().as_encoded_bytes())
+            .expect("numbered one more");
+        // None the same further in, and of those as far, the first by name.
+        let numbered =
+            |other: &PathBuf| numbered_after(name.as_bytes(), other.as_os_str().as_encoded_bytes());
+        assert!(
+            folder
+                .all
+                .iter()
+                .all(|other| numbered(other).is_none_or(|other| other <= at))
+        );
+        let first = folder.all.iter().find(|other| numbered(other) == Some(at));
+        assert_eq!(first.map(PathBuf::as_path), Some(next));
     }
 }

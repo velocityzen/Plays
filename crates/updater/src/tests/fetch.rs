@@ -215,3 +215,26 @@ fn only_https_is_fetched_or_http_to_this_machine() {
         assert!(!is_local(&Url::parse(url).unwrap()), "{url}");
     }
 }
+
+#[test]
+fn a_release_build_fetches_over_https_alone_even_from_this_machine() {
+    for url in ["https://example.com/", "https://localhost/"] {
+        let url = Url::parse(url).unwrap();
+        assert_eq!(over(&url, false), Some(Over::Https), "{url}");
+        assert_eq!(over(&url, true), Some(Over::Https), "{url}");
+    }
+    for url in [
+        "http://localhost:1/",
+        "http://127.0.0.1:1/",
+        "http://[::1]:1/",
+        "http://LOCALHOST:1/",
+    ] {
+        let url = Url::parse(url).unwrap();
+        assert_eq!(over(&url, false), None, "{url}");
+        assert_eq!(over(&url, true), Some(Over::Local), "{url}");
+    }
+    for url in ["http://example.com/", "ftp://localhost/"] {
+        let url = Url::parse(url).unwrap();
+        assert_eq!(over(&url, true), None, "{url}");
+    }
+}

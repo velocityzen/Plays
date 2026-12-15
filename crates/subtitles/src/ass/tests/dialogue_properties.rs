@@ -1,5 +1,5 @@
 use hegel::TestCase;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 
 use super::*;
 use crate::ass::Script;
@@ -22,11 +22,22 @@ fn any_line_in_any_fields_gives_text_it_ends_with(tc: TestCase) {
     assert!(line.ends_with(Dialogue::of(&line, &script).text));
 }
 
+/// A line as FFmpeg writes it, its ReadOrder and Layer first, or whole as
+/// a script has it, `Dialogue:` and its Layer, Start and End first, in
+/// some of its script's fields, reads back as written.
 #[hegel::test]
 fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
+    // Any but a comma, often blanks of any kind.
     let word = || {
-        let letters = gs::vecs(gs::sampled_from(vec!['a', 'B', '7', ' ', '*'])).max_size(6);
-        tc.draw(letters).into_iter().collect::<String>()
+        let blanks = gs::vecs(gs::sampled_from(vec![
+            ' ', '\t', '\n', '\r', '\u{a0}', '\u{3000}', 'a',
+        ]))
+        .max_size(6)
+        .map(String::from_iter);
+        tc.draw(hegel::one_of!(
+            gs::from_regex(r"[^,]{0,6}").fullmatch(true),
+            blanks
+        ))
     };
     // Some of a line's fields, in any order, the text last.
     let mut left = vec!["Style", "Name", "MarginL", "MarginR", "MarginV", "Effect"];
@@ -59,13 +70,13 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
             .map(|field| format!("{field}, "))
             .collect::<String>()
     ));
-    let line = format!(
-        "{read_order},{layer},{}{text}",
-        values
-            .iter()
-            .map(|value| format!("{value},"))
-            .collect::<String>()
-    );
+    let values: String = values.iter().map(|value| format!("{value},")).collect();
+    let whole = tc.draw(gs::booleans());
+    let line = if whole {
+        format!("Dialogue: {layer},{},{},{values}{text}", word(), word())
+    } else {
+        format!("{read_order},{layer},{values}{text}")
+    };
 
     let read = Dialogue::of(&line, &script);
     let has = |field: &str| fields.contains(&field);
@@ -74,7 +85,7 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
     assert_eq!(
         read,
         Dialogue {
-            read_order: Some(read_order),
+            read_order: (!whole).then_some(read_order),
             layer,
             style: if has("Style") { style.trim() } else { "" },
             margins: [
@@ -82,7 +93,12 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
                 margin(1, "MarginR"),
                 margin(2, "MarginV")
             ],
-            effect: if has("Effect") { effect.trim() } else { "" },
+            // Spaces and tabs aside, as libass reads a field.
+            effect: if has("Effect") {
+                effect.trim_matches([' ', '\t'])
+            } else {
+                ""
+            },
             text: &text,
         }
     );

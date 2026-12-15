@@ -295,3 +295,70 @@ fn on_the_gpu_alone_one_whose_decoder_opened_in_software_stops_at_once() {
     assert!(decoding.next_out().is_none(), "nothing out");
     assert!(decoding.gone() && decoding.idle());
 }
+
+/// Holds each packet till the test lets it be decoded: says when the
+/// thread's at one.
+struct Held {
+    at: std::sync::mpsc::SyncSender<()>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Watch for Held {
+    fn packet(&self) {
+        self.at.send(()).unwrap();
+        self.go.lock().recv().unwrap();
+    }
+}
+
+#[test]
+fn seen_from_another_thread_it_is_at_work_while_it_decodes_or_can_take_a_packet() {
+    let (parameters, time_base, packets) = packets(&fixture("clip-ip.mkv"));
+    let (at, at_packet) = std::sync::mpsc::sync_channel(0);
+    let (go, held) = std::sync::mpsc::channel();
+    let watch = Arc::new(Held {
+        at,
+        go: Mutex::new(held),
+    });
+    let decoding = spawned(&parameters, time_base, false, options(2), watch);
+    let seen = decoding.seen();
+    assert!(!seen.at_work() && seen.changes() == 0, "given nothing");
+    // Taken, and decoding.
+    give(&decoding, &packets[..3]);
+    at_packet.recv().unwrap();
+    assert!(seen.at_work());
+    assert_eq!(seen.changes(), 1, "taken");
+    // Done: each packet a frame out, and once two are, no room.
+    go.send(()).unwrap();
+    at_packet.recv().unwrap();
+    assert_eq!(seen.changes(), 3, "done, and the next taken");
+    go.send(()).unwrap();
+    assert_eq!(settled(&decoding), (1, 2));
+    assert!(!seen.at_work(), "a packet waits, with no room");
+    assert_eq!(seen.changes(), 4);
+    // Room again, for the last.
+    assert!(matches!(decoding.take(), Some(Out::Frame(_))));
+    assert!(seen.at_work(), "room for the one waiting");
+    at_packet.recv().unwrap();
+    go.send(()).unwrap();
+    assert_eq!(settled(&decoding), (0, 2));
+    assert!(!seen.at_work() && seen.changes() == 6, "all done");
+}
+
+#[test]
+fn seen_from_another_thread_one_gone_or_let_go_of_is_never_at_work() {
+    // With no decoder: gone at once, once.
+    let decoding = Decoding::spawn("test", || None, options(AHEAD), Arc::new(Quiet)).unwrap();
+    let seen = decoding.seen();
+    assert!(!decoding.opened() && decoding.gone());
+    assert!(!seen.at_work());
+    assert_eq!(seen.changes(), 1, "gone");
+    // Let go of with packets waiting for room: stopped, and gone.
+    let (decoding, _, packets) = decoding_of("clip-ip.mkv");
+    let seen = decoding.seen();
+    give(&decoding, &packets[..25]);
+    assert_eq!(settled(&decoding), (25 - AHEAD, AHEAD));
+    let changes = seen.changes();
+    drop(decoding);
+    assert!(!seen.at_work(), "a view outlives it");
+    assert_eq!(seen.changes(), changes + 1, "gone");
+}

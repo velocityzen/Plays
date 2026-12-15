@@ -3,12 +3,19 @@
 //! output to functions as it comes, and when it's stopped.
 
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::TestAppContext;
 
-use crate::api::socket::tests::serving;
-use crate::cli::tests::plays;
+use crate::api::socket::clock::Clock;
+use crate::api::socket::tests::{drive, serving};
+use crate::cli::tests::{plays, plays_timed};
+
+use super::LET_GO;
+
+/// As far as a test's clock runs on as a script waits: short of how long
+/// an answer may take.
+const SECONDS: Duration = Duration::from_secs(5);
 
 #[gpui::test]
 fn a_program_runs_with_no_shell_and_says_what_it_wrote_and_how_it_ended(cx: &mut TestAppContext) {
@@ -40,7 +47,7 @@ fn a_program_runs_with_no_shell_and_says_what_it_wrote_and_how_it_ended(cx: &mut
 fn a_program_runs_in_the_folder_with_the_variables_and_for_as_long_as_given(
     cx: &mut TestAppContext,
 ) {
-    let (path, _, mut cx) = serving("lua-exec-options", cx);
+    let (path, window, mut cx) = serving("lua-exec-options", cx);
     let code = r#"
         print(plays.exec({"pwd"}, {cwd = "/"}).stdout)
         local env = {PLAYS_GIVEN = "given", HOME = false}
@@ -48,24 +55,57 @@ fn a_program_runs_in_the_folder_with_the_variables_and_for_as_long_as_given(
         print(said.stdout)
         local slow = plays.exec({"sleep", "5"}, {timeout = 0.1})
         print(slow.ok, slow.code)
-        local holding = plays.exec({"sh", "-c", "sleep 5 & wait"}, {timeout = 0.1})
-        print(holding.ok, holding.code)
         print(plays.exec({"pwd"}, {cwd = "/no/such/folder"}))
     "#;
-    let began = Instant::now();
-    let ran = plays(&mut cx, &path, &["do", "-e", code]);
+    let clock = Clock::stepped();
+    let ran = plays_timed(&mut cx, &path, &["do", "-e", code], &clock, SECONDS, |_| {});
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (
             0,
-            "/\n\ngiven none\nfalse\tnil\nfalse\tnil\n\
+            "/\n\ngiven none\nfalse\tnil\n\
              nil\tcan't run pwd in /no/such/folder: no such folder\n",
             ""
         ),
         "{ran:?}"
     );
-    let took = began.elapsed();
-    assert!(took < Duration::from_secs(4), "killed, let go: {took:?}");
+    // Killed at its timeout: its output, closed as it went, let go of
+    // no later than `LET_GO` on.
+    let timeout = Duration::from_millis(100);
+    let took = clock.stepped_by();
+    assert!(
+        (timeout..=timeout + LET_GO).contains(&took),
+        "killed: {took:?}"
+    );
+
+    // Its output held open by what it started, it's let go of `LET_GO`
+    // after it's killed: killed once it has started that.
+    let code = r#"
+        local holding = assert(plays.exec.start({"sh", "-c", "sleep 5 & echo; wait"}, {
+          timeout = 0.1,
+          stdout = function() plays.window.rename{label = "Holding"} end,
+        }))
+        local ended = holding:wait()
+        print(ended.ok, ended.code)
+    "#;
+    let label = |cx: &mut TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                player_window.label().map(str::to_owned)
+            })
+            .unwrap()
+    };
+    let clock = Clock::stepped();
+    let args = ["do", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |cx| {
+        drive(cx, |cx| label(cx).as_deref() == Some("Holding"));
+    });
+    assert_eq!(
+        (ran.status, ran.out.as_str(), ran.err.as_str()),
+        (0, "false\tnil\n", ""),
+        "{ran:?}"
+    );
+    assert_eq!(clock.stepped_by(), timeout + LET_GO, "killed, let go");
 
     for (code, why) in [
         (
@@ -142,8 +182,9 @@ fn a_program_is_stopped_as_the_part_that_started_it_ends_unless_detached(cx: &mu
           end)
         end)
     "#;
-    let began = Instant::now();
-    let ran = plays(&mut cx, &path, &["do", "--for", "10", "-e", code]);
+    let clock = Clock::stepped();
+    let args = ["do", "--for", "10", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |_| {});
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (
@@ -153,8 +194,8 @@ fn a_program_is_stopped_as_the_part_that_started_it_ends_unless_detached(cx: &mu
         ),
         "{ran:?}"
     );
-    let took = began.elapsed();
-    assert!(took < Duration::from_secs(4), "stopped: {took:?}");
+    // Stopped, not waited for: the timer's sleep all the time there was.
+    assert_eq!(clock.stepped_by(), Duration::from_millis(200));
 }
 
 #[gpui::test]
@@ -191,12 +232,7 @@ fn a_scripts_end_stops_its_programs_detached_too(cx: &mut TestAppContext) {
         let code = format!(
             r#"
             plays.exec.start({{"sh", "-c", 'echo $$ > "$1"; exec sleep 30', "sh", "{named}"}}, {{detach = true}})
-            local pid
-            repeat
-              plays.sleep(0.01)
-              local file = io.open("{named}")
-              if file then pid = file:read("n"); file:close() end
-            until pid
+            plays.exec{{"sh", "-c", 'while [ ! -s "$1" ]; do sleep 0.01; done', "sh", "{named}"}}
             {end}
             "#
         );
@@ -225,8 +261,13 @@ fn a_program_waited_for_ends_the_script_as_for_is_up(cx: &mut TestAppContext) {
         plays.exec{"sleep", "60"}
         print("after")
     "#;
-    let began = Instant::now();
-    let ran = plays(&mut cx, &path, &["do", "--for", "0.3", "-e", code]);
+    let clock = Clock::stepped();
+    let args = ["do", "--for", "0.3", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |_| {});
     assert_eq!((ran.status, ran.out.as_str()), (0, "first\n"), "{ran:?}");
-    assert!(began.elapsed() < Duration::from_secs(10), "killed");
+    assert_eq!(
+        clock.stepped_by(),
+        Duration::from_millis(300),
+        "killed then"
+    );
 }

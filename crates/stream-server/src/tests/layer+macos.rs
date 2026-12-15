@@ -39,7 +39,9 @@ fn blended_both_ways(
 
 /// Whatever a display set's image, its palette and where its canvas goes,
 /// the GPU scales and blends it into any frame within a code of the CPU.
-#[hegel::test]
+// Enough cases that some narrow a wide image, a frame's pixel taking more
+// than ten of its.
+#[hegel::test(test_cases = 300)]
 fn any_image_is_blended_within_a_code_of_the_cpus_blend(tc: TestCase) {
     let Case {
         frame,

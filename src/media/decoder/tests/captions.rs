@@ -9,9 +9,9 @@ use crate::media::player::Player;
 use crate::media::source::Source;
 use crate::media::subtitles::SubtitleDecoder;
 use crate::media::tests::made::{kept, made_in};
-use crate::media::tests::{options, subtitles_at, until, until_shown};
+use crate::media::tests::{options, subtitles_at};
 use crate::media::tracks::{Track, TrackKind};
-use crate::testing::fixture;
+use crate::testing::{fixture, until};
 use subtitles::captions::Kind;
 
 /// The pair a picture carries, by when it shows: a pop-on caption of
@@ -147,7 +147,10 @@ pub(crate) fn captioned() -> PathBuf {
 /// The player of `path`, once its picture shows.
 fn opened(path: PathBuf) -> Player {
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    until_shown(&mut player);
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some()
+    });
     player
 }
 
@@ -163,7 +166,10 @@ fn captions_the_videos_packets_carry_are_a_track_that_shows_them() {
     let mut player = opened(path);
     // 708's once a packet of them is read whole.
     let subtitles = |player: &Player| player.info().unwrap().tracks(TrackKind::Subtitle).count();
-    until(&mut player, |player| subtitles(player) == 3);
+    until(|| {
+        player.tick();
+        subtitles(&player) == 3
+    });
     let tracks: Vec<Track> = player
         .info()
         .unwrap()

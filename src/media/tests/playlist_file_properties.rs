@@ -6,13 +6,17 @@ use url::Url;
 
 use super::*;
 
-/// A name a playlist might list: no line break, nothing to trim, not a
-/// comment, and no `=` for a `.pls` to split on.
+/// A name a playlist might list: any text on one line, nothing to trim,
+/// and not a comment.
 #[hegel::composite]
 fn name(tc: &TestCase) -> String {
-    tc.draw(gs::from_regex(
-        "[!\"$-<>-~][ -<>-~]{0,20}[!-<>-~]|[!\"$-<>-~]",
-    ))
+    tc.draw(
+        gs::text()
+            .min_size(1)
+            .max_size(30)
+            .map(|text| text.replace(['\n', '\r'], " ").trim().to_owned())
+            .filter(|name: &String| !name.is_empty() && !name.starts_with('#')),
+    )
 }
 
 #[hegel::test]
@@ -50,24 +54,57 @@ fn an_m3u_lists_what_was_written_in_it(tc: TestCase) {
     assert_eq!(entries(&text).unwrap(), names);
 }
 
+/// A `.pls` lists its files by number, whatever order they're written
+/// in and however `File` is cased, some numbers left out: the first
+/// written of any number given twice.
 #[hegel::test]
 fn a_pls_lists_what_was_written_in_it_by_number(tc: TestCase) {
-    let names = tc.draw(gs::vecs(name()).max_size(8));
-    let mut lines: Vec<String> = names
-        .iter()
-        .enumerate()
-        .map(|(at, name)| format!("File{}={name}", at + 1))
-        .collect();
-    let shuffled = tc.draw(gs::booleans());
-    if shuffled {
-        lines.reverse();
+    let numbers = gs::integers::<u64>().min_value(1).max_value(12);
+    let names = tc.draw(gs::vecs(hegel::tuples!(numbers, name())).max_size(8));
+    // In any order.
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    for at in (1..order.len()).rev() {
+        order.swap(at, tc.draw(gs::integers::<usize>().max_value(at)));
     }
+    let mut lines = Vec::new();
+    let mut expected: Vec<(u64, &str)> = Vec::new();
+    for &at in &order {
+        let (number, name) = &names[at];
+        let key = tc.draw(gs::sampled_from(vec!["File", "file", "FILE", "fIlE"]));
+        lines.push(format!("{key}{number}={name}"));
+        lines.push(format!("Title{number}=A title"));
+        if expected.iter().all(|(listed, _)| listed != number) {
+            expected.push((*number, name));
+        }
+    }
+    expected.sort_by_key(|(number, _)| *number);
     let text = format!(
         "[playlist]\n{}\nNumberOfEntries={}\n",
         lines.join("\n"),
         names.len()
     );
-    assert_eq!(entries(&text).unwrap(), names);
+    let expected: Vec<&str> = expected.into_iter().map(|(_, name)| name).collect();
+    assert_eq!(entries(&text).unwrap(), expected, "{text}");
+}
+
+/// A list with an HLS tag in it, anywhere, is a stream to play, not a
+/// list of streams.
+#[hegel::test]
+fn an_hls_playlist_is_a_stream_not_a_list(tc: TestCase) {
+    let names = tc.draw(gs::vecs(name()).max_size(8));
+    let mut lines: Vec<String> = names.clone();
+    let tag = tc.draw(gs::sampled_from(vec![
+        "#EXT-X-VERSION:3",
+        "#EXT-X-TARGETDURATION:10",
+        "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+        "#EXT-X-ENDLIST",
+    ]));
+    let at = tc.draw(gs::integers::<usize>().max_value(lines.len()));
+    lines.insert(at, tag.to_owned());
+    if tc.draw(gs::booleans()) {
+        lines.insert(0, "#EXTM3U".to_owned());
+    }
+    assert_eq!(entries(&lines.join("\r\n")), None);
 }
 
 #[hegel::test]

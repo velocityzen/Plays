@@ -27,8 +27,7 @@ fn a_window_is_titled_after_its_block_in_front_unless_it_has_a_label(cx: &mut Te
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("tone.m4a")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
-    assert!(started, "they open");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
     let blocks = window
         .read_with(&cx, |player_window, _| player_window.players())
         .unwrap();

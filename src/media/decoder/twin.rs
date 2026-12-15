@@ -9,7 +9,9 @@
 
 use std::sync::Arc;
 
-use decoders::decoding::{Decoding, Options, Watch};
+#[cfg(test)]
+pub(in crate::media::decoder) use decoders::decoding::Seen as Watch;
+use decoders::decoding::{Decoding, Options, Watch as Told};
 pub(super) use decoders::decoding::{Job, Out};
 use decoders::{Decoder, Setup};
 use ffmpeg::codec;
@@ -108,10 +110,11 @@ struct Player {
     name: String,
 }
 
-impl Watch for Player {
+impl Told for Player {
     fn ring(&self) {
         self.shared.ring();
-        self.shared.tell();
+        #[cfg(test)]
+        crate::testing::changed();
     }
 
     /// The block says it can't play rather than waiting for ever, unless
@@ -127,7 +130,7 @@ impl Watch for Player {
 
     #[cfg(test)]
     fn packet(&self) {
-        self.shared.decoding_packet();
+        self.shared.take(self.shared.slowed());
         assert!(!self.shared.panics_twin(), "panicking for a test");
     }
 

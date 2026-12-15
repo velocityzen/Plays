@@ -10,12 +10,17 @@ use crate::testing::fixture;
 /// A decoder of `tone.m4a`'s sound, resampling to 48 kHz into a source of
 /// its own.
 pub(super) fn decoder() -> (AudioDecoder, Arc<AudioSource>) {
+    decoder_playing_at(48_000)
+}
+
+/// `decoder`, for a source the mixer plays at `rate`.
+pub(super) fn decoder_playing_at(rate: u32) -> (AudioDecoder, Arc<AudioSource>) {
     let input = ffmpeg_safe::input_file(&fixture("tone.m4a")).unwrap();
     let stream = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Audio).unwrap());
     let source = Arc::new(AudioSource::new(
         Arc::new(Clock::new()),
         Arc::new(AtomicU64::new(0)),
-        48_000,
+        rate,
         1.0,
     ));
     let decoder = AudioDecoder::new(&stream, Arc::clone(&source)).unwrap();

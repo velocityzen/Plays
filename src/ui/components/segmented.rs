@@ -64,8 +64,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
         let on_select = self.on_select.filter(|_| enabled);
         let corner = size.pick(radius::ITEM);
         // Tests find the row by its id, and a choice as the row's id and
-        // its label: "panels-Glass".
-        let group = self.id.to_string();
+        // its label: "panels-Glass". Only test builds make the names.
+        let selector = self.id.clone();
         // A tab stop as a whole, ← and → picking the choice before or
         // after the one picked.
         let stop = on_select
@@ -73,7 +73,6 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
             .then(|| focus::stop(self.id.clone(), window, cx))
             .flatten();
         let values: Vec<T> = self.options.iter().map(|&(value, _)| value).collect();
-        let whole = group.clone();
         let step = on_select.clone().map(|handler| {
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let by: isize = match event.keystroke.key.as_str() {
@@ -92,7 +91,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
         });
         div()
             .id(self.id)
-            .debug_selector(move || whole)
+            .debug_selector(|| selector.to_string())
             .flex()
             .flex_none()
             .flex_wrap()
@@ -108,10 +107,9 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
                     .enumerate()
                     .map(|(index, (value, label))| {
                         let active = value == selected;
-                        let group = group.clone();
                         size.text(div())
                             .id(index)
-                            .debug_selector(move || format!("{group}-{label}"))
+                            .debug_selector(|| format!("{selector}-{label}"))
                             .flex()
                             .items_center()
                             .h(size.pick(HEIGHT) - INNER_PADDING * 2.)

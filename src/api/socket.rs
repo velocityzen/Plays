@@ -15,6 +15,7 @@
 //! files handed over; `client` is the other end.
 
 pub mod client;
+pub mod clock;
 mod protocol;
 mod server;
 
@@ -25,8 +26,9 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt,
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
+
+use self::clock::Clock;
 
 pub use protocol::Heard;
 pub use server::{NotListening, serve};
@@ -49,10 +51,7 @@ const LOCK: &str = "plays.lock";
 /// no longer than taking or removing the socket takes, but for one
 /// stopped as it did, a `plays FILE` suspended with Ctrl-Z, say. Quitting,
 /// or turning control from the command line on, waits no longer.
-#[cfg(not(test))]
 const LOCK_WAIT: Duration = Duration::from_secs(2);
-#[cfg(test)]
-const LOCK_WAIT: Duration = Duration::from_millis(500);
 
 /// How often to try `LOCK` again while another holds it.
 const LOCK_POLL: Duration = Duration::from_millis(10);
@@ -143,22 +142,17 @@ pub enum Claimed {
 /// user only, and one there already must be theirs; the socket is theirs
 /// only before it's there (`bound`).
 pub fn claim(path: &Path) -> io::Result<Claimed> {
-    claim_waiting(path, RUNNING_WAIT)
+    claim_waiting(path, RUNNING_WAIT, &Clock::System)
 }
 
-/// `claim`, waiting as long as `wait` for `RUNNING` to be let go of.
-fn claim_waiting(path: &Path, wait: Duration) -> io::Result<Claimed> {
+/// `claim`, waiting as long as `wait` by `clock` for `RUNNING` to be let
+/// go of, and for `LOCK` as `locked` does.
+fn claim_waiting(path: &Path, wait: Duration, clock: &Clock) -> io::Result<Claimed> {
     made_private(folder(path))?;
-    let _looking = locked(path)?;
+    let _looking = locked(path, clock)?;
     let running = held_open(&folder(path).join(RUNNING))?;
-    let until = Instant::now() + wait;
-    loop {
-        match running.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) if Instant::now() < until => thread::sleep(LOCK_POLL),
-            Err(TryLockError::WouldBlock) => return Ok(Claimed::Running),
-            Err(TryLockError::Error(err)) => return Err(err),
-        }
+    if !taken(&running, clock.after(wait), clock)? {
+        return Ok(Claimed::Running);
     }
     if fs::symlink_metadata(path).is_ok() {
         log::info!("taking over the socket a Plays left: {}", path.display());
@@ -268,22 +262,27 @@ fn made_private(folder: &Path) -> io::Result<()> {
 /// The lock beside the socket at `path`, taken: while it's held, no other
 /// Plays takes or removes the socket. Another holding it longer than
 /// `LOCK_WAIT` is waited for no longer (`TimedOut`).
-fn locked(path: &Path) -> io::Result<File> {
+fn locked(path: &Path, clock: &Clock) -> io::Result<File> {
     let lock = held_open(&folder(path).join(LOCK))?;
-    let until = Instant::now() + LOCK_WAIT;
+    if taken(&lock, clock.after(LOCK_WAIT), clock)? {
+        return Ok(lock);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!(
+            "another process has held {LOCK} for {LOCK_WAIT:?}: a plays stopped with Ctrl-Z, say"
+        ),
+    ))
+}
+
+/// Whether `lock` was taken: tried again every `LOCK_POLL` by `clock`
+/// while another holds it, until `until`.
+fn taken(lock: &File, until: Instant, clock: &Clock) -> io::Result<bool> {
     loop {
         match lock.try_lock() {
-            Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) if Instant::now() < until => thread::sleep(LOCK_POLL),
-            Err(TryLockError::WouldBlock) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "another process has held {LOCK} for {LOCK_WAIT:?}: a plays stopped \
-                         with Ctrl-Z, say"
-                    ),
-                ));
-            }
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) if clock.now() < until => clock.sleep(LOCK_POLL),
+            Err(TryLockError::WouldBlock) => return Ok(false),
             Err(TryLockError::Error(err)) => return Err(err),
         }
     }

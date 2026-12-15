@@ -49,7 +49,7 @@ pub fn events(
 pub fn wait(session: &mut Session, kind: &str, timeout: Option<f64>) -> Done {
     let by = match timeout {
         Some(seconds) => match Duration::try_from_secs_f64(seconds) {
-            Ok(timeout) => Some(super::after(timeout)),
+            Ok(timeout) => Some(session.clock.after(timeout)),
             Err(_) => return Err(Stop::Usage(format!("can't wait {seconds} seconds"))),
         },
         None => None,

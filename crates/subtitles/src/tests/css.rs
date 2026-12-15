@@ -22,6 +22,22 @@ fn a_family_is_the_first_named_quoted_or_not_a_generic_one_none() {
 }
 
 #[test]
+fn a_quoted_family_holds_its_commas_one_not_closed_ends_at_the_first() {
+    let generic = ["serif"];
+    for (value, first) in [
+        ("\"Foo, Bar\", serif", Some(Some("Foo, Bar"))),
+        (" 'A,B' ", Some(Some("A,B"))),
+        ("\"Foo, Bar\"", Some(Some("Foo, Bar"))),
+        ("\",\", serif", Some(Some(","))),
+        ("'serif, x', Arial", Some(Some("serif, x"))),
+        ("\"Foo, Bar", Some(Some("\"Foo"))),
+        ("\"Foo, Bar' , serif", Some(Some("\"Foo"))),
+    ] {
+        assert_eq!(family(value, &generic), first, "{value}");
+    }
+}
+
+#[test]
 fn hex_colours_are_three_or_four_digits_each_twice_or_six_or_eight() {
     for (digits, read) in [
         ("f00", Some((0xFF_00_00, 0xFF))),

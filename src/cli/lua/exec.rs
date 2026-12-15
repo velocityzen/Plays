@@ -24,7 +24,7 @@ use mlua::{Function, Lua, Scope, Table, UserData, UserDataMethods, Value as LuaV
 
 use super::Answer;
 use super::inbox::{Came, Inbox};
-use crate::cli::after;
+use crate::api::socket::clock::Clock;
 
 /// How often a program's watcher looks whether it's ended.
 const LOOK_EVERY: Duration = Duration::from_millis(10);
@@ -129,7 +129,6 @@ impl Options {
 }
 
 /// The programs a script has going, and the part of it running.
-#[derive(Default)]
 pub struct Programs {
     /// Those not done, as started.
     each: RefCell<Vec<Rc<Program>>>,
@@ -137,6 +136,8 @@ pub struct Programs {
     parts: Cell<u64>,
     /// Its top level, a handler, a timer, or a function output goes to.
     part: Cell<u64>,
+    /// What their timeouts go by.
+    clock: Clock,
 }
 
 /// A program a script started.
@@ -262,6 +263,17 @@ fn start<'s, 'env>(
 }
 
 impl Programs {
+    /// None going yet, their timeouts going by `clock`.
+    pub fn new(clock: Clock) -> Self {
+        Self {
+            each: RefCell::default(),
+            started: Cell::default(),
+            parts: Cell::default(),
+            part: Cell::default(),
+            clock,
+        }
+    }
+
     /// Start `argv` with `options`, as `what`, what it does told the
     /// script's `inbox`: why not, if it can't run.
     fn start(
@@ -306,8 +318,14 @@ impl Programs {
         read(child.stdout.take(), id, Stream::Out, sender.clone());
         read(child.stderr.take(), id, Stream::Err, sender.clone());
         let (stop, stopping) = mpsc::channel();
-        let deadline = options.timeout.map(after);
-        let watcher = thread::spawn(move || watch(child, id, deadline, &stopping, &sender));
+        let deadline = options.timeout.map(|timeout| self.clock.after(timeout));
+        let clock = self.clock.clone();
+        let watcher = thread::spawn(move || {
+            // Waited for, as long as it watches: the watcher looks every
+            // `LOOK_EVERY` whether the time's up.
+            let _alarm = deadline.map(|deadline| clock.alarm(deadline, || {}));
+            watch(child, id, (deadline, &clock), &stopping, &sender)
+        });
         let program = Rc::new(Program {
             id,
             name: name.clone(),
@@ -380,7 +398,7 @@ impl Programs {
                 let program = self.find(program)?;
                 program.ended.set(Some(ended));
                 if ended.timed_out {
-                    program.let_go.set(Some(Instant::now() + LET_GO));
+                    program.let_go.set(Some(self.clock.after(LET_GO)));
                 }
                 None
             }
@@ -538,12 +556,12 @@ fn read(
 }
 
 /// Watch `child`, the program `program`, until it ends, killing it once
-/// `deadline`, if any, is up, or as `stopping` says to: how it ended, told
-/// on `inbox` too.
+/// `deadline`, if any, is up by `clock`, or as `stopping` says to: how it
+/// ended, told on `inbox` too.
 fn watch(
     mut child: Child,
     program: u64,
-    deadline: Option<Instant>,
+    (deadline, clock): (Option<Instant>, &Clock),
     stopping: &Receiver<()>,
     inbox: &Sender<Came>,
 ) -> Ended {
@@ -561,7 +579,7 @@ fn watch(
                 break kill(&mut child, false);
             }
         }
-        let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        let left = deadline.and_then(|deadline| clock.left(deadline));
         if left.is_some_and(|left| left.is_zero()) {
             break kill(&mut child, true);
         }

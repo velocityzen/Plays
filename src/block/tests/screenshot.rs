@@ -80,12 +80,12 @@ fn a_blocks_screenshot_is_saved_as_the_format_picked(cx: &mut TestAppContext) {
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 1));
+    testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
-    assert!(testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         testing::all_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
-    }));
+    });
     let saved = || fs::read_dir(&folder).map_or(0, |files| files.count());
     let formats = [
         (ScreenshotFormat::Jpeg, image::ImageFormat::Jpeg),
@@ -99,10 +99,7 @@ fn a_blocks_screenshot_is_saved_as_the_format_picked(cx: &mut TestAppContext) {
             })
         });
         block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
-        assert!(
-            testing::wait_until(&mut cx, |_| saved() == taken + 1),
-            "{format:?} saved"
-        );
+        testing::wait_until(&mut cx, |_| saved() == taken + 1);
         let file = fs::read_dir(&folder)
             .unwrap()
             .map(|file| file.unwrap().path())
@@ -143,16 +140,12 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    assert!(
-        testing::wait_until(&mut cx, |cx| players(cx).len() == 1),
-        "it opens"
-    );
+    testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
-    let showing = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         testing::all_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
     });
-    assert!(showing, "it plays");
     let size = block.read_with(&cx, |view, _| {
         assert!(view.player().is_live());
         view.player().frame().unwrap().size()
@@ -163,11 +156,10 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
     fs::remove_file(served.join("live.m3u8")).unwrap();
     block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
     let saved = || fs::read_dir(&folder).map_or(0, |files| files.count());
-    let said = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         saved() == 1 && block.read_with(cx, |view, _| view.noted().is_some())
     });
     let note = block.read_with(&cx, |view, _| view.noted());
-    assert!(said, "saved: {note:?}");
     let note = note.unwrap();
     assert!(note.starts_with("Screenshot saved"), "{note}");
     let file = fs::read_dir(&folder)

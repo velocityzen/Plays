@@ -11,8 +11,8 @@ workspace = true
 
 [features]
 # A pretend receiver on this computer, for tests here and in what uses the
-# crate.
-fake = []
+# crate, and sessions timed by a clock the test steps.
+fake = ["network/testing"]
 
 [dependencies]
 aes = "0.8"
@@ -36,3 +36,5 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
 # fuzz tests, of what a device might send, long.
 hegeltest = { workspace = true }
+# A clock the tests step, and waiting on what changes.
+network = { workspace = true, features = ["testing"] }

@@ -1,0 +1,118 @@
+//! What a test waits for is done on another thread: a decoder's, or one
+//! a test stops at a gate. Each such thread says when it changed
+//! something (`changed`), and a test waiting for a state (`until`) looks
+//! again then, however long the machine takes, with no deadline.
+
+use parking_lot::{Condvar, Mutex};
+
+/// How many changes there have been, in all the tests running.
+static CHANGES: Mutex<u64> = Mutex::new(0);
+static CHANGED: Condvar = Condvar::new();
+
+/// Say that something a test may wait for changed.
+pub fn changed() {
+    *CHANGES.lock() += 1;
+    CHANGED.notify_all();
+}
+
+/// How many changes there have been so far.
+pub fn changes() -> u64 {
+    *CHANGES.lock()
+}
+
+/// Once there has been a change since there were `seen`.
+pub fn changed_since(seen: u64) {
+    let mut changes = CHANGES.lock();
+    while *changes == seen {
+        CHANGED.wait(&mut changes);
+    }
+}
+
+/// Once `done`, looked at now and again after each change.
+pub fn until(mut done: impl FnMut() -> bool) {
+    loop {
+        let seen = changes();
+        if done() {
+            return;
+        }
+        changed_since(seen);
+    }
+}
+
+/// The addresses of a test's servers holding the rest of a response back
+/// now, once for each such response.
+static HOLDING_BACK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// A test's server at `address` holds the rest of a response back while
+/// it's kept.
+pub struct HoldingBack(String);
+
+impl HoldingBack {
+    pub fn new(address: String) -> Self {
+        HOLDING_BACK.lock().push(address.clone());
+        changed();
+        Self(address)
+    }
+}
+
+impl Drop for HoldingBack {
+    fn drop(&mut self) {
+        let mut holding = HOLDING_BACK.lock();
+        if let Some(at) = holding.iter().position(|address| *address == self.0) {
+            holding.swap_remove(at);
+        }
+    }
+}
+
+/// Whether a test's server holds back the rest of `url` now.
+pub fn holds_back(url: &str) -> bool {
+    let holding = HOLDING_BACK.lock();
+    holding.iter().any(|address| {
+        url.split_once("://")
+            .is_some_and(|(_, rest)| rest.starts_with(&format!("{address}/")))
+    })
+}
+
+/// A place a thread stops at (`pass`) while a test holds it, till the test
+/// lets it on (`open`): work held up, as on a slow disk, for as long as
+/// the test wants, not for a time.
+#[derive(Default)]
+pub struct Gate {
+    state: Mutex<Passing>,
+    opened: Condvar,
+}
+
+#[derive(Default)]
+struct Passing {
+    open: bool,
+    /// How many times a thread came to it.
+    reached: usize,
+}
+
+impl Gate {
+    /// Come to it, and go on once it's open.
+    pub fn pass(&self) {
+        let mut state = self.state.lock();
+        state.reached += 1;
+        changed();
+        while !state.open {
+            self.opened.wait(&mut state);
+        }
+    }
+
+    /// Let those at it and those to come go on.
+    pub fn open(&self) {
+        self.state.lock().open = true;
+        self.opened.notify_all();
+    }
+
+    /// How many times a thread came to it.
+    pub fn reached(&self) -> usize {
+        self.state.lock().reached
+    }
+
+    /// Once a thread has come to it `times` in all.
+    pub fn wait_reached(&self, times: usize) {
+        until(|| self.reached() >= times);
+    }
+}

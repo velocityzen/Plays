@@ -140,19 +140,19 @@ fn read_header<F: Read + Seek>(file: &mut F, (start, end): (u64, u64)) -> Option
     // long in version 1, else 4.
     let wide = usize::from(*header.first()? == 1) * 4;
     let id = header.get(12 + 2 * wide..)?.first_chunk::<4>()?;
-    // 16.16.
-    let fixed = |at: usize| -> Option<f64> {
-        let bytes = header.get(at + 3 * wide..)?.first_chunk::<4>()?;
-        Some(f64::from(i32::from_be_bytes(*bytes)) / 65_536.0)
-    };
+    // 16.16: the matrix's translation either way, the size not less than
+    // none.
+    let bytes = |at: usize| header.get(at + 3 * wide..)?.first_chunk::<4>().copied();
+    let place = |at: usize| Some(f64::from(i32::from_be_bytes(bytes(at)?)) / 65_536.0);
+    let size = |at: usize| Some(f64::from(u32::from_be_bytes(bytes(at)?)) / 65_536.0);
     // Past its layer, group, volume and matrix's first six entries.
     Some((
         u32::from_be_bytes(*id),
         Region {
-            x: fixed(64)?,
-            y: fixed(68)?,
-            width: fixed(76)?,
-            height: fixed(80)?,
+            x: place(64)?,
+            y: place(68)?,
+            width: size(76)?,
+            height: size(80)?,
         },
     ))
 }

@@ -546,6 +546,18 @@ fn blinking_text_goes_every_other_moment() {
 }
 
 #[test]
+fn a_sample_shows_nothing_from_a_moment_that_starts_at_its_end() {
+    // From 0.6 till 1.1 is a little more than 0.5, when blinking text
+    // goes; but 0.6 and 0.5 is 1.1.
+    let sample = mov_text_sample("a b", &[(b"blnk", range(2, 3))]);
+    let times: Vec<_> = shown(&sample, &Entry::default(), (0.6, Some(1.1)))
+        .into_iter()
+        .map(|(start, end, _)| (start, end))
+        .collect();
+    assert_eq!(times, [(0.6, Some(1.1))]);
+}
+
+#[test]
 fn a_samples_text_box_and_scroll_delay_are_its_own() {
     // Its entry's box its region, the bottom half of a picture 640 × 480;
     // scrolled in, then out.

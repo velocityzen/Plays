@@ -733,3 +733,28 @@ fn a_follower_is_rung_as_another_playing_keeps_a_frame_plays_or_not_or_goes() {
     drop(rings);
     cache.play_for(1, None, FOUR[0]);
 }
+
+/// A cache going, the last hold on it let go of, is a change: a test
+/// waiting for it to go looks again then.
+#[test]
+fn a_cache_going_is_a_change() {
+    let cache = Arc::new(opened(8));
+    let gone = Arc::downgrade(&cache);
+    let seen = crate::testing::changes();
+    drop(cache);
+    assert!(crate::testing::changes() > seen, "no change said");
+    assert_eq!(gone.strong_count(), 0);
+}
+
+/// A hold let go of while another is kept leaves the cache, which a test
+/// waiting for it to go waits on.
+#[test]
+fn a_cache_still_held_elsewhere_stays() {
+    let cache = Arc::new(opened(8));
+    let gone = Arc::downgrade(&cache);
+    let kept = cache.clone();
+    drop(cache);
+    assert_eq!(gone.strong_count(), 1, "kept");
+    drop(kept);
+    assert_eq!(gone.strong_count(), 0);
+}

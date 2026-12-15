@@ -176,6 +176,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `keychain` | Secrets kept in macOS's keychain or the Secret Service |
 | `completions` | Shell completion scripts |
 | `skipped` | Tests skipped for what a machine lacks |
+| `test-timers` | The timers left in test files, counted so that none is added |
 | `screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:
@@ -212,6 +213,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   (`x11.rs`, `wayland.rs`, `vulkan.rs`).
 - A file's tests are in `tests/<file>.rs` beside it
   ([CONTRIBUTING.md](CONTRIBUTING.md#where-they-live)).
+- Benchmarks that need a crate's own code are in `bench/` beside it
+  ([CONTRIBUTING.md](CONTRIBUTING.md#benchmarks)).
 - Commands are in `src/api/commands/`, a file per namespace, a group's
   scopes sharing one (`playback.rs`: `block.playback`, `window.playback`,
   `app.playback`).

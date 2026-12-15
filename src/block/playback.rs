@@ -11,9 +11,8 @@
 //! waiting, so the sound here runs straight into its sound (`Next`).
 
 use std::sync::Arc;
-use std::thread::JoinHandle;
 
-use gpui::{App, RenderImage};
+use gpui::{App, RenderImage, Task};
 use stream_server::Pick;
 
 use super::Block;
@@ -675,10 +674,10 @@ impl Playback {
         }
     }
 
-    /// Stop the device as the app quits, handing back the thread stopping
+    /// Stop the device as the app quits, handing back the task stopping
     /// it, to wait for. The player here is left where the device was, so
     /// that's where it resumes.
-    pub fn stop_cast(&mut self) -> Option<JoinHandle<()>> {
+    pub fn stop_cast(&mut self) -> Option<Task<()>> {
         self.next_cast = None;
         let cast = self.cast.take()?;
         self.player.stay_awake(false);

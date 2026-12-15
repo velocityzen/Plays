@@ -242,12 +242,6 @@ impl PlayerWindowView {
         drawing: &Drawing,
         cx: &Context<Self>,
     ) -> AnyElement {
-        // Tests find a block by where it is in the window's list: "block-0"
-        // first.
-        let index = drawing
-            .blocks
-            .iter()
-            .position(|block| block.entity_id() == id);
         let lit = match drawing.dropping {
             Some(Dropping::Beside { onto, side }) if onto == id => Some(side),
             _ => None,
@@ -256,7 +250,13 @@ impl PlayerWindowView {
         let view = (drawing.blocks.iter())
             .find(|block| block.entity_id() == id)
             .and_then(|block| self.grid.view_of(block));
-        part.debug_selector(move || format!("block-{}", index.unwrap_or_default()))
+        // Tests find a block by where it is in the window's list: "block-0"
+        // first. Only test builds look for where that is.
+        let selector = || {
+            let index = (drawing.blocks.iter()).position(|block| block.entity_id() == id);
+            format!("block-{}", index.unwrap_or_default())
+        };
+        part.debug_selector(selector)
             .relative()
             .children(view.map(cached))
             .child(

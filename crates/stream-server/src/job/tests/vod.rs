@@ -9,7 +9,6 @@ use crate::job::tests::{copied_in, tone_in, video_in};
 use crate::media::{self, MediaInfo, Source};
 use crate::plan::{Plan, VideoPlan};
 use crate::profile::Segments;
-use crate::testing::eventually;
 
 /// The tone, re-encoded to AC-3, in segments a tenth of a second long:
 /// ten of them.
@@ -180,20 +179,12 @@ fn a_job_cuts_segments_as_a_scan_finds_where_they_end() {
         let made = Mutex::default();
         thread::scope(|scope| {
             let job = scope.spawn(|| made_from(&media, &cuts, from, &made));
-            // Those whose ends are found, however long they take, then no
-            // more till the scan finds more.
-            assert!(
-                eventually(|| numbers(&made).len() >= 2 - from),
-                "from {from}"
-            );
-            thread::sleep(Duration::from_millis(300));
+            // Those whose ends are found, then none till the scan finds
+            // more, waiting for it knowing three.
+            cuts.waiting_knowing(3);
             assert_eq!(numbers(&made), (from..2).collect::<Vec<_>>(), "from {from}");
             cuts.found_as(first(5), false);
-            assert!(
-                eventually(|| numbers(&made).len() >= 4 - from),
-                "from {from}"
-            );
-            thread::sleep(Duration::from_millis(300));
+            cuts.waiting_knowing(5);
             assert_eq!(numbers(&made), (from..4).collect::<Vec<_>>(), "from {from}");
             cuts.found_as(whole.clone(), true);
             job.join().unwrap();
@@ -246,7 +237,7 @@ fn a_job_cuts_copied_video_where_a_scan_found_it_cut() {
 }
 
 /// A job waiting for where its segment ends, or for where the one it's
-/// to start at starts, lets go once stopped.
+/// to start at starts, is woken and lets go once stopped.
 #[test]
 fn a_job_waiting_on_a_scan_stops() {
     let (media, whole) = unindexed();
@@ -263,16 +254,15 @@ fn a_job_waiting_on_a_scan_stops() {
                     true
                 })
             });
-            // The first's end known, the third not found.
+            // The first's end known, the third not found: it waits,
+            // knowing two.
             let made_first: &[usize] = if from == 0 { &[0] } else { &[] };
-            assert!(eventually(|| lock(&made).len() >= made_first.len()));
-            thread::sleep(Duration::from_millis(300));
+            cuts.waiting_knowing(2);
             assert!(!job.is_finished(), "from {from}: waits");
             assert_eq!(*lock(&made), made_first, "from {from}");
-            stop.store(true, Ordering::Relaxed);
-            let stopped = Instant::now();
+            cuts.stop(&stop);
             assert!(job.join().unwrap().is_ok());
-            assert!(stopped.elapsed() < Duration::from_secs(1));
+            assert_eq!(*lock(&made), made_first, "from {from}: made no more");
         });
     }
 }
@@ -289,11 +279,9 @@ fn closing_stops_finding_keyframes() {
     let vod = Vod::new(Arc::new(media), cuts);
     let (mut held, _) = host.accept().unwrap();
     vod.close();
-    held.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // Read till the scan lets go of it, or on, if it never does.
     let mut buffer = [0; 4096];
-    let asked = Instant::now();
     while std::io::Read::read(&mut held, &mut buffer).is_ok_and(|read| read > 0) {}
-    assert!(asked.elapsed() < Duration::from_secs(4), "read on");
 }
 
 #[test]
@@ -311,25 +299,21 @@ fn its_playlists_are_made_once() {
 }
 
 /// The segments kept once the job has stopped for now, as far ahead of
-/// the one asked for as it goes, or at the end, and where the job started.
+/// the one asked for as it goes, or at the end, and where the job started:
+/// waiting for that as long as it takes.
 fn settled(vod: &Vod) -> (Vec<usize>, Option<usize>) {
-    let mut now = None;
-    let stopped = eventually(|| {
-        let state = lock(&vod.state);
-        let waits = state
-            .job
-            .as_ref()
-            .is_none_or(|job| job.next > state.wanted + AHEAD);
-        if waits {
-            now = Some((
-                state.segments.keys().copied().collect(),
-                state.job.as_ref().map(|job| job.from),
-            ));
-        }
-        waits
-    });
-    assert!(stopped, "the job never settled");
-    now.unwrap()
+    let mut state = lock(&vod.state);
+    while state
+        .job
+        .as_ref()
+        .is_some_and(|job| job.next <= state.wanted + AHEAD)
+    {
+        state = sync::wait(&vod.changed, state);
+    }
+    (
+        state.segments.keys().copied().collect(),
+        state.job.as_ref().map(|job| job.from),
+    )
 }
 
 #[test]
@@ -341,13 +325,9 @@ fn going_back_past_what_it_kept_while_it_runs_starts_a_job_there() {
     let (kept, from) = settled(&vod);
     assert_eq!(from, Some(0), "the job from the start still runs");
     assert!(!kept.contains(&0), "and has forgotten the first: {kept:?}");
-    let asked = Instant::now();
+    assert_eq!(lock(&vod.state).jobs, 1);
     assert!(!vod.segment(0).unwrap().is_empty());
-    assert!(
-        asked.elapsed() < Duration::from_secs(10),
-        "made again in {:?}",
-        asked.elapsed()
-    );
+    assert_eq!(lock(&vod.state).jobs, 2, "made again by a job there");
     vod.close();
 }
 
@@ -386,40 +366,84 @@ fn panics(
     panic!("made to panic");
 }
 
+/// Made by `make`, timed by a clock the test steps, never stepped.
+fn timed(make: MakeSegments) -> (Arc<Vod>, Clock) {
+    let (media, timeline) = tone_in(None);
+    let clock = Clock::stepped(Instant::now());
+    let vod = Vod::timed_within(
+        Arc::new(media),
+        Cuts::whole(timeline),
+        make,
+        BUDGET,
+        clock.clone(),
+    );
+    (vod, clock)
+}
+
+/// Its time never passing, a request fails only as the job does.
 #[test]
 fn a_job_that_panics_fails_its_request_at_once_and_another_starts() {
-    let (media, timeline) = tone_in(None);
-    let vod = Vod::made_by(Arc::new(media), Cuts::whole(timeline), panics);
-    let asked = Instant::now();
+    let (vod, _) = timed(panics);
     let err = vod.segment(3).unwrap_err();
     assert!(err.to_string().ends_with("made to panic"), "{err}");
     assert!(lock(&vod.state).job.is_none(), "let go of");
     assert!(vod.segment(5).is_err());
     assert_eq!(lock(&vod.state).jobs, 2, "another started");
-    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
 }
 
 /// A job that makes nothing till it's stopped.
 fn idles(
     _: &Media,
-    _: &Cuts,
+    cuts: &Cuts,
     _: usize,
     stop: &Arc<AtomicBool>,
     _: &mut dyn FnMut(Product) -> bool,
 ) -> Result<(), Error> {
-    while !stop.load(Ordering::Relaxed) {
-        thread::sleep(Duration::from_millis(5));
-    }
+    cuts.wait_stopped(stop);
     Ok(())
 }
 
 /// Once `vod` has started `jobs` jobs.
 fn started(vod: &Vod, jobs: u64) {
-    let asked = Instant::now();
-    while lock(&vod.state).jobs < jobs {
-        assert!(asked.elapsed() < Duration::from_secs(5), "never started");
-        thread::sleep(Duration::from_millis(5));
+    let mut state = lock(&vod.state);
+    while state.jobs < jobs {
+        state = sync::wait(&vod.changed, state);
     }
+}
+
+/// Once a request to `vod` has waited `waits` times in all.
+fn waited(vod: &Vod, waits: usize) {
+    let mut state = lock(&vod.state);
+    while state.waits < waits {
+        state = sync::wait(&vod.waiting, state);
+    }
+}
+
+/// Step `clock` on `by`, waking what waits on `vod`.
+fn step(vod: &Vod, clock: &Clock, by: Duration) {
+    let _state = lock(&vod.state);
+    clock.step(by);
+    vod.changed.notify_all();
+}
+
+/// A segment not made is waited for till `WAIT` is over by the clock,
+/// and no longer: then the request fails.
+#[test]
+fn a_segment_not_made_is_waited_for_a_while() {
+    let (vod, clock) = timed(idles);
+    let asking = thread::spawn({
+        let vod = Arc::clone(&vod);
+        move || vod.segment(1)
+    });
+    waited(&vod, 1);
+    step(&vod, &clock, WAIT / 2);
+    // Woken with time left, it waits on.
+    waited(&vod, 2);
+    assert!(!asking.is_finished());
+    step(&vod, &clock, WAIT / 2);
+    let err = asking.join().unwrap().unwrap_err();
+    assert_eq!(err.to_string(), "making the segment took too long");
+    vod.close();
 }
 
 #[test]
@@ -522,125 +546,4 @@ fn asking_whats_made_makes_nothing_and_moves_nothing() {
     assert_eq!(settled(&vod), settled_first);
     assert_eq!(lock(&vod.state).jobs, 1);
     vod.close();
-}
-
-/// The CPU time this process took so far, its threads' all together.
-fn cpu_time() -> Duration {
-    // SAFETY: zeroed is a valid `rusage`, filled in by the call.
-    let usage = unsafe {
-        let mut usage = std::mem::zeroed::<libc::rusage>();
-        libc::getrusage(libc::RUSAGE_SELF, &raw mut usage);
-        usage
-    };
-    let time = |time: libc::timeval| {
-        Duration::from_secs(time.tv_sec.unsigned_abs())
-            + Duration::from_micros(u64::try_from(time.tv_usec).unwrap_or(0))
-    };
-    time(usage.ru_utime) + time(usage.ru_stime)
-}
-
-/// Re-encoding for a cast, end to end, as a job makes its first minute's
-/// segments of a 4K clip in `ignore/`: how much faster than real time, and
-/// the CPU each second of video takes in this process (VideoToolbox's own
-/// processes aside). Run it with:
-///
-/// ```text
-/// cargo test -p stream-server bench_reencoding -- --ignored --nocapture
-/// ```
-#[test]
-#[ignore = "a benchmark"]
-fn bench_reencoding() {
-    use crate::{CastRequest, Profile, VideoCodec};
-    let clips = [
-        (
-            "hevc-4k60",
-            "bench/Test Jellyfin 4K HEVC 8bit 40M.mp4",
-            VideoCodec::H264,
-        ),
-        (
-            "avc-4k60",
-            "bench/Test Jellyfin 4K AVC 40M.mp4",
-            VideoCodec::Hevc,
-        ),
-        (
-            "avc-4k30",
-            "bench/bbb_sunflower_2160p_30fps_normal.mp4",
-            VideoCodec::Hevc,
-        ),
-        ("hevc10-4k60", "4K60p.mov", VideoCodec::H264),
-    ];
-    println!(
-        "{:<12} {:>6} {:>4} {:>8} {:>9} {:>10}",
-        "clip", "to", "on", "video s", "x real", "cpu s/s"
-    );
-    // On macOS, converted by the GPU's pass, then on the CPU as before it.
-    let ways: &[bool] = if cfg!(target_os = "macos") {
-        &[false, true]
-    } else {
-        &[true]
-    };
-    for ((name, path, to), &on_cpu) in clips
-        .into_iter()
-        .flat_map(|clip| ways.iter().map(move |way| (clip, way)))
-    {
-        crate::encode::ON_CPU.set(on_cpu);
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../ignore")
-            .join(path);
-        if !path.exists() {
-            eprintln!("skipped {name}: {} is absent", path.display());
-            continue;
-        }
-        crate::init();
-        let source = Source::File(path);
-        let mut input = media::open(&source, Arc::default()).unwrap();
-        let info = MediaInfo::read(&input, &source.location());
-        let profile = Profile {
-            video: vec![to],
-            hls: Some(Segments::Ts),
-            ..Profile::default()
-        };
-        let plan = crate::plan::plan(&info, &CastRequest::new(source.clone(), profile)).unwrap();
-        assert!(
-            matches!(plan.video, Some(VideoPlan::Encode { .. })),
-            "{name}"
-        );
-        let cuts = crate::segments::cuts(&mut input, &info, &plan, 6.0, &source);
-        drop(input);
-        let media = Media {
-            source,
-            kind: plan.segments(),
-            info,
-            plan,
-            segment: 6.0,
-            subtitle_delay: 0.0,
-            subtitle_speed: 1.0,
-            hvcc: None,
-            text: None,
-            subtitle_style: SubtitleStyle::default(),
-            decoders: decoders::pool::keeping_none(),
-        };
-        let mut made = 0;
-        let (start, cpu) = (Instant::now(), cpu_time());
-        make_segments(&media, &cuts, 0, &Arc::default(), &mut |product| {
-            if let Product::Segment(..) = product {
-                made += 1;
-            }
-            made < 10
-        })
-        .unwrap();
-        let (wall, cpu) = (
-            start.elapsed().as_secs_f64(),
-            (cpu_time() - cpu).as_secs_f64(),
-        );
-        let timeline = cuts.known().timeline;
-        let video = timeline.starts.get(made).copied().unwrap_or(timeline.end) - timeline.starts[0];
-        println!(
-            "{name:<12} {:>6} {:>4} {video:>8.1} {:>9.2} {:>10.2}",
-            format!("{to:?}"),
-            if on_cpu { "cpu" } else { "gpu" },
-            video / wall,
-            cpu / video
-        );
-    }
 }

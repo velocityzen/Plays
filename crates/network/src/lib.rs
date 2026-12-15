@@ -3,21 +3,26 @@
 //! it, connections taken that close for the other end however they're let
 //! go of (`Accepted`), reading HTTP and RTSP messages within bounds and in
 //! time, names as they're shown, what a device claiming another's id is
-//! kept as, events sent with a bound on those waiting, and, with the
-//! `mdns` feature, finding devices over mDNS.
+//! kept as, events sent with a bound on those waiting, the time as a test
+//! steps it, waiting on other threads, and, with the `mdns` feature,
+//! finding devices over mDNS.
 
 #![forbid(unsafe_code)]
 
+pub mod clock;
 pub mod events;
 pub mod http;
 #[cfg(feature = "mdns")]
 pub mod mdns;
+pub mod sync;
 
 use std::io;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use clock::Clock;
 
 /// A change in what's found.
 #[derive(Clone, PartialEq, Debug)]
@@ -70,14 +75,31 @@ pub fn connect_first(
     addresses: &[SocketAddr],
     timeout: Duration,
 ) -> io::Result<(TcpStream, SocketAddr)> {
-    let until = Instant::now() + timeout * TRIED_FOR;
+    connect_first_by(
+        addresses,
+        timeout,
+        &Clock::system(),
+        TcpStream::connect_timeout,
+    )
+}
+
+/// As `connect_first`, each address tried with `connect`, the time they
+/// took read from `clock`: as a test has it, stepping the clock as long
+/// as each would take.
+pub fn connect_first_by<S>(
+    addresses: &[SocketAddr],
+    timeout: Duration,
+    clock: &Clock,
+    mut connect: impl FnMut(&SocketAddr, Duration) -> io::Result<S>,
+) -> io::Result<(S, SocketAddr)> {
+    let until = clock.now() + timeout * TRIED_FOR;
     let mut refused = None;
     for &address in addresses {
-        if Instant::now() >= until {
+        if clock.now() >= until {
             log::debug!("{address} and those after it not tried in time");
             break;
         }
-        match TcpStream::connect_timeout(&address, timeout) {
+        match connect(&address, timeout) {
             Ok(stream) => return Ok((stream, address)),
             Err(err) => {
                 log::debug!("{address}: {err}");

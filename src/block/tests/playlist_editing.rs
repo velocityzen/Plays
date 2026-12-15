@@ -50,10 +50,9 @@ fn plays(block: &Entity<Block>, cx: &VisualTestContext) -> String {
 /// opened: whether there was one there.
 fn pick(block: &Entity<Block>, number: usize, cx: &mut VisualTestContext) -> bool {
     let picked = block.update(cx, |block, cx| block.play_in_playlist(number, cx));
-    let opened = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |block, _| block.player().is_known())
     });
-    assert!(opened, "it opens");
     picked
 }
 
@@ -147,10 +146,9 @@ fn plays_and_moves_files_in_it_and_no_others(cx: &mut TestAppContext) {
     // Playing, the one picked plays.
     block.update(&mut cx, |block, _| block.play());
     assert!(pick(&block, 1, &mut cx));
-    let plays_on = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |block, _| block.is_playing())
     });
-    assert!(plays_on, "it plays");
     assert!(pick(&block, 2, &mut cx));
 
     // The one playing stays the one playing as it moves.
@@ -195,10 +193,9 @@ fn the_file_playing_taken_out_plays_on_and_the_playlist_goes_on_from_there(
     );
 
     block.update(&mut cx, |block, cx| block.open_neighbor(1, cx));
-    let on = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |block, _| block.player().is_known())
     });
-    assert!(on, "it plays on");
     assert_eq!(
         rows(&block, &cx),
         [
@@ -265,8 +262,7 @@ fn saves_its_playlist_to_be_read_back_and_says_why_not(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_sound_file_runs_into_the_file_next_in_its_playlist_once_edited(cx: &mut TestAppContext) {
     let (mut cx, block) = playing(cx, &["tune.flac", "western-tags.wav"]);
-    let opened_ahead = testing::wait_until(&mut cx, |cx| ahead(&block, cx).is_some());
-    assert!(opened_ahead, "the next opened ahead");
+    testing::wait_until(&mut cx, |cx| ahead(&block, cx).is_some());
     assert_eq!(ahead(&block, &mut cx), Some("western-tags.wav".into()));
 
     // Another put next is opened ahead in its place, at once.

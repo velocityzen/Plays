@@ -1,4 +1,5 @@
 use super::*;
+use crate::fake::{FakeReceiver, Kind};
 
 #[test]
 fn volume_goes_from_minus_30_db_to_0_and_silence_is_minus_144() {
@@ -90,4 +91,42 @@ fn the_sounds_key_is_wrapped_for_the_airport_or_for_a_fake_here() {
     );
     drop(fake);
     assert_eq!(speaker_key(address), PublicKey::airport());
+}
+
+/// Silence, `packets` packets of it.
+fn silence(packets: usize) -> Vec<i16> {
+    vec![0; packets * FRAMES_PER_PACKET * CHANNELS]
+}
+
+/// A writer held up past when packets were due sends them at once,
+/// waiting for none: it catches up rather than holding the sound back.
+/// Written on the test's thread, any wait would be for good.
+#[test]
+fn a_writer_behind_its_time_sends_what_is_past_due_at_once() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let fake = FakeReceiver::start_by(Kind::Speaker, clock.clone());
+    let (mut stream, _events) = AudioStream::connect_by(
+        &fake.device(),
+        None,
+        &Sender::new("Plays test"),
+        clock.clone(),
+    )
+    .unwrap();
+    assert_eq!(stream.clock().now(), start, "the clock it was given");
+    stream.write(&silence(1)).unwrap();
+    assert!(fake.wait_for(|state| state.packets.len() == 1));
+    // Held up till four more were due.
+    let behind = start + frames(4 * FRAMES_PER_PACKET as u64);
+    clock.step(behind - start);
+    stream.write(&silence(4)).unwrap();
+    assert!(fake.wait_for(|state| state.packets.len() == 5));
+    let came: Vec<Instant> = fake
+        .state()
+        .packets
+        .values()
+        .map(|packet| packet.at)
+        .collect();
+    assert_eq!(came, [start, behind, behind, behind, behind]);
+    stream.stop();
 }

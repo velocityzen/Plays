@@ -22,8 +22,9 @@ fn a_time_typed_in_hours_minutes_or_seconds_is_read(tc: TestCase) {
     assert!((read(&typed).unwrap() - at).abs() < 1e-6, "{typed}");
     let typed = format!("{}:{whole}.{hundredths:02}", hours * 60 + minutes);
     assert!((read(&typed).unwrap() - at).abs() < 1e-6, "{typed}");
+    // A number of seconds as Rust writes it, which reads back exactly.
     let typed = at.to_string();
-    assert!((read(&typed).unwrap() - at).abs() < 1e-6, "{typed}");
+    assert_eq!(read(&typed), Some(at), "{typed}");
 }
 
 #[hegel::test]
@@ -32,4 +33,17 @@ fn minutes_or_seconds_past_59_are_no_time(tc: TestCase) {
     let over = tc.draw(gs::integers::<u32>().min_value(60).max_value(999));
     assert_eq!(read(&format!("{hours}:{over}:00")), None);
     assert_eq!(read(&format!("{hours}:00:{over}")), None);
+}
+
+#[hegel::test]
+fn any_hours_are_a_time_if_their_minutes_can_be_counted_else_none(tc: TestCase) {
+    let hours = tc.draw(gs::integers::<u64>());
+    let minutes = tc.draw(gs::integers::<u64>().max_value(59));
+    let counted = hours
+        .checked_mul(60)
+        .and_then(|all| all.checked_add(minutes));
+    assert_eq!(
+        read(&format!("{hours}:{minutes:02}:00")),
+        counted.map(|all| all as f64 * 60.0)
+    );
 }

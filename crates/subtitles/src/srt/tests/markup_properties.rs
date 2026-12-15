@@ -1,5 +1,5 @@
 use hegel::TestCase;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 
 use super::*;
 use crate::ass::parse_ass;
@@ -40,34 +40,47 @@ fn words_read_back_as_written_their_lines_trimmed(tc: TestCase) {
     assert_eq!(text.text, read.join("\n"));
 }
 
+/// A word, or a tag that opens or closes a style.
+#[derive(Debug)]
+enum Piece {
+    Word(String),
+    Tag(char, bool),
+}
+
 #[hegel::test]
 fn style_tags_set_their_style_on_what_follows_till_they_close(tc: TestCase) {
-    let runs = tc.draw(
-        gs::vecs(hegel::tuples!(
-            gs::from_regex(r"[a-z]{1,4}").fullmatch(true),
-            gs::arrays::<_, bool, 4>(gs::booleans())
-        ))
-        .min_size(1)
-        .max_size(5),
+    // Tags in any case and order, whatever they're inside, opened again
+    // or closed when they aren't open.
+    let piece = hegel::one_of!(
+        gs::from_regex(r"[a-z]{1,4}")
+            .fullmatch(true)
+            .map(Piece::Word),
+        hegel::tuples!(
+            gs::sampled_from("bisuBISU".chars().collect::<Vec<char>>()),
+            gs::booleans()
+        )
+        .map(|(tag, closing)| Piece::Tag(tag, closing)),
     );
-    let source: String = runs
-        .iter()
-        .map(|(word, face)| {
-            let tags: Vec<char> = "bius"
-                .chars()
-                .zip(face)
-                .filter(|(_, on)| **on)
-                .map(|(tag, _)| tag)
-                .collect();
-            let open: String = tags.iter().map(|tag| format!("<{tag}>")).collect();
-            let close: String = tags.iter().rev().map(|tag| format!("</{tag}>")).collect();
-            format!("{open}{word}{close}")
-        })
-        .collect();
-    let expected: Vec<(char, [bool; 4])> = runs
-        .iter()
-        .flat_map(|(word, [b, i, u, s])| word.chars().map(move |c| (c, [*b, *i, *u, *s])))
-        .collect();
+    let pieces = tc.draw(gs::vecs(piece).min_size(1).max_size(12));
+    tc.assume(pieces.iter().any(|piece| matches!(piece, Piece::Word(_))));
+    let mut source = String::new();
+    let mut expected = Vec::new();
+    // Bold, italic, underline and strikeout, each as its last tag set it.
+    let mut face = [false; 4];
+    for piece in &pieces {
+        match piece {
+            Piece::Word(word) => {
+                source.push_str(word);
+                expected.extend(word.chars().map(|c| (c, face)));
+            }
+            Piece::Tag(tag, closing) => {
+                let slash = if *closing { "/" } else { "" };
+                source.push_str(&format!("<{slash}{tag}>"));
+                let at = "bius".find(tag.to_ascii_lowercase()).unwrap();
+                face[at] = !closing;
+            }
+        }
+    }
     assert_eq!(faces(&source), expected, "{source}");
 }
 

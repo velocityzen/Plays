@@ -16,7 +16,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ::airplay::{Browser, Event, PinPairing, PlaybackInfo, PlaybackState, Screen, VideoSession};
+use ::airplay::{
+    Browser, Clock, Event, PinPairing, PlaybackInfo, PlaybackState, Screen, VideoSession,
+};
 use futures::channel::mpsc::Receiver;
 use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 
@@ -28,12 +30,15 @@ use super::target::{
 
 /// How long a receiver has to start playing what it was given: one that
 /// can't get it says nothing of why, and shows a spinner till stopped.
-const START_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+pub(crate) const START_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct AirPlayTarget {
     /// Looking for receivers until dropped; tests have their fakes instead.
     browser: Option<Browser>,
     pairings: Arc<Pairings>,
+    /// What a test's sessions keep time by: the system's, or the test's.
+    #[cfg(test)]
+    clock: Clock,
     #[cfg(test)]
     fakes: Vec<::airplay::Device>,
 }
@@ -48,6 +53,8 @@ impl AirPlayTarget {
             browser: Some(browser),
             pairings,
             #[cfg(test)]
+            clock: Clock::system(),
+            #[cfg(test)]
             fakes: Vec::new(),
         })
     }
@@ -58,8 +65,15 @@ impl AirPlayTarget {
         Self {
             browser: None,
             pairings,
+            clock: Clock::system(),
             fakes,
         }
+    }
+
+    /// For tests: its sessions keep time by `clock`, which the test steps.
+    #[cfg(test)]
+    pub fn timed_by(self, clock: Clock) -> Self {
+        Self { clock, ..self }
     }
 
     fn found(&self) -> Vec<::airplay::Device> {
@@ -112,7 +126,12 @@ impl Target for AirPlayTarget {
         let screen = (!by_apple(&receiver.model))
             .then(|| Screen::ask(&receiver))
             .flatten();
-        match VideoSession::connect(&receiver, credentials.as_ref(), &sender) {
+        #[cfg(test)]
+        let connected =
+            VideoSession::connect_by(&receiver, credentials.as_ref(), &sender, self.clock.clone());
+        #[cfg(not(test))]
+        let connected = VideoSession::connect(&receiver, credentials.as_ref(), &sender);
+        match connected {
             Ok((session, events)) => Ok(Box::new(AirPlaySession::new(
                 session,
                 events,
@@ -322,8 +341,10 @@ struct AirPlaySession {
     given: u32,
     /// What it last said it was doing.
     info: PlaybackInfo,
-    /// Since when it was given what it hasn't started playing yet.
+    /// Since when it was given what it hasn't started playing yet, by
+    /// `clock`, the session's.
     waiting: Option<Instant>,
+    clock: Clock,
     playback: Playback,
     /// The block's volume, which is the receiver's.
     volume: f32,
@@ -332,6 +353,10 @@ struct AirPlaySession {
 
 impl AirPlaySession {
     fn new(session: VideoSession, events: Receiver<Event>, profile: Profile) -> Self {
+        #[cfg(test)]
+        let clock = session.clock().clone();
+        #[cfg(not(test))]
+        let clock = Clock::system();
         Self {
             core: Core::new(session, events),
             profile,
@@ -343,6 +368,7 @@ impl AirPlaySession {
                 duration: None,
             },
             waiting: None,
+            clock,
             playback: Playback::Paused,
             volume: 1.0,
             muted: false,
@@ -364,7 +390,7 @@ impl AirPlaySession {
         let url = self.url().ok_or(Error::Unplayable)?;
         self.core.tell(|session| session.play(&url, start, play))?;
         self.playback = Playback::given(play);
-        self.waiting = Some(Instant::now());
+        self.waiting = Some(self.clock.now());
         self.info = PlaybackInfo {
             state: PlaybackState::Loading,
             position: start,
@@ -412,8 +438,9 @@ impl AirPlaySession {
 
     /// Whether it's had more than `START_LIMIT` to start playing.
     fn waited_too_long(&self) -> bool {
+        let now = self.clock.now();
         self.waiting
-            .is_some_and(|since| since.elapsed() >= START_LIMIT)
+            .is_some_and(|since| now.saturating_duration_since(since) >= START_LIMIT)
     }
 
     /// `err`, ending the session when it leaves the receiver stuck on what

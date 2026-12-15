@@ -255,6 +255,10 @@ pub fn spawn(
             guarded(&shared, &source, || {
                 run(&source, &shared, options, &wanted, &commands)
             });
+            // It decodes no more, failed or done: a test waiting on it
+            // looks again.
+            #[cfg(test)]
+            crate::testing::changed();
         });
     started(spawned, &told, &name);
 }
@@ -451,6 +455,12 @@ impl StreamInfo {
     }
 }
 
+/// Files whose decode thread a test holds at a gate once their media is
+/// known, before it reads a packet.
+#[cfg(test)]
+pub static HELD_KNOWN: std::sync::Mutex<Vec<(std::path::PathBuf, Arc<crate::testing::Gate>)>> =
+    std::sync::Mutex::new(Vec::new());
+
 fn run(
     source: &Source,
     shared: &Arc<Shared>,
@@ -475,11 +485,11 @@ fn run(
             add_files(found, &mut tracks, &mut decoders);
             None
         }
-        looking => looking.map(|found| Looking::new(found, wanted.clone())),
+        looking => looking.map(|found| Looking::new(found, wanted.clone(), shared.time().now())),
     };
     shared.number_tracks_from(decoders.streams.len() + decoders.files.len());
 
-    let mut cover = open_best_video(&input, &mut decoders, options, source);
+    let mut cover = open_best_video(&input, &mut decoders, options, (source, shared.time()));
     let audio = wanted.audio_track(&tracks);
     // Another file's sound plays once there's a demux thread to read
     // along with: its own, or none, till then.
@@ -517,9 +527,13 @@ fn run(
     recorded.store(recorder.is_some(), Ordering::Relaxed);
     let mut info = media_info(source, &input, &decoders, tracks, start_offset);
     info.seeks_back |= recorder.is_some();
-    // Known, it has its start already, as previews ask for both.
+    // Where it starts, before it's known: its previews need both.
     shared.set_start_offset(start_offset);
     shared.set_info(info);
+    #[cfg(test)]
+    if let Source::File(path) = source {
+        crate::media::external::slow::held(&HELD_KNOWN, path);
+    }
     if let Some(audio) = &mut decoders.audio {
         audio.due_from_the_start = start_offset.is_some();
     }
@@ -587,8 +601,6 @@ fn decode_until_stopped(
     let mut waiting: Option<(f64, u64)> = None;
     let mut rest = Rest::default();
     loop {
-        // What the round before published, for tests.
-        shared.tell();
         if let Some(timeout) = wait {
             shared.wait(timeout);
         }
@@ -720,14 +732,13 @@ impl Rest {
             Some(Duration::ZERO) => Duration::MAX,
             _ => Duration::from_secs_f64((until - shown).max(0.0)),
         };
-        let now = Instant::now();
-        if shared.rests_now(&mut self.still, busy, waking, lasting, now) {
+        let now = shared.time().now();
+        if shared.rests_now(now, &mut self.still, busy, waking, lasting) {
             decoders.rest(demuxer);
             self.rested = Some(now);
         }
-        if self
-            .rested
-            .is_some_and(|since| shared.rested_long(since, now))
+        if let Some(since) = self.rested
+            && shared.rested_long(since, now)
         {
             self.rested = None;
             shared.cache().close_for(shared.taker());
@@ -1224,8 +1235,8 @@ fn codec_name(id: codec::Id) -> String {
 mod tests;
 
 #[cfg(all(test, target_os = "macos"))]
-#[path = "tests/bench.rs"]
+#[path = "bench/pool.rs"]
 mod bench;
 #[cfg(all(test, target_os = "macos"))]
-#[path = "tests/scenarios.rs"]
+#[path = "bench/scenarios.rs"]
 mod scenarios;

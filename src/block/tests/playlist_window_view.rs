@@ -99,10 +99,9 @@ fn opened(
             })
             .unwrap()
     };
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block(cx).is_some_and(|block| block.read_with(cx, |block, _| block.player().is_known()))
     });
-    assert!(known, "it opens");
     block(cx).unwrap()
 }
 
@@ -137,10 +136,9 @@ fn rows(cx: &mut VisualTestContext) -> Vec<String> {
 
 /// The file `block` plays, by its name, once it's opened.
 fn plays(block: &Entity<Block>, cx: &mut VisualTestContext) -> String {
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         block.read_with(cx, |block, _| block.player().is_known())
     });
-    assert!(known, "it opens");
     block.read_with(cx, |block, _| block.player().source().name())
 }
 

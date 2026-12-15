@@ -1,5 +1,6 @@
 use super::*;
 use crate::job::tests::{VideoPackets, copied_in, tone_in, video_in};
+use crate::media::Source;
 use crate::profile::Segments;
 
 /// A live stream cut into segments, and one that ends before its first
@@ -21,18 +22,19 @@ fn a_live_stream_hands_over_mp4s_init_segment_before_its_first_segment() {
     }
 }
 
+/// Its time never passing, as a clock never stepped has it, what waits
+/// fails only as the job does.
 #[test]
 fn a_live_job_that_panics_fails_what_waits_on_it_at_once() {
     let (media, _) = tone_in(None);
-    let live = Live::made_by(Arc::new(media), |_, _, _| panic!("made to panic"));
-    let asked = Instant::now();
+    let clock = Clock::stepped(Instant::now());
+    let live = Live::timed_by(Arc::new(media), |_, _, _| panic!("made to panic"), clock);
     let Err(err) = live.window() else {
         panic!("a window of a job that panicked");
     };
     assert!(err.to_string().ends_with("made to panic"), "{err}");
     assert!(live.init().is_err());
     assert!(!lock(&live.state).running, "let go of");
-    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
 }
 
 /// Each segment `media` is cut into live, each holding `most` bytes of
@@ -143,4 +145,71 @@ fn asking_whats_made_of_a_live_stream_starts_nothing_and_moves_nothing() {
     let state = lock(&live.state);
     assert_eq!(state.wanted, 0, "where it's asked for, as it was");
     assert!(!state.running);
+}
+
+/// A segment of nothing.
+fn nothing() -> LiveProduct {
+    LiveProduct::Segment {
+        duration: 0.1,
+        bytes: Vec::new(),
+    }
+}
+
+/// Segments of nothing, as many as are taken.
+fn endless(
+    _: &Media,
+    _: &Arc<AtomicBool>,
+    deliver: &mut dyn FnMut(LiveProduct) -> bool,
+) -> Result<(), Error> {
+    while deliver(nothing()) {}
+    Ok(())
+}
+
+/// `N` segments of nothing, then the end.
+fn made<const N: usize>(
+    _: &Media,
+    _: &Arc<AtomicBool>,
+    deliver: &mut dyn FnMut(LiveProduct) -> bool,
+) -> Result<(), Error> {
+    for _ in 0..N {
+        if !deliver(nothing()) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// A paced job holds once it's made `AHEAD` segments, till the device
+/// asks for more, then holds as far past that; closed, it holds no more.
+#[test]
+fn a_paced_live_job_holds_once_its_made_ahead() {
+    let (media, _) = tone_in(None);
+    let live = Live::made_by(Arc::new(media), endless);
+    assert!(live.window().is_ok());
+    assert_eq!(live.until_holding(), Some(AHEAD));
+    assert!(live.segment(0).is_ok());
+    assert_eq!(live.until_holding(), Some(AHEAD + 1), "past the one asked");
+    live.close();
+    assert_eq!(live.until_holding(), None);
+}
+
+/// A job that never holds, not paced, as a live stream's, or ending
+/// before it's made `AHEAD`, is waited for only till it ends.
+#[test]
+fn a_live_job_that_never_holds_is_waited_for_till_it_ends() {
+    let (media, _) = tone_in(None);
+    let live = Live::made_by(Arc::new(media), made::<2>);
+    assert!(live.window().is_ok());
+    assert_eq!(live.until_holding(), None, "ended before it made AHEAD");
+    assert_eq!(lock(&live.state).next_sequence, 2);
+
+    let (mut media, _) = tone_in(None);
+    media.source = Source::Stream {
+        url: "tcp://127.0.0.1:1".into(),
+        live: true,
+    };
+    let live = Live::made_by(Arc::new(media), made::<{ 2 * AHEAD }>);
+    assert!(live.window().is_ok());
+    assert_eq!(live.until_holding(), None, "not paced");
+    assert_eq!(lock(&live.state).next_sequence, 2 * AHEAD);
 }

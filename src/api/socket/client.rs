@@ -7,17 +7,20 @@
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::clock::{Alarm, Clock};
 use super::protocol::{Ask, Heard, Incoming, Refusal, Request};
 use crate::api::{self, Target};
 use crate::files;
@@ -31,10 +34,10 @@ pub const ANSWER_WAIT: Duration = Duration::from_secs(30);
 const SHUT_OUT_WAIT: Duration = Duration::from_millis(500);
 
 /// How long a Plays started may take to answer on its socket.
-const START_WAIT: Duration = Duration::from_secs(10);
+pub(super) const START_WAIT: Duration = Duration::from_secs(10);
 
 /// How often to look whether it does.
-const START_POLL: Duration = Duration::from_millis(50);
+pub(super) const START_POLL: Duration = Duration::from_millis(50);
 
 /// Why a request didn't do what it asked.
 #[derive(Debug)]
@@ -100,13 +103,21 @@ pub struct Client {
     /// What's been read of a line not read whole yet, as waiting for it
     /// ran out.
     partial: Vec<u8>,
-    /// How long an answer may take.
-    answer_wait: Duration,
+    /// What its waits go by.
+    clock: Clock,
+    /// What wakes a wait as a stepped clock passes its time: the end
+    /// written to, and the end it waits on. Made as one first waits.
+    wake: Option<(Arc<UnixStream>, UnixStream)>,
 }
 
 impl Client {
     /// Connect to the Plays answering at `path`.
     pub fn connect(path: &Path) -> io::Result<Self> {
+        Self::connect_by(path, Clock::System)
+    }
+
+    /// Connect to the Plays answering at `path`, waiting by `clock`.
+    pub fn connect_by(path: &Path, clock: Clock) -> io::Result<Self> {
         let writer = connected(path, super::this_user())?;
         Ok(Self {
             reader: BufReader::new(writer.try_clone()?),
@@ -114,14 +125,9 @@ impl Client {
             asked: 0,
             events: VecDeque::new(),
             partial: Vec::new(),
-            answer_wait: ANSWER_WAIT,
+            clock,
+            wake: None,
         })
-    }
-
-    /// Wait at most `wait` for each answer, not `ANSWER_WAIT`.
-    #[cfg(test)]
-    pub fn answering_within(&mut self, wait: Duration) {
-        self.answer_wait = wait;
     }
 
     /// Ask, and wait for the answer: one not come in time may still.
@@ -130,13 +136,12 @@ impl Client {
             Ok(id) => id,
             Err(failure) => return Err(self.shut_out().unwrap_or(failure)),
         };
-        self.wait(Some(self.answer_wait));
+        let by = self.clock.after(ANSWER_WAIT);
         loop {
-            let came = match self.next() {
-                Err(Failure::Unreachable(err)) if timed_out(&err) => Err(Failure::TimedOut),
-                came => came,
+            let Some(came) = self.next(Some(by))? else {
+                return Err(Failure::TimedOut);
             };
-            match came? {
+            match came {
                 Incoming::Event { kind, payload } => self.events.push_back((kind, payload)),
                 // No seat for this client, as Plays has as many as it
                 // takes.
@@ -155,12 +160,12 @@ impl Client {
     /// Why Plays shut this client out, as it has as many as it takes, if
     /// it did: said before it closed the connection, so asking failed.
     fn shut_out(&mut self) -> Option<Failure> {
-        self.wait(Some(SHUT_OUT_WAIT));
-        match self.next() {
-            Ok(Incoming::Answer {
+        let by = self.clock.after(SHUT_OUT_WAIT);
+        match self.next(Some(by)) {
+            Ok(Some(Incoming::Answer {
                 id: Value::Null,
                 outcome: Err(refusal),
-            }) => Some(refused(refusal)),
+            })) => Some(refused(refusal)),
             _ => None,
         }
     }
@@ -228,16 +233,10 @@ impl Client {
             if let Some(event) = self.events.pop_front() {
                 return Ok(Some(event));
             }
-            let left = by.map(|by| by.saturating_duration_since(Instant::now()));
-            if left.is_some_and(|left| left.is_zero()) {
-                return Ok(None);
-            }
-            self.wait(left);
-            match self.next() {
-                Ok(Incoming::Event { kind, payload }) => return Ok(Some((kind, payload))),
-                Ok(Incoming::Answer { id, .. }) => log::debug!("an answer to no request: {id}"),
-                Err(Failure::Unreachable(err)) if timed_out(&err) => return Ok(None),
-                Err(failure) => return Err(failure),
+            match self.next(by)? {
+                None => return Ok(None),
+                Some(Incoming::Event { kind, payload }) => return Ok(Some((kind, payload))),
+                Some(Incoming::Answer { id, .. }) => log::debug!("an answer to no request: {id}"),
             }
         }
     }
@@ -255,19 +254,103 @@ impl Client {
         &self.writer
     }
 
-    /// Wait at most `wait` for what Plays sends, or with none as long as it
-    /// takes.
-    fn wait(&self, wait: Option<Duration>) {
-        // Refused once Plays has gone, on macOS, though what it sent before
-        // is there to read; reading says it's gone.
-        self.reader.get_ref().set_read_timeout(wait).ok();
+    /// The next line Plays sends, waiting for it until `by`, if given, or
+    /// as long as it takes: none by then. What's read of it by then is
+    /// kept for the next try.
+    fn next(&mut self, by: Option<Instant>) -> Result<Option<Incoming>, Failure> {
+        loop {
+            if self.reader.buffer().is_empty() && !self.readable(by)? {
+                return Ok(None);
+            }
+            let read = self.reader.fill_buf()?;
+            let line = match read.iter().position(|&byte| byte == b'\n') {
+                Some(end) => &read[..=end],
+                None => read,
+            };
+            // Whole, or all there is, as Plays closed the connection.
+            let ended = line.ends_with(b"\n") || line.is_empty();
+            let length = line.len();
+            self.partial.extend_from_slice(line);
+            self.reader.consume(length);
+            if ended {
+                return incoming(&std::mem::take(&mut self.partial)).map(Some);
+            }
+        }
     }
 
-    /// The next line Plays sends, read. What's read of it before waiting
-    /// for it runs out is kept for the next try.
-    fn next(&mut self) -> Result<Incoming, Failure> {
-        self.reader.read_until(b'\n', &mut self.partial)?;
-        incoming(&std::mem::take(&mut self.partial))
+    /// Whether Plays sent something to read, or closed the connection,
+    /// waiting for it until `by`, if given, or as long as it takes.
+    fn readable(&mut self, by: Option<Instant>) -> io::Result<bool> {
+        loop {
+            let (left, _alarm) = match by.map(|by| (by, self.clock.left(by))) {
+                None => (None, None),
+                Some((_, Some(left))) if left.is_zero() => return Ok(false),
+                Some((_, Some(left))) => (Some(left), None),
+                Some((by, None)) => (None, Some(self.alarm(by)?)),
+            };
+            let woken = self.wake.as_ref().map(|(_, woken)| woken);
+            if ready(self.reader.get_ref(), woken, left)? {
+                return Ok(true);
+            }
+            if let Some(woken) = woken {
+                // A byte each wake: read, so the next wait waits.
+                while (&*woken).read(&mut [0; 64]).is_ok_and(|read| read > 0) {}
+            }
+        }
+    }
+
+    /// Wake what waits once its clock passes `by`, while the alarm is
+    /// kept.
+    fn alarm(&mut self, by: Instant) -> io::Result<Alarm> {
+        let wake = match &self.wake {
+            Some((wake, _)) => Arc::clone(wake),
+            None => {
+                let (wake, woken) = UnixStream::pair()?;
+                woken.set_nonblocking(true)?;
+                let wake = Arc::new(wake);
+                self.wake = Some((Arc::clone(&wake), woken));
+                wake
+            }
+        };
+        Ok(self
+            .clock
+            .alarm(by, move || (&*wake).write_all(&[1]).unwrap_or(())))
+    }
+}
+
+/// Whether `stream` has something to read, or was closed, waiting for it
+/// at most `left`, if given, or until `woken`, if given, has.
+fn ready(
+    stream: &UnixStream,
+    woken: Option<&UnixStream>,
+    left: Option<Duration>,
+) -> io::Result<bool> {
+    let polled = |fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // With none woken, as the app runs, a negative fd poll leaves out.
+    let mut fds = [
+        polled(stream.as_raw_fd()),
+        polled(woken.map_or(-1, AsRawFd::as_raw_fd)),
+    ];
+    let count = fds.len() as libc::nfds_t;
+    // Rounded up, so it never wakes short of its time.
+    let timeout = left.map_or(-1, |left| {
+        i32::try_from(left.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+    });
+    loop {
+        // SAFETY: each is open as long as this waits, and `fds` holds as
+        // many as `count` says.
+        let polled = unsafe { libc::poll(fds.as_mut_ptr(), count, timeout) };
+        if polled >= 0 {
+            return Ok(fds[0].revents != 0);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
+        }
     }
 }
 
@@ -400,14 +483,6 @@ fn incoming(line: &[u8]) -> Result<Incoming, Failure> {
     Incoming::read(&String::from_utf8_lossy(line)).map_err(Failure::BadRequest)
 }
 
-/// Whether `err` says waiting for Plays ran out.
-fn timed_out(err: &io::Error) -> bool {
-    matches!(
-        err.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-    )
-}
-
 /// Connected to the Plays answering at `path`, if it runs as `user`: one
 /// of another user's, answering through a folder they could change, isn't
 /// told what this one asks, as Plays shuts out another's clients.
@@ -464,14 +539,15 @@ fn full_paths(command: &str, mut args: Value) -> Value {
     args
 }
 
-/// Connect to the Plays answering at `path`; with none answering, start
-/// one with `start`, if given, and wait for it to answer, for at most
-/// `START_WAIT`.
+/// Connect to the Plays answering at `path`, waiting by `clock`; with
+/// none answering, start one with `start`, if given, and wait for it to
+/// answer, for at most `START_WAIT`.
 pub fn connect_or_start(
     path: &Path,
     start: Option<&dyn Fn() -> io::Result<()>>,
+    clock: &Clock,
 ) -> Result<Client, Failure> {
-    let err = match Client::connect(path) {
+    let err = match Client::connect_by(path, clock.clone()) {
         Ok(client) => return Ok(client),
         Err(err) => err,
     };
@@ -479,12 +555,12 @@ pub fn connect_or_start(
         return Err(err.into());
     };
     start()?;
-    let started = Instant::now();
+    let until = clock.after(START_WAIT);
     loop {
-        thread::sleep(START_POLL);
-        match Client::connect(path) {
+        clock.sleep(START_POLL);
+        match Client::connect_by(path, clock.clone()) {
             Ok(client) => return Ok(client),
-            Err(err) if started.elapsed() >= START_WAIT => return Err(err.into()),
+            Err(err) if clock.now() >= until => return Err(err.into()),
             Err(_) => {}
         }
     }

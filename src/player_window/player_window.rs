@@ -142,6 +142,10 @@ pub struct PlayerWindow {
     opened: Option<EntityId>,
     /// When each block was last clicked or put in front from the keyboard.
     block_history: FocusHistory<EntityId>,
+    /// When each block was last put in front, or opened or moved in: the
+    /// one of those left that was last comes in front as the one in front
+    /// closes.
+    close_order: FocusHistory<EntityId>,
     /// Floating above other apps' windows, as last set.
     on_top: bool,
     /// The panels its blocks show over their videos, as those opened in it
@@ -353,6 +357,7 @@ impl PlayerWindow {
             keyboard_focus: false,
             opened: None,
             block_history: FocusHistory::default(),
+            close_order: FocusHistory::default(),
             over_video: cx.global::<Settings>().over_video,
             video_only: false,
             toolbar_shed: Pixels::ZERO,

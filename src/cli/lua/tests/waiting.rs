@@ -1,7 +1,7 @@
 //! `plays.sleep` and `plays.wait`, in scripts run against a Plays of the
 //! test's own: what a wait hears, filtered, and for how long.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::TestAppContext;
 use mlua::Lua;
@@ -10,9 +10,14 @@ use serde_json::{Value, json};
 use super::*;
 use crate::api;
 use crate::api::events::cues;
-use crate::api::socket::tests::serving;
-use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
+use crate::api::socket::clock::Clock;
+use crate::api::socket::tests::{drive, serving};
+use crate::cli::tests::{playing_the_clip, plays, plays_stepping, plays_timed, plays_while, step};
 use crate::testing::wait_until;
+
+/// As far as a test's clock runs on as a script waits: short of how long
+/// an answer may take.
+const SECONDS: Duration = Duration::from_secs(5);
 
 #[test]
 fn a_table_filter_matches_the_fields_it_has_numbers_by_their_values() {
@@ -172,7 +177,7 @@ fn a_wait_hears_the_event_its_filter_matches(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_wait_hears_what_happens_elsewhere_as_it_waits(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-wait-elsewhere", cx);
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &[
@@ -197,14 +202,13 @@ fn a_wait_hears_what_happens_elsewhere_as_it_waits(cx: &mut TestAppContext) {
 fn a_wait_for_where_a_file_is_hears_positions(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("lua-wait-position", cx);
     plays(&mut cx, &path, &["open", "tests/fixtures/clip.mp4"]);
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 1
     });
-    assert!(opened);
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &[
@@ -217,11 +221,7 @@ fn a_wait_for_where_a_file_is_hears_positions(cx: &mut TestAppContext) {
             return heard.block_id == plays.block_id and heard.time ~= nil
             "#,
         ],
-        |cx, _| {
-            cx.executor().advance_clock(Duration::from_millis(100));
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(20));
-        },
+        |cx, _| step(cx),
     );
     assert_eq!((ran.status, ran.out.trim()), (0, "true"), "{ran:?}");
 }
@@ -235,7 +235,7 @@ fn a_wait_for_a_cue_hears_its_block_reach_it_once(cx: &mut TestAppContext) {
             player_window.players()[0].read(cx).id()
         })
         .unwrap();
-    let ran = plays_while(
+    let ran = plays_stepping(
         &mut cx,
         &path,
         &[
@@ -258,8 +258,8 @@ fn a_wait_for_a_cue_hears_its_block_reach_it_once(cx: &mut TestAppContext) {
             // Played once it waits for its cue, so paused and sought first,
             // as slow as the machine is to start it.
             if time == 0 {
-                let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
-                assert!(set, "it set its cue");
+                // It set its cue.
+                drive(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
                 let played = plays(cx, &path, &["do", "block.playback.play"]);
                 assert_eq!(played.status, 0, "{played:?}");
             }
@@ -281,9 +281,15 @@ fn a_wait_for_a_cue_hears_its_block_reach_it_once(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("lua-wait-cue-closed", cx);
-    for (kinds, said) in [
-        ("cue", "the block closed before CUE"),
-        ("{cue, 'window.label_changed'}", "timeout"),
+    // Waiting for more, it hears what comes after: a label of its own,
+    // each time, to be changed to.
+    for (kinds, said, label) in [
+        ("cue", "the block closed before CUE", "label=Den"),
+        (
+            "{cue, 'window.label_changed'}",
+            "window.label_changed",
+            "label=Hall",
+        ),
     ] {
         playing_the_clip(&mut cx, &path, window);
         let id = window
@@ -294,27 +300,18 @@ fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut T
         let code = format!(
             r#"
             local cue = "block." .. plays.block_id .. ".position@100s"
-            local _, why = plays.wait({kinds}, nil, 2)
+            local _, why = plays.wait({kinds}, nil, 60)
             return (why:gsub(cue, "CUE"))
             "#
         );
-        let ran = plays_while(
-            &mut cx,
-            &path,
-            &["--json", "do", "-e", &code],
-            |cx, time| {
-                // Closed once its cue is set, as slow as the machine is to
-                // set it: it listens first, so closed as it listens, the
-                // cue's block may be gone.
-                if time == 0 {
-                    let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
-                    assert!(set, "it set its cue");
-                    plays(cx, &path, &["do", "block.close"]);
-                }
-                cx.run_until_parked();
-                std::thread::sleep(Duration::from_millis(20));
-            },
-        );
+        let ran = plays_while(&mut cx, &path, &["--json", "do", "-e", &code], |cx| {
+            // Closed once its cue is set, as slow as the machine is to set
+            // it: it listens first, so closed as it listens, the cue's
+            // block may be gone.
+            drive(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+            plays(cx, &path, &["do", "block.close"]);
+            plays(cx, &path, &["do", "window.rename", label]);
+        });
         assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
         assert_eq!(ran.json(), json!(said), "{kinds}");
     }
@@ -338,16 +335,14 @@ fn a_wait_says_so_when_plays_goes(cx: &mut TestAppContext) {
             return {none = heard == nil, why = why, again = again}
             "#,
         ],
-        |cx, time| {
-            if time == 0 {
-                let listed = wait_until(cx, |cx| {
-                    let ran = cx.update(api::recorded);
-                    ran.iter()
-                        .any(|invocation| invocation.command == "window.ls")
-                });
-                assert!(listed, "it called, hearing already");
-                cx.quit();
-            }
+        |cx| {
+            // It called, hearing already.
+            drive(cx, |cx| {
+                let ran = cx.update(api::recorded);
+                ran.iter()
+                    .any(|invocation| invocation.command == "window.ls")
+            });
+            cx.quit();
         },
     );
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
@@ -390,10 +385,11 @@ fn a_wait_says_what_it_cant_wait_for(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_script_sleeps_as_long_as_it_says(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-sleep", cx);
-    let began = Instant::now();
-    let ran = plays(&mut cx, &path, &["do", "-e", "plays.sleep(0.3)"]);
+    let clock = Clock::stepped();
+    let args = ["do", "-e", "plays.sleep(0.3)"];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |_| {});
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
-    assert!(began.elapsed() >= Duration::from_millis(300));
+    assert_eq!(clock.stepped_by(), Duration::from_millis(300));
 
     for (code, why) in [
         (
@@ -428,17 +424,15 @@ fn a_wait_or_a_sleep_ends_the_script_as_for_is_up(cx: &mut TestAppContext) {
             print("after")
             "#
         );
-        let began = Instant::now();
-        let ran = plays(&mut cx, &path, &["do", "--for", "0.3", "-e", &code]);
+        let clock = Clock::stepped();
+        let args = ["do", "--for", "0.3", "-e", &code];
+        let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |_| {});
         assert_eq!(
             (ran.status, ran.out.as_str(), ran.err.as_str()),
             (0, "first\nstopped\n", ""),
             "{wait}"
         );
-        let took = began.elapsed();
-        assert!(
-            (Duration::from_millis(300)..Duration::from_secs(10)).contains(&took),
-            "{wait}: {took:?}"
-        );
+        // Up at 0.3 seconds, then its function's sleep.
+        assert_eq!(clock.stepped_by(), Duration::from_millis(310), "{wait}");
     }
 }

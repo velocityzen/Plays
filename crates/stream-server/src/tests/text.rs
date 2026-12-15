@@ -1,12 +1,14 @@
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg::util::color;
 use ffmpeg_safe::Tags;
 use gpui::TestAppContext;
+use network::clock::Clock;
 
 use super::*;
 use crate::layer::Layer;
@@ -335,31 +337,36 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
     let media = Source::File(fixture("clip.mp4"));
     // A big file far away: read past the wait.
     let (go, held) = std::sync::mpsc::channel::<()>();
-    let reading = Reading::read_by(move |_| {
-        held.recv().unwrap();
-        crate::subtitles::read(
-            &subtitles,
-            &media,
-            Arc::new(AtomicBool::new(false)),
-            true,
-            None,
-        )
+    let reading = Reading::timed_by(
+        move |_| {
+            held.recv().unwrap();
+            crate::subtitles::read(
+                &subtitles,
+                &media,
+                Arc::new(AtomicBool::new(false)),
+                true,
+                None,
+            )
+        },
+        Clock::stepped(Instant::now()),
+    );
+    let text = drawn_from(Arc::clone(&reading), &cx);
+    // Its first wait over as it waits.
+    let waiting = std::thread::spawn({
+        let reading = Arc::clone(&reading);
+        move || {
+            reading.waited(1);
+            reading.step(FIRST_CUES);
+        }
     });
-    let text = drawn_from(reading, &cx);
-    let asked = std::time::Instant::now();
     let mut overlay = overlay(&text, 5.0);
-    assert!(asked.elapsed() < FIRST_CUES * 2, "{:?}", asked.elapsed());
+    waiting.join().unwrap();
     let height = SIZE.1 as usize;
     let mut layer = Layer::new(SIZE);
     assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 6.5), 0..height), 0);
     // Its patience spent, it waits no more.
-    let drawing = std::time::Instant::now();
     assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 6.6), 0..height), 0);
-    assert!(
-        drawing.elapsed() < Duration::from_millis(100),
-        "{:?}",
-        drawing.elapsed()
-    );
+    assert_eq!(reading.waits(), 1);
     go.send(()).unwrap();
     text.reading.cues().unwrap();
     assert!(lit(&shown_at(&mut overlay, &mut layer, 7.0), 0..height) > 50);
@@ -386,7 +393,7 @@ fn subtitles_that_couldnt_be_read_arent_drawn_in() {
 fn cues_are_drawn_as_far_as_theyre_read() {
     let cx = TestAppContext::with_native_text();
     let (go, held) = std::sync::mpsc::channel::<()>();
-    let reading = Reading::read_by(move |reading| {
+    let read = move |reading: &Reading| {
         let mut gathered = crate::subtitles::Gathered::handing_on(Some(reading));
         let words = || vec![subtitles::text::parse_plain("Hello there").unwrap()];
         gathered.take((1.0, Some(3.0), words()));
@@ -398,19 +405,21 @@ fn cues_are_drawn_as_far_as_theyre_read() {
         gathered.passed(12.0);
         held.recv().unwrap();
         Ok(gathered.cues())
-    });
+    };
+    // Its time never passing: none waits out its patience, or this would
+    // wait on.
+    let reading = Reading::timed_by(read, Clock::stepped(Instant::now()));
     let text = drawn_from(reading, &cx);
     let mut overlay = overlay(&text, 0.0);
     let height = SIZE.1 as usize;
     let mut layer = Layer::new(SIZE);
-    let drawing = std::time::Instant::now();
     assert!(lit(&shown_at(&mut overlay, &mut layer, 2.0), 0..height) > 50);
     assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 3.5), 0..height), 0);
     assert!(
         lit(&shown_at(&mut overlay, &mut layer, 4.5), 0..height) > 50,
         "showing till the next"
     );
-    assert!(drawing.elapsed() < FIRST_CUES, "{:?}", drawing.elapsed());
+    assert_eq!(overlay.patience, FIRST_CUES, "none spent");
     go.send(()).unwrap();
     assert_eq!(
         lit(&shown_at(&mut overlay, &mut layer, 8.0), 0..height),
@@ -420,27 +429,43 @@ fn cues_are_drawn_as_far_as_theyre_read() {
     go.send(()).unwrap();
 }
 
-/// A frame past what's read waits for it, a while in all.
+/// A frame past what's read waits for it, a while in all: the first
+/// waits its patience out, and those after not at all.
 #[test]
 fn a_frame_past_whats_read_waits_a_while_in_all() {
     let cx = TestAppContext::with_native_text();
     let (go, held) = std::sync::mpsc::channel::<()>();
-    let reading = Reading::read_by(move |reading| {
-        let mut gathered = crate::subtitles::Gathered::handing_on(Some(reading));
-        gathered.passed(2.0);
-        held.recv().unwrap();
-        Ok(gathered.cues())
-    });
-    let text = drawn_from(reading, &cx);
+    let reading = Reading::timed_by(
+        move |reading| {
+            let mut gathered = crate::subtitles::Gathered::handing_on(Some(reading));
+            gathered.passed(2.0);
+            held.recv().unwrap();
+            Ok(gathered.cues())
+        },
+        Clock::stepped(Instant::now()),
+    );
+    let text = drawn_from(Arc::clone(&reading), &cx);
     let mut overlay = overlay(&text, 0.0);
-    overlay.patience = Duration::from_millis(300);
+    let patience = Duration::from_millis(300);
+    overlay.patience = patience;
     let mut layer = Layer::new(SIZE);
-    let drawing = std::time::Instant::now();
+    let before = reading.waits();
+    let stepping = std::thread::spawn({
+        let reading = Arc::clone(&reading);
+        move || {
+            reading.waited(before + 1);
+            reading.step(patience / 2);
+            // Woken with patience left, it waits on.
+            reading.waited(before + 2);
+            reading.step(patience / 2);
+        }
+    });
     for time in [5.0, 6.0, 7.0, 8.0] {
         shown_at(&mut overlay, &mut layer, time);
     }
-    let waited = drawing.elapsed();
-    assert!(waited >= Duration::from_millis(300), "{waited:?}");
-    assert!(waited < Duration::from_millis(900), "{waited:?}");
+    stepping.join().unwrap();
+    assert_eq!(overlay.patience, Duration::ZERO, "spent");
+    assert_eq!(reading.waits(), before + 2, "the frames after waited");
+    assert!(overlay.read.to < 5.0, "{:?}", overlay.read.to);
     go.send(()).unwrap();
 }

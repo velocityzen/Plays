@@ -1,19 +1,24 @@
 //! Files put in `ignore/`.
 
-use std::time::Duration;
-
 use super::Player;
 use crate::media::source::Source;
-use crate::media::tests::{options, wait_until};
+use crate::media::tests::stepped_options;
+use crate::testing::{changed_since, changes};
 
 /// Where the frame `player` shows starts, once it has what it waits for
-/// and no seek is on its way.
+/// and no seek is on its way, or it failed: however long its threads
+/// take, with no deadline.
 fn landed(player: &mut Player) -> Option<f64> {
-    let landed = wait_until(Duration::from_secs(30), || {
+    loop {
+        let seen = changes();
         player.tick();
-        !player.is_buffering() && player.seeking_to().is_none()
-    });
-    assert!(landed, "{:?}", player.error());
+        let landed = !player.is_buffering() && player.seeking_to().is_none();
+        if landed || player.error().is_some() {
+            break;
+        }
+        changed_since(seen);
+    }
+    assert_eq!(player.error(), None);
     player.frame_pts()
 }
 
@@ -24,7 +29,8 @@ fn seeks_to_its_end_show_its_last_frame(name: &str, last: f64) {
     let Some(path) = crate::testing::ignored(name) else {
         return;
     };
-    let mut player = Player::open(Source::File(path), None, options(false, false));
+    let (options, _) = stepped_options(false, false);
+    let mut player = Player::open(Source::File(path), None, options);
     landed(&mut player);
     let end = player.duration().unwrap();
     assert!(last < end, "{last} {end}");

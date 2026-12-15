@@ -5,11 +5,12 @@
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 
+use network::clock::Clock;
 use network::lock;
+use network::sync::{Changing, Watched};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection};
 use serde_json::{Value, json};
@@ -19,8 +20,6 @@ use crate::device::{Device, Record};
 use crate::proto::{CONNECTION, CastMessage, HEARTBEAT, MEDIA, PLATFORM, RECEIVER, kind};
 use crate::session::DEFAULT_MEDIA_RECEIVER;
 
-/// How often its threads look up to see if it's gone.
-const POLL: Duration = Duration::from_millis(20);
 /// Who a message to every sender is for.
 const EVERYONE: &str = "*";
 
@@ -84,6 +83,8 @@ pub struct State {
     went_idle: Option<u64>,
     /// PONGs it had from senders.
     pub pongs: usize,
+    /// How many connections it had have ended.
+    pub ended: usize,
     launched: u64,
     media_sessions: u64,
 }
@@ -164,14 +165,15 @@ impl State {
 
 struct Shared {
     kind: Kind,
-    state: Mutex<State>,
+    /// Its state, which those waiting on it look at again as it changes.
+    state: Watched<State>,
     gone: AtomicBool,
     connections: Mutex<Vec<Arc<Channel>>>,
 }
 
 impl Shared {
-    fn state(&self) -> MutexGuard<'_, State> {
-        lock(&self.state)
+    fn state(&self) -> Changing<'_, State> {
+        self.state.lock()
     }
 
     fn gone(&self) -> bool {
@@ -199,6 +201,8 @@ impl Shared {
 pub struct FakeDevice {
     address: SocketAddr,
     shared: Arc<Shared>,
+    /// What takes connections, till it's gone.
+    listening: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl FakeDevice {
@@ -214,13 +218,10 @@ impl FakeDevice {
             .expect("the fake's certificate");
         let config = Arc::new(config);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for the fake");
-        listener
-            .set_nonblocking(true)
-            .expect("a listener that doesn't block");
         let address = listener.local_addr().expect("the fake's address");
         let shared = Arc::new(Shared {
             kind,
-            state: Mutex::new(State {
+            state: Watched::new(State {
                 received: Vec::new(),
                 app: None,
                 volume: 0.5,
@@ -231,6 +232,7 @@ impl FakeDevice {
                 starting: 0,
                 went_idle: None,
                 pongs: 0,
+                ended: 0,
                 launched: 0,
                 media_sessions: 0,
             }),
@@ -238,19 +240,25 @@ impl FakeDevice {
             connections: Mutex::default(),
         });
         let accepting = Arc::clone(&shared);
-        thread::spawn(move || {
-            while !accepting.gone() {
-                let Ok((tcp, _)) = listener.accept() else {
-                    thread::sleep(POLL);
+        // Woken to see it's gone by a connection of its own.
+        let listening = thread::spawn(move || {
+            for tcp in listener.incoming() {
+                if accepting.gone() {
+                    return;
+                }
+                let Ok(tcp) = tcp else {
                     continue;
                 };
-                let _ = tcp.set_nonblocking(false);
                 let shared = Arc::clone(&accepting);
                 let config = Arc::clone(&config);
                 thread::spawn(move || serve(tcp, config, &shared));
             }
         });
-        Self { address, shared }
+        Self {
+            address,
+            shared,
+            listening: Mutex::new(Some(listening)),
+        }
     }
 
     /// The device as a browser finds it.
@@ -288,21 +296,17 @@ impl FakeDevice {
         Device::from_record(&record).expect("the fake is a device")
     }
 
-    pub fn state(&self) -> MutexGuard<'_, State> {
+    /// Its state, locked: those waiting on it look at it again once it's
+    /// let go of.
+    pub fn state(&self) -> Changing<'_, State> {
         self.shared.state()
     }
 
-    /// Wait up to ten seconds for `done` to be true of its state, as long
-    /// as a slow machine may take.
+    /// Wait for `done` to be true of its state, however long that takes:
+    /// true once it is, for a test to assert.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if done(&self.state()) {
-                return true;
-            }
-            thread::sleep(POLL);
-        }
-        false
+        drop(self.shared.state.wait_until(done));
+        true
     }
 
     /// What it plays comes to its end.
@@ -388,11 +392,19 @@ impl FakeDevice {
         }
     }
 
-    /// Go off the network: every connection closed, and no more taken.
+    /// Go off the network: every connection closed, and no more taken,
+    /// its listener closed once this returns.
     pub fn go_away(&self) {
-        self.shared.gone.store(true, Ordering::Relaxed);
+        if self.shared.gone.swap(true, Ordering::Relaxed) {
+            return;
+        }
         for channel in lock(&self.shared.connections).drain(..) {
             channel.close();
+        }
+        // Wakes the listener to see it's gone.
+        let _ = TcpStream::connect(self.address);
+        if let Some(listening) = lock(&self.listening).take() {
+            let _ = listening.join();
         }
     }
 }
@@ -408,24 +420,16 @@ fn serve(tcp: TcpStream, config: Arc<ServerConfig>, shared: &Shared) {
     let Ok(tls) = ServerConnection::new(config) else {
         return;
     };
-    let Ok((channel, mut incoming)) = Channel::start(tcp, tls.into()) else {
+    let Ok((channel, mut incoming)) = Channel::start(tcp, tls.into(), &Clock::system()) else {
         return;
     };
     let channel = Arc::new(channel);
+    // Closed as it goes away, which ends the reading.
     shared.keep(&channel);
-    let _ = incoming.set_timeout(Some(POLL));
-    loop {
-        match incoming.next() {
-            Ok(Some(message)) => answer(shared, &channel, &message),
-            Ok(None) => break,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) && !shared.gone() => {}
-            Err(_) => break,
-        }
+    while let Ok(Some(message)) = incoming.next() {
+        answer(shared, &channel, &message);
     }
+    shared.state().ended += 1;
 }
 
 fn answer(shared: &Shared, channel: &Channel, message: &CastMessage) {
@@ -582,3 +586,7 @@ fn tracks(ids: &Value) -> Vec<u32> {
         .filter_map(|id| u32::try_from(id.as_u64()?).ok())
         .collect()
 }
+
+#[cfg(test)]
+#[path = "tests/fake.rs"]
+mod tests;

@@ -68,16 +68,9 @@ struct Control {
     /// The playhead it last carried a task out around.
     #[cfg(test)]
     decoded_around: Mutex<Option<Around>>,
-    /// The playhead it has nothing more to do around, while it has none.
-    #[cfg(all(test, target_os = "macos"))]
-    done_around: Mutex<Option<Around>>,
-    /// The change of what's wanted it has nothing more to do for, while
-    /// it waits for the next.
+    /// Where a test holds it as it decodes, before each packet.
     #[cfg(test)]
-    idle_at: Mutex<Option<u64>>,
-    /// Rung as it starts and stops decoding, waits, and ends.
-    #[cfg(test)]
-    news: crate::testing::News,
+    held: Mutex<Option<Arc<crate::testing::Gate>>>,
 }
 
 #[derive(Default)]
@@ -85,6 +78,9 @@ struct Wanted {
     around: Option<Around>,
     /// Counts each change of what's wanted.
     changes: u64,
+    /// The change it waits past, with nothing to do, for tests.
+    #[cfg(test)]
+    idle: Option<u64>,
 }
 
 impl Prefetch {
@@ -106,12 +102,8 @@ impl Prefetch {
             threads: std::sync::atomic::AtomicI32::new(0),
             #[cfg(test)]
             decoded_around: Mutex::new(None),
-            #[cfg(all(test, target_os = "macos"))]
-            done_around: Mutex::new(None),
             #[cfg(test)]
-            idle_at: Mutex::new(None),
-            #[cfg(test)]
-            news: crate::testing::News::default(),
+            held: Mutex::new(None),
         });
         let thread_control = control.clone();
         let spawned = thread::Builder::new()
@@ -119,12 +111,10 @@ impl Prefetch {
             .spawn(move || {
                 tone.follow();
                 filters.follow();
-                #[cfg(test)]
-                let ending = thread_control.clone();
                 Prefetcher::new(source, cache, options, thread_control).run();
                 // Its cache let go of.
                 #[cfg(test)]
-                ending.news.ring();
+                crate::testing::changed();
             });
         if let Err(err) = spawned {
             log::warn!("couldn't start prefetching: {err}");
@@ -161,12 +151,6 @@ impl Prefetch {
         *self.control.decoded_around.lock()
     }
 
-    /// The playhead it has nothing more to do around, while it has none.
-    #[cfg(all(test, target_os = "macos"))]
-    pub fn done_around(&self) -> Option<Around> {
-        *self.control.done_around.lock()
-    }
-
     /// How many threads its decoder decoded on, the last it opened; 0
     /// before any.
     #[cfg(test)]
@@ -174,21 +158,21 @@ impl Prefetch {
         self.control.threads.load(Ordering::Relaxed)
     }
 
-    /// Wait till `done`, looked at again each time its thread starts or
-    /// stops decoding, waits, or ends.
+    /// Whether it has done all there is to do for what's wanted now, and
+    /// waits for that to change.
     #[cfg(test)]
-    pub fn until(&self, done: impl FnMut() -> bool) {
-        self.control.news.until(done);
+    pub fn is_idle(&self) -> bool {
+        let wanted = self.control.wanted.lock();
+        wanted.idle == Some(wanted.changes)
     }
 
-    /// Wait till it has nothing more to do for what's wanted now.
+    /// Hold it as it decodes, before each packet, at the gate given, till
+    /// the test opens it.
     #[cfg(test)]
-    pub fn until_idle(&self) {
-        let control = &self.control;
-        control.news.until(|| {
-            let changes = control.wanted().1;
-            *control.idle_at.lock() == Some(changes)
-        });
+    pub fn hold(&self) -> Arc<crate::testing::Gate> {
+        let gate = Arc::new(crate::testing::Gate::default());
+        *self.control.held.lock() = Some(gate.clone());
+        gate
     }
 }
 
@@ -213,27 +197,28 @@ impl Control {
 
     /// Wait till what's wanted changes from change `seen`, or it stops.
     fn wait_past(&self, seen: u64) {
+        let mut wanted = self.wanted.lock();
         #[cfg(test)]
         {
-            *self.idle_at.lock() = Some(seen);
-            self.news.ring();
+            wanted.idle = Some(seen);
+            crate::testing::changed();
         }
-        let mut wanted = self.wanted.lock();
         while wanted.changes == seen && !self.stopped() {
             self.changed.wait(&mut wanted);
         }
-        drop(wanted);
         #[cfg(test)]
         {
-            *self.idle_at.lock() = None;
+            wanted.idle = None;
         }
     }
 
-    /// Whether it decodes now.
-    fn set_busy(&self, busy: bool) {
-        self.busy.store(busy, Ordering::Relaxed);
-        #[cfg(test)]
-        self.news.ring();
+    /// Wait at the gate a test holds it at, if it does.
+    #[cfg(test)]
+    fn pass_held(&self) {
+        let held = self.held.lock().clone();
+        if let Some(gate) = held {
+            gate.pass();
+        }
     }
 }
 
@@ -396,28 +381,23 @@ impl Prefetcher {
                 };
             }
             let Some(task) = plan.next(&self.cache, &self.tried.gaps) else {
-                #[cfg(all(test, target_os = "macos"))]
-                {
-                    *self.control.done_around.lock() = Some(around);
-                }
                 self.idle(changes);
                 continue;
             };
-            #[cfg(all(test, target_os = "macos"))]
-            {
-                *self.control.done_around.lock() = None;
-            }
             if self.failed == Some(around.stream) || self.open(around).is_err() {
                 self.failed = Some(around.stream);
                 self.idle(changes);
                 continue;
             }
-            self.control.set_busy(true);
+            self.control.busy.store(true, Ordering::Relaxed);
             let went = self.carry_out(task, plan, changes);
-            self.control.set_busy(false);
+            self.control.busy.store(false, Ordering::Relaxed);
             #[cfg(test)]
-            if went != Went::Stopped {
-                *self.control.decoded_around.lock() = Some(around);
+            {
+                if went != Went::Stopped {
+                    *self.control.decoded_around.lock() = Some(around);
+                }
+                crate::testing::changed();
             }
             let refused = self.work.as_ref().and_then(Work::refused);
             if let Some(far) = refused {
@@ -463,6 +443,8 @@ impl Prefetcher {
     /// change from change `seen`.
     fn idle(&mut self, seen: u64) {
         self.work = None;
+        #[cfg(test)]
+        crate::testing::changed();
         self.control.wait_past(seen);
     }
 
@@ -490,6 +472,7 @@ impl Prefetcher {
             self.options.max_short_side,
             self.options.hardware,
             Threading::One,
+            &crate::media::clock::Time::System,
         )?
         .with_layers(info, &streams);
         if decoder.has_layers() {
@@ -526,6 +509,8 @@ impl Prefetcher {
         let control = &*self.control;
         // Another playhead within reach of what's filled lets it go on.
         let gone = |range: Option<(f64, f64)>| {
+            #[cfg(test)]
+            control.pass_held();
             if control.stopped() {
                 return true;
             }

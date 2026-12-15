@@ -18,8 +18,7 @@ fn console_of(
             player_window.open_paths(vec![fixture(file)], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it opens");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
@@ -108,10 +107,9 @@ fn picks_its_tracks_and_adds_files(cx: &mut TestAppContext) {
 
     scroll_to(&mut console, "audio-track-2");
     click(&mut console, "audio-track-2");
-    let switched = testing::wait_until(&mut console, |cx| {
+    testing::wait_until(&mut console, |cx| {
         block.read_with(cx, |block, _| block.picked(TrackKind::Audio)) == Some(2)
     });
-    assert!(switched, "the other sound plays");
     refreshed(&mut console);
     assert!(
         testing::checked(&mut console, "audio-track-2"),
@@ -121,18 +119,16 @@ fn picks_its_tracks_and_adds_files(cx: &mut TestAppContext) {
 
     scroll_to(&mut console, "subtitles-track-2");
     click(&mut console, "subtitles-track-2");
-    let shown = testing::wait_until(&mut console, |cx| {
+    testing::wait_until(&mut console, |cx| {
         block.read_with(cx, |block, _| block.picked(TrackKind::Subtitle)) == Some(2)
     });
-    assert!(shown, "subtitles show");
     scroll_to(&mut console, "subtitles-track-off");
     click(&mut console, "subtitles-track-off");
-    let off = testing::wait_until(&mut console, |cx| {
+    testing::wait_until(&mut console, |cx| {
         block
             .read_with(cx, |block, _| block.picked(TrackKind::Subtitle))
             .is_none()
     });
-    assert!(off, "and hide");
 
     let name = block.read_with(&console, |block, _| block.id().to_string());
     console.update(|_, cx| api::intercept(cx));
@@ -220,10 +216,9 @@ fn moves_the_delays_earlier_later_and_back(cx: &mut TestAppContext) {
 
     scroll_to(&mut console, "subtitles-track-1");
     click(&mut console, "subtitles-track-1");
-    let shown = testing::wait_until(&mut console, |cx| {
+    testing::wait_until(&mut console, |cx| {
         block.read_with(cx, |block, _| block.picked(TrackKind::Subtitle)) == Some(1)
     });
-    assert!(shown);
     refreshed(&mut console);
     console.update(|_, cx| api::recorded(cx));
     scroll_to(&mut console, "subtitles-reset-delay");
@@ -340,10 +335,9 @@ fn resets_subtitles_sped_up_or_slowed_down_with_no_delay(cx: &mut TestAppContext
     let (_, block, mut console) = console_of(cx, "clip-languages.mkv");
     scroll_to(&mut console, "subtitles-track-1");
     click(&mut console, "subtitles-track-1");
-    let shown = testing::wait_until(&mut console, |cx| {
+    testing::wait_until(&mut console, |cx| {
         block.read_with(cx, |block, _| block.picked(TrackKind::Subtitle)) == Some(1)
     });
-    assert!(shown);
     let speed = speeds()
         .into_iter()
         .find(|speed| matches!(speed, Speed::Rates { from: "25", .. }))

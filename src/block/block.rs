@@ -22,6 +22,7 @@ use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
 use crate::id::Id;
 use crate::media::added::Added;
+use crate::media::clock::Time;
 use crate::media::decoder::MediaInfo;
 use crate::media::filtering::SharedFilters;
 use crate::media::fitting::Speed;
@@ -324,6 +325,7 @@ impl Block {
                 filters: filters.clone(),
                 prefetch: true,
                 previews: settings.seek_preview,
+                time: Time::of(cx.background_executor()),
             },
         );
         Self {
@@ -410,6 +412,7 @@ impl Block {
 
     /// Play `sources`, the first of which it plays, one after another;
     /// none for fewer than two.
+    #[cfg(test)]
     pub fn set_playlist(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
         self.playlist = Playlist::new(sources);
         self.playlist_edits += 1;
@@ -657,6 +660,7 @@ impl Block {
             filters: self.filters.clone(),
             prefetch: true,
             previews: settings.seek_preview,
+            time: Time::of(cx.background_executor()),
         }
     }
 

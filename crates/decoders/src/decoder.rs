@@ -6,6 +6,7 @@
 //! keyframe, which refer to pictures it never had. Its frames come out as decoded,
 //! on the GPU or in memory, or all in memory (`receive_in_memory`).
 
+use std::collections::VecDeque;
 use std::ops::Deref;
 
 use anyhow::Result;
@@ -92,8 +93,14 @@ pub struct Decoder {
     leading_before: Option<i64>,
     /// The GPU declined the stream, a size or profile it lacks, which
     /// FFmpeg decodes in software, on the threads for the GPU: opened again
-    /// in software, on its threads there, at the next keyframe.
+    /// in software, on its threads there, at the next keyframe that closes
+    /// off the pictures before it, the frames it holds taken first. Where
+    /// none does, as in an open GOP's stream, it goes on as it is: a new
+    /// decoder would pass over the pictures after the keyframe that refer
+    /// to those before it.
     reopen_due: bool,
+    /// Frames its decoder held as one took its place, given out first.
+    drained: VecDeque<frame::Video>,
     /// Which frames it passes over, kept for a decoder in its place.
     discard: Discard,
     /// A frame on the GPU, before it's copied back.
@@ -127,6 +134,7 @@ impl Decoder {
             starting: true,
             leading_before: None,
             reopen_due: false,
+            drained: VecDeque::new(),
             discard: Discard::Default,
             on_gpu: frame::Video::empty(),
             id: pool::new_id(),
@@ -165,6 +173,7 @@ impl Decoder {
     /// pictures from before the seek.
     pub fn reset(&mut self) {
         self.decoder.flush();
+        self.drained.clear();
         self.stale = self.hardware.is_some() && KEEPS_REFERENCES;
         self.starting = true;
     }
@@ -188,8 +197,9 @@ impl Decoder {
         if self.leading(packet) {
             return;
         }
-        if self.reopen_due && packet.is_key() {
+        if self.reopen_due && packet.is_key() && self.closes(packet) {
             self.reopen_due = false;
+            self.drain();
             self.reopened();
         }
         if self.stale && packet.is_key() {
@@ -224,6 +234,10 @@ impl Decoder {
     /// The next frame it decoded, as decoded, on the GPU or in memory, if
     /// one is ready.
     pub fn receive(&mut self, frame: &mut frame::Video) -> bool {
+        if let Some(drained) = self.drained.pop_front() {
+            *frame = drained;
+            return true;
+        }
         match self.decoder.receive_frame(frame) {
             Ok(()) => {
                 self.errors = 0;
@@ -383,6 +397,29 @@ impl Decoder {
         (self.leading_before)
             .zip(packet.pts())
             .is_some_and(|(keyframe, pts)| pts < keyframe)
+    }
+
+    /// Whether the keyframe `packet` closes off the pictures before it: none
+    /// from it on refers to one before it. Where that can't be told, a
+    /// codec's whose every keyframe starts afresh.
+    fn closes(&self, packet: &Packet) -> bool {
+        match self.keyframes.as_ref() {
+            Some(keyframes) => packet.data().is_some_and(|data| keyframes.closes(data)),
+            None => every_keyframe_afresh(self.parameters.id()),
+        }
+    }
+
+    /// Take every frame its decoder holds, to give out before those of one
+    /// in its place.
+    fn drain(&mut self) {
+        if self.decoder.send_eof().is_err() {
+            return;
+        }
+        let mut frame = frame::Video::empty();
+        while self.decoder.receive_frame(&mut frame).is_ok() {
+            let frame = std::mem::replace(&mut frame, frame::Video::empty());
+            self.drained.push_back(frame);
+        }
     }
 
     /// At the first keyframe after a seek, `packet`: the decoder is kept

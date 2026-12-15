@@ -230,7 +230,7 @@ impl Decoders {
         let Some(Resting { index, pick, .. }) = self.woken(shared) else {
             return Ok(());
         };
-        let decoder = self.reopened(index)?;
+        let decoder = self.reopened(index, shared)?;
         let queue = self.video_queue(&decoder);
         self.video = Some(decoder);
         demuxer.select(TrackKind::Video, queue);
@@ -253,7 +253,7 @@ impl Decoders {
         let Some(resting) = self.woken(shared) else {
             return Ok(());
         };
-        let mut decoder = self.reopened(resting.index)?;
+        let mut decoder = self.reopened(resting.index, shared)?;
         decoder.skip_to = resting.decoded_to;
         let from = resting.decoded_to.unwrap_or(now);
         let queue = self.video_queue(&decoder);
@@ -266,11 +266,13 @@ impl Decoders {
         Ok(())
     }
 
-    /// Track `index`'s video decoder, opened again.
-    fn reopened(&self, index: usize) -> Result<VideoDecoder> {
+    /// Track `index`'s video decoder, opened again, for the player
+    /// `shared` is of.
+    fn reopened(&self, index: usize, shared: &Shared) -> Result<VideoDecoder> {
         let options = self.options;
         let stream = self.stream(index)?;
-        let decoder = VideoDecoder::new(stream, options.max_short_side, options.hardware)?;
+        let (side, hardware) = (options.max_short_side, options.hardware);
+        let decoder = VideoDecoder::timed(stream, side, hardware, shared.time())?;
         Ok(decoder.with_layers(stream, &self.streams))
     }
 
@@ -523,8 +525,8 @@ impl Decoders {
         let mut queue = Some(PacketQueue::new(index, f64::from(stream.time_base)));
         match kind {
             TrackKind::Video => {
-                let options = self.options;
-                let decoder = VideoDecoder::new(stream, options.max_short_side, options.hardware)?
+                let (side, hardware) = (self.options.max_short_side, self.options.hardware);
+                let decoder = VideoDecoder::timed(stream, side, hardware, shared.time())?
                     .with_layers(stream, &self.streams);
                 queue = self.video_queue(&decoder);
                 shared.update_info(|info| {

@@ -2,7 +2,6 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::files::test_folder;
-use crate::testing::News;
 
 /// As much as Plays records by default.
 pub(super) const CAPACITY: u64 = 2 * 1024 * 1024 * 1024;
@@ -53,17 +52,6 @@ fn never() -> bool {
     false
 }
 
-/// A reader's stop, never stopping, rung each time the reader looks at it:
-/// as each read starts, and again as it waits.
-fn asked() -> (Arc<News>, impl Fn() -> bool + Send + 'static) {
-    let news = Arc::new(News::default());
-    let asking = news.clone();
-    (news, move || {
-        asking.ring();
-        false
-    })
-}
-
 /// `millis` in seconds, as a packet's time is.
 fn ms(millis: i64) -> f64 {
     millis as f64 * (1.0 / 1000.0)
@@ -103,6 +91,7 @@ fn a_packet_reads_back_as_it_was_recorded() {
     for packet in &packets {
         assert_eq!(of(&reader.read().unwrap()), of(packet));
     }
+    assert_eq!(recorder.waits(), 0, "each kept already");
 }
 
 #[test]
@@ -362,15 +351,19 @@ fn going_live_goes_to_the_newest_keyframe() {
     assert_eq!(next_time(&mut reader), Some(4500), "from its end");
 }
 
+/// Wait for a read of `recorder`'s recording to wait for more, after
+/// `seen` waits.
+fn waits_past(recorder: &Recorder, seen: u64) {
+    crate::testing::until(|| recorder.waits() > seen);
+}
+
 #[test]
 fn going_live_with_no_keyframe_of_the_stream_waits_for_its_next() {
     let mut recorder = recording("timeshift-live-later", CAPACITY);
-    let (asked, asking) = asked();
-    let mut reader = recorder.reader(asking);
+    let mut reader = recorder.reader(never);
     assert!(recorder.record(&packet(1, 0, true, b"")).unwrap());
     let recording = thread::spawn(move || {
-        // Past the sound's, at the end.
-        asked.until(|| asked.seen() >= 2);
+        waits_past(&recorder, 0);
         assert!(recorder.record(&packet(0, 40, false, b"")).unwrap());
         assert!(recorder.record(&packet(0, 80, true, b"")).unwrap());
         recorder
@@ -384,14 +377,13 @@ fn going_live_with_no_keyframe_of_the_stream_waits_for_its_next() {
 #[test]
 fn a_read_at_the_end_waits_for_more_till_it_ends() {
     let mut recorder = recording("timeshift-wait", CAPACITY);
-    let (asked, asking) = asked();
-    let mut reader = recorder.reader(asking);
+    let mut reader = recorder.reader(never);
     let recording = thread::spawn(move || {
-        // At the end, and at the end again once that's read.
-        asked.until(|| asked.seen() >= 1);
-        let before = asked.seen();
+        waits_past(&recorder, 0);
         assert!(recorder.record(&packet(0, 0, true, b"")).unwrap());
-        asked.until(|| asked.seen() >= before + 2);
+        // Read, the next read waits.
+        let seen = recorder.waits();
+        waits_past(&recorder, seen);
         recorder.end(ffmpeg::Error::Bug);
     });
     assert_eq!(next_time(&mut reader), Some(0));
@@ -421,22 +413,19 @@ fn a_read_gives_up_as_it_is_told_to() {
     stop.store(false, Ordering::Relaxed);
     assert_eq!(next_time(&mut reader), Some(0), "it was kept");
     let stop = Arc::new(AtomicBool::new(false));
-    let asked = Arc::new(News::default());
     let mut waiting = {
-        let (stop, asked) = (stop.clone(), asked.clone());
-        recorder.reader(move || {
-            asked.ring();
-            stop.load(Ordering::Relaxed)
-        })
+        let stop = stop.clone();
+        recorder.reader(move || stop.load(Ordering::Relaxed))
     };
-    let stopping = thread::spawn(move || {
-        // The second read, at the end, under way.
-        asked.until(|| asked.seen() >= 2);
-        stop.store(true, Ordering::Relaxed);
-    });
     waiting.read().unwrap();
-    assert_eq!(waiting.read().err(), Some(ffmpeg::Error::Exit), "waiting");
-    stopping.join().unwrap();
+    let seen = recorder.waits();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            waits_past(&recorder, seen);
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(waiting.read().err(), Some(ffmpeg::Error::Exit), "waiting");
+    });
 }
 
 /// The stream made for the engine's tests, as a demuxer opens it, and its

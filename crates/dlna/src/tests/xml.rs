@@ -38,6 +38,19 @@ fn xml_inside_xml_comes_out_to_be_read_again() {
 }
 
 #[test]
+fn line_breaks_read_as_line_feeds_in_text_and_cdata_but_a_reference_stays() {
+    let root = Element::parse(
+        "<a><b>x\r\ny\rz</b><c><![CDATA[x\r\ny\rz]]></c><d>x&#13;\ny</d>\
+             <e><![CDATA[x\ny]]></e></a>",
+    )
+    .unwrap();
+    assert_eq!(root.child_text("b"), Some("x\ny\nz"));
+    assert_eq!(root.child_text("c"), Some("x\ny\nz"));
+    assert_eq!(root.child_text("d"), Some("x\r\ny"));
+    assert_eq!(root.child_text("e"), Some("x\ny"));
+}
+
+#[test]
 fn broken_documents_are_errors() {
     assert!(Element::parse("").is_err());
     assert!(Element::parse("<a><b></a>").is_err());

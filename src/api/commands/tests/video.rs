@@ -25,14 +25,13 @@ fn opened(
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    let known = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         let blocks = blocks(cx);
         blocks.len() == files.len()
             && blocks
                 .iter()
                 .all(|block| block.read_with(cx, |view, _| view.player().is_known()))
     });
-    assert!(known, "{files:?} open");
     blocks(cx)
 }
 

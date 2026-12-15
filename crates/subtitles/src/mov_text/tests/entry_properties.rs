@@ -1,5 +1,5 @@
 use hegel::TestCase;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 
 use super::*;
 use crate::testing::mp4_box;
@@ -7,7 +7,7 @@ use crate::testing::mp4_box;
 /// An entry's fields as they're written, and what's read of them: its
 /// display flags, justification across and down, background, text box,
 /// default style and fonts.
-type Written = (u32, [i8; 2], u32, [i16; 4], Style, Vec<(u16, String)>);
+type Written = (u32, [i8; 2], u32, [i16; 4], Style, Vec<(u16, Vec<u8>)>);
 
 #[hegel::composite]
 fn written(tc: &TestCase) -> Written {
@@ -19,10 +19,12 @@ fn written(tc: &TestCase) -> Written {
         size: tc.draw(gs::integers::<u8>()),
         color: tc.draw(gs::integers::<u32>()),
     };
-    let font = hegel::tuples!(
-        gs::integers::<u16>(),
-        gs::from_regex(r"[A-Za-z0-9 ]{0,20}").fullmatch(true)
+    // A name of any letters, or any bytes, UTF-8 or not.
+    let name = hegel::one_of!(
+        gs::text().max_size(60).map(String::into_bytes),
+        gs::binary().max_size(255)
     );
+    let font = hegel::tuples!(gs::integers::<u16>(), name);
     (
         tc.draw(gs::integers::<u32>()),
         [tc.draw(gs::integers::<i8>()), tc.draw(gs::integers::<i8>())],
@@ -40,7 +42,7 @@ fn fields((flags, justified, background, text_box, style, fonts): &Written) -> V
         .iter()
         .flat_map(|(id, name)| {
             let length = u8::try_from(name.len()).unwrap();
-            [&id.to_be_bytes()[..], &[length], name.as_bytes()].concat()
+            [&id.to_be_bytes()[..], &[length], name].concat()
         })
         .collect();
     let count = u16::try_from(fonts.len()).unwrap().to_be_bytes();
@@ -82,6 +84,11 @@ fn an_entrys_fields_read_back_as_written(tc: TestCase) {
         .fonts
         .iter()
         .map(|(id, name)| (*id, name.to_string()))
+        .collect();
+    // Bytes that aren't UTF-8 replaced.
+    let fonts: Vec<(u16, String)> = fonts
+        .iter()
+        .map(|(id, name)| (*id, String::from_utf8_lossy(name).into_owned()))
         .collect();
     assert_eq!(read, fonts);
     for (id, name) in &fonts {
@@ -131,7 +138,17 @@ fn a_placed_box_is_on_its_picture_its_text_lined_up_in_it(tc: TestCase) {
     ));
     let from = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(60.0));
     let delay = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(60.0));
-    let Some((cue_box, placed)) = entry.placed(text_box, (length, from, delay)) else {
+    let placed = entry.placed(text_box, (length, from, delay));
+    // In its box, or where that's empty its region; none where both are.
+    let [box_top, box_left, box_bottom, box_right] = text_box;
+    let [.., wide, high] = entry.frame.unwrap().region;
+    assert_eq!(
+        placed.is_some(),
+        box_right > box_left && box_bottom > box_top || wide > 0.0 && high > 0.0,
+        "{text_box:?} in {:?}",
+        entry.frame
+    );
+    let Some((cue_box, placed)) = placed else {
         return;
     };
     let [left, top, right, bottom] = placed.rect;

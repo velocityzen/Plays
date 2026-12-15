@@ -34,7 +34,10 @@ const DRAWING_QOS: isize = 0x21;
 /// A window's video layers.
 pub(crate) struct VideoLayers {
     state: Arc<Mutex<State>>,
-    /// The view they're in, under the window's, once there are any.
+    /// The view they're in, under the window's, once there are any: held
+    /// here as well as by the window's content view, which lets go of it
+    /// first as the window closes, before the window's state goes and
+    /// these with it.
     view: Option<id>,
     /// What draws each one's frames as they're due, and the display it
     /// follows, while there are any and the window shows.
@@ -270,6 +273,7 @@ impl Drop for VideoLayers {
         if let Some(view) = self.view.take() {
             unsafe {
                 let _: () = msg_send![view, removeFromSuperview];
+                let _: () = msg_send![view, release];
             }
         }
     }
@@ -427,7 +431,8 @@ fn present(
 
 /// The view the layers go in, filling `content_view`, over `blurred_view`,
 /// the window's own blur, if it has one, under all else: what's behind the
-/// window is blurred over it where there's a hole for that.
+/// window is blurred over it where there's a hole for that. The caller
+/// holds it too, and releases it.
 unsafe fn new_view(content_view: id, blurred_view: Option<id>) -> id {
     unsafe {
         let view: id = msg_send![class!(NSView), alloc];
@@ -445,7 +450,6 @@ unsafe fn new_view(content_view: id, blurred_view: Option<id>) -> id {
             positioned: ordering
             relativeTo: relative_to
         ];
-        let _: () = msg_send![view, release];
         view
     }
 }

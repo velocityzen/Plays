@@ -5,13 +5,16 @@ use super::*;
 
 #[hegel::test]
 fn a_length_as_matroska_tags_it_reads_back(tc: TestCase) {
-    let hours = tc.draw(gs::integers::<u32>().max_value(999));
+    let hours = tc.draw(gs::integers::<u32>());
     let minutes = tc.draw(gs::integers::<u32>().max_value(59));
     let seconds = tc.draw(gs::floats::<f64>().min_value(0.0).max_value_exclusive(60.0));
     let text = format!("{hours:02}:{minutes:02}:{seconds:012.9}");
     let read = length_in_seconds(&text).unwrap();
     let length = f64::from(hours) * 3600.0 + f64::from(minutes) * 60.0 + seconds;
-    assert!((read - length).abs() < 1e-6, "{text} read as {read}");
+    // The seconds written to a nanosecond, and the sum's rounding, a few
+    // ulps of the length.
+    let tolerance = 1e-9 + 4.0 * f64::EPSILON * length;
+    assert!((read - length).abs() <= tolerance, "{text} read as {read}");
 }
 
 /// What a length tag might say: hours, minutes and seconds of any number,

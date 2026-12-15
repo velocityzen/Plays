@@ -1,7 +1,10 @@
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
+use std::thread;
+
+use gpui::TestAppContext;
+use stream_server::Profile;
 
 use super::*;
-use stream_server::Profile;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
@@ -95,11 +98,9 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
     // As heard at the end.
     worker.state = State::Ended;
 
-    let (commands, received) = mpsc::channel();
-    commands.send(Command::Seek(1.0)).unwrap();
-    commands.send(Command::Play).unwrap();
-    drop(commands);
-    worker.serve(received);
+    let round = worker.serve_once(vec![Command::Seek(1.0), Command::Play], Instant::now());
+    assert_eq!(round, Round::Going);
+    worker.stop();
     let calls = fake.screen(&device).lock().calls.clone();
     assert!(matches!(calls[0], Call::Load(_)), "{calls:?}");
     assert_eq!(calls[1..], [Call::Seek(1.0), Call::Play, Call::Stop]);
@@ -112,17 +113,14 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     let heard = |position: f64, duration: Option<f64>| {
-        let (worker, shared) = worker(&fake, &device);
+        let (mut worker, shared) = worker(&fake, &device);
         fake.screen(&device).lock().status = Status {
             state: State::Paused,
             position,
             at: None,
             duration,
         };
-        let (commands, received) = mpsc::channel();
-        commands.send(Command::Pause).unwrap();
-        drop(commands);
-        worker.serve(received);
+        worker.serve_once(vec![Command::Pause], Instant::now());
         let (status, _) = shared.lock().status.expect("the device heard");
         (status.position, status.duration)
     };
@@ -134,8 +132,8 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
     assert_eq!(heard(1e19, Some(-5.0)), (0.0, None));
 }
 
-/// The clip cast to `device`, as the link's thread casts it, and what the
-/// thread tells the block.
+/// The clip cast to `device`, as the link's task casts it, and what the
+/// task tells the block.
 pub(super) fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {
     let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
     let shared = connecting();
@@ -149,7 +147,7 @@ pub(super) fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<S
     (worker.unwrap(), shared)
 }
 
-/// What the link's thread tells the block, as it starts.
+/// What the link's task tells the block, as it starts.
 fn connecting() -> Arc<Mutex<Shared>> {
     Arc::new(Mutex::new(Shared {
         phase: Phase::Connecting,
@@ -195,80 +193,182 @@ fn request() -> Request {
     }
 }
 
-/// A device's name, which whoever runs it picks, can have a NUL, which a
-/// thread's name can't: it's cast to all the same.
-#[test]
-fn a_device_whose_name_has_a_nul_is_cast_to() {
+/// A stream server for this computer's fake devices.
+fn served() -> Arc<Server> {
+    Arc::new(Server::on(SocketAddr::from(([127, 0, 0, 1], 0))))
+}
+
+/// A link casting the clip to `device`, its task on the test's executor,
+/// which runs it as the test runs what's ready, by the test's time.
+fn linked(cx: &TestAppContext, fake: &FakeTarget, device: &Device, server: &Arc<Server>) -> Link {
+    let (target, server) = (Arc::new(fake.clone()), Arc::clone(server));
+    Link::start(target, device.clone(), server, request(), &cx.executor())
+}
+
+/// What `device` was told, in order.
+fn calls(fake: &FakeTarget, device: &Device) -> Vec<Call> {
+    fake.screen(device).lock().calls.clone()
+}
+
+/// The link does what it's told as it's told, with no time gone by. It
+/// asks the device what it's doing each poll of the test's time, and moves
+/// it on, playing, by that time since it was heard: here, when asked.
+#[gpui::test]
+fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
-    let device = fake.add("TV\0\u{1}", Shows::Video);
-    let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
-    let link = Link::start(
-        Arc::new(fake.clone()),
-        device.clone(),
-        Arc::new(server),
-        request(),
+    let device = fake.add("TV", Shows::Video);
+    let mut link = linked(cx, &fake, &device, &served());
+    cx.run_until_parked();
+    assert_eq!(loaded_from(&fake, &device), [0.0]);
+    link.seek(0.25);
+    cx.run_until_parked();
+    assert_eq!(calls(&fake, &device).last(), Some(&Call::Seek(0.25)));
+    assert_eq!(link.position(), 0.25);
+
+    // The clip is 2 s long.
+    fake.screen(&device).lock().status.position = 0.5;
+    cx.run_until_parked();
+    assert_eq!(link.position(), 0.25, "not asked before the poll");
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert!(link.is_moving());
+    assert_eq!(link.position(), 0.5);
+    cx.executor().advance_clock(STATUS_POLL / 2);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 0.75, "moved on till the next poll");
+
+    cx.executor().block_test(link.stop().expect("its task"));
+    assert_eq!(calls(&fake, &device).last(), Some(&Call::Stop));
+}
+
+/// When a device says it heard where it was, by the system's time, is as
+/// long ago on the test's time, the first time it says so; said again, it
+/// stays where it was, however late; said for later than now, it's now.
+#[test]
+fn when_a_device_heard_is_as_long_ago_on_the_tests_time() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut worker, _) = worker(&fake, &device);
+    let now = Instant::now() + Duration::from_secs(3600);
+    let heard = Instant::now();
+    let on_test = worker.on_test_time(heard, now);
+    assert!(on_test <= now, "later than now");
+    let later = now + Duration::from_secs(5);
+    assert_eq!(worker.on_test_time(heard, later), on_test, "moved");
+    let ahead = Instant::now() + Duration::from_secs(7200);
+    assert_eq!(worker.on_test_time(ahead, later), later);
+}
+
+/// What the block asks between two rounds is done in one: seeks in a row
+/// as the last of them.
+#[gpui::test]
+fn what_is_asked_between_rounds_is_done_in_one(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let mut link = linked(cx, &fake, &device, &served());
+    // Within the clip's 2 s.
+    for time in [0.5, 1.0, 1.5] {
+        link.seek(time);
+    }
+    link.pause();
+    cx.run_until_parked();
+    let told = &calls(&fake, &device)[1..];
+    assert_eq!(told, [Call::Seek(1.5), Call::Pause]);
+    assert_eq!(link.position(), 1.5);
+    assert!(!link.is_playing());
+}
+
+/// A device that goes away ends the cast at the next poll, which is the
+/// last: it's asked nothing more, nor stopped, and its cast is no longer
+/// served.
+#[gpui::test]
+fn a_device_gone_ends_the_cast_at_the_next_poll(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let server = served();
+    let link = linked(cx, &fake, &device, &server);
+    cx.run_until_parked();
+    assert!(
+        matches!(link.phase(), Phase::On { .. }),
+        "{:?}",
+        link.phase()
     );
-    let loaded = || {
-        let screen = fake.screen(&device);
-        let calls = &screen.lock().calls;
-        calls.iter().any(|call| matches!(call, Call::Load(_)))
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !loaded() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(loaded(), "{:?}", link.phase());
-    if let Some(thread) = link.stop() {
-        thread.join().unwrap();
-    }
+    fake.screen(&device).lock().gone = true;
+    cx.run_until_parked();
+    assert!(
+        matches!(link.phase(), Phase::On { .. }),
+        "not before the poll"
+    );
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert_eq!(link.phase(), Phase::Over(Error::Gone));
+    assert!(server.casts().is_empty(), "still served");
+
+    fake.screen(&device).lock().gone = false;
+    let told = calls(&fake, &device);
+    cx.executor().block_test(link.stop().expect("its task"));
+    assert_eq!(calls(&fake, &device), told, "told more once gone");
 }
 
 /// The stream server listens while a link casts from it, and stops once
 /// the link is let go of.
-#[test]
-fn the_stream_server_listens_only_while_a_link_casts() {
+#[gpui::test]
+fn the_stream_server_listens_only_while_a_link_casts(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = Arc::new(Server::on(SocketAddr::from(([127, 0, 0, 1], 0))));
+    let server = served();
     assert_eq!(server.listening(), [], "before the link");
-    let link = Link::start(
-        Arc::new(fake.clone()),
-        device.clone(),
-        Arc::clone(&server),
-        request(),
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while loaded_from(&fake, &device).is_empty() {
-        assert!(std::time::Instant::now() < deadline, "{:?}", link.phase());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let link = linked(cx, &fake, &device, &server);
+    cx.run_until_parked();
+    assert_eq!(loaded_from(&fake, &device), [0.0]);
     assert!(!server.listening().is_empty(), "while it casts");
-    link.stop().unwrap().join().unwrap();
+    cx.executor().block_test(link.stop().expect("its task"));
     assert_eq!(server.listening(), [], "once it's let go of");
 }
 
-/// Media far away read to cast it isn't read on once the link goes.
+/// A link let go of before its task has made its cast has the device play
+/// nothing, and serves nothing.
+#[gpui::test]
+fn a_link_let_go_of_before_its_cast_is_made_has_the_device_play_nothing(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let server = served();
+    drop(linked(cx, &fake, &device, &server));
+    cx.run_until_parked();
+    assert!(loaded_from(&fake, &device).is_empty(), "told to play it");
+    assert!(server.casts().is_empty(), "served");
+    assert_eq!(server.listening(), []);
+}
+
+/// Media far away, read to cast it, isn't read on once the link goes: it
+/// was told to stop, and didn't give up on its own.
 #[test]
 fn a_link_let_go_of_while_its_media_is_read_stops_reading_it() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
     // A host that takes the request and sends nothing back.
-    let host = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let host = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
     let request = Request {
         source: Source::Stream { url, live: false },
         ..request()
     };
-    let link = Link::start(Arc::new(fake), device, Arc::new(server), request);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let reading = {
+        let served = (served(), Arc::clone(&cancel));
+        thread::spawn(
+            move || match Worker::made(&fake, &device, served, request, connecting()) {
+                Ok(_) => panic!("made with nothing read"),
+                Err(err) => err,
+            },
+        )
+    };
     let _held = host.accept().unwrap();
-    let thread = link.stop().unwrap();
-    let let_go = std::time::Instant::now();
-    while !thread.is_finished() {
-        assert!(let_go.elapsed().as_secs() < 5, "reads on");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    thread.join().unwrap();
+    cancel.store(true, Ordering::Relaxed);
+    let Error::Failed(why) = reading.join().unwrap() else {
+        panic!("not a failure")
+    };
+    assert!(why.contains("Immediate exit requested"), "{why}");
 }
 
 /// Where each time `device` was told to load the media had it start.

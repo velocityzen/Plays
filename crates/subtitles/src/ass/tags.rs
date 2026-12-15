@@ -55,6 +55,14 @@ fn float(arg: &str) -> f32 {
     double(arg).clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
 }
 
+/// A point's number, as libass reads a tag's, no further than an i32
+/// goes, as libass reads a rectangle's and a drawing's: a point further
+/// is off any picture all the same, and one near the most an f32 holds
+/// would be past it once scaled to the picture.
+fn coordinate(arg: &str) -> f32 {
+    double(arg).clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as f32
+}
+
 /// A number as libass reads a tag's, as a double.
 fn double(arg: &str) -> f64 {
     let arg = arg.trim_start();
@@ -687,6 +695,13 @@ pub fn parse_ass(source: &str) -> Option<Text> {
     parse(source, None)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many bytes lines have been looked through for the `}` that
+    /// closes a brace.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Tagged {
     /// `source`, a line of `script` if it has one, in `style`; a banner
     /// wraps only at line breaks, unless its `\q` says otherwise.
@@ -714,7 +729,10 @@ impl Tagged {
         let mut closes = true;
         while let Some(c) = rest.chars().next() {
             if c == '{' && closes {
-                if let Some(close) = rest.find('}') {
+                let close = rest.find('}');
+                #[cfg(test)]
+                LOOKED.with(|looked| looked.set(looked.get() + close.unwrap_or(rest.len())));
+                if let Some(close) = close {
                     for (name, value) in tags(&rest[1..close]) {
                         line.tag(script, style, &mut pen, (name, value));
                     }
@@ -1231,7 +1249,7 @@ fn aligned(style: &Style, name: &str, arg: Option<&str>) -> u8 {
 /// `(x,y)`.
 fn point(args: Args) -> Option<(f32, f32)> {
     match args.all() {
-        (2, [x, y, ..]) => Some((float(x), float(y))),
+        (2, [x, y, ..]) => Some((coordinate(x), coordinate(y))),
         _ => None,
     }
 }
@@ -1248,8 +1266,8 @@ fn moving(args: Args) -> Option<Position> {
         _ => return None,
     };
     Some(Position::Moving {
-        from: (float(x1), float(y1)),
-        to: (float(x2), float(y2)),
+        from: (coordinate(x1), coordinate(y1)),
+        to: (coordinate(x2), coordinate(y2)),
         times,
     })
 }
@@ -1306,8 +1324,10 @@ fn change(name: &str, args: Args) -> Option<Change> {
         "frx" => Change::Turn(0, number),
         "fry" => Change::Turn(1, number),
         "frz" | "fr" => Change::Turn(2, number),
-        "fax" => Change::Slant(0, number),
-        "fay" => Change::Slant(1, number),
+        // A thousand at most either way, as a stretch is: slanted
+        // further, a line is as flat.
+        "fax" => Change::Slant(0, number.map(|slant| slant.clamp(-1e3, 1e3))),
+        "fay" => Change::Slant(1, number.map(|slant| slant.clamp(-1e3, 1e3))),
         "shad" => Change::Shadow(Axes::Both, number),
         "xshad" => Change::Shadow(Axes::Across, number),
         "yshad" => Change::Shadow(Axes::Down, number),

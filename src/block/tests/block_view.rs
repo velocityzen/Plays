@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point,
@@ -60,8 +60,7 @@ fn playing(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it plays");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     (window, cx)
 }
@@ -212,8 +211,7 @@ fn only_the_block_the_mouse_is_over_shows_its_bars(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
-    assert!(started, "both play");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     let views = (window.view())
         .read_with(&cx, |view, _| view.views())
@@ -280,8 +278,7 @@ fn a_new_file_takes_the_tracks_menu_away_at_once(cx: &mut TestAppContext) {
     block.update(&mut cx, |block, cx| {
         block.play_instead(fixture("clip.mp4"), cx)
     });
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "the new file plays");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     assert!(shows(&mut cx, "tracks"), "its controls");
     assert!(!shows(&mut cx, "track-0"), "the old file's tracks gone");
 }
@@ -322,10 +319,17 @@ fn drawn_for_frames(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> boo
 }
 
 /// Draw the frames its window asks for till `view` isn't drawn for three
-/// running: whether it comes to rest.
+/// running: whether it comes to rest in 500. Each is drawn once its
+/// player has the frame due, however long its decoder takes.
 fn rests(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> bool {
+    let block = view.read_with(cx, |view, _| view.block.clone());
     let mut still = 0;
     for _ in 0..500 {
+        testing::until(|| {
+            block.read_with(cx, |block, _| {
+                block.player().has_what_is_due(Duration::ZERO)
+            })
+        });
         let before = view.read_with(cx, |view, _| view.renders);
         cx.update(|window, cx| window.run_next_frame(cx));
         cx.run_until_parked();
@@ -442,8 +446,8 @@ fn a_seek_wakes_a_paused_blocks_window_standing_still_till_its_frame_shows(
 
     // It steps on, the decoder taking what time it takes, till the frame
     // there is drawn; then stands still.
-    let start = Instant::now();
     loop {
+        let seen = testing::changes();
         cx.executor().advance_clock(Duration::from_millis(8));
         let idle = cx.simulate_step();
         let shown = block.read_with(&cx, |block, _| block.player().frame_pts());
@@ -452,11 +456,13 @@ fn a_seek_wakes_a_paused_blocks_window_standing_still_till_its_frame_shows(
             assert!(landed, "stood still at {shown:?}, not 1.2");
             break;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "never stood still"
-        );
-        std::thread::sleep(Duration::from_millis(2));
+        // The next step once the decoder has the frame.
+        let decoded = block.read_with(&cx, |block, _| {
+            block.player().has_what_is_due(Duration::ZERO)
+        });
+        if !decoded {
+            testing::changed_since(seen);
+        }
     }
 }
 
@@ -468,15 +474,22 @@ fn the_pointer_reaching_a_paused_blocks_controls_wakes_its_decoder_resting(
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
+    let rest = Duration::from_millis(200);
     block.read_with(&cx, |block, _| {
-        (block.player()).rest_after(Duration::from_millis(200), Duration::from_secs(60))
+        (block.player()).rest_after(rest, Duration::from_secs(60))
     });
     pause(window, &mut cx);
     let resting = |cx: &mut TestAppContext| {
         testing::tick(window, cx);
         block.read_with(cx, |block, _| block.player().is_resting())
     };
-    assert!(testing::wait_until(&mut cx, resting), "never rested");
+    // Its decoder looking at the time each step.
+    let rested = (0..5).any(|_| {
+        testing::step_clock(&mut cx, rest);
+        block.read_with(&cx, |block, _| block.player().decoder_looked_again());
+        resting(&mut cx)
+    });
+    assert!(rested, "never rested");
     let shown = block.read_with(&cx, |block, _| block.player().frame_pts());
 
     // Over the picture, its bars come in: it rests still.
@@ -485,8 +498,7 @@ fn the_pointer_reaching_a_paused_blocks_controls_wakes_its_decoder_resting(
     assert!(resting(&mut cx), "woken off the controls");
     // Onto the seek bar, it wakes, the same frame shown.
     testing::hover(&mut cx, "seek");
-    let woke = testing::wait_until(&mut cx, |cx| !resting(cx));
-    assert!(woke, "never woke");
+    testing::wait_until(&mut cx, |cx| !resting(cx));
     let now = block.read_with(&cx, |block, _| block.player().frame_pts());
     assert_eq!(now, shown);
 }
@@ -499,8 +511,7 @@ fn a_blocks_bars_are_drawn_only_while_they_can_show_playing_or_paused(cx: &mut T
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    assert!(started, "it plays");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let middle = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
 
     move_to(&mut cx, middle);
@@ -658,8 +669,7 @@ fn a_click_bringing_a_block_in_front_leaves_its_bars_till_the_mouse_rests_or_cli
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
-    assert!(started, "both play");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     let in_front = |cx: &VisualTestContext| {
         window
@@ -763,13 +773,11 @@ fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
             })
             .unwrap()
     };
-    let start = Instant::now();
-    let mut stalled = false;
-    while !stalled && start.elapsed() < Duration::from_secs(20) {
-        std::thread::sleep(Duration::from_millis(20));
-        stalled = says(&mut cx) && played(&cx);
+    // It plays till the server stops, then says so, the app's clock moving
+    // on once it has what's due, as long as that takes.
+    while !(says(&mut cx) && played(&cx)) {
+        testing::step_clock(&mut cx, testing::STEP);
     }
-    assert!(stalled, "it plays till the server stops, then says so");
 
     pause(window, &mut cx);
     assert!(!says(&mut cx), "paused, it waits for nothing");
@@ -781,8 +789,11 @@ fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
     assert!(!says(&mut cx), "nor stepping a frame on");
     run(&mut cx, "block.playback.previous_frame");
     assert!(!says(&mut cx), "or back");
+    // Playing, it waits again, once it has played what came.
     run(&mut cx, "block.playback.play");
-    assert!(says(&mut cx), "playing, it waits again");
+    while !says(&mut cx) {
+        testing::step_clock(&mut cx, testing::STEP);
+    }
 }
 
 /// Two copies of tone.m4a in a folder of their own, a picture beside them
@@ -818,23 +829,22 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
         })
         .unwrap();
     // No circle for none shows while its cover is looked for.
-    let start = Instant::now();
-    let block = loop {
-        cx.run_until_parked();
-        let blocks = window
-            .read_with(&cx, |player_window, _| player_window.players())
-            .unwrap();
-        assert!(!shows(&mut cx, "sound-no-cover"), "no circle for none");
-        if let Some(block) = blocks.first()
-            && block.read_with(&cx, |block, _| {
+    let first = |cx: &VisualTestContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
+            .unwrap()
+    };
+    testing::wait_in_window(&mut cx, |cx| {
+        assert!(!shows(cx, "sound-no-cover"), "no circle for none");
+        first(cx).is_some_and(|block| {
+            block.read_with(cx, |block, _| {
                 block.player().is_playing() && block.player().cover().is_some()
             })
-        {
-            break block.clone();
-        }
-        assert!(start.elapsed() < Duration::from_secs(10), "the first plays");
-        std::thread::sleep(Duration::from_millis(2));
-    };
+        })
+    });
+    let block = first(&cx).unwrap();
     assert!(shows(&mut cx, "sound-cover-art"), "its cover");
     mouse_out(&mut cx);
     fade_over(&mut cx, SLOWLY);
@@ -846,10 +856,9 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
         let duration = block.duration().expect("its length");
         block.seek_to(duration - 0.2, cx);
     });
-    let start = Instant::now();
-    loop {
-        cx.executor().advance_clock(Duration::from_millis(16));
-        cx.run_until_parked();
+    let mut next_plays = false;
+    for _ in 0..625 {
+        testing::step_clock(&mut cx, Duration::from_millis(16));
         let (next, known) = block.read_with(&cx, |block, _| {
             let player = block.player();
             let next = block.file().is_some_and(|file| file.ends_with("2.m4a"));
@@ -860,11 +869,11 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
         assert!(shows(&mut cx, "sound-title"), "its tags, not Opening…");
         assert_eq!(drawn(&mut cx), NONE, "the bars");
         if next && known {
+            next_plays = true;
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "the next plays");
-        std::thread::sleep(Duration::from_millis(2));
     }
+    assert!(next_plays, "the next plays, within 10 s of the app's clock");
     shows(&mut cx, "sound-cover-art");
     assert!(
         block.read_with(&cx, |block, _| block.held_cover().is_none()),
@@ -880,8 +889,7 @@ fn the_mouse_brings_a_block_in_front_or_only_a_click_as_settings_say(cx: &mut Te
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
-    assert!(started, "both play");
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
     let in_front = |cx: &VisualTestContext| {
         window
             .read_with(cx, |player_window, _| {

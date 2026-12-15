@@ -48,63 +48,21 @@ const ENCODING_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 /// the cues still showing then.
 const LOOKBACK: f64 = 30.0;
 
-/// For tests: files that take this much longer to open (`Found::track`)
-/// or read (`SubtitleFile::open`), as on a share far away; or that wait
-/// at a gate to, till a test lets them.
+/// For tests: files that a test holds shut (`Found::track`) or unread
+/// (`SubtitleFile::open`) till it lets them be, as on a share far away.
 #[cfg(test)]
 pub(super) mod slow {
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     use crate::testing::Gate;
 
-    pub static TO_OPEN: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
-    pub static TO_READ: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
-    static HELD_OPENING: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
-    static HELD_READING: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+    pub static HELD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+    pub static HELD_UNREAD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
 
-    /// The gate opening `path` waits at from now on, held.
-    pub fn held_opening(path: PathBuf) -> Arc<Gate> {
-        held(&HELD_OPENING, path)
-    }
-
-    /// The gate reading `path` waits at from now on, held.
-    pub fn held_reading(path: PathBuf) -> Arc<Gate> {
-        held(&HELD_READING, path)
-    }
-
-    fn held(files: &Mutex<Vec<(PathBuf, Arc<Gate>)>>, path: PathBuf) -> Arc<Gate> {
-        let gate = Arc::new(Gate::held());
-        files.lock().unwrap().push((path, gate.clone()));
-        gate
-    }
-
-    /// Open `path` as slowly as it's slowed, once it's let.
-    pub fn opening(path: &Path) {
-        wait(&TO_OPEN, &HELD_OPENING, path);
-    }
-
-    /// Read `path` as slowly as it's slowed, once it's let.
-    pub fn reading(path: &Path) {
-        wait(&TO_READ, &HELD_READING, path);
-    }
-
-    fn wait(
-        files: &Mutex<Vec<(PathBuf, Duration)>>,
-        held: &Mutex<Vec<(PathBuf, Arc<Gate>)>>,
-        path: &Path,
-    ) {
-        let slow = files
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(slow, _)| slow == path)
-            .map(|(_, took)| *took);
-        if let Some(took) = slow {
-            std::thread::sleep(took);
-        }
-        let gate = (held.lock().unwrap().iter())
+    /// Wait at the gate a test holds `path` at in `gates`, if it does.
+    pub fn held(gates: &Mutex<Vec<(PathBuf, Arc<Gate>)>>, path: &Path) {
+        let gate = (gates.lock().unwrap().iter())
             .find(|(held, _)| held == path)
             .map(|(_, gate)| gate.clone());
         if let Some(gate) = gate {
@@ -379,7 +337,7 @@ impl Found {
     /// file's text is its one track, in the language it says.
     pub fn tracks(&self) -> Result<Vec<Track>> {
         #[cfg(test)]
-        slow::opening(&self.path);
+        slow::held(&slow::HELD, &self.path);
         if ttml::is_named(&self.path) {
             let bytes = fs::read(&self.path).context("reading it")?;
             let language = ttml::Document::language(&bytes).context("it isn't TTML")?;
@@ -524,7 +482,7 @@ impl SubtitleFile {
         stop: &AtomicBool,
     ) -> Result<(SubtitleDecoder, Self)> {
         #[cfg(test)]
-        slow::reading(path);
+        slow::held(&slow::HELD_UNREAD, path);
         if ttml::is_named(path) {
             return Ok((SubtitleDecoder::given(index), Self::ttml(path)?));
         }

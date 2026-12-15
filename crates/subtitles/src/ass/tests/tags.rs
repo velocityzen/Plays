@@ -484,6 +484,32 @@ fn karaoke_syllables_are_sung_in_turn() {
 }
 
 #[test]
+fn karaoke_lengths_adding_up_past_an_i32_wrap_as_libass_times_do() {
+    let script = script();
+    let source = r"{\k200000000}a{\k200000000}b{\k200000000}c";
+    let text = line(&script, "Default", [0; 3], source);
+    let sung: Vec<(&str, Timed)> = looks(&text)
+        .into_iter()
+        .map(|(part, span)| {
+            let karaoke = span.look.unwrap().syllable();
+            (
+                part,
+                karaoke.map(|karaoke| (karaoke.at, karaoke.length, karaoke.effect)),
+            )
+        })
+        .collect();
+    let switch = KaraokeEffect::Switch;
+    assert_eq!(
+        sung,
+        [
+            ("a", Some((0, 2_000_000_000, switch))),
+            ("b", Some((2_000_000_000, 2_000_000_000, switch))),
+            ("c", Some((-294_967_296, 2_000_000_000, switch))),
+        ]
+    );
+}
+
+#[test]
 fn outlines_and_shadows_are_set_across_and_down_on_their_own() {
     let script = script();
     // The Default style's are 2 wide and 1.5 out.
@@ -687,6 +713,36 @@ fn a_move_goes_from_one_point_to_the_other_as_the_line_shows() {
     for still in [r"{\move(1,2,3,4,5)}x", r"{\pos(1,2)\c&HFF&}x", "x"] {
         assert_eq!(line(&script, "Default", [0; 3], still).timed, None);
     }
+}
+
+#[test]
+fn a_point_is_read_no_further_than_an_i32_goes() {
+    let script = script();
+    let styled = |source| line(&script, "Default", [0; 3], source).styled.unwrap();
+    let (most, least) = (i32::MAX as f32, i32::MIN as f32);
+    assert_eq!(styled(r"{\pos(3e38,-1e39)}x").position, Some((most, least)));
+    assert_eq!(styled(r"{\org(-3e38,5)}x").origin, Some((least, 5.0)));
+    assert_eq!(styled(r"{\pos(2.5,-7e3)}x").position, Some((2.5, -7000.0)));
+    let moving = r"{\move(3e38,0,0,-3e38)}x";
+    assert_eq!(position_at(&script, moving, 0), Some((most, 0.0)));
+    assert_eq!(position_at(&script, moving, 1000), Some((0.0, least)));
+}
+
+#[test]
+fn a_slant_is_a_thousand_at_most_either_way() {
+    let script = script();
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"a{\fax3e38\fay-1e4}b{\fax-2e3\fay999.5}c",
+    );
+    let slants: Vec<[f32; 2]> = text
+        .spans
+        .iter()
+        .map(|span| span.look.unwrap().turn.slant)
+        .collect();
+    assert_eq!(slants, [[0.0; 2], [1000.0, -1000.0], [-1000.0, 999.5]]);
 }
 
 #[test]
@@ -1263,17 +1319,27 @@ fn parses_ass_markup() {
     assert_eq!(parse_ass("{\\i1}a { b {").unwrap().text, "a { b {");
 }
 
+/// How many bytes `work` has lines looked through for a brace's close.
+fn looked_at(work: impl FnOnce()) -> usize {
+    LOOKED.with(|looked| looked.set(0));
+    work();
+    LOOKED.with(std::cell::Cell::get)
+}
+
 #[test]
 fn a_line_of_braces_none_closes_is_read_in_one_go() {
-    // Each looked for a close to the end, a million would take minutes.
-    let braces = "{".repeat(1_000_000);
-    let began = std::time::Instant::now();
-    assert_eq!(parse_ass(&braces).unwrap().text.len(), braces.len());
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
+    // Looked through for a close once, not again for each brace, which for
+    // a million took minutes.
+    let braces = "{".repeat(10_000);
+    let mut read = None;
+    let looked = looked_at(|| read = parse_ass(&braces));
+    assert_eq!(read.unwrap().text.len(), braces.len());
+    assert_eq!(looked, braces.len());
+    // Braces that close are looked through as far as their close, each
+    // byte once at most.
+    let line = r"{\i1}a{\b1}b { c {";
+    let looked = looked_at(|| assert_eq!(parse_ass(line).unwrap().text, "ab { c {"));
+    assert!(looked <= line.len(), "{looked}");
 }
 
 #[test]

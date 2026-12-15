@@ -89,14 +89,15 @@ impl PlayerWindowView {
             }),
         ];
         keep_ticking(window, cx);
+        let now = ui::now(cx);
         Self {
             player_window,
             window: window.window_handle(),
-            graveyard: Graveyard::default(),
+            graveyard: Graveyard::new(cx.background_executor()),
             toolbar: ToolbarView::default(),
             grid: GridView::default(),
-            empty: EmptyView::new(url_form, cx.background_executor().now()),
-            mouse: Mouse::new(window.viewport_size(), cx.background_executor().now()),
+            empty: EmptyView::new(url_form, now),
+            mouse: Mouse::new(window.viewport_size(), now),
             traffic_lights_shown: true,
             see_through: false,
             drop_glow: Fade::default(),

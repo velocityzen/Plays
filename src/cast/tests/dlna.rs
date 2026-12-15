@@ -1,6 +1,10 @@
+use dlna::fake::{FakeRenderer, Kind as Renderer};
 use futures::channel::mpsc::{self, Sender};
+use futures::executor::LocalPool;
+use futures::task::LocalSpawnExt as _;
 
 use super::*;
+use crate::testing;
 
 #[test]
 fn media_starts_at_its_url_from_where_it_is_to_start() {
@@ -28,174 +32,170 @@ fn media_starts_at_its_url_from_where_it_is_to_start() {
     );
 }
 
-/// What `learn` knows, as renderers are found over the channel it's
-/// handed.
-fn learning() -> (Sender<Found>, Arc<Mutex<Known>>) {
-    let (found, finding) = mpsc::channel(64);
-    let known = Arc::new(Mutex::new(Known::default()));
-    let learned = Arc::clone(&known);
-    thread::spawn(move || futures::executor::block_on(learn(finding, &learned)));
-    (found, known)
+/// `learn` on the test's thread, as renderers are found: what it knows,
+/// and those it asks, each on a thread of its own as in the app.
+struct Learning {
+    found: Sender<Found>,
+    known: Arc<Mutex<Known>>,
+    pool: LocalPool,
 }
 
-/// Whether what `learn` knows comes to be `so` within `within`: it takes
-/// what's found on a thread of its own, in its own time.
-fn comes_to(
-    known: &Mutex<Known>,
-    within: std::time::Duration,
-    so: impl Fn(&Known) -> bool,
-) -> bool {
-    let deadline = Instant::now() + within;
-    while Instant::now() < deadline {
-        if so(&known.lock()) {
-            return true;
-        }
-        thread::sleep(std::time::Duration::from_millis(5));
+impl Learning {
+    fn new() -> Self {
+        let (found, finding) = mpsc::channel(64);
+        let known = Arc::new(Mutex::new(Known::default()));
+        let pool = LocalPool::new();
+        let learned = Arc::clone(&known);
+        pool.spawner()
+            .spawn_local(async move { learn(finding, &learned).await })
+            .unwrap();
+        Self { found, known, pool }
     }
-    false
+
+    /// `learn` told of `found`, and done with it.
+    fn find(&mut self, found: Found) {
+        self.found.try_send(found).unwrap();
+        self.pool.run_until_stalled();
+    }
+
+    /// Once `so`, however long those asked take to answer.
+    fn until(&self, so: impl Fn(&Known) -> bool) {
+        testing::until(|| so(&self.known.lock()));
+    }
+
+    fn learned(&self, id: &str) -> bool {
+        self.known.lock().plays.contains_key(id)
+    }
 }
 
-fn learned(known: &Mutex<Known>, id: &str, within: std::time::Duration) -> bool {
-    let deadline = Instant::now() + within;
-    while Instant::now() < deadline {
-        if known.lock().plays.contains_key(id) {
-            return true;
-        }
-        thread::sleep(std::time::Duration::from_millis(10));
+/// Each renderer's answer held: once asked, it's taken and its answer
+/// waits.
+fn holding(renderers: &[&FakeRenderer]) {
+    for renderer in renderers {
+        renderer.state().answers_held = true;
     }
-    false
+}
+
+fn let_go(renderers: &[&FakeRenderer]) {
+    for renderer in renderers {
+        renderer.state().answers_held = false;
+    }
+}
+
+/// Once `renderer` holds its answer to being asked what it plays.
+fn asked_and_held(renderer: &FakeRenderer) {
+    assert!(renderer.wait_for(|state| {
+        state.answers_waiting > 0 && !state.received("GetProtocolInfo").is_empty()
+    }));
 }
 
 #[test]
 fn a_renderer_slow_to_say_what_it_plays_holds_up_no_other() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
-    let holds = std::time::Duration::from_secs(5);
     let tv = FakeRenderer::start(Renderer::Tv);
-    tv.state().answer_after = holds;
     let speaker = FakeRenderer::start(Renderer::Speaker);
-    // Described once, before it's asked: a fake answers one at a time, so
-    // describing it while it holds its answer would wait as long.
     let (slow, quick) = (tv.device(), speaker.device());
-    let (mut found, known) = learning();
-    found.try_send(Found::Added(slow.clone())).unwrap();
-    found.try_send(Found::Added(quick.clone())).unwrap();
-    let within = std::time::Duration::from_secs(3);
-    assert!(learned(&known, &quick.id, within), "the quick one waited");
-    assert!(!known.lock().plays.contains_key(&slow.id), "still asked");
-    assert!(
-        learned(&known, &slow.id, holds + within),
-        "the slow one once it answers"
-    );
+    holding(&[&tv]);
+    let mut learning = Learning::new();
+    learning.find(Found::Added(slow.clone()));
+    learning.find(Found::Added(quick.clone()));
+    asked_and_held(&tv);
+    learning.until(|known| known.plays.contains_key(&quick.id));
+    assert!(!learning.learned(&slow.id), "the slow one still asked");
+    let_go(&[&tv]);
+    learning.until(|known| known.plays.contains_key(&slow.id));
+    learning.until(|known| known.askers == 0);
+    assert_eq!(learning.known.lock().counted, 2);
 }
 
 #[test]
 fn a_renderer_gone_while_asked_is_forgotten_once_it_answers() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     let tv = FakeRenderer::start(Renderer::Tv);
-    let answer = std::time::Duration::from_secs(1);
-    tv.state().answer_after = answer;
-    // Taken now: the fake answers one at a time, so asking it for its
-    // description while it holds its answer would wait as long.
     let device = tv.device();
     let id = device.id.clone();
-    let (mut found, known) = learning();
-    found.try_send(Found::Added(device.clone())).unwrap();
-    assert!(tv.wait_for(|state| !state.received("GetProtocolInfo").is_empty()));
-    found.try_send(Found::Removed(device)).unwrap();
-    assert!(
-        comes_to(&known, answer / 2, |known| known.asking.get(&id)
-            == Some(&true)),
-        "gone while asked"
-    );
-    assert!(!learned(&known, &id, answer * 2));
-    assert!(known.lock().asking.is_empty());
+    holding(&[&tv]);
+    let mut learning = Learning::new();
+    learning.find(Found::Added(device.clone()));
+    asked_and_held(&tv);
+    learning.find(Found::Removed(device));
+    assert_eq!(learning.known.lock().asking.get(&id), Some(&true), "gone");
+    let_go(&[&tv]);
+    learning.until(|known| known.askers == 0);
+    let known = learning.known.lock();
+    assert!(!known.plays.contains_key(&id), "what it said counted");
+    assert!(known.asking.is_empty());
+    assert_eq!(known.counted, 0);
 }
 
 #[test]
 fn a_renderer_found_again_and_again_as_its_asked_is_asked_once_more_after() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     let tv = FakeRenderer::start(Renderer::Tv);
-    let answer = std::time::Duration::from_millis(600);
-    tv.state().answer_after = answer;
     let device = tv.device();
-    let (mut found, known) = learning();
-    found.try_send(Found::Added(device.clone())).unwrap();
-    let asked = || tv.state().received("GetProtocolInfo").len();
-    assert!(tv.wait_for(|state| !state.received("GetProtocolInfo").is_empty()));
-    let started = Instant::now();
+    holding(&[&tv]);
+    let mut learning = Learning::new();
+    learning.find(Found::Added(device.clone()));
+    asked_and_held(&tv);
     for _ in 0..20 {
-        found.try_send(Found::Changed(device.clone())).unwrap();
+        learning.find(Found::Changed(device.clone()));
     }
     // Once, as last found, to be asked again; what it says first not
     // counting: the threads started for it gone, none to ask.
-    assert!(
-        comes_to(&known, answer / 2, |known| {
-            known.askers == 1
-                && known.waiting.len() == 1
-                && known.asking.get(&device.id) == Some(&true)
-        }),
-        "found again while asked"
-    );
-    let within = std::time::Duration::from_secs(3);
-    assert!(learned(&known, &device.id, within));
-    assert!(
-        started.elapsed() > answer * 2 - answer / 4,
-        "the second answer"
-    );
-    assert_eq!(asked(), 2, "the first, then once for all found since");
-    let known = known.lock();
+    learning.until(|known| known.askers == 1);
+    {
+        let known = learning.known.lock();
+        assert_eq!(known.askers, 1);
+        assert_eq!(known.waiting.len(), 1);
+        assert_eq!(known.asking.get(&device.id), Some(&true));
+    }
+    let_go(&[&tv]);
+    learning.until(|known| known.askers == 0);
+    assert!(learning.learned(&device.id));
+    let asked = tv.state().received("GetProtocolInfo").len();
+    assert_eq!(asked, 2, "the first, then once for all found since");
+    let known = learning.known.lock();
+    assert_eq!(known.counted, 1, "the second answer alone");
     assert!(known.waiting.is_empty() && known.asking.is_empty());
 }
 
 #[test]
 fn a_renderer_gone_before_its_asked_isnt() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     let speakers: Vec<FakeRenderer> = (0..MOST_ASKING)
         .map(|_| FakeRenderer::start(Renderer::Speaker))
         .collect();
     let tv = FakeRenderer::start(Renderer::Tv);
-    let (devices, gone) = (
-        speakers
-            .iter()
-            .map(FakeRenderer::device)
-            .collect::<Vec<_>>(),
-        tv.device(),
-    );
-    for speaker in &speakers {
-        speaker.state().answer_after = std::time::Duration::from_millis(300);
-    }
-    let (mut found, known) = learning();
+    let devices: Vec<_> = speakers.iter().map(FakeRenderer::device).collect();
+    let gone = tv.device();
+    let held: Vec<&FakeRenderer> = speakers.iter().collect();
+    holding(&held);
+    let mut learning = Learning::new();
     for device in &devices {
-        found.try_send(Found::Added(device.clone())).unwrap();
+        learning.find(Found::Added(device.clone()));
+    }
+    for speaker in &speakers {
+        asked_and_held(speaker);
     }
     // Waiting for those being asked.
-    found.try_send(Found::Added(gone.clone())).unwrap();
-    found.try_send(Found::Removed(gone.clone())).unwrap();
-    let within = std::time::Duration::from_secs(3);
+    learning.find(Found::Added(gone.clone()));
+    learning.find(Found::Removed(gone.clone()));
+    let_go(&held);
+    learning.until(|known| known.askers == 0);
     for device in &devices {
-        assert!(learned(&known, &device.id, within), "{}", device.id);
+        assert!(learning.learned(&device.id), "{}", device.id);
     }
-    assert!(!learned(
-        &known,
-        &gone.id,
-        std::time::Duration::from_millis(300)
-    ));
+    assert!(!learning.learned(&gone.id));
     assert!(tv.state().received("GetProtocolInfo").is_empty());
 }
 
 #[test]
 fn renderers_are_asked_a_few_at_a_time() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     let speakers: Vec<FakeRenderer> = (0..MOST_ASKING + 2)
         .map(|_| FakeRenderer::start(Renderer::Speaker))
         .collect();
     let devices: Vec<_> = speakers.iter().map(FakeRenderer::device).collect();
-    for speaker in &speakers {
-        speaker.state().answer_after = std::time::Duration::from_millis(700);
-    }
-    let (mut found, known) = learning();
+    let held: Vec<&FakeRenderer> = speakers.iter().collect();
+    holding(&held);
+    let mut learning = Learning::new();
     for device in &devices {
-        found.try_send(Found::Added(device.clone())).unwrap();
+        learning.find(Found::Added(device.clone()));
     }
     let asked = || {
         speakers
@@ -203,23 +203,19 @@ fn renderers_are_asked_a_few_at_a_time() {
             .filter(|speaker| !speaker.state().received("GetProtocolInfo").is_empty())
             .count()
     };
-    let deadline = Instant::now() + std::time::Duration::from_secs(2);
-    while asked() < MOST_ASKING && Instant::now() < deadline {
-        thread::sleep(std::time::Duration::from_millis(10));
+    // The first found first, each by a thread of its own.
+    for speaker in &speakers[..MOST_ASKING] {
+        asked_and_held(speaker);
     }
     assert_eq!(asked(), MOST_ASKING, "the rest as those answer");
-    assert_eq!(known.lock().askers, MOST_ASKING);
-    let within = std::time::Duration::from_secs(5);
+    assert_eq!(learning.known.lock().askers, MOST_ASKING);
+    let_go(&held);
+    // Each thread gone once there are none to ask.
+    learning.until(|known| known.askers == 0);
     for device in &devices {
-        assert!(learned(&known, &device.id, within), "{}", device.id);
+        assert!(learning.learned(&device.id), "{}", device.id);
     }
     assert_eq!(asked(), devices.len());
-    // Each thread gone once there are none to ask.
-    let deadline = Instant::now() + within;
-    while known.lock().askers > 0 && Instant::now() < deadline {
-        thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(known.lock().askers, 0);
 }
 
 fn listed(name: &str) -> Option<Vec<Capability>> {
@@ -635,16 +631,14 @@ fn the_blocks_volume_scales_the_renderers() {
     assert!((loudness.full - 0.8).abs() < 1e-6, "as it was set");
 }
 
-/// The first device `target` finds.
+/// The first device `target` finds, once it's learned what it plays.
 fn found(target: &DlnaTarget) -> Device {
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        if let Some(device) = target.devices().into_iter().next() {
-            return device;
-        }
-        assert!(Instant::now() < deadline, "the renderer to be found");
-        thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let mut found = None;
+    testing::until(|| {
+        found = target.devices().into_iter().next();
+        found.is_some()
+    });
+    found.expect("found")
 }
 
 /// A session with `renderer`, as casting to it starts one.
@@ -689,16 +683,16 @@ fn clip(start: f64, autoplay: bool) -> Load {
     }
 }
 
-/// The first status `wanted` picks, asked for as often as can be.
-fn status_until(session: &mut dyn Session, what: &str, wanted: impl Fn(&Status) -> bool) -> Status {
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+/// The first status `wanted` picks: asked again each time the renderer
+/// says more, as it's polled where it is, or by event.
+fn status_until(session: &mut dyn Session, wanted: impl Fn(&Status) -> bool) -> Status {
     loop {
+        let seen = testing::changes();
         let status = session.status().expect("a status");
         if wanted(&status) {
             return status;
         }
-        assert!(Instant::now() < deadline, "{what}: {status:?}");
-        thread::sleep(std::time::Duration::from_millis(5));
+        testing::changed_since(seen);
     }
 }
 
@@ -716,22 +710,24 @@ fn heard_since(status: &Status, sent: Instant) -> bool {
 /// playing where it was before.
 #[test]
 fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     let tv = FakeRenderer::start(Renderer::Tv);
     let mut session = session_with(&tv);
     let asked = tv.state().received("GetPositionInfo").len();
     session.load(&clip(0.0, false)).unwrap();
     assert!(tv.wait_for(|state| state.received("GetPositionInfo").len() > asked));
-    {
-        let mut state = tv.state();
-        state.plays_after = Some(("Play".into(), 30.0));
-        // Slow to say where, once it's said it plays.
-        state.answer_after = std::time::Duration::from_millis(300);
-    }
+    tv.state().plays_after = Some(("Play".into(), 30.0));
     session.play().unwrap();
-    let playing = status_until(&mut *session, "playing", |status| {
-        status.state == State::Playing
-    });
+    // Slow to say where, once it's said by event that it plays: the event
+    // goes before it takes what's asked next.
+    tv.state().answers_held = true;
+    assert!(tv.wait_for(|state| state.answers_waiting == 1));
+    let heard = session.status().expect("a status");
+    assert!(
+        heard.state != State::Playing || heard.position == 30.0,
+        "{heard:?}"
+    );
+    tv.state().answers_held = false;
+    let playing = status_until(&mut *session, |status| status.state == State::Playing);
     assert_eq!(playing.position, 30.0);
 }
 
@@ -741,7 +737,6 @@ fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
 /// heard after.
 #[test]
 fn a_tv_sent_somewhere_once_it_plays_is_there_till_heard_since() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     let tv = FakeRenderer::start(Renderer::Tv);
     tv.state().refuse.push(("Seek".into(), 711));
     let mut session = session_with(&tv);
@@ -749,7 +744,7 @@ fn a_tv_sent_somewhere_once_it_plays_is_there_till_heard_since() {
     assert!(tv.wait_for(|state| state.transport == "PLAYING"));
     let cleared = Instant::now();
     tv.state().refuse.clear();
-    let heard = status_until(&mut *session, "heard there", |status| {
+    let heard = status_until(&mut *session, |status| {
         assert_eq!(status.position, 1.0, "where it was sent: {status:?}");
         heard_since(status, cleared)
     });
@@ -761,32 +756,41 @@ fn a_tv_sent_somewhere_once_it_plays_is_there_till_heard_since() {
 /// where it is isn't heard where it was: the answer may be from before.
 #[test]
 fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     for sought in [true, false] {
         let tv = FakeRenderer::start(Renderer::Tv);
         let mut session = session_with(&tv);
         session.load(&clip(0.0, true)).unwrap();
-        status_until(&mut *session, "playing", |status| {
-            status.state == State::Playing
-        });
-        let asked = {
+        status_until(&mut *session, |status| status.state == State::Playing);
+        {
             let mut state = tv.state();
             state.position = 5.0;
-            state.answer_after = std::time::Duration::from_millis(300);
-            state.received("GetPositionInfo").len()
-        };
-        assert!(tv.wait_for(|state| state.received("GetPositionInfo").len() > asked));
+            state.answers_held = true;
+        }
+        // Asked where it is, its answer held: from before it's sent.
+        assert!(tv.wait_for(|state| {
+            state.answers_waiting == 1
+                && (state.calls.last()).is_some_and(|call| call.action == "GetPositionInfo")
+        }));
         let sent = Instant::now();
-        let there = if sought {
+        let (action, there) = if sought {
             // Between seconds: where its seek goes.
-            session.seek(20.6).unwrap();
-            20.0
+            ("Seek", 20.0)
         } else {
-            session.load(&clip(0.0, true)).unwrap();
-            0.0
+            ("SetAVTransportURI", 0.0)
         };
-        tv.state().answer_after = std::time::Duration::ZERO;
-        status_until(&mut *session, "heard there, playing", |status| {
+        let before = tv.state().received(action).len();
+        thread::scope(|scope| {
+            let sending = scope.spawn(|| match sought {
+                true => session.seek(20.6),
+                false => session.load(&clip(0.0, true)),
+            });
+            // Sent, its answer held too: what it said of where it was
+            // comes after.
+            assert!(tv.wait_for(|state| state.received(action).len() > before));
+            tv.state().answers_held = false;
+            sending.join().unwrap().unwrap();
+        });
+        status_until(&mut *session, |status| {
             assert_eq!(status.position, there, "where it was sent: {status:?}");
             heard_since(status, sent) && status.state == State::Playing
         });
@@ -797,13 +801,10 @@ fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
 /// it was sought, before it's heard there.
 #[test]
 fn subtitles_changed_once_sought_go_from_there() {
-    use dlna::fake::{FakeRenderer, Kind as Renderer};
     let tv = FakeRenderer::start(Renderer::Tv);
     let mut session = session_with(&tv);
     session.load(&clip(0.0, true)).unwrap();
-    status_until(&mut *session, "playing", |status| {
-        status.state == State::Playing
-    });
+    status_until(&mut *session, |status| status.state == State::Playing);
     session.seek(20.0).unwrap();
     let subtitles = Subtitles {
         source: stream_server::SubtitleSource::Track(0),

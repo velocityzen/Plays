@@ -1,5 +1,4 @@
-use std::sync::{Arc, mpsc};
-use std::thread;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
@@ -10,18 +9,10 @@ use super::*;
 fn the_mixer_never_waits_for_the_clock() {
     let clock = Arc::new(Clock::new());
     clock.start();
-    let held = clock.inner.lock();
-    let (done, nudged) = mpsc::channel();
-    thread::spawn({
-        let clock = clock.clone();
-        move || {
-            clock.sync(5.0, Instant::now());
-            done.send(clock.try_now()).unwrap();
-        }
+    let now = crate::media::tests::read_while_held(&clock.inner, || {
+        clock.sync(5.0, Instant::now());
+        clock.try_now()
     });
-    let now = nudged.recv_timeout(Duration::from_secs(10));
-    drop(held);
-    let now = now.expect("waited for the clock");
     assert_eq!(now, None, "no time to tell while it's held");
     assert!(clock.now() < 1.0, "the nudge it skipped");
     clock.sync(5.0, Instant::now());
@@ -116,4 +107,136 @@ fn at_a_moment_it_reads_as_far_on_as_it_runs_by_then_and_paused_where_it_is() {
     assert!((later - 4.0).abs() < 1e-9, "{later}");
     let before = anchor.checked_sub(Duration::from_secs(1)).unwrap();
     assert_eq!(clock.at(before), 3.0, "before it started, where it was");
+}
+
+#[test]
+fn on_a_stepped_time_it_reads_the_time_stepped_to_not_the_systems() {
+    let start = Instant::now();
+    let time = Time::stepped(start);
+    let clock = Clock::on(time.clone());
+    clock.set(10.0);
+    clock.start();
+    time.step(Duration::from_millis(500));
+    assert_eq!(clock.now(), 10.5);
+    clock.set_rate(2.0);
+    time.step(Duration::from_millis(250));
+    assert_eq!(clock.now(), 11.0);
+    assert_eq!(clock.after(Duration::from_millis(250)), 11.5);
+    clock.pause();
+    time.step_to(start + Duration::from_secs(5));
+    assert_eq!(clock.now(), 11.0);
+}
+
+#[test]
+fn stepped_back_it_reads_where_it_started_not_before() {
+    let start = Instant::now();
+    let time = Time::stepped(start);
+    let clock = Clock::on(time.clone());
+    clock.set(3.0);
+    clock.start();
+    time.step_to(start - Duration::from_millis(500));
+    assert_eq!(clock.now(), 3.0);
+}
+
+#[test]
+#[should_panic(expected = "only a stepped time steps")]
+fn the_systems_time_isnt_stepped() {
+    Time::System.step(Duration::from_millis(1));
+}
+
+/// Counts the times it's woken.
+#[derive(Default)]
+struct Woken(std::sync::atomic::AtomicUsize);
+
+impl Wake for Woken {
+    fn wake(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Woken {
+    fn times(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_stepped_time_wakes_those_waiting_on_it_each_step_while_they_are_kept() {
+    let time = Time::stepped(Instant::now());
+    let (kept, gone) = (Arc::new(Woken::default()), Arc::new(Woken::default()));
+    for woken in [&kept, &gone] {
+        let waiting: Arc<dyn Wake> = woken.clone();
+        time.wakes(Arc::downgrade(&waiting));
+    }
+    time.step(Duration::from_millis(10));
+    assert_eq!((kept.times(), gone.times()), (1, 1));
+    // Let go of, it's no longer kept by the time it waited on.
+    let gone = {
+        let weak = Arc::downgrade(&gone);
+        drop(gone);
+        weak
+    };
+    time.step(Duration::from_millis(10));
+    assert_eq!(kept.times(), 2);
+    assert!(gone.upgrade().is_none());
+    // Its copies are the same time, and step it.
+    time.clone().step(Duration::from_millis(10));
+    assert_eq!(kept.times(), 3);
+}
+
+#[gpui::test]
+fn a_test_moving_an_executors_clock_wakes_those_waiting_on_its_time_not_the_systems(
+    cx: &mut gpui::TestAppContext,
+) {
+    let executor = cx.executor();
+    let (on_it, on_system) = (Arc::new(Woken::default()), Arc::new(Woken::default()));
+    let waiting: Arc<dyn Wake> = on_it.clone();
+    Time::Executor(executor).wakes(Arc::downgrade(&waiting));
+    let waiting: Arc<dyn Wake> = on_system.clone();
+    Time::System.wakes(Arc::downgrade(&waiting));
+    executor_moved();
+    assert!(on_it.times() >= 1);
+    assert_eq!(on_system.times(), 0);
+}
+
+/// What work costs is read from the system's clock on a UI executor's
+/// time: a test moving that time on says nothing of what work takes. On
+/// a stepped time, it costs as far as the test steps it.
+#[gpui::test]
+fn work_costs_what_it_takes_on_an_executors_time_and_what_is_stepped_on_a_stepped_one(
+    cx: &mut gpui::TestAppContext,
+) {
+    let hour = Duration::from_secs(3600);
+    let time = Time::Executor(cx.executor());
+    let (began, at) = (time.cost_now(), time.now());
+    cx.executor().advance_clock(hour);
+    assert_eq!(time.now() - at, hour, "its time moved on");
+    let cost = time.cost_now().saturating_duration_since(began);
+    assert!(cost < hour, "not what the test moved it by: {cost:?}");
+
+    let time = Time::stepped(Instant::now());
+    let began = time.cost_now();
+    time.step(hour);
+    assert_eq!(time.cost_now() - began, hour);
+}
+
+#[test]
+fn a_thread_sleeping_on_a_stepped_time_wakes_once_it_reads_what_it_slept_till() {
+    let time = Time::stepped(Instant::now());
+    let until = time.now() + Duration::from_millis(30);
+    let woke = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sleeping = std::thread::spawn({
+        let (time, woke) = (time.clone(), woke.clone());
+        move || {
+            time.sleep_until(until);
+            woke.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    // Short of what it took, it sleeps on, however long the system's
+    // clock goes on meanwhile.
+    time.step(Duration::from_millis(20));
+    assert!(!woke.load(std::sync::atomic::Ordering::SeqCst));
+    time.step(Duration::from_millis(10));
+    sleeping.join().unwrap();
+    assert!(woke.load(std::sync::atomic::Ordering::SeqCst));
 }

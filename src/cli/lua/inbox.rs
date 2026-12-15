@@ -29,6 +29,7 @@ use super::exec::Ran;
 use super::stopping;
 use crate::api::socket::Heard;
 use crate::api::socket::client::{ANSWER_WAIT, Failure, Reading, Said};
+use crate::api::socket::clock::Clock;
 
 /// Something come to a script.
 pub enum Came {
@@ -38,6 +39,8 @@ pub enum Came {
     Ran(Ran),
     /// Ctrl-C, caught (`stopping`): what waits stops waiting.
     Interrupted,
+    /// The clock passed what a wait waits for (`Clock::alarm`).
+    Woken,
 }
 
 /// What comes next as a script listens.
@@ -84,12 +87,14 @@ pub struct Inbox {
     ends: Option<Instant>,
     /// Whether `--for` ended it.
     over: bool,
+    /// What its waits go by.
+    clock: Clock,
 }
 
 impl Inbox {
     /// For a script hearing `heard`'s events from the Plays answering at
-    /// `socket`: nothing come yet.
-    pub fn new(socket: Option<PathBuf>, heard: Heard) -> Self {
+    /// `socket`, its waits going by `clock`: nothing come yet.
+    pub fn new(socket: Option<PathBuf>, heard: Heard, clock: Clock) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
             socket,
@@ -106,7 +111,18 @@ impl Inbox {
             ran: VecDeque::new(),
             ends: None,
             over: false,
+            clock,
         }
+    }
+
+    /// The time now, by its clock.
+    pub fn now(&self) -> Instant {
+        self.clock.now()
+    }
+
+    /// When `wait` from now is up, by its clock.
+    pub fn after(&self, wait: std::time::Duration) -> Instant {
+        self.clock.after(wait)
     }
 
     /// The script ends at `ends`, if given, as `--for` says.
@@ -122,7 +138,7 @@ impl Inbox {
     /// Fine, unless `--for` is up: then the script ends where it is, an
     /// error raised again at each step on, so no `pcall` holds it.
     pub fn unless_over(&mut self, lua: &Lua) -> mlua::Result<()> {
-        if self.ends.is_none_or(|ends| Instant::now() < ends) {
+        if self.ends.is_none_or(|ends| self.clock.now() < ends) {
             return Ok(());
         }
         self.over = true;
@@ -220,7 +236,7 @@ impl Inbox {
 
     /// The answer to the request with `id`, what comes meanwhile kept.
     fn answer(&mut self, id: &Value) -> Result<Value, Failure> {
-        let by = Instant::now() + ANSWER_WAIT;
+        let by = self.clock.after(ANSWER_WAIT);
         loop {
             if self.closed {
                 return Err(Failure::Closed);
@@ -328,22 +344,39 @@ impl Inbox {
         }
     }
 
+    /// Wait until `until`, or the script's end if sooner, what comes
+    /// meanwhile kept; less once Ctrl-C is caught.
+    pub fn sleep(&mut self, until: Instant) {
+        let by = self.by(Some(until));
+        while let Some(came) = self.receive(by) {
+            match self.keep(came) {
+                Ok(Some(answered)) => log::debug!("an answer to no request: {}", answered.id),
+                Ok(None) => {}
+                Err(failure) => log::debug!("can't hear events: {failure}"),
+            }
+        }
+    }
+
     /// The next thing come, waiting for it until `by`, if given: none by
     /// then, though what came before is; none once Ctrl-C is caught.
     fn receive(&self, by: Option<Instant>) -> Option<Came> {
+        let _alarm = by.map(|by| {
+            let wake = self.sender.clone();
+            self.clock
+                .alarm(by, move || wake.send(Came::Woken).unwrap_or(()))
+        });
         loop {
             if stopping::caught() {
                 return None;
             }
-            let came = match by {
-                Some(by) => {
-                    let left = by.saturating_duration_since(Instant::now());
-                    self.receiver.recv_timeout(left).ok()
-                }
-                None => self.receiver.recv().ok(),
+            let came = match by.map(|by| self.clock.left(by)) {
+                Some(Some(left)) => self.receiver.recv_timeout(left).ok(),
+                // A stepped clock's alarm wakes it.
+                Some(None) | None => self.receiver.recv().ok(),
             };
-            // Woken by a Ctrl-C a stopping script's function doesn't heed.
-            if !matches!(came, Some(Came::Interrupted)) {
+            // Woken by a Ctrl-C a stopping script's function doesn't heed,
+            // or by the clock: what waits looks again.
+            if !matches!(came, Some(Came::Interrupted | Came::Woken)) {
                 return came;
             }
         }
@@ -354,7 +387,7 @@ impl Inbox {
     fn keep(&mut self, came: Came) -> Result<Option<Answered>, Failure> {
         match came {
             Came::Ran(ran) => self.ran.push_back(ran),
-            Came::Interrupted => {}
+            Came::Interrupted | Came::Woken => {}
             Came::Said(Ok(Said::Event(kind, payload))) => {
                 self.quitting |= kind == "app.quit";
                 self.events.push_back((kind, payload));

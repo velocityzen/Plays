@@ -3,15 +3,16 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::http::{self, Asked};
 use super::made::{kept, made_in};
-use super::{options, wait_until};
+use super::options;
 use crate::media::decoder::fetch::fetch;
 use crate::media::player::{Player, PlayerOptions};
 use crate::media::source::Source;
 use crate::media::still;
+use crate::testing::until;
 
 /// The variants, by folder, and the size of each.
 const VARIANTS: [(&str, &str); 2] = [("big", "320x240"), ("small", "160x120")];
@@ -95,14 +96,10 @@ fn make_variant(folder: &Path, size: &str) -> Result<(), String> {
 /// `url` opened with `options`, once its first frame shows.
 fn showing(url: &str, options: PlayerOptions) -> Player {
     let mut player = Player::open(Source::parse_url(url).unwrap(), None, options);
-    assert!(
-        wait_until(Duration::from_secs(20), || {
-            player.tick();
-            player.frame_pts().is_some()
-        }),
-        "{:?}",
-        player.error()
-    );
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some()
+    });
     player
 }
 
@@ -240,14 +237,23 @@ fn fetching_fails_saying_why() {
 #[test]
 fn fetching_stops_when_told_to() {
     ffmpeg_next::init().unwrap();
-    // A server that never answers.
+    // A server that never answers, and says once it's asked: the fetch is
+    // told to stop then, waiting for an answer that never comes.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/hang.m3u8", listener.local_addr().unwrap());
-    let start = Instant::now();
-    let fetched = fetch(&url, ffmpeg_next::Dictionary::new(), 1 << 20, || {
-        start.elapsed() > Duration::from_millis(200)
+    let asked = AtomicBool::new(false);
+    let fetched = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (connection, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&connection).read_line(&mut request).unwrap();
+            asked.store(true, Ordering::Release);
+            // Kept open, unanswered, till the fetch is done.
+            connection
+        });
+        fetch(&url, ffmpeg_next::Dictionary::new(), 1 << 20, || {
+            asked.load(Ordering::Acquire)
+        })
     });
     assert!(fetched.is_err());
-    assert!(start.elapsed() < Duration::from_secs(2));
-    drop(listener);
 }

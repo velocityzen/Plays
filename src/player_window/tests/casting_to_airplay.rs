@@ -3,9 +3,10 @@
 //! it. The stream server is the real one, serving this computer only.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
+use airplay::{Clock, PinPairing};
 use gpui::{TestAppContext, VisualTestContext};
 use plist::{Dictionary, Value};
 use serde_json::json;
@@ -15,7 +16,7 @@ use super::open;
 use super::sound_to_airplay::forget_tv;
 use crate::api::{self, Invocation};
 use crate::audio::AudioEngine;
-use crate::cast::airplay::AirPlayTarget;
+use crate::cast::airplay::{AirPlayTarget, START_LIMIT};
 use crate::cast::{AppPairings, Casting, Pairings, Protocol};
 use crate::media::output::DeviceInfo;
 use crate::media::tracks::TrackKind;
@@ -40,8 +41,19 @@ fn start(
     file: &str,
     playing: bool,
 ) -> (PlayerWindowHandle, VisualTestContext) {
+    start_timed_by(cx, tv, file, playing, Clock::system())
+}
+
+/// As `start`, the target's sessions keeping time by `clock`.
+fn start_timed_by(
+    cx: &mut TestAppContext,
+    tv: &FakeReceiver,
+    file: &str,
+    playing: bool,
+    clock: Clock,
+) -> (PlayerWindowHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
-    let target = AirPlayTarget::with(vec![tv.device()], pairings(&mut cx));
+    let target = AirPlayTarget::with(vec![tv.device()], pairings(&mut cx)).timed_by(clock);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(target)])));
     open(window, &mut cx, &[file], playing);
     if !playing {
@@ -570,7 +582,8 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
 ) {
     let tv = tv();
     tv.state().never_ready = true;
-    let (window, mut cx) = start(cx, &tv, "clip.mp4", false);
+    let clock = Clock::stepped(Instant::now());
+    let (window, mut cx) = start_timed_by(cx, &tv, "clip.mp4", false, clock.clone());
     paired_before(&mut cx, &tv);
     let view = block(window, &cx);
     view.update(&mut cx, |view, _| view.seek(1.0));
@@ -591,7 +604,17 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
     wait(&mut cx, "it to seek", |_| {
         tv.state().seeks.last() == Some(&sent)
     });
+    // Not quite long enough: asked what it's doing again, it plays on.
+    clock.step(START_LIMIT - Duration::from_secs(1));
+    let asked = tv.state().asked;
+    wait(&mut cx, "it to be asked again", |_| {
+        tv.state().asked > asked
+    });
+    assert!(view.read_with(&cx, |view, _| view.casting().is_some()));
+    assert!(tv.state().requests("POST", "/stop").is_empty(), "not yet");
 
+    // Once it's had long enough.
+    clock.step(Duration::from_secs(1));
     wait(&mut cx, "the cast to end", |cx| {
         view.read_with(cx, |view, _| view.casting().is_none())
     });

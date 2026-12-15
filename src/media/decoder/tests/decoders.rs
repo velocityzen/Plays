@@ -6,6 +6,7 @@ use parking_lot::{Condvar, Mutex};
 use super::Decoders;
 use crate::files;
 use crate::media::added;
+use crate::media::clock::Time;
 use crate::media::decoder::captions::VideoCaptions;
 use crate::media::decoder::captions::tests::{HOLDING, captioned, decoding, read};
 use crate::media::decoder::demux::{Demuxer, FILE_READ_AHEAD, Next, PacketQueue, Packets};
@@ -153,7 +154,15 @@ pub(in crate::media::decoder) fn frame_at(pts: f64) -> VideoFrame {
 /// what they're read from: its first 40 packets read ahead, and two frames
 /// queued.
 pub(in crate::media::decoder) fn playing(clip: &Source) -> (Decoders, Demuxer, Arc<Shared>) {
-    playing_as(clip, Arc::new(Shared::new(None, 1.0)))
+    playing_on(clip, &Time::System)
+}
+
+/// As `playing`, on `time`.
+pub(in crate::media::decoder) fn playing_on(
+    clip: &Source,
+    time: &Time,
+) -> (Decoders, Demuxer, Arc<Shared>) {
+    playing_as(clip, Arc::new(Shared::on(None, 1.0, time.clone())))
 }
 
 /// As `playing`, for the player `shared` says.

@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
+use network::clock::Clock;
 pub use network::http::{Deadline, Head, Message};
 
 /// How long each address has to take a connection.
@@ -191,6 +192,19 @@ pub fn request(
     body: &[u8],
     timeout: Duration,
 ) -> io::Result<Message> {
+    request_timed_by(method, url, headers, body, timeout, Clock::system())
+}
+
+/// As `request`, the response's `timeout` read off `clock`: as a test has
+/// it, stepping the clock.
+pub(crate) fn request_timed_by(
+    method: &str,
+    url: &Url,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+    clock: Clock,
+) -> io::Result<Message> {
     let (mut stream, _) = network::connect_first(&url.addresses()?, CONNECT)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
@@ -209,7 +223,9 @@ pub fn request(
     let mut bytes = request.into_bytes();
     bytes.extend_from_slice(body);
     stream.write_all(&bytes)?;
-    Message::read(Deadline::new(&stream, timeout), true)
+    let mut response = Deadline::timed_by(&stream, clock);
+    response.start(timeout);
+    Message::read(response, true)
 }
 
 /// Write a response; the connection is closed after.

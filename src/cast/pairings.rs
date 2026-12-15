@@ -16,6 +16,7 @@ use keychain::Keychain;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use super::spawner::Spawner;
 use crate::files::{self, Folder, Saver};
 
 const FILE: &str = "airplay.json";
@@ -98,6 +99,8 @@ pub struct Pairings {
     kept: Mutex<Kept>,
     saver: Option<Saver>,
     keys: Option<Arc<dyn Keys>>,
+    /// Where what the keychain kept is deleted.
+    spawner: Spawner,
 }
 
 /// The app's pairings, for Settings.
@@ -126,7 +129,14 @@ impl Pairings {
             kept: Mutex::new(kept),
             saver: None,
             keys,
+            spawner: Spawner::Threads,
         }
+    }
+
+    /// These, what the keychain kept deleted where `spawner` says.
+    #[cfg(test)]
+    pub fn deleting_by(self, spawner: Spawner) -> Self {
+        Self { spawner, ..self }
     }
 
     /// These, saved soon, off the UI thread, by `saver`.
@@ -233,19 +243,18 @@ impl Pairings {
     }
 
     /// What's kept in the keychain as `key` deleted, off the UI thread, as
-    /// the keychain may ask the user first. Each pairing's key is its own,
-    /// so one kept since isn't deleted in its place.
+    /// the keychain may ask the user first, where the spawner says. Each
+    /// pairing's key is its own, so one kept since isn't deleted in its
+    /// place.
     fn let_go_of(&self, key: String) {
         let Some(keys) = self.keys.clone() else {
             return;
         };
-        let deleting = std::thread::Builder::new()
-            .name("airplay keys".into())
-            .spawn(move || {
-                if let Err(err) = keys.delete(&key) {
-                    log::warn!("airplay: can't delete a pairing from the keychain: {err}");
-                }
-            });
+        let deleting = self.spawner.spawn("airplay", "keys", move || {
+            if let Err(err) = keys.delete(&key) {
+                log::warn!("airplay: can't delete a pairing from the keychain: {err}");
+            }
+        });
         if let Err(err) = deleting {
             log::warn!("airplay: can't delete a pairing from the keychain: {err}");
         }

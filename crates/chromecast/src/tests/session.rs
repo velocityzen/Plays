@@ -1,39 +1,85 @@
 //! A session's own ways with a device: launching the app as it starts,
 //! statuses it can't read, and what was loaded before ours.
 
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
+use network::clock::Clock;
+use network::events::{Receiver, wait_for};
 use serde_json::{Value, json};
 
-use super::MOST_BEFORE;
-use crate::fake::{FakeDevice, Kind};
+use super::{ASK_AGAIN, LAUNCH, MOST_BEFORE};
+use crate::fake::{FakeDevice, Kind, State};
 use crate::proto::{MEDIA, RECEIVER};
-use crate::tests::{casting, ended, film, wait_for_event};
+use crate::tests::{casting, ended, film};
 use crate::*;
 
+/// Connecting to `fake` on a thread of its own, timed by `clock`, once
+/// the fake has been asked to launch the app.
+fn connecting(fake: &FakeDevice, clock: &Clock) -> JoinHandle<Result<(Session, Receiver<Event>)>> {
+    let (device, clock) = (fake.device(), clock.clone());
+    let connecting = thread::spawn(move || Session::connect_by(&device, clock));
+    assert!(fake.wait_for(|state| !state.received(RECEIVER, "LAUNCH").is_empty()));
+    connecting
+}
+
+/// How many times it was asked again how the app is.
+fn asked(state: &State) -> usize {
+    state.received(RECEIVER, "GET_STATUS").len()
+}
+
+/// Asked again each time the clock comes round to it while the app
+/// starts, waiting on the clock till then, and cast to once it's up. The
+/// launch is all that waits on the session's clock till it's up.
 #[test]
 fn a_device_slow_to_start_the_app_is_asked_till_it_has() {
     let fake = FakeDevice::start(Kind::Tv);
     fake.state().starting = 3;
-    let (session, _events) = Session::connect(&fake.device()).expect("cast to once it's up");
+    let clock = Clock::stepped(Instant::now());
+    let connecting = connecting(&fake, &clock);
+    for again in 1..=3 {
+        clock.until_waiting(1);
+        assert_eq!(asked(&fake.state()), again - 1, "not till the clock says");
+        assert!(!connecting.is_finished(), "the app isn't up yet");
+        clock.step(ASK_AGAIN);
+        assert!(fake.wait_for(|state| asked(state) >= again));
+    }
+    let (session, _events) = connecting.join().unwrap().expect("cast to once it's up");
     assert_eq!(
-        fake.state().received(RECEIVER, "GET_STATUS").len(),
+        asked(&fake.state()),
         3,
         "asked again while it started, and no more"
     );
     session.load(&film(), &Load::default()).expect("it plays");
 }
 
+/// Asked again each time the clock comes round to it till the time it
+/// has to start the app is up, and given up on then.
 #[test]
 fn a_device_that_never_starts_the_app_isnt_cast_to() {
     let fake = FakeDevice::start(Kind::Tv);
     fake.state().starting = u32::MAX;
-    let Err(error) = Session::connect(&fake.device()) else {
+    let clock = Clock::stepped(Instant::now());
+    let connecting = connecting(&fake, &clock);
+    let times = usize::try_from(LAUNCH.as_millis() / ASK_AGAIN.as_millis()).unwrap();
+    clock.step(LAUNCH - ASK_AGAIN);
+    assert!(fake.wait_for(|state| asked(state) == times - 1));
+    // Asked all it was to be by then, it waits for the last time.
+    clock.until_waiting(1);
+    assert_eq!(asked(&fake.state()), times - 1);
+    assert!(!connecting.is_finished(), "kept to the time it has");
+    clock.step(ASK_AGAIN);
+    let Err(error) = connecting.join().unwrap() else {
         panic!("cast to an app never up");
     };
     assert!(
         matches!(&error, Error::Timeout(what) if what == "LAUNCH"),
         "{error}"
+    );
+    assert_eq!(
+        asked(&fake.state()),
+        times,
+        "asked again till the time was up, and no more"
     );
 }
 
@@ -43,23 +89,24 @@ fn statuses(statuses: Vec<Value>) -> Value {
 
 #[test]
 fn a_status_it_cant_read_is_passed_over_for_the_rest() {
-    let (fake, _session, mut events) = casting();
+    let (fake, session, mut events) = casting();
     let ours = fake.state().playing.as_ref().unwrap().media_session;
     let paused = json!({"mediaSessionId": ours, "playerState": "PAUSED", "currentTime": 7});
     fake.say(
         MEDIA,
         &statuses(vec![json!({"playerState": "PLAYING"}), paused]),
     );
-    let told = wait_for_event(
+    let told = wait_for(
         &mut events,
-        Duration::from_secs(5),
         |event| matches!(event, Event::Media(status) if status.state == PlayerState::Paused),
     );
     let Some(Event::Media(status)) = told else {
         panic!("the one it reads is told");
     };
     assert_eq!(status.position, 7.0);
-    assert_eq!(ended(&mut events, Duration::from_millis(200)), None);
+    // Nor did the one it can't read end it, by the time it's let go of.
+    drop(session);
+    assert_eq!(ended(&mut events), None);
 }
 
 #[test]
@@ -76,14 +123,14 @@ fn what_was_loaded_long_before_ours_is_another_senders() {
         ])
     };
     fake.say(MEDIA, &playing(first + 1));
-    assert_eq!(
-        ended(&mut events, Duration::from_millis(300)),
-        None,
+    // Answered after what it said, so it's taken in by then.
+    assert!(
+        session.status().is_ok(),
         "one it knows it loaded is passed over"
     );
     fake.say(MEDIA, &playing(first));
     assert_eq!(
-        ended(&mut events, Duration::from_secs(5)),
+        ended(&mut events),
         Some(Ended::Replaced),
         "the first, forgotten, is another sender's"
     );

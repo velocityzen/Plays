@@ -1805,7 +1805,7 @@ do
 
   ---**Close Block**
   ---
-  ---Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file.
+  ---Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file. If the block is in front, the block that was in front or opened most recently before it comes in front.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5327,7 +5327,7 @@ do
 
   ---**Close Block**
   ---
-  ---Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file.
+  ---Close the block's file. The window stays open, and it is empty after its last file closes. If Settings let Plays keep running with no window open, the window closes with its last file. If the block is in front, the block that was in front or opened most recently before it comes in front.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close() end

@@ -22,6 +22,19 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// A file put in `ignore/`, as big or someone else's to give out, where it
+/// has been; none, said so, where it hasn't.
+pub fn ignored(name: &str) -> Option<PathBuf> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ignore")
+        .join(name);
+    let there = path.is_file();
+    if !there {
+        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+    }
+    there.then_some(path)
+}
+
 /// A pool of its own doing as `policy` says, apart from others'.
 pub fn pool(policy: Policy) -> &'static Pool {
     Box::leak(Box::new(Pool::new(policy)))

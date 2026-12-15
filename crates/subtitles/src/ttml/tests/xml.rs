@@ -71,6 +71,14 @@ fn references_are_read_but_ones_unknown() {
 }
 
 #[test]
+fn a_number_with_a_sign_is_no_reference() {
+    for kept in ["&#+65;", "&#x+41;", "&#-1;", "&#+0;", "&# 65;"] {
+        assert_eq!(unescape(kept), kept);
+    }
+    assert_eq!(unescape("&#65;&#x41;"), "AA");
+}
+
+#[test]
 fn names_are_in_the_namespace_their_prefix_is_bound_to_where_they_are() {
     let document = "<tt:tt xmlns:tt='http://www.w3.org/ns/ttml' \
          xmlns:s='http://www.w3.org/ns/ttml#styling' \

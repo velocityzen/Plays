@@ -182,7 +182,9 @@ pub struct FrameCache {
     kept: parking_lot::Mutex<Kept>,
     /// How many players it's the cache of.
     players: AtomicUsize,
-    /// How many frames it has taken in all, to tell it's being filled.
+    /// How many frames it has taken in all, for tests to tell it's being
+    /// filled.
+    #[cfg(test)]
     taken: AtomicU64,
     /// Whether it's open, taking frames, to tell without waiting.
     takes: AtomicBool,
@@ -282,6 +284,7 @@ impl FrameCache {
                 bells: HashMap::new(),
             }),
             players: AtomicUsize::new(1),
+            #[cfg(test)]
             taken: AtomicU64::new(0),
             takes: AtomicBool::new(false),
         }
@@ -396,6 +399,7 @@ impl FrameCache {
             kept.played(keeper.taker, keeper.around, Some(decoded.pts));
         }
         let keeps = kept.keep(slot, decoded, keeper);
+        #[cfg(test)]
         if keeps {
             self.taken.fetch_add(1, Atomic::Relaxed);
         }
@@ -659,6 +663,16 @@ impl FrameCache {
     #[cfg(test)]
     pub fn taken(&self) -> u64 {
         self.taken.load(Atomic::Relaxed)
+    }
+}
+
+/// A test waiting for a cache to go (`testing::until`) looks again as it
+/// goes, the last hold on it let go of on a thread whose last change was
+/// said before.
+#[cfg(test)]
+impl Drop for FrameCache {
+    fn drop(&mut self) {
+        crate::testing::changed();
     }
 }
 

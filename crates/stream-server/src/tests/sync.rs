@@ -37,7 +37,7 @@ fn a_wait_rung_goes_on_past_a_panic() {
 #[test]
 fn a_wait_timed_out_goes_on_past_a_panic() {
     let mutex = poisoned();
-    let guard = wait_timeout(&Condvar::new(), lock(&mutex), Duration::from_millis(1));
+    let guard = wait_timeout(&Condvar::new(), lock(&mutex), Duration::ZERO);
     assert_eq!(*guard, 1);
 }
 

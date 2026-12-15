@@ -1,9 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use super::*;
+use crate::testing;
 
 /// Pairs with `pin` alone; another is wrong.
 struct Takes(&'static str);
@@ -31,42 +30,31 @@ fn taking(pin: &'static str) -> StartPairing {
     Arc::new(move || Ok(Box::new(Takes(pin))))
 }
 
-/// Whether `pairer` comes to a step `wanted` takes, within a while.
-fn comes_to(pairer: &Pairer, wanted: impl Fn(&Step) -> bool) -> bool {
-    let until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < until {
-        if wanted(&pairer.step()) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    false
-}
-
-fn showing(step: &Step) -> bool {
-    matches!(step, Step::Showing { .. })
+/// Pairing with what's called `name`, each step done before the call
+/// that asks for it returns.
+fn pairing_here(name: &str, start: StartPairing) -> Pairer {
+    Pairer::start(name, start, Spawner::Here)
 }
 
 #[test]
 fn it_shows_a_pin_and_pairs_with_the_one_typed() {
-    let pairer = Pairer::start("TV", taking("1234"));
-    assert!(
-        comes_to(&pairer, |step| *step == Step::Showing { wrong: None }),
-        "{:?}",
-        pairer.step()
-    );
+    let pairer = pairing_here("TV", taking("1234"));
+    assert_eq!(pairer.step(), Step::Showing { wrong: None });
     pairer.check("1234".into());
-    assert!(comes_to(&pairer, |step| *step == Step::Paired));
+    assert_eq!(pairer.step(), Step::Paired);
 }
 
-/// A device's name, which whoever runs it picks, can have a NUL, which a
-/// thread's name can't: it's paired with all the same.
+/// On threads of their own, as the app pairs, its steps go on as they're
+/// done there: with a device whose name has a NUL, which a thread's name
+/// can't, all the same.
 #[test]
-fn a_device_whose_name_has_a_nul_is_paired_with() {
-    let pairer = Pairer::start("TV\0", taking("1234"));
-    assert!(comes_to(&pairer, showing), "{:?}", pairer.step());
+fn on_threads_of_its_own_it_pairs_with_a_device_whose_name_has_a_nul() {
+    let pairer = Pairer::start("TV\0", taking("1234"), Spawner::Threads);
+    testing::until(|| pairer.step() != Step::Asking);
+    assert_eq!(pairer.step(), Step::Showing { wrong: None });
     pairer.check("1234".into());
-    assert!(comes_to(&pairer, |step| *step == Step::Paired));
+    testing::until(|| pairer.step() != Step::Checking);
+    assert_eq!(pairer.step(), Step::Paired);
 }
 
 #[test]
@@ -79,37 +67,34 @@ fn a_wrong_pin_has_it_show_another_saying_why() {
             Ok(Box::new(Takes("1234")))
         })
     };
-    let pairer = Pairer::start("TV", start);
-    assert!(comes_to(&pairer, showing));
+    let pairer = pairing_here("TV", start);
+    assert_eq!(pairer.step(), Step::Showing { wrong: None });
     pairer.check("0000".into());
     let wrong = Step::Showing {
         wrong: Some("the PIN was wrong".into()),
     };
-    assert!(
-        comes_to(&pairer, |step| *step == wrong),
-        "{:?}",
-        pairer.step()
-    );
+    assert_eq!(pairer.step(), wrong);
     assert_eq!(started.load(Ordering::SeqCst), 2, "it showed another");
     pairer.check("1234".into());
-    assert!(comes_to(&pairer, |step| *step == Step::Paired));
+    assert_eq!(pairer.step(), Step::Paired);
+    pairer.check("1234".into());
+    assert_eq!(
+        started.load(Ordering::SeqCst),
+        2,
+        "nothing more once paired"
+    );
 }
 
 #[test]
 fn it_cant_be_paired_with_once_gone_or_when_it_shows_no_pin() {
-    let pairer = Pairer::start("TV", Arc::new(|| Ok(Box::new(Goes))));
-    assert!(comes_to(&pairer, showing));
+    let pairer = pairing_here("TV", Arc::new(|| Ok(Box::new(Goes))));
+    assert_eq!(pairer.step(), Step::Showing { wrong: None });
     pairer.check("1234".into());
-    let gone = Step::Failed(Error::Gone.to_string());
-    assert!(
-        comes_to(&pairer, |step| *step == gone),
-        "{:?}",
-        pairer.step()
-    );
+    assert_eq!(pairer.step(), Step::Failed(Error::Gone.to_string()));
 
-    let pairer = Pairer::start("TV", Arc::new(|| Err(Error::Failed("no".into()))));
+    let pairer = pairing_here("TV", Arc::new(|| Err(Error::Failed("no".into()))));
     let failed = Step::Failed("no".into());
-    assert!(comes_to(&pairer, |step| *step == failed));
+    assert_eq!(pairer.step(), failed);
     pairer.check("1234".into());
     assert_eq!(
         pairer.step(),

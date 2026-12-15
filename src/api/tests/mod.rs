@@ -286,7 +286,7 @@ fn open(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    let opened = testing::wait_until(cx, |cx| {
+    testing::wait_until(cx, |cx| {
         TestAppContext::update(cx, |cx| {
             let players = window.read(cx).unwrap().players();
             players.len() == files.len()
@@ -296,7 +296,6 @@ fn open(
                 })
         })
     });
-    assert!(opened, "the files didn't open");
     players(window, cx)
 }
 

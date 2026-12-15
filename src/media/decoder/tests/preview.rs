@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::*;
 use crate::media::tests::made::{damaged, damaged_within};
-use crate::testing::fixture;
+use crate::testing::{fixture, until};
 use ::hdr::ToneCurve;
 
 fn options(hardware: bool) -> DecodeOptions {
@@ -14,23 +14,29 @@ fn options(hardware: bool) -> DecodeOptions {
 }
 
 /// Previews of `path`'s first stream, its video, `end` long, letting go
-/// of what it holds after `idle`.
-fn previewing_with(path: &Path, end: f64, hardware: bool, idle: Idle) -> (Preview, Previewing) {
+/// of what it holds after `idle` of `time`.
+fn previewing_with(
+    path: &Path,
+    end: f64,
+    hardware: bool,
+    (idle, time): (Idle, Time),
+) -> (Preview, Previewing) {
     let source = Source::File(path.to_path_buf());
-    let preview = Preview::idling(source, options(hardware), SharedTone::default(), idle, None);
+    let tone = SharedTone::default();
+    let preview = Preview::idling(source, options(hardware), tone, idle, time, None);
     let previewing = preview.of(0, 0, 0.0, Some(end));
     (preview, previewing)
 }
 
 /// Previews of `name`'s video, `end` long.
 fn previewing(name: &str, end: f64, hardware: bool) -> (Preview, Previewing) {
-    previewing_with(&fixture(name), end, hardware, IDLE)
+    previewing_with(&fixture(name), end, hardware, (IDLE, Time::System))
 }
 
 /// What shows at `time` once it's settled.
 fn settled(previewing: &Previewing, time: f64) -> Previewed {
     let mut last = Previewed::Coming;
-    previewing.until(|| {
+    until(|| {
         last = previewing.at(time);
         matches!(last, Previewed::Exact(_) | Previewed::Nothing)
     });
@@ -85,7 +91,7 @@ fn a_big_picture_is_made_small() {
     let Some(path) = crate::testing::ignored("4K60p.mov") else {
         return;
     };
-    let (_preview, previewing) = previewing_with(&path, 10.0, true, IDLE);
+    let (_preview, previewing) = previewing_with(&path, 10.0, true, (IDLE, Time::System));
     let thumbnail = exact(&previewing, 1.0);
     let (width, height) = size(&thumbnail.image);
     assert!(
@@ -172,40 +178,54 @@ fn a_spot_a_little_ahead_is_decoded_on_to_and_any_other_sought() {
     assert_eq!(previewing.seeks(), 3);
 }
 
-/// Ask for `time` till its keyframe's picture shows, its own frame held
-/// up decoding.
+/// Ask for `time` till its keyframe's picture shows, its own decoding.
 fn decoding(previewing: &Previewing, time: f64) {
-    previewing.gate().hold();
-    previewing.until(|| matches!(previewing.at(time), Previewed::Near(_)));
-    previewing.gate().until_waiting(1);
+    until(|| matches!(previewing.at(time), Previewed::Near(_)));
 }
 
-/// The frame shown at `time`, asked for while another decodes, once
-/// that's let go on.
-fn then_exact(previewing: &Previewing, time: f64) -> Thumbnail {
-    previewing.at(time);
-    previewing.gate().open();
-    exact(previewing, time)
+/// The frame shown at `time` once it's settled, `clock` stepped on by
+/// `each` whenever the thread takes that over a packet (`Previewing::slow`).
+fn stepped_exact(previewing: &Previewing, clock: &Time, each: Duration, time: f64) -> Thumbnail {
+    let mut last = Previewed::Coming;
+    until(|| {
+        if previewing.taking() {
+            clock.step(each);
+        }
+        last = previewing.at(time);
+        matches!(last, Previewed::Exact(_) | Previewed::Nothing)
+    });
+    match last {
+        Previewed::Exact(thumbnail) => thumbnail,
+        other => panic!("no picture at {time}: {other:?}"),
+    }
 }
 
 #[test]
 fn a_spot_asked_for_while_one_decodes_is_decoded_on_to_if_a_little_ahead_of_it() {
-    // A keyframe a second.
-    let (_preview, previewing) = previewing("clip-no-duration.mkv", 12.0, false);
-    // A little ahead: decoded on to.
+    // A keyframe a second, decoded slowly, on a time the test steps.
+    let clock = Time::stepped(Instant::now());
+    let path = fixture("clip-no-duration.mkv");
+    let (_preview, previewing) = previewing_with(&path, 12.0, false, (IDLE, clock.clone()));
+    let each = Duration::from_millis(20);
+    previewing.slow(each);
+    let exact = |time| stepped_exact(&previewing, &clock, each, time);
+    assert!(!previewing.taking(), "not asked yet");
+    // A little ahead: decoded on to, each packet waiting for the test to
+    // step its time.
     decoding(&previewing, 0.9);
-    assert_eq!(frame(&then_exact(&previewing, 1.42)), 35);
+    until(|| previewing.taking());
+    assert_eq!(frame(&exact(1.42)), 35);
     assert_eq!(previewing.seeks(), 1);
     // Far ahead: sought.
     decoding(&previewing, 3.9);
     assert_eq!(previewing.seeks(), 2);
-    assert_eq!(frame(&then_exact(&previewing, 9.5)), 237);
+    assert_eq!(frame(&exact(9.5)), 237);
     assert_eq!(previewing.seeks(), 3);
     // Behind it, though ahead of what's decoded: sought, as frames before
     // where it's going aren't all decoded.
     decoding(&previewing, 5.9);
     assert_eq!(previewing.seeks(), 4);
-    assert_eq!(frame(&then_exact(&previewing, 5.5)), 137);
+    assert_eq!(frame(&exact(5.5)), 137);
     assert_eq!(previewing.seeks(), 5);
 }
 
@@ -276,7 +296,7 @@ fn a_spot_that_wont_decode_shows_no_picture() {
     // Its second keyframe on written over.
     let path = damaged("clip.mp4", 1.0);
     for hardware in [false, true] {
-        let (_preview, previewing) = previewing_with(&path, 2.0, hardware, IDLE);
+        let (_preview, previewing) = previewing_with(&path, 2.0, hardware, (IDLE, Time::System));
         assert_eq!(frame(&exact(&previewing, 0.5)), 12);
         for time in [1.5, 1.02, 1.97] {
             assert!(
@@ -295,7 +315,7 @@ fn a_spot_that_wont_decode_shows_no_picture() {
 fn a_spot_whose_frame_and_the_next_wont_decode_shows_no_later_one() {
     // Frames 12 to 14 written over, those after decoding from 11.
     let path = damaged_within("clip.mp4", 0.47..0.59);
-    let (_preview, previewing) = previewing_with(&path, 2.0, false, IDLE);
+    let (_preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, Time::System));
     let shown = settled(&previewing, 0.5);
     assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
     assert_eq!(frame(&exact(&previewing, 0.62)), 15);
@@ -306,7 +326,7 @@ fn a_spot_whose_frame_and_the_next_wont_decode_shows_no_later_one() {
 fn a_spot_that_wont_decode_is_given_up_on_a_second_past_it() {
     // Its one keyframe at 0, from halfway on.
     let path = damaged("clip-one-key.mp4", 3.0);
-    let (_preview, previewing) = previewing_with(&path, 6.0, false, IDLE);
+    let (_preview, previewing) = previewing_with(&path, 6.0, false, (IDLE, Time::System));
     assert!(matches!(settled(&previewing, 3.5), Previewed::Nothing));
     let furthest = previewing.furthest();
     assert!((4.5..4.7).contains(&furthest), "read to {furthest}");
@@ -319,28 +339,30 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
         decoder: Duration::from_millis(200),
         pictures: Duration::from_millis(800),
     };
-    let (_preview, previewing) = previewing_with(&fixture("clip.mp4"), 2.0, false, idle);
+    let time = Time::stepped(Instant::now());
+    let path = fixture("clip.mp4");
+    let (_preview, previewing) = previewing_with(&path, 2.0, false, (idle, time.clone()));
     assert!(!previewing.is_running(), "not till asked");
     exact(&previewing, 0.5);
     assert!(previewing.holds_decoder() && previewing.is_running());
-    // Nothing asked for a while: not long enough for its pictures.
-    previewing.lapse(idle.decoder);
-    previewing.until(|| !previewing.holds_decoder());
+    assert!(!previewing.taking(), "not slowed");
+    time.step(idle.decoder);
+    until(|| !previewing.holds_decoder());
     assert!(previewing.is_running() && previewing.kept() == 1);
     // Shown again from what's kept, without its decoder.
     assert!(matches!(previewing.at(0.5), Previewed::Exact(_)));
     assert!(!previewing.holds_decoder());
-    previewing.lapse(idle.pictures);
-    previewing.until(|| !previewing.is_running());
+    time.step(idle.pictures);
+    until(|| !previewing.is_running());
     assert_eq!(previewing.kept(), 0);
     // Asked again, it starts again.
     assert_eq!(frame(&exact(&previewing, 0.5)), 12);
-    // Asked again and again, never as long as its pictures wait between,
-    // though longer in all, it holds on.
-    for _ in 0..3 {
-        previewing.lapse(idle.pictures - Duration::from_nanos(1));
+    // Asked again and again, it holds on.
+    for _ in 0..12 {
+        time.step(Duration::from_millis(50));
         exact(&previewing, 0.5);
     }
+    assert!(previewing.holds_decoder());
     assert!(previewing.is_running() && previewing.kept() == 1);
 }
 
@@ -351,7 +373,7 @@ fn let_go_of_it_stops_and_lets_go_of_its_decoder() {
     // While decoding, too.
     previewing.at(5.9);
     drop(preview);
-    previewing.until(|| !previewing.is_running() && !previewing.holds_decoder());
+    until(|| !previewing.is_running() && !previewing.holds_decoder());
     assert!(matches!(previewing.at(3.0), Previewed::Nothing));
     assert!(!previewing.is_running(), "nor started again");
 }
@@ -383,23 +405,18 @@ fn keeping_one() -> Arc<FrameCache> {
 }
 
 /// Previews of `clip.mp4` looking in `cache` first, as the player's pick 7
-/// of its video, letting go of what they hold after `idle`.
-fn previewing_kept(cache: Arc<FrameCache>, idle: Idle) -> (Preview, Previewing) {
+/// of its video, letting go of what they hold after `idle` of `time`.
+fn previewing_kept(cache: Arc<FrameCache>, (idle, time): (Idle, Time)) -> (Preview, Previewing) {
     let source = Source::File(fixture("clip.mp4"));
-    let preview = Preview::idling(
-        source,
-        options(false),
-        SharedTone::default(),
-        idle,
-        Some(cache),
-    );
+    let tone = SharedTone::default();
+    let preview = Preview::idling(source, options(false), tone, idle, time, Some(cache));
     let previewing = preview.of(0, 7, 0.0, Some(2.0));
     (preview, previewing)
 }
 
 #[test]
 fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
-    let (_preview, previewing) = previewing_kept(keeping_one(), IDLE);
+    let (_preview, previewing) = previewing_kept(keeping_one(), (IDLE, Time::System));
     let thumbnail = exact(&previewing, 0.5);
     assert_eq!(frame(&thumbnail), 12);
     assert_eq!(size(&thumbnail.image), (384, 192), "within its long side");
@@ -409,11 +426,11 @@ fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
 
 #[test]
 fn where_the_cache_keeps_none_it_decodes_its_own() {
-    let (_preview, previewing) = previewing_kept(keeping_one(), IDLE);
+    let (_preview, previewing) = previewing_kept(keeping_one(), (IDLE, Time::System));
     assert_eq!(frame(&exact(&previewing, 1.5)), 37);
     assert_eq!((previewing.cached(), previewing.seeks()), (0, 1));
     // Nor another pick's, the track picked again.
-    let (preview, _) = previewing_kept(keeping_one(), IDLE);
+    let (preview, _) = previewing_kept(keeping_one(), (IDLE, Time::System));
     let another = preview.of(0, 8, 0.0, Some(2.0));
     assert_eq!(frame(&exact(&another, 0.5)), 12);
     assert_eq!((another.cached(), another.seeks()), (0, 1));
@@ -425,12 +442,12 @@ fn looking_in_the_cache_it_keeps_its_pictures_till_let_go_of() {
         decoder: Duration::from_millis(100),
         pictures: Duration::from_millis(300),
     };
-    let (preview, previewing) = previewing_kept(keeping_one(), idle);
+    let time = Time::stepped(Instant::now());
+    let (preview, previewing) = previewing_kept(keeping_one(), (idle, time.clone()));
     exact(&previewing, 0.5);
     exact(&previewing, 1.5);
-    previewing.lapse(idle.pictures);
-    previewing.until(|| !previewing.is_running());
-    assert!(!previewing.holds_decoder());
+    time.step(idle.pictures);
+    until(|| !previewing.is_running() && !previewing.holds_decoder());
     assert_eq!(previewing.kept(), 2, "kept past its idle");
     assert!(matches!(previewing.at(1.5), Previewed::Exact(_)), "at once");
     drop(preview);

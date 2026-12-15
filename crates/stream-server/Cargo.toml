@@ -81,6 +81,8 @@ subtitles = { workspace = true, features = ["gpui", "testing"] }
 divan = { workspace = true }
 # The property tests.
 hegeltest = { workspace = true }
+# A clock the tests step, and waiting on what changes.
+network = { workspace = true, features = ["testing"] }
 
 # The benchmarks: `cargo bench -p stream-server --features testing`;
 # BENCHMARKS.md has their numbers.

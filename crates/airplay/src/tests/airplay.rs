@@ -1,33 +1,23 @@
 //! Sessions against the fake receiver: pairing, a TV playing a URL, and
-//! sound to every kind of speaker.
+//! sound to every kind of speaker. Sessions that wait for a time go by a
+//! clock the test steps.
 
-use std::thread;
 use std::time::{Duration, Instant};
 
-use network::events::Receiver;
+use network::clock::Clock;
+use network::events::wait;
 
-use crate::audio::LATENCY;
+use crate::audio::{LATENCY, frames};
 use crate::connection::REPLY_TIMEOUT;
 use crate::fake::{self, FakeReceiver, Kind};
 use crate::rtp::{CHANNELS, FRAMES_PER_PACKET};
+use crate::session::FEEDBACK;
 use crate::*;
 
 const PIN: &str = "4719";
 
 fn sender() -> Sender {
     Sender::new("Plays test")
-}
-
-/// The next event, waited for up to `wait`.
-fn next_event(events: &mut Receiver<Event>, wait: Duration) -> Option<Event> {
-    let deadline = Instant::now() + wait;
-    while Instant::now() < deadline {
-        if let Ok(event) = events.try_recv() {
-            return Some(event);
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    None
 }
 
 /// Stereo samples, no two frames alike.
@@ -38,6 +28,31 @@ fn sound(frames: usize) -> Vec<i16> {
             [sample, -sample]
         })
         .collect()
+}
+
+/// A clock the test steps, from now.
+fn stepped() -> Clock {
+    Clock::stepped(Instant::now())
+}
+
+/// Step `clock` on to `at`.
+fn step_to(clock: &Clock, at: Instant) {
+    clock.step(at.saturating_duration_since(clock.now()));
+}
+
+/// When the `packet`th packet of a stream that started at `start` is due.
+fn due(start: Instant, packet: usize) -> Instant {
+    start + frames((packet * FRAMES_PER_PACKET) as u64)
+}
+
+/// Write `sound` to `stream`, which starts afresh, a packet at a time,
+/// `clock` stepped first to when each is due: each goes at once.
+fn write_due(stream: &mut AudioStream, clock: &Clock, sound: &[i16]) {
+    let start = clock.now();
+    for (packet, samples) in sound.chunks(FRAMES_PER_PACKET * CHANNELS).enumerate() {
+        step_to(clock, due(start, packet));
+        stream.write(samples).unwrap();
+    }
 }
 
 fn pair(fake: &FakeReceiver) -> Credentials {
@@ -321,7 +336,8 @@ fn answers_nobody_asked_for_are_kept_a_few_at_most() {
         assert!(fake.wait_for(|state| state.said == said + count));
     };
     let (mut control, _events) =
-        crate::session::Control::connect(&fake.device(), Some(&credentials)).unwrap();
+        crate::session::Control::connect(&fake.device(), Some(&credentials), Clock::system())
+            .unwrap();
     control.setup(&sender()).unwrap();
     unasked(50);
     assert_eq!(control.forget_answers(), 4);
@@ -416,16 +432,15 @@ fn a_tv_without_an_event_connection_is_told_with_play() {
     fake.state().no_events = true;
     let credentials = pair(&fake);
     let (mut control, _events) =
-        crate::session::Control::connect(&fake.device(), Some(&credentials)).unwrap();
+        crate::session::Control::connect(&fake.device(), Some(&credentials), Clock::system())
+            .unwrap();
     control.setup(&sender()).unwrap();
     assert!(!control.hears());
-    let asked = Instant::now();
-    assert!(control.answer(1).is_err());
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
+    // Told there's nothing to answer, not left to wait one out.
+    assert!(matches!(
+        control.answer(1),
+        Err(Error::Protocol(why)) if why.contains("no event connection")
+    ));
     control.stop();
 
     let (mut session, _events) =
@@ -433,20 +448,16 @@ fn a_tv_without_an_event_connection_is_told_with_play() {
     session
         .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
         .unwrap();
-    let asked = Instant::now();
     assert_eq!(
         session.playback_info().unwrap().state,
         PlaybackState::Playing
     );
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
     {
+        // Asked with a request, answered, not a command awaiting one.
         let state = fake.state();
         assert!(state.commands.is_empty());
         assert_eq!(state.requests("POST", "/play").len(), 1);
+        assert_eq!(state.requests("GET", "/playback-info").len(), 1);
     }
     session.stop();
 }
@@ -484,27 +495,46 @@ fn a_speaker_doesnt_take_a_url() {
     ));
 }
 
+/// Each packet goes as it's due on the stream's clock: the first at once,
+/// each after it a packet's time later, none before.
 #[test]
 fn a_speaker_gets_the_sound_encrypted_and_in_time() {
-    let fake = FakeReceiver::start(Kind::Speaker);
+    let clock = stepped();
+    let start = clock.now();
+    let fake = FakeReceiver::start_by(Kind::Speaker, clock.clone());
     let device = fake.device();
     assert_eq!(device.pairing(), Pairing::Transient);
-    let (mut stream, _events) = AudioStream::connect(&device, None, &sender()).unwrap();
+    let (mut stream, _events) =
+        AudioStream::connect_by(&device, None, &sender(), clock.clone()).unwrap();
     assert_eq!(stream.latency(), Duration::from_millis(1500));
 
     // Ten packets and a bit: the bit waits for more.
     let sound = sound(10 * FRAMES_PER_PACKET + 100);
-    let started = Instant::now();
-    stream.write(&sound).unwrap();
-    assert!(
-        started.elapsed() >= Duration::from_millis(70),
-        "sent as due, not at once"
-    );
+    std::thread::scope(|scope| {
+        let writing = scope.spawn(|| stream.write(&sound).unwrap());
+        for packet in 0..10 {
+            if packet > 0 {
+                step_to(&clock, due(start, packet) - Duration::from_nanos(1));
+                assert_eq!(fake.state().packets.len(), packet, "none before its time");
+                step_to(&clock, due(start, packet));
+            }
+            assert!(fake.wait_for(|state| state.packets.len() > packet));
+            let state = fake.state();
+            assert_eq!(state.packets.len(), packet + 1, "none before its time");
+            let came = state.packets.values().next_back().map(|sent| sent.at);
+            assert_eq!(came, Some(due(start, packet)), "packet {packet}");
+        }
+        writing.join().unwrap();
+    });
     assert_eq!(stream.frames(), sound.len() as u64 / 2);
-    let heard = stream.heard_at(0).unwrap() - started;
-    assert!(heard.abs_diff(stream.latency()) < Duration::from_millis(20));
+    assert_eq!(stream.heard_at(0), Some(start + stream.latency()));
+    assert_eq!(
+        stream.heard_at(10 * FRAMES_PER_PACKET as u64),
+        Some(due(start, 10) + stream.latency())
+    );
 
-    assert!(fake.wait_for(|state| state.packets.len() == 10 && state.event_reply.is_some()));
+    // The sync comes on a socket of its own.
+    assert!(fake.wait_for(|state| state.event_reply.is_some() && !state.syncs.is_empty()));
     let state = fake.state();
     assert_eq!(state.samples(), sound[..10 * FRAMES_PER_PACKET * CHANNELS]);
     assert_eq!(state.packets.keys().next(), Some(&LATENCY));
@@ -525,9 +555,11 @@ fn a_speaker_gets_the_sound_encrypted_and_in_time() {
 
 #[test]
 fn a_speaker_missing_packets_gets_them_again() {
+    let clock = stepped();
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (mut stream, _events) = AudioStream::connect(&fake.device(), None, &sender()).unwrap();
-    stream.write(&sound(4 * FRAMES_PER_PACKET)).unwrap();
+    let (mut stream, _events) =
+        AudioStream::connect_by(&fake.device(), None, &sender(), clock.clone()).unwrap();
+    write_due(&mut stream, &clock, &sound(4 * FRAMES_PER_PACKET));
     assert!(fake.wait_for(|state| state.packets.len() == 4));
     let seqs: Vec<u16> = fake
         .state()
@@ -541,15 +573,17 @@ fn a_speaker_missing_packets_gets_them_again() {
 
 #[test]
 fn a_speakers_volume_and_a_flush() {
+    let clock = stepped();
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (mut stream, _events) = AudioStream::connect(&fake.device(), None, &sender()).unwrap();
+    let (mut stream, _events) =
+        AudioStream::connect_by(&fake.device(), None, &sender(), clock.clone()).unwrap();
     stream.set_volume(0.8, false).unwrap();
     assert_eq!(fake.state().volume_db, -6.0);
     assert!((stream.volume().unwrap() - 0.8).abs() < 1e-4);
     stream.set_volume(0.8, true).unwrap();
     assert_eq!(fake.state().volume_db, -144.0);
 
-    stream.write(&sound(2 * FRAMES_PER_PACKET + 5)).unwrap();
+    write_due(&mut stream, &clock, &sound(2 * FRAMES_PER_PACKET + 5));
     stream.flush().unwrap();
     assert_eq!(stream.frames(), 0);
     let state = fake.state();
@@ -569,25 +603,28 @@ fn a_speakers_volume_and_a_flush() {
 #[test]
 fn a_receiver_going_away_ends_the_session_at_once() {
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (stream, mut events) = AudioStream::connect(&fake.device(), None, &sender()).unwrap();
+    let (stream, mut events) =
+        AudioStream::connect_by(&fake.device(), None, &sender(), stepped()).unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     fake.go_away();
-    // Its event connection closing says so, before feedback is due.
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(1)),
-        Some(Event::Gone)
-    );
+    // Its event connection closing says so, with feedback never due.
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     stream.stop();
 }
 
 #[test]
 fn a_session_dropped_without_stopping_lets_go_of_the_receiver() {
+    let clock = stepped();
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (stream, mut events) = AudioStream::connect(&fake.device(), None, &sender()).unwrap();
+    let (stream, mut events) =
+        AudioStream::connect_by(&fake.device(), None, &sender(), clock.clone()).unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     assert!(fake.tells_the_time());
 
+    // Its keepalive waits for feedback's time, which never comes.
+    clock.until_waiting(1);
     drop(stream);
+    assert_eq!(clock.waiting(), 0);
     // Its threads stopped with it, and the connections they kept closed.
     assert!(
         fake.wait_for(|state| state.closed == state.connections && state.events_closed),
@@ -599,10 +636,13 @@ fn a_session_dropped_without_stopping_lets_go_of_the_receiver() {
 
 #[test]
 fn a_session_failing_after_it_connects_lets_go_of_the_receiver() {
+    let clock = stepped();
     let fake = FakeReceiver::start(Kind::Speaker);
     // Busy with another sender.
     fake.state().refuse_record = true;
-    assert!(AudioStream::connect(&fake.device(), None, &sender()).is_err());
+    assert!(AudioStream::connect_by(&fake.device(), None, &sender(), clock.clone()).is_err());
+    // Its keepalive, waiting for feedback's time, ended with it.
+    assert_eq!(clock.waiting(), 0);
     assert!(
         fake.wait_for(|state| state.connections == 1 && state.closed == 1 && state.events_closed),
         "the receiver is still held"
@@ -615,25 +655,43 @@ fn a_session_failing_after_it_connects_lets_go_of_the_receiver() {
 /// and the session ends.
 #[test]
 fn a_late_answer_isnt_taken_for_the_next_requests() {
+    let clock = stepped();
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
     let credentials = pair(&fake);
     let (mut session, mut events) =
-        VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
-    fake.state().slow = Some(("/command", REPLY_TIMEOUT * 2));
-    assert!(session.seek(30.0).is_err());
-    fake.state().slow = None;
-    let asked = Instant::now();
+        VideoSession::connect_by(&fake.device(), Some(&credentials), &sender(), clock.clone())
+            .unwrap();
+    {
+        let mut state = fake.state();
+        state.held = Some("/command");
+        // Short of its last byte, which would end a read begun in time
+        // however late it came.
+        state.cut = Some("/command");
+    }
+    std::thread::scope(|scope| {
+        let seeking = scope.spawn(|| session.seek(30.0));
+        fake.wait_for(|state| !state.requests("POST", "/command").is_empty());
+        clock.step(REPLY_TIMEOUT);
+        // Answered once its time is up.
+        fake.state().held = None;
+        let sought = seeking.join().unwrap();
+        assert!(
+            matches!(&sought, Err(Error::Io(err))
+                if matches!(err.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)),
+            "{sought:?}"
+        );
+    });
+    let asked = fake.state().requests.len();
     let info = session.playback_info();
     assert!(info.is_err(), "{info:?}");
-    assert!(asked.elapsed() < REPLY_TIMEOUT / 2);
+    assert_eq!(fake.state().requests.len(), asked, "it asked nothing");
     assert!(
         fake.wait_for(|state| state.closed == state.connections),
         "the connection is still open"
     );
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(3)),
-        Some(Event::Gone)
-    );
+    // Feedback, once it's due, finds it gone.
+    clock.step(FEEDBACK);
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     session.stop();
 }
 
@@ -644,13 +702,10 @@ fn a_session_the_receiver_ended_is_stopped_without_asking_it() {
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
     let credentials = pair(&fake);
     let (session, mut events) =
-        VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
+        VideoSession::connect_by(&fake.device(), Some(&credentials), &sender(), stepped()).unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     fake.end_session();
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(1)),
-        Some(Event::Gone)
-    );
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     session.stop();
     let state = fake.state();
     assert!(state.requests("POST", "/stop").is_empty());
@@ -664,15 +719,17 @@ fn a_session_the_receiver_ended_is_stopped_without_asking_it() {
 
 #[test]
 fn a_receiver_refusing_feedback_ends_the_session() {
+    let clock = stepped();
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
     let credentials = pair(&fake);
     let (session, mut events) =
-        VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
+        VideoSession::connect_by(&fake.device(), Some(&credentials), &sender(), clock.clone())
+            .unwrap();
     fake.state().refuse_feedback = true;
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(3)),
-        Some(Event::Gone)
-    );
+    clock.until_waiting(1);
+    clock.step(FEEDBACK);
+    assert_eq!(session.clock().now(), clock.now(), "the clock it was given");
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     assert_eq!(fake.state().requests("POST", "/feedback").len(), 1);
     session.stop();
 }
@@ -682,15 +739,17 @@ fn a_receiver_refusing_feedback_ends_the_session() {
 /// closing the connection, as for another sender) ends the session.
 #[test]
 fn an_airplay_1_speaker_going_away_ends_the_session() {
+    let clock = stepped();
     let fake = FakeReceiver::start(Kind::OldSpeaker);
-    let (mut stream, mut events) = AudioStream::connect(&fake.device(), None, &sender()).unwrap();
-    stream.write(&sound(3 * FRAMES_PER_PACKET)).unwrap();
+    let (mut stream, mut events) =
+        AudioStream::connect_by(&fake.device(), None, &sender(), clock.clone()).unwrap();
+    write_due(&mut stream, &clock, &sound(3 * FRAMES_PER_PACKET));
     assert!(fake.wait_for(|state| state.packets.len() == 3));
     fake.go_away();
-    assert_eq!(
-        next_event(&mut events, Duration::from_secs(3)),
-        Some(Event::Gone)
-    );
+    // What it's asked once it's due finds it gone.
+    clock.until_waiting(1);
+    clock.step(FEEDBACK);
+    assert_eq!(wait(&mut events), Some(Event::Gone));
     stream.stop();
 }
 
@@ -701,11 +760,13 @@ fn an_airplay_1_speaker_gets_plain_sound_and_says_its_delay() {
     let device = fake.device();
     assert!(!device.airplay2());
     assert_eq!(device.pairing(), Pairing::None);
-    let (mut stream, _events) = AudioStream::connect(&device, None, &sender()).unwrap();
+    let clock = stepped();
+    let (mut stream, _events) =
+        AudioStream::connect_by(&device, None, &sender(), clock.clone()).unwrap();
     assert_eq!(stream.latency(), Duration::from_millis(1750));
 
     let sound = sound(3 * FRAMES_PER_PACKET);
-    stream.write(&sound).unwrap();
+    write_due(&mut stream, &clock, &sound);
     assert!(fake.wait_for(|state| state.packets.len() == 3 && !state.syncs.is_empty()));
     let state = fake.state();
     assert_eq!(state.samples(), sound);
@@ -727,12 +788,14 @@ fn an_airplay_1_speaker_that_takes_only_encrypted_sound_gets_it_so() {
     let device = fake.device();
     assert!(!device.airplay2());
     assert_eq!(device.encryptions, [1]);
-    let (mut stream, _events) = AudioStream::connect(&device, None, &sender()).unwrap();
+    let clock = stepped();
+    let (mut stream, _events) =
+        AudioStream::connect_by(&device, None, &sender(), clock.clone()).unwrap();
 
     // Taken apart with the key the ANNOUNCE gave, the packets are the
     // sound: sent plain, or under another key, they wouldn't be.
     let sound = sound(4 * FRAMES_PER_PACKET);
-    stream.write(&sound).unwrap();
+    write_due(&mut stream, &clock, &sound);
     assert!(fake.wait_for(|state| state.packets.len() == 4));
     assert_eq!(fake.state().samples(), sound);
     let seqs: Vec<u16> = fake

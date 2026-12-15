@@ -6,6 +6,9 @@ use hegel::generators as gs;
 use super::tests::{Named, record};
 use super::*;
 
+/// The most records resolved at once: twice the most kept at one address.
+const NAMES: usize = 2 * MOST_AT_ONE;
+
 /// A directory as records are resolved, again or at other addresses,
 /// removed, and sent without end at made-up addresses, and how many
 /// devices its news says there are.
@@ -45,30 +48,35 @@ impl Browsing {
 
 #[hegel::state_machine]
 impl Browsing {
-    /// One of a few devices' records, at one of a few addresses.
+    /// A run of a device's records, named one after another, at one of
+    /// two addresses: as many as twice the most at one, so that it can be
+    /// crowded.
     #[rule]
     fn resolve(&mut self, tc: TestCase) {
         let service = tc.draw(gs::integers::<usize>().max_value(1));
-        let n = tc.draw(gs::integers::<u8>().max_value(15));
+        let first = tc.draw(gs::integers::<usize>().max_value(NAMES));
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(NAMES));
         let id = tc.draw(gs::integers::<u8>().max_value(7));
-        let mut record = record(&id.to_string(), &format!("device {n}"));
-        let at = tc.draw(gs::integers::<u8>().max_value(3));
-        record.addresses = vec![IpAddr::from([192, 168, 1, at])];
-        let fullname = format!("{n}.{service}");
-        let crowded = self.crowded(service, &fullname, &record.addresses);
-        let found = self.directory.resolved(service, fullname.clone(), record);
-        self.heard(found);
-        // Kept, however many others are, unless where it is is crowded.
-        assert_eq!(
-            self.directory.records[service].contains_key(&fullname),
-            !crowded
-        );
+        let at = tc.draw(gs::integers::<u8>().max_value(1));
+        for n in first..first + count {
+            let mut record = record(&id.to_string(), &format!("device {n}"));
+            record.addresses = vec![IpAddr::from([192, 168, 1, at])];
+            let fullname = format!("{n}.{service}");
+            let crowded = self.crowded(service, &fullname, &record.addresses);
+            let found = self.directory.resolved(service, fullname.clone(), record);
+            self.heard(found);
+            // Kept, however many others are, unless where it is is crowded.
+            assert_eq!(
+                self.directory.records[service].contains_key(&fullname),
+                !crowded
+            );
+        }
     }
 
     #[rule]
     fn remove(&mut self, tc: TestCase) {
         let service = tc.draw(gs::integers::<usize>().max_value(1));
-        let n = tc.draw(gs::integers::<u8>().max_value(15));
+        let n = tc.draw(gs::integers::<usize>().max_value(2 * NAMES));
         let found = self.directory.removed(service, &format!("{n}.{service}"));
         self.heard(found);
     }

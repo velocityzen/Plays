@@ -7,7 +7,8 @@ use super::tests::{Node, read_tree, write_tree};
 use super::*;
 use crate::support::Scratch;
 
-/// Where an install's files may be. No folder is named as a file is.
+/// Where an install's files may be. `d` is a folder of some, or a file
+/// in their place.
 const FILES: [&str; 7] = ["a", "b", "c", "d/a", "d/b", "d/e/a", "e/c"];
 /// Where its links may be, and what each may link to, inside it.
 const LINKS: [(&str, &[&str]); 2] = [("l", &["a", "d", "d/e/a"]), ("d/l", &["../a", "e", "../c"])];
@@ -33,7 +34,15 @@ fn contents(tc: &TestCase, old: Option<&[u8]>) -> Vec<u8> {
 /// there's one.
 fn install(tc: &TestCase, old: Option<&BTreeMap<String, Node>>) -> BTreeMap<String, Node> {
     let mut nodes = BTreeMap::new();
-    for path in FILES {
+    // `d` a file where the other install may have a folder, or the other
+    // way round.
+    let d_is_file = tc.draw(gs::booleans());
+    let inside_d = |path: &str| d_is_file && path.starts_with("d/");
+    let files = FILES
+        .into_iter()
+        .filter(|path| !inside_d(path))
+        .chain(d_is_file.then_some("d"));
+    for path in files {
         if !tc.draw(gs::booleans()) {
             continue;
         }
@@ -45,7 +54,7 @@ fn install(tc: &TestCase, old: Option<&BTreeMap<String, Node>>) -> BTreeMap<Stri
         nodes.insert(path.to_owned(), Node::File(contents(tc, was), mode));
     }
     for (path, targets) in LINKS {
-        if tc.draw(gs::weighted_booleans(0.25)) {
+        if !inside_d(path) && tc.draw(gs::weighted_booleans(0.25)) {
             nodes.insert(
                 path.to_owned(),
                 Node::Link(tc.draw(gs::sampled_from(targets)).to_owned()),
@@ -119,7 +128,20 @@ fn a_delta_puts_the_new_install_together_from_the_old(tc: TestCase) {
 fn a_delta_applied_to_any_install_puts_the_new_one_together_or_nothing(tc: TestCase) {
     let old = install(&tc, None);
     let new = install(&tc, Some(&old));
-    let installed = install(&tc, Some(&old));
+    // The install it's from, or any.
+    let installed = if tc.draw(gs::booleans()) {
+        old.clone()
+    } else {
+        install(&tc, Some(&old))
+    };
+    // A file in both is kept or patched from the installed one, if that's
+    // smaller, so the installed one must be as it was; the rest is whole.
+    let fits = old.iter().all(|(path, was)| match (was, new.get(path)) {
+        (Node::File(was, _), Some(Node::File(..))) => {
+            matches!(installed.get(path), Some(Node::File(is, _)) if is == was)
+        }
+        _ => true,
+    });
     let scratch = Scratch::new();
     write_tree(&scratch.join("old"), &old);
     write_tree(&scratch.join("new"), &new);
@@ -142,6 +164,7 @@ fn a_delta_applied_to_any_install_puts_the_new_one_together_or_nothing(tc: TestC
     match applied {
         Ok(()) => assert_eq!(read_tree(&scratch.join("out")), new),
         Err(err) => {
+            assert!(!fits, "an install it fits refused: {err}");
             assert!(matches!(err, Error::Update(_)), "{err}");
             assert!(fs::symlink_metadata(scratch.join("out")).is_err());
         }

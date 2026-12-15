@@ -13,9 +13,6 @@ use crate::api::{self, Error, Invocation};
 use crate::player_window::PlayerWindowHandle;
 use crate::testing;
 
-/// The app's clock, a step on, as `events`' tests move it.
-const STEP: Duration = Duration::from_millis(100);
-
 /// A listener to the app's events, which are no block's: what it hears of
 /// blocks is its cues.
 fn listening(cx: &mut VisualTestContext) -> (UnboundedSender<Event>, UnboundedReceiver<Event>) {
@@ -42,20 +39,6 @@ fn told(heard: &mut UnboundedReceiver<Event>) -> Vec<(String, Value)> {
         .filter(|event| event.kind == CUE)
         .map(|event| (event.name().to_owned(), event.payload))
         .collect()
-}
-
-/// Move the app's clock on a `STEP` at a time, as the block plays, until
-/// `done`, for 10 seconds at most.
-fn play_until(cx: &mut VisualTestContext, mut done: impl FnMut() -> bool) -> bool {
-    for _ in 0..100 {
-        cx.executor().advance_clock(STEP);
-        cx.run_until_parked();
-        if done() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
 }
 
 /// Long enough for a paused block to tick.
@@ -99,12 +82,12 @@ fn a_cue_is_told_once_as_its_block_plays_to_it(cx: &mut TestAppContext) {
     cue(&mut cx, &frame, &to).unwrap();
 
     let mut cued = Vec::new();
-    let played = play_until(&mut cx, || {
+    let played = testing::play_until(&mut cx, |_| {
         cued.extend(told(&mut heard));
         cued.len() >= 2
     });
     assert!(played, "{cued:?}");
-    play_until(&mut cx, || {
+    testing::play_until(&mut cx, |_| {
         cued.extend(told(&mut heard));
         false
     });
@@ -153,7 +136,7 @@ fn a_seek_landing_on_a_cue_reaches_it_and_one_past_it_doesnt(cx: &mut TestAppCon
     assert_eq!(told(&mut heard), []);
     run(&mut cx, Invocation::new("block.playback.play_pause"));
     let mut cued = Vec::new();
-    let reached = play_until(&mut cx, || {
+    let reached = testing::play_until(&mut cx, |_| {
         cued.extend(told(&mut heard));
         !cued.is_empty()
     });

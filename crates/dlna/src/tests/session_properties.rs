@@ -21,8 +21,16 @@ fn a_subscription_lasts_as_long_as_it_was_granted_within_bounds(tc: TestCase) {
         gs::integers::<u64>().max_value(2 * LONGEST_SUBSCRIPTION.as_secs()),
         gs::integers::<u64>(),
     ));
-    assert_eq!(
-        subscribed_for(Some(&format!("Second-{seconds}"))),
-        Duration::from_secs(seconds).clamp(SHORTEST_SUBSCRIPTION, LONGEST_SUBSCRIPTION)
-    );
+    let second = tc.draw(gs::from_regex("[sS][eE][cC][oO][nN][dD]-").fullmatch(true));
+    let space = || gs::sampled_from(vec!["", " ", "  "]);
+    let timeout = format!("{}{second}{seconds}{}", tc.draw(space()), tc.draw(space()));
+    let granted = Duration::from_secs(seconds);
+    let lasts = if granted < SHORTEST_SUBSCRIPTION {
+        SHORTEST_SUBSCRIPTION
+    } else if granted > LONGEST_SUBSCRIPTION {
+        LONGEST_SUBSCRIPTION
+    } else {
+        granted
+    };
+    assert_eq!(subscribed_for(Some(&timeout)), lasts);
 }

@@ -168,6 +168,19 @@ fn a_dictionary_s_keys_and_values_both_count() {
 }
 
 #[test]
+fn values_still_waiting_to_be_counted_count_toward_the_most() {
+    // A text list of a value and an array of `inner`: 3 + `inner` values,
+    // the first counted last.
+    let list = |inner: usize| format!("(1,({}))", vec!["1"; inner].join(",")).into_bytes();
+    assert!(read(&list(MOST_VALUES - 3)).is_some());
+    assert_eq!(read(&list(MOST_VALUES - 2)), None);
+    // Three levels of about the most each, well within 64 KiB.
+    let levels = format!("({0},({0},({0})))", vec!["1"; 9_000].join(","));
+    assert!(levels.len() <= MOST_BYTES);
+    assert_eq!(read(levels.as_bytes()), None);
+}
+
+#[test]
 fn nesting_32_deep_is_read_and_33_refused() {
     assert!(fits(&value_nested(32)));
     assert!(!fits(&value_nested(33)));

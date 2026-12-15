@@ -2,13 +2,18 @@
 //! test's own: when timers run, on which window, and how many a script
 //! may have.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::TestAppContext;
 
+use crate::api::socket::clock::Clock;
 use crate::api::socket::tests::serving;
 use crate::cli::show;
-use crate::cli::tests::plays;
+use crate::cli::tests::{plays, plays_timed};
+
+/// As far as a test's clock runs on as a script waits: short of how long
+/// an answer may take.
+const SECONDS: Duration = Duration::from_secs(5);
 
 #[gpui::test]
 fn a_timer_runs_once_its_seconds_are_up_and_every_one_until_cancelled(cx: &mut TestAppContext) {
@@ -26,8 +31,9 @@ fn a_timer_runs_once_its_seconds_are_up_and_every_one_until_cancelled(cx: &mut T
         plays.after(0.1, function() error("burnt", 0) end)
         print("first run over")
     "#;
-    let began = Instant::now();
-    let ran = plays(&mut cx, &path, &["do", "--for", "10", "-e", code]);
+    let clock = Clock::stepped();
+    let args = ["do", "--for", "10", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |_| {});
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (
@@ -37,12 +43,8 @@ fn a_timer_runs_once_its_seconds_are_up_and_every_one_until_cancelled(cx: &mut T
         ),
         "{ran:?}"
     );
-    let took = began.elapsed();
-    assert!(took >= Duration::from_millis(350), "{took:?}");
-    assert!(
-        took < Duration::from_secs(10),
-        "none going, it ends: {took:?}"
-    );
+    // Three ticks, then 0.2 seconds: none going, it ends.
+    assert_eq!(clock.stepped_by(), Duration::from_millis(350));
 }
 
 #[gpui::test]
@@ -78,7 +80,9 @@ fn a_tick_missed_while_busy_runs_once(cx: &mut TestAppContext) {
           plays.after(0.1, function() print(ticks); plays.stop() end)
         end)
     "#;
-    let ran = plays(&mut cx, &path, &["do", "--for", "10", "-e", code]);
+    let clock = Clock::stepped();
+    let args = ["do", "--for", "10", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |_| {});
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (
@@ -136,7 +140,9 @@ fn a_timer_slower_than_its_period_keeps_no_handler_waiting(cx: &mut TestAppConte
         end)
         plays.after(0.12, function() plays.window.rename{label = "Hall"} end)
     "#;
-    let ran = plays(&mut cx, &path, &["do", "--for", "10", "-e", code]);
+    let clock = Clock::stepped();
+    let args = ["do", "--for", "10", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &clock, SECONDS, |_| {});
     assert_eq!((ran.status, ran.out.as_str()), (0, "Hall\n"), "{ran:?}");
 }
 
@@ -149,11 +155,8 @@ fn a_script_with_no_handlers_runs_on_though_its_window_closes(cx: &mut TestAppCo
         plays.after(0, function() plays.window.close() end)
         plays.after(0.2, function() print("on") end)
     "#;
-    let ran = plays(
-        &mut cx,
-        &path,
-        &["-w", &other, "do", "--for", "10", "-e", code],
-    );
+    let args = ["-w", &other, "do", "--for", "10", "-e", code];
+    let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |_| {});
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (0, "on\n", "running: 2 timers; Ctrl-C to stop\n"),

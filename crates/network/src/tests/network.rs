@@ -4,8 +4,6 @@ use std::os::fd::OwnedFd;
 use std::process::Command;
 use std::time::Instant;
 
-use socket2::{Domain, Socket, Type};
-
 use super::*;
 
 const WAIT: Duration = Duration::from_secs(2);
@@ -49,58 +47,93 @@ fn with_none_taking_it_the_last_refusal_is_the_error() {
     assert_eq!(err.kind(), io::ErrorKind::NotFound);
 }
 
-/// An address that neither takes a connection nor refuses one while what's
-/// given with it is held, as a host that's gone: connecting to it waits
-/// till it times out. On macOS, a port bound but not listened on, what's
-/// sent to which is dropped; elsewhere, where that's refused, one listened
-/// on whose queue of connections not yet taken is full, those in it held.
-fn taking_nothing() -> ((Socket, Vec<TcpStream>), SocketAddr) {
-    let _starting = lock(&STARTING);
-    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-    socket
-        .bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
-        .unwrap();
-    let address = socket.local_addr().unwrap().as_socket().unwrap();
-    let mut queued = Vec::new();
-    if cfg!(not(target_os = "macos")) {
-        socket.listen(0).unwrap();
-        while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
-            queued.push(stream);
-            assert!(queued.len() < 64, "the queue never filled");
+/// What comes of trying an address, in a test of `connect_first_by`.
+#[derive(Clone, Copy)]
+enum Answer {
+    /// It refuses, after so long.
+    Refuses(Duration),
+    /// It takes nothing, till the timeout.
+    Silent,
+    /// It takes it.
+    Takes,
+}
+
+/// Addresses tried with `connect_first_by`, each answering as the one in
+/// its place in `answers`, on a clock stepped as long as each takes: the
+/// places tried, in order, from 1; the place connected to; and how long
+/// it all took.
+fn try_all(answers: &[Answer], timeout: Duration) -> (Vec<u16>, io::Result<u16>, Duration) {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let addresses: Vec<SocketAddr> = (1..=answers.len())
+        .map(|place| (Ipv4Addr::LOCALHOST, place as u16).into())
+        .collect();
+    let mut tried = Vec::new();
+    let connected = connect_first_by(&addresses, timeout, &clock, |address, timeout| {
+        let place = address.port();
+        tried.push(place);
+        match answers[usize::from(place) - 1] {
+            Answer::Refuses(after) => {
+                clock.step(after);
+                Err(io::ErrorKind::ConnectionRefused.into())
+            }
+            Answer::Silent => {
+                clock.step(timeout);
+                Err(io::ErrorKind::TimedOut.into())
+            }
+            Answer::Takes => Ok(place),
         }
-    }
-    ((socket, queued), address)
+    });
+    let connected = connected.map(|(place, address)| {
+        assert_eq!(address.port(), place, "the address it was");
+        place
+    });
+    (tried, connected, clock.now() - start)
 }
 
 /// However many addresses take nothing, they're tried for three timeouts
-/// in all, not one each, and one more at most.
+/// in all, not one each.
 #[test]
 fn addresses_taking_nothing_are_tried_for_three_timeouts_in_all() {
-    let (_held, silent) = taking_nothing();
     let timeout = Duration::from_millis(200);
-    let start = Instant::now();
-    let err = connect_first(&[silent; 20], timeout).unwrap_err();
-    let took = start.elapsed();
-    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-    assert!(
-        took >= timeout * TRIED_FOR && took < timeout * (TRIED_FOR + 2),
-        "{took:?}"
+    let (tried, connected, took) = try_all(&[Answer::Silent; 20], timeout);
+    assert_eq!(tried, [1, 2, 3]);
+    assert_eq!(connected.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(took, timeout * TRIED_FOR);
+}
+
+/// An address is tried till the three timeouts are over, and holds it up
+/// a timeout more at most; none is once they're over.
+#[test]
+fn an_address_is_tried_till_three_timeouts_are_over_and_not_after() {
+    let timeout = Duration::from_millis(200);
+    let over = timeout * TRIED_FOR;
+    let before = over - Duration::from_millis(1);
+    let answers = [Answer::Refuses(before), Answer::Silent, Answer::Takes];
+    let (tried, connected, took) = try_all(&answers, timeout);
+    assert_eq!(tried, [1, 2], "the second started in time");
+    assert_eq!(connected.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(took, before + timeout, "a timeout more");
+    let (tried, connected, _) = try_all(&[Answer::Refuses(over), Answer::Takes], timeout);
+    assert_eq!(tried, [1], "none started once they're over");
+    assert_eq!(
+        connected.unwrap_err().kind(),
+        io::ErrorKind::ConnectionRefused
     );
 }
 
-/// Addresses refusing at once take next to none of the time, and one
-/// taking nothing only its own, so an address after them that takes it is
-/// still tried.
+/// Addresses refusing at once take none of the time, and one taking
+/// nothing only its own, so an address after them that takes it is still
+/// tried.
 #[test]
 fn an_address_after_those_refusing_or_taking_nothing_is_still_tried() {
-    let (_held, refused) = refusing();
-    let (_also_held, silent) = taking_nothing();
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let open = listener.local_addr().unwrap();
-    let mut addresses = vec![refused; 50];
-    addresses.extend([silent, open]);
-    let (_, address) = connect_first(&addresses, Duration::from_millis(200)).unwrap();
-    assert_eq!(address, open);
+    let timeout = Duration::from_millis(200);
+    let mut answers = vec![Answer::Refuses(Duration::ZERO); 50];
+    answers.extend([Answer::Silent, Answer::Takes]);
+    let (tried, connected, took) = try_all(&answers, timeout);
+    assert_eq!(tried, (1..=52).collect::<Vec<_>>());
+    assert_eq!(connected.unwrap(), 52);
+    assert_eq!(took, timeout);
 }
 
 #[test]
@@ -124,17 +157,18 @@ fn a_connection_taken_and_let_go_of_closes_though_another_process_has_it() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let mut device = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let taken = Accepted::from(listener.accept().unwrap().0);
-    // As a process started as it was taken would: with it too.
+    // As a process started as it was taken would: with it too, for longer
+    // than the test runs.
     let mut holding = {
         let _starting = lock(&STARTING);
         Command::new("sleep")
-            .arg("30")
+            .arg("3600")
             .stdin(OwnedFd::from(taken.try_clone().unwrap()))
             .spawn()
             .unwrap()
     };
     drop(taken);
-    device.set_read_timeout(Some(WAIT)).unwrap();
+    // Left open, the read waits on with it.
     let read = device.read(&mut [0; 1]);
     holding.kill().ok();
     holding.wait().ok();

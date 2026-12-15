@@ -16,8 +16,7 @@ fn open<const N: usize>(
             player_window.open_paths(paths, cx);
         })
         .unwrap();
-    let started = wait_until(cx, |cx| testing::all_started(window, N, cx));
-    assert!(started, "{files:?} play");
+    wait_until(cx, |cx| testing::all_started(window, N, cx));
     let blocks = window
         .read_with(cx, |player_window, _| player_window.players())
         .unwrap();
@@ -49,10 +48,9 @@ fn broken_alone(broken: &Entity<Block>, other: &Entity<Block>, cx: &mut VisualTe
         block.panic_while_ticking = None;
         block.play_instead(fixture("clip-ip.mkv"), cx);
     });
-    let opened = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         broken.read_with(cx, |block, _| block.player().is_known())
     });
-    assert!(opened, "the other file opens");
     assert!(shows(cx, "clip-ip.mkv"), "in its header");
     assert!(broken.read_with(cx, |block, _| block.player().error().is_none()));
 }

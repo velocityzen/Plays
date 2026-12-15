@@ -238,6 +238,42 @@ fn a_movies_picture_is_as_big_as_its_biggest_other_track() {
 }
 
 #[test]
+fn a_tracks_size_is_as_big_as_its_header_holds_its_place_either_way() {
+    // From 32768 px a size has its top bit set, where a place is less
+    // than none.
+    let moov = [
+        trak(
+            &mp4_tkhd(0, 1, 0, (0, 0), (40_000, 50_000)),
+            b"hvc1",
+            &[0; 70],
+        ),
+        trak(
+            &mp4_tkhd(1, 2, 0, (-4, 7), (65_535, 32_768)),
+            b"tx3g",
+            b"fields",
+        ),
+        trak(&mp4_tkhd(0, 3, 0, (10, 400), (640, 80)), b"wvtt", &vttc()),
+    ]
+    .concat();
+    let movie = read(&mut Cursor::new(mp4_box(b"moov", &moov)));
+    assert_eq!(movie.size, Some((40_000.0, 50_000.0)));
+    let regions: Vec<Region> = movie.tracks.iter().map(|track| track.region).collect();
+    let region = |x, y, width, height| Region {
+        x,
+        y,
+        width,
+        height,
+    };
+    assert_eq!(
+        regions,
+        [
+            region(-4.0, 7.0, 65_535.0, 32_768.0),
+            region(10.0, 400.0, 640.0, 80.0)
+        ]
+    );
+}
+
+#[test]
 fn a_track_is_found_by_its_streams_id_in_a_file() {
     let folder = std::env::temp_dir().join("subtitles-tests/moov");
     std::fs::create_dir_all(&folder).unwrap();

@@ -1,0 +1,3 @@
+# The test files that still wait on the clock, each with how many timers
+# it has. A count only goes down, and a line goes once its file has none.
+# crates/test-timers/src/lib.rs says what a timer is.

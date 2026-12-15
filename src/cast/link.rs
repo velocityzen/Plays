@@ -1,16 +1,23 @@
 //! A block's link to the device it casts to. Every call to a device may wait
-//! on the network, so the session runs on a thread of its own: the block
-//! sends it what to do and reads what the device last said, showing what
-//! it asked for until the device has done it.
+//! on the network, so the session runs apart from the windows, as a task
+//! on a thread of its own, or in a test on gpui's background executor: the
+//! block sends it what to do and reads what the device last said, showing
+//! what it asked for until the device has done it. The task does a round
+//! (`Worker::serve_once`) as each command comes, and else as often as the
+//! device is asked what it's doing, by the executor's timer and its time:
+//! in a test, the time the test moves on.
 
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use filters::{Deblock, Filters};
+use futures::StreamExt as _;
+use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use futures::future::{Either, select};
+use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
 use stream_server::{
     Adjustments, Cast, CastRequest, Delivery, Pick, Server, Source, SubtitleSource, TextDrawing,
@@ -192,26 +199,32 @@ struct Asked {
 
 pub struct Link {
     device: Device,
-    commands: Sender<Command>,
+    commands: UnboundedSender<Command>,
     /// Set as the link goes, so the media isn't read on for it.
     cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     /// Commands sent so far.
     sent: u64,
     asked: Asked,
-    thread: Option<JoinHandle<()>>,
+    /// Whose time a test's device is moved on by, since it was heard.
+    #[cfg(test)]
+    executor: BackgroundExecutor,
+    /// The link's task, which stops the device once the link goes.
+    task: Option<Task<()>>,
 }
 
 impl Link {
     /// Connect to `device`, have `server` serve the media for it and load
-    /// it there, all on the link's thread. Dropping the link stops it.
+    /// it there, all in the link's task on `executor`. Dropping the link
+    /// stops it.
     pub fn start(
         target: Arc<dyn Target>,
         device: Device,
         server: Arc<Server>,
         request: Request,
+        executor: &BackgroundExecutor,
     ) -> Self {
-        let (commands, receiver) = mpsc::channel();
+        let (commands, receiver) = mpsc::unbounded();
         let shared = Arc::new(Mutex::new(Shared {
             phase: Phase::Connecting,
             status: None,
@@ -229,11 +242,14 @@ impl Link {
             let device = device.clone();
             let shared = Arc::clone(&shared);
             let served = (server, Arc::clone(&cancel));
-            thread::Builder::new()
-                .name(super::thread_name("cast to", &device.name))
-                .spawn(move || run(&*target, &device, served, request, receiver, shared))
+            let name = super::thread_name("cast to", &device.name);
+            let looping = executor.clone();
+            apart(name, executor, async move {
+                let link = (&*target, &device, served);
+                run(link, request, receiver, shared, &looping).await;
+            })
         };
-        let thread = spawned
+        let task = spawned
             .inspect_err(|err| {
                 shared.lock().phase = Phase::Over(Error::Failed(err.to_string()));
             })
@@ -245,13 +261,15 @@ impl Link {
             shared,
             sent: 0,
             asked,
-            thread,
+            #[cfg(test)]
+            executor: executor.clone(),
+            task,
         }
     }
 
-    /// Stop the device, and hand back the thread stopping it, to wait for.
-    pub fn stop(mut self) -> Option<JoinHandle<()>> {
-        self.thread.take()
+    /// Stop the device, and hand back the task stopping it, to wait for.
+    pub fn stop(mut self) -> Option<Task<()>> {
+        self.task.take()
     }
 
     pub fn device(&self) -> &Device {
@@ -276,7 +294,11 @@ impl Link {
             Some((status, at)) if shared.done >= self.sent => {
                 let mut position = status.position;
                 if status.state == State::Playing && shared.moving {
-                    position += at.elapsed().as_secs_f64();
+                    #[cfg(test)]
+                    let since = self.executor.now().saturating_duration_since(at);
+                    #[cfg(not(test))]
+                    let since = at.elapsed();
+                    position += since.as_secs_f64();
                 }
                 if let Some(duration) = status.duration.or(shared.duration) {
                     position = position.min(duration);
@@ -327,7 +349,7 @@ impl Link {
     fn send(&mut self, command: Command, asked: Asked) {
         self.asked = asked;
         self.sent += 1;
-        let _ = self.commands.send(command);
+        let _ = self.commands.unbounded_send(command);
     }
 
     pub fn play(&mut self) {
@@ -426,27 +448,107 @@ impl Link {
 }
 
 impl Drop for Link {
+    /// Its task goes on to stop the device, as the commands end.
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if let Some(task) = self.task.take() {
+            task.detach();
+        }
     }
 }
 
-/// Cast to `device` from `server`, given up on as `cancel` is set.
-fn run(
-    target: &dyn Target,
-    device: &Device,
-    served: (Arc<Server>, Arc<AtomicBool>),
+/// Run `link` apart from the windows, handing back a task that ends with
+/// it: in the app, on a thread of its own called `name`, as each call to a
+/// device may wait seconds on the network, and the executor's threads are
+/// few and shared by all the app's background work.
+#[cfg(not(test))]
+fn apart(
+    name: String,
+    executor: &BackgroundExecutor,
+    link: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<Task<()>> {
+    let (done, ended) = futures::channel::oneshot::channel::<()>();
+    std::thread::Builder::new().name(name).spawn(move || {
+        // Dropped as the thread ends, however it does.
+        let _done = done;
+        futures::executor::block_on(link);
+    })?;
+    Ok(executor.spawn(async move {
+        let _ = ended.await;
+    }))
+}
+
+/// Run `link` apart from the windows, handing back a task that ends with
+/// it: in a test, on the executor, whose time the test moves on.
+#[cfg(test)]
+fn apart(
+    _name: String,
+    executor: &BackgroundExecutor,
+    link: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<Task<()>> {
+    Ok(executor.spawn(link))
+}
+
+/// Cast to a device of a target, served from a server given up on as its
+/// flag is set (`link`): do what the block asks as it asks, and else a
+/// round each poll of `executor`'s time, until the block lets go or the
+/// device goes away.
+async fn run(
+    (target, device, served): (&dyn Target, &Device, (Arc<Server>, Arc<AtomicBool>)),
     request: Request,
-    commands: Receiver<Command>,
+    mut commands: UnboundedReceiver<Command>,
     shared: Arc<Mutex<Shared>>,
+    executor: &BackgroundExecutor,
 ) {
-    match Worker::start(target, device, served, request, Arc::clone(&shared)) {
-        Ok(worker) => worker.serve(commands),
-        Err(err) => {
+    let started =
+        Worker::start(target, device, served, request, Arc::clone(&shared)).inspect_err(|err| {
             log::warn!("can't cast to {}: {err}", device.name);
-            shared.lock().phase = Phase::Over(err);
+            shared.lock().phase = Phase::Over(err.clone());
+        });
+    #[cfg(test)]
+    crate::testing::changed();
+    let Ok(mut worker) = started else {
+        return;
+    };
+    loop {
+        let poll = executor.timer(worker.poll());
+        let mut batch = Vec::new();
+        match select(commands.next(), pin!(poll)).await {
+            Either::Left((Some(command), _)) => batch.push(command),
+            Either::Left((None, _)) => return worker.stop(),
+            Either::Right(_) => {}
+        }
+        // Those sent meanwhile too.
+        while let Ok(command) = commands.try_recv() {
+            batch.push(command);
+        }
+        let round = worker.serve_once(batch, now(executor));
+        #[cfg(test)]
+        crate::testing::changed();
+        if round == Round::Over {
+            return;
         }
     }
+}
+
+/// The time now, by `executor`'s clock: in a test, the time the test moves
+/// on; in the app, the system's, read as it is.
+fn now(executor: &BackgroundExecutor) -> Instant {
+    #[cfg(test)]
+    return executor.now();
+    #[cfg(not(test))]
+    {
+        let _ = executor;
+        Instant::now()
+    }
+}
+
+/// Whether a round leaves the cast going.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Round {
+    Going,
+    /// The device went away, or plays something else now.
+    Over,
 }
 
 /// The session, on the link's thread, and what it plays.
@@ -466,6 +568,12 @@ struct Worker {
     /// Where it was first heard playing since it was last told where to
     /// be: it's moving once it's somewhere else.
     since: Option<f64>,
+    /// Commands done so far.
+    done: u64,
+    /// When the device last said it heard where it was, and when that was
+    /// on the test's time.
+    #[cfg(test)]
+    heard: Option<(Instant, Instant)>,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -524,6 +632,9 @@ impl Worker {
             looping: request.looping,
             state: State::Buffering,
             since: None,
+            done: 0,
+            #[cfg(test)]
+            heard: None,
             shared,
         };
         worker.load.subtitles = worker.served_subtitles();
@@ -556,72 +667,72 @@ impl Worker {
         Ok(self)
     }
 
-    /// Do what the block asks, and ask the device what it's doing, until
-    /// the block lets go or the device goes away.
-    fn serve(mut self, commands: Receiver<Command>) {
-        let mut done = 0;
-        let poll = if self.load.picture_here {
+    /// How often the device is asked what it's doing: as often as a
+    /// picture here follows it.
+    fn poll(&self) -> Duration {
+        if self.load.picture_here {
             FOLLOW_POLL
         } else {
             STATUS_POLL
-        };
-        loop {
-            let mut batch = Vec::new();
-            match commands.recv_timeout(poll) {
-                Ok(command) => batch.push(command),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return self.stop(),
+        }
+    }
+
+    /// A round: do `commands`, what the block asked since the last, and ask
+    /// the device what it's doing, heard `now` where it doesn't say when.
+    fn serve_once(&mut self, commands: Vec<Command>, now: Instant) -> Round {
+        self.done += commands.len() as u64;
+        for command in coalesce(commands) {
+            if matches!(
+                command,
+                Command::Play
+                    | Command::Seek(_)
+                    | Command::Subtitles { .. }
+                    | Command::Reload { .. }
+            ) {
+                self.since = None;
             }
-            batch.extend(commands.try_iter());
-            done += batch.len() as u64;
-            for command in coalesce(batch) {
-                if matches!(
-                    command,
-                    Command::Play
-                        | Command::Seek(_)
-                        | Command::Subtitles { .. }
-                        | Command::Reload { .. }
-                ) {
-                    self.since = None;
-                }
-                match self.apply(command) {
-                    Ok(()) => {}
-                    Err(Error::Failed(why)) => {
-                        log::warn!("casting: {why}");
-                        self.shared.lock().failure = Some(why);
-                    }
-                    Err(over) => return self.over(over),
-                }
-            }
-            let status = match self.session.status() {
-                Ok(status) => in_reason(status),
+            match self.apply(command) {
+                Ok(()) => {}
                 Err(Error::Failed(why)) => {
-                    log::debug!("casting: no status: {why}");
-                    continue;
+                    log::warn!("casting: {why}");
+                    self.shared.lock().failure = Some(why);
                 }
                 Err(over) => return self.over(over),
-            };
-            self.state = status.state;
-            if status.state == State::Ended && self.looping && !self.load.live {
-                self.since = None;
-                match self.restart() {
-                    Err(Error::Failed(why)) => log::debug!("casting: looping: {why}"),
-                    Err(over) => return self.over(over),
-                    Ok(()) => {}
-                }
-                continue;
             }
-            let moving = status.state == State::Playing
-                && *self.since.get_or_insert(status.position) != status.position;
-            if status.state != State::Playing {
-                self.since = None;
-            }
-            let at = status.at.unwrap_or_else(Instant::now);
-            let mut shared = self.shared.lock();
-            shared.status = Some((status, at));
-            shared.moving = moving;
-            shared.done = done;
         }
+        let status = match self.session.status() {
+            Ok(status) => in_reason(status),
+            Err(Error::Failed(why)) => {
+                log::debug!("casting: no status: {why}");
+                return Round::Going;
+            }
+            Err(over) => return self.over(over),
+        };
+        self.state = status.state;
+        if status.state == State::Ended && self.looping && !self.load.live {
+            self.since = None;
+            match self.restart() {
+                Err(Error::Failed(why)) => log::debug!("casting: looping: {why}"),
+                Err(over) => return self.over(over),
+                Ok(()) => {}
+            }
+            return Round::Going;
+        }
+        let moving = status.state == State::Playing
+            && *self.since.get_or_insert(status.position) != status.position;
+        if status.state != State::Playing {
+            self.since = None;
+        }
+        #[cfg(test)]
+        let at = status.at.map(|at| self.on_test_time(at, now));
+        #[cfg(not(test))]
+        let at = status.at;
+        let at = at.unwrap_or(now);
+        let mut shared = self.shared.lock();
+        shared.status = Some((status, at));
+        shared.moving = moving;
+        shared.done = self.done;
+        Round::Going
     }
 
     fn apply(&mut self, command: Command) -> Result<(), Error> {
@@ -778,11 +889,28 @@ impl Worker {
         self.server.remove(&self.cast);
     }
 
+    /// `at`, when the device heard where it was by the system's time, on
+    /// the test's time, which is `now`: as long ago as by the system's,
+    /// the first time it says so, and where that was each time after.
+    #[cfg(test)]
+    fn on_test_time(&mut self, at: Instant, now: Instant) -> Instant {
+        match self.heard {
+            Some((said, on_test)) if said == at => on_test,
+            _ => {
+                let ago = Instant::now().saturating_duration_since(at);
+                let on_test = now.checked_sub(ago).unwrap_or(now);
+                self.heard = Some((at, on_test));
+                on_test
+            }
+        }
+    }
+
     /// The device went away, or plays something else now.
-    fn over(self, why: Error) {
+    fn over(&mut self, why: Error) -> Round {
         log::info!("casting: over: {why}");
         self.server.remove(&self.cast);
         self.shared.lock().phase = Phase::Over(why);
+        Round::Over
     }
 }
 

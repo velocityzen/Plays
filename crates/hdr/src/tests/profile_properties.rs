@@ -43,10 +43,11 @@ fn light(fit: &Fit, x: f32, headroom: f32, peak: Option<f32>) -> f32 {
     }
 }
 
-/// As close as f32's rounding of PQ leaves two lights the curves take the
-/// same way.
+/// As close as f32's rounding of PQ, a few ulps through its powers, leaves
+/// two lights the curves take the same way: a hundred ulps. None has been
+/// seen to need any.
 fn alike(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 2e-3 * a.abs().max(b.abs()).max(1e-3)
+    (a - b).abs() <= 1e-5 * a.abs().max(b.abs()).max(1e-3)
 }
 
 #[hegel::test]
@@ -65,32 +66,33 @@ fn every_curve_keeps_lights_order_and_fits_the_headroom(tc: TestCase) {
             .all(|pair| pair[0] <= pair[1] || alike(pair[0], pair[1])),
         "{curve:?} under {headroom} of {peak:?}: {all:?} became {fitted:?}"
     );
+    // BT.2390's black, raised to the screen's, still lifts its peak a
+    // little, the more the brighter the video: on an SDR screen, a 1000-nit
+    // video's by 0.04%, and one at PQ's peak by 0.45%. The others reach
+    // the headroom but for rounding.
+    let over = if matches!(fit, Fit::Bt2390(_)) {
+        5e-3
+    } else {
+        1e-4
+    };
     for (&x, &y) in all.iter().zip(&fitted) {
-        // BT.2390's black, raised to the screen's, still lifts its peak a
-        // little, the more the brighter the video: on an SDR screen, a
-        // 1000-nit video's by 0.04%, and one at PQ's peak by 0.45%.
         assert!(
-            y <= headroom * (1.0 + 5e-3),
+            y <= headroom * (1.0 + over),
             "{curve:?}: {x} became {y}, over {headroom}"
         );
         assert!(y >= 0.0, "{curve:?}: {x} became {y}");
     }
 }
 
+/// Whatever the screen and the video, the params are numbers, and
+/// BT.2390's knee and top in range. How they're laid out is
+/// `params_say_which_curve_they_are`'s.
 #[hegel::test]
-fn the_params_are_the_fits(tc: TestCase) {
+fn the_params_are_finite(tc: TestCase) {
     let (curve, headroom, peak) = (curve(&tc), headroom(&tc), peak(&tc));
     let params = curve.params(headroom, peak);
-    match curve.fitted(headroom, peak) {
-        Fit::Reinhard(knee) => assert_eq!(params[..2], [1.0, knee]),
-        Fit::Bt2390(fit) => {
-            assert_eq!(params[..6], [[2.0].as_slice(), &fit.params()].concat());
-            assert!(fit.knee >= 0.0 && fit.top > 0.0);
-        }
-        Fit::Shot(fit) => {
-            assert_eq!(params[0], 3.0);
-            assert_eq!(params[1..], fit.params()[1..]);
-        }
+    if let Fit::Bt2390(fit) = curve.fitted(headroom, peak) {
+        assert!(fit.knee >= 0.0 && fit.top > 0.0, "{fit:?}");
     }
     assert!(
         params.iter().all(|p| p.is_finite()),

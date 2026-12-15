@@ -118,8 +118,7 @@ fn playing_seeking_and_the_sound_of_all_reach_every_window(cx: &mut TestAppConte
     wait_for_frames(back, &mut cx, 0.0);
     press(&mut cx, "shift-right");
     for window in windows {
-        let moved = wait_until(&mut cx, |cx| times(window, cx)[0].0 > 0.5);
-        assert!(moved, "skipped ahead: {:?}", times(window, &cx));
+        wait_until(&mut cx, |cx| times(window, cx)[0].0 > 0.5);
     }
 
     let sound = |cx: &VisualTestContext| {
@@ -236,14 +235,13 @@ fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppConte
             .read_with(cx, |player_window, _| player_window.blocks().to_vec())
             .unwrap()
     };
-    let shown = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let cx = &mut VisualTestContext::from_window(window.into(), cx);
         let blocks = blocks(cx);
         blocks.len() == 2
             && blocks[0].read_with(cx, |view, _| view.shows_forced_alone())
             && blocks[1].read_with(cx, |view, _| view.shows_subtitles())
     });
-    assert!(shown, "the pictures' forced alone, and the text whole");
     let [pictures, text] = <[_; 2]>::try_from(blocks(&mut cx)).unwrap();
     let seen = |cx: &mut VisualTestContext| {
         let pictures = pictures.read_with(cx, |view, _| (view.shows_forced_alone(), view.noted()));

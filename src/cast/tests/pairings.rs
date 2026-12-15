@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
@@ -11,6 +10,9 @@ use super::*;
 struct TestKeys {
     kept: Mutex<HashMap<String, String>>,
     refusing: bool,
+    /// Where a delete stops, once it's noted the thread it's on.
+    deleting: Mutex<Option<Arc<crate::testing::Gate>>>,
+    deleted_on: Mutex<Option<std::thread::ThreadId>>,
 }
 
 impl TestKeys {
@@ -25,16 +27,6 @@ impl TestKeys {
         let mut accounts: Vec<_> = self.kept.lock().keys().cloned().collect();
         accounts.sort();
         accounts
-    }
-
-    /// Till `accounts` are those kept, as they're let go of off the
-    /// thread.
-    fn wait_for(&self, accounts: &[&str]) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while self.accounts() != accounts {
-            assert!(Instant::now() < deadline, "{:?}", self.accounts());
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 }
 
@@ -55,6 +47,11 @@ impl Keys for TestKeys {
 
     fn delete(&self, account: &str) -> Result<(), keychain::Error> {
         self.kept.lock().remove(account);
+        *self.deleted_on.lock() = Some(std::thread::current().id());
+        let gate = self.deleting.lock().clone();
+        if let Some(gate) = gate {
+            gate.pass();
+        }
         Ok(())
     }
 }
@@ -170,7 +167,7 @@ fn credentials_are_kept_in_the_keychain_not_the_file() {
 fn what_the_keychain_kept_for_a_pairing_goes_with_it() {
     let folder = Folder::for_test("airplay-pairings-keychain-gone");
     let keys = Arc::new(TestKeys::default());
-    let pairings = Pairings::load(&folder, Some(keys.clone()));
+    let pairings = Pairings::load(&folder, Some(keys.clone())).deleting_by(Spawner::Here);
     let first = credentials();
     let again = credentials();
     let other = credentials();
@@ -179,13 +176,13 @@ fn what_the_keychain_kept_for_a_pairing_goes_with_it() {
     pairings.keep("TV1", "Den", &again);
     let mut kept = [again.id(), other.id()];
     kept.sort_unstable();
-    keys.wait_for(&kept);
+    assert_eq!(keys.accounts(), kept, "the first let go of at once");
     assert_eq!(pairings.credentials("TV1"), Some(again.clone()));
     // The same pairing kept again keeps it, as forgetting another shows.
     pairings.keep("TV2", "Bedroom", &other);
 
     pairings.forget("TV1");
-    keys.wait_for(&[other.id()]);
+    assert_eq!(keys.accounts(), [other.id()]);
     assert_eq!(pairings.credentials("TV1"), None);
     assert_eq!(pairings.credentials("TV2"), Some(other));
 }
@@ -220,4 +217,26 @@ fn credentials_the_keychain_doesnt_give_are_none() {
     keys.kept.lock().clear();
     assert_eq!(pairings.credentials("TV1"), None);
     assert_eq!(pairings.paired().len(), 1);
+}
+
+/// As the app has it, what the keychain kept is deleted on a thread of its
+/// own, as the keychain may ask the user first.
+#[test]
+fn what_the_keychain_kept_is_deleted_on_a_thread_of_its_own() {
+    let folder = Folder::for_test("airplay-pairings-keychain-thread");
+    let keys = Arc::new(TestKeys::default());
+    let pairings = Pairings::load(&folder, Some(keys.clone()));
+    let credentials = credentials();
+    pairings.keep("TV1", "Den", &credentials);
+    assert_eq!(keys.accounts(), [credentials.id()]);
+    let deleted = Arc::new(crate::testing::Gate::default());
+    *keys.deleting.lock() = Some(Arc::clone(&deleted));
+    pairings.forget("TV1");
+    deleted.wait_reached(1);
+    assert_ne!(
+        *keys.deleted_on.lock(),
+        Some(std::thread::current().id()),
+        "deleted off this thread"
+    );
+    deleted.open();
 }

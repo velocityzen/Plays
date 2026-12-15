@@ -79,6 +79,9 @@ struct Kept {
     noted: Vec<Option<f64>>,
     /// Why it ended, once it has.
     ended: Option<ffmpeg::Error>,
+    /// How many times a read has waited for more, for tests.
+    #[cfg(test)]
+    waits: u64,
 }
 
 struct Timeshift {
@@ -164,6 +167,8 @@ fn record_in(
                 keys: VecDeque::new(),
                 noted,
                 ended: None,
+                #[cfg(test)]
+                waits: 0,
             }),
             more: Condvar::new(),
         }),
@@ -267,6 +272,12 @@ impl Recorder {
     pub(super) fn end(&self, why: ffmpeg::Error) {
         self.shift.kept.lock().ended = Some(why);
         self.shift.more.notify_all();
+    }
+
+    /// How many times a read has waited for more: for tests.
+    #[cfg(test)]
+    pub(super) fn waits(&self) -> u64 {
+        self.shift.kept.lock().waits
     }
 
     /// Whether nothing reads the recording any more.
@@ -496,6 +507,11 @@ impl Feed for Reader {
                     }
                     if let Some(why) = kept.ended {
                         return Err(why);
+                    }
+                    #[cfg(test)]
+                    {
+                        kept.waits += 1;
+                        crate::testing::changed();
                     }
                     self.shift.more.wait_for(&mut kept, WAIT_FOR_MORE);
                 }

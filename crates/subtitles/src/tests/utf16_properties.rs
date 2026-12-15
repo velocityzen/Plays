@@ -28,3 +28,26 @@ fn any_bytes_are_a_character_at_most_for_each_two(tc: TestCase) {
     let marked_too = matches!(bytes.as_slice(), [0xFE, 0xFF, ..] | [0xFF, 0xFE, ..]);
     assert_eq!(marked(&bytes).is_some(), marked_too);
 }
+
+/// A lone half of a surrogate pair, between two characters, is the
+/// replacement character there.
+#[hegel::test]
+fn a_lone_surrogate_is_read_as_the_replacement_character(tc: TestCase) {
+    let text = tc.draw(gs::text().max_size(20));
+    let at = tc.draw(gs::integers::<usize>().max_value(text.chars().count()));
+    let lone = tc.draw(gs::integers::<u16>().min_value(0xD800).max_value(0xDFFF));
+    let (before, after): (String, String) = (
+        text.chars().take(at).collect(),
+        text.chars().skip(at).collect(),
+    );
+    let units: Vec<u16> = before
+        .encode_utf16()
+        .chain([lone])
+        .chain(after.encode_utf16())
+        .collect();
+    let big: Vec<u8> = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+    let little: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let expected = format!("{before}\u{FFFD}{after}");
+    assert_eq!(decode(&big, u16::from_be_bytes), expected);
+    assert_eq!(decode(&little, u16::from_le_bytes), expected);
+}

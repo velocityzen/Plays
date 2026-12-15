@@ -1,4 +1,9 @@
+use parking_lot::Mutex;
+
 use super::*;
+
+use crate::media::decoder::tests::{giving_apart, stepped_shared, stepping};
+use crate::testing::until;
 
 /// Ten frames of HEVC with alpha, as VideoToolbox makes it: a second
 /// layer, its parameter sets in the `hvcC` and its slices in every packet.
@@ -314,6 +319,41 @@ fn frames_made_apart_are_kept_as_those_made_here_are() {
 }
 
 #[test]
+fn frames_decoded_on_the_gpu_come_out_as_often_as_the_slower_of_decoding_and_converting_takes() {
+    let (shared, time) = stepped_shared();
+    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
+        return;
+    };
+    // Its converter set up, and its pool.
+    for packet in &packets[..4] {
+        decoder.decode(packet, &session);
+    }
+    decoder.converted();
+    let each = Duration::from_millis(40);
+    shared.slow_decoding(each);
+    shared.slow_converting(each);
+    let before = shared.made_apart();
+    let watch = decoder.converting_watch().unwrap();
+    let at_work = giving_apart(|| watch.making());
+    let (_, steps) = stepping(&shared, &time, each, at_work, || {
+        for packet in &packets[4..20] {
+            decoder.decode(packet, &session);
+        }
+        decoder.converted();
+    });
+    let apart = shared.made_apart() - before;
+    let times: Vec<i64> = (shared.frames().unwrap().iter())
+        .map(|frame| (frame.pts * 25.0).round() as i64)
+        .collect();
+    // Some held back by the decoder, the rest in order, each once.
+    assert!(times.len() >= 16, "{times:?}");
+    assert_eq!(times, (0..times.len() as i64).collect::<Vec<_>>());
+    // 16 packets' decoding and the last frame's converting, 17 steps, not
+    // each frame's converting too, 34.
+    assert_eq!((steps, apart), (17, 16));
+}
+
+#[test]
 fn its_thread_gone_its_frames_are_made_here_and_none_waits() {
     let shared = Arc::new(Shared::new(None, 1.0));
     let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
@@ -336,7 +376,7 @@ fn its_thread_gone_its_frames_are_made_here_and_none_waits() {
 /// taken off the queue as it comes. `None` where there's no GPU.
 fn twinned(clip: &str, speed: f64, at: f64, shared: &Arc<Shared>) -> Option<(Vec<i64>, usize)> {
     let (stream, packets) = video(&crate::testing::fixture(clip));
-    twinned_from(&stream, &packets, speed, at, shared)
+    twinned_from(&stream, &packets, speed, at, shared, &Giving::default())
 }
 
 fn twinned_from(
@@ -345,57 +385,141 @@ fn twinned_from(
     speed: f64,
     at: f64,
     shared: &Arc<Shared>,
+    giving: &Giving,
 ) -> Option<(Vec<i64>, usize)> {
     let mut decoder = VideoDecoder::new(stream, None, true).unwrap();
     decoder.decoder.hardware()?;
     running(shared, speed, at);
     let session = session(shared);
     let mut queued = Vec::new();
-    give(&mut decoder, &session, packets, &mut queued);
-    finish(&mut decoder, &session, &mut queued);
+    giving.give(&mut decoder, &session, packets, &mut queued);
+    giving.finish(&mut decoder, &session, &mut queued);
     Some((queued, shared.decoded_twinned()))
 }
 
-/// Its clock running at `speed`, standing still at `at` s: however long
-/// decoding takes, no frame is late.
+/// Its clock running at `speed` from `at` s.
 fn running(shared: &Shared, speed: f64, at: f64) {
     shared.set_info(MediaInfo::default());
-    shared.clock().stand_still();
     shared.clock().set(at);
     shared.clock().set_rate(speed);
     shared.clock().start();
 }
 
-/// Each frame queued, by number, taken off the queue into `queued`.
-fn take_queued(decoder: &VideoDecoder, shared: &Shared, queued: &mut Vec<i64>) {
+/// Each frame queued, by number, taken off the queue into `queued`: how
+/// many.
+fn take_queued(decoder: &VideoDecoder, shared: &Shared, queued: &mut Vec<i64>) -> usize {
     let fps = 1.0 / decoder.frame_duration;
     let frames = shared.frames().unwrap().drain(..).collect::<Vec<_>>();
     queued.extend(frames.iter().map(|frame| (frame.pts * fps).round() as i64));
+    frames.len()
 }
 
-/// Give `decoder` `packets` as the decode thread does, as it takes them,
-/// what it queues taken into `queued`.
-fn give(decoder: &mut VideoDecoder, session: &Session, packets: &[Packet], queued: &mut Vec<i64>) {
-    for packet in packets {
-        // Room once its second decoder's frames come out.
-        session.shared.news().until(|| {
+/// Gives a decoder packets as the decode thread does, and says, to a test
+/// that steps the time, while it waits for the decoder's second.
+#[derive(Default)]
+struct Giving {
+    /// The second decoder, once there's one.
+    twin: Mutex<Option<twin::Watch>>,
+    /// While it waits for the second decoder, how many changes that had
+    /// made as it looked last.
+    waiting: Mutex<Option<u64>>,
+}
+
+impl Giving {
+    /// Give `decoder` `packets` as the decode thread does, as it takes
+    /// them, what it queues taken into `queued`.
+    fn give(
+        &self,
+        decoder: &mut VideoDecoder,
+        session: &Session,
+        packets: &[Packet],
+        queued: &mut Vec<i64>,
+    ) {
+        for packet in packets {
+            loop {
+                let seen = self.seen(decoder);
+                if decoder.takes(session.shared) {
+                    break;
+                }
+                decoder.pump(session);
+                let took = take_queued(decoder, session.shared, queued);
+                if took == 0 && !decoder.takes(session.shared) {
+                    self.wait(seen);
+                }
+            }
+            decoder.decode(packet, session);
             decoder.pump(session);
             take_queued(decoder, session.shared, queued);
-            decoder.takes(session.shared)
-        });
-        decoder.decode(packet, session);
-        decoder.pump(session);
-        take_queued(decoder, session.shared, queued);
+        }
     }
-}
 
-/// End `decoder`'s frames, what it queues taken into `queued`.
-fn finish(decoder: &mut VideoDecoder, session: &Session, queued: &mut Vec<i64>) {
-    session.shared.news().until(|| {
-        decoder.finish(session);
-        take_queued(decoder, session.shared, queued);
-        decoder.finished
-    });
+    /// End `decoder`'s frames, what it queues taken into `queued`.
+    fn finish(&self, decoder: &mut VideoDecoder, session: &Session, queued: &mut Vec<i64>) {
+        loop {
+            let seen = self.seen(decoder);
+            decoder.finish(session);
+            let took = take_queued(decoder, session.shared, queued);
+            if decoder.finished {
+                return;
+            }
+            if took == 0 {
+                self.wait(seen);
+            }
+        }
+    }
+
+    /// Take what `decoder` queues till the second decoder's runs are all
+    /// out, as the decode thread does, waiting for the second meanwhile.
+    fn until_twins_out(
+        &self,
+        decoder: &mut VideoDecoder,
+        session: &Session,
+        queued: &mut Vec<i64>,
+    ) {
+        while decoder.runs.iter().any(|run| run.twin) {
+            let seen = self.seen(decoder);
+            let moved = decoder.pump(session);
+            if take_queued(decoder, session.shared, queued) == 0 && !moved {
+                self.wait(seen);
+            }
+        }
+    }
+
+    /// How many changes the second decoder of `decoder` has made, if it
+    /// has one, as the decode thread looks at what it has to do.
+    fn seen(&self, decoder: &VideoDecoder) -> Option<u64> {
+        let twin = decoder.twin_watch();
+        let seen = twin.as_ref().map(twin::Watch::changes);
+        *self.twin.lock() = twin;
+        seen
+    }
+
+    /// Wait for the second decoder to change from `seen`, as the decode
+    /// thread waits for it to take a packet or let a frame out.
+    fn wait(&self, seen: Option<u64>) {
+        let twin = self.twin.lock().clone();
+        let (Some(twin), Some(seen)) = (twin, seen) else {
+            panic!("waits with no second decoder");
+        };
+        *self.waiting.lock() = Some(seen);
+        crate::testing::changed();
+        crate::testing::until(|| twin.changes() != seen);
+        *self.waiting.lock() = None;
+    }
+
+    /// How many threads are at work, of the decode thread and the second
+    /// decoder's: the one but while it waits for the other, which is
+    /// while it has work.
+    fn at_work(&self) -> usize {
+        let twin = self.twin.lock().clone();
+        let waiting = *self.waiting.lock();
+        let parked = match (&twin, waiting) {
+            (Some(twin), Some(seen)) => twin.changes() == seen,
+            _ => false,
+        };
+        let twin_at_work = twin.is_some_and(|twin| twin.at_work());
+        usize::from(!parked) + usize::from(twin_at_work)
+    }
 }
 
 #[test]
@@ -432,11 +556,17 @@ fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
     running(&shared, 4.0, -10.0);
     let session = session(&shared);
     let mut queued = Vec::new();
-    give(&mut decoder, &session, &packets[..25], &mut queued);
+    let giving = Giving::default();
+    giving.give(&mut decoder, &session, &packets[..25], &mut queued);
     assert!(matches!(decoder.twin, Some(Ok(_))), "its first run");
     shared.clock().set_rate(1.0);
-    give(&mut decoder, &session, &packets[25..], &mut queued);
-    finish(&mut decoder, &session, &mut queued);
+    // The next keyframe ends the second's run and starts its own; the
+    // second's all out before the rest is given, its own decodes alone,
+    // however long the second takes.
+    giving.give(&mut decoder, &session, &packets[25..26], &mut queued);
+    giving.until_twins_out(&mut decoder, &session, &mut queued);
+    giving.give(&mut decoder, &session, &packets[26..], &mut queued);
+    giving.finish(&mut decoder, &session, &mut queued);
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
     assert!(decoder.runs.is_empty());
     assert!(decoder.twin.is_none());
@@ -454,8 +584,9 @@ fn played_faster_than_real_time_still_its_second_decoder_is_kept_between_its_run
     running(&shared, 4.0, -10.0);
     let session = session(&shared);
     let mut queued = Vec::new();
-    give(&mut decoder, &session, &packets, &mut queued);
-    finish(&mut decoder, &session, &mut queued);
+    let giving = Giving::default();
+    giving.give(&mut decoder, &session, &packets, &mut queued);
+    giving.finish(&mut decoder, &session, &mut queued);
     assert!(decoder.runs.is_empty());
     assert!(matches!(decoder.twin, Some(Ok(_))));
 }
@@ -475,15 +606,17 @@ fn a_seek_lets_go_of_the_runs_given_out() {
         decoder.decode(packet, &before);
     }
     assert_eq!(decoder.runs.len(), 1);
-    // Its frames coming out there.
-    shared.news().until(|| shared.decoded_twinned() > 0);
+    // Taken up by the second decoder.
+    let twin = decoder.twin_watch().unwrap();
+    crate::testing::until(|| twin.changes() > 0);
     decoder.reset();
     assert!(decoder.runs.is_empty() && decoder.held.is_empty());
     shared.reset_queues(shared.serial());
     let after = session(&shared);
     let mut queued = Vec::new();
-    give(&mut decoder, &after, &packets[25..], &mut queued);
-    finish(&mut decoder, &after, &mut queued);
+    let giving = Giving::default();
+    giving.give(&mut decoder, &after, &packets[25..], &mut queued);
+    giving.finish(&mut decoder, &after, &mut queued);
     assert_eq!(queued, (25..50).collect::<Vec<_>>());
 }
 
@@ -501,45 +634,37 @@ fn its_second_decoder_gone_its_own_decodes_every_run_from_the_next_on() {
 }
 
 #[test]
-fn played_faster_than_real_time_its_own_decoder_decodes_while_the_second_does() {
-    // A keyframe a second, so runs of its own after the second decoder's.
-    let (stream, packets) = video(&crate::testing::fixture("clip-no-duration.mkv"));
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
-    if decoder.decoder.hardware().is_none() {
+fn two_decoders_queue_frames_about_twice_as_often_as_one() {
+    // The Jellyfin 4K clip, a keyframe every 12 frames, where it's been
+    // put in `ignore/bench`.
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("ignore/bench/Test Jellyfin 4K AVC 40M.mp4");
+    if !path.exists() {
+        eprintln!("skipped: {} isn't there", path.display());
         return;
     }
-    running(&shared, 4.0, -10.0);
-    let session = session(&shared);
-    // The second decoder held in its first packet; its own, decoding here,
-    // let by.
-    let gate = shared.decode_gate();
-    gate.hold();
-    gate.let_this_thread_by();
-    let mut queued = Vec::new();
-    let mut given = 0;
-    let mut meanwhile = 0;
-    while given < packets.len() && decoder.takes(&shared) {
-        decoder.decode(&packets[given], &session);
-        given += 1;
-        let runs = &decoder.runs;
-        if runs.back().is_some_and(|run| !run.twin) && runs.iter().any(|run| run.twin) {
-            meanwhile += 1;
-        }
-        decoder.pump(&session);
-        take_queued(&decoder, &shared, &mut queued);
-    }
-    assert!(
-        meanwhile > 0,
-        "none of its own decoded beside the second's run"
-    );
-    gate.until_waiting(1);
-    gate.open();
-    give(&mut decoder, &session, &packets[given..], &mut queued);
-    finish(&mut decoder, &session, &mut queued);
-    let all = i64::try_from(packets.len()).unwrap();
-    assert_eq!(queued, (0..all).collect::<Vec<_>>());
-    assert!(shared.decoded_twinned() > 0);
+    let (stream, packets) = video(&path);
+    let packets = &packets[..96];
+    let each = Duration::from_millis(20);
+    // How many steps of the time each frame takes to decode it takes.
+    let steps = |speed: f64| {
+        let (shared, time) = stepped_shared();
+        shared.slow_decoding(each);
+        let giving = Giving::default();
+        let at_work = || giving.at_work();
+        let (twinned, steps) = stepping(&shared, &time, each, at_work, || {
+            twinned_from(&stream, packets, speed, -100.0, &shared, &giving)
+        });
+        let (queued, twinned) = twinned?;
+        assert_eq!(queued, (0..96).collect::<Vec<_>>());
+        Some((steps, twinned))
+    };
+    let Some((alone, none)) = steps(1.0) else {
+        return;
+    };
+    let (two, twinned) = steps(4.0).unwrap();
+    assert_eq!((none, twinned), (0, 48));
+    assert_eq!((alone, two), (96, 48), "steps on one, then on two");
 }
 
 #[test]
@@ -573,8 +698,9 @@ fn what_showing_a_frame_again_takes_isnt_known_of_the_second_decoders_runs() {
     running(&shared, 4.0, -10.0);
     let session = session(&shared);
     let mut queued = Vec::new();
-    give(&mut decoder, &session, &packets, &mut queued);
-    finish(&mut decoder, &session, &mut queued);
+    let giving = Giving::default();
+    giving.give(&mut decoder, &session, &packets, &mut queued);
+    giving.finish(&mut decoder, &session, &mut queued);
     assert_eq!(shared.decoded_twinned(), 25);
     assert_eq!(decoder.wake_cost(0.4), None, "the second's");
     assert!(decoder.wake_cost(1.4).is_some(), "its own");
@@ -602,28 +728,28 @@ fn with_twin(most_ahead: usize, shared: &Arc<Shared>) -> Option<(VideoDecoder, P
     Some((decoder, packets[1].clone()))
 }
 
-/// A gate held till this is dropped, then opened: what waits at it goes
-/// however the test ends.
-struct Holding<'a>(&'a crate::testing::Gate);
+/// How long a second decoder of the tests takes over a packet, of a time
+/// the test steps.
+const TAKES: Duration = Duration::from_millis(10);
 
-impl<'a> Holding<'a> {
-    fn of(gate: &'a crate::testing::Gate) -> Self {
-        gate.hold();
-        Self(gate)
-    }
+/// A player on a stepped time whose second decoder takes `TAKES` over
+/// each packet, and the time.
+fn slowed_twin() -> (Arc<Shared>, Time) {
+    let (shared, time) = stepped_shared();
+    shared.slow_decoding(TAKES);
+    (shared, time)
 }
 
-impl std::ops::Deref for Holding<'_> {
-    type Target = crate::testing::Gate;
+/// Lets a second decoder slowed on `shared`'s time go on once dropped, so
+/// that it can be let go of however the test ends: nothing's slowed any
+/// more, and the time steps past the delay it waits out. Made after the
+/// decoder, so dropped before it.
+struct LetsOn<'a>(&'a Shared, &'a Time);
 
-    fn deref(&self) -> &Self::Target {
-        self.0
-    }
-}
-
-impl Drop for Holding<'_> {
+impl Drop for LetsOn<'_> {
     fn drop(&mut self) {
-        self.0.open();
+        self.0.slow_decoding(Duration::ZERO);
+        self.1.step(TAKES);
     }
 }
 
@@ -636,24 +762,24 @@ fn twin_of(decoder: &VideoDecoder) -> &Twin {
 
 #[test]
 fn its_second_decoder_is_given_so_many_packets_it_hasnt_started_on() {
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let Some((mut decoder, packet)) = with_twin(0, &shared) else {
+    let (shared, time) = slowed_twin();
+    let Some((mut decoder, packet)) = with_twin(1, &shared) else {
         return;
     };
+    let _lets_on = LetsOn(&shared, &time);
     decoder.runs.push_back(Run {
         twin: true,
         open: true,
     });
-    // It starts on the first, held there.
-    let gate = Holding::of(shared.decode_gate());
     let give = |decoder: &VideoDecoder| {
         assert!(twin_of(decoder).give(twin::Job::Packet {
             packet: packet.clone(),
             left_out: false,
         }));
     };
+    // It starts on the first, taking its time over it.
     give(&decoder);
-    gate.until_waiting(1);
+    until(|| shared.taking());
     for _ in 0..PACKETS_AHEAD - 1 {
         give(&decoder);
     }
@@ -688,13 +814,13 @@ fn behind_its_second_decoders_run_its_own_holds_as_many_frames_as_that_decodes_a
 
 #[test]
 fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_runs_left() {
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let Some((mut decoder, packet)) = with_twin(0, &shared) else {
+    // What it's given is decoding or not started on.
+    let (shared, time) = slowed_twin();
+    let Some((mut decoder, packet)) = with_twin(1, &shared) else {
         return;
     };
+    let _lets_on = LetsOn(&shared, &time);
     assert!(decoder.all_out(), "none given out");
-    // What it's given is held, decoding or not started on.
-    let _gate = Holding::of(shared.decode_gate());
     assert!(twin_of(&decoder).give(twin::Job::Packet {
         packet,
         left_out: false,
@@ -708,25 +834,4 @@ fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_r
     decoder.runs.clear();
     decoder.held.push_back(Out::Ended);
     assert!(!decoder.all_out(), "one held");
-}
-
-#[test]
-fn frames_decoded_on_the_gpu_are_converted_apart_in_order() {
-    let shared = Arc::new(Shared::new(None, 1.0));
-    let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
-        return;
-    };
-    // Never here: the next packet decodes while they're converted.
-    shared.convert_gate().keep_this_thread_out();
-    for packet in &packets[..20] {
-        decoder.decode(packet, &session);
-    }
-    decoder.converted();
-    let times: Vec<i64> = (shared.frames().unwrap().iter())
-        .map(|frame| (frame.pts * 25.0).round() as i64)
-        .collect();
-    // Some held back by the decoder, the rest in order, each once.
-    assert!(times.len() >= 16, "{times:?}");
-    assert_eq!(times, (0..times.len() as i64).collect::<Vec<_>>());
-    assert!(shared.convert_gate().passed() >= times.len());
 }

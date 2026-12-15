@@ -18,6 +18,8 @@ use std::sync::{Condvar, MutexGuard};
 use std::time::{Duration, Instant};
 
 use decoders::pool::Pool;
+use network::clock::Clock;
+
 use ffmpeg::Packet;
 use ffmpeg_next as ffmpeg;
 use subtitles::SubtitleStyle;
@@ -25,7 +27,7 @@ use subtitles::SubtitleStyle;
 pub(crate) use live::{Live, LiveWindow};
 #[cfg(test)]
 pub(crate) use pipeline::BREAKS;
-pub(crate) use stream::stream;
+pub(crate) use stream::{Chunks, Stream, stream};
 pub(crate) use vod::Vod;
 
 use crate::Error;
@@ -73,15 +75,16 @@ pub(crate) struct Media {
     pub decoders: &'static Pool,
 }
 
-/// Wait for `changed` to be rung, until `deadline` at the most; past it,
-/// a request fails as `late` says.
+/// Wait for `changed` to be rung, until `deadline` at the most as `clock`
+/// has it; past it, a request fails as `late` says. A clock stepped on
+/// rings `changed` to be seen.
 fn wait_until<'a, T>(
     changed: &Condvar,
     state: MutexGuard<'a, T>,
-    deadline: Instant,
+    (deadline, clock): (Instant, &Clock),
     late: &str,
 ) -> Result<MutexGuard<'a, T>, Error> {
-    let left = deadline.saturating_duration_since(Instant::now());
+    let left = deadline.saturating_duration_since(clock.now());
     if left.is_zero() {
         return Err(Error::Mux(late.into()));
     }

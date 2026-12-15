@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::net::{Ipv6Addr, SocketAddr, TcpListener};
 use std::thread;
 use std::time::Instant;
@@ -146,27 +147,60 @@ fn a_chunked_response_and_one_to_the_end() {
     assert_eq!(response.text(), "until it closes");
 }
 
+/// An answer sent a byte at a time, each well within the wait but never
+/// the whole head, takes no longer than a whole one may. The device steps
+/// the clock a minute before each byte: as much as it waits, each read
+/// is told to wait a minute at least, which a busy machine takes no part
+/// of.
 #[test]
 fn an_answer_sent_a_byte_at_a_time_takes_no_longer_than_a_whole_one_may() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = Url::parse(&format!("http://{}/path", listener.local_addr().unwrap())).unwrap();
+    let minute = Duration::from_secs(60);
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let device = clock.clone();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = Message::read(&stream, false);
+        // Once the answer's deadline has started, as it does after the
+        // request is sent: stepped before, it would start that much later.
+        device.until_deadlines(1);
+        stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+        // Given up on as the last is due, it may find the request gone.
+        for _ in 0..10 {
+            device.step(minute);
+            let _ = stream.write_all(b"X");
+        }
+        // Open, with no more, till it's given up on.
+        let _ = stream.read(&mut [0; 1]);
+    });
+    let answer = request_timed_by("GET", &url, &[], &[], minute * 10, clock.clone());
+    assert_eq!(answer.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(clock.now() - start, minute * 10, "as its last byte came");
+    server.join().unwrap();
+}
+
+/// An answer whose last byte comes late, but in time, is taken whole.
+#[test]
+fn an_answer_whose_last_byte_comes_in_time_is_taken() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://{}/path", listener.local_addr().unwrap())).unwrap();
+    let minute = Duration::from_secs(60);
+    let clock = Clock::stepped(Instant::now());
+    let device = clock.clone();
+    let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi";
     thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let _ = Message::read(&stream, false);
-        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n");
-        // Each byte well within the wait, but never the whole head.
-        for _ in 0..200 {
-            thread::sleep(Duration::from_millis(50));
-            if stream.write_all(b"X").is_err() {
-                return;
-            }
-        }
+        device.until_deadlines(1);
+        let (most, last) = answer.split_at(answer.len() - 1);
+        stream.write_all(most).unwrap();
+        device.step(minute * 9);
+        stream.write_all(last).unwrap();
     });
-    let started = Instant::now();
-    let answer = request("GET", &url, &[], &[], Duration::from_millis(500));
-    let took = started.elapsed();
-    assert!(answer.is_err(), "no whole answer came");
-    assert!(took < Duration::from_secs(2), "it took {took:?}");
+    let answer = request_timed_by("GET", &url, &[], &[], minute * 10, clock).unwrap();
+    assert_eq!(answer.text(), "hi");
 }
 
 #[test]

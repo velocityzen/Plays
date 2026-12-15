@@ -49,13 +49,26 @@ fn trim(tc: &TestCase, least: u16) -> Trim {
     }
 }
 
-/// A screen's peak, in nits: from a dim one to PQ's peak.
+/// A screen's peak, in nits: from none, as dim as one may say, to PQ's
+/// peak.
 fn display(tc: &TestCase) -> f32 {
     tc.draw(
         gs::floats::<f32>()
-            .min_value(1.0)
+            .min_value(0.0)
             .max_value(crate::PQ_PEAK_NITS),
     )
+}
+
+/// PQ's `signal` as nits, in f64 (SMPTE ST 2084).
+fn pq_nits(signal: f64) -> f64 {
+    let (m1, m2) = (2610.0 / 16384.0, 2523.0 / 4096.0 * 128.0);
+    let (c1, c2, c3) = (
+        3424.0 / 4096.0,
+        2413.0 / 4096.0 * 32.0,
+        2392.0 / 4096.0 * 32.0,
+    );
+    let p = signal.powf(1.0 / m2);
+    10_000.0 * ((p - c1).max(0.0) / (c2 - c3 * p)).powf(1.0 / m1)
 }
 
 #[hegel::test]
@@ -113,12 +126,14 @@ fn on_a_trims_own_display_the_trims_are_its_own(tc: TestCase) {
             .max_value(lit.len() - 1),
     );
     let values = lit[index].values();
-    // A display whose PQ signal is the trims' own.
-    let nits = crate::pq_to_nits(values[0]);
+    // A display whose PQ signal is the trims' own, its nits worked out in
+    // f64: only their rounding to f32 moves the signal, by about 1e-8,
+    // which leaves the trims their own well within 1e-4.
+    let nits = pq_nits(f64::from(values[0])) as f32;
     let fitted = curve.fitted(nits);
     for (got, want) in fitted.trims.iter().zip(&values[1..]) {
         assert!(
-            (got - want).abs() <= 2e-3,
+            (got - want).abs() <= 1e-4,
             "{:?} for {values:?}",
             fitted.trims
         );
@@ -150,12 +165,17 @@ fn saturation_never_passes_the_peak_nor_touches_gray(tc: TestCase) {
     let chroma = tc.draw(gs::floats::<f32>().min_value(-0.5).max_value(0.5));
     let gain = tc.draw(gs::floats::<f32>().min_value(-0.5).max_value(0.5));
     let peak = tc.draw(gs::floats::<f32>().min_value(1.0).max_value(16.0));
-    let rgb: [f32; 3] = std::array::from_fn(|_| unit(&tc) * peak);
-    for c in saturated(rgb, chroma, gain, peak) {
+    // Channels of any light, those out of BT.709's colors below none.
+    let rgb: [f32; 3] =
+        std::array::from_fn(|_| tc.draw(gs::floats::<f32>().min_value(-peak).max_value(peak)));
+    for (c, was) in saturated(rgb, chroma, gain, peak).into_iter().zip(rgb) {
         assert!(c <= peak && c.is_finite(), "{rgb:?}: {c}");
+        // A channel of no light is left as it is.
+        if was <= 0.0 {
+            assert_eq!(c.to_bits(), was.to_bits(), "{rgb:?}: {c}");
+        }
     }
     let gray = unit(&tc) * peak;
-    tc.assume(gray > 1e-3);
     let factor = (1.0 + chroma).powf(gain);
     for c in saturated([gray; 3], chroma, gain, peak) {
         assert!(

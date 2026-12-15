@@ -77,11 +77,43 @@ impl<R: Remote> Core<R> {
     }
 
     fn hear(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
+        while let Some(event) = self.next_said() {
             match R::ended(&event) {
                 Some(ended) => self.ended = Some(ended),
                 None => self.said.push_back(event),
             }
+        }
+    }
+
+    /// What it said next, if anything yet.
+    #[cfg(not(test))]
+    fn next_said(&mut self) -> Option<R::Event> {
+        self.events.try_recv().ok()
+    }
+
+    /// What it said next, if anything yet. Once all it said is heard, more
+    /// said is a change, which a test waiting for what the device says
+    /// looks again at.
+    #[cfg(test)]
+    fn next_said(&mut self) -> Option<R::Event> {
+        use std::sync::Arc;
+        use std::task::{Context, Poll, Wake, Waker};
+
+        use futures::StreamExt as _;
+
+        struct Changed;
+        impl Wake for Changed {
+            fn wake(self: Arc<Self>) {
+                crate::testing::changed();
+            }
+        }
+        let waker = Waker::from(Arc::new(Changed));
+        match self
+            .events
+            .poll_next_unpin(&mut Context::from_waker(&waker))
+        {
+            Poll::Ready(event) => event,
+            Poll::Pending => None,
         }
     }
 

@@ -54,7 +54,8 @@ impl Serialize for Rgb {
 impl<'de> Deserialize<'de> for Rgb {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        let hex = text.trim().trim_start_matches('#');
+        let trimmed = text.trim();
+        let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
         // Six digits, and only digits: `from_str_radix` takes a sign too.
         let digits = hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
         match u32::from_str_radix(hex, 16) {

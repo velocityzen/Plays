@@ -5,8 +5,8 @@ use super::*;
 use crate::open::open;
 use crate::pool::Policy;
 use crate::testing::{
-    av1_clip, clip, decoded, garbled, media, open_gop_clip, packets, pool, prores_clip, setup,
-    without_its_gpu,
+    av1_clip, clip, decoded, garbled, ignored, media, open_gop_clip, packets, pool, prores_clip,
+    setup, without_its_gpu,
 };
 
 /// A decoder of the stream of `parameters` from `pool`, on the GPU where
@@ -236,8 +236,9 @@ fn on_the_gpu_one_that_keeps_failing_goes_on_in_software_from_the_next_keyframe(
     assert!(after.iter().all(|frame| !is_hardware_frame(frame)));
 }
 
-/// Six frames of H.264 8192 pixels wide, a keyframe every third: wider
-/// than VideoToolbox decodes.
+/// Six frames of H.264 8192 pixels wide, a keyframe every third, an IDR,
+/// the frame before each held back to show after a B-frame: wider than
+/// VideoToolbox decodes.
 fn too_wide_clip() -> std::path::PathBuf {
     media(
         "clip-too-wide-h264.mp4",
@@ -252,6 +253,8 @@ fn too_wide_clip() -> std::path::PathBuf {
             "ultrafast",
             "-g",
             "3",
+            "-bf",
+            "2",
             "-pix_fmt",
             "yuv420p",
         ],
@@ -274,19 +277,23 @@ fn where_the_gpu_declines_a_stream_it_says_its_in_software_and_goes_on_there_on_
         return;
     }
     let mut frame = frame::Video::empty();
-    let mut on_gpu = Vec::new();
+    let (mut on_gpu, mut shown) = (Vec::new(), Vec::new());
     for packet in &packets {
         decoder.send(packet);
         while decoder.receive(&mut frame) {
             on_gpu.push(is_hardware_frame(&frame));
+            shown.push(frame.pts());
             assert_eq!(decoder.hardware().is_some(), on_gpu[on_gpu.len() - 1]);
         }
     }
     decoder.send_eof();
     while decoder.receive(&mut frame) {
         on_gpu.push(is_hardware_frame(&frame));
+        shown.push(frame.pts());
     }
-    assert_eq!(on_gpu.len(), packets.len(), "every frame");
+    let mut times: Vec<_> = packets.iter().map(Packet::pts).collect();
+    times.sort_unstable();
+    assert_eq!(shown, times, "every frame, in turn: the one held too");
     if on_gpu.iter().all(|&gpu| gpu) {
         // This GPU decodes it.
         return;
@@ -295,6 +302,45 @@ fn where_the_gpu_declines_a_stream_it_says_its_in_software_and_goes_on_there_on_
     // SAFETY: reading the count of the decoder held.
     let threads = unsafe { (*decoder.as_ptr()).thread_count };
     assert_eq!(threads, 3, "opened again in software at the next keyframe");
+}
+
+/// FFmpeg's broadcast sample, MPEG-2 at 29.97 frames a second, its GOPs
+/// open: each keyframe's next pictures refer to the one before it.
+fn broadcast() -> Option<std::path::PathBuf> {
+    ignored("subtitles/scte20.ts")
+}
+
+#[test]
+fn where_the_gpu_declines_a_stream_whose_keyframes_never_close_off_those_before_it_goes_on_as_it_is()
+ {
+    let Some(path) = broadcast() else {
+        return;
+    };
+    let (parameters, time_base, packets) = packets(&path);
+    let setup = Setup {
+        threads: Threads {
+            in_software: 3,
+            on_gpu: 1,
+        },
+        ..setup(&parameters, time_base)
+    };
+    let mut software = Decoder::open(pool(Policy::NONE), &parameters, false, setup).unwrap();
+    let pts = |frames: Vec<frame::Video>| frames.iter().map(|f| f.pts()).collect::<Vec<_>>();
+    let wanted = pts(decoded(&mut software, &packets, true));
+    let mut decoder = Decoder::open(pool(Policy::NONE), &parameters, true, setup).unwrap();
+    if decoder.hardware().is_none() {
+        skipped::skip(skipped::Need::Gpu, "nothing here decodes MPEG-2 on a GPU");
+        return;
+    }
+    let frames = decoded(&mut decoder, &packets, true);
+    if frames.iter().all(is_hardware_frame) {
+        // This GPU decodes it.
+        return;
+    }
+    assert_eq!(pts(frames), wanted, "every frame, as in software");
+    // SAFETY: reading the count of the decoder held.
+    let threads = unsafe { (*decoder.as_ptr()).thread_count };
+    assert_eq!(threads, 1, "never opened again");
 }
 
 #[test]

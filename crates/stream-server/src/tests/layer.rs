@@ -11,7 +11,7 @@ use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 use gpui::{SharedString, WindowTextSystem};
 use hegel::TestCase;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 use subtitles::render::{CueLayout, Places, raster};
 use subtitles::text::parse_plain;
 use subtitles::{CueContent, Matrix, Rgb, Showing, SubtitleEdge, SubtitleStyle, YCbCr};
@@ -143,17 +143,30 @@ pub fn any_case(tc: &TestCase) -> Case {
     let frame = filled(size, ten_bit, || {
         tc.draw(gs::integers::<u16>().max_value(most))
     });
+    // Often the widest, and the image too, so that narrowed, a pixel of
+    // the frame takes many of the image's.
     let canvas = (
-        tc.draw(gs::integers::<u32>().min_value(4).max_value(80)),
+        tc.draw(hegel::one_of!(
+            gs::just(80),
+            gs::integers::<u32>().min_value(4).max_value(80)
+        )),
         tc.draw(gs::integers::<u32>().min_value(4).max_value(80)),
     );
-    let across = tc.draw(gs::sampled_from(vec![
-        [0.0, 1.0],
-        [0.125, 0.75],
-        [-0.25, 1.5],
-    ]));
+    // Stretched over the frame, or fitted to its height and centred, as
+    // narrow as an eighth of it or four times as wide.
+    let width = hegel::one_of!(
+        gs::sampled_from(vec![0.125, 4.0]),
+        gs::floats::<f64>().min_value(0.125).max_value(4.0),
+    );
+    let across = tc.draw(hegel::one_of!(
+        gs::just([0.0, 1.0]),
+        width.map(|width| [(1.0 - width) / 2.0, width]),
+    ));
     let (width, height) = (
-        tc.draw(gs::integers::<usize>().min_value(1).max_value(24)),
+        tc.draw(hegel::one_of!(
+            gs::just(24),
+            gs::integers::<usize>().min_value(1).max_value(24)
+        )),
         tc.draw(gs::integers::<usize>().min_value(1).max_value(24)),
     );
     let colors = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));

@@ -328,51 +328,52 @@ const QUICK: Option<Duration> = Some(Duration::from_millis(1));
 /// How long the frames queued last, played while it wakes.
 const LASTING: Duration = Duration::from_millis(500);
 
-/// How far apart the decode thread's rounds are, in the tests.
-const ROUND: Duration = Duration::from_millis(10);
-
-/// The decode thread's rounds, `ROUND` apart, from `at` on: one each
-/// time it's called.
-fn rounds(at: &mut Instant) -> impl FnMut() -> Instant + '_ {
-    move || {
-        *at += ROUND;
-        *at
-    }
+/// The decode thread's rounds, one every 10 ms, the time stepped on for
+/// each round rather than waited for.
+struct Rounds {
+    at: Instant,
+    still: Option<Instant>,
 }
 
-/// Round after round, `busy` or not, as the decode thread goes, from `at`
-/// on, till it rests or `rounds` run out: the round it rested at.
-fn rests_at(
-    shared: &Shared,
-    still: &mut Option<Instant>,
-    at: &mut Instant,
-    busy: &[bool],
-) -> Option<usize> {
-    let mut round = rounds(at);
-    busy.iter()
-        .position(|&busy| shared.rests_now(still, busy, QUICK, LASTING, round()))
+impl Rounds {
+    fn new() -> Self {
+        Self {
+            at: Instant::now(),
+            still: None,
+        }
+    }
+
+    /// The next round, `busy` or not, waking it taking `waking` and the
+    /// frames queued `lasting`: whether it rests then.
+    fn rests(
+        &mut self,
+        shared: &Shared,
+        busy: bool,
+        waking: Option<Duration>,
+        lasting: Duration,
+    ) -> bool {
+        self.at += Duration::from_millis(10);
+        shared.rests_now(self.at, &mut self.still, busy, waking, lasting)
+    }
+
+    /// Round after round, `busy` or not, waking it quick, till it rests or
+    /// the rounds run out: the round it rested at.
+    fn rests_at(&mut self, shared: &Shared, busy: &[bool]) -> Option<usize> {
+        (busy.iter()).position(|&busy| self.rests(shared, busy, QUICK, LASTING))
+    }
 }
 
 #[test]
 fn it_rests_once_it_has_had_nothing_to_do_for_long_enough_and_till_it_wakes() {
     let shared = Shared::new(None, 1.0);
     shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
-    let mut still = None;
-    let mut at = Instant::now();
-    // Busy at the start, then still: rests 50 ms after, at the sixth
-    // round still.
-    let rested = rests_at(
-        &shared,
-        &mut still,
-        &mut at,
-        &[&[true; 3][..], &[false; 20]].concat(),
-    );
-    assert_eq!(rested, Some(3 + 5));
+    let mut rounds = Rounds::new();
+    // Busy at the start, then still: rests once still for 50 ms, five
+    // rounds after the first still one.
+    let busy = [&[true; 3][..], &[false; 20]].concat();
+    assert_eq!(rounds.rests_at(&shared, &busy), Some(3 + 5));
     assert!(shared.is_resting());
-    assert!(
-        !shared.rests_now(&mut still, false, QUICK, LASTING, at + ROUND),
-        "rests once"
-    );
+    assert!(!rounds.rests(&shared, false, QUICK, LASTING), "rests once");
 
     // Stirred while it rests: woken by a seek instead.
     assert!(shared.stir());
@@ -382,62 +383,46 @@ fn it_rests_once_it_has_had_nothing_to_do_for_long_enough_and_till_it_wakes() {
 }
 
 #[test]
+fn stirred_or_busy_it_starts_counting_again_and_kept_awake_it_never_rests() {
+    let shared = Shared::new(None, 1.0);
+    shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
+    let mut rounds = Rounds::new();
+    // A stir each round, as playing and pausing faster than it rests.
+    let stirred = (0..20).any(|_| {
+        assert!(!shared.stir());
+        rounds.rests(&shared, false, QUICK, LASTING)
+    });
+    assert!(!stirred, "rested though stirred");
+    // Busy every few rounds.
+    let busy: Vec<bool> = (0..20).map(|round| round % 3 == 0).collect();
+    assert_eq!(rounds.rests_at(&shared, &busy), None);
+
+    shared.stay_awake(true);
+    assert_eq!(rounds.rests_at(&shared, &[false; 20]), None, "kept awake");
+    shared.stay_awake(false);
+    assert_eq!(rounds.rests_at(&shared, &[false; 20]), Some(5));
+}
+
+#[test]
 fn where_waking_takes_longer_than_half_the_frames_queued_last_or_isnt_known_it_never_rests() {
     let shared = Shared::new(None, 1.0);
     shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
-    let mut still = None;
-    let mut at = Instant::now();
-    // The round it rests at, waking it taking `waking`, the frames
-    // queued lasting `lasting`.
-    let mut rests = |waking: Option<u64>, lasting: u64| {
-        let mut round = rounds(&mut at);
-        (0..20).position(|_| {
-            let waking = waking.map(Duration::from_millis);
-            let lasting = Duration::from_millis(lasting);
-            shared.rests_now(&mut still, false, waking, lasting, round())
-        })
+    let mut rounds = Rounds::new();
+    let rests_at = |rounds: &mut Rounds, waking: Option<u64>, lasting: u64| {
+        let waking = waking.map(Duration::from_millis);
+        let lasting = Duration::from_millis(lasting);
+        (0..20).position(|_| rounds.rests(&shared, false, waking, lasting))
     };
-    assert_eq!(rests(Some(41), 80), None, "slow");
-    assert_eq!(rests(Some(1), 0), None, "nothing queued");
-    assert_eq!(rests(None, 500), None, "not known");
-    // Quick enough, it counts from then: 50 ms on, the sixth round.
-    assert_eq!(rests(Some(40), 80), Some(5));
+    assert_eq!(rests_at(&mut rounds, Some(41), 80), None, "slow");
+    assert_eq!(rests_at(&mut rounds, Some(1), 0), None, "nothing queued");
+    assert_eq!(rests_at(&mut rounds, None, 500), None, "not known");
+    // Quick enough, it counts from then.
+    assert_eq!(rests_at(&mut rounds, Some(40), 80), Some(5));
 
     // However long the frames last, not past what it may take.
     shared.woke();
     shared.wake_within(Duration::from_millis(10));
-    assert_eq!(rests(Some(11), 1000), None);
-}
-
-#[test]
-fn stirred_or_busy_it_starts_counting_again_and_kept_awake_it_never_rests() {
-    let shared = Shared::new(None, 1.0);
-    shared.rest_after(Duration::from_millis(50), Duration::from_secs(60));
-    let mut still = None;
-    let mut at = Instant::now();
-    // A stir each round, as playing and pausing faster than it rests.
-    let mut round = rounds(&mut at);
-    let stirred = (0..20).any(|_| {
-        assert!(!shared.stir());
-        shared.rests_now(&mut still, false, QUICK, LASTING, round())
-    });
-    drop(round);
-    assert!(!stirred, "rested though stirred");
-    // Busy every few rounds.
-    let busy: Vec<bool> = (0..20).map(|round| round % 3 == 0).collect();
-    assert_eq!(rests_at(&shared, &mut still, &mut at, &busy), None);
-
-    shared.stay_awake(true);
-    assert_eq!(
-        rests_at(&shared, &mut still, &mut at, &[false; 20]),
-        None,
-        "kept awake"
-    );
-    shared.stay_awake(false);
-    assert_eq!(
-        rests_at(&shared, &mut still, &mut at, &[false; 20]),
-        Some(5)
-    );
+    assert_eq!(rests_at(&mut rounds, Some(11), 1000), None);
 }
 
 #[test]
@@ -446,7 +431,7 @@ fn resting_long_enough_the_frames_kept_go() {
     shared.rest_after(Duration::ZERO, Duration::from_millis(50));
     let rested = Instant::now();
     let after = |ms| rested + Duration::from_millis(ms);
-    assert!(!shared.rested_long(rested, rested));
+    assert!(!shared.rested_long(rested, after(0)));
     assert!(!shared.rested_long(rested, after(49)));
     assert!(shared.rested_long(rested, after(50)));
 }
@@ -520,4 +505,118 @@ fn a_refresh_noted_out_of_turn_is_passed_over_and_those_after_it_count_from_the_
     shared.note_refresh(at(16.667));
     let refresh = shared.refresh().unwrap();
     assert!((refresh - 0.008_333).abs() < 1e-5, "{refresh}");
+}
+
+#[test]
+fn a_thread_taking_the_time_a_test_slowed_it_by_is_seen_taking_it_till_its_time_moves_on() {
+    let time = Time::stepped(std::time::Instant::now());
+    let shared = Arc::new(Shared::on(None, 1.0, time.clone()));
+    // Nothing to take, it's not seen taking it.
+    shared.take(Duration::ZERO);
+    assert!(!shared.taking());
+    let taking = std::thread::spawn({
+        let shared = shared.clone();
+        move || shared.take(Duration::from_millis(30))
+    });
+    crate::testing::until(|| shared.taking());
+    time.step(Duration::from_millis(30));
+    taking.join().unwrap();
+    assert!(!shared.taking());
+}
+
+#[test]
+fn its_threads_taking_the_time_a_test_slowed_them_by_are_counted_till_they_wake() {
+    let time = Time::stepped(std::time::Instant::now());
+    let shared = Arc::new(Shared::on(None, 1.0, time.clone()));
+    assert_eq!(shared.takers(), 0);
+    let taking: Vec<_> = [10, 20]
+        .map(|ms| {
+            let shared = shared.clone();
+            std::thread::spawn(move || shared.take(Duration::from_millis(ms)))
+        })
+        .into();
+    crate::testing::until(|| shared.takers() == 2);
+    assert!(shared.taking());
+    // The first's time has come: it counts till it wakes.
+    time.step(Duration::from_millis(10));
+    crate::testing::until(|| shared.takers() == 1);
+    assert!(shared.taking());
+    time.step(Duration::from_millis(10));
+    for thread in taking {
+        thread.join().unwrap();
+    }
+    assert_eq!(shared.takers(), 0);
+}
+
+#[test]
+fn a_cover_found_or_none_found_wakes_a_test_waiting_for_it() {
+    let pixel = image::RgbaImage::new(1, 1);
+    let cover = Arc::new(RenderImage::new(vec![image::Frame::new(pixel)]));
+    for found in [Some(cover), None] {
+        let shared = Shared::new(None, 1.0);
+        let seen = crate::testing::changes();
+        shared.found_cover(found.clone());
+        assert!(crate::testing::changes() > seen, "no change");
+        assert!(shared.cover_known());
+        assert_eq!(shared.cover().is_some(), found.is_some());
+    }
+}
+
+/// A decode thread for `shared`, as far as its waits go: it waits, for
+/// an hour unless rung, then looks at what it has to do, which takes as
+/// long as `look` is held, counting `looks`, till `stop`.
+fn waiting_and_looking<'a>(
+    scope: &'a std::thread::Scope<'a, '_>,
+    shared: &'a Shared,
+    look: &'a Mutex<()>,
+    looks: &'a AtomicUsize,
+    stop: &'a AtomicBool,
+) {
+    scope.spawn(move || {
+        loop {
+            shared.wait(Duration::from_secs(3600));
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            looks.fetch_add(1, Ordering::SeqCst);
+            crate::testing::changed();
+            drop(look.lock());
+        }
+    });
+}
+
+#[test]
+fn rung_to_look_again_while_waiting_its_decode_thread_looks_once_and_no_wait_is_waited_out() {
+    let shared = Shared::new(None, 1.0);
+    let (look, looks, stop) = (Mutex::new(()), AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        waiting_and_looking(scope, &shared, &look, &looks, &stop);
+        crate::testing::until(|| shared.waits() == 1);
+        let looked = shared.ring_to_look_again();
+        crate::testing::until(&looked);
+        assert_eq!((looks.load(Ordering::SeqCst), shared.waits()), (1, 2));
+        stop.store(true, Ordering::SeqCst);
+        shared.ring();
+    });
+}
+
+#[test]
+fn rung_to_look_again_while_looking_its_decode_thread_looks_once_more_after() {
+    let shared = Shared::new(None, 1.0);
+    let (look, looks, stop) = (Mutex::new(()), AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let held = look.lock();
+        waiting_and_looking(scope, &shared, &look, &looks, &stop);
+        crate::testing::until(|| shared.waits() == 1);
+        shared.ring();
+        // Looking, from before what the test changed.
+        crate::testing::until(|| looks.load(Ordering::SeqCst) == 1);
+        let looked = shared.ring_to_look_again();
+        assert!(!looked(), "looking still");
+        drop(held);
+        crate::testing::until(&looked);
+        assert_eq!(looks.load(Ordering::SeqCst), 2, "once more");
+        stop.store(true, Ordering::SeqCst);
+        shared.ring();
+    });
 }

@@ -1,8 +1,8 @@
 use ffmpeg::util::format::sample::Type;
 use hegel::TestCase;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 
-use super::tests::{decoder, queued, session};
+use super::tests::{decoder, decoder_playing_at, queued, session};
 use super::*;
 use crate::media::decoder::shared::Shared;
 
@@ -94,17 +94,30 @@ fn sound_resampled_lasts_as_long_as_it_plays_each_frame_from_where_it_starts(tc:
 
 #[hegel::test]
 fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCase) {
-    let rate = tc.draw(gs::integers::<u32>().min_value(8000).max_value(96_000));
+    let rate = tc.draw(
+        gs::integers::<u32>()
+            .min_value(LEAST_RATE)
+            .max_value(192_000),
+    );
+    let plays_at = tc.draw(gs::sampled_from(vec![
+        8000, 22_050, 44_100, 48_000, 96_000, 192_000,
+    ]));
+    // Gaps in samples: none, any up to past the most silence, and a sample
+    // or two either side of the shortest that plays as silence.
+    let shortest = (GAP * f64::from(rate)).round() as i64;
     let gap = hegel::one_of!(
-        gs::just(0.0),
-        gs::floats::<f64>().min_value(0.001).max_value(GAP * 0.9),
+        gs::just(0_i64),
+        gs::integers::<i64>()
+            .min_value(shortest - 2)
+            .max_value(shortest + 2),
         gs::floats::<f64>()
-            .min_value(GAP * 1.1)
-            .max_value(MOST_SILENCE * 1.5),
+            .min_value(0.001)
+            .max_value(MOST_SILENCE * 1.5)
+            .map(move |gap| (gap * f64::from(rate)) as i64),
     );
     let frame = gs::tuples!(gs::integers::<usize>().min_value(1).max_value(2048), gap);
     let frames = tc.draw(gs::vecs(frame).min_size(1).max_size(4));
-    let (mut decoder, source) = decoder();
+    let (mut decoder, source) = decoder_playing_at(plays_at);
     decoder.time_base = 1.0 / f64::from(rate);
     let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
@@ -114,10 +127,10 @@ fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCa
     let mut gaps = Vec::new();
     let mut end: Option<f64> = None;
     for &(size, gap) in &frames {
-        at += (gap * f64::from(rate)) as i64;
+        at += gap;
         let pts = at as f64 * decoder.time_base;
         if let Some(end) = end {
-            let silence = ((pts - end).min(MOST_SILENCE) * PLAYS_AT) as usize;
+            let silence = ((pts - end).min(MOST_SILENCE) * f64::from(plays_at)) as usize;
             gaps.push((end, pts - end, silence));
         }
         decoder.decoded = tone(size, rate, at);
@@ -139,7 +152,7 @@ fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCa
     assert!(
         chunks
             .iter()
-            .all(|chunk| !chunk.1 || chunk.2 <= (MOST_SILENCE * PLAYS_AT) as usize)
+            .all(|chunk| !chunk.1 || chunk.2 <= (MOST_SILENCE * f64::from(plays_at)) as usize)
     );
 }
 

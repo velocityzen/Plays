@@ -170,9 +170,11 @@ impl RenderOnce for MenuRow {
                     .on_click(handler)
             })
             .when(lit, |this| {
-                // Tests find the row the keys are on as "lit".
-                let lit = div().debug_selector(|| "lit".into()).absolute().inset_0();
-                this.bg(accent).text_color(white()).child(lit)
+                // Tests find the row the keys are on as "lit", by a mark
+                // that only test builds make.
+                let mark =
+                    cfg!(test).then(|| div().debug_selector(|| "lit".into()).absolute().inset_0());
+                this.bg(accent).text_color(white()).children(mark)
             })
             .key_focus(stop.as_ref(), None, window, cx);
         row.style().refine(&self.style);

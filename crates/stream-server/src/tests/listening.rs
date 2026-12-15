@@ -1,9 +1,9 @@
 use std::io;
 use std::net::TcpStream;
-use std::time::Duration;
 
 use super::*;
 use crate::http::Response;
+use crate::testing::nothing_listens_at;
 
 #[cfg(target_os = "macos")]
 #[path = "listening+macos.rs"]
@@ -94,7 +94,7 @@ fn listening_stops_where_no_cast_is_served() {
         cast(ipv6, false, Ipv6Addr::LOCALHOST.into()),
     ]);
     assert_eq!(places.listening(), [listening_ipv4], "where one's served");
-    assert!(!listened(listening_ipv6));
+    assert!(nothing_listens_at(listening_ipv6));
     assert!(Arc::ptr_eq(&places.port(ipv6), &at_ipv6), "kept for it");
 
     places.settle(&[cast(ipv4, true, device)]);
@@ -103,7 +103,7 @@ fn listening_stops_where_no_cast_is_served() {
 
     places.settle(&[]);
     assert_eq!(places.listening(), []);
-    assert!(!listened(listening_ipv4));
+    assert!(nothing_listens_at(listening_ipv4));
 }
 
 /// An address that isn't this computer's can't be listened at: said so,
@@ -135,16 +135,14 @@ fn a_place_lets_go_of_devices_cast_to_elsewhere() {
         places.listen(at, &port, start).unwrap();
         port.load(Ordering::Relaxed)
     });
-    let open = |port| {
-        let open = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        open.set_read_timeout(Some(Duration::from_millis(500)))
-            .unwrap();
-        open
-    };
+    let open = |port| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     let mut at_first = open(ports[0]);
     let mut at_second = open(ports[1]);
     // Taken by each listener.
-    std::thread::sleep(Duration::from_millis(200));
+    for at in [first, second] {
+        let listening = places.0[&at].listening.as_ref().unwrap();
+        listening.connections.wait_for(1);
+    }
     let this = IpAddr::from(Ipv4Addr::LOCALHOST);
     let elsewhere = IpAddr::from(Ipv4Addr::new(192, 0, 2, 1));
     places.settle(&[
@@ -159,11 +157,23 @@ fn a_place_lets_go_of_devices_cast_to_elsewhere() {
             device: this,
         },
     ]);
+    // Asked, it doesn't answer, where one still open would at once.
     let closed = |open: &mut TcpStream| {
+        if std::io::Write::write_all(open, b"HEAD / HTTP/1.1\r\n\r\n").is_err() {
+            return true;
+        }
         let read = std::io::Read::read(open, &mut [0; 1]);
-        matches!(read, Ok(0)) || read.is_err_and(|err| err.kind() == io::ErrorKind::ConnectionReset)
+        matches!(read, Ok(0))
+            || read.is_err_and(|err| {
+                matches!(
+                    err.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                )
+            })
     };
     assert!(closed(&mut at_first), "cast to elsewhere there");
+    // Open, with nothing to read yet.
+    at_second.set_nonblocking(true).unwrap();
     let kept = std::io::Read::read(&mut at_second, &mut [0; 1]);
     assert!(
         kept.is_err_and(|err| err.kind() == io::ErrorKind::WouldBlock),

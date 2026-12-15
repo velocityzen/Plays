@@ -57,24 +57,37 @@ fn an_indexs_header_reads_back_as_written(tc: TestCase) {
 }
 
 #[hegel::test]
-fn any_header_moves_subpictures_without_overflowing(tc: TestCase) {
+fn any_header_is_read_to_an_index(tc: TestCase) {
     let header = tc.draw(gs::binary().max_size(80));
     let index = Index::of(&header);
+    // A subpicture's own colors, unless it has its own.
+    let own = [1, 2, 3, 4];
+    match &index.colors {
+        None => assert_eq!(index.palette(&own), own),
+        Some(colors) => assert_eq!(index.palette(&own), colors.as_slice()),
+    }
+}
+
+/// Wherever a subpicture is and any origin moves it, it's moved by it, as
+/// far as an `i32` goes.
+#[hegel::test]
+fn any_origin_moves_subpictures_without_overflowing(tc: TestCase) {
+    let index = Index {
+        origin: (
+            tc.draw(gs::integers::<i32>()),
+            tc.draw(gs::integers::<i32>()),
+        ),
+        ..Index::default()
+    };
     let at = (
         tc.draw(gs::integers::<i32>()),
         tc.draw(gs::integers::<i32>()),
     );
     let (x, y) = index.place(at);
-    assert_eq!(
-        i64::from(x),
-        (i64::from(at.0) + i64::from(index.origin.0)).clamp(i32::MIN.into(), i32::MAX.into())
-    );
-    assert_eq!(
-        i64::from(y),
-        (i64::from(at.1) + i64::from(index.origin.1)).clamp(i32::MIN.into(), i32::MAX.into())
-    );
-    let own = [1, 2, 3, 4];
-    assert_eq!(index.palette(&own).len(), 4);
+    let moved =
+        |at: i32, by: i32| (i64::from(at) + i64::from(by)).clamp(i32::MIN.into(), i32::MAX.into());
+    assert_eq!(i64::from(x), moved(at.0, index.origin.0));
+    assert_eq!(i64::from(y), moved(at.1, index.origin.1));
 }
 
 /// A file's name: as many bytes long as a title set's VOB's, with a

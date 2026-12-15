@@ -52,8 +52,15 @@ fn any_bitmap_gives_whole_rows_or_none(tc: TestCase) {
     ));
     let indices = tc.draw(gs::binary().min_size(count).max_size(count));
     let palette = tc.draw(gs::vecs(gs::integers::<u32>()).max_size(3));
-    if let Some(made) = pixels(&indices, stride, (width, height), &palette) {
+    let made = pixels(&indices, stride, (width, height), &palette);
+    // Some for a bitmap of rows as wide as it is, of indices enough.
+    assert_eq!(
+        made.is_some(),
+        width > 0 && height > 0 && stride >= width && indices.len() >= needed,
+        "{width} × {height}, {stride} apart, of {}",
+        indices.len()
+    );
+    if let Some(made) = made {
         assert_eq!(made.len(), width * height * 4);
-        assert!(width > 0 && height > 0 && stride >= width);
     }
 }

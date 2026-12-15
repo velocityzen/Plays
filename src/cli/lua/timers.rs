@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use mlua::{AnyUserData, Function, Lua, UserData, UserDataMethods};
 
-use crate::cli::after;
+use crate::api::socket::clock::Clock;
 
 /// How many timers a script may have going.
 pub const MOST: usize = 1024;
@@ -36,13 +36,21 @@ struct Timer {
     cancelled: Rc<Cell<bool>>,
 }
 
-/// The timers a script has going.
-#[derive(Default)]
+/// The timers a script has going, and the clock they go by.
 pub struct Timers {
     each: RefCell<Vec<Timer>>,
+    clock: Clock,
 }
 
 impl Timers {
+    /// None going yet, by `clock`.
+    pub fn new(clock: Clock) -> Self {
+        Self {
+            each: RefCell::default(),
+            clock,
+        }
+    }
+
     /// `plays.after` or, with `every`, `plays.every`: run `function` in
     /// `seconds`, and every `seconds` after with `every`.
     pub fn add(
@@ -59,7 +67,7 @@ impl Timers {
         let cancelled = Rc::new(Cell::new(false));
         self.each.borrow_mut().push(Timer {
             function,
-            due: after(wait),
+            due: self.clock.after(wait),
             every: every.then_some(wait),
             cancelled: cancelled.clone(),
         });

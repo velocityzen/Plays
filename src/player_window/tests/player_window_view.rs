@@ -85,12 +85,11 @@ fn what_s_dropped_comes_in_front_its_window_and_plays_too(cx: &mut TestAppContex
     let activations = cx.app_activations();
 
     drop_on(window, &cx, vec![testing::fixture("clip-ip.mkv")]);
-    let opened = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.block_count() == 2)
             .unwrap()
     });
-    assert!(opened, "what was dropped opened");
     assert_eq!(front(&mut cx), Some(window.window_id()));
     assert_eq!(cx.app_activations(), activations + 1);
     assert_eq!(in_front(window, &cx), Some(1));

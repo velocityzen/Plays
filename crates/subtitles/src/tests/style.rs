@@ -67,6 +67,20 @@ fn a_color_is_written_as_hex_and_read_only_so() {
 }
 
 #[test]
+fn a_color_has_one_hash_at_most() {
+    let read = |text: &str| serde_json::from_str::<Rgb>(text).ok();
+    assert_eq!(read(r##""#000000""##), Some(Rgb(0)));
+    assert_eq!(read(r#""000000""#), Some(Rgb(0)));
+    for wrong in [
+        r###""##000000""###,
+        r####"" ###ffcc00 ""####,
+        r##""#0000#0""##,
+    ] {
+        assert_eq!(read(wrong), None, "{wrong}");
+    }
+}
+
+#[test]
 fn weights_are_as_fonts_number_them() {
     let weights = [
         SubtitleWeight::Regular,

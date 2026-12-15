@@ -15,7 +15,7 @@ use crate::palette::palette::Palette;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::settings::{Save, Settings};
-use crate::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
+use crate::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::menu;
 use crate::ui::theme::palette::{FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
@@ -132,7 +132,7 @@ pub(in crate::palette) fn open(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    let opened = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 let players = player_window.players();
@@ -143,7 +143,6 @@ pub(in crate::palette) fn open(
             })
             .unwrap()
     });
-    assert!(opened, "{files:?} didn't open in {OPEN_WAIT:?}");
 }
 
 #[gpui::test]
@@ -973,11 +972,10 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     };
 
     // Its tracks are known a little after it opens.
-    let known = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         choices("block.subtitles.select_track", &mut cx).len() > 1
     });
-    assert!(known, "its tracks are known");
     let subtitles = choices("block.subtitles.select_track", &mut cx);
     assert_eq!(labels(&subtitles), ["Off", "English"]);
     assert_eq!(subtitles[0].args, Map::new(), "off has no number");
@@ -990,14 +988,13 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     assert_eq!(audio.len(), 1);
     assert!(audio[0].current, "the track playing");
 
-    let looked = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.players()[0].read(cx).knows_neighbors()
             })
             .unwrap()
     });
-    assert!(looked, "its folder is looked through");
     let files = choices("block.playback.play_file", &mut cx);
     let opus = files
         .iter()

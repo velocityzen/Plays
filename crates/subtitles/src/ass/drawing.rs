@@ -439,25 +439,23 @@ pub(crate) fn right_of([from, to]: Edge, right: f32, y: f32) -> f32 {
     // the pixel is right of it is that, no less than none and no more than
     // all of it.
     let left_of = |y: f32| right - (x0 + (x1 - x0) * ((y - y0) / (y1 - y0)));
-    let (a, b) = (left_of(top), left_of(bottom));
-    let covered = if (b - a).abs() > 1e-6 {
-        (filled(b) - filled(a)) / (b - a)
-    } else {
-        ((a + b) / 2.0).clamp(0.0, 1.0)
-    };
-    direction * height * covered
+    direction * height * covered(left_of(top), left_of(bottom))
 }
 
-/// The integral of how much of a pixel is covered `left` from its right
-/// side, none to all of it.
-fn filled(left: f32) -> f32 {
-    if left <= 0.0 {
-        0.0
-    } else if left < 1.0 {
-        left * left / 2.0
-    } else {
-        left - 0.5
+/// How much of a pixel is covered on average from its right side, as how
+/// far that is goes evenly from `a` to `b`: none to all of it. Worked out
+/// over what of it is within the pixel and what is past it apart, so no
+/// two near numbers are taken from each other, as they would be for an
+/// edge that hardly moves across its row.
+fn covered(a: f32, b: f32) -> f32 {
+    let (from, to) = (a.min(b), a.max(b));
+    let (first, last) = (from.clamp(0.0, 1.0), to.clamp(0.0, 1.0));
+    if from >= to {
+        return first;
     }
+    let within = (last - first) * (first + last) / 2.0;
+    let past = if to > 1.0 { to - from.max(1.0) } else { 0.0 };
+    (within + past) / (to - from)
 }
 
 #[cfg(test)]

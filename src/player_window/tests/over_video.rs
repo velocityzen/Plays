@@ -5,7 +5,6 @@
 //! video only shows none of them.
 
 use std::fs;
-use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, Decorations, Entity, Pixels, TestAppContext, Tiling, VisualTestContext, px, size,
@@ -21,7 +20,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::{PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{OverVideo, Save, Settings};
 use crate::testing::view_of;
-use crate::testing::{self, OPEN_WAIT, click, hover, shows};
+use crate::testing::{self, click, hover, shows};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::motion::MOUSE_IDLE;
 
@@ -270,12 +269,11 @@ fn a_window_shows_or_hides_its_blocks_panels_and_those_opened_in_it(cx: &mut Tes
             player_window.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx);
         })
         .unwrap();
-    let three = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, _| player_window.players().len() == 3)
             .unwrap()
     });
-    assert!(three, "it opens");
     let opened = window
         .read_with(&cx, |player_window, _| player_window.players()[2].clone())
         .unwrap();
@@ -470,10 +468,9 @@ fn hidden_notes_and_switcher_leave_changes_unsaid_but_not_whats_wrong(cx: &mut T
     assert_eq!(noted(chapters, &mut cx), None, "the chapter: unsaid");
     let before = block.read_with(&cx, |view, _| subtitles(view));
     on(block, "block.subtitles.next_track", &mut cx);
-    let switched = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| subtitles(view)) != before
     });
-    assert!(switched, "the track changed");
     assert!(
         !reels(block, &mut cx) && noted(block, &mut cx).is_none(),
         "unshown"
@@ -547,32 +544,28 @@ fn a_screenshot_saved_is_unsaid_with_notes_hidden_but_one_failed_is_not(cx: &mut
     // Besides the file that isn't a folder.
     let saved = || fs::read_dir(&folder).unwrap().count() - 1;
     // A frame to take, once one is drawn.
-    let start = Instant::now();
-    while block.read_with(&cx, |view, _| view.player().frame().is_none()) {
-        assert!(start.elapsed() < OPEN_WAIT, "no picture to take");
-        shows(&mut cx, "block-0");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    testing::wait_in_window(&mut cx, |cx| {
+        shows(cx, "block-0");
+        block.read_with(cx, |view, _| view.player().frame().is_some())
+    });
 
     shoot(&folder, false, &mut cx);
-    assert!(testing::wait_until(&mut cx, |_| saved() == 1), "saved");
+    testing::wait_until(&mut cx, |_| saved() == 1);
     assert_eq!(noted(&mut cx), None, "saved, unsaid");
 
     shoot(&not_a_folder, false, &mut cx);
-    let failed = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.noted()).is_some()
     });
-    assert!(failed, "it says it failed");
     let note = noted(&mut cx).unwrap();
     assert!(note.starts_with("Screenshot failed"), "{note}");
 
     shoot(&folder, true, &mut cx);
-    let said = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         block
             .read_with(cx, |view, _| view.noted())
             .is_some_and(|note| note.contains("saved"))
     });
-    assert!(said, "saved, said so: {:?}", noted(&mut cx));
     let _ = fs::remove_dir_all(&folder);
 }
 

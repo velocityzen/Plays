@@ -31,3 +31,22 @@ fn any_value_is_a_colour_of_24_bits_or_none(tc: TestCase) {
         assert!(bgr <= 0xFF_FFFF, "{value}");
     }
 }
+
+/// Hex digits, past a `#`, `#`s or `0x` or not, are a color if there are
+/// six or eight of them, the last two an alpha passed over.
+#[hegel::test]
+fn hex_digits_are_a_colour_if_six_or_eight(tc: TestCase) {
+    let before = tc.draw(gs::sampled_from(vec!["", "#", "##", "0x"]));
+    let digits = tc.draw(gs::from_regex(r"[0-9a-fA-F]{0,10}").fullmatch(true));
+    let after = tc.draw(gs::sampled_from(vec!["", "\"", " size=2", ">x"]));
+    let read = parse(&format!("{before}{digits}{after}"));
+    assert_eq!(
+        read.is_some(),
+        matches!(digits.len(), 6 | 8),
+        "{before}{digits}"
+    );
+    if let Some(read) = read {
+        let rgb = u32::from_str_radix(&digits[..6], 16).unwrap();
+        assert_eq!(read, swapped(rgb));
+    }
+}

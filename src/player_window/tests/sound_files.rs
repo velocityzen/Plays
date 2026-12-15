@@ -117,7 +117,7 @@ fn a_sounds_cover_is_as_large_as_fits_its_block(cx: &mut TestAppContext) {
             player_window.open_paths(vec![path], cx)
         })
         .unwrap();
-    let shown = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window
@@ -127,7 +127,6 @@ fn a_sounds_cover_is_as_large_as_fits_its_block(cx: &mut TestAppContext) {
             })
             .unwrap()
     });
-    assert!(shown, "its cover shows");
     cover_fits_its_block(&mut cx);
     assert_eq!(
         find(&mut cx, "sound-cover-art"),
@@ -144,14 +143,13 @@ fn a_sound_with_no_cover_has_a_circle_as_large_as_fits_its_block(cx: &mut TestAp
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["tone.m4a"], false);
     // Once it has looked for one.
-    let looked = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks()[0].read(cx).player().cover_known()
             })
             .unwrap()
     });
-    assert!(looked, "it looks for its cover");
     cover_fits_its_block(&mut cx);
     for (width, height) in [(900., 400.), (300., 800.)] {
         let (_, room) = cover_in(&mut cx, width, height);
@@ -205,7 +203,7 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
                 player_window.blocks().len() == 2
@@ -213,7 +211,6 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
             })
             .unwrap()
     });
-    assert!(opened, "the video opens");
     find(&mut cx, "block-1");
     let painted = cx.update(|window, _| window.painted_visualizers());
     assert_eq!(painted.len(), 1, "for the sound alone: {painted:?}");

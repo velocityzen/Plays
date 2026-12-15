@@ -59,6 +59,9 @@ fn any_numbers_a_device_says_are_taken_within_reason(tc: TestCase) {
     let reasonable = |time: f64| (0.0..=LONGEST).contains(&time);
     if reasonable(position) {
         assert_eq!(taken.position.to_bits(), position.to_bits());
+    } else {
+        // Out of reason, from the start.
+        assert_eq!(taken.position.to_bits(), 0.0_f64.to_bits(), "{position}");
     }
     assert_eq!(taken.duration, duration.filter(|&time| reasonable(time)));
     assert_eq!(taken.state, state);

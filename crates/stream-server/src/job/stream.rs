@@ -1,33 +1,140 @@
 //! A progressive MPEG-TS stream, made for each request from where it asks
 //! and sent to the device in chunks as it is made.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+
+use network::lock;
 
 use super::pipeline::Pipeline;
 use super::{Broken, EPSILON, Keys, Media, Start};
 use crate::Error;
 use crate::segments::Domain;
+use crate::sync;
 
 /// Packets written to a progressive stream between sends.
 const STREAM_BATCH: usize = 24;
-/// How long a stream waits at a time for its device to take what it's
-/// made, before it looks again whether it's been stopped.
-const STREAM_WAIT: Duration = Duration::from_millis(20);
+/// Chunks a stream holds till its device takes them.
+const HELD: usize = 8;
+
+/// A progressive stream's way to its device: the chunks made and not yet
+/// sent, and its word to stop, which wakes it where it waits for room.
+pub(crate) struct Stream {
+    /// Set to stop it, as what reads the media looks at too.
+    stop: Arc<AtomicBool>,
+    queue: Mutex<Queue>,
+    changed: Condvar,
+    /// Chunks it holds at most.
+    held: usize,
+}
+
+#[derive(Default)]
+struct Queue {
+    chunks: VecDeque<Vec<u8>>,
+    /// No more are coming.
+    made: bool,
+    /// The device's connection let go of them.
+    dropped: bool,
+    /// How many times it waited for room, for the tests to see.
+    #[cfg(test)]
+    waits: usize,
+}
+
+impl Default for Stream {
+    fn default() -> Self {
+        Self::holding(HELD)
+    }
+}
+
+impl Stream {
+    /// One holding `held` chunks at most.
+    fn holding(held: usize) -> Self {
+        Self {
+            stop: Arc::default(),
+            queue: Mutex::default(),
+            changed: Condvar::new(),
+            held,
+        }
+    }
+
+    /// Stop it, waking it if it waits for room.
+    pub fn stop(&self) {
+        let _queue = lock(&self.queue);
+        self.stop.store(true, Ordering::Relaxed);
+        self.changed.notify_all();
+    }
+
+    /// Whether it's been told to stop.
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Whether what makes it has let go of it, ended or stopped.
+    pub fn made(&self) -> bool {
+        lock(&self.queue).made
+    }
+}
+
+/// A stream's chunks as they're made, for its device, till it ends.
+pub(crate) struct Chunks(Arc<Stream>);
+
+impl Chunks {
+    /// None at all, as of a stream not made.
+    pub fn none() -> Self {
+        let stream = Stream::holding(0);
+        lock(&stream.queue).made = true;
+        Self(Arc::new(stream))
+    }
+}
+
+impl Iterator for Chunks {
+    type Item = Vec<u8>;
+
+    /// The next chunk, waiting till it's made: none once it ends.
+    fn next(&mut self) -> Option<Vec<u8>> {
+        let mut queue = lock(&self.0.queue);
+        loop {
+            if let Some(chunk) = queue.chunks.pop_front() {
+                self.0.changed.notify_all();
+                return Some(chunk);
+            }
+            if queue.made {
+                return None;
+            }
+            queue = sync::wait(&self.0.changed, queue);
+        }
+    }
+}
+
+impl Drop for Chunks {
+    fn drop(&mut self) {
+        lock(&self.0.queue).dropped = true;
+        self.0.changed.notify_all();
+    }
+}
+
+/// The making half of a stream: dropped, the stream ends.
+struct Sending(Arc<Stream>);
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        lock(&self.0.queue).made = true;
+        self.0.changed.notify_all();
+    }
+}
 
 /// A progressive MPEG-TS stream of the media from `start` seconds, sent
-/// in chunks as it is made; it stops when the receiver is dropped or
-/// `stop` is set.
-pub(crate) fn stream(media: Arc<Media>, start: f64, stop: Arc<AtomicBool>) -> Receiver<Vec<u8>> {
-    let (sender, receiver) = sync_channel(8);
+/// in chunks as it is made; it stops when the chunks are let go of or
+/// `stream` is stopped.
+pub(crate) fn stream(media: Arc<Media>, start: f64, stream: Arc<Stream>) -> Chunks {
+    let (sending, chunks) = channel(stream);
     let spawned = thread::Builder::new()
         .name("stream-server stream".into())
         .spawn(move || {
-            if let Err(err) = make_stream(&media, start, &stop, &sender)
-                && !stop.load(Ordering::Relaxed)
+            if let Err(err) = make_stream(&media, start, &sending)
+                && !sending.0.stopped()
             {
                 log::warn!("streaming from {start:.1} s failed: {err}");
             }
@@ -35,15 +142,16 @@ pub(crate) fn stream(media: Arc<Media>, start: f64, stop: Arc<AtomicBool>) -> Re
     if let Err(err) = spawned {
         log::warn!("can't start a stream: {err}");
     }
-    receiver
+    chunks
 }
 
-fn make_stream(
-    media: &Media,
-    start: f64,
-    stop: &Arc<AtomicBool>,
-    sender: &SyncSender<Vec<u8>>,
-) -> Result<(), Error> {
+/// The two halves of `stream`.
+fn channel(stream: Arc<Stream>) -> (Sending, Chunks) {
+    (Sending(Arc::clone(&stream)), Chunks(stream))
+}
+
+fn make_stream(media: &Media, start: f64, sending: &Sending) -> Result<(), Error> {
+    let stop = &sending.0.stop;
     let from = if start > media.info.start + EPSILON {
         Start::Time(start)
     } else {
@@ -72,7 +180,7 @@ fn make_stream(
             } else {
                 pipeline.muxer.finish()?
             };
-            if !bytes.is_empty() && !send_chunk(sender, bytes, stop) {
+            if !bytes.is_empty() && !send_chunk(sending, bytes) {
                 return Ok(());
             }
         }
@@ -85,19 +193,27 @@ fn make_stream(
 /// Send `bytes` to the device, waiting while it hasn't taken what it was
 /// sent before: false if it hangs up or the stream is stopped first, as a
 /// device that never reads again would keep it waiting.
-fn send_chunk(sender: &SyncSender<Vec<u8>>, mut bytes: Vec<u8>, stop: &AtomicBool) -> bool {
+fn send_chunk(sending: &Sending, bytes: Vec<u8>) -> bool {
+    let stream = &sending.0;
+    let mut queue = lock(&stream.queue);
     loop {
-        match sender.try_send(bytes) {
-            Ok(()) => return true,
-            Err(TrySendError::Disconnected(_)) => return false,
-            Err(TrySendError::Full(unsent)) => {
-                if stop.load(Ordering::Relaxed) {
-                    return false;
-                }
-                bytes = unsent;
-                thread::sleep(STREAM_WAIT);
-            }
+        if queue.dropped {
+            return false;
         }
+        if queue.chunks.len() < stream.held {
+            queue.chunks.push_back(bytes);
+            stream.changed.notify_all();
+            return true;
+        }
+        if stream.stopped() {
+            return false;
+        }
+        #[cfg(test)]
+        {
+            queue.waits += 1;
+            stream.changed.notify_all();
+        }
+        queue = sync::wait(&stream.changed, queue);
     }
 }
 

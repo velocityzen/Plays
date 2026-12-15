@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Instant;
 
+use network::clock::Clock;
 use network::lock;
 
 use super::pipeline::{Pipeline, read_through};
@@ -157,6 +158,11 @@ pub(crate) struct Vod {
     subtitles: OnceLock<Arc<Vec<u8>>>,
     state: Mutex<VodState>,
     changed: Condvar,
+    /// What a request's `WAIT` is timed by.
+    clock: Clock,
+    /// Rung as a request waits, for the tests to see.
+    #[cfg(test)]
+    waiting: Condvar,
 }
 
 #[derive(Default)]
@@ -171,6 +177,9 @@ struct VodState {
     /// The last job that failed, and why.
     failure: Option<(u64, String)>,
     closed: bool,
+    /// How many times a request has waited, for the tests to see.
+    #[cfg(test)]
+    waits: usize,
 }
 
 struct Running {
@@ -198,6 +207,17 @@ impl Vod {
         make: MakeSegments,
         budget: usize,
     ) -> Arc<Self> {
+        Self::timed_within(media, cuts, make, budget, Clock::system())
+    }
+
+    /// As `made_within`, its requests timed by `clock`.
+    fn timed_within(
+        media: Arc<Media>,
+        cuts: Arc<Cuts>,
+        make: MakeSegments,
+        budget: usize,
+        clock: Clock,
+    ) -> Arc<Self> {
         Arc::new(Self {
             media,
             cuts,
@@ -207,6 +227,9 @@ impl Vod {
             subtitles: OnceLock::new(),
             state: Mutex::default(),
             changed: Condvar::new(),
+            clock,
+            #[cfg(test)]
+            waiting: Condvar::new(),
         })
     }
 
@@ -250,7 +273,7 @@ impl Vod {
 
     /// The init segment, for MP4 segments.
     pub fn init(self: &Arc<Self>) -> Result<Arc<Vec<u8>>, Error> {
-        let deadline = Instant::now() + WAIT;
+        let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
         let mut mine = None;
         loop {
@@ -288,7 +311,7 @@ impl Vod {
 
     /// Segment `segment`, made now if it isn't already.
     pub fn segment(self: &Arc<Self>, segment: usize) -> Result<Arc<Vec<u8>>, Error> {
-        let deadline = Instant::now() + WAIT;
+        let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
         state.wanted = segment;
         self.changed.notify_all();
@@ -334,21 +357,33 @@ impl Vod {
         let mut state = lock(&self.state);
         state.closed = true;
         if let Some(job) = state.job.take() {
-            job.stop.store(true, Ordering::Relaxed);
+            self.cuts.stop(&job.stop);
         }
         state.segments.clear();
         self.changed.notify_all();
     }
 
+    /// How many times a request has waited.
+    #[cfg(test)]
+    pub(crate) fn waits(&self) -> usize {
+        lock(&self.state).waits
+    }
+
+    #[cfg_attr(not(test), expect(unused_mut))]
     fn wait<'a>(
         &self,
-        state: MutexGuard<'a, VodState>,
+        mut state: MutexGuard<'a, VodState>,
         deadline: Instant,
     ) -> Result<MutexGuard<'a, VodState>, Error> {
+        #[cfg(test)]
+        {
+            state.waits += 1;
+            self.waiting.notify_all();
+        }
         wait_until(
             &self.changed,
             state,
-            deadline,
+            (deadline, &self.clock),
             "making the segment took too long",
         )
     }
@@ -356,7 +391,7 @@ impl Vod {
     /// Start a job making segments from `from`, stopping the one before.
     fn start(self: &Arc<Self>, state: &mut VodState, from: usize) -> u64 {
         if let Some(job) = state.job.take() {
-            job.stop.store(true, Ordering::Relaxed);
+            self.cuts.stop(&job.stop);
         }
         state.jobs += 1;
         let id = state.jobs;
@@ -474,3 +509,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/vod_hardware.rs"]
 mod hardware;
+
+#[cfg(test)]
+#[path = "bench/vod.rs"]
+mod bench;

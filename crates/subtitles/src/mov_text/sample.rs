@@ -155,7 +155,9 @@ impl<'a> Sample<'a> {
             changes.extend(events.iter().map(|sung| f64::from(event(sung).0) * tick));
         }
         changes.extend((1..=toggles).map(|toggle| f64::from(toggle) * BLINK));
-        changes.retain(|&at| length.is_none_or(|length| at < length));
+        // Those it shows something from, before its end: a moment before
+        // its length can start at its end, its start added.
+        changes.retain(|&at| end.is_none_or(|end| start + at < end));
         changes.sort_by(f64::total_cmp);
         let marks = self.marks();
         let mut singing = Singing::new(self.karaoke, tick, continuous);

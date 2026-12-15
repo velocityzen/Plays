@@ -1,6 +1,6 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::thread::{self, JoinHandle};
+use std::thread;
 
 use super::*;
 
@@ -118,6 +118,56 @@ fn heard(mix: &[f32], frame: usize) -> f32 {
 }
 
 #[test]
+fn a_mixer_a_test_drives_mixes_the_sound_of_each_step_its_time_takes_and_no_more() {
+    let time = Time::stepped(Instant::now());
+    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let source = queued_in(&mixer, 4800, true);
+    let left = || source.queue.lock().buffered_frames;
+    // Driven, a step of 30 ms mixes 30 ms of it.
+    mixer.set_driven(true);
+    time.step(Duration::from_millis(30));
+    mixer.mix_driven(Duration::from_millis(30));
+    assert_eq!(left(), 4800 - 1440);
+    // Not driven, as once its output plays through a device, none.
+    mixer.set_driven(false);
+    time.step(Duration::from_millis(30));
+    mixer.mix_driven(Duration::from_millis(30));
+    assert_eq!(left(), 4800 - 1440);
+}
+
+/// A mixer a test drives waits for a player's queue, or the list of
+/// players, another thread holds, and mixes all of the step. Not driven,
+/// it waits for neither again.
+#[test]
+fn a_mixer_a_test_drives_waits_for_a_lock_another_thread_holds() {
+    use crate::media::tests::{read_waiting_on_held, read_while_held};
+    let time = Time::stepped(Instant::now());
+    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let source = queued_in(&mixer, 4800, true);
+    let left = || source.queue.lock().buffered_frames;
+    mixer.set_driven(true);
+    time.step(Duration::from_millis(30));
+    read_waiting_on_held(&source.queue, || {
+        mixer.mix_driven(Duration::from_millis(30));
+    });
+    assert_eq!(left(), 4800 - 1440);
+    time.step(Duration::from_millis(30));
+    read_waiting_on_held(&mixer.sources, || {
+        mixer.mix_driven(Duration::from_millis(30));
+    });
+    assert_eq!(left(), 4800 - 2880);
+
+    mixer.set_driven(false);
+    let mut mix = vec![1.0; 480 * SOURCE_CHANNELS];
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(
+        mix.iter().all(|&sample| sample == 0.0),
+        "heard the queue held"
+    );
+    assert_eq!(left(), 4800 - 2880);
+}
+
+#[test]
 fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
     // Whichever the mixer has first.
     for next_first in [false, true] {
@@ -224,34 +274,35 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
     assert!(!waiting.playing.load(Ordering::Relaxed));
 }
 
-/// Mix once on another thread; how long it took.
-fn mix_elsewhere(mixer: &Arc<Mixer>) -> JoinHandle<Duration> {
-    let mixer = mixer.clone();
-    thread::spawn(move || {
-        let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
-        let start = Instant::now();
-        mixer.mix(&mut mix, 0.0, Instant::now());
-        start.elapsed()
-    })
-}
-
+/// A mix while another thread holds a player's queue, or the list of
+/// players, waits for neither: it goes on without them, silent.
 #[test]
 fn a_mix_waits_for_no_other_thread() {
+    use crate::media::tests::read_while_held;
     let mixer = Mixer::detached(48_000);
     let source = playing_in(&mixer);
-    let hold = Duration::from_millis(200);
+    let mut mix = vec![1.0; 480 * SOURCE_CHANNELS];
+    let silent = |mix: &[f32]| mix.iter().all(|&sample| sample == 0.0);
 
-    let queue = source.queue.lock();
-    let mixing = mix_elsewhere(&mixer);
-    thread::sleep(hold);
-    drop(queue);
-    assert!(mixing.join().unwrap() < hold / 4, "waited for the queue");
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(silent(&mix), "heard the queue held");
+    mix.fill(1.0);
+    read_while_held(&mixer.sources, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(silent(&mix), "heard with the list held");
+    // Let go, it's heard.
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert!(!silent(&mix));
+}
 
-    let list = mixer.sources.lock();
-    let mixing = mix_elsewhere(&mixer);
-    thread::sleep(hold);
-    drop(list);
-    assert!(mixing.join().unwrap() < hold / 4, "waited for the list");
+/// A mixer that waits for each lock, as a test's may, is caught waiting.
+#[test]
+#[should_panic(expected = "it waited on the lock held")]
+fn a_mix_that_waits_for_the_queue_held_is_caught() {
+    use crate::media::tests::read_while_held;
+    let mixer = Mixer::patient(48_000);
+    let source = playing_in(&mixer);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
 }
 
 /// Where what `source` has queued is heard from, and how much there is.
@@ -312,6 +363,54 @@ fn ramp(frames: usize, pts: f64, rate: u32) -> AudioChunk {
         pos: 0,
         rate,
     }
+}
+
+/// A player's sound, none queued, at 48 kHz.
+fn sound() -> Arc<AudioSource> {
+    Arc::new(AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        48_000,
+        1.0,
+    ))
+}
+
+#[test]
+fn a_test_waiting_for_sound_is_woken_as_its_decoder_queues_it() {
+    let source = sound();
+    let decoder = thread::spawn({
+        let source = source.clone();
+        // Half a second, 50 ms at a time.
+        move || {
+            for chunk in 0..10 {
+                source.push(ramp(2400, f64::from(chunk) * 0.05, 48_000));
+            }
+        }
+    });
+    source.wait_queued(0.4);
+    assert!(source.queued().1 >= 0.4, "{:?}", source.queued());
+    decoder.join().unwrap();
+}
+
+#[test]
+fn sound_for_another_seek_or_too_little_isnt_what_a_test_waits_for() {
+    let source = sound();
+    let has = |seconds| source.has_queued(&source.queue.lock(), seconds);
+    source.push(ramp(24_000, 0.0, 48_000));
+    assert!(has(0.5));
+    // A seek on its way: what was queued is the seek before's.
+    source.serial.store(1, Ordering::Release);
+    assert!(!has(0.1));
+    source.clear(1);
+    assert!(!has(0.1));
+    source.push(ramp(2400, 3.0, 48_000));
+    assert!(!has(0.1));
+    assert!(has(0.05));
+    source.push(ramp(2400, 3.05, 48_000));
+    assert!(has(0.1));
+    // Less than asked for, but all there is.
+    source.end(1);
+    assert!(has(1.0));
 }
 
 #[test]

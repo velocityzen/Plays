@@ -164,10 +164,22 @@ fn brace(
 fn next_close(source: &str, at: usize, next: &mut Option<usize>) -> Option<usize> {
     let close = match *next {
         Some(close) if close >= at => close,
-        _ => source[at..].find('}').map_or(source.len(), |end| at + end),
+        _ => {
+            let close = source[at..].find('}').map_or(source.len(), |end| at + end);
+            #[cfg(test)]
+            LOOKED.with(|looked| looked.set(looked.get() + close - at));
+            close
+        }
     };
     *next = Some(close);
     (close < source.len()).then_some(close)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many bytes braces have looked through for the `}` that closes
+    /// them.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The `<` at `at` in `source`: a tag written as ASS, or dropped, or a
@@ -344,11 +356,16 @@ fn entity(source: &str, at: usize, out: &mut String) -> usize {
 /// `&gt;`, `&quot;`, `&apos;`, `&nbsp;` in any case, or a number.
 pub(crate) fn char_of(name: &str) -> Option<char> {
     if let Some(number) = name.strip_prefix('#') {
-        let code = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => u32::from_str_radix(hex, 16),
-            None => number.parse(),
+        // Digits alone: a number's parse takes a sign too.
+        let (digits, radix) = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => (hex, 16),
+            None => (number, 10),
         };
-        return code.ok().and_then(char::from_u32).filter(|c| *c != '\0');
+        if !digits.chars().all(|c| c.is_digit(radix)) {
+            return None;
+        }
+        let code = u32::from_str_radix(digits, radix).ok()?;
+        return char::from_u32(code).filter(|c| *c != '\0');
     }
     [
         ("amp", '&'),

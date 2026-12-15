@@ -33,22 +33,17 @@ fn video_with_alpha_is_saved_as_a_png_with_it_whatever_format_is_picked(cx: &mut
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
-    assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 1));
+    testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
-    assert!(testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         testing::all_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
-    }));
+    });
     block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
     let saved = || fs::read_dir(&folder).map_or(0, |files| files.count());
-    let said = testing::wait_until(&mut cx, |cx| {
+    testing::wait_until(&mut cx, |cx| {
         saved() == 1 && block.read_with(cx, |view, _| view.noted().is_some())
     });
-    assert!(
-        said,
-        "saved: {:?}",
-        block.read_with(&cx, |view, _| view.noted())
-    );
     let file = fs::read_dir(&folder)
         .unwrap()
         .next()

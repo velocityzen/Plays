@@ -3,8 +3,11 @@
 //! knows by name, which SubRip's `<font>` takes too.
 
 /// The first family `value`, a list of them, names, quoted or not, where
-/// it's read; none for one of `generic`.
+/// it's read; none for one of `generic`. A quoted name may hold commas.
 pub(crate) fn family<'a>(value: &'a str, generic: &[&str]) -> Option<Option<&'a str>> {
+    if let Some(name) = quoted(value.trim_start()) {
+        return (!name.is_empty()).then_some(Some(name));
+    }
     let first = value.split(',').next()?.trim();
     let name = match first.as_bytes() {
         [quote @ (b'"' | b'\''), .., end] if end == quote => &first[1..first.len() - 1],
@@ -12,6 +15,15 @@ pub(crate) fn family<'a>(value: &'a str, generic: &[&str]) -> Option<Option<&'a 
         _ => first,
     };
     (!name.is_empty()).then_some(Some(name))
+}
+
+/// The name between the quotes `value` starts with, where only spaces
+/// come after them before a comma or its end.
+fn quoted(value: &str) -> Option<&str> {
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (name, rest) = value[1..].split_once(quote)?;
+    let rest = rest.trim_start();
+    (rest.is_empty() || rest.starts_with(',')).then_some(name)
 }
 
 /// The color `digits` hex digits are, 0xRRGGBB, and its alpha: three or

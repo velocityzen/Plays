@@ -226,21 +226,25 @@ fn has_the_cues_it_reads_as_soon_as_theyre_read() {
         class: None,
     };
     let media = Source::File(fixture("clip.mp4"));
-    let reading = Reading::start(subtitles, media, Arc::new(AtomicBool::new(false)), false);
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
-        let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>\
-                    <p begin=\"00:00:01.000\" end=\"00:00:02.000\">Late</p>\
-                    </div></body></tt>";
-        std::fs::write(&pipe, ttml).unwrap();
-    });
-    let asked = Instant::now();
-    let cues = reading.cues().unwrap();
-    assert!(
-        asked.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        asked.elapsed()
+    // Its time never passing: had once the wait is over, this would wait
+    // on.
+    let stop = Arc::new(AtomicBool::new(false));
+    let reading = Reading::timed_by(
+        move |reading| read(&subtitles, &media, stop, false, Some(reading)),
+        Clock::stepped(Instant::now()),
     );
+    let writer = std::thread::spawn({
+        let reading = Arc::clone(&reading);
+        move || {
+            // Written once they're waited for.
+            reading.waited(1);
+            let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>\
+                        <p begin=\"00:00:01.000\" end=\"00:00:02.000\">Late</p>\
+                        </div></body></tt>";
+            std::fs::write(&pipe, ttml).unwrap();
+        }
+    });
+    let cues = reading.cues().unwrap();
     assert_eq!(cues.len(), 1);
     writer.join().unwrap();
 }
@@ -849,13 +853,33 @@ fn an_ass_files_drawings_are_left_out_of_a_cast() {
     assert_eq!(texts, ["Hi"]);
 }
 
+/// Its time never passing, what waits fails only as the reading does.
 #[test]
 fn reading_that_panics_fails_what_waits_on_it_at_once() {
-    let asked = std::time::Instant::now();
-    let reading = Reading::read_by(|_| panic!("made to panic"));
+    let reading = Reading::timed_by(|_| panic!("made to panic"), stepped());
     let err = reading.cues().unwrap_err();
     assert!(err.ends_with("made to panic"), "{err}");
-    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
+}
+
+/// A clock that stands still till it's stepped.
+fn stepped() -> Clock {
+    Clock::stepped(Instant::now())
+}
+
+/// What `reading` has read once it's waited `wait` by its clock for cues
+/// to `time` (whole, if `whole`), as far as they aren't read: woken half
+/// way, it waits on.
+fn read_after(reading: &Reading, time: f64, whole: bool, wait: Duration) -> SoFar {
+    let before = reading.waits();
+    std::thread::scope(|scope| {
+        let read = scope.spawn(|| reading.read_to(time, whole, wait).unwrap());
+        reading.waited(before + 1);
+        reading.step(wait / 2);
+        reading.waited(before + 2);
+        assert!(!read.is_finished(), "had before the wait is over");
+        reading.step(wait / 2);
+        read.join().unwrap()
+    })
 }
 
 /// A cue's words.
@@ -867,27 +891,30 @@ fn starts(cues: &[Cue]) -> Vec<f64> {
     cues.iter().map(|cue| cue.start).collect()
 }
 
-/// How long a test waits for what isn't coming.
+/// How long a test waits for what isn't coming, by a clock it steps.
 const BRIEFLY: Duration = Duration::from_millis(150);
 
+/// Its time never passing: had once the wait is over, the cues read so
+/// far would be waited for on.
 #[test]
 fn cues_are_handed_on_as_theyre_read_not_once_all_are() {
     let (go, held) = std::sync::mpsc::channel::<()>();
-    let reading = Reading::read_by(move |reading| {
-        let mut gathered = Gathered::handing_on(Some(reading));
-        gathered.take((1.0, Some(2.0), words("One")));
-        gathered.passed(10.0);
-        held.recv().unwrap();
-        gathered.take((20.0, Some(21.0), words("Two")));
-        Ok(gathered.cues())
-    });
-    let asked = Instant::now();
+    let reading = Reading::timed_by(
+        move |reading| {
+            let mut gathered = Gathered::handing_on(Some(reading));
+            gathered.take((1.0, Some(2.0), words("One")));
+            gathered.passed(10.0);
+            held.recv().unwrap();
+            gathered.take((20.0, Some(21.0), words("Two")));
+            Ok(gathered.cues())
+        },
+        stepped(),
+    );
     let read = reading.read_past(5.0).unwrap();
-    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
     assert_eq!(starts(&read.cues), [1.0]);
     assert!(read.to >= 5.0 && read.to < 20.0, "{read:?}");
     // Not yet read as far: what is, once the wait's over.
-    let short = reading.read_to(15.0, true, BRIEFLY).unwrap();
+    let short = read_after(&reading, 15.0, true, BRIEFLY);
     assert!(short.to < 15.0, "{short:?}");
     assert_eq!(starts(&short.cues), [1.0]);
     go.send(()).unwrap();
@@ -897,23 +924,26 @@ fn cues_are_handed_on_as_theyre_read_not_once_all_are() {
 #[test]
 fn a_cue_shown_till_the_next_is_known_whole_once_the_next_is_read() {
     let (go, held) = std::sync::mpsc::channel::<()>();
-    let reading = Reading::read_by(move |reading| {
-        let mut gathered = Gathered::handing_on(Some(reading));
-        gathered.take((1.0, None, words("Shown")));
-        gathered.passed(10.0);
-        held.recv().unwrap();
-        // Cleared.
-        gathered.take((12.0, None, Vec::new()));
-        held.recv().unwrap();
-        Ok(gathered.cues())
-    });
+    let reading = Reading::timed_by(
+        move |reading| {
+            let mut gathered = Gathered::handing_on(Some(reading));
+            gathered.take((1.0, None, words("Shown")));
+            gathered.passed(10.0);
+            held.recv().unwrap();
+            // Cleared.
+            gathered.take((12.0, None, Vec::new()));
+            held.recv().unwrap();
+            Ok(gathered.cues())
+        },
+        stepped(),
+    );
     // Read past 5, shown from 1 on, as far as it's known.
     let read = reading.read_to(5.0, false, WAIT).unwrap();
     assert!(read.to >= 5.0);
     assert_eq!(read.showing.as_ref().map(|cue| cue.start), Some(1.0));
     assert!(read.cues.is_empty());
     // Not whole, its end unknown.
-    let whole = reading.read_to(5.0, true, BRIEFLY).unwrap();
+    let whole = read_after(&reading, 5.0, true, BRIEFLY);
     assert_eq!(whole.whole_to(), 1.0);
     go.send(()).unwrap();
     let whole = reading.read_past(5.0).unwrap();

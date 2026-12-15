@@ -1,0 +1,350 @@
+//! The timers in the workspace's test files. A test waits for a state,
+//! not for an amount of time: one that sleeps, times itself, waits at most
+//! so long or loops until a deadline fails when the machine is busy. The
+//! files that still have timers are listed in `allowed`, each with how
+//! many it has, and this crate's tests fail where a file has more, so no
+//! test gains a timer, or fewer, so the list goes down as timers go.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+/// The list of the files that still have timers, from the workspace.
+pub const LIST: &str = "crates/test-timers/allowed";
+
+/// How a test waits on the clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Sleeps, as `thread::sleep` does.
+    Sleep,
+    /// Times itself, with `.elapsed()`.
+    Elapsed,
+    /// Waits at most so long, as `recv_timeout` and `set_read_timeout` do.
+    Timeout,
+    /// Compares the clock with a deadline, as `Instant::now() < deadline`.
+    Deadline,
+}
+
+/// A timer in a file: its line, counted from 1, and how it waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timer {
+    pub line: usize,
+    pub kind: Kind,
+}
+
+/// The timers in a file's text, in order. Comments and the text of
+/// strings have none: a test script's `plays.sleep(1)` in a string isn't
+/// this test's.
+pub fn timers(text: &str) -> Vec<Timer> {
+    let mut found = Vec::new();
+    for (index, code) in blanked(text).lines().enumerate() {
+        let kinds = [
+            (Kind::Sleep, sleeps(code)),
+            (Kind::Elapsed, code.matches(".elapsed()").count()),
+            (Kind::Timeout, timeouts(code)),
+            (Kind::Deadline, deadlines(code)),
+        ];
+        for (kind, count) in kinds {
+            found.extend((0..count).map(|_| Timer {
+                line: index + 1,
+                kind,
+            }));
+        }
+    }
+    found
+}
+
+/// `text` with its comments, strings and characters made spaces, so that
+/// only code is left, on the lines it was on.
+fn blanked(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut code = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let after = chars.get(at + 1).copied();
+        let follows_name = at > 0 && is_ident(chars[at - 1]);
+        let end = match chars[at] {
+            '/' if after == Some('/') => Some(line_end(&chars, at)),
+            '/' if after == Some('*') => Some(comment_end(&chars, at)),
+            '"' => Some(string_end(&chars, at + 1, None)),
+            '\'' => character_end(&chars, at),
+            'b' | 'c' | 'r' if !follows_name => {
+                raw_string(&chars, at).map(|(from, hashes)| string_end(&chars, from, Some(hashes)))
+            }
+            _ => None,
+        };
+        let Some(end) = end else {
+            code.push(chars[at]);
+            at += 1;
+            continue;
+        };
+        let end = end.min(chars.len());
+        let blank = |&c: &char| if c == '\n' { c } else { ' ' };
+        code.extend(chars[at..end].iter().map(blank));
+        at = end;
+    }
+    code
+}
+
+/// Where the `//` comment at `at` ends: at its line's end.
+fn line_end(chars: &[char], at: usize) -> usize {
+    (at..chars.len())
+        .find(|&end| chars[end] == '\n')
+        .unwrap_or(chars.len())
+}
+
+/// Past the end of the `/* */` comment at `at`, and those in it.
+fn comment_end(chars: &[char], at: usize) -> usize {
+    let (mut depth, mut end) = (0, at);
+    while end + 1 < chars.len() {
+        match (chars[end], chars[end + 1]) {
+            ('/', '*') => depth += 1,
+            ('*', '/') => depth -= 1,
+            _ => {
+                end += 1;
+                continue;
+            }
+        }
+        end += 2;
+        if depth == 0 {
+            return end;
+        }
+    }
+    chars.len()
+}
+
+/// Where the text of a raw string opening at `at` starts, as `r#"`,
+/// `br"` or `cr"`, and how many `#` close it; none where there's none.
+fn raw_string(chars: &[char], at: usize) -> Option<(usize, usize)> {
+    let mut from = at + usize::from(chars[at] != 'r');
+    if chars.get(from) != Some(&'r') {
+        return None;
+    }
+    from += 1;
+    let hashes = chars[from..].iter().take_while(|&&c| c == '#').count();
+    from += hashes;
+    (chars.get(from) == Some(&'"')).then_some((from + 1, hashes))
+}
+
+/// Past the `"` that ends a string whose text starts at `from`: a raw
+/// one's, with as many `#` as it opened with, `raw`, after it; another's
+/// not escaped with `\\`.
+fn string_end(chars: &[char], from: usize, raw: Option<usize>) -> usize {
+    let mut end = from;
+    while end < chars.len() {
+        match (chars[end], raw) {
+            ('\\', None) => end += 2,
+            ('"', None) => return end + 1,
+            ('"', Some(hashes)) if chars[end + 1..].starts_with(&vec!['#'; hashes]) => {
+                return end + 1 + hashes;
+            }
+            _ => end += 1,
+        }
+    }
+    chars.len()
+}
+
+/// Past the character at `at`, as `'"'` or `'\\''`; none for a lifetime,
+/// as `'a`.
+fn character_end(chars: &[char], at: usize) -> Option<usize> {
+    if chars.get(at + 1) == Some(&'\\') {
+        let close = (at + 3..chars.len()).find(|&end| chars[end] == '\'')?;
+        return Some(close + 1);
+    }
+    (chars.get(at + 2) == Some(&'\'')).then_some(at + 3)
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Where `name` is in `code` as a whole name called, not defined: not part
+/// of a longer name, nor after `fn`.
+fn calls<'a>(code: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+    code.match_indices(name)
+        .map(|(at, _)| at)
+        .filter(move |&at| {
+            let before = &code[..at];
+            !before.ends_with(is_ident) && !before.trim_end().ends_with("fn")
+        })
+}
+
+/// `sleep(…)`, as `thread::sleep` and an async runtime's sleep.
+fn sleeps(code: &str) -> usize {
+    calls(code, "sleep(").count()
+}
+
+/// A call to a name ending in `timeout`, given a time: `recv_timeout(…)`,
+/// `set_read_timeout(…)`; not `read_timeout()`, which reads one, nor one
+/// given `Duration::ZERO`, which waits for no time.
+fn timeouts(code: &str) -> usize {
+    code.match_indices("timeout(")
+        .filter(|&(at, found)| {
+            let start = code[..at].trim_end_matches(is_ident).len();
+            let rest = &code[at + found.len()..];
+            let given = !rest.starts_with(')');
+            let zero = arguments(rest).any(|argument| {
+                argument == "Duration::ZERO" || argument.ends_with("::Duration::ZERO")
+            });
+            given && !zero && !code[..start].trim_end().ends_with("fn")
+        })
+        .count()
+}
+
+/// The arguments of a call whose `(` is just before `rest`, each trimmed:
+/// those up to its `)`, or to the line's end where it goes on past it.
+fn arguments(rest: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0usize;
+    let end = rest
+        .char_indices()
+        .find(|&(_, c)| match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                false
+            }
+            ')' | ']' | '}' if depth == 0 => true,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                false
+            }
+            _ => false,
+        })
+        .map_or(rest.len(), |(at, _)| at);
+    let mut depth = 0usize;
+    rest[..end]
+        .split(move |c| {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            c == ',' && depth == 0
+        })
+        .map(str::trim)
+}
+
+/// The clock read and compared: `Instant::now() < deadline`,
+/// `until >= SystemTime::now()`.
+fn deadlines(code: &str) -> usize {
+    let compares_after = |rest: &str| rest.trim_start().starts_with(['<', '>']);
+    let compares_before = |before: &str| {
+        // Without its path, as `std::time::`.
+        let before = before
+            .trim_end_matches(|c| is_ident(c) || c == ':')
+            .trim_end();
+        let before = before.strip_suffix('=').unwrap_or(before);
+        before.ends_with(['<', '>']) && !before.ends_with("->") && !before.ends_with("=>")
+    };
+    ["Instant::now()", "SystemTime::now()"]
+        .into_iter()
+        .flat_map(|now| code.match_indices(now))
+        .filter(|&(at, now)| {
+            compares_after(&code[at + now.len()..]) || compares_before(&code[..at])
+        })
+        .count()
+}
+
+/// Whether a file, by its path in the workspace, is tests' code: in a
+/// `tests` or `testing` folder, or a `testing.rs` or `fake.rs`.
+pub fn is_test_file(path: &str) -> bool {
+    let Some(file) = path.strip_suffix(".rs") else {
+        return false;
+    };
+    let mut parts = file.split('/');
+    let name = parts.next_back().unwrap_or_default();
+    name == "testing" || name == "fake" || parts.any(|part| part == "tests" || part == "testing")
+}
+
+/// The timers in each test file in `src/` and `crates/` under `root`, by
+/// its path from there; files with none left out.
+pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Vec<Timer>>> {
+    let mut found = BTreeMap::new();
+    for folder in ["src", "crates"] {
+        scan_into(root, folder, &mut found)?;
+    }
+    Ok(found)
+}
+
+fn scan_into(
+    root: &Path,
+    folder: &str,
+    found: &mut BTreeMap<String, Vec<Timer>>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(root.join(folder))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let path = format!("{folder}/{name}");
+        if entry.file_type()?.is_dir() {
+            if name != "target" && !name.starts_with('.') {
+                scan_into(root, &path, found)?;
+            }
+        } else if is_test_file(&path) {
+            let timers = timers(&fs::read_to_string(entry.path())?);
+            if !timers.is_empty() {
+                found.insert(path, timers);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The list's files, each with how many timers it may have: a line each,
+/// `path count`; blank lines and `#` comments skipped.
+pub fn allowed(list: &str) -> Result<BTreeMap<String, usize>, String> {
+    let mut allowed = BTreeMap::new();
+    for (index, line) in list.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let entry = line
+            .split_once(' ')
+            .and_then(|(path, count)| Some((path.to_owned(), count.trim().parse().ok()?)));
+        let Some((path, count)) = entry else {
+            return Err(format!("{LIST}:{}: not `path count`: {line}", index + 1));
+        };
+        allowed.insert(path, count);
+    }
+    Ok(allowed)
+}
+
+/// What's wrong with the timers found, against the list: a file with
+/// more timers than it lists, each timer named; one with fewer, or none,
+/// whose line is to change.
+pub fn problems(
+    found: &BTreeMap<String, Vec<Timer>>,
+    allowed: &BTreeMap<String, usize>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (path, timers) in found {
+        let listed = allowed.get(path).copied().unwrap_or(0);
+        let count = timers.len();
+        if count > listed {
+            let named: String = timers
+                .iter()
+                .map(|timer| format!("\n  {path}:{}: {:?}", timer.line, timer.kind))
+                .collect();
+            problems.push(format!(
+                "{path}: {count} timers, where {LIST} allows {listed}: a test waits for a state, not for time{named}"
+            ));
+        } else if count < listed {
+            problems.push(format!(
+                "{path}: {count} timers, where {LIST} allows {listed}: write {count}"
+            ));
+        }
+    }
+    for (path, listed) in allowed {
+        if !found.contains_key(path) {
+            problems.push(format!(
+                "{path}: no timers, where {LIST} allows {listed}: take its line out"
+            ));
+        }
+    }
+    problems
+}
+
+#[cfg(test)]
+#[path = "tests/test_timers.rs"]
+mod tests;

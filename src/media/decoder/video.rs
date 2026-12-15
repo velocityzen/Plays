@@ -21,7 +21,7 @@ use super::demux::packet_time;
 use super::layers::{Found, Layers};
 use super::pool;
 use super::{Session, Shared, StreamInfo, VideoFrame, codec_name};
-use crate::media::clock::Clock;
+use crate::media::clock::{Clock, Time};
 use crate::media::enhancement::Composing;
 use crate::media::filtering;
 use crate::media::frame_cache::{FrameCache, Keeper, Made};
@@ -144,8 +144,8 @@ pub(super) struct VideoDecoder {
     /// decoded on to as a seek's are, not queued again.
     pub(super) skip_to: Option<f64>,
     /// The packets given to the decoder whose frames haven't come out, by
-    /// their time, with when each was given: those left out among them
-    /// that others refer to come out too.
+    /// their time, with when each was given (`Time::cost_now`): those
+    /// left out among them that others refer to come out too.
     in_flight: VecDeque<(f64, Instant)>,
     /// How long the last frame out took to come out after its packet went
     /// in.
@@ -414,18 +414,30 @@ impl VideoDecoder {
         max_short_side: Option<u32>,
         hardware: bool,
     ) -> Result<Self> {
-        Self::on(stream, max_short_side, hardware, Threading::Playback)
+        Self::timed(stream, max_short_side, hardware, &Time::System)
+    }
+
+    /// A player's, what decoding costs read from `time`, the player's
+    /// (`Time::cost_now`).
+    pub(super) fn timed(
+        stream: &StreamInfo,
+        max_short_side: Option<u32>,
+        hardware: bool,
+        time: &Time,
+    ) -> Result<Self> {
+        Self::on(stream, max_short_side, hardware, Threading::Playback, time)
     }
 
     /// One decoding on as many threads as `threading` says, opened again
-    /// on as many.
+    /// on as many, what opening it costs read from `time`.
     pub(super) fn on(
         stream: &StreamInfo,
         max_short_side: Option<u32>,
         hardware: bool,
         threading: Threading,
+        time: &Time,
     ) -> Result<Self> {
-        let opening = Instant::now();
+        let opening = time.cost_now();
         let parameters = stream.parameters.clone();
         let develops_on_gpu = hardware;
         let setup = setup_of(stream, threading);
@@ -466,7 +478,7 @@ impl VideoDecoder {
             pick: 0,
             keeping: None,
             threading,
-            opened_in: opening.elapsed(),
+            opened_in: time.cost_now().saturating_duration_since(opening),
             spent: Spent::default(),
             decoding: Duration::ZERO,
             skip_to: None,
@@ -657,15 +669,16 @@ impl VideoDecoder {
         self.latency
     }
 
-    /// Note a frame out at `pts`, `now`: what it took to come out, and
-    /// that those before it, left out, never will.
-    fn came_out(&mut self, pts: f64, now: Instant) {
+    /// Note a frame out at `pts`: what it took to come out, by the
+    /// player's `time` (`Time::cost_now`), and that those before it, left
+    /// out, never will.
+    fn came_out(&mut self, pts: f64, time: &Time) {
         self.passing = false;
         let half = self.frame_duration / 2.0;
         if let Some(&(_, given)) =
             (self.in_flight.iter()).find(|&&(time, _)| (time - pts).abs() < half)
         {
-            self.latency = now.saturating_duration_since(given);
+            self.latency = time.cost_now().saturating_duration_since(given);
         }
         self.in_flight.retain(|&(time, _)| time >= pts + half);
     }
@@ -716,6 +729,8 @@ impl VideoDecoder {
             return false;
         }
         self.note_playing(session);
+        #[cfg(test)]
+        let slowed = session.shared.slowed();
         // Its enhancement layer first, for its frames to be there.
         if let Some(layers) = &mut self.layers
             && layers.stream.is_none()
@@ -724,7 +739,7 @@ impl VideoDecoder {
         }
         if self.leads(packet) {
             #[cfg(test)]
-            session.shared.decoding_packet();
+            session.shared.take(slowed);
             self.release(session);
             return false;
         }
@@ -736,9 +751,18 @@ impl VideoDecoder {
             self.next_run(session);
         }
         let apart = self.runs.back().is_some_and(|run| run.twin);
+        // A decode a test slowed costs what it was slowed by, however far
+        // the test steps the player's time meanwhile: its frame comes out
+        // as much later as the time it took.
         #[cfg(test)]
-        if !apart {
-            session.shared.decoding_packet();
+        let slowed_from = (!apart).then(|| {
+            let started = session.shared.time().cost_now();
+            session.shared.take(slowed);
+            started
+        });
+        #[cfg(test)]
+        if slowed_from.is_some() {
+            self.decoding += slowed;
         }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
@@ -759,7 +783,10 @@ impl VideoDecoder {
             if self.in_flight.len() >= MOST_IN_FLIGHT {
                 self.in_flight.pop_front();
             }
-            self.in_flight.push_back((time, Instant::now()));
+            let given = session.shared.time().cost_now();
+            #[cfg(test)]
+            let given = slowed_from.unwrap_or(given);
+            self.in_flight.push_back((time, given));
         }
         if apart {
             self.give_twin(twin::Job::Packet {
@@ -773,9 +800,9 @@ impl VideoDecoder {
         } else {
             Discard::Default
         });
-        let started = Instant::now();
+        let started = session.shared.time().cost_now();
         self.decoder.send(packet);
-        self.decoding += started.elapsed();
+        self.decoding += (session.shared.time().cost_now()).saturating_duration_since(started);
         self.drain(session);
         false
     }
@@ -950,7 +977,7 @@ impl VideoDecoder {
             .unwrap_or(self.next_pts);
         self.next_pts = pts + self.frame_duration;
         let after = self.position.replace(pts);
-        self.came_out(pts, Instant::now());
+        self.came_out(pts, session.shared.time());
 
         // A scrub far past the keyframe it decodes from shows that
         // first, the first frame it decodes, while its own decodes.
@@ -1287,6 +1314,26 @@ impl VideoDecoder {
         self.decoder.hardware().is_some()
     }
 
+    /// What a test sees of the thread its pictures are made on apart, from
+    /// another thread, once there's one.
+    #[cfg(test)]
+    pub(super) fn converting_watch(&self) -> Option<converting::Watch> {
+        match &self.apart {
+            Some(Ok(converting)) => Some(converting.watch()),
+            _ => None,
+        }
+    }
+
+    /// What a test sees of its second decoder from another thread, once
+    /// there's one.
+    #[cfg(test)]
+    pub(super) fn twin_watch(&self) -> Option<twin::Watch> {
+        match &self.twin {
+            Some(Ok(twin)) => Some(twin.seen()),
+            _ => None,
+        }
+    }
+
     /// Wait till the picture of the frame made apart last, if any, is
     /// queued: before another's queued, so they go in order, and before
     /// the queue's renumbered, carried over or said to have them all.
@@ -1564,7 +1611,7 @@ impl Pictures {
         session: &Session,
     ) -> Option<Picture> {
         #[cfg(test)]
-        session.shared.convert_gate().pass();
+        session.shared.take(session.shared.slowed_converting());
         let show = &mut self.show;
         if on_gpu
             && !ffmpeg_safe::has_alpha(frame)

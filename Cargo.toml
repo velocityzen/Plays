@@ -296,6 +296,8 @@ stream-server = { path = "crates/stream-server", features = ["testing"] }
 naga = { version = "25.0", features = ["wgsl-in"] }
 # A socket bound without listening, which no copy of answers either.
 socket2 = { workspace = true }
+# Whether a thread waits on a lock a test holds.
+parking_lot_core = "0.9"
 
 [profile.dev]
 # Video decoding and pixel conversion are painfully slow without optimizations.

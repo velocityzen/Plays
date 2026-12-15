@@ -327,6 +327,15 @@ fn an_edge_counts_where_it_crosses_the_row_by_its_direction() {
 }
 
 #[test]
+fn an_edge_that_hardly_moves_across_its_row_covers_as_much_as_its_middle_does() {
+    // It moves a millionth of a pixel across the row, so the pixel left
+    // of 1 is right of it as far as from its middle, 0.235_754_35.
+    let edge = [[0.235_754_85, 0.0], [0.235_753_85, 1.0]];
+    let covered = right_of(edge, 1.0, 0.0);
+    assert!((covered - 0.764_245_6).abs() < 1e-6, "{covered}");
+}
+
+#[test]
 fn bounds_are_around_the_points_the_pen_moves_and_lines_go_to() {
     let bounds = |source: &str, scale: i32| Drawing::parse(source, scale).bounds();
     assert_eq!(

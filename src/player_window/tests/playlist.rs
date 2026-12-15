@@ -3,7 +3,6 @@
 //! previous and next buttons going through them.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -14,38 +13,7 @@ use crate::block::Block;
 use crate::media::source::media_in;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings, SeveralFiles};
-use crate::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
-
-/// The app's clock, a step on: the window ticks its blocks, which go on to
-/// the next file once one has played to its end.
-const STEP: Duration = Duration::from_millis(100);
-
-/// Let what plays play on until `done`, the app's clock moving with the
-/// time, a `STEP` at a time; whether it was done in time.
-fn play_until(
-    cx: &mut VisualTestContext,
-    mut done: impl FnMut(&mut VisualTestContext) -> bool,
-) -> bool {
-    for _ in 0..100 {
-        cx.executor().advance_clock(STEP);
-        cx.run_until_parked();
-        if done(cx) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
-}
-
-/// Let what plays play on for `steps` of the app's clock, a second all
-/// told for 10.
-fn play_on(cx: &mut VisualTestContext, steps: usize) {
-    for _ in 0..steps {
-        cx.executor().advance_clock(STEP);
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
+use crate::testing::{self, click, fixture, hover, painted, wait_until};
 
 /// Have several files opened at once play one after another in a block.
 fn in_turn(cx: &mut VisualTestContext) {
@@ -68,12 +36,11 @@ pub(in crate::player_window) fn open_in_turn(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    let opened = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, _| !player_window.blocks().is_empty())
             .unwrap()
     });
-    assert!(opened, "nothing opened in {OPEN_WAIT:?}");
     let blocks = window
         .read_with(cx, |player_window, _| player_window.players())
         .unwrap();
@@ -85,13 +52,12 @@ pub(in crate::player_window) fn open_in_turn(
 
 /// Wait until `block` has opened what it plays now, and plays it.
 pub(in crate::player_window) fn plays(block: &Entity<Block>, cx: &mut VisualTestContext) {
-    let playing = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             let player = view.player();
             player.is_known() && player.is_playing()
         })
     });
-    assert!(playing, "it didn't open and play in {OPEN_WAIT:?}");
 }
 
 /// The name of the file `block` plays, and where that is in its
@@ -132,10 +98,9 @@ pub(in crate::player_window) fn step(
 /// Wait until `block` has looked through its file's folder, so a
 /// previous or next file there would be known.
 fn knows_its_folder(block: &Entity<Block>, cx: &mut VisualTestContext) {
-    let known = wait_until(cx, |cx| {
+    wait_until(cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())
     });
-    assert!(known, "its folder wasn't looked through");
 }
 
 /// Seek `block` to just before its file's end.
@@ -204,7 +169,7 @@ fn several_files_play_in_turn_in_a_block_as_settings_say(cx: &mut TestAppContext
     // Settings say of files that open.
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     near_the_end(&block, &mut cx);
-    let next = play_until(&mut cx, |cx| {
+    let next = testing::play_until(&mut cx, |cx| {
         at(&block, cx).0 == "tone.m4a" && block.read_with(cx, |view, _| view.is_playing())
     });
     assert!(next, "the next file didn't play: {:?}", at(&block, &cx));
@@ -220,8 +185,11 @@ fn several_files_play_in_turn_in_a_block_as_settings_say(cx: &mut TestAppContext
 
     // The last one played to its end, the playlist is done.
     near_the_end(&block, &mut cx);
-    assert!(play_until(&mut cx, |cx| ended(&block, cx)), "it didn't end");
-    play_on(&mut cx, 10);
+    assert!(
+        testing::play_until(&mut cx, |cx| ended(&block, cx)),
+        "it didn't end"
+    );
+    testing::play_on(&mut cx, 10);
     assert_eq!(at(&block, &cx), playing("clip-subs.mkv", Some("3 of 3")));
     assert!(ended(&block, &cx), "it stays at its end");
 }
@@ -240,7 +208,7 @@ fn a_file_moved_to_its_end_while_paused_stays(cx: &mut TestAppContext) {
         let duration = view.duration().expect("its length");
         view.seek_to(duration, cx);
     });
-    play_on(&mut cx, 10);
+    testing::play_on(&mut cx, 10);
     assert!(ended(&block, &cx), "it's at its end");
     assert_eq!(at(&block, &cx), playing("clip.mp4", Some("1 of 2")));
 }
@@ -356,14 +324,13 @@ fn open_takes_a_folder_s_videos_or_sound_files_together_or_in_turn_whatever_sett
         TestAppContext::update(cx, |cx| api::run(invocation, cx)).unwrap();
     };
     let opened = |count: usize, cx: &mut VisualTestContext| {
-        let all = wait_until(cx, |cx| {
+        wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, _| {
                     player_window.players().len() == count
                 })
                 .unwrap()
         });
-        assert!(all, "{count} blocks didn't open in {OPEN_WAIT:?}");
         window
             .read_with(cx, |player_window, _| player_window.players())
             .unwrap()

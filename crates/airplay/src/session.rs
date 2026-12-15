@@ -3,18 +3,22 @@
 //! connection the receiver talks back on, and feedback every two seconds
 //! that keeps it all alive, which AirPlay 1 has in OPTIONS instead. Also
 //! the answers to the receiver's clock requests, and commands: property
-//! lists in a property list, as both sides send them.
+//! lists in a property list, as both sides send them. A session goes by a
+//! clock it's given, the system's in the app: what it waits for, it waits
+//! for on that clock, so a test steps it.
 
 use std::io::Write;
 use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use network::clock::{self, Clock};
 use network::events::Events;
 use network::lock;
+use network::sync::Stop;
 use plist::{Dictionary, Value};
 
 use crate::channel::{Keys, Sealed};
@@ -27,7 +31,8 @@ use crate::pairing::Credentials;
 use crate::property_list;
 use crate::rtp;
 
-const FEEDBACK: Duration = Duration::from_secs(2);
+/// How long after one feedback the next goes.
+pub(crate) const FEEDBACK: Duration = Duration::from_secs(2);
 /// How often threads waiting on the network look up to see if they are to
 /// stop.
 const POLL: Duration = Duration::from_millis(100);
@@ -94,7 +99,10 @@ pub(crate) struct Control {
     pub remote: SocketAddr,
     /// Where we answer the receiver's clock requests.
     pub timing_port: u16,
-    stop: Arc<AtomicBool>,
+    /// What the session goes by: the system's, but in tests.
+    clock: Clock,
+    /// Told as the session stops, which its threads end on.
+    stop: Arc<Stop>,
     /// Whether the session's threads saw the receiver go, or end the
     /// session.
     gone: Arc<AtomicBool>,
@@ -106,19 +114,20 @@ pub(crate) struct Control {
     /// each command says too.
     pub session_uuid: String,
     /// The receiver's answers to commands that ask, from the event thread,
-    /// which takes `answer_to`.
-    answers: Receiver<Dictionary>,
-    answer_to: Option<SyncSender<Dictionary>>,
+    /// which takes `answer_to`; waited for on the session's clock.
+    answers: clock::Receiver<Dictionary>,
+    answer_to: Option<clock::SyncSender<Dictionary>>,
 }
 
 impl Control {
     /// Connect, and pair as `device` wants: with `credentials`, or
-    /// transiently.
+    /// transiently. The session goes by `clock`.
     pub fn connect(
         device: &Device,
         credentials: Option<&Credentials>,
+        clock: Clock,
     ) -> Result<(Self, network::events::Receiver<Event>)> {
-        let mut connection = Connection::open(&device.addresses)?;
+        let mut connection = Connection::open_by(&device.addresses, clock.clone())?;
         let secret = match (credentials, device.pairing()) {
             (Some(credentials), _) => Some(connection.verify(credentials)?),
             (None, Pairing::Pin) => return Err(Error::NeedsPin),
@@ -128,11 +137,11 @@ impl Control {
             (None, Pairing::Transient) => Some(connection.pair_transient()?),
             (None, Pairing::None) => None,
         };
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(Stop::default());
         let timing = UdpSocket::bind((connection.local, 0))?;
         let timing_port = timing.local_addr()?.port();
         let (events, receiver) = network::events::events();
-        let (answer_to, answers) = mpsc::sync_channel(MOST_ANSWERS);
+        let (answer_to, answers) = clock::sync_channel(MOST_ANSWERS, &clock);
         let control = Self {
             remote: connection.remote,
             control_stream: connection.tcp().and_then(|tcp| tcp.try_clone().ok()),
@@ -144,6 +153,7 @@ impl Control {
                 "airplay timing",
                 answer_timing(timing, Arc::clone(&stop)),
             )?],
+            clock,
             stop,
             gone: Arc::default(),
             event_stream: None,
@@ -157,6 +167,11 @@ impl Control {
 
     pub fn connection(&self) -> MutexGuard<'_, Connection> {
         lock(&self.connection)
+    }
+
+    /// The clock the session goes by.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     /// Whether the receiver talks back on an event connection, where it
@@ -270,12 +285,13 @@ impl Control {
     }
 
     /// The receiver's answer, on the event connection, to the command that
-    /// asked with `id`; waited for as long as an answer is.
+    /// asked with `id`; waited for as long as an answer is, on the
+    /// session's clock, or till the connection closes.
     pub fn answer(&self, id: u64) -> Result<Dictionary> {
-        let deadline = Instant::now() + REPLY_TIMEOUT;
+        let deadline = self.clock.now() + REPLY_TIMEOUT;
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match self.answers.recv_timeout(left) {
+            let left = deadline.saturating_duration_since(self.clock.now());
+            match self.answers.recv_within(left) {
                 Ok(answer) if unsigned(answer.get("messageID")) == Some(id) => return Ok(answer),
                 // To a command given up on.
                 Ok(_) => {}
@@ -289,24 +305,23 @@ impl Control {
         }
     }
 
-    /// Send `ask` every two seconds, as feedback (AirPlay 2) or OPTIONS
+    /// Send `ask` `FEEDBACK` after the last on the session's clock, the
+    /// first `FEEDBACK` from now, as feedback (AirPlay 2) or OPTIONS
     /// (AirPlay 1, which has no event connection either); it going
-    /// unanswered means the receiver is gone.
+    /// unanswered means the receiver is gone. Waiting for the next, the
+    /// thread ends as soon as the session stops.
     pub fn keep_alive(&mut self, ask: fn() -> Request) -> Result<()> {
         let connection = Arc::clone(&self.connection);
         let (stop, gone) = (Arc::clone(&self.stop), Arc::clone(&self.gone));
         let events = self.events.clone();
+        let clock = self.clock.clone();
         self.threads.push(spawn("airplay keepalive", move || {
-            let mut last = Instant::now();
-            while !stop.load(Ordering::Relaxed) {
-                thread::sleep(POLL);
-                if last.elapsed() < FEEDBACK {
-                    continue;
-                }
-                last = Instant::now();
+            let mut due = clock.now() + FEEDBACK;
+            while !clock.wait_until(due, &stop) {
+                due = clock.now() + FEEDBACK;
                 let sent = lock(&connection).exchange(ask());
                 if let Err(err) = sent {
-                    if !stop.load(Ordering::Relaxed) {
+                    if !stop.stopped() {
                         log::info!("airplay: the receiver stopped answering: {err}");
                         went(&gone, &events);
                     }
@@ -321,7 +336,7 @@ impl Control {
     /// then what dropping it does.
     pub fn stop(self) {
         // Its threads are to take the connection closing as asked for.
-        self.stop.store(true, Ordering::Relaxed);
+        self.halt();
         if self.gone() {
             return;
         }
@@ -335,11 +350,19 @@ impl Control {
     pub fn spawn(
         &mut self,
         name: &str,
-        work: impl FnOnce(Arc<AtomicBool>) + Send + 'static,
+        work: impl FnOnce(Arc<Stop>) + Send + 'static,
     ) -> Result<()> {
         let stop = Arc::clone(&self.stop);
         self.threads.push(spawn(name, move || work(stop))?);
         Ok(())
+    }
+
+    /// Tell the session's threads to stop, waking those waiting on its
+    /// clock: a stepped one, in tests, is woken to see it.
+    fn halt(&self) {
+        self.stop.stop();
+        #[cfg(any(test, feature = "fake"))]
+        self.clock.wake();
     }
 }
 
@@ -348,7 +371,7 @@ impl Drop for Control {
     /// for them to end: whether the session was stopped, failed partway or
     /// was let go.
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.halt();
         for stream in [self.event_stream.take(), self.control_stream.take()]
             .into_iter()
             .flatten()
@@ -378,11 +401,11 @@ pub(crate) fn unsigned(value: Option<&Value>) -> Option<u64> {
 }
 
 /// Answer the receiver's clock requests until stopped.
-fn answer_timing(socket: UdpSocket, stop: Arc<AtomicBool>) -> impl FnOnce() + Send {
+fn answer_timing(socket: UdpSocket, stop: Arc<Stop>) -> impl FnOnce() + Send {
     move || {
         let _ = socket.set_read_timeout(Some(POLL));
         let mut buffer = [0; 128];
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.stopped() {
             let Ok((n, from)) = socket.recv_from(&mut buffer) else {
                 continue;
             };
@@ -420,10 +443,10 @@ pub(crate) fn command_in(body: &[u8]) -> Option<Dictionary> {
 /// What the event thread tells: whether the session was stopped, and that
 /// the receiver went, and answers to commands.
 struct Listening<'a> {
-    stop: &'a AtomicBool,
+    stop: &'a Stop,
     gone: &'a AtomicBool,
     events: &'a Events<Event>,
-    answers: Option<&'a SyncSender<Dictionary>>,
+    answers: Option<&'a clock::SyncSender<Dictionary>>,
 }
 
 /// Answer what the receiver sends on the event connection, until it
@@ -464,7 +487,7 @@ fn answer_events(mut stream: Sealed<TcpStream>, listening: &Listening<'_>) {
             break;
         }
     }
-    if !listening.stop.load(Ordering::Relaxed) {
+    if !listening.stop.stopped() {
         log::info!("airplay: the receiver closed the event connection");
         went(listening.gone, listening.events);
     }

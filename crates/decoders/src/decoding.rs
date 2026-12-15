@@ -92,6 +92,8 @@ struct State {
     /// How many times what it was given was let go of, for the thread to
     /// let go of the job it's decoding.
     generation: u64,
+    /// How many jobs the thread took and did, and whether it's gone.
+    changes: u64,
 }
 
 impl State {
@@ -104,6 +106,27 @@ impl State {
     /// Whether everything given is out and taken, or the thread's gone.
     fn idle(&self) -> bool {
         self.gone || (self.jobs.is_empty() && !self.busy && self.out.is_empty())
+    }
+}
+
+/// What another thread sees of it, while the thread that gives it packets
+/// waits on it: for a test that steps a time as it decodes.
+#[derive(Clone)]
+pub struct Seen(Arc<Control>);
+
+impl Seen {
+    /// Whether the thread has work: a job it decodes, or one it can take,
+    /// fewer frames out than it decodes ahead.
+    pub fn at_work(&self) -> bool {
+        let state = self.0.state.lock();
+        let can_take = !state.jobs.is_empty() && state.frames_out() < self.0.most_ahead;
+        !state.gone && !state.stop && (state.busy || can_take)
+    }
+
+    /// How many jobs the thread took and did, and whether it's gone: what
+    /// it holds and lets out changes with each.
+    pub fn changes(&self) -> u64 {
+        self.0.state.lock().changes
     }
 }
 
@@ -228,6 +251,11 @@ impl Decoding {
     pub fn gone(&self) -> bool {
         self.control.state.lock().gone
     }
+
+    /// What another thread sees of it.
+    pub fn seen(&self) -> Seen {
+        Seen(self.control.clone())
+    }
 }
 
 impl Drop for Decoding {
@@ -259,6 +287,7 @@ impl Control {
                 && let Some(job) = state.jobs.pop_front()
             {
                 state.busy = true;
+                state.changes += 1;
                 return Some((job, state.generation));
             }
             self.changed.wait(&mut state);
@@ -273,6 +302,7 @@ impl Control {
         if state.generation == generation {
             state.out.extend(out);
         }
+        state.changes += 1;
         self.changed.notify_all();
     }
 
@@ -294,6 +324,7 @@ impl Drop for Gone<'_> {
             state.gone = true;
             state.busy = false;
             state.jobs.clear();
+            state.changes += 1;
         }
         self.0.changed.notify_all();
         self.1.ring();

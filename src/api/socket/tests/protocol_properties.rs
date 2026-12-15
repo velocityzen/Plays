@@ -27,10 +27,8 @@ fn keys() -> Vec<String> {
 /// Any request a client might make.
 #[hegel::composite]
 fn request(tc: &TestCase) -> Request {
-    let id = tc.draw(hegel::one_of!(
-        gs::just(Value::Null),
-        gs::integers::<u64>().map(Value::from)
-    ));
+    // An id of its choosing: any JSON.
+    let id = tc.draw(json(keys()));
     let call = hegel::compose!(|tc| {
         Ask::Call {
             command: tc.draw(gs::text()),
@@ -41,8 +39,19 @@ fn request(tc: &TestCase) -> Request {
             },
         }
     });
+    let subscribe = hegel::compose!(|tc| {
+        Ask::Subscribe {
+            scope: tc.draw(hegel::one_of!(
+                gs::just(Heard::App),
+                gs::just(Heard::All),
+                gs::text().map(Heard::Window)
+            )),
+            positions: tc.draw(gs::booleans()),
+        }
+    });
     let ask = tc.draw(hegel::one_of!(
         gs::just(Ask::Hello),
+        subscribe,
         gs::just(Ask::Commands),
         gs::just(Ask::Unsubscribe),
         gs::text().map(|command| Ask::Describe { command }),

@@ -9,23 +9,20 @@ fn a_headers_regions_read_back_as_written_till_its_first_cue(tc: TestCase) {
     let id = tc.draw(gs::from_regex(r"[a-z][a-z0-9_]{0,8}").fullmatch(true));
     let width = tc.draw(gs::integers::<u8>().max_value(100));
     let lines = tc.draw(gs::integers::<u32>());
-    let newline = tc.draw(gs::sampled_from(vec!["\n", "\r\n"]));
-    let file = [
-        "WEBVTT",
-        "",
-        "REGION",
-        &format!("id:{id} width:{width}%"),
-        &format!("lines:{lines}"),
-        "",
-        "STYLE",
-        "::cue { color: red }",
-        "",
-        "00:00.000 --> 00:01.000",
-        "REGION",
-        "id:late",
-        "",
-    ]
-    .join(newline);
+    let newline = tc.draw(gs::sampled_from(vec!["\n", "\r\n", "\r"]));
+    // Its REGION, STYLE and NOTE blocks in any order.
+    let region = format!("REGION\nid:{id} width:{width}%\nlines:{lines}");
+    let blocks = vec![
+        region.as_str(),
+        "STYLE\n::cue { color: red }",
+        "NOTE a comment\nof two lines",
+    ];
+    let blocks = tc.draw(gs::permutations(blocks));
+    let file = format!(
+        "WEBVTT\n\n{}\n\n00:00.000 --> 00:01.000\nREGION\nid:late\n",
+        blocks.join("\n\n")
+    )
+    .replace('\n', newline);
     let header = Header::read(file.as_bytes());
     let region = Region {
         width: f32::from(width) / 100.0,
@@ -34,7 +31,7 @@ fn a_headers_regions_read_back_as_written_till_its_first_cue(tc: TestCase) {
     };
     assert_eq!(header.regions.named(&id), Some(region));
     assert_eq!(header.regions.named("late"), None);
-    assert_ne!(header.sheet, Sheet::default());
+    assert_eq!(header.sheet, Sheet::parse("::cue { color: red }\n"));
 }
 
 #[hegel::test]

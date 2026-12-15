@@ -125,6 +125,9 @@ cargo run -p airplay --example airplay -- list
   import DMA-BUFs (Venus), `VK_DRIVER_FILES` names lavapipe's. Wayland
   tests use the compositor `WAYLAND_DISPLAY` names, such as headless Sway
   with two outputs.
+- A test waits for a state, not for time. `crates/test-timers` fails where
+  a test file has more sleeps, `.elapsed()`, timeouts or deadlines than
+  its `allowed` lists, or fewer.
 - Property and fuzz tests try 100 cases; `HEGEL_TEST_CASES` sets more, and
   `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` a million.
 
@@ -188,9 +191,9 @@ script/smoke close subtitles    # just these
 - Built with the `smoke` feature into `target/smoke`, its settings the
   defaults, never saved; `target/smoke/plays --smoke list` names the
   scenarios.
-- Each run checks the window's layout, that video shows at least 15 of 25
-  frames a second, that sound reaches a device, and that nothing logs an
-  error. Keep the window uncovered.
+- Each run checks the window's layout, that video plays, that sound
+  reaches a device, and that nothing logs an error. Keep the window
+  uncovered.
 - On Linux with no display it starts Xvfb, openbox and PulseAudio.
 
 ### Benchmarks
@@ -202,6 +205,10 @@ cargo bench -p stream-server --features testing
 cargo bench -p gpui --bench menus          # macOS, vendor/gpui a workspace member
 script/kernel-code                         # the pixel loops' code, aarch64 macOS
 script/screen-bench                        # seeking and playing, timed by what the window shows, macOS
+script/smoke --timed                       # the smoke runs, failing under 15 fps or on a held-up main thread
+cargo test --bin plays bench_ -- --ignored --nocapture --test-threads=1      # the decoder pool, macOS
+cargo test --bin plays scenario_ -- --ignored --nocapture --test-threads=1   # blocks sharing a file's decoders, macOS
+cargo test -p stream-server bench_reencoding -- --ignored --nocapture        # re-encoding for a cast
 ```
 
 divan's, in `crates/*/benches/`, and the gpui fork's own, in
@@ -209,6 +216,8 @@ divan's, in `crates/*/benches/`, and the gpui fork's own, in
 `ignore/bench/` (`crates/screen-bench/BENCHMARKS.md` says which), and
 needs Accessibility and Screen Recording for the app it runs from. Each one's `BENCHMARKS.md` keeps the numbers: run them before and after a change that moves them, and write the
 new ones down.
+The ignored tests are in a `bench/` folder beside the code they need,
+which `crates/test-timers` does not read.
 
 ## Conventions
 

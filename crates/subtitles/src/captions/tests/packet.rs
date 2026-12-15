@@ -91,7 +91,7 @@ pub(super) fn avcc(size: u8) -> [u8; 7] {
 
 /// An hvcC record whose NAL units' lengths are `size` bytes: its version
 /// alone isn't zero of its first three bytes.
-fn hvcc(size: u8) -> Vec<u8> {
+pub(super) fn hvcc(size: u8) -> Vec<u8> {
     let mut record = vec![0; 23];
     record[0] = 1;
     record[21] = 0xFC | (size - 1);
@@ -316,10 +316,10 @@ fn user_data(data: &[u8]) -> Vec<u8> {
 }
 
 /// A slice of an MPEG-2 picture.
-const MPEG2_SLICE: [u8; 6] = [0, 0, 1, 0x01, 0x12, 0x34];
+pub(super) const MPEG2_SLICE: [u8; 6] = [0, 0, 1, 0x01, 0x12, 0x34];
 
 /// A/53's captions in MPEG-2's user data.
-fn mpeg2_a53(pairs: &[u8]) -> Vec<u8> {
+pub(super) fn mpeg2_a53(pairs: &[u8]) -> Vec<u8> {
     let count = u8::try_from(pairs.len() / 3).unwrap();
     user_data(&[&[b'G', b'A', b'9', b'4', 3, 0x40 | count, 0xFF][..], pairs].concat())
 }

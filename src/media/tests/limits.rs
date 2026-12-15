@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use super::made::media;
-use super::{drain_audio, options, wait_until};
+use super::{drain_audio, options, stepped_options};
 use crate::media::audio::Mixer;
 use crate::media::decoder::{Shared, started};
 use crate::media::picking::{Picked, Wanted};
 use crate::media::player::{Player, PlayerOptions, wait_for};
 use crate::media::source::Source;
+use crate::testing::until;
 
 #[test]
 fn a_frame_due_further_off_than_a_duration_holds_is_waited_for_longest() {
@@ -51,10 +52,10 @@ fn sound_with_too_few_samples_a_second_isnt_played() {
     std::fs::write(&path, one_sample_a_second()).unwrap();
     let mixer = Some(Mixer::detached(48_000));
     let mut player = Player::open(Source::File(path), mixer, options(true, false));
-    assert!(wait_until(Duration::from_secs(5), || {
+    until(|| {
         player.tick();
         player.error().is_some()
-    }));
+    });
     let error = player.error().unwrap();
     assert!(error.contains("1 samples a second"), "{error}");
 }
@@ -79,14 +80,10 @@ fn a_film_whose_sound_has_too_few_samples_a_second_plays_its_picture() {
     assert!(made.success());
     let mixer = Some(Mixer::detached(48_000));
     let mut player = Player::open(Source::File(film), mixer, options(true, false));
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            player.frame_pts().is_some()
-        }),
-        "{:?}",
-        player.error()
-    );
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some()
+    });
     let info = player.info().unwrap();
     assert!(info.has_video && !info.has_audio);
 }
@@ -134,14 +131,10 @@ fn sound_picked_whose_rate_isnt_known_yet_is_opened() {
     };
     let mixer = Some(Mixer::detached(48_000));
     let mut player = Player::open(Source::File(film), mixer, picked);
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            player.tick();
-            player.frame_pts().is_some()
-        }),
-        "{:?}",
-        player.error()
-    );
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some()
+    });
     let info = player.info().unwrap();
     assert!(info.has_audio, "{:?}", info.audio_track);
 }
@@ -215,13 +208,10 @@ fn sound_whose_rate_falls_too_low_isnt_played_from_there() {
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("falls.flac");
     std::fs::write(&path, flac_at(&[0, 0, 0, 0, 999, 999, 999, 999])).unwrap();
-    let mixer = Mixer::detached(48_000);
-    let mut player = Player::open(
-        Source::File(path),
-        Some(mixer.clone()),
-        options(true, false),
-    );
-    let heard = drain_audio(&mut player, &mixer, Duration::from_secs(10), |_| false);
+    let mixer = Mixer::patient(48_000);
+    let (options, time) = stepped_options(true, false);
+    let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
+    let heard = drain_audio(&mut player, &time, &mixer, |_| false);
     // Four frames of 256 at 48 kHz: each of the rest, at 999 Hz, would be
     // about 12300.
     assert!((1..2048).contains(&heard), "heard {heard} frames");

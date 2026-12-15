@@ -45,12 +45,11 @@ fn shows_its_name_cut_short_only_where_it_does_not_fit(
     let paths = ExternalPaths::for_test([path]);
     cx.simulate_event(FileDropEvent::Entered { position, paths });
     cx.simulate_event(FileDropEvent::Submit { position });
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         blocks(window, cx)
             .first()
             .is_some_and(|block| block.read_with(cx, |view, _| view.player().is_known()))
     });
-    assert!(opened, "{name} opens");
 
     cx.simulate_resize(size(px(900.), px(540.)));
     assert_eq!(drawn_in(&mut cx, "block-title"), [name]);
@@ -315,10 +314,9 @@ fn a_block_that_fails_to_draw_says_why_and_stops_while_the_others_play_on(cx: &m
     broken.update(&mut cx, |view, cx| {
         view.play_instead(fixture("clip-ip.mkv"), cx)
     });
-    let opened = wait_until(&mut cx, |cx| {
+    wait_until(&mut cx, |cx| {
         broken.read_with(cx, |view, _| view.player().is_known())
     });
-    assert!(opened, "the other file opens");
     assert!(!shows(&mut cx, "Can't play this file"));
     assert!(shows(&mut cx, "clip-ip.mkv"), "in its header");
     assert!(broken.read_with(&cx, |view, _| view.player().error().is_none()));
