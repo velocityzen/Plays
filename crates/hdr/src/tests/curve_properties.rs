@@ -131,12 +131,11 @@ fn a_curves_table_fits_light_under_the_headroom(tc: TestCase) {
     if let Some(table) = table {
         let light = tc.draw(gs::floats::<f32>().min_value(0.0).max_value(100.0));
         let y = table.tone(light);
-        // Within what `tests/curve.rs` finds the table off by.
+        // Within what `tests/curve.rs` finds the table off by, and what its
+        // straight steps can be off by where the curve bends sharply.
         let fitted = curve.fitted(headroom * REFERENCE_WHITE_NITS).unwrap();
         let exact = fitted.at(light * REFERENCE_WHITE_NITS / curve.peak) * headroom;
-        assert!(
-            (y - exact).abs() <= 1e-6 + 1e-4 * exact,
-            "{light}: {y}, not {exact}"
-        );
+        let slack = 1e-6 + 1e-4 * exact + fitted.table_off_by(headroom);
+        assert!((y - exact).abs() <= slack, "{light}: {y}, not {exact}");
     }
 }

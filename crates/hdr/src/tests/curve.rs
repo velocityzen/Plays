@@ -189,6 +189,36 @@ fn a_curves_table_follows_it_under_the_headroom() {
     );
 }
 
+/// Where a curve bends sharply from black, the table's straight steps are
+/// off it by more than a real scene's are, but no more than its bend lets
+/// them be. A real scene's bend adds a fifth of a millionth at most, and a
+/// straight line's none.
+#[test]
+fn a_curves_table_is_off_it_by_no_more_than_its_bend_lets_steps_be() {
+    // 12th degree, its second point at 1, made for a 1-nit display.
+    let mut anchors = [0.0; 11];
+    anchors[1] = 1.0;
+    let curve = SceneCurve::new(1.0, 1916.0, [0.0, 0.0], &anchors).unwrap();
+    let headroom = 3.0;
+    let table = CurveTable::new(&curve, headroom).unwrap();
+    let fitted = curve.fitted(headroom * REFERENCE_WHITE_NITS).unwrap();
+    let light = 0.03125;
+    let worked_out = fitted.at(light * REFERENCE_WHITE_NITS / curve.peak) * headroom;
+    let off = (table.tone(light) - worked_out).abs();
+    let slack = 1e-6 + 1e-4 * worked_out;
+    assert!(off > slack, "{off}");
+    assert!(off <= slack + fitted.table_off_by(headroom), "{off}");
+
+    let curve = sample();
+    for headroom in [1.0, 2.0] {
+        let fitted = curve.fitted(headroom * REFERENCE_WHITE_NITS).unwrap();
+        let bend = fitted.table_off_by(headroom);
+        assert!(bend < 2e-7, "under {headroom}: {bend}");
+    }
+    let straight = SceneCurve::new(1000.0, 4000.0, [0.0, 0.0], &[0.5]).unwrap();
+    assert_eq!(straight.fitted(1000.0).unwrap().table_off_by(1.0), 0.0);
+}
+
 #[test]
 fn the_shaders_get_a_fitted_curves_degree_peak_knee_and_points_after_black() {
     let curve = sample();

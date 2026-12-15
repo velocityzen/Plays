@@ -215,6 +215,21 @@ impl Fitted {
         let t = (x - knee_x) / (1.0 - knee_x);
         knee_y + (1.0 - knee_y) * bezier(&self.points[..=self.degree], t)
     }
+
+    /// As much as its table under `headroom` can be off it, as the table is
+    /// straight between its steps: an eighth of a step's square times the
+    /// curve's sharpest bend, which is `degree (degree − 1)` times its
+    /// points' largest second difference at most, scaled from the knee up.
+    #[cfg(test)]
+    pub(crate) fn table_off_by(&self, headroom: f32) -> f32 {
+        let n = self.degree as f32;
+        let bend = self.points[..=self.degree]
+            .windows(3)
+            .map(|p| (p[2] - 2.0 * p[1] + p[0]).abs())
+            .fold(0.0, f32::max);
+        let step = 1.0 / TABLE_STEPS as f32;
+        step * step / 8.0 * n * (n - 1.0) * bend * (1.0 - self.knee[1]) * headroom
+    }
 }
 
 /// A scene's curve fitted under a screen's headroom, for the CPU: the

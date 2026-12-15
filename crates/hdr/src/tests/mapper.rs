@@ -349,8 +349,9 @@ impl Slack {
 /// or of a hundredth of SDR white where it's fainter (`tests/shot.rs`),
 /// but for what `faint` adds; its trims' saturation may make that up to
 /// four times as much in a channel. A scene's is within 1e-4 and a
-/// millionth (`tests/curve.rs`); an own curve's within `TABLED_BLACK`; and
-/// Reinhard, worked out, a millionth.
+/// millionth (`tests/curve.rs`), and what its steps can be off by where
+/// its curve bends sharply (`Fitted::table_off_by`); an own curve's within
+/// `TABLED_BLACK`; and Reinhard, worked out, a millionth.
 fn slack(
     light: [f32; 3],
     shot: Option<&ShotCurve>,
@@ -363,10 +364,10 @@ fn slack(
             relative: 2e-3,
             absolute: 4.0 * (2e-3 * 0.01 + faint(shot, light)),
         }
-    } else if curve.is_some_and(|curve| curve.fitted(REFERENCE_WHITE_NITS).is_some()) {
+    } else if let Some(fitted) = curve.and_then(|curve| curve.fitted(REFERENCE_WHITE_NITS)) {
         Slack {
             relative: 1e-4,
-            absolute: 1e-6,
+            absolute: 1e-6 + fitted.table_off_by(1.0),
         }
     } else if tabled {
         Slack {
