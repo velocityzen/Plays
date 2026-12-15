@@ -205,6 +205,48 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["developer", "debug", "components", "gallery", "sizes"])
     .developer(),
+    // Debug builds only.
+    #[cfg(debug_assertions)]
+    Spec::app(
+        "app.telemetry.toggle",
+        "Show/Hide Telemetry",
+        "Show the telemetry window, which tells the whole app's state at once: its memory, frame \
+         caches, decoders, players, sound and casts, each number with its peak and last minute. If \
+         it shows, close it.",
+        |cx| crate::telemetry::turn_window(|open| Switch::Toggle.turn(open), cx),
+    )
+    .keys(&["ctrl-`"])
+    .state(|_, cx| Ok(json!(crate::telemetry::is_open(cx))))
+    .keywords(&[
+        "developer",
+        "debug",
+        "telemetry",
+        "memory",
+        "decoders",
+        "cache",
+        "stats",
+    ])
+    .developer(),
+    // Debug builds only.
+    #[cfg(debug_assertions)]
+    Spec::app(
+        "app.caches.clear",
+        "Clear Caches",
+        "Empty every player's frame cache, and close the decoders the pool keeps for reuse. They \
+         fill again as players pause, seek and open files.",
+        |cx| crate::telemetry::clear_caches(cx).detach(),
+    )
+    .keywords(&[
+        "developer",
+        "debug",
+        "cache",
+        "frames",
+        "decoders",
+        "pool",
+        "memory",
+        "empty",
+    ])
+    .developer(),
     Spec::app(
         "app.ui.toggle",
         "Show/Hide All in Every Window",

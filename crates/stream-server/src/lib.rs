@@ -73,7 +73,7 @@ pub use media::{AudioInfo, MediaInfo, Source, StreamInfo, StreamKind, VideoInfo}
 pub use metal_textures::Textures;
 pub use plan::{AudioPlan, Delivery, Pick, Plan, VideoPlan};
 pub use profile::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
-pub use server::{Cast, CastRequest, Server};
+pub use server::{Cast, CastRequest, Load, Server};
 pub use subtitles::SubtitleSource;
 pub use text::TextDrawing;
 

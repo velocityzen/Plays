@@ -84,6 +84,15 @@ impl Places {
         });
     }
 
+    /// How many connections from devices are open, wherever it listens.
+    pub(crate) fn connections(&self) -> usize {
+        self.0
+            .values()
+            .filter_map(|place| place.listening.as_ref())
+            .map(|listening| listening.connections.len())
+            .sum()
+    }
+
     /// Where it's listened, at the port the system picked, in order.
     pub(crate) fn listening(&self) -> Vec<SocketAddr> {
         let mut at: Vec<_> = self

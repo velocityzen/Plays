@@ -921,15 +921,36 @@ impl AudioEngine {
 
     /// Where the app's sound goes, in a few words.
     pub fn device_description(cx: &App) -> String {
-        match Self::route(cx) {
-            Some(Route::Device { playing, .. }) => {
-                format!("{} · {} kHz", playing.name, playing.rate as f32 / 1000.0)
-            }
-            Some(Route::Waiting(name)) => format!("Nothing, until {name} is connected"),
-            Some(Route::Unavailable(why)) => format!("Unavailable: {why}"),
-            Some(Route::Opening(name)) => format!("Opening {name}…"),
-            None => "Unavailable".into(),
+        described(Self::route(cx))
+    }
+
+    /// Each output, the app's first, with where its sound goes, in a few
+    /// words, and how many players it mixes.
+    #[cfg(debug_assertions)]
+    pub fn outputs(cx: &App) -> Vec<(String, usize)> {
+        let Some(engine) = cx.try_global::<Self>() else {
+            return Vec::new();
+        };
+        let main = &engine.main;
+        let mut outputs = vec![(described(Some(&main.route)), main.mixer.source_count())];
+        outputs.extend(engine.others().map(|other| {
+            let output = other.output.lock();
+            (described(Some(&output.route)), output.mixer.source_count())
+        }));
+        outputs
+    }
+}
+
+/// Where an output's sound goes, as `route` has it, in a few words.
+fn described(route: Option<&Route>) -> String {
+    match route {
+        Some(Route::Device { playing, .. }) => {
+            format!("{} · {} kHz", playing.name, playing.rate as f32 / 1000.0)
         }
+        Some(Route::Waiting(name)) => format!("Nothing, until {name} is connected"),
+        Some(Route::Unavailable(why)) => format!("Unavailable: {why}"),
+        Some(Route::Opening(name)) => format!("Opening {name}…"),
+        None => "Unavailable".into(),
     }
 }
 

@@ -149,7 +149,14 @@ fn plays_menu(state: &MenuState) -> Menu {
 fn developer_menu(state: &MenuState) -> Menu {
     Menu {
         name: "Developer".into(),
-        items: items(&["app.show_components"], state),
+        items: items(
+            &[
+                "app.show_components",
+                "app.telemetry.toggle",
+                "app.caches.clear",
+            ],
+            state,
+        ),
     }
 }
 

@@ -151,6 +151,11 @@ impl Live {
         lock(&self.state).init.clone()
     }
 
+    /// Whether its job makes segments now.
+    pub fn running(&self) -> bool {
+        lock(&self.state).running
+    }
+
     /// Segment `sequence`, if it's made and kept: asking so, as a HEAD
     /// does, starts nothing, and moves nothing to where it is.
     pub fn made(&self, sequence: usize) -> Option<Arc<Vec<u8>>> {

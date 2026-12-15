@@ -261,6 +261,14 @@ impl Casting {
         })
     }
 
+    /// How much the stream server serves now.
+    #[cfg(debug_assertions)]
+    pub fn load(cx: &App) -> stream_server::Load {
+        cx.try_global::<Self>()
+            .map(|casting| casting.server.load())
+            .unwrap_or_default()
+    }
+
     /// The devices found, by name.
     pub fn devices(cx: &App) -> &[Device] {
         cx.try_global::<Self>()

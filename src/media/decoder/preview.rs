@@ -270,6 +270,13 @@ impl Preview {
             end,
         }
     }
+
+    /// Whether its thread runs, and whether its decoder is open.
+    #[cfg(debug_assertions)]
+    pub fn activity(&self) -> (bool, bool) {
+        let running = self.control.state.lock().running;
+        (running, self.control.open.load(Ordering::Relaxed))
+    }
 }
 
 impl Drop for Preview {

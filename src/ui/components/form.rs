@@ -5,16 +5,18 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, SharedString, Window, div};
 
-use super::{Card, Slider};
+use super::{Card, ComponentSize, Sizable, Slider};
 use crate::ui::theme::Theme;
 use crate::ui::theme::settings::{SLIDER_VALUE_WIDTH, SLIDER_WIDTH};
 use crate::ui::theme::text::TextStyle;
 
 /// Rows on one card, a hairline between each, under an optional heading.
+/// Small, its heading and its card's corners are smaller.
 #[derive(IntoElement, Default)]
 pub struct FormGroup {
     title: Option<SharedString>,
     rows: Vec<AnyElement>,
+    size: ComponentSize,
 }
 
 impl FormGroup {
@@ -25,6 +27,13 @@ impl FormGroup {
     /// The heading above its card.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+}
+
+impl Sizable for FormGroup {
+    fn with_size(mut self, size: ComponentSize) -> Self {
+        self.size = size;
         self
     }
 }
@@ -45,24 +54,38 @@ impl RenderOnce for FormGroup {
                 })
                 .child(row)
         });
+        let small = self.size == ComponentSize::Small;
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .map(|this| if small { this.gap_1p5() } else { this.gap_2() })
             .when_some(self.title, |this, title| {
-                this.child(div().px_1().text_heading().child(title))
+                let heading = div().px_1().child(title);
+                this.child(if small {
+                    heading.text_label()
+                } else {
+                    heading.text_heading()
+                })
             })
-            .child(Card::new().flex().flex_col().children(rows))
+            .child(
+                Card::new()
+                    .with_size(self.size)
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            )
     }
 }
 
 /// A row of a form: its label, and a hint under it, at the start, and its
-/// control at the end.
+/// control at the end. Small, its label is smaller, and so is the room
+/// around it.
 #[derive(IntoElement)]
 pub struct FormRow {
     label: SharedString,
     hint: Option<SharedString>,
     control: AnyElement,
+    size: ComponentSize,
 }
 
 impl FormRow {
@@ -71,6 +94,7 @@ impl FormRow {
             label: label.into(),
             hint: None,
             control: control.into_any_element(),
+            size: ComponentSize::default(),
         }
     }
 
@@ -81,23 +105,40 @@ impl FormRow {
     }
 }
 
+impl Sizable for FormRow {
+    fn with_size(mut self, size: ComponentSize) -> Self {
+        self.size = size;
+        self
+    }
+}
+
 impl RenderOnce for FormRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::get(window, cx);
+        let small = self.size == ComponentSize::Small;
+        let label = div().child(self.label);
         div()
             .flex()
             .items_center()
             .justify_between()
-            .gap_4()
-            .px_3()
-            .py_2p5()
+            .map(|this| {
+                if small {
+                    this.gap_3().px_2p5().py_1p5()
+                } else {
+                    this.gap_4().px_3().py_2p5()
+                }
+            })
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_0p5()
                     .min_w_0()
-                    .child(div().text_sm().child(self.label))
+                    .child(if small {
+                        label.text_xs()
+                    } else {
+                        label.text_sm()
+                    })
                     .when_some(self.hint, |this, hint| {
                         this.child(div().text_xs().text_color(theme.text_muted).child(hint))
                     }),
@@ -143,3 +184,7 @@ impl RenderOnce for LabeledSlider {
             )
     }
 }
+
+#[cfg(test)]
+#[path = "tests/form.rs"]
+mod tests;

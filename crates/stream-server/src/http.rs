@@ -295,7 +295,6 @@ impl Connections {
     }
 
     /// How many are open.
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.open().len()
     }

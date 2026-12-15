@@ -303,6 +303,11 @@ impl Vod {
         lock(&self.state).init.clone()
     }
 
+    /// Whether a job makes its segments now.
+    pub fn running(&self) -> bool {
+        lock(&self.state).job.is_some()
+    }
+
     /// Segment `segment`, if it's made and kept: asking so, as a HEAD
     /// does, makes nothing, and moves nothing to where it is.
     pub fn made(&self, segment: usize) -> Option<Arc<Vec<u8>>> {

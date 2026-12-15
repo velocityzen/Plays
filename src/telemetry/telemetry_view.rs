@@ -1,0 +1,217 @@
+//! The telemetry window: the facts `telemetry` reads, under a heading
+//! for each part of the app, read again every `REFRESH`, with the graph
+//! of each number kept beside it. One at most; Ctrl-` opens it, on the
+//! screen in use, and closes it.
+
+use std::time::Instant;
+
+use gpui::prelude::*;
+use gpui::{
+    App, Bounds, Context, Global, SharedString, Task, TitlebarOptions, Window, WindowBounds,
+    WindowHandle, WindowOptions, div,
+};
+
+use super::graph_view::graph;
+use super::history::History;
+use super::process;
+use super::telemetry::{Facts, Kept, Line, Section, read, sections};
+use crate::player_window::float_with_players;
+use crate::screens;
+use crate::ui::APP_ID;
+use crate::ui::components::{FormGroup, FormRow, Sizable};
+use crate::ui::frame::{framed, title_bar};
+use crate::ui::theme::Theme;
+use crate::ui::theme::telemetry::{REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use crate::ui::theme::text::TextStyle;
+
+const TITLE: &str = "Telemetry";
+
+pub struct TelemetryView {
+    /// The facts read last, and the graphs of those kept.
+    facts: Option<Facts>,
+    kept: [History; Kept::ALL.len()],
+    /// When it read the facts last, which the graphs end at.
+    read: Instant,
+    /// Reads the facts again every `REFRESH`.
+    _refresh: Task<()>,
+}
+
+/// The telemetry window, while it's open.
+struct TelemetryWindow(WindowHandle<TelemetryView>);
+impl Global for TelemetryWindow {}
+
+/// The telemetry window, if it's open.
+fn open(cx: &App) -> Option<WindowHandle<TelemetryView>> {
+    let handle = cx.try_global::<TelemetryWindow>()?.0;
+    cx.windows()
+        .iter()
+        .any(|window| window.window_id() == handle.window_id())
+        .then_some(handle)
+}
+
+/// Whether the telemetry window is open.
+pub fn is_open(cx: &App) -> bool {
+    open(cx).is_some()
+}
+
+/// Open the telemetry window, or close it, as `turn` has it, given
+/// whether it's open; one open comes to the front as it's opened again.
+pub fn turn_window(turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+    let open = open(cx);
+    match (open, turn(open.is_some())) {
+        (Some(handle), true) => {
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+        }
+        (Some(handle), false) => {
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+            cx.remove_global::<TelemetryWindow>();
+        }
+        (None, true) => match TelemetryView::open_window(cx) {
+            Ok(handle) => cx.set_global(TelemetryWindow(handle)),
+            Err(err) => log::error!("could not open the telemetry window: {err:#}"),
+        },
+        (None, false) => {}
+    }
+}
+
+impl TelemetryView {
+    /// Open it on the screen in use, floating as the player windows do.
+    fn open_window(cx: &mut App) -> anyhow::Result<WindowHandle<Self>> {
+        let screen = screens::in_use(cx);
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    screen,
+                    WINDOW_SIZE,
+                    cx,
+                ))),
+                display_id: screen,
+                // The system's own title bar, as the console window has,
+                // which nothing scrolls under.
+                titlebar: Some(TitlebarOptions {
+                    title: Some(TITLE.into()),
+                    appears_transparent: false,
+                    traffic_light_position: None,
+                }),
+                window_min_size: Some(WINDOW_MIN_SIZE),
+                app_id: Some(APP_ID.into()),
+                // Keys stay with the video; Ctrl-` there closes it again.
+                focus: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(Self::new),
+        )?;
+        float_with_players(cx);
+        Ok(handle)
+    }
+
+    fn new(cx: &mut Context<Self>) -> Self {
+        let refresh = cx.spawn(async move |this, cx| {
+            let mut before: Option<process::Usage> = None;
+            loop {
+                // Listing the processes takes a while: off the UI thread.
+                let usage = cx
+                    .background_executor()
+                    .spawn(async { process::now() })
+                    .await;
+                let read = this.update(cx, |view, cx| {
+                    view.take(usage, before.as_ref(), cx);
+                    cx.notify();
+                });
+                if read.is_err() {
+                    break;
+                }
+                before = Some(usage);
+                cx.background_executor().timer(REFRESH).await;
+            }
+        });
+        Self {
+            facts: None,
+            kept: Default::default(),
+            read: Instant::now(),
+            _refresh: refresh,
+        }
+    }
+
+    /// Read the app's facts, with the process's `usage` and the usage
+    /// read before it, and keep the numbers graphed.
+    fn take(&mut self, usage: process::Usage, before: Option<&process::Usage>, cx: &App) {
+        let facts = read(usage, before, cx);
+        for kept in Kept::ALL {
+            if let Some(value) = facts.kept(kept) {
+                self.kept[kept as usize].note(usage.at, value);
+            }
+        }
+        self.read = usage.at;
+        self.facts = Some(facts);
+    }
+}
+
+impl Render for TelemetryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get(window, cx);
+        let groups = self
+            .facts
+            .as_ref()
+            .map(sections)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|section| self.group(section, &theme));
+        let body = div()
+            .id("telemetry")
+            .debug_selector(|| "telemetry".into())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_3()
+            .children(groups);
+        let bar = title_bar(Some(TITLE.into()), true, window);
+        let root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.text)
+            .font_family(theme.font.clone())
+            .children(bar)
+            .child(body);
+        framed(root, true, window, &theme)
+    }
+}
+
+impl TelemetryView {
+    /// A section's lines on a card under its heading, each number kept
+    /// with its peak and its graph.
+    fn group(&self, section: Section, theme: &Theme) -> FormGroup {
+        let rows = section.lines.into_iter().map(|line| self.row(line, theme));
+        FormGroup::new().small().title(section.title).children(rows)
+    }
+
+    fn row(&self, line: Line, theme: &Theme) -> FormRow {
+        let kept = line.kept.map(|kept| &self.kept[kept as usize]);
+        let peak = kept
+            .and_then(History::peak)
+            .zip(line.kept)
+            .map(|(peak, kept)| format!("peak {}", kept.shown(peak)));
+        let value = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_xs()
+            .text_figures_even()
+            .child(SharedString::from(line.value))
+            .children(kept.map(|kept| graph(kept, self.read, theme)));
+        FormRow::new(line.label, value).small().hint(peak)
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/telemetry_view.rs"]
+mod tests;

@@ -758,3 +758,41 @@ fn a_cache_still_held_elsewhere_stays() {
     drop(kept);
     assert_eq!(gone.strong_count(), 0);
 }
+
+#[test]
+fn cleared_it_keeps_no_frame_but_its_takers_take_on_and_the_keyframes_stay() {
+    let cache = opened(8);
+    cache.keyframe(made(0), 0.0, Some(4.0));
+    run(&cache, &[1.0, 1.0 + FRAME, 1.0 + 2.0 * FRAME]);
+    let keyframes = cache.keyframes();
+    cache.clear();
+    assert!(cache.is_empty(), "{} kept", cache.len());
+    assert_eq!(cache.used(), 0);
+    assert_eq!(found(&cache, 1.0), None);
+    assert!(cache.takes());
+    assert_eq!(cache.keyframes(), keyframes);
+    run(&cache, &[2.0]);
+    assert_eq!(found(&cache, 2.0), Some(2.0));
+}
+
+#[test]
+fn a_cache_cleared_open_for_none_and_holding_nothing_stays_so() {
+    let cache = FrameCache::new(8 * 400);
+    cache.clear();
+    assert!(!cache.takes());
+    assert!(cache.is_empty());
+    assert!(!cache.keep(made(0), decoded(1.0, None, 400), at(1, 1.0)));
+}
+
+#[test]
+fn cleared_under_a_follower_it_rings_it_to_find_its_frames_gone() {
+    let cache = led(&FOUR);
+    let rings = Arc::new(Rings::default());
+    let bell: Weak<dyn Bell> = Arc::downgrade(&rings) as Weak<Rings>;
+    cache.follow_for(2, Some(bell));
+    assert_eq!(follows(&cache, FOUR[0], false), Seen::Frame(FOUR[1]));
+    rings.rang();
+    cache.clear();
+    assert_eq!(rings.rang(), 1);
+    assert_eq!(follows(&cache, FOUR[1], true), Seen::Not);
+}

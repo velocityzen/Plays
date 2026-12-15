@@ -18,6 +18,8 @@ mod progress;
 mod recents;
 mod screens;
 mod settings;
+#[cfg(debug_assertions)]
+mod telemetry;
 #[cfg(test)]
 mod testing;
 mod time;
@@ -32,6 +34,8 @@ use gpui::Application;
 use crate::media::Source;
 
 fn main() {
+    #[cfg(debug_assertions)]
+    telemetry::started();
     #[cfg(feature = "smoke")]
     app::smoke::LAUNCHED.get_or_init(std::time::Instant::now);
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();

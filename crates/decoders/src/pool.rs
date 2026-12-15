@@ -315,6 +315,11 @@ impl Pool {
         self.state.lock().waiting
     }
 
+    /// How many background packets decode now.
+    pub fn background(&self) -> usize {
+        self.state.lock().background
+    }
+
     /// Close every decoder kept, and wait for those closing apart.
     pub fn drain(&'static self) {
         let idle = std::mem::take(&mut self.state.lock().idle);

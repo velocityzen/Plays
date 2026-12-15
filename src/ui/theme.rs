@@ -855,6 +855,22 @@ pub mod gallery {
     pub const BADGE_COLOR: u32 = super::system::light::RED;
 }
 
+/// The telemetry window, in debug builds only.
+#[cfg(debug_assertions)]
+pub mod telemetry {
+    use std::time::Duration;
+
+    use gpui::{Pixels, Size, px, size};
+
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(560.), px(720.));
+    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(420.), px(280.));
+    /// A number's last minute, beside it.
+    pub const GRAPH_SIZE: Size<Pixels> = size(px(120.), px(18.));
+    pub const GRAPH_LINE: Pixels = px(1.);
+    /// How often it reads the app's state again.
+    pub const REFRESH: Duration = Duration::from_millis(500);
+}
+
 /// The Settings window.
 pub mod settings {
     use gpui::{Pixels, Size, point, px, size};

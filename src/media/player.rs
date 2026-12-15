@@ -1921,6 +1921,26 @@ pub(super) fn wait_for(seconds: f64) -> Duration {
 #[path = "player+macos.rs"]
 pub mod os;
 
+/// What the telemetry window, and tests, ask of a player.
+#[cfg(any(test, debug_assertions))]
+impl Player {
+    /// The frame cache it keeps frames in.
+    pub(crate) fn frame_cache(&self) -> Arc<frame_cache::FrameCache> {
+        self.shared.cache().clone()
+    }
+
+    /// What it decodes besides playing: whether its prefetching runs and
+    /// decodes now, and whether its previews' thread runs and holds a
+    /// decoder; none for one not started.
+    #[cfg(debug_assertions)]
+    pub fn background(&self) -> (Option<bool>, Option<(bool, bool)>) {
+        (
+            self.prefetch.as_ref().map(Prefetch::is_busy),
+            self.preview.as_ref().map(Preview::activity),
+        )
+    }
+}
+
 /// What benchmarks ask of a player.
 #[cfg(all(test, target_os = "macos"))]
 impl Player {
@@ -1936,11 +1956,6 @@ impl Player {
     #[cfg(test)]
     pub(crate) fn followed(&self) -> u64 {
         self.shared.followed()
-    }
-
-    /// The frame cache it keeps frames in.
-    pub(crate) fn frame_cache(&self) -> Arc<frame_cache::FrameCache> {
-        self.shared.cache().clone()
     }
 
     /// Whether its frame cache keeps the frame at `time` of its video.

@@ -117,6 +117,17 @@ pub struct Server {
     places: Mutex<Places>,
 }
 
+/// How much a server serves now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Load {
+    /// The casts it serves.
+    pub casts: usize,
+    /// The connections from devices open.
+    pub connections: usize,
+    /// The jobs making HLS segments now, on demand or live.
+    pub jobs: usize,
+}
+
 struct Shared {
     casts: Mutex<HashMap<String, Arc<CastState>>>,
     segment: f64,
@@ -320,6 +331,26 @@ impl Server {
             state.close();
         }
         self.settle(&mut places);
+    }
+
+    /// How much it serves now.
+    pub fn load(&self) -> Load {
+        let (casts, jobs) = {
+            let casts = lock(&self.shared.casts);
+            let jobs = (casts.values())
+                .filter(|state| match &state.output {
+                    Output::Vod(vod) => vod.running(),
+                    Output::Live(live) => live.running(),
+                    _ => false,
+                })
+                .count();
+            (casts.len(), jobs)
+        };
+        Load {
+            casts,
+            connections: lock(&self.places).connections(),
+            jobs,
+        }
     }
 
     /// The casts being served.

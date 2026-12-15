@@ -372,6 +372,19 @@ impl FrameCache {
         ring(bells);
     }
 
+    /// Let go of every frame kept, whichever taker's: its takers take on,
+    /// and the keyframes known stay. Those following another are rung, to
+    /// find the frames they follow on to gone and decode their own.
+    #[cfg(any(test, debug_assertions))]
+    pub fn clear(&self) {
+        let mut kept = self.kept.lock();
+        kept.frames.clear();
+        kept.used = 0;
+        let bells = kept.bells_where(|_| true);
+        drop(kept);
+        ring(bells);
+    }
+
     /// Keep no more than `bound` bytes from now on, letting go of those
     /// wanted least past it.
     pub fn set_bound(&self, bound: usize) {
@@ -623,7 +636,7 @@ impl FrameCache {
     }
 
     /// How many bytes of frames it keeps, and may.
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     pub fn usage(&self) -> (usize, usize) {
         let kept = self.kept.lock();
         (kept.used, kept.bound)
@@ -648,9 +661,15 @@ impl FrameCache {
     }
 
     /// How many frames it keeps.
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     pub fn len(&self) -> usize {
         self.kept.lock().frames.len()
+    }
+
+    /// How many players it's the cache of, one at least.
+    #[cfg(debug_assertions)]
+    pub fn players(&self) -> usize {
+        self.players.load(Atomic::Relaxed)
     }
 
     /// Whether it keeps no frame.
@@ -864,9 +883,14 @@ impl Kept {
 
     /// What wakes each taker that follows another but `taker`.
     fn bells_but(&mut self, taker: u64) -> Vec<Arc<dyn Bell>> {
+        self.bells_where(|other| other != taker)
+    }
+
+    /// The bells of the takers `rung` picks, of those that still follow.
+    fn bells_where(&mut self, rung: impl Fn(u64) -> bool) -> Vec<Arc<dyn Bell>> {
         self.bells.retain(|_, bell| bell.strong_count() > 0);
         (self.bells.iter())
-            .filter(|&(&other, _)| other != taker)
+            .filter(|&(&other, _)| rung(other))
             .filter_map(|(_, bell)| bell.upgrade())
             .collect()
     }

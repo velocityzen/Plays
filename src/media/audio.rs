@@ -710,8 +710,8 @@ impl Mixer {
         self.master_volume.load()
     }
 
-    /// How many players it mixes, for tests.
-    #[cfg(test)]
+    /// How many players it mixes, for tests and the telemetry window.
+    #[cfg(any(test, debug_assertions))]
     pub fn source_count(&self) -> usize {
         self.sources.lock().len()
     }

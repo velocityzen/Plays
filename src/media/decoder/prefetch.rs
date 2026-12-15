@@ -139,7 +139,7 @@ impl Prefetch {
     }
 
     /// Whether it's decoding now.
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     pub fn is_busy(&self) -> bool {
         self.control.busy.load(Ordering::Relaxed)
     }

@@ -163,6 +163,26 @@ fn capped_a_background_packet_waits_for_room() {
 }
 
 #[test]
+fn the_background_packets_decoding_are_those_let_in_and_not_yet_done() {
+    let pool = pool(Policy {
+        admission: Admission::Cap(2),
+        ..Policy::NONE
+    });
+    assert_eq!(pool.background(), 0);
+    let first = pool.admit();
+    let second = pool.admit();
+    assert_eq!(pool.background(), 2);
+    // One waiting for room isn't decoding.
+    let third = thread::spawn(move || drop(pool.admit()));
+    until_one_waits(pool);
+    assert_eq!((pool.background(), pool.waiting()), (2, 1));
+    drop(first);
+    third.join().unwrap();
+    drop(second);
+    assert_eq!((pool.background(), pool.waiting()), (0, 0));
+}
+
+#[test]
 fn adaptive_the_background_gets_less_room_the_more_playback_takes() {
     let pool = pool(Policy {
         admission: Admission::Adaptive,

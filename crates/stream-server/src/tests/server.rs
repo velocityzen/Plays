@@ -926,3 +926,51 @@ fn subtitles_drawn_in_go_as_the_apps_text_does_else_as_by_default() {
     });
     assert_eq!(subtitle_style(&request), high);
 }
+
+#[test]
+fn its_load_counts_the_casts_it_serves_and_the_connections_open() {
+    let server = Server::on(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+    assert_eq!(server.load(), Load::default());
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::default()),
+            here,
+        )
+        .unwrap();
+    let url = cast.url();
+    let (at, path) = url["http://".len()..].split_once('/').unwrap();
+    let mut connection = TcpStream::connect(at).unwrap();
+    write!(connection, "HEAD /{path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    // Answered, so taken, and kept open for the next request.
+    let mut head = Vec::new();
+    let mut byte = [0];
+    while !head.ends_with(b"\r\n\r\n") {
+        std::io::Read::read_exact(&mut connection, &mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    assert!(
+        head.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&head)
+    );
+    // The file goes as it is, with no job making it.
+    assert_eq!(
+        server.load(),
+        Load {
+            casts: 1,
+            connections: 1,
+            jobs: 0,
+        }
+    );
+}
+
+#[test]
+fn a_cast_removed_counts_nothing_nor_does_its_connection() {
+    let server = Server::on(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+    let cast = streamed(&server);
+    let port = port_of(&server).unwrap();
+    let _connection = TcpStream::connect(local(port)).unwrap();
+    server.remove(&cast);
+    assert_eq!(server.load(), Load::default());
+}

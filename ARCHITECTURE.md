@@ -196,6 +196,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `settings/` | Settings; `window/`: the Settings window |
 | `screens/` | Screens; `blackout/`: covering the others |
 | `pip/` | Picture in Picture, macOS |
+| `telemetry/` | The telemetry window of the whole app's state, in debug builds |
 | `ui/` | Generic components, the theme, the window's frame |
 | `testing/` | Helpers for tests |
 
