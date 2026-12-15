@@ -36,6 +36,15 @@ pub fn link() {
     if shared || !lib.join("libavcodec.a").exists() {
         return;
     }
+    let patches = patches_folder();
+    println!("cargo:rerun-if-changed={}", patches.display());
+    let listed = fs::read_to_string(dir.join("patches")).unwrap_or_default();
+    if let Some(patch) = unapplied(&patches, &listed).first() {
+        panic!(
+            "FFmpeg in {} is built without {patch}: build it again with script/build-ffmpeg",
+            dir.display()
+        );
+    }
 
     let apple = env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple");
     let mut args: Vec<Vec<String>> = Vec::new();
@@ -56,6 +65,27 @@ pub fn link() {
         }
     }
     link_compiler_runtime();
+}
+
+/// Where script/build-ffmpeg keeps the patches it applies to FFmpeg.
+fn patches_folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../script/ffmpeg-patches")
+}
+
+/// The patches in `patches` that `listed`, the list script/build-ffmpeg
+/// writes of those it applied, leaves out: FFmpeg built before they came,
+/// which has the bugs they fix.
+fn unapplied(patches: &Path, listed: &str) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(patches)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".patch"))
+        .filter(|name| !listed.lines().any(|line| line == name))
+        .collect();
+    names.sort();
+    names
 }
 
 /// Whether one of FFmpeg's link arguments goes to the linker. Link arguments

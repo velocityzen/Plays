@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
 use ffmpeg_next::format::context::Input;
@@ -44,10 +44,16 @@ impl Folder {
 
 /// An HLS playlist of the one segment at `segment`.
 fn playlist(segment: &str) -> String {
-    format!(
-        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n\
-         #EXTINF:10,\n{segment}\n#EXT-X-ENDLIST\n"
-    )
+    playlist_of(&[segment])
+}
+
+/// An HLS playlist of `segments`, in order.
+fn playlist_of(segments: &[&str]) -> String {
+    let mut list = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n");
+    for segment in segments {
+        list.push_str(&format!("#EXTINF:10,\n{segment}\n"));
+    }
+    list + "#EXT-X-ENDLIST\n"
 }
 
 impl Drop for Folder {
@@ -277,4 +283,131 @@ fn ffmpeg_has_only_the_protocols_plays_opens() {
     ] {
         assert!(found.contains(&needed), "built without {needed}");
     }
+}
+
+/// A web server on this Mac that keeps each connection for the next
+/// request, as most do, serving files by name. Once asked for the one
+/// it's gone after, it answers that, then cuts off every connection, kept
+/// or new, as a server that's gone.
+struct Kept {
+    port: u16,
+}
+
+impl Kept {
+    /// Serving what `files` gives, told the URL each name is at, gone
+    /// after `last`, if any.
+    fn new(
+        last: Option<&'static str>,
+        files: impl FnOnce(&dyn Fn(&str) -> String) -> Vec<(&'static str, Vec<u8>)>,
+    ) -> Self {
+        let listening = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listening.local_addr().unwrap().port();
+        let files = Arc::new(files(&|name| url(port, name)));
+        let gone = Arc::new(AtomicBool::new(false));
+        thread::spawn(move || {
+            for stream in listening.incoming() {
+                let Ok(stream) = stream else { continue };
+                let files = Arc::clone(&files);
+                let gone = Arc::clone(&gone);
+                thread::spawn(move || {
+                    let mut asked = BufReader::new(&stream).lines();
+                    // Each request on the connection, until it's cut off.
+                    loop {
+                        let Some(Ok(request)) = asked.next() else {
+                            return;
+                        };
+                        for line in asked.by_ref() {
+                            if line.map_or(true, |line| line.is_empty()) {
+                                break;
+                            }
+                        }
+                        if gone.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+                        let found = files.iter().find(|(name, _)| path == format!("/{name}"));
+                        let body = found.map(|(_, body)| body.as_slice()).unwrap_or_default();
+                        let status = if found.is_some() {
+                            "200 OK"
+                        } else {
+                            "404 Not Found"
+                        };
+                        // Gone before it answers, so what's asked after
+                        // this answer finds it gone.
+                        if found.is_some_and(|(name, _)| Some(*name) == last) {
+                            gone.store(true, Ordering::SeqCst);
+                        }
+                        let mut answer = format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n",
+                            body.len()
+                        )
+                        .into_bytes();
+                        answer.extend_from_slice(body);
+                        if (&stream).write_all(&answer).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        Self { port }
+    }
+
+    /// The URL `name` is served at.
+    fn url(&self, name: &str) -> String {
+        url(self.port, name)
+    }
+}
+
+/// How many packets `input` has, read to its end.
+fn packets(mut input: Input) -> usize {
+    input.packets().count()
+}
+
+/// The packets of `tune.flac` as the one segment of a stream.
+fn one_segment() -> usize {
+    let served = Kept::new(None, |url| {
+        vec![
+            ("list.m3u8", playlist(&url("a.flac")).into_bytes()),
+            ("a.flac", fs::read(fixture("tune.flac")).unwrap()),
+        ]
+    });
+    packets(input_stream(&served.url("list.m3u8"), || false).expect("the stream"))
+}
+
+/// A stream of two segments, `a.flac` and `b.flac`, each `tune.flac`,
+/// from a server gone after `last`, if any.
+fn two_segments(last: Option<&'static str>) -> Input {
+    let served = Kept::new(last, |url| {
+        let tune = fs::read(fixture("tune.flac")).unwrap();
+        vec![
+            (
+                "list.m3u8",
+                playlist_of(&[&url("a.flac"), &url("b.flac")]).into_bytes(),
+            ),
+            ("a.flac", tune.clone()),
+            ("b.flac", tune),
+        ]
+    });
+    input_stream(&served.url("list.m3u8"), || false).expect("the stream")
+}
+
+#[test]
+fn a_streams_segments_play_over_kept_connections_to_its_end() {
+    let one = one_segment();
+    assert!(one > 0);
+    assert!(packets(two_segments(None)) > one, "both segments play");
+}
+
+#[test]
+fn a_stream_whose_server_is_gone_between_segments_ends_after_the_first() {
+    let mut input = two_segments(Some("a.flac"));
+    let mut read = 0;
+    while input.packets().next().is_some() {
+        read += 1;
+    }
+    assert_eq!(read, one_segment(), "the first segment, to its end");
+    assert!(input.packets().next().is_none(), "nothing more");
+    input.seek(0, ..).expect("a seek to the start");
+    assert!(input.packets().next().is_none(), "nothing from the start");
 }

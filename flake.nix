@@ -36,6 +36,7 @@
             root = ./.;
             fileset = lib.fileset.unions [
               ./script/build-ffmpeg
+              ./script/ffmpeg-patches
               ./.cargo/config.toml
             ];
           };

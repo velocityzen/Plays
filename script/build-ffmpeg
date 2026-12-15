@@ -8,8 +8,11 @@
 # Plays opens: files, and the streams src/media/source.rs takes, with what
 # they need (TLS, RTMP's tunnels). They go in a folder named for
 # FFmpeg's version, such as build/ffmpeg-9.1, where .cargo/config.toml
-# points the Rust build, and are built again only when this script changes
-# (or with --force). Sources are checked against the checksums below.
+# points the Rust build, and are built again only when this script or a
+# patch changes (or with --force). Sources are checked against the
+# checksums below. FFmpeg gets the fixes in script/ffmpeg-patches, each an
+# upstream commit that came after its release, and lists them in
+# build/ffmpeg-*/patches, which crates/ffmpeg-link checks.
 #
 # On macOS FFmpeg uses VideoToolbox and AudioToolbox, and macOS's TLS
 # (Secure Transport), so the app needs nothing beyond macOS. On Linux it
@@ -33,6 +36,9 @@ root=$PWD/build
 prefix=$root/ffmpeg-$FFMPEG_VERSION
 sources=$root/sources
 work=$root/work
+shopt -s nullglob
+patches=("$PWD"/script/ffmpeg-patches/*.patch)
+shopt -u nullglob
 
 sha256() {
     if command -v sha256sum >/dev/null; then
@@ -55,14 +61,18 @@ if ! grep -qxF "FFMPEG_DIR = { value = \"build/ffmpeg-$FFMPEG_VERSION\", relativ
     exit 1
 fi
 
-stamp="$(sha256 "$script") $(uname -sm)"
+stamp="$(sha256 "$script")"
+for patch in ${patches[@]+"${patches[@]}"}; do
+    stamp+=" $(sha256 "$patch")"
+done
+stamp+=" $(uname -sm)"
 if [ "${1:-}" != --force ] && [ "$(cat "$prefix/.stamp" 2>/dev/null)" = "$stamp" ]; then
     echo "FFmpeg $FFMPEG_VERSION is built in $prefix (--force builds it again)"
     exit 0
 fi
 
 missing=()
-for tool in cc make pkg-config ninja python3 curl tar; do
+for tool in cc make pkg-config ninja python3 curl tar patch; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
 case $(uname -m) in
@@ -100,6 +110,9 @@ mkdir -p "$work"
 fetch "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" $FFMPEG_SHA256
 fetch "https://downloads.videolan.org/pub/videolan/dav1d/$DAV1D_VERSION/dav1d-$DAV1D_VERSION.tar.xz" $DAV1D_SHA256
 fetch "https://github.com/mesonbuild/meson/releases/download/$MESON_VERSION/meson-$MESON_VERSION.tar.gz" $MESON_SHA256
+for patch in ${patches[@]+"${patches[@]}"}; do
+    patch -d "$work/ffmpeg-$FFMPEG_VERSION" -p1 -N -s <"$patch"
+done
 
 case $(uname -s) in
 Darwin)
@@ -181,6 +194,9 @@ mkdir -p "$prefix/share/licenses/ffmpeg" "$prefix/share/licenses/dav1d"
 cp LICENSE.md COPYING.LGPLv2.1 "$prefix/share/licenses/ffmpeg/"
 cp "$work/dav1d-$DAV1D_VERSION/COPYING" "$prefix/share/licenses/dav1d/"
 printf 'FFMPEG_VERSION=%s\nDAV1D_VERSION=%s\n' "$FFMPEG_VERSION" "$DAV1D_VERSION" >"$prefix/versions"
+for patch in ${patches[@]+"${patches[@]}"}; do
+    basename "$patch"
+done >"$prefix/patches"
 
 cd "$root"
 remove "$work"

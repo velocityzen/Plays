@@ -17,9 +17,10 @@ what Plays does, [ARCHITECTURE.md](ARCHITECTURE.md) how it's laid out.
 
 - Rust, the version `rust-toolchain.toml` names, and `clang`
 - `script/build-ffmpeg` builds FFmpeg 9.1 with dav1d once, as static LGPL
-  libraries in `build/ffmpeg-9.1`, the folder `.cargo/config.toml` names;
-  again only when the script changes, or with `--force`. It needs
-  `pkg-config`, `ninja`, `python3`, and `nasm` on x86_64.
+  libraries in `build/ffmpeg-9.1`, the folder `.cargo/config.toml` names,
+  with the upstream fixes in `script/ffmpeg-patches`; again only when the
+  script or a patch changes, or with `--force`. It needs `pkg-config`,
+  `ninja`, `python3`, `patch`, and `nasm` on x86_64.
 - Cargo at the top acts on Plays alone; `--workspace` takes in the crates.
 
 ### macOS
