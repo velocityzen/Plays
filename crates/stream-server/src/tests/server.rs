@@ -586,6 +586,7 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
         stop: Arc::default(),
         streams: Mutex::default(),
         subtitles: Mutex::default(),
+        beside: Mutex::default(),
         asking: Watched::default(),
     }
 }
@@ -1336,4 +1337,203 @@ fn a_request_waiting_as_the_device_moves_to_another_version_is_answered() {
     assert!(versions[1].running());
     assert!(!versions[0].running());
     state.close();
+}
+
+/// `url`'s path, asked at this computer's `port`: where a device that
+/// isn't this computer's own (loopback) is told to ask, which isn't
+/// reached here.
+fn at_this_computer(url: &str, port: u16) -> String {
+    let rest = url.strip_prefix("http://").unwrap();
+    let path = &rest[rest.find('/').unwrap()..];
+    format!("http://{}{path}", local(port))
+}
+
+/// Each container goes to a player as its file, served whole, whatever
+/// is asked: its subtitles, delayed sound and picked streams are the
+/// player's to show.
+#[test]
+fn every_container_goes_to_a_player_as_its_file() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    for name in [
+        "clip.mp4",
+        "clip-subs.mkv",
+        "clip-dvdsub.mkv",
+        "uncommon-order.mov",
+        "tone.m4a",
+        "tune.flac",
+        "western-tags.wav",
+    ] {
+        let path = crate::tests::fixture(name);
+        let request = CastRequest {
+            audio: Pick::Off,
+            subtitles: Some(srt()),
+            audio_delay: 0.3,
+            ..CastRequest::new(Source::File(path.clone()), Profile::player())
+        };
+        let cast = server.add(request, here).unwrap();
+        assert_eq!(cast.plan().delivery, Delivery::File, "{name}");
+        assert_eq!(cast.plan().describe(), "as is", "{name}");
+        assert_eq!(cast.webvtt_url(), None, "{name}: subtitles served");
+        let reply = crate::tests::get(&cast.url());
+        assert_eq!(reply.status, 200, "{name}");
+        assert_eq!(reply.body, std::fs::read(&path).unwrap(), "{name}");
+        server.remove(&cast);
+    }
+}
+
+/// A stream goes to a player by its own URL, with its subtitles, which
+/// the player shows: nothing is listened for it.
+#[test]
+fn a_stream_goes_to_a_player_by_its_url() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let url = crate::tests::streamed("clip-subs.mkv");
+    let request = CastRequest {
+        subtitles: Some(srt()),
+        audio_delay: -0.2,
+        ..CastRequest::new(
+            Source::Stream {
+                url: url.clone(),
+                live: false,
+            },
+            Profile::player(),
+        )
+    };
+    let cast = server
+        .add(request, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+        .unwrap();
+    assert_eq!(cast.plan().delivery, Delivery::Direct);
+    assert_eq!(cast.url(), url);
+    assert_eq!(port_of(&server), None, "listened for");
+    server.set_subtitles(&cast, Some(srt())).unwrap();
+    assert_eq!(port_of(&server), None, "listened for its subtitles");
+}
+
+/// A file beside a cast's media is served as it is, under the cast's
+/// token, to the cast's device alone, and only while the cast is.
+#[test]
+fn a_file_beside_is_served_to_its_casts_device_alone() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let stream = Source::Stream {
+        url: crate::tests::streamed("clip.mp4"),
+        live: false,
+    };
+    let cast = server
+        .add(CastRequest::new(stream, Profile::player()), here)
+        .unwrap();
+    assert_eq!(port_of(&server), None, "nothing to serve yet");
+
+    let SubtitleSource::File { path, .. } = srt() else {
+        unreachable!()
+    };
+    let url = server.add_beside(&cast, &path).unwrap();
+    let port = port_of(&server).expect("listening for it");
+    assert_eq!(url, format!("{}beside1.srt", cast.state.base()));
+    let reply = crate::tests::get(&url);
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.body, std::fs::read(&path).unwrap());
+    assert_eq!(
+        reply.header("Content-Type"),
+        Some("application/x-subrip; charset=utf-8")
+    );
+    assert_eq!(server.add_beside(&cast, &path).unwrap(), url, "served once");
+
+    // Not under another cast's token, nor to another cast's device.
+    let other = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::player()),
+            here,
+        )
+        .unwrap();
+    let under_other = crate::tests::sibling(&other.url(), "beside1.srt");
+    assert_eq!(crate::tests::get(&under_other).status, 404);
+    let elsewhere = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::player()),
+            SocketAddr::from(([127, 0, 0, 2], 0)),
+        )
+        .unwrap();
+    let theirs = server.add_beside(&elsewhere, &path).unwrap();
+    let asked_here = at_this_computer(&theirs, port);
+    assert_eq!(crate::tests::get(&asked_here).status, 404, "{asked_here}");
+
+    // Gone with its cast.
+    server.remove(&cast);
+    assert_eq!(crate::tests::get(&url).status, 404);
+    assert!(
+        server.add_beside(&cast, &path).is_err(),
+        "a cast not served"
+    );
+    let missing = path.with_extension("missing");
+    assert!(server.add_beside(&other, &missing).is_err(), "no file");
+}
+
+/// Nothing but the files given is reached beside a cast: no other name,
+/// nor a path out of its token.
+#[test]
+fn nothing_but_the_files_given_is_reached_beside_a_cast() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::player()),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        )
+        .unwrap();
+    let SubtitleSource::File { path, .. } = srt() else {
+        unreachable!()
+    };
+    let url = server.add_beside(&cast, &path).unwrap();
+    for name in [
+        "../clip.srt",
+        "beside1.srt/../clip.srt",
+        "%2e%2e/clip.srt",
+        "..%2fclip.srt",
+        "clip.srt",
+        "beside2.srt",
+        "beside1.SRT",
+        "beside1",
+        "beside1.srt/",
+        "/beside1.srt",
+        "subs.srt",
+    ] {
+        let asked = crate::tests::sibling(&url, name);
+        assert_eq!(crate::tests::get(&asked).status, 404, "{name}");
+    }
+    assert_eq!(crate::tests::get(&url).status, 200);
+}
+
+/// A VobSub `.idx` beside the media takes its `.sub` with it, under the
+/// same name, as a player looks for one beside the other.
+#[test]
+fn a_vobsub_index_takes_its_pictures_with_it() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::player()),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        )
+        .unwrap();
+    let folder = std::env::temp_dir().join(format!("vobsub-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (idx, sub, lone) = (
+        folder.join("Film.idx"),
+        folder.join("Film.sub"),
+        folder.join("Lone.idx"),
+    );
+    std::fs::write(&idx, b"# VobSub index file, v7").unwrap();
+    std::fs::write(&sub, [0, 0, 1, 0xba]).unwrap();
+    std::fs::write(&lone, b"# VobSub index file, v7").unwrap();
+
+    let url = server.add_beside(&cast, &idx).unwrap();
+    assert!(url.ends_with("/beside1.idx"), "{url}");
+    let pictures = crate::tests::get(&crate::tests::sibling(&url, "beside1.sub"));
+    assert_eq!(pictures.status, 200);
+    assert_eq!(pictures.body, [0, 0, 1, 0xba]);
+
+    let alone = server.add_beside(&cast, &lone).unwrap();
+    assert!(alone.ends_with("/beside2.idx"), "{alone}");
+    let none = crate::tests::get(&crate::tests::sibling(&url, "beside2.sub"));
+    assert_eq!(none.status, 404);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

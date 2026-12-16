@@ -102,6 +102,11 @@ pub struct Profile {
     /// video of another shape goes fitted to it, with black around it,
     /// re-encoded for that.
     pub fills: Option<f64>,
+    /// A player of its own, as another Plays is: it plays any file or
+    /// stream, and picks its streams and shows its subtitles, sound delay
+    /// and picture changes itself. It's sent the file, or the stream's
+    /// URL, as it is, whatever is asked, never re-encoded or repackaged.
+    pub player: bool,
 }
 
 /// Full HD's picture, 1080p: what nearly every TV and streaming stick
@@ -130,6 +135,17 @@ impl Default for Profile {
             dolby_vision: None,
             max_channels: 2,
             fills: None,
+            player: false,
+        }
+    }
+}
+
+impl Profile {
+    /// A player of its own (`player`), sent anything as it is.
+    pub fn player() -> Self {
+        Self {
+            player: true,
+            ..Self::default()
         }
     }
 }

@@ -3,7 +3,7 @@
 //! Only a cast's device is served at all, and only while a cast has a URL
 //! of the server's is it listened for.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
@@ -311,6 +311,7 @@ impl Server {
             stop,
             streams: Mutex::default(),
             subtitles: Mutex::default(),
+            beside: Mutex::default(),
             #[cfg(test)]
             asking: Watched::default(),
         });
@@ -385,6 +386,89 @@ impl Server {
         }
         self.settle(&mut places);
         Ok(())
+    }
+
+    /// Serve `path`, a file beside a cast's media such as a subtitle file,
+    /// as it is, to the cast's device alone, under the cast's token with a
+    /// name of its own: the URL to tell the device. A VobSub `.idx` takes
+    /// its `.sub` with it, under the same name, as a player looks for one
+    /// beside the other. Served already, it has the URL it had.
+    pub fn add_beside(&self, cast: &Cast, path: &Path) -> Result<String, Error> {
+        let state = &cast.state;
+        let ours = lock(&self.shared.casts)
+            .get(&state.token)
+            .is_some_and(|served| Arc::ptr_eq(served, state));
+        if !ours {
+            return Err(Error::Source("the cast isn't served".into()));
+        }
+        if !path.is_file() {
+            return Err(Error::Source(format!("{} isn't a file", path.display())));
+        }
+        let mut places = lock(&self.places);
+        let name = {
+            let mut beside = lock(&state.beside);
+            match beside.iter().find(|(_, served)| served == path) {
+                Some((name, _)) => name.clone(),
+                None => {
+                    let given: HashSet<&str> =
+                        beside.iter().map(|(name, _)| name_stem(name)).collect();
+                    let named = beside_names(path, given.len());
+                    let name = named[0].0.clone();
+                    beside.extend(named);
+                    name
+                }
+            }
+        };
+        if let Err(err) = self.listen(&mut places, state.at, &state.port) {
+            lock(&state.beside).retain(|(served, _)| name_stem(served) != name_stem(&name));
+            self.settle(&mut places);
+            return Err(err);
+        }
+        self.settle(&mut places);
+        Ok(format!("{}{name}", state.base()))
+    }
+}
+
+/// The names `path` is served by, the `served`th file beside a cast's
+/// media, and what each serves: `beside1.srt`, its extension kept, as a
+/// player may go by it; a VobSub `.idx`'s `.sub` as `beside1.sub`, where
+/// it's there.
+fn beside_names(path: &Path, served: usize) -> Vec<(String, PathBuf)> {
+    let stem = format!("beside{}", served + 1);
+    let extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_lowercase())
+        .filter(|extension| {
+            (1..=8).contains(&extension.len())
+                && extension.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+    let Some(extension) = extension else {
+        return vec![(stem, path.to_owned())];
+    };
+    let mut names = vec![(format!("{stem}.{extension}"), path.to_owned())];
+    if extension == "idx"
+        && let Some(sub) = ["sub", "SUB", "Sub"]
+            .into_iter()
+            .map(|sub| path.with_extension(sub))
+            .find(|sub| sub.is_file())
+    {
+        names.push((format!("{stem}.sub"), sub));
+    }
+    names
+}
+
+/// `name` without its extension.
+fn name_stem(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// The MIME type of a file beside media named `name`.
+fn beside_mime(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("srt") => "application/x-subrip; charset=utf-8",
+        Some("vtt") => "text/vtt; charset=utf-8",
+        Some("ass" | "ssa") => "text/x-ssa; charset=utf-8",
+        _ => "application/octet-stream",
     }
 }
 
@@ -558,6 +642,9 @@ struct CastState {
     /// Each MPEG-TS stream made, oldest first, to stop.
     streams: Mutex<Vec<Arc<job::Stream>>>,
     subtitles: Mutex<Option<Arc<Subtitles>>>,
+    /// Files beside the media served as they are, by the names they're
+    /// served by (`Server::add_beside`).
+    beside: Mutex<Vec<(String, PathBuf)>>,
     /// How many streams were asked for, each counted before it waits for
     /// `streams`, for the tests to see.
     #[cfg(test)]
@@ -619,9 +706,11 @@ impl CastState {
     }
 
     /// Whether the device gets anything from the server: all but media it
-    /// fetches itself, and subtitles beside that.
+    /// fetches itself, and subtitles or other files beside that.
     fn served(&self) -> bool {
-        !matches!(self.output, Output::Direct) || self.has_subtitles()
+        !matches!(self.output, Output::Direct)
+            || self.has_subtitles()
+            || !lock(&self.beside).is_empty()
     }
 
     fn close(&self) {
@@ -667,6 +756,8 @@ impl CastState {
     }
 
     fn set_subtitles(&self, source: Option<SubtitleSource>) {
+        // A player shows its subtitles itself.
+        let source = source.filter(|_| !self.request.profile.player);
         let mut slot = lock(&self.subtitles);
         if let Some(replaced) = slot.take() {
             replaced.stop.store(true, Ordering::Relaxed);
@@ -721,21 +812,19 @@ impl CastState {
         if let Some(response) = self.respond_subtitles(name) {
             return response;
         }
+        let beside = lock(&self.beside)
+            .iter()
+            .find(|(served, _)| served == name)
+            .map(|(_, path)| path.clone());
+        if let Some(path) = beside {
+            return file_response(&path, beside_mime(name))
+                .unwrap_or_else(|| Response::status(404));
+        }
         match &self.output {
             Output::File(path) if name == self.file_name => {
-                match File::open(path).and_then(|file| file.metadata()) {
-                    Ok(metadata) => {
-                        let body = Body::File {
-                            path: path.clone(),
-                            len: metadata.len(),
-                        };
-                        let response = Response::new(200, body).with("Content-Type", self.mime());
-                        self.media_response(response, request)
-                    }
-                    Err(err) => {
-                        log::warn!("can't serve {}: {err}", path.display());
-                        Response::status(404)
-                    }
+                match file_response(path, self.mime()) {
+                    Some(response) => self.media_response(response, request),
+                    None => Response::status(404),
                 }
             }
             Output::Vod(versions) => {
@@ -1096,6 +1185,23 @@ fn npt_start(header: &str) -> Option<f64> {
         seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
     }
     seconds.is_finite().then_some(seconds)
+}
+
+/// The file at `path` as it is, of `mime`, if it can be read.
+fn file_response(path: &Path, mime: &str) -> Option<Response> {
+    match File::open(path).and_then(|file| file.metadata()) {
+        Ok(metadata) => {
+            let body = Body::File {
+                path: path.to_owned(),
+                len: metadata.len(),
+            };
+            Some(Response::new(200, body).with("Content-Type", mime))
+        }
+        Err(err) => {
+            log::warn!("can't serve {}: {err}", path.display());
+            None
+        }
+    }
 }
 
 /// 16 random bytes, in hex.
