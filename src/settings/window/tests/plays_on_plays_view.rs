@@ -125,11 +125,13 @@ fn a_sender_forgotten_goes_and_pairs_again(cx: &mut TestAppContext) {
     assert!(!shows(&mut settings, "forget-sender-Den"), "none yet");
     settings.update(|_, cx| {
         let kept = Receiving::kept(cx);
-        kept.keep(&Controller {
-            id: "SENDER-1".into(),
-            key: [1; 32],
-        });
-        kept.connected("SENDER-1", "Den");
+        kept.keep(
+            &Controller {
+                id: "SENDER-1".into(),
+                key: [1; 32],
+            },
+            Some("Den"),
+        );
         // As pairing has it, receiving changed.
         cx.update_global::<Receiving, _>(|_, _| {});
     });

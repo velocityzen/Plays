@@ -134,7 +134,7 @@ fn a_receiver_that_isnt_the_one_paired_with_is_refused() {
         Sender::connect(&[address], &receiver.paired, "Den", "1"),
         Err(Error::Io(_))
     ));
-    assert!(matches!(pair(&[address]), Err(Error::Io(_))));
+    assert!(matches!(pair(&[address], "Den"), Err(Error::Io(_))));
 }
 
 #[test]

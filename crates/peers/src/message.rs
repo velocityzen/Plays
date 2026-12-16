@@ -350,6 +350,9 @@ fn subtitles_checked(subtitles: Option<&Subtitles>) -> Result<(), String> {
     }
 }
 
+/// The longest name or version a Plays is shown by, in characters.
+pub(crate) const MOST_NAME: usize = 64;
+
 /// `text` as it's shown, at most `most` characters, with no space after
 /// where it's cut.
 pub(crate) fn shown(text: &str, most: usize) -> String {

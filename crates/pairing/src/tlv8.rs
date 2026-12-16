@@ -17,6 +17,9 @@ pub enum Tag {
     Error = 0x07,
     Signature = 0x0A,
     Flags = 0x13,
+    /// Plays' own, outside HAP's types: in M1, the name of the Plays that
+    /// asks to pair, as it says it.
+    Name = 0x80,
 }
 
 /// A pairing message's items, in order.

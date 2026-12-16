@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::browser::{disown, own};
 use crate::error::{Error, Result};
-use crate::message::{Command, Event, Opening, Said, Status, shown};
+use crate::message::{Command, Event, MOST_NAME, Opening, Said, Status, shown};
 use crate::wire::{self, Kind, Lines, read_frame, write_frame, write_line};
 
 /// The most connections at once: more are let go of as they come.
@@ -40,8 +40,6 @@ const IDLE: Duration = Duration::from_secs(300);
 const WRITE: Duration = Duration::from_secs(5);
 /// How long the app has to answer a request.
 const ANSWER: Duration = Duration::from_secs(10);
-/// The longest name or version a sender is shown by, in characters.
-const MOST_NAME: usize = 64;
 
 /// The wrong PINs in a row after which it pairs no more, till it's made
 /// again: so a guess at a PIN of 4 digits pairs one time in 1,000 at most.
@@ -54,12 +52,17 @@ const BUSY: u8 = 7;
 
 /// What a receiver hears, for the app.
 pub enum Incoming {
-    /// A sender asks to pair: show this PIN till `PinDone`.
-    Pin(String),
+    /// A sender asks to pair: show this PIN till `PinDone`, with the name
+    /// it says it has, if any, which nothing proves.
+    Pin { pin: String, from: Option<String> },
     /// Show the PIN no more: it was tried, or the sender went.
     PinDone,
-    /// A sender paired: keep it, for the next `Receiver::start`.
-    Paired(Controller),
+    /// A sender paired: keep it, for the next `Receiver::start`, with
+    /// the name it said as it asked, if any.
+    Paired {
+        sender: Controller,
+        name: Option<String>,
+    },
     /// A sender paired with connected.
     Connected(Connection),
 }
@@ -67,9 +70,13 @@ pub enum Incoming {
 impl fmt::Debug for Incoming {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Pin(_) => f.write_str("Pin"),
+            Self::Pin { from, .. } => f.debug_struct("Pin").field("from", from).finish(),
             Self::PinDone => f.write_str("PinDone"),
-            Self::Paired(controller) => f.debug_tuple("Paired").field(&controller.id).finish(),
+            Self::Paired { sender, name } => f
+                .debug_struct("Paired")
+                .field("sender", &sender.id)
+                .field("name", name)
+                .finish(),
             Self::Connected(connection) => f.debug_tuple("Connected").field(connection).finish(),
         }
     }
@@ -170,8 +177,8 @@ struct Live {
 
 struct Shared {
     accessory: Mutex<Accessory>,
-    /// The connection whose pair-setup has the PIN, by number.
-    pairing: Mutex<Option<u64>>,
+    /// The pair-setup that has the PIN.
+    pairing: Mutex<Option<Asking>>,
     /// The wrong PINs since a pairing was last done (`MOST_WRONG_PINS`),
     /// counted with `pairing` held.
     wrong: AtomicU32,
@@ -266,7 +273,7 @@ impl Receiver {
     /// its sender's connection ends, and the PIN is shown no more
     /// (`Incoming::PinDone`). Whether one did.
     pub fn refuse_pairing(&self) -> bool {
-        let Some(number) = *lock(&self.shared.pairing) else {
+        let Some(number) = holder(lock(&self.shared.pairing).as_ref()) else {
             return false;
         };
         if let Some(live) = lock(&self.shared.connections).get(&number) {
@@ -355,7 +362,7 @@ fn converse(shared: &Shared, stream: &TcpStream, number: u64) -> Result<()> {
             Kind::Setup => {
                 let reply = shared.setup(number, &message)?;
                 write_frame(&mut plain, Kind::Setup, &reply)?;
-                let typing = *lock(&shared.pairing) == Some(number);
+                let typing = holder(lock(&shared.pairing).as_ref()) == Some(number);
                 stream.set_read_timeout(Some(if typing { TYPING } else { PAIRING_STEP }))?;
             }
             Kind::Verify => {
@@ -374,15 +381,34 @@ fn converse(shared: &Shared, stream: &TcpStream, number: u64) -> Result<()> {
     Ok(())
 }
 
+/// A sender pairing: its connection, by number, and the name it says.
+struct Asking {
+    number: u64,
+    name: Option<String>,
+}
+
+/// The connection of the pairing that has the PIN, if one has.
+fn holder(pairing: Option<&Asking>) -> Option<u64> {
+    pairing.map(|asking| asking.number)
+}
+
+/// The name that pair-setup's M1 `tlv` says, as it's shown; none where
+/// it says none, or one that shows as nothing.
+fn said_name(tlv: &Tlv) -> Option<String> {
+    let said = tlv.get(Tag::Name)?;
+    Some(shown(&String::from_utf8_lossy(said), MOST_NAME)).filter(|name| !name.is_empty())
+}
+
 impl Shared {
     /// The answer to pair-setup `message` from connection `number`. Its
     /// M1 has a PIN made and shown, unless another connection's pairing
     /// has one; only that connection takes the steps after. After
     /// `MOST_WRONG_PINS` wrong PINs in a row, no PIN is shown.
     fn setup(&self, number: u64, message: &[u8]) -> Result<Vec<u8>> {
-        let step = Tlv::decode(message)?.state();
+        let tlv = Tlv::decode(message)?;
+        let step = tlv.state();
         let mut pairing = lock(&self.pairing);
-        match (step, *pairing) {
+        match (step, holder(pairing.as_ref())) {
             (Some(1), Some(holder)) if holder != number => return Ok(refuse(2, BUSY)),
             (Some(1), Some(_)) => {}
             (Some(1), None) if self.wrong.load(Ordering::Relaxed) >= MOST_WRONG_PINS => {
@@ -391,8 +417,12 @@ impl Shared {
             (Some(1), None) => {
                 let pin = format!("{:04}", rand::random_range(0..10_000));
                 lock(&self.accessory).offer_pin(&pin);
-                *pairing = Some(number);
-                self.incoming.send(Incoming::Pin(pin));
+                let name = said_name(&tlv);
+                *pairing = Some(Asking {
+                    number,
+                    name: name.clone(),
+                });
+                self.incoming.send(Incoming::Pin { pin, from: name });
             }
             (_, holder) if holder != Some(number) => {
                 let next = step.unwrap_or_default().saturating_add(1);
@@ -409,12 +439,15 @@ impl Shared {
                 self.wrong.fetch_add(1, Ordering::Relaxed);
             }
         }
-        if step == Some(5) {
-            *pairing = None;
-        }
-        if let Outcome::Paired(controller) = outcome {
+        let asked = if step == Some(5) {
+            pairing.take()
+        } else {
+            None
+        };
+        if let Outcome::Paired(sender) = outcome {
             self.wrong.store(0, Ordering::Relaxed);
-            self.incoming.send(Incoming::Paired(controller));
+            let name = asked.and_then(|asking| asking.name);
+            self.incoming.send(Incoming::Paired { sender, name });
         }
         Ok(reply)
     }
@@ -422,7 +455,7 @@ impl Shared {
     /// Connection `number` ended: a PIN it had is shown no more.
     fn release(&self, number: u64) {
         let mut pairing = lock(&self.pairing);
-        if *pairing == Some(number) {
+        if holder(pairing.as_ref()) == Some(number) {
             *pairing = None;
             let mut accessory = lock(&self.accessory);
             let shown = accessory.has_pin();
@@ -537,6 +570,9 @@ fn answered(asks: &Events<Asked>, command: Command, id: u64) -> Said {
 #[cfg(test)]
 #[path = "tests/receiver_fuzz.rs"]
 mod fuzz;
+#[cfg(test)]
+#[path = "tests/receiver_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/receiver.rs"]
 mod tests;

@@ -21,6 +21,8 @@ use crate::{Controller, Paired, Peer, identity, pair};
 pub struct Played {
     /// The PIN it shows, while it does.
     pub pin: Option<String>,
+    /// The name of the sender that last asked to pair, as it said it.
+    pub asked_by: Option<String>,
     /// The senders that paired, in order.
     pub paired: Vec<Controller>,
     /// The names of the senders that connected, in order.
@@ -38,6 +40,7 @@ impl Default for Played {
     fn default() -> Self {
         Self {
             pin: None,
+            asked_by: None,
             paired: Vec::new(),
             senders: Vec::new(),
             connected: 0,
@@ -152,7 +155,7 @@ impl Drop for Fake {
 
 /// Pair with `fake` as one types the PIN it shows.
 pub fn paired_with(fake: &Fake) -> Paired {
-    let pairing = pair(&fake.addresses()).expect("a fake receiver pairs");
+    let pairing = pair(&fake.addresses(), "Plays").expect("a fake receiver pairs");
     pairing.finish(&fake.pin()).expect("its PIN pairs")
 }
 
@@ -162,16 +165,17 @@ fn hear(mut incoming: Heard<Incoming>, played: &Arc<Watched<Played>>, tells: &Mu
         let connection = {
             let mut now = played.lock();
             match heard {
-                Incoming::Pin(pin) => {
+                Incoming::Pin { pin, from } => {
                     now.pin = Some(pin);
+                    now.asked_by = from;
                     continue;
                 }
                 Incoming::PinDone => {
                     now.pin = None;
                     continue;
                 }
-                Incoming::Paired(controller) => {
-                    now.paired.push(controller);
+                Incoming::Paired { sender, .. } => {
+                    now.paired.push(sender);
                     continue;
                 }
                 Incoming::Connected(connection) => {

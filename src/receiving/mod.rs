@@ -213,14 +213,16 @@ impl Receiving {
 
     fn hear(incoming: Incoming, cx: &mut App) {
         match incoming {
-            Incoming::Pin(pin) => {
+            Incoming::Pin { pin, from } => {
                 Self::close_pin(cx);
-                cx.global_mut::<Self>().pin = PinView::open_window(pin, cx);
+                cx.global_mut::<Self>().pin = PinView::open_window(pin, from, cx);
             }
             Incoming::PinDone => Self::close_pin(cx),
             // Through `global_mut`, so what shows the senders shows them
             // again.
-            Incoming::Paired(sender) => cx.global_mut::<Self>().kept.keep(&sender),
+            Incoming::Paired { sender, name } => {
+                cx.global_mut::<Self>().kept.keep(&sender, name.as_deref());
+            }
             Incoming::Connected(connection) => {
                 let kept = &cx.global_mut::<Self>().kept;
                 kept.connected(&connection.sender, &connection.name);

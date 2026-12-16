@@ -128,7 +128,7 @@ impl Target for PlaysTarget {
 
     fn pair(&self, device: &Device) -> Result<Box<dyn Pairing>, Error> {
         let peer = self.peer(device)?;
-        let pairing = peers::pair(&peer.addresses).map_err(failed)?;
+        let pairing = peers::pair(&peer.addresses, &computer::name()).map_err(failed)?;
         Ok(Box::new(PlaysPairing {
             pairing,
             peer,

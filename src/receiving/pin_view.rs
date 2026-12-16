@@ -1,5 +1,6 @@
 //! The PIN window: as another Plays asks to pair with this one, to cast
-//! here, the PIN to type on it, in a small window of its own in front.
+//! here, the PIN to type on it, in a small window of its own in front,
+//! by the name the Plays says it has, which nothing proves.
 //! Cancel, or closing the window, turns the pairing down. It closes as the
 //! PIN is tried, or the Plays that asked goes.
 
@@ -21,12 +22,20 @@ use crate::ui::theme::text::TextStyle;
 
 pub struct PinView {
     pin: String,
+    /// What the Plays that asks is called, as it says.
+    from: String,
 }
 
 impl PinView {
-    /// Open the window showing `pin`, in front, on the screen in use
+    /// Open the window showing `pin`, asked for by the Plays that says
+    /// it's called `from`, in front, on the screen in use
     /// (`screens::in_use`).
-    pub fn open_window(pin: String, cx: &mut App) -> Option<WindowHandle<Self>> {
+    pub fn open_window(
+        pin: String,
+        from: Option<String>,
+        cx: &mut App,
+    ) -> Option<WindowHandle<Self>> {
+        let from = from.unwrap_or_else(|| "Another Plays".to_owned());
         let mac = cfg!(target_os = "macos");
         let screen = screens::in_use(cx);
         let opened = cx.open_window(
@@ -38,7 +47,7 @@ impl PinView {
                 ))),
                 display_id: screen,
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Pair with Another Plays".into()),
+                    title: Some(format!("Pair with {from}").into()),
                     appears_transparent: mac,
                     traffic_light_position: mac.then_some(TRAFFIC_LIGHTS),
                 }),
@@ -54,7 +63,7 @@ impl PinView {
                     Receiving::refuse_pairing(cx);
                     true
                 });
-                cx.new(|_| Self { pin })
+                cx.new(|_| Self { pin, from })
             },
         );
         match opened {
@@ -94,13 +103,23 @@ impl Render for PinView {
             .text_color(theme.text)
             .font_family(theme.font.clone())
             .child(Icon::new("cast").color(theme.accent))
-            .child(div().text_title().child("Pair with Another Plays"))
             .child(
                 div()
+                    .debug_selector(|| "receiving-pin-title".into())
+                    .text_title()
+                    .text_center()
+                    .child(format!("Pair with {}", self.from)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "receiving-pin-asks".into())
                     .text_sm()
                     .text_center()
                     .text_color(theme.text_muted)
-                    .child("Another Plays asks to cast here. Type this PIN on it."),
+                    .child(format!(
+                        "{} asks to cast here. Type this PIN on it.",
+                        self.from
+                    )),
             )
             .child(
                 div()

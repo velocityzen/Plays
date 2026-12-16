@@ -2,7 +2,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 
 use network::events;
-use pairing::Verify;
+use pairing::{Setup, Verify};
 
 use super::*;
 use crate::fake::{Fake, paired_with};
@@ -165,7 +165,7 @@ fn a_sender_hears_how_its_cast_ended_there() {
 #[test]
 fn a_wrong_pin_is_spent_and_the_next_try_shows_another() {
     let fake = Fake::start();
-    let pairing = pair(&fake.addresses()).unwrap();
+    let pairing = pair(&fake.addresses(), "Den").unwrap();
     let pin = fake.pin();
     assert_eq!(pin.len(), 4);
     let wrong = if pin == "0000" { "0001" } else { "0000" };
@@ -223,7 +223,7 @@ fn a_status_of_numbers_json_hasnt_is_told_as_one_it_has() {
 
 /// The wrong PIN of a pairing started at `fake`, spent.
 fn wrong_pin(fake: &Fake) {
-    let pairing = pair(&fake.addresses()).unwrap();
+    let pairing = pair(&fake.addresses(), "Den").unwrap();
     let pin = fake.pin();
     let wrong = if pin == "0000" { "0001" } else { "0000" };
     assert!(pairing.finish(wrong).is_err());
@@ -252,7 +252,7 @@ fn after_so_many_wrong_pins_it_pairs_no_more() {
     for _ in 0..MOST_WRONG_PINS {
         wrong_pin(&fake);
     }
-    let refused = pair(&fake.addresses()).map(drop);
+    let refused = pair(&fake.addresses(), "Den").map(drop);
     assert!(
         matches!(&refused, Err(Error::Refused(why)) if why.contains("wrong")),
         "{refused:?}"
@@ -265,15 +265,18 @@ fn after_so_many_wrong_pins_it_pairs_no_more() {
 #[test]
 fn one_sender_pairs_at_a_time() {
     let fake = Fake::start();
-    let first = pair(&fake.addresses()).unwrap();
+    let first = pair(&fake.addresses(), "Den").unwrap();
     let pin = fake.pin();
-    assert!(matches!(pair(&fake.addresses()), Err(Error::Refused(_))));
+    assert!(matches!(
+        pair(&fake.addresses(), "Den"),
+        Err(Error::Refused(_))
+    ));
     // Refused, the other doesn't spend the PIN.
     let paired = first.finish(&pin).unwrap();
     assert_eq!(fake.receiver().paired()[0].id, paired.id);
 
     // A sender that goes before it tries takes its PIN with it.
-    let gone = pair(&fake.addresses()).unwrap();
+    let gone = pair(&fake.addresses(), "Den").unwrap();
     fake.pin();
     drop(gone);
     fake.wait_until(|played| played.pin.is_none());
@@ -286,7 +289,7 @@ fn one_sender_pairs_at_a_time() {
 fn a_pairing_turned_down_ends_and_the_next_shows_another_pin() {
     let fake = Fake::start();
     assert!(!fake.receiver().refuse_pairing(), "none to turn down");
-    let refused = pair(&fake.addresses()).unwrap();
+    let refused = pair(&fake.addresses(), "Den").unwrap();
     let pin = fake.pin();
     assert!(fake.receiver().refuse_pairing());
     fake.wait_until(|played| played.pin.is_none());
@@ -461,13 +464,13 @@ fn a_request_the_app_lets_go_of_is_refused() {
         let mut pin = None;
         while let Some(heard) = events::wait(&mut incoming) {
             match heard {
-                Incoming::Pin(shown) => pin = Some(shown),
+                Incoming::Pin { pin: shown, .. } => pin = Some(shown),
                 Incoming::Connected(mut connection) => {
                     while let Some(asked) = events::wait(&mut connection.commands) {
                         drop(asked);
                     }
                 }
-                Incoming::PinDone | Incoming::Paired(_) => {}
+                Incoming::PinDone | Incoming::Paired { .. } => {}
             }
             if let Some(pin) = pin.take() {
                 return Some(pin);
@@ -475,7 +478,7 @@ fn a_request_the_app_lets_go_of_is_refused() {
         }
         None
     });
-    let pairing = pair(&[address]).unwrap();
+    let pairing = pair(&[address], "Den").unwrap();
     let pin = app.join().unwrap().unwrap();
     let paired = pairing.finish(&pin).unwrap();
     // The app's thread took the PIN and went; one that lets go of each.
@@ -484,4 +487,109 @@ fn a_request_the_app_lets_go_of_is_refused() {
         panic!("answered");
     };
     assert!(why.contains("isn't playing"), "{why}");
+}
+
+/// What a receiver hears, as it hears it, from a thread of its own.
+pub(super) fn heard(mut incoming: Heard<Incoming>) -> mpsc::Receiver<Incoming> {
+    let (heard, hearing) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Some(incoming) = events::wait(&mut incoming) {
+            if heard.send(incoming).is_err() {
+                return;
+            }
+        }
+    });
+    hearing
+}
+
+/// A receiver no sender paired with yet, where it is, and what it hears.
+pub(super) fn receiving() -> (Receiver, SocketAddr, mpsc::Receiver<Incoming>) {
+    let identity = crate::identity([5; 32]);
+    let (receiver, incoming) = Receiver::start(identity, Vec::new(), localhost()).unwrap();
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
+    (receiver, address, heard(incoming))
+}
+
+/// The PIN shown next, and the name shown by it.
+fn pin_shown(heard: &mpsc::Receiver<Incoming>) -> (String, Option<String>) {
+    loop {
+        if let Incoming::Pin { pin, from } = heard.recv().unwrap() {
+            return (pin, from);
+        }
+    }
+}
+
+/// The name kept with the sender paired next.
+pub(super) fn paired_next(heard: &mpsc::Receiver<Incoming>) -> Option<String> {
+    loop {
+        if let Incoming::Paired { name, .. } = heard.recv().unwrap() {
+            return name;
+        }
+    }
+}
+
+/// Pair with the receiver at `address`, which `heard` hears, starting
+/// with `m1` as pair-setup's M1, and the PIN it shows: the name it shows
+/// by the PIN.
+pub(super) fn pair_with_m1(
+    address: SocketAddr,
+    m1: &[u8],
+    heard: &mpsc::Receiver<Incoming>,
+) -> Option<String> {
+    let mut stream = TcpStream::connect(address).unwrap();
+    write_frame(&mut stream, Kind::Setup, m1).unwrap();
+    let m2 = expect(&mut stream, Kind::Setup).unwrap();
+    let (pin, from) = pin_shown(heard);
+    let mut setup = Setup::new(&pin);
+    write_frame(&mut stream, Kind::Setup, &setup.m3(&m2).unwrap()).unwrap();
+    setup
+        .m4(&expect(&mut stream, Kind::Setup).unwrap())
+        .unwrap();
+    write_frame(&mut stream, Kind::Setup, &setup.m5().unwrap()).unwrap();
+    setup
+        .m6(&expect(&mut stream, Kind::Setup).unwrap())
+        .unwrap();
+    from
+}
+
+/// Pair-setup's M1 saying the name `said`.
+pub(super) fn m1_saying(said: impl AsRef<[u8]>) -> Vec<u8> {
+    Tlv::decode(&Setup::new("").m1())
+        .unwrap()
+        .with(Tag::Name, said)
+        .encode()
+}
+
+#[test]
+fn a_sender_asking_to_pair_is_shown_and_kept_by_the_name_it_says() {
+    let (_receiver, address, heard) = receiving();
+    let pairing = pair(&[address], "Den").unwrap();
+    let (pin, from) = pin_shown(&heard);
+    assert_eq!(from.as_deref(), Some("Den"));
+    pairing.finish(&pin).unwrap();
+    assert_eq!(paired_next(&heard).as_deref(), Some("Den"));
+}
+
+#[test]
+fn a_name_is_shown_without_what_could_mislead_and_none_shows_as_none() {
+    let (_receiver, address, heard) = receiving();
+    let long = "x".repeat(100);
+    for (said, shown) in [
+        (" \u{202e}Den\u{7} ", Some("Den")),
+        (long.as_str(), Some(&long[..MOST_NAME])),
+        ("", None),
+        (" \u{2066}\n ", None),
+    ] {
+        let from = pair_with_m1(address, &m1_saying(said), &heard);
+        assert_eq!(from.as_deref(), shown, "{said:?}");
+        assert_eq!(paired_next(&heard).as_deref(), shown, "{said:?}");
+    }
+}
+
+#[test]
+fn a_sender_that_says_no_name_pairs_as_before() {
+    let (_receiver, address, heard) = receiving();
+    let from = pair_with_m1(address, &Setup::new("").m1(), &heard);
+    assert_eq!(from, None);
+    assert_eq!(paired_next(&heard), None);
 }

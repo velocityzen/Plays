@@ -13,8 +13,8 @@ fn its_key_and_the_senders_paired_with_are_kept_in_the_apps_folder() {
     let folder = Folder::for_test("receiving-kept");
     let kept = Kept::load(&folder, None);
     let identity = kept.identity();
-    kept.keep(&sender(1));
-    kept.keep(&sender(2));
+    kept.keep(&sender(1), None);
+    kept.keep(&sender(2), None);
 
     let again = Kept::load(&folder, None);
     assert_eq!(again.identity().secret(), identity.secret());
@@ -52,7 +52,7 @@ fn a_key_lost_is_made_again_and_its_senders_let_go_of() {
     let keys = Arc::new(TestKeys::default());
     let kept = Kept::load(&folder, Some(keys.clone()));
     let identity = kept.identity();
-    kept.keep(&sender(1));
+    kept.keep(&sender(1), None);
     keys.kept.lock().clear();
 
     let again = Kept::load(&folder, Some(keys.clone()));
@@ -70,7 +70,7 @@ fn a_broken_file_is_nothing_kept_and_is_saved_over() {
     let kept = Kept::load(&folder, None);
     assert!(kept.senders().is_empty());
     let identity = kept.identity();
-    kept.keep(&sender(4));
+    kept.keep(&sender(4), None);
     let again = Kept::load(&folder, None);
     assert_eq!(again.identity().secret(), identity.secret());
     assert_eq!(again.senders(), [sender(4)]);
@@ -103,7 +103,7 @@ fn keys_that_arent_32_bytes_of_hex_are_none() {
 fn without_a_folder_nothing_is_written() {
     let kept = Kept::load(&Folder::default(), None);
     let identity = kept.identity();
-    kept.keep(&sender(5));
+    kept.keep(&sender(5), None);
     assert_eq!(kept.senders(), [sender(5)]);
     assert_eq!(kept.identity().secret(), identity.secret());
 }
@@ -116,9 +116,9 @@ fn a_sender_is_listed_by_the_name_it_connected_as_and_forgotten() {
         id: "0123456789abcdef".into(),
         key: [3; 32],
     };
-    kept.keep(&sender(1));
-    kept.keep(&sender(2));
-    kept.keep(&long);
+    kept.keep(&sender(1), None);
+    kept.keep(&sender(2), None);
+    kept.keep(&long, None);
     kept.connected("SENDER-2", "Den");
     kept.connected("SENDER-9", "Never paired");
     assert_eq!(
@@ -144,9 +144,24 @@ fn a_sender_is_listed_by_the_name_it_connected_as_and_forgotten() {
     assert_eq!(again.senders(), [sender(1)]);
     assert_eq!(Kept::load(&folder, None).senders(), [sender(1)]);
     // Paired again, it's named again as it connects.
-    again.keep(&sender(2));
+    again.keep(&sender(2), None);
     assert_eq!(
         again.named()[1],
         ("SENDER-2".to_owned(), "Plays SENDER-2".to_owned())
     );
+}
+
+#[test]
+fn a_sender_paired_goes_by_the_name_it_said_till_it_connects() {
+    let folder = Folder::for_test("receiving-kept-said");
+    let kept = Kept::load(&folder, None);
+    kept.keep(&sender(1), Some("Den"));
+    kept.keep(&sender(2), None);
+    let named =
+        |kept: &Kept| -> Vec<String> { kept.named().into_iter().map(|(_, name)| name).collect() };
+    assert_eq!(named(&kept), ["Den", "Plays SENDER-2"]);
+    assert_eq!(named(&Kept::load(&folder, None)), ["Den", "Plays SENDER-2"]);
+
+    kept.connected("SENDER-1", "Kitchen");
+    assert_eq!(named(&kept), ["Kitchen", "Plays SENDER-2"]);
 }

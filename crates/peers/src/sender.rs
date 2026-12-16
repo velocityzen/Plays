@@ -21,7 +21,8 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::message::{
-    Changes, Command, Event, Load, Opening, Pick, Request, Said, Status, Subtitles,
+    Changes, Command, Event, Load, MOST_NAME, Opening, Pick, Request, Said, Status, Subtitles,
+    shown,
 };
 use crate::wire::{self, Kind, Lines, expect, write_frame, write_line};
 
@@ -34,15 +35,16 @@ const ANSWER: Duration = Duration::from_secs(10);
 const MAX_TRIES: u8 = 5;
 const BUSY: u8 = 7;
 
-/// Start pairing with the receiver at `addresses`, which shows a PIN for
-/// it: `Pairing::finish` with the one shown. It refuses while another
-/// pairs with it.
-pub fn pair(addresses: &[SocketAddr]) -> Result<Pairing> {
+/// Start pairing, as the Plays called `name`, with the receiver at
+/// `addresses`, which shows a PIN for it and the name: `Pairing::finish`
+/// with the PIN shown. It refuses while another pairs with it.
+pub fn pair(addresses: &[SocketAddr], name: &str) -> Result<Pairing> {
     let (mut stream, _) = connect_first(addresses, CONNECT)?;
     stream.set_read_timeout(Some(ANSWER))?;
     stream.set_write_timeout(Some(ANSWER))?;
     // M1 is the same whatever the PIN.
-    write_frame(&mut stream, Kind::Setup, &Setup::new("").m1())?;
+    let m1 = Tlv::decode(&Setup::new("").m1())?.with(Tag::Name, shown(name, MOST_NAME));
+    write_frame(&mut stream, Kind::Setup, &m1.encode())?;
     let m2 = expect(&mut stream, Kind::Setup)?;
     let refused = Tlv::decode(&m2)?
         .get(Tag::Error)

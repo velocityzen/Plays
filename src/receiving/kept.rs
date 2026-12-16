@@ -173,15 +173,16 @@ impl Kept {
         named
     }
 
-    /// Keep `sender`, paired with just now.
-    pub fn keep(&self, sender: &Controller) {
+    /// Keep `sender`, paired with just now, by the name it said as it
+    /// asked, if any, till it connects.
+    pub fn keep(&self, sender: &Controller, name: Option<&str>) {
         let mut saved = self.saved.lock();
         let key = hex(&sender.key);
         saved.senders.insert(
             sender.id.clone(),
             Sender {
                 key,
-                name: String::new(),
+                name: name.unwrap_or_default().to_owned(),
             },
         );
         self.save(&saved);

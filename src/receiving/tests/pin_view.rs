@@ -8,7 +8,7 @@ use crate::testing::{click, shows, wait_until};
 fn the_pin_shows_and_cancel_turns_the_pairing_down(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let at = at(&mut cx);
-    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     let window = cx.update(|_, cx| Receiving::pin_window(cx)).unwrap();
     let mut shown = VisualTestContext::from_window(window.into(), &cx);
@@ -22,4 +22,42 @@ fn the_pin_shows_and_cancel_turns_the_pairing_down(cx: &mut TestAppContext) {
     });
     assert!(!cx.update(|_, cx| cx.windows().contains(&window.into())));
     assert!(cx.update(|_, cx| Receiving::paired(cx)).is_empty());
+}
+
+/// The text drawn in what `selector` tags, a line each, as it reads.
+fn text_in(cx: &mut VisualTestContext, selector: &'static str) -> String {
+    let bounds = cx.debug_bounds(selector).expect("drawn");
+    crate::testing::painted(cx)
+        .into_iter()
+        .filter(|(_, at)| bounds.contains(&at.center()))
+        .map(|(text, _)| text.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[gpui::test]
+fn it_names_the_plays_that_asks_as_it_says_or_another_where_it_says_none(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let at = at(&mut cx);
+    for (said, shown) in [("Den", "Den"), (" ", "Another Plays")] {
+        let pairing = meanwhile(&mut cx, move || peers::pair(&[at], said)).unwrap();
+        let pin = pin_shown(&mut cx);
+        let window = cx.update(|_, cx| Receiving::pin_window(cx)).unwrap();
+        let mut window = VisualTestContext::from_window(window.into(), &cx);
+        window.run_until_parked();
+        let title = text_in(&mut window, "receiving-pin-title");
+        assert_eq!(title, format!("Pair with {shown}"), "{said:?}");
+        let asks = text_in(&mut window, "receiving-pin-asks");
+        assert_eq!(
+            asks,
+            format!("{shown} asks to cast here. Type this PIN on it."),
+            "{said:?}"
+        );
+
+        click(&mut window, "receiving-pin-cancel");
+        assert!(meanwhile(&mut cx, move || pairing.finish(&pin)).is_err());
+        wait_until(&mut cx, |cx| {
+            cx.update(|cx| Receiving::pin_window(cx).is_none())
+        });
+    }
 }

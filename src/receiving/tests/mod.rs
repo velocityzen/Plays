@@ -127,7 +127,7 @@ pub(super) fn pin_shown(cx: &mut VisualTestContext) -> String {
 /// Paired with the receiver, by the PIN it shows.
 fn paired(cx: &mut VisualTestContext) -> Paired {
     let at = at(cx);
-    let pairing = meanwhile(cx, move || peers::pair(&[at])).expect("pairing starts");
+    let pairing = meanwhile(cx, move || peers::pair(&[at], "Den")).expect("pairing starts");
     let pin = pin_shown(cx);
     let paired = meanwhile(cx, move || pairing.finish(&pin)).expect("paired");
     wait_until(cx, |cx| cx.update(|cx| Receiving::pin_window(cx).is_none()));
@@ -385,7 +385,7 @@ fn it_goes_by_the_name_settings_give_it(cx: &mut TestAppContext) {
 fn a_sender_pairs_with_the_pin_shown_and_is_kept(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let at = at(&mut cx);
-    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     assert!(
         pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit()),
@@ -411,10 +411,30 @@ fn a_sender_pairs_with_the_pin_shown_and_is_kept(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_sender_paired_is_listed_by_the_name_it_asked_by_till_it_connects(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let at = at(&mut cx);
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Kitchen")).unwrap();
+    let pin = pin_shown(&mut cx);
+    let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
+    let kitchen = vec![(paired.id.clone(), "Kitchen".to_owned())];
+    wait_until(&mut cx, |cx| {
+        cx.update(|cx| Receiving::senders(cx)) == kitchen
+    });
+
+    let den = vec![(paired.id.clone(), "Den".to_owned())];
+    let (_sender, _events) = meanwhile(&mut cx, move || {
+        Sender::connect(&[at], &paired, "Den", "1.0")
+    })
+    .unwrap();
+    wait_until(&mut cx, |cx| cx.update(|cx| Receiving::senders(cx)) == den);
+}
+
+#[gpui::test]
 fn a_sender_forgotten_is_let_go_of_and_pairs_again_with_a_pin(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let at = at(&mut cx);
-    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
     let kept = paired.clone();
@@ -435,7 +455,7 @@ fn a_sender_forgotten_is_let_go_of_and_pairs_again_with_a_pin(cx: &mut TestAppCo
     let again = meanwhile(&mut cx, move || Sender::connect(&[at], &kept, "Den", "1.0"));
     assert!(again.is_err(), "not as it was paired");
 
-    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
     meanwhile(&mut cx, move || {
@@ -448,7 +468,7 @@ fn a_sender_forgotten_is_let_go_of_and_pairs_again_with_a_pin(cx: &mut TestAppCo
 fn a_wrong_pin_or_a_pairing_turned_down_pairs_nothing(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let at = at(&mut cx);
-    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     let wrong = if pin == "0000" { "1111" } else { "0000" };
     assert!(meanwhile(&mut cx, move || pairing.finish(wrong)).is_err());
@@ -456,7 +476,7 @@ fn a_wrong_pin_or_a_pairing_turned_down_pairs_nothing(cx: &mut TestAppContext) {
         cx.update(|cx| Receiving::pin_window(cx).is_none())
     });
 
-    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     cx.update(|_, cx| {
         let window = Receiving::pin_window(cx).unwrap();
@@ -473,7 +493,7 @@ fn a_wrong_pin_or_a_pairing_turned_down_pairs_nothing(cx: &mut TestAppContext) {
 fn turned_off_while_a_pin_shows_it_closes_the_pin(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let at = at(&mut cx);
-    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     let window = cx.update(|_, cx| Receiving::pin_window(cx).unwrap());
     turn(&mut cx, false);

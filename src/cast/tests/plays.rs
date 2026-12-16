@@ -74,7 +74,13 @@ fn pairing_with_the_pin_it_shows_lets_it_be_cast_to() {
     assert!(fake.played().pin.is_none(), "shown before pairing");
 
     let pairing = target.pair(&device).unwrap();
-    pairing.finish(&fake.pin()).unwrap();
+    let pin = fake.pin();
+    assert_eq!(
+        fake.played().asked_by,
+        Some(computer::name()),
+        "asked by this computer's name"
+    );
+    pairing.finish(&pin).unwrap();
     assert_eq!(
         pairings.receivers(),
         [(device.id.clone(), "Den".to_owned())]
