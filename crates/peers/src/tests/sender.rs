@@ -125,7 +125,7 @@ fn a_receiver_that_isnt_the_one_paired_with_is_refused() {
     someone_else.accessory_key = crate::identity([1; 32]).public();
     assert!(matches!(
         Sender::connect(&[receiver.address], &someone_else, "Den", "1"),
-        Err(Error::Pairing(pairing::Error::Forgotten(_)))
+        Err(Error::Pairing(pairing::Error::Unproven(_)))
     ));
     let nobody = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = nobody.local_addr().unwrap();

@@ -132,7 +132,7 @@ fn an_accessory_made_again_from_what_it_kept_verifies_those_it_paired() {
 
     let stranger = Accessory::new(Identity::new("receiver"), accessory.paired().to_vec());
     let err = verify(&stranger, &paired).unwrap_err();
-    assert!(matches!(err, Error::Forgotten(_)), "another key: {err}");
+    assert!(matches!(err, Error::Unproven(_)), "another key: {err}");
 }
 
 /// Each connection verifies on its own, however their steps interleave.

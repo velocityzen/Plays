@@ -114,7 +114,9 @@ impl Target for PlaysTarget {
                 profile(&peer.capabilities),
             ))),
             // It no longer knows us, as after it forgot this computer:
-            // what's kept is no use, and pairing again is.
+            // what's kept is no use, and pairing again is. One that didn't
+            // prove it's that Plays (`Unproven`) can't say so: its id is
+            // its key's, so another key is another Plays in its place.
             Err(peers::Error::Pairing(pairing::Error::Forgotten(why))) => {
                 log::info!("plays: {} turned down its pairing: {why}", peer.name);
                 self.pairings.forget(&peer.id);
@@ -236,6 +238,14 @@ struct PlaysPairing {
 impl Pairing for PlaysPairing {
     fn finish(self: Box<Self>, pin: &str) -> Result<(), Error> {
         let paired = self.pairing.finish(pin).map_err(failed)?;
+        // Its id is its key's: one pairing with another key isn't the
+        // Plays found by that id, but another answering in its place.
+        if peers::id_of(&paired.accessory_key) != self.peer.id {
+            return Err(Error::Failed(format!(
+                "{} answered as another Plays",
+                self.peer.name
+            )));
+        }
         self.pairings.keep(&self.peer.id, &self.peer.name, &paired);
         Ok(())
     }
@@ -417,7 +427,9 @@ fn subtitles(subtitles: &PlayedSubtitles) -> peers::Subtitles {
             url: url.clone(),
             stream: index(*stream),
             forced: *forced,
-            class: class.clone(),
+            // A class it doesn't take is left out, so the cast plays: with
+            // the file's first class, which is often the one.
+            class: class.clone().filter(|class| peers::takes_class(class)),
         },
     }
 }
@@ -425,7 +437,7 @@ fn subtitles(subtitles: &PlayedSubtitles) -> peers::Subtitles {
 /// What the block does to what it plays, as another Plays is told to do
 /// it: but the gamma, which is its own. It plays the media as it is, so
 /// it's told the viewer's turns, which it adds to the media's own.
-fn changes(changes: &Changes) -> peers::Changes {
+pub(crate) fn changes(changes: &Changes) -> peers::Changes {
     let picture = changes.picture;
     peers::Changes {
         audio_delay: changes.audio_delay,

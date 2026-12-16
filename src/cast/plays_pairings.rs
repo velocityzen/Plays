@@ -262,3 +262,7 @@ fn from_text(text: &str) -> Option<Paired> {
 #[cfg(test)]
 #[path = "tests/plays_pairings.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/plays_pairings_properties.rs"]
+mod properties;

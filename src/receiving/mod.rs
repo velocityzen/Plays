@@ -35,6 +35,7 @@ use crate::audio::{AudioEngine, Route};
 use crate::cast::computer;
 use crate::screens;
 use crate::settings::Settings;
+use crate::settings::fields::fitted_name;
 
 /// The version of Plays its advert says.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -96,7 +97,8 @@ impl Receiving {
     /// Start or stop as Settings now say, or go by another name.
     fn follow_settings(cx: &mut App) {
         let settings = &cx.global::<Settings>().casting;
-        let (on, name) = (settings.receive, shown_name(&settings.receive_name));
+        let name = shown_name(&settings.receive_name, &computer::name());
+        let on = settings.receive;
         let receiving = cx.global_mut::<Self>();
         match (&mut receiving.state, on) {
             (State::Off, true) => Self::start(cx),
@@ -144,7 +146,10 @@ impl Receiving {
                 return;
             }
         };
-        let name = shown_name(&cx.global::<Settings>().casting.receive_name);
+        let name = shown_name(
+            &cx.global::<Settings>().casting.receive_name,
+            &computer::name(),
+        );
         let service = Service {
             kind: peers::SERVICE.to_owned(),
             instance: name.clone(),
@@ -313,12 +318,13 @@ fn pairs(txt: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 /// What other Plays show this one as: `name` as Settings give it, else
-/// this computer's.
-fn shown_name(name: &str) -> String {
-    match name.trim() {
-        "" => computer::name(),
-        name => name.to_owned(),
-    }
+/// this computer's, `computer`, each fitted as a name is; else "Plays".
+fn shown_name(name: &str, computer: &str) -> String {
+    [name, computer]
+        .into_iter()
+        .map(fitted_name)
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| "Plays".to_owned())
 }
 
 #[cfg(test)]

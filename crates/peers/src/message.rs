@@ -21,6 +21,15 @@ const MOST_SHAPE: f64 = 16.0;
 const MOST_TITLE: usize = 256;
 /// The longest name of a tone curve or of deblocking, in bytes.
 const MOST_WORD: usize = 32;
+/// The longest class of a subtitle file's lines, in bytes.
+const MOST_CLASS: usize = 64;
+
+/// Whether a receiver takes `class` as the class of a subtitle file's
+/// lines to show: as the file names it, with any characters but control
+/// ones, `MOST_CLASS` bytes at most.
+pub fn takes_class(class: &str) -> bool {
+    class.len() <= MOST_CLASS && !class.chars().any(char::is_control)
+}
 
 /// Which stream of a kind plays.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -272,8 +281,8 @@ fn checked_changes(changes: Changes) -> Result<Changes, String> {
     Ok(changes)
 }
 
-/// Whether `word` names a setting, a curve or a class as a receiver takes
-/// it: letters, digits, `_` and `-`, a few of them.
+/// Whether `word` names a setting or a curve as a receiver takes it:
+/// letters, digits, `_` and `-`, a few of them.
 fn word_checked(word: &str) -> Result<(), String> {
     let letter = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
     if word.len() > MOST_WORD || !word.bytes().all(letter) {
@@ -317,15 +326,22 @@ fn subtitles_checked(subtitles: Option<&Subtitles>) -> Result<(), String> {
     match subtitles {
         Some(Subtitles::File { url, class, .. }) => {
             web_url(url)?;
-            class.as_deref().map_or(Ok(()), word_checked)
+            match class {
+                Some(class) if !takes_class(class) => {
+                    Err(format!("subtitles of a class called {class:?}"))
+                }
+                _ => Ok(()),
+            }
         }
         Some(Subtitles::Stream { .. } | Subtitles::Captions { .. }) | None => Ok(()),
     }
 }
 
-/// `text` as it's shown, at most `most` characters.
+/// `text` as it's shown, at most `most` characters, with no space after
+/// where it's cut.
 pub(crate) fn shown(text: &str, most: usize) -> String {
-    network::shown_name(text).chars().take(most).collect()
+    let cut: String = network::shown_name(text).chars().take(most).collect();
+    cut.trim_end().to_owned()
 }
 
 /// What a receiver is doing.

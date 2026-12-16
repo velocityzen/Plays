@@ -31,6 +31,7 @@ const CONNECT: Duration = Duration::from_secs(5);
 const ANSWER: Duration = Duration::from_secs(10);
 
 /// What a pairing message's error code says of a receiver refusing.
+const MAX_TRIES: u8 = 5;
 const BUSY: u8 = 7;
 
 /// Start pairing with the receiver at `addresses`, which shows a PIN for
@@ -49,6 +50,9 @@ pub fn pair(addresses: &[SocketAddr]) -> Result<Pairing> {
     match refused {
         None => Ok(Pairing { stream, m2 }),
         Some(BUSY) => Err(Error::Refused("it's pairing with another Plays".into())),
+        Some(MAX_TRIES) => Err(Error::Refused(
+            "it takes no PIN after so many wrong ones: turn its receiving off and on".into(),
+        )),
         Some(_) => Err(Error::Refused("it isn't taking pairings".into())),
     }
 }
@@ -102,7 +106,8 @@ impl Sender {
     /// Connect to the receiver at `addresses` paired with as `paired`, as
     /// the Plays called `name` of `version`. What it tells comes over the
     /// channel, the last of it how the cast ended. A receiver that forgot
-    /// this Plays fails with `pairing::Error::Forgotten`: pair again.
+    /// this Plays fails with `pairing::Error::Forgotten`: pair again. One
+    /// that isn't the receiver paired with fails with `Unproven`.
     pub fn connect(
         addresses: &[SocketAddr],
         paired: &Paired,

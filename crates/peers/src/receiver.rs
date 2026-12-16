@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -43,8 +43,13 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// The longest name or version a sender is shown by, in characters.
 const MOST_NAME: usize = 64;
 
+/// The wrong PINs in a row after which it pairs no more, till it's made
+/// again: so a guess at a PIN of 4 digits pairs one time in 1,000 at most.
+pub const MOST_WRONG_PINS: u32 = 10;
+
 /// The error codes of pairing messages refusing.
 const AUTHENTICATION: u8 = 2;
+const MAX_TRIES: u8 = 5;
 const BUSY: u8 = 7;
 
 /// What a receiver hears, for the app.
@@ -126,7 +131,17 @@ impl Asked {
         let _ = self.answer.send(Said::Done { re: 0 });
     }
 
+    /// Answer with `status`: a position that isn't a finite number as 0,
+    /// and such a duration as none, as JSON has no such numbers and the
+    /// sender would hear none of it.
     pub fn status(self, status: Status) {
+        let status = Status {
+            position: Some(status.position)
+                .filter(|position| position.is_finite())
+                .unwrap_or_default(),
+            duration: status.duration.filter(|duration| duration.is_finite()),
+            ..status
+        };
         let _ = self.answer.send(Said::Status { re: 0, status });
     }
 
@@ -157,6 +172,9 @@ struct Shared {
     accessory: Mutex<Accessory>,
     /// The connection whose pair-setup has the PIN, by number.
     pairing: Mutex<Option<u64>>,
+    /// The wrong PINs since a pairing was last done (`MOST_WRONG_PINS`),
+    /// counted with `pairing` held.
+    wrong: AtomicU32,
     connections: Mutex<HashMap<u64, Live>>,
     incoming: Events<Incoming>,
     stop: AtomicBool,
@@ -189,6 +207,7 @@ impl Receiver {
         let shared = Arc::new(Shared {
             accessory: Mutex::new(Accessory::new(identity, paired)),
             pairing: Mutex::new(None),
+            wrong: AtomicU32::new(0),
             connections: Mutex::default(),
             incoming,
             stop: AtomicBool::new(false),
@@ -358,13 +377,17 @@ fn converse(shared: &Shared, stream: &TcpStream, number: u64) -> Result<()> {
 impl Shared {
     /// The answer to pair-setup `message` from connection `number`. Its
     /// M1 has a PIN made and shown, unless another connection's pairing
-    /// has one; only that connection takes the steps after.
+    /// has one; only that connection takes the steps after. After
+    /// `MOST_WRONG_PINS` wrong PINs in a row, no PIN is shown.
     fn setup(&self, number: u64, message: &[u8]) -> Result<Vec<u8>> {
         let step = Tlv::decode(message)?.state();
         let mut pairing = lock(&self.pairing);
         match (step, *pairing) {
             (Some(1), Some(holder)) if holder != number => return Ok(refuse(2, BUSY)),
             (Some(1), Some(_)) => {}
+            (Some(1), None) if self.wrong.load(Ordering::Relaxed) >= MOST_WRONG_PINS => {
+                return Ok(refuse(2, MAX_TRIES));
+            }
             (Some(1), None) => {
                 let pin = format!("{:04}", rand::random_range(0..10_000));
                 lock(&self.accessory).offer_pin(&pin);
@@ -383,12 +406,14 @@ impl Shared {
             self.incoming.send(Incoming::PinDone);
             if Tlv::decode(&reply)?.get(Tag::Error).is_some() {
                 *pairing = None;
+                self.wrong.fetch_add(1, Ordering::Relaxed);
             }
         }
         if step == Some(5) {
             *pairing = None;
         }
         if let Outcome::Paired(controller) = outcome {
+            self.wrong.store(0, Ordering::Relaxed);
             self.incoming.send(Incoming::Paired(controller));
         }
         Ok(reply)

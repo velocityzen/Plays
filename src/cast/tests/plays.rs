@@ -127,6 +127,57 @@ fn a_plays_that_forgot_this_computer_asks_for_a_pin_again() {
     assert!(target.connect(&device).is_ok());
 }
 
+/// Another Plays answering at the address of one paired with, by its id,
+/// isn't that Plays, as it can't sign with its key: the cast fails, and
+/// the pairing is kept for when that Plays answers again.
+#[test]
+fn another_plays_answering_for_one_paired_with_leaves_its_pairing_kept() {
+    let fake = Fake::start();
+    let other = Fake::start();
+    let pairings = pairings();
+    paired(&fake, &pairings);
+    let in_its_place = Peer {
+        addresses: other.addresses(),
+        ..fake.peer("Den", Capabilities::default())
+    };
+    let target = PlaysTarget::with(vec![in_its_place], Arc::clone(&pairings));
+    let device = target.devices().remove(0);
+
+    assert!(matches!(
+        target.connect(&device).map(drop),
+        Err(Error::Failed(_))
+    ));
+    assert_eq!(
+        pairings.receivers(),
+        [(fake.receiver().id().to_owned(), "Den".to_owned())],
+        "kept"
+    );
+    let (target, device) = found(&fake, Capabilities::default(), &pairings);
+    assert!(target.connect(&device).is_ok());
+}
+
+/// Another Plays, answering at the address of one found, pairs with the
+/// PIN it shows, but by a key that isn't that one's: nothing is kept.
+#[test]
+fn a_pairing_with_another_plays_in_the_place_of_one_found_is_not_kept() {
+    let fake = Fake::start();
+    let other = Fake::start();
+    let pairings = pairings();
+    let in_its_place = Peer {
+        addresses: other.addresses(),
+        ..fake.peer("Den", Capabilities::default())
+    };
+    let target = PlaysTarget::with(vec![in_its_place], Arc::clone(&pairings));
+    let device = target.devices().remove(0);
+
+    let pairing = target.pair(&device).unwrap();
+    assert!(matches!(
+        pairing.finish(&other.pin()),
+        Err(Error::Failed(_))
+    ));
+    assert!(pairings.receivers().is_empty(), "kept");
+}
+
 #[test]
 fn a_plays_that_stopped_answering_is_gone() {
     let fake = Fake::start();

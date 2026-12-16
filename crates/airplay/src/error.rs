@@ -78,7 +78,7 @@ impl From<pairing::Error> for Error {
             pairing::Error::WrongPin => Self::pairing(err.to_string()),
             pairing::Error::NeedsPassword => Self::NeedsPassword,
             pairing::Error::Pairing(why) => Self::Pairing(why),
-            pairing::Error::Forgotten(why) => Self::Forgotten(why),
+            pairing::Error::Forgotten(why) | pairing::Error::Unproven(why) => Self::Forgotten(why),
             pairing::Error::Protocol(why) => Self::Protocol(why),
         }
     }

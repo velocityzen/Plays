@@ -3,7 +3,7 @@ use hegel::generators as gs;
 
 use super::*;
 
-fn screen(id: u32, across: f32, down: f32) -> Screen {
+pub(super) fn screen(id: u32, across: f32, down: f32) -> Screen {
     Screen {
         id,
         name: format!("Screen {id}"),

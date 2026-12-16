@@ -169,3 +169,7 @@ impl Browser {
 #[cfg(test)]
 #[path = "tests/browser.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/browser_properties.rs"]
+mod properties;

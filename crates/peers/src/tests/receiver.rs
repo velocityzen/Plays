@@ -184,6 +184,84 @@ fn a_wrong_pin_is_spent_and_the_next_try_shows_another() {
     assert_eq!(fake.receiver().paired()[0].id, paired.id);
 }
 
+/// A status of numbers that JSON hasn't is told with a position of 0 and
+/// no duration, so the sender hears it.
+#[test]
+fn a_status_of_numbers_json_hasnt_is_told_as_one_it_has() {
+    for (position, duration) in [
+        (f64::NAN, Some(f64::INFINITY)),
+        (f64::INFINITY, Some(f64::NAN)),
+        (5.0, Some(f64::NEG_INFINITY)),
+    ] {
+        let (answer, answered) = mpsc::channel();
+        let asked = Asked {
+            command: Command::Status,
+            answer,
+        };
+        asked.status(Status {
+            state: State::Playing,
+            position,
+            duration,
+        });
+        let said = answered.recv().unwrap();
+        let line = serde_json::to_vec(&said).unwrap();
+        assert_eq!(crate::sender::heard(&line), Ok(Some(said.clone())));
+        let expected = Status {
+            state: State::Playing,
+            position: if position.is_finite() { position } else { 0.0 },
+            duration: None,
+        };
+        assert_eq!(
+            said,
+            Said::Status {
+                re: 0,
+                status: expected
+            }
+        );
+    }
+}
+
+/// The wrong PIN of a pairing started at `fake`, spent.
+fn wrong_pin(fake: &Fake) {
+    let pairing = pair(&fake.addresses()).unwrap();
+    let pin = fake.pin();
+    let wrong = if pin == "0000" { "0001" } else { "0000" };
+    assert!(pairing.finish(wrong).is_err());
+    fake.wait_until(|played| played.pin.is_none());
+}
+
+/// Wrong PINs, fewer in a row than it takes, leave pairing as it was,
+/// and a pairing done starts them over.
+#[test]
+fn a_pin_right_after_wrong_ones_pairs_and_starts_them_over() {
+    let fake = Fake::start();
+    for round in 1..=2 {
+        for _ in 1..MOST_WRONG_PINS {
+            wrong_pin(&fake);
+        }
+        paired_with(&fake);
+        assert_eq!(fake.receiver().paired().len(), round);
+    }
+}
+
+/// After so many wrong PINs in a row, as a guess at one takes, it shows
+/// no PIN, and pairs no more, till it's made again.
+#[test]
+fn after_so_many_wrong_pins_it_pairs_no_more() {
+    let fake = Fake::start();
+    for _ in 0..MOST_WRONG_PINS {
+        wrong_pin(&fake);
+    }
+    let refused = pair(&fake.addresses()).map(drop);
+    assert!(
+        matches!(&refused, Err(Error::Refused(why)) if why.contains("wrong")),
+        "{refused:?}"
+    );
+    assert!(fake.played().pin.is_none(), "a PIN shown");
+    assert!(!lock(&fake.receiver().shared.accessory).has_pin());
+    assert!(fake.receiver().paired().is_empty());
+}
+
 #[test]
 fn one_sender_pairs_at_a_time() {
     let fake = Fake::start();

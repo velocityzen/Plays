@@ -79,9 +79,9 @@ impl Hdr {
 }
 
 /// The most pixels a side of a screen has, as a TXT record says it.
-const MOST_PIXELS: u32 = 65_536;
+pub const MOST_PIXELS: u32 = 65_536;
 /// The most channels a sound output has, as a TXT record says it.
-const MOST_CHANNELS: u16 = 64;
+pub const MOST_CHANNELS: u16 = 64;
 
 /// What a Plays tells others it can do.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]

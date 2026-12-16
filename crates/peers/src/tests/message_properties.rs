@@ -63,8 +63,110 @@ fn subtitles(tc: &TestCase) -> Option<Subtitles> {
             url: url(tc),
             stream: tc.draw(gs::integers::<u32>()),
             forced: tc.draw(gs::booleans()),
-            class: tc.draw(gs::booleans()).then(|| word(tc)),
+            class: tc.draw(gs::booleans()).then(|| class(tc)),
         }),
+    }
+}
+
+/// A class as a SAMI file might name it: often of letters, dots and
+/// dashes, near the longest taken, or of any characters.
+fn class(tc: &TestCase) -> String {
+    tc.draw(hegel::one_of!(
+        gs::from_regex(r"[A-Za-z0-9.\- ]{0,12}").fullmatch(true),
+        gs::from_regex(r"[A-Za-z]{62,66}").fullmatch(true),
+        gs::text().max_size(70),
+    ))
+}
+
+/// A title or a name: often one of letters about where it's cut, at 256
+/// characters, with a space there, or any text past it.
+fn title(tc: &TestCase) -> String {
+    if tc.draw(gs::booleans()) {
+        let before = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![254usize, 255, 256]),
+            gs::integers::<usize>().min_value(250).max_value(260),
+        ));
+        let after = tc.draw(gs::text().max_size(8));
+        return format!("{} {after}", "a".repeat(before));
+    }
+    tc.draw(hegel::one_of!(
+        gs::text().max_size(40),
+        gs::text().min_size(250).max_size(300),
+    ))
+}
+
+/// A URL a receiver fetches: http or https, of either case, and a host.
+fn web_url(tc: &TestCase) -> String {
+    let scheme = tc.draw(gs::sampled_from(vec!["http", "https", "HTTP", "Https"]));
+    let rest = tc.draw(
+        gs::from_regex(r"[a-z0-9.\-]{1,12}(:[0-9]{1,5})?(/[a-zA-Z0-9._%\-]{0,12}){0,3}")
+            .fullmatch(true),
+    );
+    format!("{scheme}://{rest}")
+}
+
+/// A name a receiver takes for a tone curve or deblocking.
+fn name(tc: &TestCase) -> String {
+    tc.draw(gs::from_regex(r"[A-Za-z0-9_\-]{0,32}").fullmatch(true))
+}
+
+/// A class a receiver takes: as a SAMI file names it, or any characters
+/// but control ones, `MOST_CLASS` bytes at most.
+fn taken_class(tc: &TestCase) -> String {
+    let any: String = tc.draw(gs::text().max_size(64));
+    let mut class = String::new();
+    for c in any.chars().filter(|c| !c.is_control()) {
+        if class.len() + c.len_utf8() > 64 {
+            break;
+        }
+        class.push(c);
+    }
+    tc.draw(hegel::one_of!(
+        gs::from_regex(r"[A-Za-z0-9.\- ]{0,12}").fullmatch(true),
+        gs::from_regex(r"[A-Za-z]{60,64}").fullmatch(true),
+        gs::just(class),
+    ))
+}
+
+/// A command a receiver can act on: web URLs, numbers in range, names it
+/// knows the form of, and classes as files name them.
+fn taken(tc: &TestCase) -> Command {
+    let subtitles = |tc: &TestCase| match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => None,
+        1 => subtitles(tc).filter(|s| !matches!(s, Subtitles::File { .. })),
+        _ => Some(Subtitles::File {
+            url: web_url(tc),
+            stream: tc.draw(gs::integers::<u32>()),
+            forced: tc.draw(gs::booleans()),
+            class: tc.draw(gs::booleans()).then(|| taken_class(tc)),
+        }),
+    };
+    let changes = |tc: &TestCase| Changes {
+        tone_curve: name(tc),
+        deblock: name(tc),
+        ..changes(tc, false)
+    };
+    match tc.draw(gs::integers::<u8>().max_value(4)) {
+        0 | 1 => Command::Load(Load {
+            url: web_url(tc),
+            title: title(tc),
+            start: number(tc, 0.0, 1e6, false),
+            autoplay: tc.draw(gs::booleans()),
+            volume: number(tc, 0.0, 1.0, false) as f32,
+            muted: tc.draw(gs::booleans()),
+            video: pick(tc),
+            audio: pick(tc),
+            subtitles: subtitles(tc),
+            changes: changes(tc),
+        }),
+        2 => Command::Subtitles {
+            subtitles: subtitles(tc),
+        },
+        3 => Command::Changes(changes(tc)),
+        _ => match command(tc, false) {
+            Command::Load(_) | Command::Subtitles { .. } | Command::Changes(_) => Command::Play,
+            command => command,
+        },
     }
 }
 
@@ -101,7 +203,7 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
     match tc.draw(gs::integers::<u8>().max_value(9)) {
         0 => Command::Load(Load {
             url: url(tc),
-            title: tc.draw(gs::text().max_size(40)),
+            title: title(tc),
             start: number(tc, 0.0, 1e6, any),
             autoplay: tc.draw(gs::booleans()),
             volume: volume(tc),
@@ -187,6 +289,22 @@ fn what_a_receiver_says_goes_over_the_wire_as_it_is(tc: TestCase) {
     assert_eq!(heard(&line), Ok(Some(said)));
 }
 
+/// What a receiver can act on, it takes.
+#[hegel::test]
+fn a_command_a_receiver_can_act_on_is_taken(tc: TestCase) {
+    let command = taken(&tc);
+    let checked = command.clone().checked();
+    assert!(checked.is_ok(), "{command:?}: {checked:?}");
+}
+
+/// A command taken is taken again as it is: what's cut short or dropped
+/// from it is what the receiver acts on.
+#[hegel::test]
+fn a_command_taken_is_taken_again_as_it_is(tc: TestCase) {
+    let checked = taken(&tc).checked().unwrap();
+    assert_eq!(checked.clone().checked(), Ok(checked));
+}
+
 /// Whatever is asked, what a receiver acts on fetches only from the web,
 /// has its numbers in range, and is as it would be checked again.
 #[hegel::test]
@@ -206,6 +324,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     };
+    let a_class = |class: &str| class.len() <= 64 && !class.chars().any(char::is_control);
     let changes_hold = |changes: &Changes| {
         [
             changes.audio_delay,
@@ -228,14 +347,14 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             assert!(changes_hold(&load.changes));
             if let Some(Subtitles::File { url, class, .. }) = &load.subtitles {
                 assert!(web(url), "{url}");
-                assert!(class.as_deref().is_none_or(named), "{class:?}");
+                assert!(class.as_deref().is_none_or(a_class), "{class:?}");
             }
         }
         Command::Subtitles {
             subtitles: Some(Subtitles::File { url, class, .. }),
         } => {
             assert!(web(url), "{url}");
-            assert!(class.as_deref().is_none_or(named), "{class:?}");
+            assert!(class.as_deref().is_none_or(a_class), "{class:?}");
         }
         Command::Seek { time } => assert!(time.is_finite() && *time >= 0.0),
         Command::Volume { volume, .. } => assert!((0.0..=1.0).contains(volume)),

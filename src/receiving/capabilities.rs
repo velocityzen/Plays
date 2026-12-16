@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use ffmpeg::codec::Id;
 use gpui::App;
-use peers::{Capabilities, Codec, Hdr};
+use peers::{Capabilities, Codec, Hdr, MOST_CHANNELS, MOST_PIXELS};
 
 use crate::audio::{AudioEngine, Route};
 use crate::ffmpeg;
@@ -48,7 +48,8 @@ pub fn now(decodes: &BTreeSet<Codec>, cx: &App) -> Capabilities {
 }
 
 /// What it can do with `screens`, of these `pixels`, where those that
-/// `show_hdr` show HDR, and sound of `channels`.
+/// `show_hdr` show HDR, and sound of `channels`: each as much as an advert
+/// says (`peers::MOST_PIXELS`, `peers::MOST_CHANNELS`), where it has more.
 pub fn of(
     decodes: &BTreeSet<Codec>,
     screens: &[Screen],
@@ -65,15 +66,22 @@ pub fn of(
         .iter()
         .map(pixels)
         .filter(|&(across, down)| across > 0 && down > 0)
-        .max_by_key(|&(across, down)| u64::from(across) * u64::from(down));
+        .max_by_key(|&(across, down)| u64::from(across) * u64::from(down))
+        .map(|(across, down)| (across.min(MOST_PIXELS), down.min(MOST_PIXELS)));
     Capabilities {
         decodes: decodes.clone(),
         hdr,
         screen,
-        channels: channels.filter(|&channels| channels > 0),
+        channels: channels
+            .filter(|&channels| channels > 0)
+            .map(|channels| channels.min(MOST_CHANNELS)),
     }
 }
 
 #[cfg(test)]
 #[path = "tests/capabilities.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/capabilities_properties.rs"]
+mod properties;

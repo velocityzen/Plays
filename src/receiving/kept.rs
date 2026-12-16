@@ -237,3 +237,7 @@ fn seed(text: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 #[path = "tests/kept.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/kept_properties.rs"]
+mod properties;

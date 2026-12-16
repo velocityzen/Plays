@@ -146,11 +146,13 @@ fn verifying_with_another_accessorys_pairing_fails() {
         .verify(&mut Verifying::default(), &verify.m1())
         .unwrap();
     let err = verify.m3(&m2).unwrap_err();
-    assert!(matches!(err, Error::Forgotten(_)), "{err}");
+    assert!(matches!(err, Error::Unproven(_)), "{err}");
 }
 
+/// One signing with another key, as one reset does or another in its
+/// place, isn't proven the one paired with.
 #[test]
-fn an_accessory_signing_with_another_key_is_taken_for_one_reset() {
+fn an_accessory_signing_with_another_key_isnt_proven_the_one_paired_with() {
     let mut ours = accessory("AA:BB:CC:DD:EE:FF", "1234");
     let paired = pair(&mut ours, "1234").unwrap();
     let reset = accessory("AA:BB:CC:DD:EE:FF", "1234");
@@ -159,11 +161,12 @@ fn an_accessory_signing_with_another_key_is_taken_for_one_reset() {
         .verify(&mut Verifying::default(), &verify.m1())
         .unwrap();
     let err = verify.m3(&m2).unwrap_err();
-    assert!(matches!(err, Error::Forgotten(_)), "{err}");
+    assert!(matches!(err, Error::Unproven(_)), "{err}");
 }
 
 /// Busy, asking to wait or turning pairings away, an accessory hasn't
-/// forgotten the controller it's asked to verify.
+/// forgotten the controller it's asked to verify. Turning it down at M2,
+/// before it signs, it proves nothing; at M4, it has forgotten it.
 #[test]
 fn an_accessory_turning_verifying_down_for_now_hasnt_forgotten() {
     let mut accessory = accessory("AA:BB:CC:DD:EE:FF", "1234");
@@ -182,7 +185,7 @@ fn an_accessory_turning_verifying_down_for_now_hasnt_forgotten() {
         assert!(matches!(err, Error::Pairing(_)), "code {code} at M4: {err}");
     }
     let err = Verify::new(&paired).m3(&refused(2, 2)).unwrap_err();
-    assert!(matches!(err, Error::Forgotten(_)), "code 2 at M2: {err}");
+    assert!(matches!(err, Error::Unproven(_)), "code 2 at M2: {err}");
     let err = Verify::new(&paired).m4(&refused(4, 2)).unwrap_err();
     assert!(matches!(err, Error::Forgotten(_)), "code 2 at M4: {err}");
 }
@@ -251,5 +254,5 @@ fn an_accessory_by_another_id_isnt_the_one_paired_with() {
         .verify(&mut Verifying::default(), &verify.m1())
         .unwrap();
     let err = verify.m3(&m2).unwrap_err();
-    assert_eq!(err, Error::forgotten("it isn't the one paired with"));
+    assert_eq!(err, Error::unproven("it isn't the one paired with"));
 }

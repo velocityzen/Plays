@@ -224,6 +224,21 @@ pub enum Kind {
 /// network name takes.
 pub const MOST_IN_A_NAME: usize = 63;
 
+/// `text` as a name: without what other Plays don't show of one
+/// (`network::shown_name`), control characters, those that turn text
+/// around and space around it, and cut to `MOST_IN_A_NAME` bytes at a
+/// character's end.
+pub fn fitted_name(text: &str) -> String {
+    let mut name = String::new();
+    for c in network::shown_name(text).chars() {
+        if name.len() + c.len_utf8() > MOST_IN_A_NAME {
+            break;
+        }
+        name.push(c);
+    }
+    name.trim_end().to_owned()
+}
+
 impl Kind {
     /// What the commands call it.
     pub fn name(self) -> &'static str {
@@ -760,12 +775,15 @@ pub fn with(
             }
         },
         Kind::Name => match value.as_str() {
-            Some(name) if name.len() <= MOST_IN_A_NAME && !name.chars().any(char::is_control) => {
+            Some(name)
+                if name.len() <= MOST_IN_A_NAME && network::shown_name(name) == name.trim() =>
+            {
                 value = Value::from(name.trim());
             }
             _ => {
                 return takes(&format!(
-                    "a name of {MOST_IN_A_NAME} bytes at most, with no control characters, or \"\""
+                    "a name of {MOST_IN_A_NAME} bytes at most, with no control characters or \
+                     ones that turn text around, or \"\""
                 ));
             }
         },

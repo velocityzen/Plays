@@ -189,6 +189,38 @@ fn a_title_is_shown_without_what_cant_be_shown_and_cut_short() {
     assert_eq!(load.title.chars().count(), 256);
 }
 
+/// A title cut where a space is ends before the space.
+#[test]
+fn a_title_cut_at_a_space_ends_before_it() {
+    let mut load = Load::new("http://h/f.mkv");
+    load.title = format!("{} b", "a".repeat(255));
+    let Ok(Command::Load(load)) = Command::Load(load).checked() else {
+        panic!("refused");
+    };
+    assert_eq!(load.title, "a".repeat(255));
+}
+
+/// Subtitles of a class as a SAMI file names it, of any characters but
+/// control ones, are taken; one too long or with a control character
+/// isn't.
+#[test]
+fn subtitles_of_a_class_as_the_file_names_it_are_taken() {
+    let subtitles = |class: &str| Command::Subtitles {
+        subtitles: Some(Subtitles::File {
+            url: "http://h/f.smi".into(),
+            stream: 0,
+            forced: false,
+            class: Some(class.into()),
+        }),
+    };
+    for class in ["KRCC", "EN-US.CC", "ENUS CC", "日本語", &"c".repeat(64)] {
+        assert!(subtitles(class).checked().is_ok(), "{class}");
+    }
+    for class in ["EN\u{7}CC", &"c".repeat(65)] {
+        assert!(subtitles(class).checked().is_err(), "{class}");
+    }
+}
+
 #[test]
 fn only_playing_to_the_end_leaves_the_cast_going() {
     assert!(!Event::Ended.is_over());

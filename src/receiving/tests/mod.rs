@@ -239,6 +239,18 @@ fn nothing_is_advertised_or_listened_on_until_receiving_is_on(cx: &mut TestAppCo
     assert!(gone.is_err());
 }
 
+/// Other Plays show it by its name in Settings, else by this computer's,
+/// each fitted as a name is, else as Plays.
+#[test]
+fn it_goes_by_a_name_fitted_as_settings_take_one() {
+    assert_eq!(shown_name("Den", "Mac"), "Den");
+    assert_eq!(shown_name(" ", "Mac"), "Mac");
+    assert_eq!(shown_name("", &"é".repeat(40)), "é".repeat(31), "cut short");
+    assert_eq!(shown_name("", "\u{202e}Mac"), "Mac");
+    assert_eq!(shown_name("\u{202e}Den", "Mac"), "Den", "as a file had it");
+    assert_eq!(shown_name("", "\u{7}"), "Plays");
+}
+
 #[test]
 fn its_addresses_go_by_a_label_of_its_own() {
     assert_eq!(advert::host("0123456789abcdef"), "plays-01234567");
@@ -365,8 +377,8 @@ fn it_goes_by_the_name_settings_give_it(cx: &mut TestAppContext) {
     turn(&mut cx, true);
     let port = cx.update(|_, cx| Receiving::port(cx)).unwrap();
     assert_eq!(adverts.said(), [format!("start Den {port}")]);
-    assert_eq!(shown_name(""), computer::name());
-    assert_eq!(shown_name(" "), computer::name());
+    let computer = computer::name();
+    assert_eq!(shown_name("", &computer), fitted_name(&computer));
 }
 
 #[gpui::test]

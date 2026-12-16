@@ -137,7 +137,7 @@ impl ReceivedCast {
                 block.set_muted(muted);
             }),
             Command::Changes(changes) => self.with_block(cx, |block, cx| {
-                let played = played_as(&changes, block);
+                let played = played_as(&changes, block.tone(), block.deblocking());
                 block.play_as(played, cx);
             }),
             Command::Tracks { video, audio } => self.pick(video, audio, cx),
@@ -226,7 +226,7 @@ impl ReceivedCast {
                     block.set_looping(false);
                     block.set_volume(volume);
                     block.set_muted(muted);
-                    let played = played_as(&changes, block);
+                    let played = played_as(&changes, block.tone(), block.deblocking());
                     block.play_as(played, cx);
                 });
                 this.watch(block, source, waiting, cx);
@@ -596,8 +596,8 @@ impl ReceivedCast {
 }
 
 /// How `changes` say to play, as the block takes them: what they leave to
-/// the receiver as `block` plays now.
-fn played_as(changes: &peers::Changes, block: &Block) -> PlayedAs {
+/// the receiver, its `tone` and `deblocking`, as the block plays now.
+fn played_as(changes: &peers::Changes, tone: Tone, deblocking: Deblocking) -> PlayedAs {
     let among = |value: Option<f64>, ratios: &[Ratio]| {
         let value = value?;
         ratios
@@ -608,7 +608,7 @@ fn played_as(changes: &peers::Changes, block: &Block) -> PlayedAs {
     let tone = if changes.own_curves {
         Tone::Auto
     } else {
-        ToneCurve::from_key(&changes.tone_curve).map_or(block.tone(), Tone::Curve)
+        ToneCurve::from_key(&changes.tone_curve).map_or(tone, Tone::Curve)
     };
     let subtitle_speed = speeds()
         .into_iter()
@@ -625,7 +625,7 @@ fn played_as(changes: &peers::Changes, block: &Block) -> PlayedAs {
         subtitle_speed,
         tone,
         deinterlace: changes.deinterlace,
-        deblocking: Deblocking::from_key(&changes.deblock).unwrap_or(block.deblocking()),
+        deblocking: Deblocking::from_key(&changes.deblock).unwrap_or(deblocking),
     }
 }
 
@@ -691,3 +691,11 @@ fn close_block(id: EntityId, window_too: bool, cx: &mut App) -> Option<PlayerWin
 #[cfg(test)]
 #[path = "tests/received.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/received_properties.rs"]
+mod properties;
+
+#[cfg(test)]
+#[path = "tests/received_fuzz.rs"]
+mod fuzz;

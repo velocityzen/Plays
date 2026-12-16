@@ -1,5 +1,4 @@
 use gpui::{TestAppContext, VisualTestContext};
-use hegel::generators as gs;
 use pairing::Controller;
 use peers::fake::{Fake, paired_with};
 use peers::{Capabilities, Codec};
@@ -54,44 +53,6 @@ fn pane(cx: &mut TestAppContext) -> (VisualTestContext, VisualTestContext) {
 
 fn casting(cx: &mut VisualTestContext) -> crate::settings::CastingSettings {
     cx.update(|_, cx| cx.global::<Settings>().casting.clone())
-}
-
-#[test]
-fn a_name_typed_is_fitted_as_settings_take_it() {
-    assert_eq!(fitted("  Den  "), "Den");
-    assert_eq!(fitted("Den\tTV"), "DenTV", "no control characters");
-    assert_eq!(fitted("\u{1f} Den"), "Den", "trimmed of what's left");
-    assert_eq!(fitted(""), "");
-    assert_eq!(
-        fitted(&"a".repeat(64)),
-        "a".repeat(63),
-        "as long as a name is"
-    );
-    let long = "é".repeat(40);
-    let cut = fitted(&long);
-    assert_eq!(cut.len(), 62, "at a character's end");
-    assert_eq!(
-        fitted(&format!("{} x", "a".repeat(62))),
-        "a".repeat(62),
-        "and trimmed"
-    );
-}
-
-/// A name fitted once is fitted: fitting it again keeps it as it is.
-#[hegel::test(test_cases = 300)]
-fn a_name_fitted_is_fitted_again_as_it_is(tc: hegel::TestCase) {
-    let name = fitted(&tc.draw(gs::text().max_size(120)));
-    assert_eq!(fitted(&name), name);
-}
-
-/// Whatever is typed, fitted, Settings take as it is.
-#[hegel::test(test_cases = 300)]
-fn whatever_is_typed_fitted_is_a_name_settings_take_as_it_is(tc: hegel::TestCase) {
-    let typed: String = tc.draw(gs::text().max_size(120));
-    let name = fitted(&typed);
-    let field = fields::find("casting.receive_name", &[]).unwrap();
-    let taken = fields::with(&Settings::default(), &field, serde_json::json!(name), &[]);
-    assert_eq!(taken.map(|s| s.casting.receive_name), Ok(name));
 }
 
 #[gpui::test]

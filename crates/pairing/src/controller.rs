@@ -251,9 +251,11 @@ impl Verify {
             .encode()
     }
 
-    /// Checks it is the accessory paired with, and says who we are.
+    /// Checks it is the accessory paired with, and says who we are. An
+    /// answer that doesn't prove it is says nothing of the pairing
+    /// (`Error::Unproven`): anyone can give it.
     pub fn m3(&mut self, m2: &[u8]) -> Result<Vec<u8>> {
-        let m2 = received(m2, 2, Error::forgotten(FORGOTTEN))?;
+        let m2 = received(m2, 2, Error::unproven("it turned verifying down"))?;
         let theirs = key32(m2.need(Tag::PublicKey)?)?;
         let shared = self
             .secret
@@ -273,17 +275,17 @@ impl Verify {
         let inner = Tlv::decode(&inner)?;
         let accessory = inner.need(Tag::Identifier)?;
         if accessory != self.paired.accessory.as_bytes() {
-            return Err(Error::forgotten("it isn't the one paired with"));
+            return Err(Error::unproven("it isn't the one paired with"));
         }
         // Signed with another key, it's another accessory by the same
-        // name, as one reset is.
+        // name: one reset, or another in its place.
         verify_signature(
             &self.paired.accessory_key,
             &[&theirs[..], accessory, self.public.as_bytes()].concat(),
             inner.need(Tag::Signature)?,
         )
         .map_err(|err| match err {
-            Error::Pairing(why) => Error::Forgotten(why),
+            Error::Pairing(why) => Error::Unproven(why),
             err => err,
         })?;
 
@@ -304,7 +306,8 @@ impl Verify {
             .encode())
     }
 
-    /// The session's secret, once the accessory has taken who we are.
+    /// The session's secret, once the accessory, proven at M2, has taken
+    /// who we are; `Error::Forgotten` where it turns us down.
     pub fn m4(&self, m4: &[u8]) -> Result<[u8; 32]> {
         received(m4, 4, Error::forgotten(FORGOTTEN))?;
         self.shared
@@ -315,3 +318,7 @@ impl Verify {
 #[cfg(test)]
 #[path = "tests/controller.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/controller_fuzz.rs"]
+mod fuzz;

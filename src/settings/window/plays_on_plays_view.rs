@@ -13,7 +13,7 @@ use super::{Pane, SettingsView};
 use crate::cast::{AppPlaysPairings, Casting, Looking, Protocol, computer, plays};
 use crate::receiving::Receiving;
 use crate::settings::Settings;
-use crate::settings::fields::{self, MOST_IN_A_NAME, setting};
+use crate::settings::fields::{self, setting};
 use crate::ui::components::{Button, Switch};
 use crate::ui::sentence::capitalized;
 use crate::ui::text_input::TextInput;
@@ -133,30 +133,15 @@ fn name_field(
     field.input.clone()
 }
 
-/// Take the name typed, as Settings would: trimmed, cut to the bytes a name
-/// takes, without control characters.
+/// Take the name typed, fitted as a name is (`fields::fitted_name`).
 fn take_name(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
     let Some(field) = &view.receive_name else {
         return;
     };
-    let typed = fitted(field.input.read(cx).text());
+    let typed = fields::fitted_name(field.input.read(cx).text());
     if typed != cx.global::<Settings>().casting.receive_name {
         set(&setting::CASTING_RECEIVE_NAME, typed, cx);
     }
-}
-
-/// `typed` as a name: without control characters, trimmed, cut to the
-/// most bytes a name takes at a character's end.
-pub(super) fn fitted(typed: &str) -> String {
-    let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
-    let mut name = String::new();
-    for c in typed.trim().chars() {
-        if name.len() + c.len_utf8() > MOST_IN_A_NAME {
-            break;
-        }
-        name.push(c);
-    }
-    name.trim_end().to_owned()
 }
 
 /// The senders paired with, each with Forget, after which it pairs again

@@ -21,9 +21,11 @@ mod sender;
 mod wire;
 
 pub use browser::{Browser, Found, Peer, SERVICE, advert, id_of};
-pub use capabilities::{Capabilities, Codec, Hdr};
+pub use capabilities::{Capabilities, Codec, Hdr, MOST_CHANNELS, MOST_PIXELS};
 pub use error::{Error, Result};
-pub use message::{Changes, Command, Event, Load, PROTOCOL, Pick, State, Status, Subtitles};
+pub use message::{
+    Changes, Command, Event, Load, PROTOCOL, Pick, State, Status, Subtitles, takes_class,
+};
 pub use pairing::{Controller, Identity, Paired};
 pub use receiver::{Asked, Connection, Incoming, Receiver, Tells};
 pub use sender::{Pairing, Sender, pair};

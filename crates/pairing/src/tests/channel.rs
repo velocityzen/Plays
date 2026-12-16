@@ -47,6 +47,26 @@ fn what_one_side_writes_the_other_reads_in_frames_of_1024_bytes() {
     );
 }
 
+/// An empty frame, sealed as any other, has nothing to read: what comes
+/// after it is read.
+#[test]
+fn an_empty_frame_is_read_past() {
+    let keys = Keys::control(b"secret");
+    let mut ours = Sealed::new(Vec::new(), keys);
+    ours.write_all(b"before").unwrap();
+    let length = 0u16.to_le_bytes();
+    let nonce = ours.write.next();
+    let empty = crypto::seal(&ours.write.key, nonce, &length, &[]);
+    ours.get_mut().extend_from_slice(&length);
+    ours.get_mut().extend(empty);
+    ours.write_all(b" after").unwrap();
+
+    let mut theirs = Sealed::new(io::Cursor::new(ours.get_ref().clone()), keys.swapped());
+    let mut read = String::new();
+    theirs.read_to_string(&mut read).unwrap();
+    assert_eq!(read, "before after");
+}
+
 #[test]
 fn the_other_side_reads_with_the_keys_swapped() {
     let keys = Keys::control(b"a secret both sides have");

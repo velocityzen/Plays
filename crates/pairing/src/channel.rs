@@ -1,8 +1,9 @@
 //! An encrypted connection, once pairing has given a secret: each frame is
-//! two bytes of length, little-endian, then up to 1024 bytes sealed with
-//! the length as associated data. Each direction has its key, and counts
-//! its frames for their nonces, so a frame left out, repeated or out of
-//! order doesn't open.
+//! two bytes of length, little-endian, then that many bytes sealed with
+//! the length as associated data, up to 1024 as it's written. Each
+//! direction has its key, and counts its frames for their nonces, so a
+//! frame left out, repeated or out of order doesn't open. An empty frame
+//! has nothing to read: the stream goes on.
 
 use std::io::{self, Read, Write};
 
@@ -98,17 +99,19 @@ impl<S> Sealed<S> {
 }
 
 impl<S: Read> Sealed<S> {
-    /// The next frame's plaintext; empty at the end of the stream.
-    fn frame(&mut self) -> io::Result<Vec<u8>> {
+    /// The next frame's plaintext, which can be empty; none at the end of
+    /// the stream.
+    fn frame(&mut self) -> io::Result<Option<Vec<u8>>> {
         let mut length = [0; 2];
         match self.stream.read(&mut length[..1])? {
-            0 => return Ok(Vec::new()),
+            0 => return Ok(None),
             _ => self.stream.read_exact(&mut length[1..])?,
         }
         let mut sealed = vec![0; usize::from(u16::from_le_bytes(length)) + TAG];
         self.stream.read_exact(&mut sealed)?;
         let nonce = self.read.next();
         crypto::open(&self.read.key, nonce, &length, &sealed)
+            .map(Some)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
     }
 }
@@ -116,10 +119,9 @@ impl<S: Read> Sealed<S> {
 impl<S: Read> Read for Sealed<S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         while self.at == self.plain.len() {
-            let frame = self.frame()?;
-            if frame.is_empty() {
+            let Some(frame) = self.frame()? else {
                 return Ok(0);
-            }
+            };
             self.plain = frame;
             self.at = 0;
         }
@@ -151,3 +153,7 @@ impl<S: Write> Write for Sealed<S> {
 #[cfg(test)]
 #[path = "tests/channel.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/channel_properties.rs"]
+mod properties;
