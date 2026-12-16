@@ -43,9 +43,14 @@ const BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 /// waiting for it.
 struct Handed<T>(T);
 
+/// What ScreenCaptureKit lists: what's on screen, or why it couldn't say.
+type Listing = Result<Retained<SCShareableContent>, String>;
+
 // SAFETY: what's handed over is a snapshot ScreenCaptureKit made and
 // doesn't change again, or an error, each read on one thread at a time.
-unsafe impl<T> Send for Handed<T> {}
+// Only that: any other object of AppKit's or ScreenCaptureKit's may have
+// to stay on its thread.
+unsafe impl Send for Handed<Listing> {}
 
 /// The windows and displays on screen.
 pub struct Screen {
@@ -123,7 +128,7 @@ impl Screen {
             move |content: *mut SCShareableContent, error: *mut NSError| {
                 // SAFETY: ScreenCaptureKit hands over a content or an error,
                 // each valid for this call; retaining keeps it past it.
-                let answer = unsafe {
+                let answer: Listing = unsafe {
                     Retained::retain(content).ok_or_else(|| describe(Retained::retain(error)))
                 };
                 let _ = send.send(Handed(answer));
@@ -306,12 +311,12 @@ fn answered(call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>)) -> Resul
         // SAFETY: the error ScreenCaptureKit hands over, if any, valid for
         // this call; retaining keeps it past it.
         let error = unsafe { Retained::retain(error) };
-        let _ = send.send(Handed(error.map(|error| describe(Some(error)))));
+        let _ = send.send(error.map(|error| describe(Some(error))));
     });
     call(&handler);
     match receive.recv_timeout(ANSWER) {
-        Ok(Handed(None)) => Ok(()),
-        Ok(Handed(Some(error))) => Err(error),
+        Ok(None) => Ok(()),
+        Ok(Some(error)) => Err(error),
         Err(_) => Err("ScreenCaptureKit didn't answer".to_owned()),
     }
 }
@@ -413,3 +418,7 @@ impl Output {
         unsafe { msg_send![super(this), init] }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/capture+macos.rs"]
+mod tests;
