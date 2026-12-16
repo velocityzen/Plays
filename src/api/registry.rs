@@ -483,17 +483,26 @@ impl Spec {
     }
 }
 
+/// Every command there is, each with its twin, as `commands::ALL` has
+/// them: those this system can't run too.
+static DEFINED: LazyLock<Vec<Spec>> = LazyLock::new(|| {
+    commands::ALL
+        .iter()
+        .flat_map(|commands| commands.iter())
+        .flat_map(|spec| iter::once(*spec).chain(spec.twin()))
+        .collect()
+});
+
 /// Every command, by namespace, as the namespaces first come: each for
 /// every block in a window with its twin for every window, in its own
 /// namespace.
 static ALL: LazyLock<Vec<Spec>> = LazyLock::new(|| {
-    let mut specs: Vec<Spec> = commands::ALL
+    let mut specs: Vec<Spec> = DEFINED
         .iter()
-        .flat_map(|commands| commands.iter())
         // One this system can't run isn't there at all: not in menus,
         // keys, Lua or the command line.
         .filter(|spec| (spec.available)())
-        .flat_map(|spec| iter::once(*spec).chain(spec.twin()))
+        .copied()
         .collect();
     let mut namespaces: Vec<&str> = Vec::new();
     for spec in &specs {
@@ -533,6 +542,13 @@ static BY_ID: LazyLock<HashMap<&'static str, &'static Spec>> = LazyLock::new(|| 
 /// The command `id`.
 pub fn find(id: &str) -> Option<&'static Spec> {
     BY_ID.get(id).copied()
+}
+
+/// The command `id`, whether or not this system can run it: what menus
+/// and the palette name is one, though `find` leaves it out here, as
+/// Picture in Picture before macOS 26.
+pub fn defined(id: &str) -> Option<&'static Spec> {
+    DEFINED.iter().find(|spec| spec.id == id)
 }
 
 /// `mac` on macOS, else `other`: keys that differ.

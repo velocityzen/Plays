@@ -1751,6 +1751,62 @@ fn invocation(action: &dyn gpui::Action) -> api::Invocation {
     run.expect("items run commands").0.clone()
 }
 
+#[test]
+fn a_menu_leaves_out_a_command_this_system_cant_run() {
+    let state = MenuState::default();
+    let shown = |id| items(&["", id], &state).len() - 1;
+    assert_eq!(shown("app.quit"), 1);
+    assert_eq!(shown("cli.install"), usize::from(cfg!(target_os = "macos")));
+    assert_eq!(
+        shown("block.picture_in_picture.toggle"),
+        usize::from(crate::pip::supported())
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "a menu names block.playback.play_pausee, which no command is")]
+fn a_menu_naming_no_command_fails_in_a_debug_build() {
+    items(
+        &["block.playback.play_pause", "block.playback.play_pausee"],
+        &MenuState::default(),
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "a menu names app.qiut, which no command is")]
+fn an_item_naming_no_command_fails_in_a_debug_build() {
+    item("app.qiut", &MenuState::default());
+}
+
+#[test]
+fn a_commands_state_is_read_as_it_is_and_none_where_it_has_none() {
+    let speakers = AudioDevice {
+        id: "speakers".to_owned(),
+        name: "Speakers".to_owned(),
+    };
+    let state = MenuState {
+        states: BTreeMap::from([("output.set_device", json!(&speakers))]),
+        ..MenuState::default()
+    };
+    let read: Option<AudioDevice> = state.read("output.set_device");
+    assert_eq!(read, Some(speakers));
+    let none: Option<AudioDevice> = state.read("output.set_block_device");
+    assert_eq!(none, None);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "output.set_device's state isn't as its menu reads it")]
+fn a_state_of_another_shape_fails_in_a_debug_build() {
+    let state = MenuState {
+        states: BTreeMap::from([("output.set_device", json!(3))]),
+        ..MenuState::default()
+    };
+    let _: Option<AudioDevice> = state.read("output.set_device");
+}
+
 #[gpui::test]
 fn every_item_runs_a_command_titled_as_it_is(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

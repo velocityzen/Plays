@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use error::Error;
-pub use registry::{Reach, Scope, Spec, all, by_id, find};
+pub use registry::{Reach, Scope, Spec, all, by_id, defined, find};
 pub use target::{Target, front_window, read_block};
 
 use crate::player_window::{self, PlayerWindow, PlayerWindowHandle};

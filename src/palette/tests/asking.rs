@@ -379,3 +379,36 @@ fn a_block_is_picked_by_its_number_as_read_and_a_part_of_its_file_by_tenths() {
         assert_eq!(tenths[5].args["percent"], json!(50));
     }
 }
+
+/// `command`, on any system, and that it takes `arg`.
+#[track_caller]
+fn takes(command: &str, arg: &str) -> &'static Spec {
+    let spec = api::defined(command).unwrap_or_else(|| panic!("no command {command}"));
+    let args: Vec<_> = spec.args.iter().map(|arg| arg.name).collect();
+    assert!(args.contains(&arg), "{command} takes {args:?}, not {arg}");
+    spec
+}
+
+#[test]
+fn each_argument_the_palette_lists_choices_for_is_a_commands() {
+    for (command, arg, ..) in LISTED {
+        takes(command, arg);
+    }
+    let (command, arg, _) = SETTING_VALUE;
+    takes(command, arg);
+    assert!(api::defined(OPENED).is_some());
+    for (command, _) in NONE_CALLED {
+        let spec = api::defined(command).unwrap();
+        let none = spec
+            .args
+            .iter()
+            .any(|arg| matches!(arg.kind, Kind::Choice(_)) && !arg.required);
+        assert!(none, "{command} has no optional choice of words");
+    }
+}
+
+#[test]
+#[should_panic(expected = "block.playback.set_speed takes [\"speed\"], not rate")]
+fn an_argument_no_command_takes_is_found() {
+    takes("block.playback.set_speed", "rate");
+}

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::player_windows;
 use crate::api::commands::{block, output, pick_command, pick_track, playback, video, window};
-use crate::api::{self, Invocation, Run, Source, Target, front_window};
+use crate::api::{self, Invocation, Run, Source, Spec, Target, front_window};
 use crate::audio::AudioEngine;
 use crate::audio::output_kind;
 use crate::audio::outputs::{self, Output, SYSTEM_DEFAULT};
@@ -99,20 +99,34 @@ fn menus(cx: &mut App) -> Vec<Menu> {
     ]
 }
 
-/// The item for `command`: its title, checked when it's on.
-fn item(command: &'static str, state: &MenuState) -> MenuItem {
-    let title = api::find(command).map_or(command, |spec| spec.title);
-    MenuItem::action(title, Run::command(command)).checked(state.is_on(command))
+/// The command `id`, where this system runs it.
+///
+/// # Panics
+///
+/// In a debug build, where `id` is no command on any system: a menu that
+/// names it would leave it out, or show the id, with no word.
+fn offered(id: &str) -> Option<&'static Spec> {
+    let spec = api::find(id);
+    debug_assert!(
+        spec.is_some() || api::defined(id).is_some(),
+        "a menu names {id}, which no command is"
+    );
+    spec
 }
 
-/// Items for `commands`, a separator for each empty one; none for one
+/// The item for `id`: its command's title, checked when it's on.
+fn item(id: &'static str, state: &MenuState) -> MenuItem {
+    let title = offered(id).map_or(id, |spec| spec.title);
+    MenuItem::action(title, Run::command(id)).checked(state.is_on(id))
+}
+
+/// Items for `ids`, a separator for each empty one; none for a command
 /// this system hasn't, as Picture in Picture before macOS 26.
-fn items(commands: &[&'static str], state: &MenuState) -> Vec<MenuItem> {
-    commands
-        .iter()
-        .filter_map(|&command| match command {
+fn items(ids: &[&'static str], state: &MenuState) -> Vec<MenuItem> {
+    ids.iter()
+        .filter_map(|&id| match id {
             "" => Some(MenuItem::separator()),
-            command => api::find(command).map(|_| item(command, state)),
+            id => offered(id).map(|_| item(id, state)),
         })
         .collect()
 }
@@ -785,9 +799,27 @@ impl MenuState {
         *self.state(command) == Value::Bool(true)
     }
 
-    /// The state of `command`, as `T`, if it is one.
+    /// The state of `command`, as `T`: the default where it has none.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, where its state isn't a `T`: the menu would show
+    /// it as none with no word.
     fn read<T: serde::de::DeserializeOwned + Default>(&self, command: &str) -> T {
-        serde_json::from_value(self.state(command).clone()).unwrap_or_default()
+        let state = self.state(command);
+        if state.is_null() {
+            return T::default();
+        }
+        let read = serde_json::from_value(state.clone());
+        debug_assert!(
+            read.is_ok(),
+            "{command}'s state isn't as its menu reads it: {}",
+            read.as_ref()
+                .err()
+                .map(ToString::to_string)
+                .unwrap_or_default()
+        );
+        read.unwrap_or_default()
     }
 }
 

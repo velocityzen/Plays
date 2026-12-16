@@ -184,6 +184,122 @@ fn asked_as(id: &'static str) -> &'static str {
     }
 }
 
+/// What lists the choices of an argument: given the command, what's
+/// given so far and the window, the choices, if any.
+type List = fn(&Spec, &Map<String, Value>, &mut On) -> Option<Vec<Choice>>;
+
+/// The arguments with choices of their own: each as the command it's of
+/// is asked as, the argument, what the field says, and what lists them.
+const LISTED: [(&str, &str, &str, List); 26] = [
+    (
+        "block.audio.select_track",
+        "number",
+        "Audio track",
+        |_, _, on| Some(tracks("audio", None, on)),
+    ),
+    (
+        "block.video.select_track",
+        "number",
+        "Video track",
+        |_, _, on| Some(tracks("video", None, on)),
+    ),
+    (
+        "block.subtitles.select_track",
+        "number",
+        "Subtitles",
+        |_, _, on| Some(tracks("subtitles", Some("Off"), on)),
+    ),
+    (
+        "block.playback.go_to_chapter",
+        "number",
+        "Chapter",
+        |_, _, on| Some(chapters(on)),
+    ),
+    (
+        "block.playback.set_speed",
+        "speed",
+        "Speed",
+        |spec, _, on| Some(speeds(spec, on)),
+    ),
+    (
+        "block.playback.seek_to_percent",
+        "percent",
+        "Where",
+        |_, _, _| Some(tenths()),
+    ),
+    ("block.playback.play_file", "path", "File", |_, _, on| {
+        Some(folder_files(on))
+    }),
+    ("block.playlist.play", "number", "File", |_, _, on| {
+        Some(playlist_files("number", false, on))
+    }),
+    ("block.playlist.remove", "numbers", "File", |_, _, on| {
+        Some(playlist_files("numbers", true, on))
+    }),
+    ("block.playlist.reveal", "numbers", "File", |_, _, on| {
+        Some(playlist_files("numbers", true, on))
+    }),
+    ("block.playlist.move", "from", "Move", |_, _, on| {
+        Some(playlist_files("from", true, on))
+    }),
+    ("block.playlist.move", "to", "To", |_, _, on| {
+        Some(playlist_places(on))
+    }),
+    ("window.move", "position", "Where", |_, _, on| {
+        Some(window_places(on))
+    }),
+    ("window.show_on_screen", "screen", "Screen", |_, _, on| {
+        Some(screens(on))
+    }),
+    ("block.move", "position", "Where", |_, _, on| {
+        Some(block_places(on))
+    }),
+    ("block.focus.number", "number", "Block", |_, _, on| {
+        Some(blocks_as_read(on))
+    }),
+    ("block.move_to_window", "window", "Window", |_, _, on| {
+        Some(other_windows(on))
+    }),
+    ("block.place", "beside", "Beside", |_, _, on| {
+        Some(other_blocks("beside", on))
+    }),
+    ("block.swap", "with", "With", |_, _, on| {
+        Some(other_blocks("with", on))
+    }),
+    ("cast.to", "device", "Device", |_, _, on| Some(devices(on))),
+    ("cast.pair", "device", "Device", |_, _, on| {
+        Some(devices(on))
+    }),
+    ("output.set_device", "id", "Output", |spec, _, on| {
+        Some(outputs(spec.id, "System Default", on))
+    }),
+    ("output.set_block_device", "id", "Output", |spec, _, on| {
+        Some(outputs(spec.id, output::SAME_AS_APP, on))
+    }),
+    ("app.settings.get", "key", "Setting", |_, _, on| {
+        Some(settings(true, on.lookup))
+    }),
+    ("app.settings.reset", "key", "Setting", |_, _, on| {
+        Some(settings(true, on.lookup))
+    }),
+    ("app.settings.set", "key", "Setting", |_, _, on| {
+        Some(settings(false, on.lookup))
+    }),
+];
+
+/// `app.settings.set`'s value, which lists what the key picked takes.
+const SETTING_VALUE: (&str, &str, &str) = ("app.settings.set", "value", "Value");
+
+/// The command opened as Settings say: the palette asks only what to open.
+const OPENED: &str = "app.open";
+
+/// What a command's optional choice of words calls none, where it isn't
+/// "None".
+const NONE_CALLED: [(&str, &str); 2] = [
+    ("block.video.set_aspect_ratio", "Original"),
+    ("block.video.set_crop", "No Crop"),
+];
+
 /// The choices of `arg` of `spec`, and what the field says: a block's
 /// tracks, the screens, and so on; for one of a set of words, those.
 fn choices(
@@ -192,53 +308,33 @@ fn choices(
     args: &Map<String, Value>,
     on: &mut On,
 ) -> Option<(&'static str, Vec<Choice>)> {
-    let listed = match (asked_as(spec.id), arg.name) {
-        ("block.audio.select_track", "number") => ("Audio track", tracks("audio", None, on)),
-        ("block.video.select_track", "number") => ("Video track", tracks("video", None, on)),
-        ("block.subtitles.select_track", "number") => {
-            ("Subtitles", tracks("subtitles", Some("Off"), on))
+    let asked = asked_as(spec.id);
+    if asked == OPENED {
+        return None;
+    }
+    if let Some(&(_, _, says, list)) = LISTED
+        .iter()
+        .find(|&&(command, name, ..)| command == asked && name == arg.name)
+    {
+        return Some((says, list(spec, args, on)?));
+    }
+    let (command, name, says) = SETTING_VALUE;
+    if (asked, arg.name) == (command, name) {
+        return Some((says, setting_values(args, on)?));
+    }
+    match arg.kind {
+        Kind::Choice(words) => {
+            let none = (!arg.required).then(|| {
+                NONE_CALLED
+                    .iter()
+                    .find(|&&(command, _)| command == asked)
+                    .map_or("None", |&(_, none)| none)
+            });
+            Some(("Pick one", words_of(spec, arg.name, words(), none, on)))
         }
-        ("block.playback.go_to_chapter", "number") => ("Chapter", chapters(on)),
-        ("block.playback.set_speed", "speed") => ("Speed", speeds(spec, on)),
-        ("block.playback.seek_to_percent", "percent") => ("Where", tenths()),
-        ("block.playback.play_file", "path") => ("File", folder_files(on)),
-        ("block.playlist.play", "number") => ("File", playlist_files("number", false, on)),
-        ("block.playlist.remove" | "block.playlist.reveal", "numbers") => {
-            ("File", playlist_files("numbers", true, on))
-        }
-        ("block.playlist.move", "from") => ("Move", playlist_files("from", true, on)),
-        ("block.playlist.move", "to") => ("To", playlist_places(on)),
-        ("window.move", "position") => ("Where", window_places(on)),
-        ("window.show_on_screen", "screen") => ("Screen", screens(on)),
-        ("block.move", "position") => ("Where", block_places(on)),
-        ("block.focus.number", "number") => ("Block", blocks_as_read(on)),
-        ("block.move_to_window", "window") => ("Window", other_windows(on)),
-        ("block.place", "beside") => ("Beside", other_blocks("beside", on)),
-        ("block.swap", "with") => ("With", other_blocks("with", on)),
-        ("cast.to" | "cast.pair", "device") => ("Device", devices(on)),
-        ("output.set_device", "id") => ("Output", outputs(spec.id, "System Default", on)),
-        ("output.set_block_device", "id") => ("Output", outputs(spec.id, output::SAME_AS_APP, on)),
-        ("app.settings.get" | "app.settings.reset", "key") => {
-            ("Setting", settings(true, on.lookup))
-        }
-        ("app.settings.set", "key") => ("Setting", settings(false, on.lookup)),
-        ("app.settings.set", "value") => ("Value", setting_values(args, on)?),
-        // Opened as Settings say: the palette asks only what to open.
-        ("app.open", _) => return None,
-        (_, name) => match arg.kind {
-            Kind::Choice(words) => {
-                let none = (!arg.required).then_some(match asked_as(spec.id) {
-                    "block.video.set_aspect_ratio" => "Original",
-                    "block.video.set_crop" => "No Crop",
-                    _ => "None",
-                });
-                ("Pick one", words_of(spec, name, words(), none, on))
-            }
-            Kind::Choices(words) => ("Pick", lists_of(spec, name, words(), on)),
-            _ => return None,
-        },
-    };
-    Some(listed)
+        Kind::Choices(words) => Some(("Pick", lists_of(spec, arg.name, words(), on))),
+        _ => None,
+    }
 }
 
 /// The front block's tracks of `kind` (`audio`, `video`, `subtitles`),
