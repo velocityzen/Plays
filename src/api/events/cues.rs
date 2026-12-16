@@ -394,6 +394,14 @@ pub fn watched(block: Id, cx: &App) -> bool {
         .is_some_and(|cues| cues.0.iter().any(|cue| cue.block == block))
 }
 
+/// How many cues are set on `block`: one told is gone.
+#[cfg(test)]
+pub fn set_on(block: Id, cx: &App) -> usize {
+    cx.try_global::<Cues>().map_or(0, |cues| {
+        cues.0.iter().filter(|cue| cue.block == block).count()
+    })
+}
+
 /// `block` ticked, and is as `now` says: the cues on it it has reached
 /// are told, once what's ticking has finished, and gone.
 pub fn see(block: Id, now: Moment, cx: &mut App) {

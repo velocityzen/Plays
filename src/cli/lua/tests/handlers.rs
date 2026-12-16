@@ -124,10 +124,20 @@ fn a_handler_for_a_cue_runs_once_and_one_whose_block_closes_never(cx: &mut TestA
             // Played once it listens for its cues, so paused and sought
             // first, as slow as the machine is to start it.
             if time == 0 {
-                // It set its cues.
-                drive(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+                // It set both its cues.
+                drive(cx, |cx| cx.update(|cx| cues::set_on(id, cx) == 2));
                 let played = plays(cx, &path, &["do", "block.playback.play"]);
                 assert_eq!(played.status, 0, "{played:?}");
+            }
+            // Played on only once the handler of the cue reached has closed
+            // the block, as slow as the machine is to run it: ten steps on,
+            // the block would reach the other cue.
+            if cx.update(|cx| cues::set_on(id, cx)) < 2 {
+                drive(cx, |cx| {
+                    let blocks =
+                        window.read_with(cx, |player_window, _| player_window.players().len());
+                    blocks.unwrap() == 0
+                });
             }
             step(cx);
         },
