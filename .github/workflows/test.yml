@@ -1,10 +1,12 @@
-# Clippy, the workspace's tests and the updater's release tool's, on macOS
-# and Linux, on x86-64 and ARM as Linux is released, of the commit run on.
-# The Release workflow runs it before it builds anything, so a commit whose
-# tests fail on any isn't released; or run it by hand (Actions → Tests).
-# Tests needing hardware or files put in ignore/, in their code files'
-# `hardware` and `samples` modules, are left out, said how many; the rest
-# whose needs a runner lacks (a font, a shell) skip, summed up.
+# What script/check checks, as it checks it (--ci): the formatting, clippy
+# in debug and release builds, the workspace's tests and the updater's
+# release tool's, no crate a future Rust rejects, and cargo-deny's checks,
+# on macOS and Linux, on x86-64 and ARM as Linux is released, of the commit
+# run on. The Release workflow runs it before it builds anything, so a
+# commit that fails any isn't released; or run it by hand (Actions →
+# Tests). Tests needing hardware or files put in ignore/, in their code
+# files' `hardware` and `samples` modules, are left out, said how many; the
+# rest whose needs a runner lacks (a font, a shell) skip, summed up.
 name: Tests
 
 on:
@@ -21,7 +23,7 @@ jobs:
     # for what never comes holds its job: libtest names it after 60
     # seconds, and the job stops here, about three times its longest run,
     # not at GitHub's 6 hours.
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
     strategy:
@@ -61,18 +63,10 @@ jobs:
             libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg
       - name: FFmpeg
         run: script/build-ffmpeg
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # Stopped before the job is, so what they left out and skipped is
-      # still said.
-      - name: Tests
-        timeout-minutes: 60
-        run: |
-          PLAYS_SKIPPED="$RUNNER_TEMP/skipped" PLAYS_REQUIRE="${{ matrix.require }}" \
-            cargo test --workspace --locked --no-fail-fast -- --skip hardware:: --skip samples::
-      - name: What the tests left out and skipped
-        if: always()
-        run: |
-          left=$(cargo test --workspace --locked -q -- --list 2>/dev/null | grep -cE "(hardware|samples)::.*: test$" || true)
-          echo "== left out $left tests needing hardware or files in ignore/"
-          script/skipped "$RUNNER_TEMP/skipped"
+      - name: cargo-deny
+        run: cargo install --locked cargo-deny@0.22.3
+      - name: script/check
+        timeout-minutes: 100
+        env:
+          PLAYS_REQUIRE: ${{ matrix.require }}
+        run: script/check --ci
