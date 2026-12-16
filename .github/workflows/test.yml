@@ -17,6 +17,11 @@ jobs:
   test:
     name: ${{ matrix.name || matrix.os }}
     runs-on: ${{ matrix.runner }}
+    # A test waits for what it needs with no deadline, so one that waits
+    # for what never comes holds its job: libtest names it after 60
+    # seconds, and the job stops here, about three times its longest run,
+    # not at GitHub's 6 hours.
+    timeout-minutes: 90
     permissions:
       contents: read
     strategy:
@@ -58,7 +63,10 @@ jobs:
         run: script/build-ffmpeg
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # Stopped before the job is, so what they left out and skipped is
+      # still said.
       - name: Tests
+        timeout-minutes: 60
         run: |
           PLAYS_SKIPPED="$RUNNER_TEMP/skipped" PLAYS_REQUIRE="${{ matrix.require }}" \
             cargo test --workspace --locked --no-fail-fast -- --skip hardware:: --skip samples::

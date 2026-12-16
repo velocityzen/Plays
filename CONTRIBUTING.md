@@ -163,7 +163,10 @@ mod tests;
   clock that moves only when told. `app::set_up_for_tests` starts the app
   with default settings and silent audio.
 - Files decode on real threads: advance the clock a step at a time
-  (`play_until`), and wait toward a deadline rather than sleep.
+  (`play_until`), and wait for the state a test needs (`wait_until`),
+  with no deadline and no sleep. A wait for what never comes holds the
+  test: the test runner names it after 60 seconds, and CI stops the run
+  after 60 minutes.
 - `crate::testing` clicks, types and finds by debug selector;
   `api::intercept` and `api::record` note the commands sent.
 - Run a command with `TestAppContext::update(cx, |cx| api::run(..))`, not
