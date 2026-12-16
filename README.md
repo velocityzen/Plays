@@ -112,6 +112,12 @@ GPU-accelerated UI framework of Zed.
 ### Casting
 
 - Chromecast, Google TV, Nest, DLNA, Apple TV and TVs with AirPlay
+- Another Plays on the network, sent each file as it is. Plays shows what
+  the other Plays decodes on its GPU, the HDR it shows, its screen and its
+  speakers, and says what it plays in software
+- Other Plays cast to this one once you turn it on in Settings → Plays on
+  Plays. Each cast opens in a window of its own. The first cast from each
+  Plays asks for the PIN that this one shows
 - Plays sends files as they are, repackaged or re-encoded, as the device
   needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for
@@ -285,6 +291,7 @@ supports, see [docs/airplay.md](docs/airplay.md).
 - Plays cannot play through several AirPlay speakers as a group.
 - Plays knows a Chromecast by the certificate that it shows the first time.
   It does not check that certificate against Google's.
+- Another Plays plays a stream only at an http or https URL.
 
 ### Casting hardware checklist
 
@@ -303,6 +310,7 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | Nest speaker or display                                         | ⬜    | ⬜    |
 | DLNA speaker                                                    | ✅    | ⬜    |
 | DLNA TV                                                         | ✅    | ⬜    |
+| Another Plays, cast to and casting here                         | ⬜    | ⬜    |
 | A TV's speakers, for a window sent to it                        | ⬜    | —     |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅    | —     |
 | A monitor's HDMI output with no speakers, set to Never          | ✅    | —     |

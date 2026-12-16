@@ -18,6 +18,8 @@
 - In Music Mode, a blur of the cover fills the block behind it
 - The keys 1 to 9 seek to 10% to 90% of the file
 - ⌘1 to ⌘9 go to the blocks of the window in front, as they are read
+- Casting to another Plays, which plays the file as it is and says what its GPU decodes, its HDR, screen and speakers
+- Other Plays cast here once turned on in Settings → Plays on Plays, each cast in a window of its own, after a PIN the first time
 
 ## 🔧 Improvements
 
@@ -67,8 +69,10 @@
   - `block.playlist.ls`, `.window.toggle`, `.window.on`, `.window.off`, `.play`, `.move`, `.add`, `.add_urls`, `.remove`, `.reveal`, `.copy` and `.save`
   - `block.playback.seek_to_percent`, `window.playback.seek_to_percent` and `app.playback.seek_to_percent`
   - `block.focus.number`
-- New events: `block.video.deinterlace.on` and `.off`, `block.console.window.on` and `.off`, `block.playlist.changed`, `block.playlist.window.on` and `.off`
-- New settings: `upscaling`, `deinterlace`, `deblocking`, `icon_color`, `gapless`, `resume_in_playlists` and `seek_preview`
+  - `cast.receiving.toggle`, `.on` and `.off`
+- New events: `block.video.deinterlace.on` and `.off`, `block.console.window.on` and `.off`, `block.playlist.changed`, `block.playlist.window.on` and `.off`, `cast.receiving.on` and `.off`
+- New settings: `upscaling`, `deinterlace`, `deblocking`, `icon_color`, `gapless`, `resume_in_playlists`, `seek_preview`, `casting.receive`, `casting.receive_name` and `casting.look_with.Plays`
+- `cast.ls` lists other Plays, with what each can do
 - `tone_mapping` takes `auto` in place of `video`
 - `block.inspect` reports `upscaling`, `deinterlace`, `deblocking`, `subtitle_speed` and the console window
 - `block.ls` and `block.inspect` report `read`, a block's place as the blocks are read

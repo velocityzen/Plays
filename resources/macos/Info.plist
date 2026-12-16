@@ -41,6 +41,7 @@
 		<string>_googlecast._tcp</string>
 		<string>_airplay._tcp</string>
 		<string>_raop._tcp</string>
+		<string>_plays._tcp</string>
 	</array>
 
 	<!-- What Finder opens with Plays, and the formats macOS may not know,

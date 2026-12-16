@@ -46,11 +46,12 @@ flowchart TB
         link["Link<br/>a thread per casting block"]
     end
 
-    crates["Protocol crates<br/>crates/chromecast, dlna, airplay"]
+    receiving["Receiving<br/>src/receiving: casts from other Plays"]
+    crates["Protocol crates<br/>crates/chromecast, dlna, airplay, peers"]
     server["Stream server<br/>crates/stream-server"]
     ffmpeg[("FFmpeg, static<br/>build/ffmpeg-9.1")]
     speakers(["Output devices"])
-    devices(["TVs and speakers"])
+    devices(["TVs, speakers and other Plays"])
 
     app --> player_window
     app --> settings
@@ -80,12 +81,17 @@ flowchart TB
     crates -->|"play this URL"| devices
     devices -->|"HTTP"| server
     server --> ffmpeg
+    devices -->|"cast here"| crates
+    crates --> receiving
+    receiving -->|"a window for each cast"| player_window
 ```
 
 Every action, from a key, a menu, a button or the command line, runs an
 API command by name. Each open file or stream is a `Player`, owned by its
 block. A casting block's link thread drives the device through its
 protocol's crate, and the stream server serves the device the file.
+Another Plays casting here is heard by `peers` and played by receiving,
+each cast in a window of its own.
 
 Threads:
 
@@ -98,6 +104,8 @@ Threads:
 - Stream server, while it serves a device: one listening per address
   devices reach it at, one per HTTP connection, one per segment job
 - The socket: one listening, two per client (`src/api/socket`)
+- Receiving, while it is on: one listening, one per sender connected
+  (`crates/peers`)
 - Files: written in the background, on gpui's executor
 
 ## Playback
@@ -194,7 +202,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `player_window/` | A player window: its blocks, toolbar, grid, fitting, placing, sound |
 | `block/` | A block: what it plays and how it's drawn |
 | `media/` | The playback engine, framing and speeds; `decoder/`: its threads |
-| `cast/` | Casting blocks to TVs and speakers |
+| `cast/` | Casting blocks to TVs, speakers and other Plays |
+| `receiving/` | Letting other Plays cast here: the advert, pairing with a PIN, a window for each cast |
 | `palette/` | The command palette and Go to… |
 | `settings/` | Settings; `window/`: the Settings window |
 | `screens/` | Screens; `blackout/`: covering the others |
