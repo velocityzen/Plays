@@ -220,6 +220,39 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
     assert_eq!(port_of(&server), None, "with subtitles not served");
 }
 
+/// A stream asked for with a user name and password goes to a device
+/// that fetches streams itself through the server, so the device, and
+/// anyone listening on the LAN, never gets the password; one without goes
+/// to the device as it is.
+#[test]
+fn a_stream_with_a_password_is_cast_through_the_server_and_one_without_as_it_is() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let cast = |url: &str| {
+        let source = Source::Stream {
+            url: url.to_owned(),
+            live: false,
+        };
+        server
+            .add(CastRequest::new(source, Profile::default()), here)
+            .unwrap()
+    };
+    let url = crate::tests::streamed("clip.mp4");
+    let direct = cast(&url);
+    assert_eq!(direct.plan().delivery, Delivery::Direct);
+    assert_eq!(direct.url(), url);
+
+    let with = cast(&url.replacen("://", "://viewer:secret@", 1));
+    assert_ne!(with.plan().delivery, Delivery::Direct);
+    let told = with.url();
+    let port = port_of(&server).expect("served");
+    assert!(told.contains(&format!(":{port}/")), "{told}");
+    assert!(
+        !told.contains("secret") && !told.contains("viewer"),
+        "{told}"
+    );
+}
+
 /// A device no cast is for anymore is let go of: what's open from it
 /// closes at once, while another device's cast is served there.
 #[test]

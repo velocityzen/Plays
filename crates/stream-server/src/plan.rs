@@ -452,6 +452,15 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
     })
 }
 
+/// Whether `url` names a user, and maybe a password, before its host.
+fn names_a_user(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.contains('@')
+}
+
 /// The plan for the device to play the file, or fetch the stream, itself,
 /// where it takes `video` and `audio` as they are, and they're the streams
 /// it would play of it.
@@ -478,8 +487,11 @@ fn as_it_is(
         return None;
     }
     let delivery = match &request.source {
-        Source::Stream { .. }
+        // A password in the URL goes through the server instead: the
+        // device would be told it, over plain HTTP to AirPlay, and keep it.
+        Source::Stream { url, .. }
             if profile.fetches_urls
+                && !names_a_user(url)
                 && (profile.files.contains(&media.container)
                     || (media.container == crate::Container::Hls && profile.hls.is_some())) =>
         {

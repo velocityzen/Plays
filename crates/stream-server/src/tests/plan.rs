@@ -431,3 +431,24 @@ fn repackages_other_dolby_vision_as_before() {
         );
     }
 }
+
+#[test]
+fn a_url_names_a_user_where_one_is_before_its_host_alone() {
+    for named in [
+        "http://viewer:secret@radio.example/live",
+        "https://viewer@radio.example/live",
+        "rtsp://admin:1234@192.168.1.9:554/cam",
+        "http://:secret@radio.example/",
+    ] {
+        assert!(names_a_user(named), "{named}");
+    }
+    for unnamed in [
+        "http://radio.example/live",
+        "http://radio.example/by/me@home.mp3",
+        "http://radio.example/live?from=me@home",
+        "http://radio.example/live#me@home",
+        "not a url @ all",
+    ] {
+        assert!(!names_a_user(unnamed), "{unnamed}");
+    }
+}
