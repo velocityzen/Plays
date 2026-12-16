@@ -251,7 +251,8 @@ fn repackages_dolby_vision_as_it_is_where_hls_names_it() {
 /// HDR10 for a device that shows that, fitted to SDR for one that doesn't,
 /// and never copied as its base layer alone; where
 /// there's no encoder for it, it goes as its base layer, as a player
-/// without Dolby Vision shows it.
+/// without Dolby Vision shows it, to a device that shows that base layer,
+/// and to none other.
 #[test]
 fn composes_a_full_enhancement_layer_where_it_can() {
     use crate::testing::encodes_here;
@@ -264,29 +265,39 @@ fn composes_a_full_enhancement_layer_where_it_can() {
         hls: Some(Segments::Ts),
         ..Profile::default()
     };
-    for (profile, hdr, ten_bit) in [(apple_tv_4k(), Some(Hdr::Hdr10), true), (sdr, None, false)] {
+    // What each device is encoded as, tried in turn, with the HDR it then
+    // shows; and whether it shows the base layer alone.
+    let hdr10 = [
+        (VideoCodec::Hevc, true, Some(Hdr::Hdr10)),
+        (VideoCodec::H264, false, None),
+    ];
+    let sdr_only = [(VideoCodec::H264, false, None)];
+    for (profile, encodings, shows_base) in [
+        (apple_tv_4k(), &hdr10[..], true),
+        (sdr, &sdr_only[..], false),
+    ] {
         let request = CastRequest::new(Source::File("film.mkv".into()), profile.clone());
-        let planned = plan(&media, &request).unwrap();
-        let codec = if ten_bit {
-            VideoCodec::Hevc
-        } else {
-            VideoCodec::H264
-        };
-        if !encodes_here(codec, ten_bit) {
-            let copied = profile.hls == Some(Segments::Fmp4);
-            assert_eq!(
-                matches!(
-                    planned.video,
-                    Some(VideoPlan::Copy {
+        let planned = plan(&media, &request);
+        let encoded = (encodings.iter()).find(|&&(codec, ten_bit, _)| encodes_here(codec, ten_bit));
+        let Some(&(_, _, hdr)) = encoded else {
+            let base = matches!(
+                &planned,
+                Ok(Plan {
+                    video: Some(VideoPlan::Copy {
                         dolby_vision: false,
                         ..
-                    })
-                ),
-                copied,
+                    }),
+                    ..
+                })
+            );
+            let none = matches!(&planned, Err(Error::NoEncoder));
+            assert!(
+                if shows_base { base } else { none },
                 "{profile:?}: {planned:?}"
             );
             continue;
-        }
+        };
+        let planned = planned.unwrap();
         assert!(
             matches!(
                 planned.video,

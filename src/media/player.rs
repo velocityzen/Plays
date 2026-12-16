@@ -1939,6 +1939,20 @@ impl Player {
             self.preview.as_ref().map(Preview::activity),
         )
     }
+
+    /// Whether, paused where its file ends within the frames its decoder
+    /// queues, it has kept all it keeps there, for a test: its decoder has
+    /// queued every frame to the end, each kept as it's queued, and its
+    /// prefetching has done all there is around its playhead now. Neither
+    /// keeps another till it seeks or plays.
+    #[cfg(test)]
+    pub(crate) fn kept_all_to_the_end(&self) -> bool {
+        let around = self.around();
+        self.shared.eof()
+            && around.is_some()
+            && (self.prefetch.as_ref())
+                .is_some_and(|prefetch| prefetch.wanted() == around && prefetch.is_idle())
+    }
 }
 
 /// What benchmarks ask of a player.

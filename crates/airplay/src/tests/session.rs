@@ -111,7 +111,11 @@ fn an_answer_that_never_comes_is_given_up_on_in_time() {
     let asking = asking(set_up(&fake, &clock), 1);
     clock.until_waiting(2);
     clock.step(REPLY_TIMEOUT - Duration::from_nanos(1));
-    assert_eq!(clock.waiting(), 2, "short of its time, it waits on");
+    // The keepalive, its feedback due on the way, sends it and waits for
+    // the next.
+    assert!(fake.wait_for(|state| state.requests("POST", "/feedback").len() == 1));
+    clock.until_waiting(2);
+    assert!(!asking.is_finished(), "short of its time, it waits on");
     clock.step(Duration::from_nanos(1));
     let (given_up, control) = asking.join().unwrap();
     assert!(

@@ -23,12 +23,25 @@ fn run(cx: &mut VisualTestContext, invocation: Invocation) -> Result<Value, api:
     TestAppContext::update(cx, |cx| api::run(invocation, cx))
 }
 
-/// Paused at `time`, once a frame there is kept.
+/// Paused at `time`, once it has kept all it keeps there: its decoder has
+/// queued every frame from there to the end, which needs `time` near the
+/// end, and its prefetching has filled around it. A frame kept is not
+/// enough: the decoder still queues those after it, and prefetching
+/// around where it paused before goes on, each keeping frames.
 fn paused_at(window: PlayerWindowHandle, time: f64, cx: &mut VisualTestContext) {
     let seek = Invocation::new("block.playback.seek").with_args(json!({ "time": time }));
     run(cx, seek).unwrap();
-    let kept = cache(window, cx);
-    testing::wait_until(cx, |_| !kept.is_empty());
+    testing::wait_until(cx, |cx| {
+        testing::tick(window, cx);
+        window
+            .read_with(cx, |player_window, cx| {
+                player_window.players()[0]
+                    .read(cx)
+                    .player()
+                    .kept_all_to_the_end()
+            })
+            .unwrap()
+    });
 }
 
 #[gpui::test]
@@ -41,8 +54,11 @@ fn the_frames_a_paused_player_keeps_go_and_it_keeps_them_again(cx: &mut TestAppC
         .unwrap();
     testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     run(&mut cx, Invocation::new("block.playback.pause")).unwrap();
-    paused_at(window, 1.0, &mut cx);
+    // From here, the last 13 frames of the clip's two seconds: fewer than
+    // its decoder queues.
+    paused_at(window, 1.5, &mut cx);
     let kept = cache(window, &mut cx);
+    assert!(!kept.is_empty(), "kept while paused");
 
     assert_eq!(
         run(&mut cx, Invocation::new("app.caches.clear")),
@@ -52,7 +68,8 @@ fn the_frames_a_paused_player_keeps_go_and_it_keeps_them_again(cx: &mut TestAppC
     assert!(kept.is_empty(), "{} kept", kept.len());
     assert_eq!(kept.used(), 0);
     assert!(kept.takes(), "paused, it keeps frames still");
-    paused_at(window, 2.0, &mut cx);
+    paused_at(window, 1.8, &mut cx);
+    assert!(!kept.is_empty(), "kept again");
 }
 
 #[gpui::test]
