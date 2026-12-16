@@ -120,6 +120,74 @@ fn one_kept_past_its_time_is_closed_and_none_is_kept_when_it_reuses_none() {
     assert!(pool.take(&Key::new(&clip, 1)).is_none());
 }
 
+/// Wait till the closing thread of `pool` has done what was sent to it
+/// before.
+fn closer_done(pool: &'static Pool) {
+    let (done, wait) = mpsc::channel();
+    pool.closer().unwrap().send(Job::Mark(done)).unwrap();
+    wait.recv().unwrap();
+}
+
+#[test]
+fn the_closing_thread_waits_for_a_job_while_none_is_kept_and_else_till_the_first_is_due() {
+    let ttl = Duration::from_secs(10);
+    let since = Instant::now();
+    let now = since + Duration::from_secs(4);
+    assert_eq!(due_in(ttl, [], now), None, "none kept: no time to wait for");
+    let newer = since + Duration::from_secs(3);
+    assert_eq!(
+        due_in(ttl, [newer, since], now),
+        Some(Duration::from_secs(6)),
+        "the one kept longest"
+    );
+    assert_eq!(
+        due_in(ttl, [since], since + Duration::from_secs(11)),
+        Some(Duration::ZERO),
+        "one past its time: none"
+    );
+    assert_eq!(
+        due_in(Duration::MAX, [since], now),
+        None,
+        "kept for longer than the clock goes: never due"
+    );
+}
+
+#[test]
+fn the_closing_thread_closes_one_kept_once_due_with_nothing_else_sent_to_it() {
+    let pool = pool(Policy {
+        idle_ttl: Duration::ZERO,
+        ..Policy::POOLED
+    });
+    let clip = parameters(&clip());
+    let Some(decoder) = opened(pool, &clip) else {
+        return;
+    };
+    drop(decoder);
+    closer_done(pool);
+    assert_eq!(pool.counts(), (0, 0), "closed as soon as it was kept");
+    assert_eq!(pool.stats().expired, 1);
+
+    // Kept for an hour, it's kept; told to keep none for so long, the
+    // thread waiting the hour out closes it.
+    pool.set_policy(Policy {
+        idle_ttl: Duration::from_secs(3600),
+        ..Policy::POOLED
+    });
+    let Some(decoder) = opened(pool, &clip) else {
+        return;
+    };
+    drop(decoder);
+    closer_done(pool);
+    assert_eq!(pool.counts(), (0, 1), "kept till its time");
+    pool.set_policy(Policy {
+        idle_ttl: Duration::ZERO,
+        ..Policy::POOLED
+    });
+    closer_done(pool);
+    assert_eq!(pool.counts(), (0, 0), "closed once its time is shorter");
+    assert_eq!(pool.stats().expired, 2);
+}
+
 #[test]
 fn closed_apart_the_thread_letting_go_waits_for_nothing() {
     let pool = pool(Policy::CLOSE_APART);

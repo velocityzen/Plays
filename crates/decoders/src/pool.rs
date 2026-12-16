@@ -34,8 +34,6 @@ use crate::Hardware;
 /// about 730 frames of 4K. A pool for real would learn it from what its
 /// decoders decode.
 const CAPACITY: f64 = 6.0e9;
-/// How often the closing thread looks for decoders kept too long.
-const SWEEP: Duration = Duration::from_millis(100);
 /// How long a playing decoder counts as playing after its last packet.
 const PLAYING_FOR: Duration = Duration::from_millis(250);
 
@@ -214,6 +212,9 @@ enum Job {
     Close(ffmpeg::decoder::Video),
     /// Say when what was sent before is closed.
     Mark(Sender<()>),
+    /// Look again at when those kept are due: one was kept, or the time
+    /// they're kept for changed.
+    Look,
 }
 
 /// Decoders kept, and what's decoding. It's taken as `'static`, as its
@@ -281,6 +282,9 @@ impl Pool {
         };
         for idle in closed {
             self.close(idle.decoder, policy.close_apart, true);
+        }
+        if !self.state.lock().idle.is_empty() {
+            self.look();
         }
         self.admitted.notify_all();
     }
@@ -413,7 +417,14 @@ impl Pool {
             self.close(idle.decoder, policy.close_apart, true);
         }
         // The closing thread lets go of those kept too long.
-        let _ = self.closer();
+        self.look();
+    }
+
+    /// Have the closing thread look again at when those kept are due.
+    fn look(&'static self) {
+        if let Some(sender) = self.closer() {
+            let _ = sender.send(Job::Look);
+        }
     }
 
     /// Close `decoder`: on the closing thread if `apart`, else here, timed.
@@ -452,19 +463,37 @@ impl Pool {
         closing.clone()
     }
 
-    /// Close what's sent, and those kept past their time.
+    /// Close what's sent, and those kept past their time: waiting for
+    /// what's sent while none is kept, else till the first is due.
     fn run_closer(&'static self, receiver: Receiver<Job>) {
         loop {
-            match receiver.recv_timeout(SWEEP) {
+            let job = match self.due_in(Instant::now()) {
+                None => receiver
+                    .recv()
+                    .map_err(|mpsc::RecvError| RecvTimeoutError::Disconnected),
+                Some(wait) => receiver.recv_timeout(wait),
+            };
+            match job {
                 Ok(Job::Close(decoder)) => drop(decoder),
                 Ok(Job::Mark(done)) => {
                     let _ = done.send(());
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Job::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.expire(Instant::now());
         }
+    }
+
+    /// How long from `now` till the first decoder kept is past its time:
+    /// none while none is kept.
+    fn due_in(&self, now: Instant) -> Option<Duration> {
+        let state = self.state.lock();
+        due_in(
+            state.policy.idle_ttl,
+            state.idle.iter().map(|idle| idle.since),
+            now,
+        )
     }
 
     /// Close, here, those kept past their time at `now`.
@@ -650,6 +679,20 @@ impl Drop for Permit {
         self.pool.state.lock().background -= 1;
         self.pool.admitted.notify_one();
     }
+}
+
+/// How long from `now` till the first of those kept since `kept` is
+/// past `ttl`: none where none is kept, or none ever will be, so long is
+/// `ttl`; no time where one is past it.
+fn due_in(
+    ttl: Duration,
+    kept: impl IntoIterator<Item = Instant>,
+    now: Instant,
+) -> Option<Duration> {
+    kept.into_iter()
+        .filter_map(|since| since.checked_add(ttl))
+        .map(|due| due.saturating_duration_since(now))
+        .min()
 }
 
 #[cfg(test)]
