@@ -32,8 +32,8 @@ pub const COMMANDS: &[Spec] = &[
         "List the TVs and speakers that Plays found on the network to play on, by how Plays \
          reaches them.",
         Scope::App,
-        "{Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: the devices found for each \
-         protocol, in order of name. The shows field is video for a TV and sound for a speaker. A \
+        "{Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […]}: the devices found for \
+         each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A \
          protocol with no devices found is not there.",
         |_, _, cx| Ok(found(cx)),
     )

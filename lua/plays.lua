@@ -1352,7 +1352,7 @@ do
   ---**List Settings**
   ---
   ---List every setting with its key, its name in Settings, its pane, the kind of value it takes, and its value.
-  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default}], in the order that Settings shows them. The kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
+  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -1814,7 +1814,7 @@ do
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -3125,7 +3125,7 @@ do
   ---**List Devices**
   ---
   ---List the TVs and speakers that Plays found on the network to play on, by how Plays reaches them.
-  ---@return plays.cast.ls.Result? result {Chromecast: [{id, name, shows}], AirPlay: […], DLNA: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A protocol with no devices found is not there.
+  ---@return plays.cast.ls.Result? result {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A protocol with no devices found is not there.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -5408,7 +5408,7 @@ do
   ---**Inspect Block**
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -6762,6 +6762,8 @@ end
 ---@field crop any
 ---@field fit any
 ---@field upscaling any
+---@field deinterlace any
+---@field deblocking any
 ---@field tone_mapping any
 
 ---@class plays.block.inspect.Result.chapters
@@ -6794,6 +6796,8 @@ end
 ---@field buffering any
 ---@field volume any
 ---@field muted any
+---@field speed any
+---@field behind_live any
 ---@field looping any
 ---@field tracks plays.block.inspect.Result.tracks
 ---@field picked plays.block.inspect.Result.picked
@@ -6837,9 +6841,9 @@ end
 ---@field shows any
 
 ---@class plays.cast.ls.Result
----@field Chromecast plays.cast.ls.Result.Chromecast[]
----@field AirPlay plays.cast.ls.Result.Chromecast[]
----@field DLNA plays.cast.ls.Result.Chromecast[]
+---@field Chromecast? plays.cast.ls.Result.Chromecast[]
+---@field AirPlay? plays.cast.ls.Result.Chromecast[]
+---@field DLNA? plays.cast.ls.Result.Chromecast[]
 
 ---@class plays.output.ls.Result.outputs
 ---@field id any
@@ -6866,6 +6870,10 @@ end
 ---@field name any
 ---@field bounds plays.screen.ls.Item.bounds
 
+---@class plays.app.settings.ls.Item.choices
+---@field value any
+---@field label any
+
 ---@class plays.app.settings.ls.Item
 ---@field key any
 ---@field title any
@@ -6873,6 +6881,9 @@ end
 ---@field kind any
 ---@field value any
 ---@field default any
+---@field choices? plays.app.settings.ls.Item.choices[]
+---@field min? any
+---@field max? any
 
 ---@class plays.app.settings.keymap.Item
 ---@field command any

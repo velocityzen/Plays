@@ -10,7 +10,7 @@ use serde_json::json;
 use super::Kind;
 use crate::api::{self, Invocation, Source, Target};
 use crate::files;
-use crate::palette::lookup::tests::{Told, window};
+use crate::palette::lookup::tests::{Told, listed, listed_window, window};
 use crate::palette::palette::Palette;
 use crate::palette::palette_view::tests::{
     aimed_at, clear, open, open_palette, painted, painted_in, palette, press_and_wait, ran, read,
@@ -650,12 +650,12 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
 #[test]
 fn places_are_the_windows_their_blocks_the_files_in_the_folder_and_those_played() {
     let windows = json!([
-        {"id": "w1", "number": 1, "label": "", "blocks": 2},
-        {"id": "w2", "number": 2, "label": "Movies", "blocks": 0},
+        listed_window("w1", None, "Clip", 1, true, 2),
+        listed_window("w2", Some("Movies"), "Movies", 2, false, 0),
     ]);
     let blocks = json!([
-        {"id": "b1", "label": "", "title": "Clip", "front": true},
-        {"id": "b2", "label": "Mine", "title": "Other", "front": false},
+        listed("b1", None, "Clip", 1, 1, true),
+        listed("b2", Some("Mine"), "Other", 2, 2, false),
     ]);
     let mut told =
         Told::default()

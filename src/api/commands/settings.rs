@@ -48,8 +48,9 @@ pub const COMMANDS: &[Spec] = &[
         "List every setting with its key, its name in Settings, its pane, the kind of value it \
          takes, and its value.",
         Scope::App,
-        "[{key, title, pane, kind, value, default}], in the order that Settings shows them. The \
-         kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, \
+        "[{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in \
+         the order that Settings shows them. The kind is toggle, choice (with its choices), \
+         number (with its min and max), font, \
          folder, output, screens, keys or languages. A screens setting has a choice for each \
          screen, by its name: default, never or always. A languages setting is a list, by name or \
          code, and Plays keeps it by code.",

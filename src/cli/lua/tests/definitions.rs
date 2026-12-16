@@ -151,9 +151,14 @@ fn what_a_command_hands_back_is_typed_as_its_reference_sketches_it() {
     let devices = class_lines(&text, "plays.cast.ls.Result").join("\n");
     assert!(
         devices.contains(
-            "---@field AirPlay plays.cast.ls.Result.Chromecast[]\n---@field DLNA plays.cast.ls.Result.Chromecast[]"
+            "---@field AirPlay? plays.cast.ls.Result.Chromecast[]\n---@field DLNA? plays.cast.ls.Result.Chromecast[]"
         ),
-        "[…] as the field before: {devices}"
+        "[…] as the field before, each one that may not be there: {devices}"
+    );
+    let setting = class_lines(&text, "plays.app.settings.ls.Item").join("\n");
+    assert!(
+        setting.contains("---@field default any\n---@field choices? plays.app.settings.ls.Item.choices[]\n---@field min? any"),
+        "{setting}"
     );
     assert!(text.contains("---@return plays.block.ls.Item[]? result "));
     assert!(text.contains("---@return any? result The copied path or URL."));
@@ -177,35 +182,5 @@ fn every_sketch_a_command_hands_back_reads_and_names_commands_that_hand_back_ite
         };
         sketched.render(&shape.unwrap(), "x", None);
         assert_eq!(sketched.missing, Vec::<String>::new(), "{}", spec.id);
-    }
-}
-
-#[test]
-fn a_sketch_is_read_to_its_end_and_no_further() {
-    assert_eq!(
-        sketch("{a, b: [{c}] or null}: what it is."),
-        Some(Shape::Object {
-            like: None,
-            fields: vec![
-                ("a".to_owned(), Shape::Value),
-                (
-                    "b".to_owned(),
-                    Shape::Or(vec![
-                        Shape::List(Box::new(Shape::Object {
-                            like: None,
-                            fields: vec![("c".to_owned(), Shape::Value)]
-                        })),
-                        Shape::Null
-                    ])
-                ),
-            ]
-        })
-    );
-    assert_eq!(
-        sketch("[as block.ls]."),
-        Some(Shape::List(Box::new(Shape::As("block.ls".to_owned()))))
-    );
-    for text in ["The path.", "{a", "{a,}", "[", "{a: }", "{as}", "[…"] {
-        assert_eq!(sketch(text), None, "{text}");
     }
 }

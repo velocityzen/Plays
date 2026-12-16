@@ -42,23 +42,28 @@ pub const COMMANDS: &[Spec] = &[
         "Tell all about the block: what it plays, where it is, and how it is set to play.",
         Scope::Block,
         "{as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, \
-         volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, \
-         title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, \
-         subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or \
-         null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, tone_mapping}, \
+         volume, muted, speed, behind_live, looping, tracks: {video, audio, subtitles: [{number, \
+         label, language, title, codec, format, default, forced, hearing_impaired, file}]}, \
+         picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
+         subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, \
+         upscaling, deinterlace, deblocking, tone_mapping}, \
          chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
          output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, \
          stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, \
          and the duration is null for a live stream. The frame rate is in frames a second, or null \
          for sound alone. `buffering` tells whether the block waits for data to play from. It does \
          so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 \
-         to 100. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked \
+         to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. \
+         `behind_live` is how many seconds a live stream plays behind its live edge, and null for \
+         a file. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked \
          tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles \
          on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives \
          the frame rate that the subtitles were timed for, and the frame rate of the video. It is \
          null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is \
-         fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it, \
-         and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the \
+         fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. \
+         `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), \
+         `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as \
+         block.video.set_tone_mapping takes its curve. `output` is the \
          output of its own that the block plays through. `visible` lists the panels over its video \
          that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its \
          button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip \

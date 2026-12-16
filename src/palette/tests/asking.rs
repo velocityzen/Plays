@@ -3,7 +3,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use super::*;
-use crate::palette::lookup::tests::{Told, window};
+use crate::palette::lookup::tests::{Told, listed, window};
 
 #[test]
 fn go_to_reads_a_time_as_the_command_line_does() {
@@ -199,15 +199,86 @@ fn first(command: &str, args: Value, told: &mut Told) -> Option<Question> {
     next(api::find(command).unwrap(), &[], &args, &window("w1"), told)
 }
 
+/// A track, numbered `number` and labeled `label`, as `block.inspect`
+/// lists it.
+fn track(number: u64, label: &str) -> Value {
+    json!({
+        "number": number,
+        "label": label,
+        "language": null,
+        "title": null,
+        "codec": "h264",
+        "format": null,
+        "default": number == 1,
+        "forced": false,
+        "hearing_impaired": false,
+        "file": null,
+    })
+}
+
+/// What `block.inspect` hands back for a block that plays one.mkv, with
+/// its tracks `tracks` and those picked, `picked`.
+fn inspected(tracks: Value, picked: Value) -> Value {
+    json!({
+        "id": "b1",
+        "label": null,
+        "title": "one.mkv",
+        "file": "/m/one.mkv",
+        "url": null,
+        "playing": true,
+        "opened": true,
+        "error": null,
+        "number": 1,
+        "read": 1,
+        "front": true,
+        "window": "w1",
+        "window_title": "one.mkv",
+        "position": 0.0,
+        "duration": 60.0,
+        "frame_rate": 24.0,
+        "ended": false,
+        "buffering": false,
+        "volume": 100.0,
+        "muted": false,
+        "speed": 1.0,
+        "behind_live": null,
+        "looping": false,
+        "tracks": tracks,
+        "picked": picked,
+        "forced_subtitles": false,
+        "delays": {"audio": 0.0, "subtitles": 0.0},
+        "subtitle_speed": null,
+        "picture": {
+            "turns": 0,
+            "mirrored": false,
+            "aspect_ratio": null,
+            "crop": null,
+            "fit": "fit",
+            "upscaling": "auto",
+            "deinterlace": false,
+            "deblocking": "off",
+            "tone_mapping": "auto",
+        },
+        "chapter": null,
+        "chapters": [],
+        "casting": null,
+        "output": null,
+        "visible": [],
+        "skip": null,
+        "stays": false,
+    })
+}
+
 #[test]
 fn a_blocks_tracks_are_picked_from_what_its_window_says_off_first_for_subtitles() {
-    let block = json!({
-        "picked": {"subtitles": 2, "audio": 1},
-        "tracks": {
-            "subtitles": [{"number": 1, "label": "English"}, {"number": 2, "label": ""}],
-            "audio": [{"number": 1, "label": "Stereo"}],
-        },
-    });
+    let block = inspected(
+        json!({
+            "video": [],
+            "subtitles": [track(1, "English"), track(2, "")],
+            "audio": [track(1, "Stereo")],
+        }),
+        json!({"video": null, "subtitles": 2, "audio": 1}),
+    );
     let mut told = Told::default().query("block.inspect", Some("w1"), block);
     let question = first("block.subtitles.select_track", Value::Null, &mut told).unwrap();
     assert_eq!(question.prompt, "Subtitles");
@@ -296,9 +367,9 @@ fn every_argument_given_or_asked_is_all_it_takes() {
 fn a_file_in_its_playlist_is_picked_by_name_and_a_place_by_number() {
     let playlist = json!({
         "items": [
-            {"number": 1, "title": "one.mkv"},
-            {"number": 2, "title": ""},
-            {"number": 3, "title": "three.mkv"}
+            {"number": 1, "title": "one.mkv", "file": "/m/one.mkv", "url": null},
+            {"number": 2, "title": "", "file": null, "url": "https://example.com/two"},
+            {"number": 3, "title": "three.mkv", "file": "/m/three.mkv", "url": null}
         ],
         "playing": 3,
         "next": null
@@ -349,9 +420,9 @@ fn a_file_to_play_instead_is_picked_from_the_folder_and_given_whole() {
 #[test]
 fn a_block_is_picked_by_its_number_as_read_and_a_part_of_its_file_by_tenths() {
     let blocks = json!([
-        {"id": "b1", "label": null, "title": "One", "number": 1, "read": 1, "front": false},
-        {"id": "b2", "label": "Mine", "title": "Two", "number": 2, "read": 3, "front": true},
-        {"id": "b3", "label": null, "title": "Three", "number": 3, "read": 2, "front": false},
+        listed("b1", None, "One", 1, 1, false),
+        listed("b2", Some("Mine"), "Two", 2, 3, true),
+        listed("b3", None, "Three", 3, 2, false),
     ]);
     let mut told = Told::default().query("block.ls", Some("w1"), blocks);
     let question = first("block.focus.number", Value::Null, &mut told).unwrap();

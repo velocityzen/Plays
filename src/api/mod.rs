@@ -24,6 +24,7 @@ pub mod commands;
 mod error;
 pub mod events;
 mod registry;
+pub mod sketch;
 pub mod socket;
 mod target;
 
@@ -195,11 +196,37 @@ pub fn answer_later(answer: Task<Result<Value, Error>>, cx: &mut App) {
 /// Run `invocation` as `run` does, its answer later if the command says
 /// so (`answer_later`) and runs.
 pub fn run_answered(invocation: Invocation, cx: &mut App) -> Answer {
+    #[cfg(test)]
+    let spec = find(&invocation.command);
     let done = run_now(invocation, cx);
     match (done, later(cx)) {
-        (Ok(_), Some(later)) => Answer::Later(later),
+        (Ok(_), Some(later)) => {
+            #[cfg(test)]
+            let later = match spec {
+                Some(spec) => checked_later(spec, later, cx),
+                None => later,
+            };
+            Answer::Later(later)
+        }
         (done, _) => Answer::Now(done),
     }
+}
+
+/// `later`, the answer `spec` gives later, checked as its reference
+/// sketches it once it comes.
+#[cfg(test)]
+fn checked_later(
+    spec: &'static Spec,
+    later: Task<Result<Value, Error>>,
+    cx: &App,
+) -> Task<Result<Value, Error>> {
+    cx.spawn(async move |_| {
+        let answer = later.await;
+        if let Ok(value) = &answer {
+            sketch::check(spec, value);
+        }
+        answer
+    })
 }
 
 /// The answer later the command run last set, if it did.
@@ -235,6 +262,19 @@ fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     done
 }
 
+/// Check what `spec` handed back as it ran, as its reference sketches it,
+/// unless its answer comes later (`answer_later`), which is checked once
+/// it comes. Each test that runs a command checks it so.
+#[cfg(test)]
+fn checked(spec: &Spec, done: &Result<Value, Error>, cx: &App) {
+    let later = cx
+        .try_global::<Later>()
+        .is_some_and(|later| later.0.is_some());
+    if let (Ok(value), false) = (done, later) {
+        sketch::check(spec, value);
+    }
+}
+
 /// Run `spec`, checked, as `invocation` asks: in a new window, if it
 /// opens one and there's none to act on.
 fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
@@ -254,7 +294,7 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
         value: &args,
         source,
     };
-    match spec.run {
+    let done = match spec.run {
         registry::Run::App(run) => {
             run(cx);
             Ok(Value::Null)
@@ -286,7 +326,10 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
             run(args, &target::players(&target, spec.scope, cx)?, cx)
         }
         registry::Run::Custom(run) => run(args, &target, cx),
-    }
+    };
+    #[cfg(test)]
+    checked(spec, &done, cx);
+    done
 }
 
 /// Run `f` in `opened`, the window opened for it, else in the one
