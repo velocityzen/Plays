@@ -838,6 +838,13 @@ pub mod playlist {
     pub const MENU_WIDTH: Pixels = px(200.);
 }
 
+/// The window showing a PIN for another Plays to pair with this one.
+pub mod pin {
+    use gpui::{Pixels, Size, px, size};
+
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(320.), px(240.));
+}
+
 /// The About window.
 pub mod about {
     use gpui::{Pixels, Size, px, size};

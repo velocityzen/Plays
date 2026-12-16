@@ -86,6 +86,42 @@ fn takes_whether_the_seek_bar_previews_frames() {
 }
 
 #[test]
+fn takes_whether_other_plays_cast_here_and_the_name_they_see() {
+    let settings = Settings::default();
+    assert!(!settings.casting.receive, "off till it's turned on");
+    assert_eq!(settings.casting.receive_name, "");
+    let receive = find("casting.receive", &[]).unwrap();
+    assert!(
+        with(&settings, &receive, json!(true), &[])
+            .unwrap()
+            .casting
+            .receive
+    );
+    assert!(with(&settings, &receive, json!("yes"), &[]).is_err());
+
+    let name = find("casting.receive_name", &[]).unwrap();
+    let named = |value: Value| with(&settings, &name, value, &[]).map(|s| s.casting.receive_name);
+    assert_eq!(named(json!("  Den  ")).unwrap(), "Den", "trimmed");
+    assert_eq!(named(json!("")).unwrap(), "");
+    let longest = "é".repeat(MOST_IN_A_NAME / 2) + "x";
+    assert_eq!(named(json!(longest)).unwrap(), longest);
+    for refused in [
+        json!("é".repeat(MOST_IN_A_NAME / 2 + 1)),
+        json!("Den\nTwo"),
+        json!("Den\u{0}"),
+        json!(7),
+        Value::Null,
+    ] {
+        let why = named(refused.clone()).unwrap_err();
+        assert_eq!(
+            why,
+            "casting.receive_name is a name of 63 bytes at most, with no control characters, or \"\"",
+            "{refused}"
+        );
+    }
+}
+
+#[test]
 fn takes_whether_a_blur_of_the_cover_fills_a_sounds_block() {
     let settings = Settings::default();
     let field = find("music_mode.cover_background", &[]).unwrap();

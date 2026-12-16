@@ -1,0 +1,693 @@
+//! What one sender casts here (`peers::Connection`): the stream it loads
+//! plays in a new player window, in front, as it asks, and it's told what
+//! happens there. A second load plays in the same window, in place of the
+//! first. Stop closes the block, and its window once that's empty. The
+//! sender is told the cast is over as the block is closed here, or plays
+//! another file, or fails. The sender gone, the block pauses where it is,
+//! and its window stays.
+
+use std::path::{Path, PathBuf};
+
+use futures::StreamExt;
+use gpui::{App, AppContext, Context, Entity, EntityId, Subscription, WeakEntity};
+use peers::{Asked, Command, Connection, Event, Load, Pick, State, Status, Subtitles, Tells};
+use subtitles::captions::Kind;
+
+use crate::api::commands::window::opened;
+use crate::block::{Block, BlockEvent, PlayedAs};
+use crate::media::decoder;
+use crate::media::fitting::{Speed, speeds};
+use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
+use crate::media::hdr::ToneCurve;
+use crate::media::picture::Tone;
+use crate::media::tracks::TrackKind;
+use crate::media::{Orientation, Source};
+use crate::player_window::{Opening, PlayerWindowHandle};
+use crate::settings::Deblocking;
+
+/// What a command is refused with while nothing plays.
+const NOTHING: &str = "nothing plays";
+
+/// The largest subtitle file fetched, in bytes.
+const MOST_SUBTITLES: usize = 16 << 20;
+
+pub struct ReceivedCast {
+    /// The sender's name, as it says it.
+    name: String,
+    tells: Tells,
+    /// What it plays, once loaded.
+    playing: Option<Playing>,
+}
+
+/// The block playing what's cast here.
+struct Playing {
+    block: WeakEntity<Block>,
+    /// What it loaded, to tell another file from it.
+    source: Source,
+    /// What waits for the file to open.
+    waiting: Option<Waiting>,
+    /// The tracks the media picked as it opened: what `Pick::Default`
+    /// plays.
+    defaults: Option<(Option<usize>, Option<usize>)>,
+    /// Subtitles asked for that aren't listed yet.
+    subtitles: Option<Wanted>,
+    /// It was told the block played to the end, and it hasn't played on.
+    told_ended: bool,
+    _watching: [Subscription; 3],
+}
+
+/// What a load asks for once the file opens.
+struct Waiting {
+    start: f64,
+    autoplay: bool,
+    video: Pick,
+    audio: Pick,
+    subtitles: Option<Subtitles>,
+}
+
+/// Subtitles to show, as the block lists them.
+#[derive(Clone, Debug, PartialEq)]
+enum Wanted {
+    Stream {
+        index: usize,
+        forced: bool,
+    },
+    Captions {
+        video: usize,
+        kind: Kind,
+    },
+    /// The file fetched to `path`.
+    File {
+        path: PathBuf,
+        stream: usize,
+        forced: bool,
+        class: Option<String>,
+    },
+    /// The file at a URL, fetching.
+    Fetching,
+}
+
+impl ReceivedCast {
+    /// Do what `connection` asks, till it ends.
+    pub fn start(connection: Connection, cx: &mut App) {
+        log::info!(
+            "receiving: {} ({}) connected",
+            connection.name,
+            connection.version
+        );
+        let Connection {
+            name,
+            mut commands,
+            tells,
+            ..
+        } = connection;
+        let cast = cx.new(|_| Self {
+            name,
+            tells,
+            playing: None,
+        });
+        cx.spawn(async move |cx| {
+            while let Some(asked) = commands.next().await {
+                if cast.update(cx, |cast, cx| cast.asked(asked, cx)).is_err() {
+                    return;
+                }
+            }
+            cast.update(cx, |cast, cx| cast.sender_gone(cx)).ok();
+        })
+        .detach();
+    }
+
+    fn asked(&mut self, asked: Asked, cx: &mut Context<Self>) {
+        let answer = match asked.command.clone() {
+            Command::Status => return asked.status(self.status(cx)),
+            Command::Load(load) => self.load(load, cx),
+            Command::Stop => {
+                self.stop(cx);
+                Ok(())
+            }
+            Command::Play => self
+                .with_block(cx, |block, _| block.play())
+                .map(|()| self.played_on()),
+            Command::Pause => self.with_block(cx, |block, _| block.pause()),
+            Command::Seek { time } => self
+                .with_block(cx, |block, _| block.seek(time))
+                .map(|()| self.played_on()),
+            Command::Volume { volume, muted } => self.with_block(cx, |block, _| {
+                block.set_volume(volume);
+                block.set_muted(muted);
+            }),
+            Command::Changes(changes) => self.with_block(cx, |block, cx| {
+                let played = played_as(&changes, block);
+                block.play_as(played, cx);
+            }),
+            Command::Tracks { video, audio } => self.pick(video, audio, cx),
+            Command::Subtitles { subtitles } => match self.playing {
+                Some(_) => {
+                    self.show(subtitles, cx);
+                    Ok(())
+                }
+                None => Err(NOTHING.into()),
+            },
+        };
+        match answer {
+            Ok(()) => asked.done(),
+            Err(why) => asked.refuse(why),
+        }
+    }
+
+    /// Do `what` to the block playing, if one is.
+    fn with_block(
+        &self,
+        cx: &mut Context<Self>,
+        what: impl FnOnce(&mut Block, &mut Context<Block>),
+    ) -> Result<(), String> {
+        let block = self.block().ok_or(NOTHING)?;
+        block.update(cx, |block, cx| {
+            what(block, cx);
+            cx.notify();
+        });
+        Ok(())
+    }
+
+    /// Play `load` in a new window, in front, or in place of what plays.
+    /// Its URL is http or https, as `Command::checked` let it through.
+    fn load(&mut self, load: Load, cx: &mut Context<Self>) -> Result<(), String> {
+        let source = match Source::parse_url(&load.url) {
+            Ok(source @ Source::Url(_)) => source,
+            _ => return Err("only http and https URLs are played".into()),
+        };
+        // In place of what it played: in its window, if it's still open.
+        let window = self
+            .playing
+            .take()
+            .and_then(|playing| close_block(playing.block.entity_id(), false, cx));
+        let window = match window {
+            Some(window) => window,
+            None => opened(cx).map_err(|err| err.to_string())?,
+        };
+        let opening = Opening {
+            autoplay: Some(false),
+            ..Opening::default()
+        };
+        let made = window
+            .update(cx, |player_window, window, cx| {
+                window.activate_window();
+                player_window.open_as(vec![source.clone()], opening, cx)
+            })
+            .map_err(|_| "the window closed".to_owned())?;
+        let waiting = Waiting {
+            start: load.start,
+            autoplay: load.autoplay,
+            video: load.video,
+            audio: load.audio,
+            subtitles: load.subtitles.clone(),
+        };
+        let label = (!load.title.trim().is_empty()).then(|| load.title.clone());
+        let changes = load.changes.clone();
+        let (volume, muted) = (load.volume, load.muted);
+        cx.spawn(async move |this, cx| {
+            let Ok(ids) = made.await else {
+                return;
+            };
+            let Some(&id) = ids.first() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let Some(block) = window.read(cx).ok().and_then(|player_window| {
+                    player_window
+                        .players()
+                        .into_iter()
+                        .find(|block| block.read(cx).id() == id)
+                }) else {
+                    return;
+                };
+                block.update(cx, |block, cx| {
+                    block.set_label(label, cx);
+                    block.set_looping(false);
+                    block.set_volume(volume);
+                    block.set_muted(muted);
+                    let played = played_as(&changes, block);
+                    block.play_as(played, cx);
+                });
+                this.watch(block, source, waiting, cx);
+            })
+            .ok();
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Follow `block`, playing what was loaded.
+    fn watch(
+        &mut self,
+        block: Entity<Block>,
+        source: Source,
+        waiting: Waiting,
+        cx: &mut Context<Self>,
+    ) {
+        let watching = [
+            cx.observe(&block, |this, _, cx| this.block_changed(cx)),
+            cx.subscribe(&block, |this, _, event: &BlockEvent, cx| match event {
+                BlockEvent::Reopened(_) => this.over(Event::Replaced),
+                _ => this.block_changed(cx),
+            }),
+            cx.observe_release(&block, |this, _, _| {
+                if this.playing.take().is_some() {
+                    this.tells.tell(&Event::Stopped);
+                }
+            }),
+        ];
+        self.playing = Some(Playing {
+            block: block.downgrade(),
+            source,
+            waiting: Some(waiting),
+            defaults: None,
+            subtitles: None,
+            told_ended: false,
+            _watching: watching,
+        });
+        self.block_changed(cx);
+    }
+
+    fn block(&self) -> Option<Entity<Block>> {
+        self.playing.as_ref()?.block.upgrade()
+    }
+
+    /// See what the block does: once its file opens, do what waits for
+    /// it; tell the sender if it played to the end, plays something
+    /// else, or failed.
+    fn block_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(block) = self.block() else {
+            return;
+        };
+        let read = block.read(cx);
+        let player = read.player();
+        if let Some(why) = player.error() {
+            return self.over(Event::Failed(why));
+        }
+        let Some(playing) = &self.playing else {
+            return;
+        };
+        if player.source() != &playing.source {
+            return self.over(Event::Replaced);
+        }
+        let Some(info) = player.info() else {
+            return;
+        };
+        let defaults = (info.video_track, info.audio_track);
+        let played_out = player.has_played_out();
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        playing.defaults.get_or_insert(defaults);
+        if played_out && !playing.told_ended {
+            playing.told_ended = true;
+            self.tells.tell(&Event::Ended);
+        }
+        if let Some(waiting) = self.playing.as_mut().and_then(|p| p.waiting.take()) {
+            self.opened(waiting, &block, cx);
+        }
+        self.show_wanted(cx);
+    }
+
+    /// The file opened: pick its tracks and subtitles, go to where it
+    /// starts, and play if asked.
+    fn opened(&mut self, waiting: Waiting, block: &Entity<Block>, cx: &mut Context<Self>) {
+        if let Err(why) = self.pick(waiting.video, waiting.audio, cx) {
+            log::warn!("receiving: {why}");
+        }
+        self.show(waiting.subtitles, cx);
+        block.update(cx, |block, cx| {
+            if waiting.start > 0.0 {
+                block.seek(waiting.start);
+            }
+            if waiting.autoplay {
+                block.play();
+            }
+            cx.notify();
+        });
+    }
+
+    /// Play these streams.
+    fn pick(&mut self, video: Pick, audio: Pick, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(playing) = &mut self.playing else {
+            return Err(NOTHING.into());
+        };
+        let Some(block) = playing.block.upgrade() else {
+            return Err(NOTHING.into());
+        };
+        let Some(info) = block.read(cx).player().info() else {
+            // Picked as it opens.
+            if let Some(waiting) = &mut playing.waiting {
+                waiting.video = video;
+                waiting.audio = audio;
+            }
+            return Ok(());
+        };
+        let (default_video, default_audio) = playing
+            .defaults
+            .unwrap_or((info.video_track, info.audio_track));
+        let index = |kind: TrackKind, pick: Pick, default: Option<usize>| match pick {
+            Pick::Default => Ok(default),
+            Pick::Off => Ok(None),
+            Pick::Stream(index) => {
+                let index = index as usize;
+                info.tracks(kind)
+                    .any(|track| track.index == index)
+                    .then_some(Some(index))
+                    .ok_or_else(|| format!("there's no {kind:?} stream {index}").to_lowercase())
+            }
+        };
+        let video = index(TrackKind::Video, video, default_video)?;
+        let audio = index(TrackKind::Audio, audio, default_audio)?;
+        block.update(cx, |block, cx| {
+            if block
+                .player()
+                .info()
+                .is_some_and(|info| info.video_track != video)
+            {
+                block.select_track(TrackKind::Video, video, cx);
+            }
+            if block
+                .player()
+                .info()
+                .is_some_and(|info| info.audio_track != audio)
+            {
+                block.select_track(TrackKind::Audio, audio, cx);
+            }
+            cx.notify();
+        });
+        Ok(())
+    }
+
+    /// Show these subtitles, or none, once they're listed.
+    fn show(&mut self, subtitles: Option<Subtitles>, cx: &mut Context<Self>) {
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        if let Some(waiting) = &mut playing.waiting {
+            waiting.subtitles = subtitles;
+            return;
+        }
+        let wanted = match subtitles {
+            None => {
+                if let Some(block) = playing.block.upgrade() {
+                    block.update(cx, |block, cx| {
+                        block.select_track(TrackKind::Subtitle, None, cx);
+                        cx.notify();
+                    });
+                }
+                None
+            }
+            Some(Subtitles::Stream { index, forced }) => Some(Wanted::Stream {
+                index: index as usize,
+                forced,
+            }),
+            Some(Subtitles::Captions { video, cea708 }) => Some(Wanted::Captions {
+                video: video as usize,
+                kind: if cea708 { Kind::Cea708 } else { Kind::Cea608 },
+            }),
+            Some(Subtitles::File {
+                url,
+                stream,
+                forced,
+                class,
+            }) => {
+                self.fetch(url, stream as usize, forced, class, cx);
+                Some(Wanted::Fetching)
+            }
+        };
+        if let Some(playing) = &mut self.playing {
+            playing.subtitles = wanted;
+        }
+        self.show_wanted(cx);
+    }
+
+    /// Fetch the subtitle file at `url`, then add it to the block. Its URL
+    /// is http or https, as `Command::checked` let it through.
+    fn fetch(
+        &mut self,
+        url: String,
+        stream: usize,
+        forced: bool,
+        class: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let fetched = cx.background_spawn(async move {
+            let fetched = decoder::fetch_small(&url, MOST_SUBTITLES)
+                .map_err(|err| err.to_string())?
+                .ok_or("too large")?;
+            let path = kept_as(&url);
+            crate::files::write_whole(&path, &fetched.body).map_err(|err| err.to_string())?;
+            Ok::<_, String>(path)
+        });
+        cx.spawn(async move |this, cx| {
+            let path = match fetched.await {
+                Ok(path) => path,
+                Err(why) => {
+                    log::warn!("receiving: can't fetch subtitles: {why}");
+                    return;
+                }
+            };
+            this.update(cx, |this, cx| {
+                let Some(playing) = &mut this.playing else {
+                    return;
+                };
+                // Unless others were asked for meanwhile.
+                if playing.subtitles != Some(Wanted::Fetching) {
+                    return;
+                }
+                playing.subtitles = Some(Wanted::File {
+                    path: path.clone(),
+                    stream,
+                    forced,
+                    class,
+                });
+                if let Some(block) = playing.block.upgrade() {
+                    block.update(cx, |block, cx| {
+                        block.add_file(path, TrackKind::Subtitle, cx)
+                    });
+                }
+                this.show_wanted(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show the subtitles asked for, if they're listed now.
+    fn show_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        let Some(wanted) = &playing.subtitles else {
+            return;
+        };
+        let Some(block) = playing.block.upgrade() else {
+            return;
+        };
+        let Some(info) = block.read(cx).player().info() else {
+            return;
+        };
+        let (index, forced) = {
+            let mut tracks = info.tracks(TrackKind::Subtitle);
+            let found = match wanted {
+                Wanted::Stream { index, forced } => tracks
+                    .find(|track| track.index == *index && track.file.is_none())
+                    .map(|track| (track.index, *forced)),
+                Wanted::Captions { video, kind } => tracks
+                    .find(|track| track.captions == Some((*video, *kind)))
+                    .map(|track| (track.index, false)),
+                Wanted::File {
+                    path,
+                    stream,
+                    forced,
+                    class,
+                } => tracks
+                    .find(|track| {
+                        track
+                            .file
+                            .as_ref()
+                            .is_some_and(|file| file.path == *path && file.stream == *stream)
+                            && (class.is_none() || track.class == *class)
+                    })
+                    .map(|track| (track.index, *forced)),
+                Wanted::Fetching => None,
+            };
+            match found {
+                Some(found) => found,
+                None => return,
+            }
+        };
+        playing.subtitles = None;
+        block.update(cx, |block, cx| {
+            if info.subtitle_track != Some(index) {
+                block.select_track(TrackKind::Subtitle, Some(index), cx);
+            }
+            block.show_forced(forced, cx);
+            cx.notify();
+        });
+    }
+
+    /// Where it is, and what it does.
+    fn status(&mut self, cx: &mut Context<Self>) -> Status {
+        self.block_changed(cx);
+        let Some(block) = self.block() else {
+            return Status {
+                state: State::Ended,
+                position: 0.0,
+                duration: None,
+            };
+        };
+        let block = block.read(cx);
+        let player = block.player();
+        // Paused, it waits for nothing, though it may not have the frames
+        // it's at yet.
+        let state = if player.has_played_out() {
+            State::Ended
+        } else if player.info().is_none() {
+            State::Buffering
+        } else if !block.is_playing() {
+            State::Paused
+        } else if player.is_buffering() {
+            State::Buffering
+        } else {
+            State::Playing
+        };
+        Status {
+            state,
+            position: block.position(),
+            duration: block.duration(),
+        }
+    }
+
+    /// Played on, so its end is told again.
+    fn played_on(&mut self) {
+        if let Some(playing) = &mut self.playing {
+            playing.told_ended = false;
+        }
+    }
+
+    /// Stop playing: the block closes, and its window once it's empty.
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Some(playing) = self.playing.take() {
+            close_block(playing.block.entity_id(), true, cx);
+        }
+    }
+
+    /// The cast is over, as `event` tells the sender; the block stays.
+    fn over(&mut self, event: Event) {
+        if self.playing.take().is_some() {
+            log::info!("receiving: the cast from {} is over: {event:?}", self.name);
+            self.tells.tell(&event);
+        }
+    }
+
+    /// The sender went: what it cast pauses where it is.
+    fn sender_gone(&mut self, cx: &mut Context<Self>) {
+        log::info!("receiving: {} went", self.name);
+        if let Some(block) = self.playing.take().and_then(|p| p.block.upgrade()) {
+            block.update(cx, |block, cx| {
+                block.pause();
+                cx.notify();
+            });
+        }
+    }
+}
+
+/// How `changes` say to play, as the block takes them: what they leave to
+/// the receiver as `block` plays now.
+fn played_as(changes: &peers::Changes, block: &Block) -> PlayedAs {
+    let among = |value: Option<f64>, ratios: &[Ratio]| {
+        let value = value?;
+        ratios
+            .iter()
+            .copied()
+            .find(|ratio| (f64::from(ratio.value) - value).abs() < 1e-3)
+    };
+    let tone = if changes.own_curves {
+        Tone::Auto
+    } else {
+        ToneCurve::from_key(&changes.tone_curve).map_or(block.tone(), Tone::Curve)
+    };
+    let subtitle_speed = speeds()
+        .into_iter()
+        .find(|speed| (speed.ratio() - changes.subtitle_speed).abs() < 1e-6)
+        .unwrap_or(Speed::AsTimed);
+    PlayedAs {
+        picture: Adjustments {
+            orientation: Orientation::new(i32::from(changes.turns), changes.mirrored),
+            aspect: among(changes.aspect, &ASPECT_RATIOS),
+            crop: among(changes.crop, &CROPS),
+        },
+        audio_delay: changes.audio_delay,
+        subtitle_delay: changes.subtitle_delay,
+        subtitle_speed,
+        tone,
+        deinterlace: changes.deinterlace,
+        deblocking: Deblocking::from_key(&changes.deblock).unwrap_or(block.deblocking()),
+    }
+}
+
+/// Where the subtitle file at `url` is kept: in the temp folder, by the
+/// name it ends in, of letters, digits, dots, dashes and underscores.
+fn kept_as(url: &str) -> PathBuf {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let name: String = path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .take(64)
+        .collect();
+    let name = match name.trim_start_matches('.') {
+        "" => "subtitles.srt".to_owned(),
+        name => name.to_owned(),
+    };
+    let folder = std::env::temp_dir()
+        .join("plays-received")
+        .join(format!("{:016x}", rand_id()));
+    Path::new(&folder).join(name)
+}
+
+/// A number for a folder of its own.
+fn rand_id() -> u64 {
+    use std::hash::{BuildHasher, RandomState};
+    RandomState::new().hash_one(std::time::SystemTime::now())
+}
+
+/// Close the block `id`, in whatever window holds it, and the window if
+/// that leaves it empty and `window_too`: the window it was in, if that's
+/// still open.
+fn close_block(id: EntityId, window_too: bool, cx: &mut App) -> Option<PlayerWindowHandle> {
+    let window = cx
+        .windows()
+        .into_iter()
+        .filter_map(PlayerWindowHandle::of)
+        .find(|window| {
+            window.read(cx).is_ok_and(|player_window| {
+                player_window
+                    .players()
+                    .iter()
+                    .any(|block| block.entity_id() == id)
+            })
+        })?;
+    let empty = window
+        .update(cx, |player_window, _, cx| {
+            player_window.close(id, cx);
+            player_window.players().is_empty()
+        })
+        .ok()?;
+    if empty && window_too {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+        return None;
+    }
+    Some(window)
+}
+
+#[cfg(test)]
+#[path = "tests/received.rs"]
+mod tests;

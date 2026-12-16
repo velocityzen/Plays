@@ -16,6 +16,7 @@ mod palette;
 mod pip;
 mod player_window;
 mod progress;
+mod receiving;
 mod recents;
 mod screens;
 mod settings;

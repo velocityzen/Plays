@@ -708,6 +708,12 @@ pub struct CastingSettings {
     /// re-encoded, and where the device can't show them as Plays does: ASS
     /// and SSA subtitles, and any sent to a DLNA TV.
     pub draw_text_subtitles: bool,
+    /// Other Plays on the network can cast here: this one advertises itself
+    /// and listens for them. Off, as listening has macOS ask whether Plays
+    /// may use the network first.
+    pub receive: bool,
+    /// What other Plays show this one as; empty for this computer's name.
+    pub receive_name: String,
 }
 
 impl CastingSettings {

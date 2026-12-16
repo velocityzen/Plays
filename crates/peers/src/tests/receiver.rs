@@ -205,6 +205,20 @@ fn one_sender_pairs_at_a_time() {
 }
 
 #[test]
+fn a_pairing_turned_down_ends_and_the_next_shows_another_pin() {
+    let fake = Fake::start();
+    assert!(!fake.receiver().refuse_pairing(), "none to turn down");
+    let refused = pair(&fake.addresses()).unwrap();
+    let pin = fake.pin();
+    assert!(fake.receiver().refuse_pairing());
+    fake.wait_until(|played| played.pin.is_none());
+    assert!(refused.finish(&pin).is_err());
+    assert!(fake.receiver().paired().is_empty());
+    paired_with(&fake);
+    assert_eq!(fake.receiver().paired().len(), 1);
+}
+
+#[test]
 fn a_sender_not_paired_gets_only_pairing() {
     let identity = crate::identity([9; 32]);
     let stranger = pairing::Paired {

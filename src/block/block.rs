@@ -66,6 +66,8 @@ pub(super) mod playback;
 pub(super) mod playlist_editing;
 #[path = "playlist_window.rs"]
 pub(super) mod playlist_window;
+#[path = "received.rs"]
+pub(super) mod received;
 #[path = "screenshot.rs"]
 pub mod screenshot;
 #[path = "skip.rs"]
@@ -110,6 +112,8 @@ struct Told {
     chapter: Option<usize>,
     /// The device it casts to.
     casting: Option<Device>,
+    /// Whether it played through to its end and stopped.
+    played_out: bool,
 }
 
 pub struct Block {
@@ -764,25 +768,31 @@ impl Block {
 
     /// Tell whoever draws it (`BlockEvent::Changed`) if what the menus show
     /// of it changed by itself since it last told: what its file holds, as
-    /// it opens or its tracks are picked, the chapter it's in, or the device
-    /// it casts to, as a cast starts or ends.
+    /// it opens or its tracks are picked, the chapter it's in, the device
+    /// it casts to, as a cast starts or ends, or that it played to its end.
     fn tell_changes(&mut self, cx: &mut Context<Self>) {
         let info = self.playback.local().info();
         let chapter =
             (info.as_ref()).and_then(|info| chapters::at(&info.chapters, self.position()));
         let casting = self.casting();
+        let played_out = self.playback.played_out();
         let told = &self.told;
         let same_info = match (&told.info, &info) {
             (Some(told), Some(now)) => Arc::ptr_eq(told, now),
             (told, now) => told.is_none() && now.is_none(),
         };
-        if same_info && told.chapter == chapter && told.casting.as_ref() == casting {
+        if same_info
+            && told.chapter == chapter
+            && told.casting.as_ref() == casting
+            && told.played_out == played_out
+        {
             return;
         }
         self.told = Told {
             casting: casting.cloned(),
             info,
             chapter,
+            played_out,
         };
         cx.emit(BlockEvent::Changed);
     }

@@ -30,6 +30,7 @@ use super::target::{
 };
 use crate::hooks::{Unhooked, changed};
 use crate::media::decoder::pool;
+use crate::media::framing;
 use crate::media::hdr::ToneMapping;
 use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
@@ -75,6 +76,9 @@ pub struct Changes {
     pub subtitle_speed: f64,
     /// What is done to the picture, where the video can be re-encoded.
     pub adjustments: Option<Adjustments>,
+    /// What the viewer changed about the picture, after the media's own
+    /// turns: for a device that plays the media as it is, another Plays.
+    pub picture: framing::Adjustments,
     /// How HDR is fitted to SDR, where it's re-encoded so: by the video's
     /// own curves, where it gives them and this says (Dolby Vision's for
     /// each shot, else HDR10+'s for each scene), else by one of Plays'.
@@ -92,6 +96,7 @@ impl Default for Changes {
             subtitle_delay: 0.0,
             subtitle_speed: 1.0,
             adjustments: None,
+            picture: framing::Adjustments::default(),
             tone: ToneMapping::default(),
             filters: Filters::default(),
         }

@@ -4345,6 +4345,33 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 - Returns: nothing.
 - Events: none.
 
+#### Let Other Plays Cast Here/Stop
+
+`cast.receiving.toggle`: Let other Plays on the network cast here, or stop. Each cast opens in a window of its own. Settings → Casting does the same.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged), [`cast.receiving.on`](#castreceivingon), [`cast.receiving.off`](#castreceivingoff).
+
+#### Let Other Plays Cast Here
+
+`cast.receiving.on`: Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → Casting does the same.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged), [`cast.receiving.on`](#castreceivingon).
+
+#### Stop Letting Other Plays Cast Here
+
+`cast.receiving.off`: Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Casting does the same.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged), [`cast.receiving.off`](#castreceivingoff).
+
 ### Casting events
 
 #### cast.devices_changed
@@ -4375,6 +4402,22 @@ A block stopped playing on a TV or speaker.
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `device`: The device that the block played on, with its id, kind and name.
 - Caused by: [`cast.stop`](#play-here), or the device stopping or leaving the network.
+
+#### cast.receiving.on
+
+Other Plays on the network began to be let cast here.
+
+- Heard by listeners to the events of the app.
+- Payload: none.
+- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Casting, importing a settings file, or resetting every setting.
+
+#### cast.receiving.off
+
+Other Plays on the network stopped being let cast here.
+
+- Heard by listeners to the events of the app.
+- Payload: none.
+- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Casting, importing a settings file, or resetting every setting.
 
 ## Audio output
 
@@ -4464,7 +4507,7 @@ The sound of the app now goes somewhere else.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
+- Returns: [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys, languages or name. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
 - Events: none.
 
 #### Get Setting
@@ -4534,7 +4577,7 @@ Settings changed.
 - Heard by listeners to the events of the app.
 - Payload:
   - `keys`: The keys of the settings that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 

@@ -32,8 +32,9 @@ mod tracks;
 mod tracks_view;
 mod visualizer;
 
-pub use block::Block;
+pub use block::received::PlayedAs;
 pub use block::screenshot;
+pub use block::{Block, BlockEvent};
 use block::{cast, console, console_window, osd, playlist_editing, playlist_window, skip};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 #[cfg(test)]

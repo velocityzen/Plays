@@ -342,6 +342,19 @@ fn a_settings_value_is_picked_as_settings_offers_it_or_typed_as_it_takes_it() {
     assert_eq!(read(" 80 "), Ok(json!(80.0)));
     assert_eq!(read("101"), Err("Type a number from 50 to 100".to_owned()));
 
+    let name = first(
+        "app.settings.set",
+        json!({"key": "casting.receive_name"}),
+        &mut told,
+    )
+    .unwrap();
+    assert_eq!(name.prompt, "A name; none for this computer's");
+    let Ask::Type(read) = name.ask else {
+        panic!("a name is typed");
+    };
+    assert_eq!(read(" Den "), Ok(json!("Den")));
+    assert_eq!(read(""), Ok(json!("")), "none: this computer's");
+
     let keys = chosen(first("app.settings.reset", Value::Null, &mut told).unwrap());
     let set = chosen(first("app.settings.set", Value::Null, &mut told).unwrap());
     assert!(

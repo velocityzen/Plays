@@ -192,6 +192,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "cast.devices_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.devices_changed?, string?
 ---@overload fun(event: "cast.started", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.started?, string?
 ---@overload fun(event: "cast.ended", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.ended?, string?
+---@overload fun(event: "cast.receiving.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.receiving.on?, string?
+---@overload fun(event: "cast.receiving.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.receiving.off?, string?
 ---@overload fun(event: "output.devices_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.output.devices_changed?, string?
 ---@overload fun(event: "output.route_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.output.route_changed?, string?
 ---@overload fun(event: "app.settings.changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.app.settings.changed?, string?
@@ -292,6 +294,8 @@ function plays.mark() end
 ---@overload fun(event: "cast.devices_changed", handler: fun(ctx: plays.Context, event: plays.Event.cast.devices_changed))
 ---@overload fun(event: "cast.started", handler: fun(ctx: plays.Context, event: plays.Event.cast.started))
 ---@overload fun(event: "cast.ended", handler: fun(ctx: plays.Context, event: plays.Event.cast.ended))
+---@overload fun(event: "cast.receiving.on", handler: fun(ctx: plays.Context, event: plays.Event.cast.receiving.on))
+---@overload fun(event: "cast.receiving.off", handler: fun(ctx: plays.Context, event: plays.Event.cast.receiving.off))
 ---@overload fun(event: "output.devices_changed", handler: fun(ctx: plays.Context, event: plays.Event.output.devices_changed))
 ---@overload fun(event: "output.route_changed", handler: fun(ctx: plays.Context, event: plays.Event.output.route_changed))
 ---@overload fun(event: "app.settings.changed", handler: fun(ctx: plays.Context, event: plays.Event.app.settings.changed))
@@ -748,6 +752,9 @@ function plays.exec.start(argv, options) end
 ---| "cast.stop" # Play Here
 ---| "cast.pair" # Pair and Play On
 ---| "cast.trust" # Trust and Play On
+---| "cast.receiving.toggle" # Let Other Plays Cast Here/Stop
+---| "cast.receiving.on" # Let Other Plays Cast Here
+---| "cast.receiving.off" # Stop Letting Other Plays Cast Here
 ---| "output.ls" # List Outputs
 ---| "output.set_device" # Output Device
 ---| "output.set_block_device" # Block Output Device
@@ -849,6 +856,8 @@ function plays.exec.start(argv, options) end
 ---| "cast.devices_changed" # TVs or speakers to cast to appeared on the network, or left it.
 ---| "cast.started" # A block started to play on a TV or speaker.
 ---| "cast.ended" # A block stopped playing on a TV or speaker.
+---| "cast.receiving.on" # Other Plays on the network began to be let cast here.
+---| "cast.receiving.off" # Other Plays on the network stopped being let cast here.
 ---| "output.devices_changed" # Outputs were connected or disconnected.
 ---| "output.route_changed" # The sound of the app now goes somewhere else.
 ---| "app.settings.changed" # Settings changed.
@@ -1353,7 +1362,7 @@ do
   ---**List Settings**
   ---
   ---List every setting with its key, its name in Settings, its pane, the kind of value it takes, and its value.
-  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
+  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys, languages or name. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -3121,6 +3130,7 @@ end
 
 do
   ---@class plays.cast
+  ---@field receiving plays.cast.receiving
   local node = {}
 
   ---**List Devices**
@@ -3161,6 +3171,32 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.trust(args) end
+end
+
+do
+  ---@class plays.cast.receiving
+  local node = {}
+
+  ---**Let Other Plays Cast Here/Stop**
+  ---
+  ---Let other Plays on the network cast here, or stop. Each cast opens in a window of its own. Settings → Casting does the same.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Let Other Plays Cast Here**
+  ---
+  ---Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → Casting does the same.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Letting Other Plays Cast Here**
+  ---
+  ---Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Casting does the same.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do
@@ -7800,6 +7836,12 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 ---@field device any The device that the block played on, with its id, kind and name.
+
+---Other Plays on the network began to be let cast here.
+---@class plays.Event.cast.receiving.on
+
+---Other Plays on the network stopped being let cast here.
+---@class plays.Event.cast.receiving.off
 
 ---Outputs were connected or disconnected.
 ---@class plays.Event.output.devices_changed

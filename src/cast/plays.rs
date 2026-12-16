@@ -423,23 +423,18 @@ fn subtitles(subtitles: &PlayedSubtitles) -> peers::Subtitles {
 }
 
 /// What the block does to what it plays, as another Plays is told to do
-/// it: but the gamma, which is its own.
+/// it: but the gamma, which is its own. It plays the media as it is, so
+/// it's told the viewer's turns, which it adds to the media's own.
 fn changes(changes: &Changes) -> peers::Changes {
-    let adjustments = changes.adjustments.unwrap_or(stream_server::Adjustments {
-        turns: 0,
-        mirrored: false,
-        aspect: None,
-        crop: None,
-        gamma: 1.0,
-    });
+    let picture = changes.picture;
     peers::Changes {
         audio_delay: changes.audio_delay,
         subtitle_delay: changes.subtitle_delay,
         subtitle_speed: changes.subtitle_speed,
-        turns: adjustments.turns,
-        mirrored: adjustments.mirrored,
-        aspect: adjustments.aspect,
-        crop: adjustments.crop,
+        turns: picture.orientation.clockwise_turns(),
+        mirrored: picture.orientation.is_mirrored(),
+        aspect: picture.aspect.map(|ratio| f64::from(ratio.value)),
+        crop: picture.crop.map(|ratio| f64::from(ratio.value)),
         own_curves: changes.tone.own,
         tone_curve: changes.tone.curve.key().to_owned(),
         deinterlace: changes.filters.deinterlace,

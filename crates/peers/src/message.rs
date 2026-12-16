@@ -79,7 +79,8 @@ pub struct Changes {
     pub subtitle_delay: f64,
     /// What the subtitles' times are multiplied by, before their delay.
     pub subtitle_speed: f64,
-    /// Quarter turns clockwise, 0 to 3, after mirroring.
+    /// Quarter turns clockwise, 0 to 3, after mirroring: the viewer's,
+    /// after the media's own.
     pub turns: u8,
     /// Mirrored left to right, before it's turned.
     pub mirrored: bool,

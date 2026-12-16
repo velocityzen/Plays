@@ -527,7 +527,12 @@ fn settings_changed(cx: &mut App) {
             kinds,
         )
     });
-    for kind in panels.into_iter().chain(floats) {
+    let receiving = seen::switched(
+        old.casting.receive,
+        settings.casting.receive,
+        ["cast.receiving.on", "cast.receiving.off"],
+    );
+    for kind in panels.into_iter().chain(floats).chain(receiving) {
         tell(&Event::app(kind, json!({})), cx);
     }
     let commands: Vec<&str> = hotkeys::commands()

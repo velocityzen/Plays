@@ -234,6 +234,7 @@ impl Block {
             subtitle_speed: player.subtitle_speed().ratio(),
             adjustments: info
                 .and_then(|info| picture_adjustments(&self.adjustments, info, settings)),
+            picture: self.adjustments,
             tone: self.tone_mapping(),
             filters: self.filters(),
         }

@@ -130,9 +130,11 @@ encoding_rs = { workspace = true }
 dlna = { path = "crates/dlna" }
 chromecast = { path = "crates/chromecast" }
 airplay = { path = "crates/airplay" }
-# Other Plays, cast to; and what pairing with them leaves, kept.
+# Other Plays, cast to and cast from; what pairing with them leaves,
+# kept; and this one advertised, while it lets them cast here.
 peers = { workspace = true }
 pairing = { workspace = true }
+network = { workspace = true, features = ["mdns"] }
 # Where AirPlay pairings' keys are kept: the system's keychain.
 keychain = { workspace = true }
 # Plays updating itself: the signed feed, deltas, and swapping one in.

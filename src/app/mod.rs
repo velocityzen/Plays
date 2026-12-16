@@ -43,6 +43,7 @@ use crate::media::{Source, picture};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
+use crate::receiving::{self, Advertise, Receiving};
 use crate::screens::{self, blackout};
 use crate::settings::Settings;
 use crate::ui::fade::Fades;
@@ -59,7 +60,13 @@ pub fn run(
     listener: Option<api::socket::Listener>,
 ) {
     cx.set_global(Folder::app());
-    set_up(cx, settings, AudioEngine::start, cast::protocols);
+    set_up(
+        cx,
+        settings,
+        AudioEngine::start,
+        cast::protocols,
+        receiving::on_the_network,
+    );
     awake::watch(cx);
     crate::media::pressure::watch();
     icon::follow(cx);
@@ -130,13 +137,15 @@ pub fn reopened(cx: &mut App) {
 }
 
 /// What every window needs: `settings`, the audio engine, which `audio`
-/// starts, casting with `protocols` (those Settings have on), the UI font
-/// and colors, and the commands, their keys and the menus.
+/// starts, casting with `protocols` (those Settings have on), receiving
+/// casts as Settings say, advertised by `advertise`, the UI font and
+/// colors, and the commands, their keys and the menus.
 fn set_up(
     cx: &mut App,
     settings: Settings,
     audio: fn(&mut App),
     protocols: fn(Known) -> Vec<Looker>,
+    advertise: fn() -> Advertise,
 ) {
     let [sdr_gamma, hdr_gamma] = settings.gamma();
     picture::set_gamma(sdr_gamma, hdr_gamma);
@@ -162,6 +171,9 @@ fn set_up(
     };
     cx.set_global(Casting::new(protocols(known)));
     Casting::watch(cx);
+    let keys = cast::pairings::system_keys(cast::plays_pairings::SERVICE);
+    let kept = receiving::Kept::load(&folder, keys).saved_by(files::Saver::of(cx));
+    Receiving::set_up(kept, advertise(), cx);
     let font = pick_ui_font(cx);
     cx.set_global(UiFont(font.clone()));
     crate::block::CastTypesetter::set(font, cx);
@@ -204,9 +216,13 @@ pub fn set_up_for_tests(cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
         cx.set_global(MenuBar(true));
     }
-    set_up(cx, Settings::default(), AudioEngine::start_silent, |_| {
-        Vec::new()
-    });
+    set_up(
+        cx,
+        Settings::default(),
+        AudioEngine::start_silent,
+        |_| Vec::new(),
+        receiving::nowhere,
+    );
     // Shown and hidden at once, but in tests of fading, which set them.
     Fades::NONE.set(cx);
 }

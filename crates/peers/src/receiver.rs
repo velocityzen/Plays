@@ -242,6 +242,19 @@ impl Receiver {
         }
         forgot
     }
+
+    /// End the pairing that shows a PIN now, as the user turned it down:
+    /// its sender's connection ends, and the PIN is shown no more
+    /// (`Incoming::PinDone`). Whether one did.
+    pub fn refuse_pairing(&self) -> bool {
+        let Some(number) = *lock(&self.shared.pairing) else {
+            return false;
+        };
+        if let Some(live) = lock(&self.shared.connections).get(&number) {
+            let _ = live.stream.shutdown(Shutdown::Both);
+        }
+        true
+    }
 }
 
 impl Drop for Receiver {

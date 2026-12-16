@@ -8,6 +8,8 @@ use super::*;
 use crate::cast::link::{Link, Phase, Request};
 use crate::cast::target::Shows;
 use crate::files::Folder;
+use crate::media::Orientation;
+use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS};
 use crate::media::tests::http;
 use crate::testing::{fixture, wait_until};
 
@@ -290,13 +292,11 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
     let delayed = Changes {
         audio_delay: 0.25,
         subtitle_delay: -1.0,
-        adjustments: Some(stream_server::Adjustments {
-            turns: 1,
-            mirrored: true,
+        picture: Adjustments {
+            orientation: Orientation::new(1, true),
             aspect: None,
-            crop: Some(2.0),
-            gamma: 1.2,
-        }),
+            crop: Some(CROPS[4]),
+        },
         ..Changes::default()
     };
     link.set_changes(delayed);
@@ -322,7 +322,9 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
                 peers::Command::Subtitles {
                     subtitles: Some(peers::Subtitles::Stream { index: 2, forced: false })
                 },
-            ] if changes.audio_delay == 0.25 && changes.turns == 1 && changes.crop == Some(2.0)
+            ] if changes.audio_delay == 0.25
+                && changes.turns == 1
+                && changes.crop == Some(f64::from(CROPS[4].value))
         ),
         "{told:?}"
     );
@@ -421,13 +423,21 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
         audio_delay: -0.5,
         subtitle_delay: 2.0,
         subtitle_speed: 1.25,
+        // As the stream server's: after the media's own turns, with the
+        // gamma.
         adjustments: Some(stream_server::Adjustments {
-            turns: 3,
-            mirrored: true,
+            turns: 2,
+            mirrored: false,
             aspect: Some(4.0 / 3.0),
             crop: None,
             gamma: 0.8,
         }),
+        // The viewer's own.
+        picture: Adjustments {
+            orientation: Orientation::new(3, true),
+            aspect: Some(ASPECT_RATIOS[1]),
+            crop: None,
+        },
         tone: crate::media::hdr::ToneMapping {
             own: false,
             curve: crate::media::hdr::ToneCurve::DolbyStatic203,
@@ -446,7 +456,7 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             subtitle_speed: 1.25,
             turns: 3,
             mirrored: true,
-            aspect: Some(4.0 / 3.0),
+            aspect: Some(f64::from(ASPECT_RATIOS[1].value)),
             crop: None,
             own_curves: false,
             tone_curve: "dolby-static-203".into(),

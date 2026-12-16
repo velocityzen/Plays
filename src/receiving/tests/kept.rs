@@ -1,0 +1,109 @@
+use super::*;
+use crate::cast::pairings::tests::TestKeys;
+
+fn sender(n: u8) -> Controller {
+    Controller {
+        id: format!("SENDER-{n}"),
+        key: [n; 32],
+    }
+}
+
+#[test]
+fn its_key_and_the_senders_paired_with_are_kept_in_the_apps_folder() {
+    let folder = Folder::for_test("receiving-kept");
+    let kept = Kept::load(&folder, None);
+    let identity = kept.identity();
+    kept.keep(&sender(1));
+    kept.keep(&sender(2));
+
+    let again = Kept::load(&folder, None);
+    assert_eq!(again.identity().secret(), identity.secret());
+    assert_eq!(again.identity().id(), identity.id());
+    assert_eq!(again.senders(), [sender(1), sender(2)]);
+    // Its id is the one its advert gives.
+    assert_eq!(identity.id(), peers::id_of(&identity.public()));
+}
+
+#[test]
+fn its_key_is_kept_in_the_keychain_not_the_file() {
+    let folder = Folder::for_test("receiving-kept-keychain");
+    let keys = Arc::new(TestKeys::default());
+    let identity = Kept::load(&folder, Some(keys.clone())).identity();
+    assert_eq!(keys.accounts(), [ACCOUNT]);
+    let file = fs::read_to_string(folder.file(FILE).unwrap()).unwrap();
+    assert!(!file.contains(&hex(&identity.secret())), "{file}");
+    let again = Kept::load(&folder, Some(keys)).identity();
+    assert_eq!(again.secret(), identity.secret());
+}
+
+#[test]
+fn where_the_keychain_wont_keep_its_key_the_file_does() {
+    let folder = Folder::for_test("receiving-kept-refusing");
+    let identity = Kept::load(&folder, Some(TestKeys::refusing())).identity();
+    let again = Kept::load(&folder, Some(TestKeys::refusing())).identity();
+    assert_eq!(again.secret(), identity.secret());
+}
+
+/// A key it can't read back is made again, and the senders paired with
+/// the one before pair again.
+#[test]
+fn a_key_lost_is_made_again_and_its_senders_let_go_of() {
+    let folder = Folder::for_test("receiving-kept-lost");
+    let keys = Arc::new(TestKeys::default());
+    let kept = Kept::load(&folder, Some(keys.clone()));
+    let identity = kept.identity();
+    kept.keep(&sender(1));
+    keys.kept.lock().clear();
+
+    let again = Kept::load(&folder, Some(keys.clone()));
+    let other = again.identity();
+    assert_ne!(other.secret(), identity.secret());
+    assert!(again.senders().is_empty());
+    assert!(Kept::load(&folder, Some(keys)).senders().is_empty());
+}
+
+#[test]
+fn a_broken_file_is_nothing_kept_and_is_saved_over() {
+    let folder = Folder::for_test("receiving-kept-broken");
+    let path = folder.file(FILE).unwrap();
+    crate::files::write_whole(&path, b"{ not json").unwrap();
+    let kept = Kept::load(&folder, None);
+    assert!(kept.senders().is_empty());
+    let identity = kept.identity();
+    kept.keep(&sender(4));
+    let again = Kept::load(&folder, None);
+    assert_eq!(again.identity().secret(), identity.secret());
+    assert_eq!(again.senders(), [sender(4)]);
+}
+
+#[test]
+fn keys_that_arent_32_bytes_of_hex_are_none() {
+    let folder = Folder::for_test("receiving-kept-bad-keys");
+    let path = folder.file(FILE).unwrap();
+    let text = format!(
+        r#"{{"secret": "{}", "senders": {{"a": "zz", "b": "{}", "c": "{}"}}}}"#,
+        hex(&[1; 31]),
+        hex(&[2; 33]),
+        hex(&[3; 32])
+    );
+    crate::files::write_whole(&path, text.as_bytes()).unwrap();
+    let kept = Kept::load(&folder, None);
+    assert_eq!(
+        kept.senders(),
+        [Controller {
+            id: "c".into(),
+            key: [3; 32]
+        }]
+    );
+    // A seed of 31 bytes is none: another is made.
+    assert_ne!(kept.identity().secret()[..31], [1; 31]);
+}
+
+#[test]
+fn without_a_folder_nothing_is_written() {
+    let kept = Kept::load(&Folder::default(), None);
+    let identity = kept.identity();
+    kept.keep(&sender(5));
+    assert_eq!(kept.senders(), [sender(5)]);
+    assert_eq!(kept.identity().secret(), identity.secret());
+}

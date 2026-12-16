@@ -941,3 +941,45 @@ fn a_tests_block_fails_its_tick_as_told() {
     hooks.panic_while_ticking = Some("set to fail");
     hooks.ticking();
 }
+
+/// A block that plays to its end tells so once, for the menus to show it
+/// stopped there.
+#[gpui::test]
+fn a_block_played_to_its_end_tells_so_once(cx: &mut TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    block.update(&mut cx, |block, _| block.pause());
+    testing::caught_up(&mut cx, testing::STEP);
+    let told = Rc::new(Cell::new(0));
+    let heard = Rc::clone(&told);
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&block, move |_, event: &BlockEvent, _| {
+            if matches!(event, BlockEvent::Changed) {
+                heard.set(heard.get() + 1);
+            }
+        })
+    });
+
+    let end = block.read_with(&cx, |block, _| block.duration()).unwrap();
+    block.update(&mut cx, |block, _| {
+        block.seek(end - 0.2);
+        block.play();
+    });
+    let ended = testing::play_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.player().has_played_out())
+    });
+    assert!(ended);
+    for _ in 0..3 {
+        testing::tick(window, &mut cx);
+        cx.run_until_parked();
+    }
+    assert_eq!(told.get(), 1, "once, at its end");
+}

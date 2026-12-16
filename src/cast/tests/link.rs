@@ -802,6 +802,7 @@ fn leaves_media_it_cant_change_as_it_is() {
             turns: 1,
             ..Adjustments::default()
         }),
+        picture: Default::default(),
         tone: ToneMapping::default(),
         filters: filters::Filters {
             deinterlace: true,

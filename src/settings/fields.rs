@@ -215,7 +215,14 @@ pub enum Kind {
     Keys,
     /// Languages, first first, each by its name or code: kept by its code.
     Languages,
+    /// A name to be shown by, of `MOST_IN_A_NAME` bytes at most, with no
+    /// control characters; empty for what's shown otherwise.
+    Name,
 }
+
+/// The most bytes in a name (`Kind::Name`): as many as a label in a
+/// network name takes.
+pub const MOST_IN_A_NAME: usize = 63;
 
 impl Kind {
     /// What the commands call it.
@@ -230,6 +237,7 @@ impl Kind {
             Self::Screens => "screens",
             Self::Keys => "keys",
             Self::Languages => "languages",
+            Self::Name => "name",
         }
     }
 }
@@ -584,6 +592,13 @@ settings! {
         "Casting",
         Kind::Toggle,
     ),
+    CASTING_RECEIVE = (
+        "casting.receive",
+        "Let other Plays cast here",
+        "Casting",
+        Kind::Toggle,
+    ),
+    CASTING_RECEIVE_NAME = ("casting.receive_name", "Name", "Casting", Kind::Name),
     COMMAND_LINE_CONTROL = (
         "command_line_control",
         "Allow control from the command line",
@@ -734,6 +749,16 @@ pub fn with(
             Some(codes) => value = Value::from(codes),
             None => {
                 return takes("a list of languages by name or code, like [\"English\", \"fr\"]");
+            }
+        },
+        Kind::Name => match value.as_str() {
+            Some(name) if name.len() <= MOST_IN_A_NAME && !name.chars().any(char::is_control) => {
+                value = Value::from(name.trim());
+            }
+            _ => {
+                return takes(&format!(
+                    "a name of {MOST_IN_A_NAME} bytes at most, with no control characters, or \"\""
+                ));
             }
         },
         Kind::Toggle | Kind::Output | Kind::Screens | Kind::Keys => {}
