@@ -2,13 +2,17 @@
 //! the scene's light, up to its peak, to a display's, made for a display of
 //! a given peak, a straight line from black to a knee and a Bézier curve
 //! from there. Fitted to a screen of another peak as the standard's Annex B
-//! says, as libplacebo fits it. vendor/gpui fits it again on the GPU's side
-//! (`SceneCurve` there), under the headroom it draws with.
+//! says, as libplacebo fits it. vendor/gpui fits it under the headroom it
+//! draws with, for the shaders' prelude to follow (`SceneCurve::params`).
 
+#[cfg(feature = "frames")]
 use ffmpeg_next::{ffi, frame};
+#[cfg(feature = "frames")]
 use ffmpeg_safe::sys;
 
-use crate::{REFERENCE_WHITE_NITS, hdr10_plus_peak};
+use crate::REFERENCE_WHITE_NITS;
+#[cfg(feature = "frames")]
+use crate::hdr10_plus_peak;
 
 /// The most control points a curve has between its ends.
 pub const MOST_ANCHORS: usize = 15;
@@ -17,6 +21,7 @@ pub const MOST_ANCHORS: usize = 15;
 const LEAST_KNEE: f32 = 0.5 / 4095.0;
 
 /// Steps in a curve's table, over the scene's light up to its peak.
+#[cfg(feature = "frames")]
 const TABLE_STEPS: usize = 4096;
 
 /// Floats a scene's curve takes in the shaders (`SceneCurve::params`).
@@ -78,6 +83,7 @@ impl SceneCurve {
 
     /// `frame`'s, as its HDR10+ gives it for the whole picture, if it gives
     /// one: the scene's peak as `hdr10_plus_peak`.
+    #[cfg(feature = "frames")]
     pub fn of(frame: &frame::Video) -> Option<Self> {
         let hdr_plus = ffmpeg_safe::frame::<sys::DynamicHdrPlus>(frame)?;
         let params = &hdr_plus.params[0];
@@ -167,6 +173,7 @@ impl SceneCurve {
     /// the GPU, for `of` to find again. False if FFmpeg had no memory for
     /// it.
     #[must_use]
+    #[cfg(feature = "frames")]
     pub fn attach(&self, frame: &mut frame::Video) -> bool {
         let rational = |n: f32, den: i32| ffi::AVRational {
             num: (n * den as f32).round() as i32,
@@ -235,6 +242,7 @@ impl Fitted {
 /// A scene's curve fitted under a screen's headroom, for the CPU: the
 /// straight line to the knee worked out, the Bézier curve from it looked up
 /// in a table rather than worked out for each pixel.
+#[cfg(feature = "frames")]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CurveTable {
     /// Light relative to SDR white to a part of the scene's peak.
@@ -250,6 +258,7 @@ pub(crate) struct CurveTable {
     steps: Box<[f32]>,
 }
 
+#[cfg(feature = "frames")]
 impl CurveTable {
     /// `curve` fitted under `headroom` over SDR white, unless the scene fits
     /// under it as it is.
@@ -329,6 +338,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+#[cfg(feature = "frames")]
 fn ratio(n: ffi::AVRational) -> f32 {
     if n.den == 0 {
         0.0

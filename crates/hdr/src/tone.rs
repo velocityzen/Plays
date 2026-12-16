@@ -5,10 +5,14 @@
 //! scene's where HDR10+ says: up to it, the highlights spread over the room
 //! left, and a video that fits under the headroom is left alone.
 
+#[cfg(feature = "frames")]
 use ffmpeg_next::frame;
+#[cfg(feature = "frames")]
 use ffmpeg_safe::sys;
 
-use crate::{HLG_PEAK_NITS, KNEE, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Transfer};
+#[cfg(feature = "frames")]
+use crate::{HLG_PEAK_NITS, Transfer};
+use crate::{KNEE, PQ_PEAK_NITS, REFERENCE_WHITE_NITS};
 
 /// Brightness relative to SDR white, fitted under `headroom`: unchanged up
 /// to the knee, then rolled off. With the video's `peak` (relative to SDR
@@ -55,6 +59,7 @@ pub fn tone_map(rgb: [f32; 3], headroom: f32, peak: Option<f32>) -> [f32; 3] {
 /// Give `frame` `nits` as its MaxCLL, the peak its video showed with or
 /// was mastered at, for `peak_nits` to find again: false where there's no
 /// memory for it.
+#[cfg(feature = "frames")]
 pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> bool {
     // SAFETY: the side data FFmpeg makes for the frame is as big as asked,
     // and this kind is `ContentLightLevel`.
@@ -84,6 +89,7 @@ pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> bool {
 /// it was mastered on, whichever is lower when it gives both; HDR10+ says
 /// its scene's, when that's lower still. Dolby Vision's IPT says in its RPU
 /// (`Reshaping::peak_nits`).
+#[cfg(feature = "frames")]
 pub fn peak_nits(frame: &frame::Video) -> Option<f32> {
     match Transfer::of(frame)? {
         Transfer::Hlg => Some(HLG_PEAK_NITS),
@@ -107,6 +113,7 @@ pub fn peak_nits(frame: &frame::Video) -> Option<f32> {
 
 /// The brightest `frame`'s scene gets, in nits, as its HDR10+ says: the
 /// brightest of red, green and blue over the whole picture.
+#[cfg(feature = "frames")]
 pub fn hdr10_plus_peak(frame: &frame::Video) -> Option<f32> {
     let hdr_plus = ffmpeg_safe::frame::<sys::DynamicHdrPlus>(frame)?;
     let brightest = hdr_plus.params[0]
@@ -125,6 +132,7 @@ pub fn scene_peak(nits: f32) -> Option<f32> {
 }
 
 /// The lower of two peaks, or either one, if they say.
+#[cfg(feature = "frames")]
 pub(crate) fn lower(peak: Option<f32>, other: Option<f32>) -> Option<f32> {
     [peak, other].into_iter().flatten().reduce(f32::min)
 }

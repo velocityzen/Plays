@@ -3,8 +3,9 @@
 // `layer.metal` does on macOS. The layer holds each pixel's luma, blue and
 // red differences, premultiplied by its opacity, and the opacity, as
 // `Coding::ycbcr` gives them; the math is the CPU's (`overlay.rs`,
-// `blend.rs`), in f32. Drawing finds the bounds of what's drawn, which
-// alone is blended in.
+// `blend.rs`), in f32, HDR's light by the prelude of Plays' crates/hdr,
+// which this file is compiled after (`vulkan.rs`). Drawing finds the
+// bounds of what's drawn, which alone is blended in.
 
 // How the frames code color: luma's weights of red and blue, and the
 // transfer (`Transfer`): 0 SDR, 1 PQ, 2 HLG.
@@ -16,14 +17,8 @@ struct Coding {
 
 const PQ: u32 = 1u;
 const HLG: u32 = 2u;
-// Subtitles' white in PQ, as BT.2408 has graphics white.
-const PQ_WHITE_NITS: f32 = 203.0;
 // The scene light giving 75% of HLG's signal, BT.2408's graphics white.
 const HLG_WHITE: f32 = 0.2647;
-// Linear BT.709 light as BT.2020's primaries have it (BT.2087), by column.
-const BT709_TO_BT2020 = mat3x3<f32>(vec3<f32>(0.627404, 0.069097, 0.016391),
-                                    vec3<f32>(0.329283, 0.919540, 0.088013),
-                                    vec3<f32>(0.043313, 0.011362, 0.895595));
 
 // What's drawn: each pixel's luma, blue and red differences,
 // premultiplied, and opacity.
@@ -40,31 +35,14 @@ fn encode(rgb: vec3<f32>, c: Coding) -> vec3<f32> {
   if c.transfer != PQ && c.transfer != HLG {
     return rgb;
   }
-  let light = BT709_TO_BT2020 * pow(rgb, vec3<f32>(2.4));
+  let light = BT709_TO_BT2020 * pow(rgb, vec3<f32>(TV_GAMMA));
   if c.transfer == PQ {
-    // SMPTE ST 2084's inverse EOTF.
-    let m1 = 2610.0 / 16384.0;
-    let m2 = 2523.0 / 4096.0 * 128.0;
-    let c1 = 3424.0 / 4096.0;
-    let c2 = 2413.0 / 128.0;
-    let c3 = 2392.0 / 128.0;
-    let l = pow(light * PQ_WHITE_NITS / 10000.0, vec3<f32>(m1));
-    return pow((c1 + c2 * l) / (1.0 + c3 * l), vec3<f32>(m2));
+    // Subtitles' white at BT.2408's graphics white, reference white.
+    let nits = light * REFERENCE_WHITE_NITS;
+    return vec3<f32>(nits_to_pq(nits.r), nits_to_pq(nits.g), nits_to_pq(nits.b));
   }
-  // BT.2100's HLG OETF.
-  let a = 0.17883277;
-  let b = 0.28466892;
-  let hc = 0.55991073;
-  let l = light * HLG_WHITE;
-  var encoded: vec3<f32>;
-  for (var i = 0u; i < 3u; i++) {
-    if l[i] <= 1.0 / 12.0 {
-      encoded[i] = sqrt(3.0 * l[i]);
-    } else {
-      encoded[i] = a * log(12.0 * l[i] - b) + hc;
-    }
-  }
-  return encoded;
+  let scene = light * HLG_WHITE;
+  return vec3<f32>(scene_to_hlg(scene.r), scene_to_hlg(scene.g), scene_to_hlg(scene.b));
 }
 
 // R'G'B' as luma and blue and red differences.

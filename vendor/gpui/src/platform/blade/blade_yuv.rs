@@ -2,20 +2,15 @@
 //! uploaded once for each frame while it is on screen, and the parameters
 //! `fs_yuv` converts them with.
 
-use crate::{
-    GRADED_WHITE_NITS, PaintSurface, RAW_PARAMS_SIZE, SCENE_CURVE_FLOATS, SHOT_CURVE_PARAMS,
-    TONE_CURVE_PARAMS, YuvFrame, YuvLayout, YuvTransfer,
-};
+use crate::{PaintSurface, RAW_PARAMS_SIZE, YuvFrame, YuvLayout, YuvTransfer};
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
+use hdr::{GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
 use std::sync::Arc;
 
 use super::blade_renderer::PodBounds;
-
-/// HDR reference white (BT.2408), in nits: SDR white.
-const REFERENCE_WHITE_NITS: f32 = 203.;
 
 /// Matches `YuvParams` in shaders.wgsl.
 #[repr(C)]
@@ -38,14 +33,14 @@ pub(super) struct YuvParams {
     upscaling: u32,
     _padding: [f32; 2],
     /// HDR10+'s curve for the scene fitted under SDR white, its degree 0
-    /// without one (`SceneCurve::shader_params`).
-    scene_curve: [[f32; 4]; SCENE_CURVE_FLOATS / 4],
+    /// without one (`SceneCurve::params`).
+    scene_curve: [[f32; 4]; SCENE_PARAMS / 4],
     /// Dolby Vision's curve for the shot fitted to an SDR screen, its
-    /// first float 0 without one (`ShotCurve::shader_params`).
-    shot_curve: [[f32; 4]; SHOT_CURVE_PARAMS / 4],
+    /// first float 0 without one (`ShotFit::params`).
+    shot_curve: [[f32; 4]; SHOT_PARAMS / 4],
     /// Plays' curve fitted to an SDR screen, which tone maps by neither
-    /// (`ToneCurve::shader_params`).
-    tone_curve: [[f32; 4]; TONE_CURVE_PARAMS / 4],
+    /// (`ToneCurve::params`).
+    tone_curve: [[f32; 4]; TONE_PARAMS / 4],
     /// How a mosaic develops (`YuvFrame::raw`); none for other frames.
     raw: [[u32; 4]; RAW_PARAMS_SIZE / 16],
 }
@@ -80,21 +75,18 @@ impl YuvParams {
             upscaling: surface.upscaling as u32,
             _padding: [0.; 2],
             scene_curve: bytemuck::cast(surface.scene_curve.map_or(
-                [0.; SCENE_CURVE_FLOATS],
+                [0.; SCENE_PARAMS],
                 |curve| {
                     // Reference white is SDR white, the swapchain's top.
-                    curve.shader_params(REFERENCE_WHITE_NITS)
+                    curve.params(REFERENCE_WHITE_NITS)
                 },
             )),
-            shot_curve: bytemuck::cast(surface.shot_curve.map_or(
-                [0.; SHOT_CURVE_PARAMS],
-                |curve| {
-                    // The swapchain's top is SDR white, Dolby's 100 nits.
-                    curve.shader_params(GRADED_WHITE_NITS)
-                },
-            )),
+            shot_curve: bytemuck::cast(surface.shot_curve.map_or([0.; SHOT_PARAMS], |curve| {
+                // The swapchain's top is SDR white, Dolby's 100 nits.
+                curve.fitted(GRADED_WHITE_NITS).params()
+            })),
             // Under the swapchain's top, SDR white.
-            tone_curve: bytemuck::cast(surface.tone_curve.shader_params(1., color.peak_nits)),
+            tone_curve: bytemuck::cast(surface.tone_curve.params(1., color.peak_nits)),
             raw: frame.raw().map_or([[0; 4]; RAW_PARAMS_SIZE / 16], |raw| {
                 bytemuck::cast::<[u8; RAW_PARAMS_SIZE], _>(*raw)
             }),

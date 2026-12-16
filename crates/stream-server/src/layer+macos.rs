@@ -480,7 +480,10 @@ impl Gpu {
         // As the CPU's math does it.
         options.set_fast_math_enabled(false);
         let library = device
-            .new_library_with_source(include_str!("layer.metal"), &options)
+            .new_library_with_source(
+                &::hdr::shaders::metal(include_str!("layer.metal")),
+                &options,
+            )
             .map_err(|err| format!("the layer's shader didn't compile: {err}"))?;
         let pipeline = |name: &str| {
             let function = library

@@ -381,3 +381,34 @@ fn a_layer_over_a_fitted_picture_blends_into_the_picture_alone() {
         }
     }
 }
+
+/// The layer's shaders take HDR's light from hdr's prelude, which they're
+/// compiled after, and write none of it again.
+#[test]
+fn the_layers_shaders_take_hdrs_light_from_the_prelude_alone() {
+    use ::hdr::shaders::{METAL, WGSL, repeated};
+    let metal = include_str!("../layer.metal");
+    let wgsl = include_str!("../layer.wgsl");
+    assert_eq!(repeated(metal, METAL), Vec::<&str>::new(), "Metal's");
+    assert_eq!(repeated(wgsl, WGSL), Vec::<&str>::new(), "WGSL's");
+    for shader in [metal, wgsl] {
+        assert!(shader.contains("nits_to_pq(") && shader.contains("scene_to_hlg("));
+    }
+}
+
+/// The layer's WGSL after hdr's prelude, as Vulkan's renderer compiles it,
+/// is valid as Blade takes it: its bindings are set as its pipelines are
+/// made.
+#[test]
+fn the_layers_wgsl_is_valid_after_the_prelude() {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+    let source = ::hdr::shaders::wgsl(include_str!("../layer.wgsl"));
+    let module = naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|err| panic!("{}", err.emit_to_string(&source)));
+    Validator::new(
+        ValidationFlags::all() ^ ValidationFlags::BINDINGS,
+        Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|err| panic!("{}", err.emit_to_string(&source)));
+}

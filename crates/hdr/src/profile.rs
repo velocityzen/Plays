@@ -1,15 +1,15 @@
 //! The crate's own tone curves, which fit HDR to a screen where its video gives
 //! no curves of its own or they aren't followed (`ToneCurve`), and which
 //! of them, or the video's own, pictures are fitted by (`ToneMapping`).
-//! vendor/gpui works out the same shader parameters (`ToneCurve` there),
-//! which the workspace's tests check to the bit.
+//! The shaders' prelude follows them by their parameters
+//! (`ToneCurve::params`), which vendor/gpui and the stream server hand it.
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "frames")]
+use crate::Tables;
 use crate::shot::{BLACK_NITS, fit_under, pq_signal};
-use crate::{
-    GRADED_WHITE_NITS, KNEE, REFERENCE_WHITE_NITS, ShotFit, Tables, nits_to_pq, pq_to_nits,
-};
+use crate::{GRADED_WHITE_NITS, KNEE, REFERENCE_WHITE_NITS, ShotFit, nits_to_pq, pq_to_nits};
 
 /// Floats in a tone curve's shader parameters.
 pub const TONE_PARAMS: usize = 16;
@@ -19,6 +19,7 @@ pub const TONE_PARAMS: usize = 16;
 pub const UNKNOWN_PEAK_NITS: f32 = 1000.0;
 
 /// Steps in a curve's table, over PQ signals.
+#[cfg(feature = "frames")]
 const TABLE_STEPS: usize = 4096;
 
 /// One of the crate's own tone curves.
@@ -174,7 +175,7 @@ pub struct Bt2390 {
 impl Bt2390 {
     /// From a video whose peak is `peak` nits to a screen whose peak is
     /// `display` nits, SDR white reference white. In f64 from the f32s
-    /// given, as vendor/gpui fits it.
+    /// given.
     fn new(peak: f32, display: f32) -> Self {
         let peak = pq_signal(f64::from(peak));
         let top = pq_signal(f64::from(display)) / peak;
@@ -230,12 +231,14 @@ fn dolby_static(peak: f32, white: f32, headroom: f32) -> ShotFit {
 /// A fitted curve for the CPU: the light it gives looked up by a pixel's
 /// brightest channel's PQ signal in a table rather than worked out for each
 /// pixel.
+#[cfg(feature = "frames")]
 pub(crate) struct LightTable {
     tables: &'static Tables,
     /// Light relative to the screen's SDR white at each step of PQ signal.
     steps: Box<[f32]>,
 }
 
+#[cfg(feature = "frames")]
 impl LightTable {
     /// Of `fitted`, from light relative to SDR white (203 nits) to light
     /// relative to the screen's.

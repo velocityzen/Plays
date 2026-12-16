@@ -7,10 +7,6 @@ use super::*;
 use crate::adjust::{self, Adjustments};
 use crate::hdr::tests::{grey, rpu_frame};
 
-/// The pass's shader, and the player's, whose HDR functions it copies.
-const OURS: &str = include_str!("../convert.metal");
-const PLAYERS: &str = include_str!("../../../../vendor/gpui/src/platform/mac/shaders.metal");
-
 /// An 8-bit NV12 source of `size`, its planes as big.
 fn nv12(size: (u32, u32)) -> Source {
     Source {
@@ -44,33 +40,16 @@ fn close(a: [f32; 3], b: [f32; 3]) -> bool {
     a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-5)
 }
 
-/// HDR's fitted to SDR, and Dolby Vision's IPT reshaped, by the player's
-/// own functions, copied from gpui's shaders word for word.
+/// HDR's fitted to SDR, and Dolby Vision's IPT reshaped, by the functions
+/// of hdr's prelude, which the pass's shader is compiled after, as the
+/// player's are: it writes none of the prelude's again.
 #[test]
-fn fits_hdr_by_the_players_functions_word_for_word() {
-    let (start, end) = (
-        "// From vendor/gpui's shaders.metal: start.\n",
-        "// From vendor/gpui's shaders.metal: end.\n",
-    );
-    let copied = &OURS[OURS.find(start).unwrap() + start.len()..OURS.find(end).unwrap()];
-    let split = copied.find("// A polynomial's coefficients").unwrap();
-    for part in [&copied[..split], &copied[split..]] {
-        assert!(
-            PLAYERS.contains(part),
-            "the player's shaders differ from: {}",
-            part.lines().next().unwrap_or_default()
-        );
-    }
-    for function in [
-        "float3 pq_to_nits(",
-        "float3 hlg_to_nits(",
-        "float3 tone_map(",
-        "float3 scene_tone_map(",
-        "float3 shot_tone_map(",
-        "float3 bt2390_tone_map(",
-        "float dovi_reshape(",
-    ] {
-        assert!(copied.contains(function), "{function}");
+fn fits_hdr_by_the_preludes_functions_alone() {
+    let ours = include_str!("../convert.metal");
+    let repeated = ::hdr::shaders::repeated(ours, ::hdr::shaders::METAL);
+    assert_eq!(repeated, Vec::<&str>::new(), "written again");
+    for function in ["tone_mapped(", "dovi_light("] {
+        assert!(ours.contains(function), "{function}");
     }
 }
 

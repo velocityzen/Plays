@@ -152,7 +152,10 @@ impl Composer {
         // As the CPU's math does it.
         options.set_fast_math_enabled(false);
         let library = device
-            .new_library_with_source(include_str!("compose.metal"), &options)
+            .new_library_with_source(
+                &::hdr::shaders::metal(include_str!("compose.metal")),
+                &options,
+            )
             .map_err(|err| anyhow!("couldn't compile the frames' shader: {err}"))?;
         let pipeline = |name: &str| {
             let function = library

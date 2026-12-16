@@ -7,8 +7,8 @@
 //! chroma usually MMR, which mixes in the other two. Then a matrix turns
 //! IPT into PQ-encoded LMS, and PQ's EOTF and a second matrix lead to
 //! linear BT.2020 light, like any HDR10 picture's. The math is libplacebo's
-//! (which mpv uses). gpui's `surface_dovi_fragment` does the same on the
-//! GPU, with the curves and matrices packed by [`ShaderParams`].
+//! (which mpv uses). The shaders' Metal prelude does the same on the GPU
+//! (`dovi_light`), with the curves and matrices packed by [`ShaderParams`].
 
 use ffmpeg_next::{ffi, frame};
 use ffmpeg_safe::Rpu;
@@ -469,9 +469,9 @@ pub fn rpu_peak(rpu: &Rpu) -> Option<f32> {
     lower(mastered_peak(rpu.color), shot)
 }
 
-/// The reshaping and matrices for gpui's `surface_dovi_fragment`, which
-/// gets these bytes as they are. Matches `DoviParams` in vendor/gpui's
-/// shaders.metal: only `float4`s, so there is no padding to agree on.
+/// The reshaping and matrices for the shaders' `dovi_light`, which gets
+/// these bytes as they are. Matches `DoviParams` in the shaders' Metal
+/// prelude: only `float4`s, so there is no padding to agree on.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ShaderParams {

@@ -96,6 +96,7 @@ fn between(table: &[[f32; 2]; STEPS], place: f32) -> f32 {
 /// `nearest` takes past the top.
 #[expect(clippy::manual_clamp, reason = "NaN as 0")]
 #[inline(always)]
+#[cfg(feature = "frames")]
 pub(crate) fn unit(value: f32) -> f32 {
     value.max(0.0).min(1.0)
 }

@@ -364,7 +364,7 @@ pub fn render_offscreen_frames(
     size: crate::Size<crate::DevicePixels>,
     frames: &[(crate::Bounds<crate::Pixels>, crate::YuvFrame)],
     gamma: f32,
-    tone_curve: crate::ToneCurve,
+    tone_curve: hdr::ToneCurve,
 ) -> anyhow::Result<Vec<[f32; 4]>> {
     render_offscreen_frames_upscaled(size, frames, gamma, tone_curve, crate::Upscaling::Smooth)
 }
@@ -376,7 +376,7 @@ pub fn render_offscreen_frames_upscaled(
     size: crate::Size<crate::DevicePixels>,
     frames: &[(crate::Bounds<crate::Pixels>, crate::YuvFrame)],
     gamma: f32,
-    tone_curve: crate::ToneCurve,
+    tone_curve: hdr::ToneCurve,
     upscaling: crate::Upscaling,
 ) -> anyhow::Result<Vec<[f32; 4]>> {
     use crate::{ContentMask, ContentTransform, PaintSurface, point, px};

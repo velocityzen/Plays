@@ -2,20 +2,9 @@
 //! primaries and BT.709's, and sRGB's encoding.
 
 use crate::{
-    BT2020_LUMA, HLG_A, HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
-    PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Transfer,
+    BT709_TO_BT2020, BT2020_LUMA, BT2020_TO_BT709, HLG_A, HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS,
+    PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Transfer,
 };
-
-const BT2020_TO_BT709: [[f32; 3]; 3] = [
-    [1.660_491, -0.587_641, -0.072_850],
-    [-0.124_550, 1.1329, -0.008_349],
-    [-0.018_151, -0.100_579, 1.118_73],
-];
-const BT709_TO_BT2020: [[f32; 3]; 3] = [
-    [0.627_404, 0.329_283, 0.043_313],
-    [0.069_097, 0.919_540, 0.011_362],
-    [0.016_391, 0.088_013, 0.895_595],
-];
 
 /// PQ's EOTF: a signal in 0..=1 to nits.
 ///

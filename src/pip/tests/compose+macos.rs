@@ -739,3 +739,14 @@ fn bgra_is_bent_and_laid_over_channel_by_channel() {
         );
     }
 }
+
+/// The frames' shader takes HDR's light and Dolby Vision's reshaping from
+/// the hdr crate's prelude, which it's compiled after, and writes none of
+/// it again.
+#[test]
+fn takes_hdrs_light_and_reshaping_from_the_prelude_alone() {
+    let ours = include_str!("../compose.metal");
+    let repeated = ::hdr::shaders::repeated(ours, ::hdr::shaders::METAL);
+    assert_eq!(repeated, Vec::<&str>::new(), "written again");
+    assert!(ours.contains("dovi_light(") && ours.contains("nits_to_pq("));
+}

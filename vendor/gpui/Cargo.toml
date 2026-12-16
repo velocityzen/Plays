@@ -160,6 +160,13 @@ version = "0.2"
 [dependencies.futures]
 version = "0.3"
 
+# Plays: HDR's curves, fitted to the screen for the shaders, and the
+# prelude of HDR's light and curves each HDR shader is compiled after, as
+# Plays' `crates/hdr` has them, without FFmpeg.
+[dependencies.hdr]
+path = "../../crates/hdr"
+default-features = false
+
 [dependencies.gpui_macros]
 version = "0.2.2"
 package = "gpui-macros"
@@ -475,6 +482,12 @@ features = [
     "x11",
 ]
 optional = true
+
+# Plays: the prelude of HDR's light and curves, which the shaders are
+# compiled or checked after.
+[build-dependencies.hdr]
+path = "../../crates/hdr"
+default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.build-dependencies.naga]
 version = "25.0"

@@ -1,11 +1,11 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
     AtlasTextureId, BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ContentMask,
-    ContentTransform, DevicePixels, GRADED_WHITE_NITS, MonochromeSprite, PaintSurface, Path,
-    PlatformAtlas, Point, PolychromeSprite, PrimitiveBatch, Quad, SCENE_CURVE_FLOATS,
-    SHOT_CURVE_PARAMS, ScaledPixels, Scene, Shadow, Size, Surface, TONE_CURVE_PARAMS, Underline,
+    ContentTransform, DevicePixels, MonochromeSprite, PaintSurface, Path, PlatformAtlas, Point,
+    PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Surface, Underline,
     Visualizer, backdrop_level_region, backdrop_level_size, point, size,
 };
+use hdr::{GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
 use anyhow::Result;
 use block::ConcreteBlock;
 use cocoa::{
@@ -3194,14 +3194,14 @@ struct HdrSurfaceParams {
     /// The brightest the video gets, in nits; 0 when it isn't known.
     peak_nits: f32,
     /// HDR10+'s curve for the scene fitted under the headroom, its degree 0
-    /// without one (`SceneCurve::shader_params`).
-    scene_curve: [f32; SCENE_CURVE_FLOATS],
+    /// without one (`SceneCurve::params`).
+    scene_curve: [f32; SCENE_PARAMS],
     /// Dolby Vision's curve for the shot fitted under the headroom, its
-    /// first float 0 without one (`ShotCurve::shader_params`).
-    shot_curve: [f32; SHOT_CURVE_PARAMS],
+    /// first float 0 without one (`ShotFit::params`).
+    shot_curve: [f32; SHOT_PARAMS],
     /// Plays' curve fitted under the headroom, which tone maps by neither
-    /// (`ToneCurve::shader_params`).
-    tone_curve: [f32; TONE_CURVE_PARAMS],
+    /// (`ToneCurve::params`).
+    tone_curve: [f32; TONE_PARAMS],
     _padding: f32,
 }
 
@@ -3227,15 +3227,15 @@ impl HdrSurfaceParams {
         let full_range =
             buffer.get_pixel_format() == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
         let headroom = bent_headroom(edr_headroom, look.gamma);
-        let scene_curve = (look.scene_curve).map_or([0.; SCENE_CURVE_FLOATS], |curve| {
-            curve.shader_params(headroom * REFERENCE_WHITE_NITS)
+        let scene_curve = (look.scene_curve).map_or([0.; SCENE_PARAMS], |curve| {
+            curve.params(headroom * REFERENCE_WHITE_NITS)
         });
         // Dolby's trims are graded with SDR white at 100 nits.
-        let shot_curve = (look.shot_curve).map_or([0.; SHOT_CURVE_PARAMS], |curve| {
-            curve.shader_params(headroom * GRADED_WHITE_NITS)
+        let shot_curve = (look.shot_curve).map_or([0.; SHOT_PARAMS], |curve| {
+            curve.fitted(headroom * GRADED_WHITE_NITS).params()
         });
         let peak_nits = attached_number(buffer, PEAK_ATTACHMENT);
-        let tone_curve = look.tone_curve.shader_params(headroom, peak_nits);
+        let tone_curve = look.tone_curve.params(headroom, peak_nits);
         let identity = [
             [1., 0., 0., 0.],
             [0., 1., 0., 0.],
@@ -3263,9 +3263,6 @@ impl HdrSurfaceParams {
         }
     }
 }
-
-/// Plays: HDR reference white (BT.2408), in nits, shown as SDR white.
-const REFERENCE_WHITE_NITS: f32 = 203.;
 
 /// Plays: the headroom HDR is tone mapped under, for `gamma`, which bends
 /// the encoded signal (`signal^(1/gamma)`), to take it to the screen's

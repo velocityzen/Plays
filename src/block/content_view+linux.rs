@@ -1,6 +1,6 @@
 use gpui::{Background, Bounds, ContentTransform, Pixels, Upscaling, Window};
 
-use crate::media::hdr::{ToneMapping, gpui_curve, gpui_shot_curve, gpui_tone_curve};
+use crate::media::hdr::ToneMapping;
 use crate::media::picture::{Frame, gamma};
 use crate::media::player::Player;
 
@@ -30,16 +30,15 @@ pub fn paint(
     _feed: &Feed,
 ) {
     let on = tone.own;
-    let scene = frame.scene_curve.filter(|_| on).map(|c| gpui_curve(&c));
-    let shot = frame.shot_curve.filter(|_| on).map(|c| gpui_shot_curve(&c));
-    let curve = gpui_tone_curve(tone.curve);
+    let scene = frame.scene_curve.filter(|_| on);
+    let shot = frame.shot_curve.as_deref().filter(|_| on).copied();
     window.paint_yuv_frame(
         shown,
         frame.frame,
         gamma(frame.hdr),
         scene,
         shot,
-        curve,
+        tone.curve,
         content,
         upscaling,
     );

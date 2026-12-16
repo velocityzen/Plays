@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use core_video::pixel_buffer::CVPixelBuffer;
+use hdr::{SceneCurve, ShotCurve, ToneCurve};
 
-use crate::{Background, SceneCurve, ShotCurve, ToneCurve};
+use crate::Background;
 
 /// Where a video's frames come from, asked off the main thread.
 pub trait VideoFeed: Send + Sync {

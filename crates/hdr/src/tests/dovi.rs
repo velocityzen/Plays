@@ -270,14 +270,11 @@ fn shader_params_compute_the_same_light_by_every_piece_and_mmr() {
     assert_eq!(order, 1);
 }
 
-/// `DoviParams` in gpui's Metal shader takes the params as they're packed:
-/// as many `float4`s, in the same order.
+/// `DoviParams` in the shaders' Metal prelude takes the params as they're
+/// packed: as many `float4`s, in the same order.
 #[test]
 fn shader_params_are_laid_out_as_the_shader_reads_them() {
-    let metal = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../vendor/gpui/src/platform/mac/shaders.metal"
-    ));
+    let metal = crate::shaders::METAL;
     let declared = |name: &str| {
         let start = metal
             .find(&format!("struct {name} {{"))

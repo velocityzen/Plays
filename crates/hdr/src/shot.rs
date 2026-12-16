@@ -7,14 +7,18 @@
 //! then their saturation, as ST 2094-10's equation 9. A level 1 out of
 //! order, or whose brightest is under the least Dolby's tools give it,
 //! makes no curve: the frame is fitted as one without. A screen's SDR white
-//! is the 100 nits Dolby's trims are graded for. vendor/gpui fits it again
-//! on the GPU's side (`ShotCurve` there), under the headroom it draws with.
+//! is the 100 nits Dolby's trims are graded for. vendor/gpui fits it under
+//! the headroom it draws with, for the shaders' prelude to follow
+//! (`ShotFit::params`).
 
+#[cfg(feature = "frames")]
 use ffmpeg_next::frame;
+#[cfg(feature = "frames")]
 use ffmpeg_safe::sys;
 
-use crate::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Tables};
-use crate::{Transfer, pq_to_nits};
+#[cfg(feature = "frames")]
+use crate::{BT709_LUMA, Tables, Transfer};
+use crate::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, pq_to_nits};
 
 /// The most trims a curve keeps, each for a display.
 pub const MOST_TRIMS: usize = 8;
@@ -29,10 +33,6 @@ pub const SHOT_PARAMS: usize = 16;
 /// A screen's black, in nits.
 pub(crate) const BLACK_NITS: f64 = 0.005;
 
-/// BT.709's luma weights of R, G and B, which saturation is measured
-/// against.
-pub(crate) const BT709_LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
-
 /// A 12-bit PQ code's step, the least the anchors are apart.
 const STEP: f64 = 1.0 / 4095.0;
 
@@ -41,13 +41,16 @@ const NEUTRAL: u16 = 2048;
 
 /// The least Dolby Vision's tools give a shot's brightest, a 12-bit PQ
 /// code: 100 nits, as dovi_tool clamps the levels it makes.
+#[cfg(feature = "frames")]
 const BRIGHTEST_AT_LEAST: u16 = 2081;
 
 /// Steps in a fitted curve's table, over PQ signals.
+#[cfg(feature = "frames")]
 pub(crate) const TABLE_STEPS: usize = 4096;
 
 /// The peaks of the displays level 8 names by number, in nits, as Dolby's
 /// tools number them; level 10 says any others'.
+#[cfg(feature = "frames")]
 const PRESET_TARGETS: [(&[u8], f64); 7] = [
     (&[1], 100.0),
     (&[16, 18, 21], 48.0),
@@ -133,6 +136,7 @@ impl ShotCurve {
     /// Dolby Vision's curves aren't for. Level 2's trims come before level
     /// 8's for the same display, whose peak level 8 names by number: a
     /// preset's, else as a level 10 of that number says.
+    #[cfg(feature = "frames")]
     pub fn of(frame: &frame::Video) -> Option<Self> {
         if Transfer::of(frame) == Some(Transfer::Hlg) {
             return None;
@@ -224,6 +228,7 @@ impl ShotCurve {
     /// header, mapping and colors zero but the mastering display's peak.
     /// False if FFmpeg had no memory for it.
     #[must_use]
+    #[cfg(feature = "frames")]
     pub fn attach(&self, frame: &mut frame::Video) -> bool {
         // SAFETY: all-zero is valid for these plain structs.
         let header: sys::RpuDataHeader = unsafe { std::mem::zeroed() };
@@ -265,6 +270,7 @@ impl ShotCurve {
 /// Whether a shot's level 1, its darkest, average and brightest as 12-bit PQ
 /// codes, is in order, its brightest no less than Dolby Vision's tools give
 /// it; a shot's curve isn't made of one that isn't.
+#[cfg(feature = "frames")]
 fn keeps_the_rules([darkest, average, brightest]: [u16; 3]) -> bool {
     darkest <= average && average <= brightest && (BRIGHTEST_AT_LEAST..=4095).contains(&brightest)
 }
@@ -337,8 +343,7 @@ impl ShotFit {
 /// A shot of `shot`'s darkest, average and brightest PQ signals, mastered
 /// at a peak of `mastered`, with `trims` (each its display's peak signal,
 /// then its values, the dimmest first), fitted to a screen whose peak is
-/// `display` nits, its SDR white Dolby's 100. In f64 from the f32s given, as
-/// vendor/gpui fits it.
+/// `display` nits, its SDR white Dolby's 100. In f64 from the f32s given.
 pub fn fit(shot: [f32; 3], mastered: f32, trims: &[[f32; 6]], display: f32) -> ShotFit {
     fit_under(shot, mastered, trims, display, GRADED_WHITE_NITS)
 }
@@ -438,6 +443,7 @@ fn pq_nits(signal: f64) -> f64 {
 /// A shot's curve fitted to an SDR screen, for the CPU: a pixel's
 /// brightest channel looked up by its PQ signal in a table rather than
 /// worked out for each pixel, then its saturation.
+#[cfg(feature = "frames")]
 pub(crate) struct ShotTable {
     tables: &'static Tables,
     /// Light relative to the screen's SDR white at each step of PQ signal.
@@ -449,6 +455,7 @@ pub(crate) struct ShotTable {
     peak: f32,
 }
 
+#[cfg(feature = "frames")]
 impl ShotTable {
     /// `curve` fitted to an SDR screen.
     pub(crate) fn new(curve: &ShotCurve) -> Self {
@@ -491,6 +498,7 @@ impl ShotTable {
 /// says: each channel times `(1 + chroma) channel / luminance` to the power
 /// of `saturation`, no more than `peak`; channels of no light, and pixels,
 /// left as they are.
+#[cfg(feature = "frames")]
 #[inline(always)]
 pub(crate) fn saturated(rgb: [f32; 3], chroma: f32, saturation: f32, peak: f32) -> [f32; 3] {
     if saturation == 0.0 {
@@ -512,6 +520,7 @@ pub(crate) fn saturated(rgb: [f32; 3], chroma: f32, saturation: f32, peak: f32) 
 }
 
 /// An extension block of an RPU. Only tests make levels 8 and 10.
+#[cfg(feature = "frames")]
 #[derive(Clone, Copy, Debug)]
 pub enum Block {
     L1(sys::DmLevel1),
@@ -527,6 +536,7 @@ pub enum Block {
 /// FFmpeg's side data has it, as big as FFmpeg makes it. False if FFmpeg
 /// had no memory for it, or there are more blocks than an RPU has.
 #[must_use]
+#[cfg(feature = "frames")]
 pub(crate) fn attach_rpu(
     frame: &mut frame::Video,
     header: &sys::RpuDataHeader,
@@ -567,6 +577,7 @@ pub(crate) fn attach_rpu(
 }
 
 /// Put `value`'s bytes at `offset` in `bytes`, if it's within them.
+#[cfg(feature = "frames")]
 fn put<T>(bytes: &mut [u8], offset: usize, value: &T) -> bool {
     let Some(into) = offset
         .checked_add(size_of::<T>())

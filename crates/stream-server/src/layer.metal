@@ -2,8 +2,9 @@
 // blended into each frame (`layer+macos.rs`). The layer holds each pixel's
 // luma, blue and red differences, premultiplied by its opacity, and the
 // opacity, as `Coding::ycbcr` gives them; the math is the CPU's
-// (`overlay.rs`, `blend.rs`), in f32. Drawing finds the bounds of what's
-// drawn, which alone is blended in.
+// (`overlay.rs`, `blend.rs`), in f32, HDR's light by the prelude of Plays'
+// crates/hdr, which this file is compiled after (`layer+macos.rs`).
+// Drawing finds the bounds of what's drawn, which alone is blended in.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -18,14 +19,8 @@ struct Coding {
 
 constant uint PQ = 1;
 constant uint HLG = 2;
-// Subtitles' white in PQ, as BT.2408 has graphics white.
-constant float PQ_WHITE_NITS = 203.0;
 // The scene light giving 75% of HLG's signal, BT.2408's graphics white.
 constant float HLG_WHITE = 0.2647;
-// Linear BT.709 light as BT.2020's primaries have it (BT.2087), by column.
-constant float3x3 BT709_TO_BT2020 = float3x3(float3(0.627404, 0.069097, 0.016391),
-                                             float3(0.329283, 0.919540, 0.088013),
-                                             float3(0.043313, 0.011362, 0.895595));
 
 // An sRGB color, made for SDR in BT.709, in the frames' transfer
 // (`Transfer::encode`).
@@ -33,27 +28,14 @@ float3 encode(float3 rgb, constant Coding &c) {
   if (c.transfer != PQ && c.transfer != HLG) {
     return rgb;
   }
-  float3 light = BT709_TO_BT2020 * pow(rgb, 2.4);
+  float3 light = BT709_TO_BT2020 * pow(rgb, TV_GAMMA);
   if (c.transfer == PQ) {
-    // SMPTE ST 2084's inverse EOTF.
-    const float m1 = 2610.0 / 16384.0;
-    const float m2 = 2523.0 / 4096.0 * 128.0;
-    const float c1 = 3424.0 / 4096.0;
-    const float c2 = 2413.0 / 128.0;
-    const float c3 = 2392.0 / 128.0;
-    float3 l = pow(light * PQ_WHITE_NITS / 10000.0, m1);
-    return pow((c1 + c2 * l) / (1.0 + c3 * l), m2);
+    // Subtitles' white at BT.2408's graphics white, reference white.
+    float3 nits = light * REFERENCE_WHITE_NITS;
+    return float3(nits_to_pq(nits.r), nits_to_pq(nits.g), nits_to_pq(nits.b));
   }
-  // BT.2100's HLG OETF.
-  const float a = 0.17883277;
-  const float b = 0.28466892;
-  const float hc = 0.55991073;
-  float3 l = light * HLG_WHITE;
-  float3 encoded;
-  for (uint i = 0; i < 3; i++) {
-    encoded[i] = l[i] <= 1.0 / 12.0 ? sqrt(3.0 * l[i]) : a * log(12.0 * l[i] - b) + hc;
-  }
-  return encoded;
+  float3 scene = light * HLG_WHITE;
+  return float3(scene_to_hlg(scene.r), scene_to_hlg(scene.g), scene_to_hlg(scene.b));
 }
 
 // R'G'B' as luma and blue and red differences.

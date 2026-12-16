@@ -36,17 +36,6 @@ pub fn scene_curve(frame: &frame::Video) -> Option<SceneCurve> {
         .flatten()
 }
 
-/// `curve` as gpui takes it, to fit to the screen as it draws.
-pub fn gpui_curve(curve: &SceneCurve) -> gpui::SceneCurve {
-    gpui::SceneCurve {
-        target_nits: curve.target,
-        peak_nits: curve.peak,
-        knee: curve.knee,
-        anchors: curve.anchors,
-        anchor_count: curve.count,
-    }
-}
-
 /// Give a frame read back from the GPU HDR10+'s curve for its scene, for
 /// `SceneCurve::of` to find again.
 pub fn attach_scene_curve(frame: &mut frame::Video, curve: &SceneCurve) -> Result<()> {
@@ -76,39 +65,6 @@ pub fn offered(frame: &frame::Video, dolby_vision: bool) -> picture::Offered {
         Offered::Hdr
     } else {
         Offered::Sdr
-    }
-}
-
-// gpui fits a shot's curve as the `hdr` crate does, with as many trims,
-// and Plays' curves as many floats.
-const _: () = assert!(
-    ::hdr::MOST_TRIMS == gpui::SHOT_CURVE_TRIMS
-        && ::hdr::SHOT_PARAMS == gpui::SHOT_CURVE_PARAMS
-        && ::hdr::GRADED_WHITE_NITS == gpui::GRADED_WHITE_NITS
-        && ::hdr::TONE_PARAMS == gpui::TONE_CURVE_PARAMS
-);
-
-/// `curve` as gpui takes it.
-pub fn gpui_tone_curve(curve: ToneCurve) -> gpui::ToneCurve {
-    match curve {
-        ToneCurve::Bt2390 => gpui::ToneCurve::Bt2390,
-        ToneCurve::DolbyStatic => gpui::ToneCurve::DolbyStatic,
-        ToneCurve::DolbyStatic203 => gpui::ToneCurve::DolbyStatic203,
-        ToneCurve::Reinhard => gpui::ToneCurve::Reinhard,
-    }
-}
-
-/// `curve` as gpui takes it, to fit to the screen as it draws.
-pub fn gpui_shot_curve(curve: &ShotCurve) -> gpui::ShotCurve {
-    let mut trims = [[0.0; 6]; gpui::SHOT_CURVE_TRIMS];
-    for (into, trim) in trims.iter_mut().zip(curve.trims()) {
-        *into = trim.values();
-    }
-    gpui::ShotCurve {
-        shot: curve.signals(),
-        mastered: curve.mastered_signal(),
-        trims,
-        trim_count: curve.trims().len(),
     }
 }
 
@@ -173,7 +129,3 @@ pub fn tone_mapped_with_alpha(
 #[cfg(test)]
 #[path = "tests/hdr.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "tests/hdr_properties.rs"]
-mod properties;

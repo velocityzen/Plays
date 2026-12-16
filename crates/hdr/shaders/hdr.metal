@@ -1,0 +1,307 @@
+// HDR's light, its curves and Dolby Vision's reshaping, for Metal's shaders:
+// the math of the hdr crate, which its tests check this against on the
+// GPU. After the constants, which the crate's build script writes.
+
+// --- PQ, HLG and sRGB --- //
+
+// e^x − 1 for x in −0.21..=0, which Metal has no function for: its series
+// to x⁶, within 1.5e-8 of it there.
+float expm1_near_zero(float x) {
+  return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0)))));
+}
+
+float3 expm1_near_zero(float3 x) {
+  return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0)))));
+}
+
+// PQ's EOTF, as the hdr crate's: 1 − the signal's m2th root worked out
+// apart, as taking c1 and c3 times it from numbers near them leaves f32 a
+// few bits of a bright signal's light. No signal below c1^m2 (7.3e-7) has
+// any.
+float pq_to_nits(float signal) {
+  float q = -expm1_near_zero(log(max(saturate(signal), 1e-7)) / PQ_M2);
+  return PQ_PEAK_NITS * pow(max((1.0 - PQ_C1) - q, 0.0) / ((PQ_C2 - PQ_C3) + PQ_C3 * q), 1.0 / PQ_M1);
+}
+
+// As pq_to_nits, for each of three signals, none taken over 1.
+float3 pq_to_nits(float3 signal) {
+  float3 q = -expm1_near_zero(log(max(signal, 1e-7)) / PQ_M2);
+  return PQ_PEAK_NITS * pow(max((1.0 - PQ_C1) - q, 0.0) / ((PQ_C2 - PQ_C3) + PQ_C3 * q), 1.0 / PQ_M1);
+}
+
+// PQ's inverse EOTF: nits to a signal in 0..=1.
+float nits_to_pq(float nits) {
+  float y = pow(saturate(nits / PQ_PEAK_NITS), PQ_M1);
+  return pow((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y), PQ_M2);
+}
+
+// HLG's inverse OETF: a signal in 0..=1 to scene light in 0..=1.
+float hlg_to_scene(float signal) {
+  float e = saturate(signal);
+  return e <= 0.5 ? e * e / 3.0 : (exp((e - HLG_C) / HLG_A) + HLG_B) / 12.0;
+}
+
+// HLG's OETF: scene light in 0..=1 to a signal in 0..=1.
+float scene_to_hlg(float light) {
+  float e = saturate(light);
+  return e <= 1.0 / 12.0 ? sqrt(3.0 * e) : HLG_A * log(12.0 * e - HLG_B) + HLG_C;
+}
+
+// HLG's OOTF: scene light in BT.2020 RGB to nits on its nominal display.
+float3 hlg_scene_to_nits(float3 rgb) {
+  return HLG_PEAK_NITS * pow(max(dot(rgb, BT2020_LUMA), 0.0), HLG_GAMMA - 1.0) * rgb;
+}
+
+// HLG's inverse OOTF: nits on its nominal display, in BT.2020 RGB, to scene
+// light.
+float3 hlg_nits_to_scene(float3 rgb) {
+  float luma = dot(rgb, BT2020_LUMA) / HLG_PEAK_NITS;
+  if (luma <= 0.0) {
+    return float3(0.0);
+  }
+  return pow(luma, (1.0 - HLG_GAMMA) / HLG_GAMMA) / HLG_PEAK_NITS * rgb;
+}
+
+// HLG signals, none taken over 1, to nits on its nominal display.
+float3 hlg_to_nits(float3 signal) {
+  float3 scene = select((exp((signal - HLG_C) / HLG_A) + HLG_B) / 12.0,
+                        signal * signal / 3.0, signal <= 0.5);
+  float luma = dot(scene, BT2020_LUMA);
+  return HLG_PEAK_NITS * pow(max(luma, 0.0), HLG_GAMMA - 1.0) * scene;
+}
+
+// sRGB's encoding of linear light in 0..=1.
+float srgb_encode(float linear) {
+  return linear <= 0.0031308 ? 12.92 * linear
+                             : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+}
+
+// sRGB's decoding to linear light in 0..=1.
+float srgb_decode(float signal) {
+  return signal <= 0.04045 ? signal / 12.92 : pow((signal + 0.055) / 1.055, 2.4);
+}
+
+// --- Fitted under a screen's headroom --- //
+
+// Reinhard's: unchanged up to the knee, `share` of the headroom, then
+// rolled off: reaching the headroom at the video's peak (relative to SDR
+// white) if that's known (above 0), easing toward it if not.
+float reinhard(float x, float share, float headroom, float peak) {
+  float knee = share * headroom;
+  if (x <= knee) {
+    return x;
+  }
+  float room = headroom - knee;
+  float past = (x - knee) / room;
+  if (peak > 0.0) {
+    float white = max((peak - knee) / room, 1.0);
+    return knee + room * min(past * (1.0 + past / (white * white)) / (1.0 + past), 1.0);
+  }
+  return knee + room * (1.0 - exp(-past));
+}
+
+// The brightest channel follows Reinhard's curve and the others scale with
+// it, which keeps the hue.
+float3 tone_map(float3 rgb, float share, float headroom, float peak) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  return rgb * (reinhard(brightest, share, headroom, peak) / brightest);
+}
+
+// Light relative to SDR white by HDR10+'s curve for the scene, as a part of
+// the headroom: a straight line to the knee, then the Bézier curve in
+// Bernstein's form, each term from the one before, from whichever end it's
+// nearer. `curve` is as the hdr crate's SceneCurve::params.
+float scene_curve(float light, constant float *curve) {
+  float x = saturate(light / curve[1]);
+  float knee_x = curve[2];
+  float knee_y = curve[3];
+  if (x <= knee_x && knee_x > 0.0) {
+    return x * knee_y / knee_x;
+  }
+  float t = (x - knee_x) / (1.0 - knee_x);
+  int degree = int(curve[0]);
+  bool from_end = t > 0.5;
+  float near = from_end ? 1.0 - t : t;
+  float ratio = near / (1.0 - near);
+  float term = pow(1.0 - near, float(degree));
+  float sum = 0.0;
+  for (int p = 0; p <= degree; p++) {
+    int i = from_end ? degree - p : p;
+    // Control point i: black, then the curve's floats from the fifth.
+    float point = i > 0 ? curve[3 + i] : 0.0;
+    sum += term * point;
+    term *= float(degree - p) / float(p + 1) * ratio;
+  }
+  return knee_y + (1.0 - knee_y) * sum;
+}
+
+// As tone_map, by HDR10+'s curve for the scene.
+float3 scene_tone_map(float3 rgb, float headroom, constant float *curve) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  return rgb * (scene_curve(brightest, curve) * headroom / brightest);
+}
+
+// Light relative to SDR white by Dolby Vision's curve for the shot and its
+// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
+// through the curve, then the trims between the screen's black and peak,
+// the others scaled with it; then the colors' saturation (SMPTE ST
+// 2094-10's equation 9). Relative to the screen's SDR white, which Dolby
+// grades at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
+float3 shot_tone_map(float3 rgb, constant float *shot) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  float low = shot[1];
+  float x = clamp(nits_to_pq(brightest * REFERENCE_WHITE_NITS), low, shot[2]);
+  float u = x - low;
+  float black = shot[6];
+  float peak = shot[7];
+  float range = peak - black;
+  float y = clamp((shot[3] + shot[4] * u) / (1.0 + shot[5] * u), black, peak);
+  float trimmed = pow(saturate(shot[8] * (y - black) / range + shot[9]), shot[10]);
+  float nits = pq_to_nits(float3(black + trimmed * range)).x;
+  float3 fitted = rgb * (nits / shot[14] / brightest);
+  float gain = shot[12];
+  if (gain == 0.0) {
+    return fitted;
+  }
+  float luminance = dot(fitted, BT709_LUMA);
+  if (luminance <= 0.0) {
+    return fitted;
+  }
+  float3 ratio = (1.0 + shot[11]) * fitted / luminance;
+  float3 saturated = min(fitted * pow(max(ratio, 1e-30), gain), shot[13]);
+  return select(fitted, saturated, ratio > 0.0);
+}
+
+// Light relative to SDR white by BT.2390's EETF, as the hdr crate's Bt2390:
+// the brightest channel's PQ signal, relative to the video's peak's, left
+// alone up to the knee, then Hermite's spline to the screen's peak, black
+// raised to the screen's; the others scaled with it. `curve` is as
+// ToneCurve::params.
+float3 bt2390_tone_map(float3 rgb, constant float *curve) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  float peak = curve[1];
+  float black = curve[2];
+  float top = curve[3];
+  float knee = curve[4];
+  float e1 = nits_to_pq(brightest * REFERENCE_WHITE_NITS) / peak;
+  float e2 = top;
+  if (e1 < knee) {
+    e2 = e1;
+  } else if (e1 < 1.0) {
+    float t = (e1 - knee) / (1.0 - knee);
+    float t2 = t * t;
+    float t3 = t2 * t;
+    e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) +
+         (-2.0 * t3 + 3.0 * t2) * top;
+  }
+  e2 = min(e2, top);
+  float e3 = e2 + black * pow(max(1.0 - e2, 0.0), 4.0);
+  float nits = pq_to_nits(float3(e3 * peak)).x;
+  return rgb * (nits / curve[5] / brightest);
+}
+
+// Light relative to SDR white fitted under `headroom`: by Dolby Vision's
+// curve for the shot where `shot` is one (its first float over 0), else by
+// HDR10+'s for the scene where `scene` is one, else by Plays' curve `tone`
+// (the hdr crate's ToneCurve::params), Reinhard's to the video's `peak`
+// relative to SDR white, 0 where it isn't known.
+float3 tone_mapped(float3 rgb, float headroom, float peak, constant float *scene,
+                   constant float *shot, constant float *tone) {
+  if (shot[0] > 0.0) {
+    return shot_tone_map(rgb, shot);
+  }
+  if (scene[0] > 0.0) {
+    return scene_tone_map(rgb, headroom, scene);
+  }
+  if (tone[0] == 3.0) {
+    return shot_tone_map(rgb, tone);
+  }
+  if (tone[0] == 2.0) {
+    return bt2390_tone_map(rgb, tone);
+  }
+  return tone_map(rgb, tone[1], headroom, peak);
+}
+
+// --- Dolby Vision's reshaping --- //
+
+// Dolby Vision whose pictures are IPT, not YCbCr (profiles 5, 10.0 and 20),
+// reshaped by each frame's RPU, as the hdr crate's Reshaping, whose
+// ShaderParams packs DoviParams.
+
+// A polynomial's coefficients of x^0, x^1 and x^2, or MMR's constant, then
+// MMR's order (0 for a polynomial); MMR's weights for each power: of s0, s1,
+// s2, then of s0s1, s0s2, s1s2, s0s1s2.
+struct DoviPiece {
+  float4 poly;
+  float4 mmr[6];
+};
+
+// The first and last pivot and the number of pieces; the pivots between
+// pieces, padded with 2.
+struct DoviCurve {
+  float4 bounds;
+  float4 pivots[2];
+  DoviPiece pieces[8];
+};
+
+struct DoviParams {
+  // Rows from reshaped IPT (and 1) to PQ-encoded LMS.
+  float4 ipt_to_lms[3];
+  // Rows from linear LMS to linear BT.2020 RGB.
+  float4 lms_to_rgb[3];
+  DoviCurve curves[3];
+};
+
+// The sample `own` of a pixel whose samples are `sig`, through its
+// component's curve.
+float dovi_reshape(constant DoviCurve &curve, float own, float3 sig) {
+  float4 one = float4(1.0);
+  float above = dot(select(float4(0.0), one, own >= curve.pivots[0]), one) +
+                dot(select(float4(0.0), one, own >= curve.pivots[1]), one);
+  constant DoviPiece &piece = curve.pieces[int(min(above, curve.bounds.z - 1.0))];
+  float order = piece.poly.w;
+  float value;
+  if (order == 0.0) {
+    value = (piece.poly.z * own + piece.poly.y) * own + piece.poly.x;
+  } else {
+    float4 cross = float4(sig.x * sig.y, sig.x * sig.z, sig.y * sig.z, sig.x * sig.y * sig.z);
+    value = piece.poly.x + dot(piece.mmr[0].xyz, sig) + dot(piece.mmr[1], cross);
+    if (order >= 2.0) {
+      float3 sig2 = sig * sig;
+      float4 cross2 = cross * cross;
+      value += dot(piece.mmr[2].xyz, sig2) + dot(piece.mmr[3], cross2);
+      if (order >= 3.0) {
+        value += dot(piece.mmr[4].xyz, sig2 * sig) + dot(piece.mmr[5], cross2 * cross);
+      }
+    }
+  }
+  return saturate(value);
+}
+
+// Dolby Vision's `samples`, each a code over 2^bits, reshaped into linear
+// BT.2020 light in nits, as the hdr crate's ShaderParams::light.
+float3 dovi_light(float3 samples, constant DoviParams &dovi) {
+  constant DoviCurve *curves = dovi.curves;
+  float3 sig = clamp(samples,
+                     float3(curves[0].bounds.x, curves[1].bounds.x, curves[2].bounds.x),
+                     float3(curves[0].bounds.y, curves[1].bounds.y, curves[2].bounds.y));
+  float4 ipt = float4(dovi_reshape(curves[0], sig.x, sig), dovi_reshape(curves[1], sig.y, sig),
+                      dovi_reshape(curves[2], sig.z, sig), 1.0);
+  float3 lms = pq_to_nits(saturate(float3(dot(dovi.ipt_to_lms[0], ipt), dot(dovi.ipt_to_lms[1], ipt),
+                                          dot(dovi.ipt_to_lms[2], ipt))));
+  return max(float3(dot(dovi.lms_to_rgb[0].xyz, lms), dot(dovi.lms_to_rgb[1].xyz, lms),
+                    dot(dovi.lms_to_rgb[2].xyz, lms)),
+             0.0);
+}

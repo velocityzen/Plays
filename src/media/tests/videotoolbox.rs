@@ -912,10 +912,10 @@ fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
     assert_eq!(own.gamma, surface.gamma());
     let (_, plays) = surface.for_drawing(tone(false, hdr::ToneCurve::Bt2390));
     assert_eq!((plays.scene_curve, plays.shot_curve), (None, None));
-    let bt2390 = hdr::gpui_tone_curve(hdr::ToneCurve::Bt2390);
+    let bt2390 = hdr::ToneCurve::Bt2390;
     assert_eq!((plays.gamma, plays.tone_curve), (own.gamma, bt2390));
     let (_, reinhard) = surface.for_drawing(tone(false, hdr::ToneCurve::Reinhard));
-    let curve = hdr::gpui_tone_curve(hdr::ToneCurve::Reinhard);
+    let curve = hdr::ToneCurve::Reinhard;
     assert_eq!(reinhard.tone_curve, curve);
     assert_ne!(curve, bt2390);
     assert_eq!(attachments(surface.buffer()), before, "written to");

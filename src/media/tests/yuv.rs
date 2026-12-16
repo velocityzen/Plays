@@ -259,9 +259,7 @@ fn prores_raw_is_handed_over_as_its_mosaic_and_read_back_developed() {
 fn the_gpu_develops_prores_raw_as_the_cpu_does() {
     use gpui::{Bounds, DevicePixels, point, px, size};
 
-    use crate::media::hdr::{
-        REFERENCE_WHITE_NITS, ToneCurve, ToneMapper, Transfer, gpui_tone_curve, pq_to_nits,
-    };
+    use crate::media::hdr::{REFERENCE_WHITE_NITS, ToneCurve, ToneMapper, Transfer, pq_to_nits};
     use crate::media::raw::tests::{DEVELOPED, at_twice_the_size, developed_signals, developing};
 
     let gamma = picture::gamma(true);
@@ -288,14 +286,13 @@ fn the_gpu_develops_prores_raw_as_the_cpu_does() {
             );
             let at = size(DevicePixels(across as i32), DevicePixels(down as i32));
             let frames = [(bounds, picture.frame.clone())];
-            let drawn =
-                match gpui::render_offscreen_frames(at, &frames, gamma, gpui_tone_curve(curve)) {
-                    Ok(drawn) => drawn,
-                    Err(err) => {
-                        skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
-                        return;
-                    }
-                };
+            let drawn = match gpui::render_offscreen_frames(at, &frames, gamma, curve) {
+                Ok(drawn) => drawn,
+                Err(err) => {
+                    skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+                    return;
+                }
+            };
             for (at, (drawn, light)) in drawn.iter().zip(&light).enumerate() {
                 let [blue, green, red, _] = mapper.output(*light).map(f32::from);
                 let on_gpu = [drawn[0], drawn[1], drawn[2]].map(|c| c * 255.0);
@@ -327,7 +324,7 @@ fn upscaled(
 ) -> Option<Vec<[f32; 4]>> {
     use gpui::{Bounds, DevicePixels, point, px, size};
 
-    use crate::media::hdr::{ToneCurve, gpui_tone_curve};
+    use crate::media::hdr::ToneCurve;
 
     let bounds = Bounds::new(
         point(px(0.), px(0.)),
@@ -335,7 +332,7 @@ fn upscaled(
     );
     let at = size(DevicePixels(width as i32), DevicePixels(height as i32));
     let frames = [(bounds, picture.frame.clone())];
-    let curve = gpui_tone_curve(ToneCurve::Reinhard);
+    let curve = ToneCurve::Reinhard;
     let gamma = picture::gamma(true);
     match gpui::render_offscreen_frames_upscaled(at, &frames, gamma, curve, upscaling) {
         Ok(drawn) => Some(drawn),

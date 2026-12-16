@@ -87,6 +87,9 @@ divan = { workspace = true }
 hegeltest = { workspace = true }
 # A clock the tests step, and waiting on what changes.
 network = { workspace = true, features = ["testing"] }
+# The layer's WGSL read and checked after hdr's prelude, which nothing
+# building on macOS does.
+naga = { version = "25.0", features = ["wgsl-in"] }
 
 # The benchmarks: `cargo bench -p stream-server --features testing`;
 # BENCHMARKS.md has their numbers.

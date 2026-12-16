@@ -2,8 +2,9 @@
 // chroma sample and the luma samples it covers of biplanar 4:2:0 Y'CbCr.
 // Each step leaves luma by pixel and chroma by the average of the pixels
 // each sample covers, written as codes, which the next reads: Dolby Vision
-// reshaped into PQ, gamma bent, then the subtitles laid over. The HDR math
-// is the hdr crate's and gpui's shaders.metal's.
+// reshaped into PQ, gamma bent, then the subtitles laid over. HDR's light
+// and Dolby Vision's reshaping are the prelude of the hdr crate, which this
+// file is compiled after (`compose+macos.rs`), as gpui's shaders.metal is.
 
 #include <metal_stdlib>
 
@@ -42,74 +43,6 @@ struct Params {
 constant uint RESHAPE = 1;
 constant uint BEND = 2;
 constant uint LAY_OVER = 4;
-
-constant float REFERENCE_WHITE_NITS = 203.0;
-constant float HLG_PEAK_NITS = 1000.0;
-constant float HLG_GAMMA = 1.2;
-constant float PQ_M1 = 2610.0 / 16384.0;
-constant float PQ_M2 = 2523.0 / 4096.0 * 128.0;
-constant float PQ_C1 = 3424.0 / 4096.0;
-constant float PQ_C2 = 2413.0 / 4096.0 * 32.0;
-constant float PQ_C3 = 2392.0 / 4096.0 * 32.0;
-constant float HLG_A = 0.17883277;
-constant float HLG_B = 1.0 - 4.0 * HLG_A;
-constant float HLG_C = 0.5599107;
-constant float3 BT2020_LUMA = float3(0.2627, 0.6780, 0.0593);
-// By rows, as the hdr crate's.
-constant float3x3 BT709_TO_BT2020 =
-    transpose(float3x3(float3(0.627404, 0.329283, 0.043313),
-                       float3(0.069097, 0.919540, 0.011362),
-                       float3(0.016391, 0.088013, 0.895595)));
-
-// e^x − 1 for x in −0.21..=0, which Metal has no function for: its series
-// to x⁶, within 1.5e-8 of it there.
-float expm1_near_zero(float x) {
-  return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0)))));
-}
-
-// As the hdr crate's: 1 − the signal's m2th root worked out apart, as
-// taking c1 and c3 times it from numbers near them leaves f32 a few bits
-// of a bright signal's light. No signal below c1^m2 (7.3e-7) has any.
-float pq_to_nits(float signal) {
-  float q = -expm1_near_zero(log(max(saturate(signal), 1e-7)) / PQ_M2);
-  return 10000.0 * pow(max((1.0 - PQ_C1) - q, 0.0) / ((PQ_C2 - PQ_C3) + PQ_C3 * q), 1.0 / PQ_M1);
-}
-
-float nits_to_pq(float nits) {
-  float y = pow(saturate(nits / 10000.0), PQ_M1);
-  return pow((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y), PQ_M2);
-}
-
-float hlg_to_scene(float signal) {
-  float e = saturate(signal);
-  return e <= 0.5 ? e * e / 3.0 : (exp((e - HLG_C) / HLG_A) + HLG_B) / 12.0;
-}
-
-float scene_to_hlg(float light) {
-  float e = saturate(light);
-  return e <= 1.0 / 12.0 ? sqrt(3.0 * e) : HLG_A * log(12.0 * e - HLG_B) + HLG_C;
-}
-
-float3 hlg_scene_to_nits(float3 rgb) {
-  return HLG_PEAK_NITS * pow(max(dot(rgb, BT2020_LUMA), 0.0), HLG_GAMMA - 1.0) * rgb;
-}
-
-float3 hlg_nits_to_scene(float3 rgb) {
-  float luma = dot(rgb, BT2020_LUMA) / HLG_PEAK_NITS;
-  if (luma <= 0.0) {
-    return float3(0.0);
-  }
-  return pow(luma, (1.0 - HLG_GAMMA) / HLG_GAMMA) / HLG_PEAK_NITS * rgb;
-}
-
-float srgb_encode(float linear) {
-  return linear <= 0.0031308 ? 12.92 * linear
-                             : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
-}
-
-float srgb_decode(float signal) {
-  return signal <= 0.04045 ? signal / 12.92 : pow((signal + 0.055) / 1.055, 2.4);
-}
 
 // An sRGB color as the frames' signal, its white at HDR reference white.
 float3 signal_of(float3 srgb, constant Params &p) {
@@ -228,64 +161,9 @@ uint2 write_chroma(float2 value, constant Params &p) {
                write_code(value.y, p.chroma_offset, p.chroma_scale, p));
 }
 
-// Dolby Vision profile 5's reshaping, as gpui's surface_dovi_fragment and
-// the hdr crate's ShaderParams, which packs DoviParams.
-
-struct DoviPiece {
-  float4 poly;
-  float4 mmr[6];
-};
-
-struct DoviCurve {
-  float4 bounds;
-  float4 pivots[2];
-  DoviPiece pieces[8];
-};
-
-struct DoviParams {
-  float4 ipt_to_lms[3];
-  float4 lms_to_rgb[3];
-  DoviCurve curves[3];
-};
-
-float dovi_reshape(constant DoviCurve &curve, float own, float3 sig) {
-  float4 one = float4(1.0);
-  float above = dot(select(float4(0.0), one, own >= curve.pivots[0]), one) +
-                dot(select(float4(0.0), one, own >= curve.pivots[1]), one);
-  constant DoviPiece &piece = curve.pieces[int(min(above, curve.bounds.z - 1.0))];
-  float order = piece.poly.w;
-  float value;
-  if (order == 0.0) {
-    value = (piece.poly.z * own + piece.poly.y) * own + piece.poly.x;
-  } else {
-    float4 cross = float4(sig.x * sig.y, sig.x * sig.z, sig.y * sig.z, sig.x * sig.y * sig.z);
-    value = piece.poly.x + dot(piece.mmr[0].xyz, sig) + dot(piece.mmr[1], cross);
-    if (order >= 2.0) {
-      float3 sig2 = sig * sig;
-      float4 cross2 = cross * cross;
-      value += dot(piece.mmr[2].xyz, sig2) + dot(piece.mmr[3], cross2);
-      if (order >= 3.0) {
-        value += dot(piece.mmr[4].xyz, sig2 * sig) + dot(piece.mmr[5], cross2 * cross);
-      }
-    }
-  }
-  return saturate(value);
-}
-
 // A pixel's three samples, reshaped into PQ-encoded BT.2020 R'G'B'.
 float3 reshaped(float3 samples, constant DoviParams &dovi) {
-  constant DoviCurve *curves = dovi.curves;
-  float3 sig = clamp(samples,
-                     float3(curves[0].bounds.x, curves[1].bounds.x, curves[2].bounds.x),
-                     float3(curves[0].bounds.y, curves[1].bounds.y, curves[2].bounds.y));
-  float4 ipt = float4(dovi_reshape(curves[0], sig.x, sig), dovi_reshape(curves[1], sig.y, sig),
-                      dovi_reshape(curves[2], sig.z, sig), 1.0);
-  float3 lms = saturate(float3(dot(dovi.ipt_to_lms[0], ipt), dot(dovi.ipt_to_lms[1], ipt),
-                               dot(dovi.ipt_to_lms[2], ipt)));
-  float3 nits = float3(pq_to_nits(lms.x), pq_to_nits(lms.y), pq_to_nits(lms.z));
-  float3 rgb = max(float3(dot(dovi.lms_to_rgb[0].xyz, nits), dot(dovi.lms_to_rgb[1].xyz, nits),
-                          dot(dovi.lms_to_rgb[2].xyz, nits)),
-                   0.0);
+  float3 rgb = dovi_light(samples, dovi);
   return float3(nits_to_pq(rgb.r), nits_to_pq(rgb.g), nits_to_pq(rgb.b));
 }
 

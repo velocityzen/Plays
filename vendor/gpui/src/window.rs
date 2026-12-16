@@ -4183,9 +4183,9 @@ impl Window {
         bounds: Bounds<Pixels>,
         frame: crate::YuvFrame,
         gamma: f32,
-        scene_curve: Option<crate::SceneCurve>,
-        shot_curve: Option<crate::ShotCurve>,
-        tone_curve: crate::ToneCurve,
+        scene_curve: Option<hdr::SceneCurve>,
+        shot_curve: Option<hdr::ShotCurve>,
+        tone_curve: hdr::ToneCurve,
         content: ContentTransform,
         upscaling: Upscaling,
     ) {

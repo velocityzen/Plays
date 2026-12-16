@@ -78,13 +78,6 @@ fn a_scene_curve_attached_is_found_again_while_its_followed() {
     assert_eq!(offered(&frame, false), picture::Offered::Hdr10Plus);
 }
 
-#[test]
-fn gpui_leaves_a_scene_that_fits_to_its_own_tone_mapping() {
-    let curve = sample_curve();
-    let params = gpui_curve(&curve).shader_params(curve.peak);
-    assert_eq!(params, [0.0; gpui::SCENE_CURVE_FLOATS]);
-}
-
 /// A curve as `ignore/Mystery Box Dolby Vision Profile 5.mp4`'s RPU gives
 /// it for its first shot: mastered at 1,000 nits, trimmed for 100.
 fn sample_shot() -> ShotCurve {
@@ -112,16 +105,4 @@ fn a_shot_curve_attached_is_found_again_while_its_followed() {
 fn sdr_offers_nothing_to_tone_map() {
     let frame = frame::Video::new(Pixel::YUV420P, 2, 2);
     assert_eq!(offered(&frame, false), picture::Offered::Sdr);
-}
-
-#[test]
-fn gpui_takes_each_of_plays_curves_as_one_of_its_own() {
-    let curves = ToneCurve::ALL.map(gpui_tone_curve);
-    for (at, curve) in curves.iter().enumerate() {
-        assert!(!curves[at + 1..].contains(curve), "{curve:?} twice");
-    }
-    assert_eq!(
-        gpui_tone_curve(ToneCurve::default()),
-        gpui::ToneCurve::default()
-    );
 }

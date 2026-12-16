@@ -50,12 +50,6 @@ mod view;
 mod window;
 // Plays: video frames the Linux renderer converts itself.
 mod yuv_frame;
-// Plays: HDR10+'s curves, which HDR video's shaders follow.
-mod scene_curve;
-// Plays: Dolby Vision's curves and trims, which HDR video's shaders follow.
-mod shot_curve;
-// Plays: Plays' own tone curves, which HDR video's shaders follow.
-mod tone_curve;
 // Plays: videos drawn in layers of their own, off the main thread.
 #[cfg(target_os = "macos")]
 mod video;
@@ -107,9 +101,6 @@ pub use path_builder::*;
 pub use platform::*;
 pub use refineable::*;
 pub use scene::*;
-pub use scene_curve::*;
-pub use shot_curve::*;
-pub use tone_curve::*;
 pub use shared_string::*;
 pub use shared_uri::*;
 pub use smol::Timer;

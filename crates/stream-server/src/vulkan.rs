@@ -543,10 +543,9 @@ impl Drop for Gpu {
 
 impl Kept {
     fn new(context: &gpu::Context, (width, height): (u32, u32)) -> Result<Self, String> {
+        let source = ::hdr::shaders::wgsl(include_str!("layer.wgsl"));
         let shader = context
-            .try_create_shader(gpu::ShaderDesc {
-                source: include_str!("layer.wgsl"),
-            })
+            .try_create_shader(gpu::ShaderDesc { source: &source })
             .map_err(|err| format!("the layer's shader didn't compile: {err}"))?;
         let pipeline = |name, layout| {
             context.create_compute_pipeline(gpu::ComputePipelineDesc {

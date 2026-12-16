@@ -216,13 +216,9 @@ impl Surface {
         let on = tone.own;
         let look = gpui::SurfaceLook {
             gamma: self.gamma(),
-            scene_curve: (self.scene_curve.as_ref())
-                .filter(|_| on)
-                .map(hdr::gpui_curve),
-            shot_curve: (self.shot_curve.as_deref())
-                .filter(|_| on)
-                .map(hdr::gpui_shot_curve),
-            tone_curve: hdr::gpui_tone_curve(tone.curve),
+            scene_curve: self.scene_curve.filter(|_| on),
+            shot_curve: self.shot_curve.as_deref().filter(|_| on).copied(),
+            tone_curve: tone.curve,
         };
         (self.buffer.clone(), look)
     }

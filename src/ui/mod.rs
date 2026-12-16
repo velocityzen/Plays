@@ -17,8 +17,8 @@ pub mod gallery;
 #[path = "tests/generic.rs"]
 mod generic;
 #[cfg(test)]
-#[path = "tests/linux_shaders.rs"]
-mod linux_shaders;
+#[path = "tests/gpui_shaders.rs"]
+mod gpui_shaders;
 pub mod markdown;
 pub mod sentence;
 mod system_colors;

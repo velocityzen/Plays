@@ -1,0 +1,215 @@
+// HDR's light and its curves, for WGSL's shaders: the math of the hdr
+// crate, which its tests check this against on the GPU. After the
+// constants, which the crate's build script writes.
+
+// --- PQ and HLG --- //
+
+// e^x − 1 for x in −0.21..=0, which WGSL has no function for: its series
+// to x⁶, within 1.5e-8 of it there.
+fn expm1_near_zero(x: vec3<f32>) -> vec3<f32> {
+    return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0)))));
+}
+
+// PQ's EOTF, for each of three signals, none taken over 1, as the hdr
+// crate's: 1 − the signal's m2th root worked out apart, as taking c1 and c3
+// times it from numbers near them leaves f32 a few bits of a bright
+// signal's light. No signal below c1^m2 (7.3e-7) has any.
+fn pq_to_nits(signal: vec3<f32>) -> vec3<f32> {
+    let q = -expm1_near_zero(log(max(signal, vec3<f32>(1e-7))) / PQ_M2);
+    return PQ_PEAK_NITS * pow(max((1.0 - PQ_C1) - q, vec3<f32>(0.0)) / ((PQ_C2 - PQ_C3) + PQ_C3 * q), vec3<f32>(1.0 / PQ_M1));
+}
+
+// PQ's inverse EOTF: nits to a signal in 0..=1.
+fn nits_to_pq(nits: f32) -> f32 {
+    let y = pow(saturate(nits / PQ_PEAK_NITS), PQ_M1);
+    return pow((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y), PQ_M2);
+}
+
+// HLG's OETF: scene light in 0..=1 to a signal in 0..=1.
+fn scene_to_hlg(light: f32) -> f32 {
+    let e = saturate(light);
+    if (e <= 1.0 / 12.0) {
+        return sqrt(3.0 * e);
+    }
+    return HLG_A * log(12.0 * e - HLG_B) + HLG_C;
+}
+
+// HLG signals, none taken over 1, to nits on its nominal display.
+fn hlg_to_nits(signal: vec3<f32>) -> vec3<f32> {
+    let scene = select((exp((signal - HLG_C) / HLG_A) + HLG_B) / 12.0, signal * signal / 3.0, signal <= vec3<f32>(0.5));
+    let luma = dot(scene, BT2020_LUMA);
+    return HLG_PEAK_NITS * pow(max(luma, 0.0), HLG_GAMMA - 1.0) * scene;
+}
+
+// --- Fitted under a screen's headroom --- //
+
+// Float `i` of sixteen parameters.
+fn param16(params: array<vec4<f32>, 4>, i: i32) -> f32 {
+    var values = params;
+    return values[i / 4][i % 4];
+}
+
+// Float `i` of twenty parameters.
+fn param20(params: array<vec4<f32>, 5>, i: i32) -> f32 {
+    var values = params;
+    return values[i / 4][i % 4];
+}
+
+// Reinhard's: unchanged up to the knee, `share` of the headroom, then
+// rolled off: reaching the headroom at the video's peak (relative to SDR
+// white) if that's known (above 0), easing toward it if not.
+fn reinhard(x: f32, share: f32, headroom: f32, peak: f32) -> f32 {
+    let knee = share * headroom;
+    if (x <= knee) {
+        return x;
+    }
+    let room = headroom - knee;
+    let past = (x - knee) / room;
+    if (peak > 0.0) {
+        let white = max((peak - knee) / room, 1.0);
+        return knee + room * min(past * (1.0 + past / (white * white)) / (1.0 + past), 1.0);
+    }
+    return knee + room * (1.0 - exp(-past));
+}
+
+// The brightest channel follows Reinhard's curve and the others scale with
+// it, which keeps the hue.
+fn tone_map(rgb: vec3<f32>, share: f32, headroom: f32, peak: f32) -> vec3<f32> {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return rgb;
+    }
+    return rgb * (reinhard(brightest, share, headroom, peak) / brightest);
+}
+
+// Light relative to SDR white by HDR10+'s curve for the scene, as a part of
+// the headroom: a straight line to the knee, then the Bézier curve in
+// Bernstein's form, each term from the one before, from whichever end it's
+// nearer. `curve` is as the hdr crate's SceneCurve::params.
+fn scene_curve(light: f32, curve: array<vec4<f32>, 5>) -> f32 {
+    let x = saturate(light / param20(curve, 1));
+    let knee_x = param20(curve, 2);
+    let knee_y = param20(curve, 3);
+    if (x <= knee_x && knee_x > 0.0) {
+        return x * knee_y / knee_x;
+    }
+    let t = (x - knee_x) / (1.0 - knee_x);
+    let degree = i32(param20(curve, 0));
+    let from_end = t > 0.5;
+    let near = select(t, 1.0 - t, from_end);
+    let ratio = near / (1.0 - near);
+    var term = pow(1.0 - near, f32(degree));
+    var sum = 0.0;
+    for (var p = 0; p <= degree; p++) {
+        let i = select(p, degree - p, from_end);
+        // Control point i: black, then the curve's floats from the fifth.
+        var point = 0.0;
+        if (i > 0) {
+            point = param20(curve, 3 + i);
+        }
+        sum += term * point;
+        term *= f32(degree - p) / f32(p + 1) * ratio;
+    }
+    return knee_y + (1.0 - knee_y) * sum;
+}
+
+// As tone_map, by HDR10+'s curve for the scene.
+fn scene_tone_map(rgb: vec3<f32>, headroom: f32, curve: array<vec4<f32>, 5>) -> vec3<f32> {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return rgb;
+    }
+    return rgb * (scene_curve(brightest, curve) * headroom / brightest);
+}
+
+// Light relative to SDR white by Dolby Vision's curve for the shot and its
+// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
+// through the curve, then the trims between the screen's black and peak,
+// the others scaled with it; then the colors' saturation (SMPTE ST
+// 2094-10's equation 9). Relative to the screen's SDR white, which Dolby
+// grades at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
+fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 4>) -> vec3<f32> {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return rgb;
+    }
+    let low = param16(shot, 1);
+    let x = clamp(nits_to_pq(brightest * REFERENCE_WHITE_NITS), low, param16(shot, 2));
+    let u = x - low;
+    let black = param16(shot, 6);
+    let peak = param16(shot, 7);
+    let range = peak - black;
+    let y = clamp((param16(shot, 3) + param16(shot, 4) * u) / (1.0 + param16(shot, 5) * u), black, peak);
+    let trimmed = pow(saturate(param16(shot, 8) * (y - black) / range + param16(shot, 9)), param16(shot, 10));
+    let nits = pq_to_nits(vec3<f32>(black + trimmed * range)).x;
+    let fitted = rgb * (nits / param16(shot, 14) / brightest);
+    let gain = param16(shot, 12);
+    if (gain == 0.0) {
+        return fitted;
+    }
+    let luminance = dot(fitted, BT709_LUMA);
+    if (luminance <= 0.0) {
+        return fitted;
+    }
+    let ratio = (1.0 + param16(shot, 11)) * fitted / luminance;
+    let saturated = min(fitted * pow(max(ratio, vec3<f32>(1e-30)), vec3<f32>(gain)), vec3<f32>(param16(shot, 13)));
+    return select(fitted, saturated, ratio > vec3<f32>(0.0));
+}
+
+// Light relative to SDR white by BT.2390's EETF, as the hdr crate's Bt2390:
+// the brightest channel's PQ signal, relative to the video's peak's, left
+// alone up to the knee, then Hermite's spline to the screen's peak, black
+// raised to the screen's; the others scaled with it. `curve` is as
+// ToneCurve::params.
+fn bt2390_tone_map(rgb: vec3<f32>, curve: array<vec4<f32>, 4>) -> vec3<f32> {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return rgb;
+    }
+    let peak = param16(curve, 1);
+    let black = param16(curve, 2);
+    let top = param16(curve, 3);
+    let knee = param16(curve, 4);
+    let e1 = nits_to_pq(brightest * REFERENCE_WHITE_NITS) / peak;
+    var e2 = top;
+    if (e1 < knee) {
+        e2 = e1;
+    } else if (e1 < 1.0) {
+        let t = (e1 - knee) / (1.0 - knee);
+        let t2 = t * t;
+        let t3 = t2 * t;
+        e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (-2.0 * t3 + 3.0 * t2) * top;
+    }
+    e2 = min(e2, top);
+    let e3 = e2 + black * pow(max(1.0 - e2, 0.0), 4.0);
+    let nits = pq_to_nits(vec3<f32>(e3 * peak)).x;
+    return rgb * (nits / param16(curve, 5) / brightest);
+}
+
+// Light relative to SDR white fitted under `headroom`: by Dolby Vision's
+// curve for the shot where `shot` is one (its first float over 0), else by
+// HDR10+'s for the scene where `scene` is one, else by Plays' curve `tone`
+// (the hdr crate's ToneCurve::params), Reinhard's to the video's `peak`
+// relative to SDR white, 0 where it isn't known.
+fn tone_mapped(
+    rgb: vec3<f32>,
+    headroom: f32,
+    peak: f32,
+    scene: array<vec4<f32>, 5>,
+    shot: array<vec4<f32>, 4>,
+    tone: array<vec4<f32>, 4>,
+) -> vec3<f32> {
+    if (shot[0].x > 0.0) {
+        return shot_tone_map(rgb, shot);
+    }
+    if (scene[0].x > 0.0) {
+        return scene_tone_map(rgb, headroom, scene);
+    }
+    if (tone[0].x == 3.0) {
+        return shot_tone_map(rgb, tone);
+    }
+    if (tone[0].x == 2.0) {
+        return bt2390_tone_map(rgb, tone);
+    }
+    return tone_map(rgb, tone[0].y, headroom, peak);
+}
