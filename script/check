@@ -45,9 +45,10 @@ deny_warnings=(--config 'build.warnings="deny"')
 clippy=(cargo clippy --workspace --all-targets --all-features "${deny_warnings[@]}")
 check "${clippy[@]}"
 clippy_status=$?
-# Again as a release is built, what ships: what only debug builds use, such
-# as the gallery, warns as unused only there.
-check cargo clippy --release --workspace --all-features "${deny_warnings[@]}"
+# Again as a release is built, what ships and its tests: what only debug
+# builds use, such as the gallery, warns as unused only there, and a test
+# that uses it builds only in debug.
+check cargo clippy --release --workspace --all-targets --all-features "${deny_warnings[@]}"
 # The tests that can't run here, for what this machine lacks, each listed
 # as what it needs, why and which (crates/skipped), then summed up.
 PLAYS_SKIPPED=$(mktemp "${TMPDIR:-/tmp}/plays-skipped.XXXXXX")

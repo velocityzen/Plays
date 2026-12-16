@@ -757,7 +757,7 @@ impl FrameCache {
     }
 
     /// How many players it's the cache of, one at least.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     pub fn players(&self) -> usize {
         self.players.load(Atomic::Relaxed)
     }

@@ -1991,7 +1991,7 @@ impl Player {
     /// queued every frame to the end, each kept as it's queued, and its
     /// prefetching has done all there is around its playhead now. Neither
     /// keeps another till it seeks or plays.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn kept_all_to_the_end(&self) -> bool {
         let around = self.around();
         self.shared.eof()

@@ -1,12 +1,13 @@
 use gpui::{
-    AnyWindowHandle, Bounds, Context, CursorStyle, Edges, Modifiers, MouseButton, Point, Render,
-    TestAppContext, VisualTestContext, point,
+    Bounds, Context, CursorStyle, Edges, Modifiers, MouseButton, Point, Render, TestAppContext,
+    VisualTestContext, point,
 };
 
 use super::*;
 use crate::app;
 use crate::player_window::TOOLBAR_SPACE;
 use crate::testing::{self, click, find, open_about, open_settings, painted, shows};
+#[cfg(debug_assertions)]
 use crate::ui::gallery::GalleryView;
 
 /// Every handle, as the window's frame puts them: the sides, then the
@@ -452,23 +453,13 @@ fn its_buttons_keep_presses_from_what_is_under_them(cx: &mut TestAppContext) {
     assert_eq!(cx.moves(), 1, "what's under it doesn't move the window");
 }
 
-/// The player window, Settings, About and the gallery, the app drawing
-/// each one's decorations: each with what runs along its top up to the
-/// buttons, and its first button.
+/// The player window, Settings, About and, in a debug build, the gallery,
+/// the app drawing each one's decorations: each with what runs along its
+/// top up to the buttons, and its first button.
 fn every_window(cx: &mut TestAppContext) -> Vec<(VisualTestContext, &'static str, &'static str)> {
     let (_, mut player) = testing::start(cx);
     let settings = open_settings(&mut player);
     let about = open_about(&mut player);
-    TestAppContext::update(cx, |cx| GalleryView::open_window(None, cx));
-    cx.run_until_parked();
-    let gallery: AnyWindowHandle = TestAppContext::update(cx, |cx| {
-        cx.windows()
-            .into_iter()
-            .find_map(|window| window.downcast::<GalleryView>())
-            .expect("a gallery")
-            .into()
-    });
-    let gallery = VisualTestContext::from_window(gallery, cx);
     // The toolbar ends in Settings' button; macOS has a menu bar instead.
     let toolbar = cfg!(not(target_os = "macos")).then_some((player, "settings", "minimize-window"));
     let mut windows: Vec<_> = toolbar
@@ -476,13 +467,30 @@ fn every_window(cx: &mut TestAppContext) -> Vec<(VisualTestContext, &'static str
         .chain([
             (settings, "settings-title", "minimize-window"),
             (about, "title-bar", "close-window"),
-            (gallery, "title-bar", "minimize-window"),
         ])
         .collect();
+    // Only a debug build has the gallery.
+    #[cfg(debug_assertions)]
+    windows.push((gallery(cx), "title-bar", "minimize-window"));
     for (window, _, _) in &mut windows {
         decorated(window, Tiling::default());
     }
     windows
+}
+
+/// The gallery, opened.
+#[cfg(debug_assertions)]
+fn gallery(cx: &mut TestAppContext) -> VisualTestContext {
+    TestAppContext::update(cx, |cx| GalleryView::open_window(None, cx));
+    cx.run_until_parked();
+    let gallery: gpui::AnyWindowHandle = TestAppContext::update(cx, |cx| {
+        cx.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<GalleryView>())
+            .expect("a gallery")
+            .into()
+    });
+    VisualTestContext::from_window(gallery, cx)
 }
 
 #[gpui::test]
