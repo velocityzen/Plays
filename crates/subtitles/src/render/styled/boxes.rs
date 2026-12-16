@@ -346,9 +346,13 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
                     )
                 }
             };
+            // One that ends before it starts, its next letter set back
+            // further than its own is wide, runs from its end to its
+            // start, as VSFilter and libass fill it.
+            let (start, end) = (x - beside, right + beside);
             let bounds = Bounds::from_corners(
-                point(px(x - beside), px(top - above)),
-                point(px(right + beside), px(bottom + below)),
+                point(px(start.min(end)), px(top - above)),
+                point(px(start.max(end)), px(bottom + below)),
             );
             let ours = boxes.len() > begun;
             match boxes.last_mut() {

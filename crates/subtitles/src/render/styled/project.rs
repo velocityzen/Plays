@@ -261,9 +261,15 @@ pub(super) fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
             } else {
                 projection(line, row, run, pivot).map_or(Turning::Behind, Turning::Through)
             };
+            // As wide as nothing where it ends before it starts, its
+            // letters set back further than they're wide, as its rules are.
             pieces.push(Piece {
                 rows,
-                from: (left + run.start - first, top, run.end - run.start),
+                from: (
+                    left + run.start - first,
+                    top,
+                    (run.end - run.start).max(0.0),
+                ),
                 align: TextAlign::Left,
                 runs: std::slice::from_ref(run),
                 turning,

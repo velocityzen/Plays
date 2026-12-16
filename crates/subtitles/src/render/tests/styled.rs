@@ -1253,6 +1253,59 @@ fn boxes_are_where_letters_have_outlines_or_shadows_and_take_in_their_spacing() 
 }
 
 #[test]
+fn a_box_set_back_further_than_its_letter_is_wide_runs_from_its_end_to_its_start() {
+    // As VSFilter and libass fill it: from where the next letter starts,
+    // its outline in, back to its own start, its outline in.
+    let boxes_of = |text: &str| backgrounds(texts(FONT, &[("Box", text)])).0;
+    let back = r"{\fsp-100}A{\1c&H0000FF&}B";
+    let boxes = boxes_of(back);
+    let [(a, _), (b, _)] = boxes[..] else {
+        panic!("{boxes:?}");
+    };
+    let lines = lines_in(
+        texts(FONT, &[("Box", back)]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let (line, area, align) = &lines[0];
+    let (left, _) = rows(
+        line,
+        f32::from(area.left()),
+        f32::from(area.size.width),
+        *align,
+    )[0];
+    let starts: Vec<f32> = line
+        .unwrapped_layout
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| left + f32::from(glyph.position.x))
+        .collect();
+    let [a_start, b_start] = starts[..] else {
+        panic!("{starts:?}");
+    };
+    assert!(b_start + 6.0 < a_start - 6.0, "{starts:?}");
+    near(f32::from(a.left()), b_start + 6.0, 0.01);
+    near(f32::from(a.right()), a_start - 6.0, 0.01);
+    assert!(b.size.width >= px(0.0), "{b:?}");
+    // Alike, they're one box over both.
+    let alike = boxes_of(r"{\fsp-100}AB");
+    let [(both, _)] = alike[..] else {
+        panic!("{alike:?}");
+    };
+    near_all(
+        [both.left(), both.top(), both.right(), both.bottom()].map(f32::from),
+        [
+            a.left().min(b.left()),
+            a.top().min(b.top()),
+            a.right().max(b.right()),
+            a.bottom().max(b.bottom()),
+        ]
+        .map(f32::from),
+    );
+}
+
+#[test]
 fn borderstyle_4_is_one_box_behind_the_whole_line_and_no_shadow() {
     let back = |text: &str| backgrounds(texts(FONT, &[("Back", text)])).0;
     let widest = |text: &str| {
@@ -2449,6 +2502,22 @@ fn each_run_is_drawn_in_its_own_font_and_size_on_its_rows_baseline() {
         panic!("one drawing");
     };
     near_all([right - left, bottom - top], [10.0, 10.0]);
+}
+
+#[test]
+fn a_run_that_ends_before_it_starts_is_drawn_as_wide_as_nothing() {
+    // Its letters set back further than they're wide, the run after it
+    // starts before it does.
+    let runs = runs_drawn("Default", r"{\fsp-100}AB{\fs20}C");
+    let [[_, _, back], [_, _, last]] = runs[..] else {
+        panic!("{runs:?}");
+    };
+    assert_eq!(back, 0.0, "{runs:?}");
+    assert!(last >= 0.0, "{runs:?}");
+    // Set apart, as wide as from its start to where the next starts.
+    let apart = runs_drawn("Default", r"{\fsp10}AB{\fs20}C");
+    let together = runs_drawn("Default", r"AB{\fs20}C");
+    near(apart[0][2], together[0][2] + 20.0, 0.01);
 }
 
 #[test]
