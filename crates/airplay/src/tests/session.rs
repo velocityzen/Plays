@@ -1,3 +1,4 @@
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Instant;
 
 use super::*;
@@ -190,4 +191,63 @@ fn an_airplay_1_tv_closing_its_event_connection_ends_the_session() {
     assert_eq!(network::events::wait(&mut events), Some(Event::Gone));
     assert!(control.gone());
     control.stop();
+}
+
+const RECEIVER: [u8; 4] = [192, 168, 1, 20];
+
+/// The receiver's clock request is answered with the time it was sent,
+/// another's is not, nor what's no clock request.
+#[test]
+fn the_clock_answers_the_receivers_requests_alone() {
+    let request = rtp::receiver::timing_request(1, 111);
+    let from_receiver = (RECEIVER, 7011).into();
+    let answer = timing_answer(RECEIVER.into(), from_receiver, &request, 42).unwrap();
+    assert_eq!(answer[8..16], 111u64.to_be_bytes());
+    assert_eq!(answer[16..24], 42u64.to_be_bytes());
+    let stranger = "192.168.1.99:7011".parse().unwrap();
+    assert_eq!(timing_answer(RECEIVER.into(), stranger, &request, 42), None);
+    assert_eq!(
+        timing_answer(RECEIVER.into(), from_receiver, b"nonsense", 42),
+        None
+    );
+}
+
+/// The timing socket answers the receiver, and a request from another
+/// address before the receiver's gets no answer. The two come from the
+/// loopback's two addresses, to a socket that takes both.
+#[test]
+fn the_timing_socket_answers_the_receiver_alone() {
+    let Ok(receiver) = UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)) else {
+        eprintln!("skipped: no IPv6 loopback");
+        return;
+    };
+    let timing = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).unwrap();
+    let port = timing.local_addr().unwrap().port();
+    let stranger = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let stop = Arc::new(Stop::default());
+    let answering = thread::spawn(answer_timing(
+        timing,
+        Ipv6Addr::LOCALHOST.into(),
+        Arc::clone(&stop),
+    ));
+
+    let to_stranger = (Ipv4Addr::LOCALHOST, port);
+    stranger
+        .send_to(&rtp::receiver::timing_request(1, 111), to_stranger)
+        .unwrap();
+    let to_receiver = (Ipv6Addr::LOCALHOST, port);
+    receiver
+        .send_to(&rtp::receiver::timing_request(1, 222), to_receiver)
+        .unwrap();
+    let mut answer = [0; 64];
+    let n = receiver.recv(&mut answer).unwrap();
+    assert_eq!(n, 32);
+    assert_eq!(answer[8..16], 222u64.to_be_bytes());
+    // The stranger's came first, so an answer to it would be there by now.
+    stranger.set_nonblocking(true).unwrap();
+    let unanswered = stranger.recv(&mut answer).map_err(|error| error.kind());
+    assert_eq!(unanswered, Err(std::io::ErrorKind::WouldBlock));
+
+    stop.stop();
+    answering.join().unwrap();
 }

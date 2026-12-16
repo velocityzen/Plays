@@ -9,7 +9,7 @@
 //! for on that clock, so a test steps it.
 
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -155,6 +155,7 @@ impl Control {
         let stop = Arc::new(Stop::default());
         let timing = UdpSocket::bind((connection.local, 0))?;
         let timing_port = timing.local_addr()?.port();
+        let receiver_ip = connection.remote.ip();
         let (events, receiver) = network::events::events();
         let (answer_to, answers) = clock::sync_channel(MOST_ANSWERS, &clock);
         let control = Self {
@@ -166,7 +167,7 @@ impl Control {
             timing_port,
             threads: vec![spawn(
                 "airplay timing",
-                answer_timing(timing, Arc::clone(&stop)),
+                answer_timing(timing, receiver_ip, Arc::clone(&stop)),
             )?],
             clock,
             stop,
@@ -416,8 +417,9 @@ pub(crate) fn unsigned(value: Option<&Value>) -> Option<u64> {
     value?.as_unsigned_integer()
 }
 
-/// Answer the receiver's clock requests until stopped.
-fn answer_timing(socket: UdpSocket, stop: Arc<Stop>) -> impl FnOnce() + Send {
+/// Answer the clock requests of the receiver, at `receiver`, until
+/// stopped.
+fn answer_timing(socket: UdpSocket, receiver: IpAddr, stop: Arc<Stop>) -> impl FnOnce() + Send {
     move || {
         let _ = socket.set_read_timeout(Some(POLL));
         let mut buffer = [0; 128];
@@ -425,11 +427,21 @@ fn answer_timing(socket: UdpSocket, stop: Arc<Stop>) -> impl FnOnce() + Send {
             let Ok((n, from)) = socket.recv_from(&mut buffer) else {
                 continue;
             };
-            if let Some(reply) = rtp::timing_reply(&buffer[..n], rtp::ntp_now()) {
+            if let Some(reply) = timing_answer(receiver, from, &buffer[..n], rtp::ntp_now()) {
                 let _ = socket.send_to(&reply, from);
             }
         }
     }
+}
+
+/// The answer to clock request `request` from `from`, the time now `now`:
+/// none to anyone but the receiver, at `receiver`, as one that gives
+/// another's address would have the answer sent there.
+fn timing_answer(receiver: IpAddr, from: SocketAddr, request: &[u8], now: u64) -> Option<[u8; 32]> {
+    if from.ip() != receiver {
+        return None;
+    }
+    rtp::timing_reply(request, now)
 }
 
 /// A command, as it goes in a request's body: a property list, in one.
