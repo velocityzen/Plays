@@ -1,12 +1,13 @@
 # What script/check checks, as it checks it (--ci): the formatting, clippy
 # in debug and release builds, the workspace's tests and the updater's
-# release tool's, no crate a future Rust rejects, and cargo-deny's checks,
-# on macOS and Linux, on x86-64 and ARM as Linux is released, of the commit
-# run on. The Release workflow runs it before it builds anything, so a
-# commit that fails any isn't released; or run it by hand (Actions →
-# Tests). Tests needing hardware or files put in ignore/, in their code
-# files' `hardware` and `samples` modules, are left out, said how many; the
-# rest whose needs a runner lacks (a font, a shell) skip, summed up.
+# release tool's, the gpui fork's own tests, no crate a future Rust
+# rejects, and cargo-deny's checks, on macOS and Linux, on x86-64 and ARM
+# as Linux is released, of the commit run on. The Release workflow runs it
+# before it builds anything, so a commit that fails any isn't released; or
+# run it by hand (Actions → Tests). Tests needing hardware or files put in
+# ignore/, in their code files' `hardware` and `samples` modules, are left
+# out, said how many; the rest whose needs a runner lacks (a font, a shell)
+# skip, summed up.
 name: Tests
 
 on:

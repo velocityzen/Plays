@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # What a change passes before it's committed, and a release again, on macOS
 # and Linux (.github/workflows/test.yml, with --ci): the formatting, clippy with every feature, in debug and release builds, the
-# workspace's tests, the tools' among them, no crate a future
+# workspace's tests, the tools' among them, the gpui fork's own tests
+# (script/gpui-fork test), no crate a future
 # Rust rejects, gpui built for Linux (on macOS, when that target and a C
 # compiler for it are installed), and no locked crate with an advisory
 # against it, nor under a license deny.toml doesn't allow (cargo-deny),
@@ -77,6 +78,9 @@ else
     check cargo test --workspace
 fi
 script/skipped "$PLAYS_SKIPPED"
+# The gpui fork's own tests, which the workspace's leave out, as it isn't
+# one of its members.
+check script/gpui-fork test
 # No crate in the build that a future Rust will reject, as cargo says at
 # the end of one. The clippy above, run again, finds everything built and
 # says it again, so nothing is checked twice. Cargo keeps clippy's checks

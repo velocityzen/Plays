@@ -23,6 +23,39 @@ pub struct SvgRenderer {
     fonts: Arc<usvg::FontdbResolver>,
 }
 
+/// Plays: CSS's generic font families, such as sans-serif, as fontconfig
+/// names them here, so that text in them is drawn. fontdb's own are
+/// Microsoft's fonts, which few Linux systems have.
+#[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "font-kit"))]
+fn name_generic_families(db: &mut usvg::fontdb::Database) {
+    use font_kit::family_name::FamilyName;
+    use font_kit::properties::Properties;
+    use font_kit::source::SystemSource;
+
+    let source = SystemSource::new();
+    let named = |generic| {
+        let handle = source
+            .select_best_match(&[generic], &Properties::new())
+            .ok()?;
+        Some(handle.load().ok()?.family_name())
+    };
+    if let Some(family) = named(FamilyName::Serif) {
+        db.set_serif_family(family);
+    }
+    if let Some(family) = named(FamilyName::SansSerif) {
+        db.set_sans_serif_family(family);
+    }
+    if let Some(family) = named(FamilyName::Monospace) {
+        db.set_monospace_family(family);
+    }
+    if let Some(family) = named(FamilyName::Cursive) {
+        db.set_cursive_family(family);
+    }
+    if let Some(family) = named(FamilyName::Fantasy) {
+        db.set_fantasy_family(family);
+    }
+}
+
 pub enum SvgSize {
     Size(Size<DevicePixels>),
     ScaleFactor(f32),
@@ -33,6 +66,8 @@ impl SvgRenderer {
         static FONT_DB: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
             let mut db = usvg::fontdb::Database::new();
             db.load_system_fonts();
+            #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "font-kit"))]
+            name_generic_families(&mut db);
             Arc::new(db)
         });
         Self {

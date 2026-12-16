@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 # The vendored gpui against the crates.io release it's patched from, the
-# version its Cargo.toml says:
+# version its Cargo.toml says, and its own tests:
 #
 #   script/gpui-fork diff            every change Plays made, as a patch
 #   script/gpui-fork upgrade 0.2.3   the release's changes merged in
+#   script/gpui-fork test [ARGS]     its tests, ARGS given to cargo test
 #
 # An upgrade merges three ways, from the release it was patched from, and
 # names the files it left conflicts in. Releases come from cargo's cache,
 # else crates.io, without their examples or what cargo packed with them,
 # as the fork has none.
+#
+# The workspace's tests leave the fork's out, as it isn't one of its
+# members, and it isn't made one in this tree, where others build. So they
+# run in a copy of the tree as git sees it, changes not yet committed
+# included, with the fork among its members. The copy builds into this
+# tree's target folder, or CARGO_TARGET_DIR, so what it shares with this
+# tree isn't built again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fork=$PWD/vendor/gpui
@@ -80,8 +88,29 @@ upgrade)
     fi
     echo "Merged gpui $to"
     ;;
+test)
+    members='members = [".", "crates/*"]'
+    if ! grep -qxF "$members" Cargo.toml; then
+        echo "Cargo.toml's workspace members aren't $members" >&2
+        exit 1
+    fi
+    target=${CARGO_TARGET_DIR:-$PWD/target}
+    copy=$work/tree
+    mkdir "$copy"
+    git ls-files -z --cached --others --exclude-standard --deduplicate |
+        while IFS= read -r -d '' file; do
+            # Not one deleted, not yet committed.
+            if [ -e "$file" ]; then
+                printf '%s\0' "$file"
+            fi
+        done | tar -cf - --null -T - | tar -xf - -C "$copy"
+    sed 's|^members = \[".", "crates/\*"\]$|members = [".", "crates/*", "vendor/gpui"]|' \
+        Cargo.toml >"$copy/Cargo.toml"
+    cd "$copy"
+    CARGO_TARGET_DIR=$target cargo test -p gpui --no-fail-fast "${@:2}"
+    ;;
 *)
-    echo "usage: script/gpui-fork diff | upgrade <version>" >&2
+    echo "usage: script/gpui-fork diff | upgrade <version> | test [args]" >&2
     exit 2
     ;;
 esac

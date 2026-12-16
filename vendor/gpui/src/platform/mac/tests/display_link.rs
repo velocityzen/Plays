@@ -23,7 +23,11 @@ unsafe extern "C" fn called(data: *mut c_void) {
 
 unsafe extern "C" fn let_go(data: *mut c_void) {
     let calls = unsafe { Arc::from_raw(data as *const Calls) };
-    if let Some(gone) = calls.gone.lock().take() {
+    let gone = calls.gone.lock().take();
+    // Let go of before it's told, so it finds the display link's share
+    // gone.
+    drop(calls);
+    if let Some(gone) = gone {
         gone.send(()).ok();
     }
 }
