@@ -114,6 +114,7 @@ pub struct Key {
 impl Key {
     /// Of a decoder for the stream of `parameters`, on `threads` threads.
     pub fn new(parameters: &codec::Parameters, threads: usize) -> Self {
+        let tags = ffmpeg_safe::Tags::of_parameters(parameters);
         // SAFETY: reading fields of valid parameters; the extradata is as
         // long as it says.
         unsafe {
@@ -146,12 +147,7 @@ impl Key {
                 format: (*p).format,
                 tag: (*p).codec_tag,
                 extradata,
-                colors: [
-                    (*p).color_range as u32,
-                    (*p).color_primaries as u32,
-                    (*p).color_trc as u32,
-                    (*p).color_space as u32,
-                ],
+                colors: [tags.range, tags.primaries, tags.transfer, tags.space],
                 side_data,
                 threads,
             }

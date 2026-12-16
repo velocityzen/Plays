@@ -278,15 +278,63 @@ fn a_decoder_kept_for_one_stream_gives_none_of_its_colors_or_side_data_to_anothe
     drop(first);
     let mut second = Decoder::open(pool, &turned, true, setup(&turned, time_base)).unwrap();
     let frame = decoded(&mut second, &packets, true).remove(0);
-    // SAFETY: reading fields of a valid frame.
-    let (turned, primaries) = unsafe {
-        let frame = frame.as_ptr();
-        let matrix = ffmpeg::ffi::AVFrameSideDataType::AV_FRAME_DATA_DISPLAYMATRIX;
-        let turned = !ffmpeg::ffi::av_frame_get_side_data(frame, matrix).is_null();
-        (turned, (*frame).color_primaries)
-    };
+    let matrix = ffmpeg::ffi::AVFrameSideDataType::AV_FRAME_DATA_DISPLAYMATRIX;
+    // SAFETY: reading side data of a valid frame.
+    let turned = unsafe { !ffmpeg::ffi::av_frame_get_side_data(frame.as_ptr(), matrix).is_null() };
     assert!(turned, "turned");
-    assert_eq!(primaries, ffmpeg::ffi::AVColorPrimaries::AVCOL_PRI_BT2020);
+    assert_eq!(
+        ffmpeg_safe::Tags::of_frame(&frame).primaries(),
+        Some(ffmpeg::ffi::AVColorPrimaries::AVCOL_PRI_BT2020)
+    );
+}
+
+/// A stream's parameters tagged `tags`, as a file can tag them: with
+/// numbers FFmpeg has no names for too.
+fn tagged(parameters: &codec::Parameters, tags: ffmpeg_safe::Tags) -> codec::Parameters {
+    let mut parameters = parameters.clone();
+    // SAFETY: the parameters are the test's; the tags are written as the C
+    // ints they are, as a demuxer passing a file's on would.
+    unsafe {
+        let raw = parameters.as_mut_ptr();
+        (&raw mut (*raw).color_range)
+            .cast::<u32>()
+            .write(tags.range);
+        (&raw mut (*raw).color_space)
+            .cast::<u32>()
+            .write(tags.space);
+        (&raw mut (*raw).color_primaries)
+            .cast::<u32>()
+            .write(tags.primaries);
+        (&raw mut (*raw).color_trc)
+            .cast::<u32>()
+            .write(tags.transfer);
+    }
+    parameters
+}
+
+#[test]
+fn a_stream_is_keyed_by_its_colors_as_numbers_also_where_ffmpeg_has_no_names_for_them() {
+    let clip = parameters(&clip());
+    let hdr10 = ffmpeg_safe::Tags {
+        range: 1,
+        space: 9,
+        primaries: 9,
+        transfer: 16,
+    };
+    let odd = ffmpeg_safe::Tags {
+        range: 3,
+        space: 100,
+        primaries: 15,
+        transfer: 40,
+    };
+    let key = |tags| Key::new(&tagged(&clip, tags), 1);
+    assert_eq!(key(hdr10).colors, [1, 9, 16, 9]);
+    assert_eq!(key(odd).colors, [3, 15, 40, 100]);
+    assert_eq!(key(odd), key(odd));
+    assert_ne!(key(odd), key(hdr10));
+    assert_ne!(key(odd), Key::new(&clip, 1));
+    let other = ffmpeg_safe::Tags { space: 101, ..odd };
+    assert_ne!(key(odd), key(other));
 }
 
 #[test]
