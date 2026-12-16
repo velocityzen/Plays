@@ -185,6 +185,10 @@ struct Line<'a> {
     cuts: Vec<Rc<WrappedLine>>,
     /// Where in `text` each row starts, in bytes.
     starts: Vec<usize>,
+    /// How wide each glyph of each row is on its own, where its letters
+    /// are set apart (none where they aren't): from where it starts to
+    /// where the next would but for its spacing.
+    glyph_widths: Vec<Vec<f32>>,
     /// How far below each row's top its text's is, and how tall it is: as
     /// its letters' sizes and its drawings need, else a line.
     heights: Vec<(f32, f32)>,

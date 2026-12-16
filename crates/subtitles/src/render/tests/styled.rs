@@ -1484,6 +1484,109 @@ fn what_of_a_syllable_a_row_starts_is_sung_as_it_ends() {
     assert!(box_bottom < second_top, "{box_bottom} over {second_top}");
 }
 
+/// Where the sweeps part way through of `text`, a line of the Default
+/// style on a picture 640 × 360, sung `since` seconds in, are sung.
+fn sweeps_at(text: &str, since: f64) -> Vec<Bounds<Pixels>> {
+    let mut content = CueContent {
+        texts: texts(FONT, &[("Default", text)]),
+        bitmaps: Vec::new(),
+    };
+    content.sing(since);
+    let place = place(640.0, 360.0, false);
+    marks_in(content.texts, &SubtitleStyle::default(), &place)
+        .into_iter()
+        .filter_map(|mark| match mark {
+            TextMark::Clipped {
+                bounds,
+                inverse: false,
+                ..
+            } => Some(bounds),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where each glyph of `text`, a line of the Default style on a picture
+/// 640 × 360, starts across it, and where its row ends.
+fn glyphs_across(text: &str) -> (Vec<f32>, f32) {
+    let lines = lines_in(
+        texts(FONT, &[("Default", text)]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let (line, area, align) = &lines[0];
+    let (left, width) = rows(
+        line,
+        f32::from(area.left()),
+        f32::from(area.size.width),
+        *align,
+    )[0];
+    let starts = line
+        .unwrapped_layout
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| left + f32::from(glyph.position.x))
+        .collect();
+    (starts, left + width)
+}
+
+#[test]
+fn a_sweep_runs_from_its_leftmost_letter_to_its_rightmost_however_far_back_they_are_set() {
+    // Its second letter set back past its first's start, and reaching
+    // further: swept from that one's start across its own width, as
+    // libass sweeps it.
+    let back = r"{\fsp-20\kf100}iW";
+    let (starts, _) = glyphs_across(back);
+    let [i, w] = starts[..] else {
+        panic!("{starts:?}");
+    };
+    let (plain, end) = glyphs_across("iW");
+    let [plain_i, plain_w] = plain[..] else {
+        panic!("{plain:?}");
+    };
+    let (i_wide, w_wide) = (plain_w - plain_i, end - plain_w);
+    assert!(w < i && i + i_wide < w + w_wide, "{starts:?} {plain:?}");
+    let sweeps = sweeps_at(back, 0.5);
+    let [half] = sweeps[..] else {
+        panic!("{sweeps:?}");
+    };
+    near(f32::from(half.left()), w, 0.01);
+    near(f32::from(half.size.width), w_wide / 2.0, 0.01);
+    // One whose next syllable starts before it does: swept forwards
+    // across its own letter.
+    let ahead = r"{\fsp-100\kf100}A{\kf100}B";
+    let (starts, _) = glyphs_across(ahead);
+    let [a, b] = starts[..] else {
+        panic!("{starts:?}");
+    };
+    let (plain, _) = glyphs_across("AB");
+    assert!(b < a, "{starts:?}");
+    let sweeps = sweeps_at(ahead, 0.5);
+    let [first] = sweeps[..] else {
+        panic!("{sweeps:?}");
+    };
+    near(f32::from(first.left()), a, 0.01);
+    near(
+        f32::from(first.size.width),
+        (plain[1] - plain[0]) / 2.0,
+        0.01,
+    );
+    // Set apart, it's swept as far as the next starts, its spacing too.
+    let apart = r"{\fsp10\kf100}A{\kf100}B";
+    let (starts, _) = glyphs_across(apart);
+    let sweeps = sweeps_at(apart, 0.5);
+    let [first] = sweeps[..] else {
+        panic!("{sweeps:?}");
+    };
+    near(f32::from(first.left()), starts[0], 0.01);
+    near(
+        f32::from(first.size.width),
+        (starts[1] - starts[0]) / 2.0,
+        0.01,
+    );
+}
+
 #[test]
 fn a_clipped_line_shows_only_within_its_rectangle_or_outside_it() {
     let style = SubtitleStyle::default();

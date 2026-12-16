@@ -226,7 +226,7 @@ pub(super) fn shape<'a>(
     let outline = [styled.outline[0] * x, styled.outline[1] * y];
     let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
     let sized = (&faces[..], &sizings[..], line_height);
-    let ([fills, outlines, shadows, sung, cuts], starts) = colored_rows(
+    let ([fills, outlines, shadows, sung, cuts], starts, glyph_widths) = colored_rows(
         text,
         (styled, place),
         sized,
@@ -247,6 +247,7 @@ pub(super) fn shape<'a>(
         sung,
         cuts,
         starts,
+        glyph_widths,
         heights,
         drawings,
         faces,
@@ -272,6 +273,10 @@ pub(super) fn shape<'a>(
     })
 }
 
+/// A line's rows in its fills, in its outline's and shadow's colors, in its
+/// fills for karaoke sweeps, and in what they cut out of its outline.
+type Colored = [Vec<Rc<WrappedLine>>; 5];
+
 /// The rows of `text`, a line of `styled` in `place`, wrapped within
 /// `wrap_width`, its letters sized in `faces` as `sizings` say, its line's
 /// `line_height` pixels tall at `font_size`, set apart `per_unit` pixels a
@@ -280,7 +285,8 @@ pub(super) fn shape<'a>(
 /// and shadow's colors, if they're drawn as text, `outline` wide and
 /// `shadow` off it; in its fills for karaoke sweeps part way through; and
 /// in what they cut out of its outline drawn as one shape, if they do. And
-/// where in `text` each row starts.
+/// where in `text` each row starts, and how wide each glyph of each row is
+/// on its own, where its letters are set apart.
 fn colored_rows(
     text: &Text,
     (styled, place): (&Styled, &TextPlace),
@@ -289,7 +295,7 @@ fn colored_rows(
     (widths, wrap_width): (&[(usize, f32)], f32),
     (outline, shadow): ([f32; 2], [f32; 2]),
     text_system: &WindowTextSystem,
-) -> ([Vec<Rc<WrappedLine>>; 5], Vec<usize>) {
+) -> (Colored, Vec<usize>, Vec<Vec<f32>>) {
     let advances = advances(text, (faces, sizings), (line_height, font_size));
     let spacings = spacings(text, per_unit);
     // Its spans', by their indices, as `sizings` are.
@@ -307,7 +313,10 @@ fn colored_rows(
             text_system,
         )
     };
-    let parts = shape_range(0..text.text.len(), fill_of, text_system);
+    let (parts, part_widths): (Vec<_>, Vec<_>) =
+        shape_range(0..text.text.len(), fill_of, text_system)
+            .into_iter()
+            .unzip();
     let rows = rows_of(&text.text, &parts, wrap_width, styled.wrap);
     let wrapped = rows.len() > parts.len();
     let shaped = |color: Color, text_system: &WindowTextSystem| {
@@ -320,14 +329,15 @@ fn colored_rows(
         }
     };
     let border_style = styled.border_style;
-    let fills = if wrapped {
-        shaped(fill_of, text_system)
+    let (fills, glyph_widths) = if wrapped {
+        shaped(fill_of, text_system).into_iter().unzip()
     } else {
-        parts
+        (parts, part_widths)
     };
     let shaped_if = |shown: bool, color: Color, text_system: &WindowTextSystem| {
         if shown {
-            shaped(color, text_system)
+            let rows = shaped(color, text_system).into_iter();
+            rows.map(|(row, _)| row).collect()
         } else {
             Vec::new()
         }
@@ -340,7 +350,7 @@ fn colored_rows(
     let cutting = outlined && place.as_shapes && cuts_out(text);
     let starts: Vec<usize> = rows.iter().map(|row| row.start).collect();
     let cuts = shaped_if(cutting, cut_of, text_system);
-    ([fills, outlines, shadows, sung, cuts], starts)
+    ([fills, outlines, shadows, sung, cuts], starts, glyph_widths)
 }
 
 /// `styled`'s drawings, its script's units `scale` pixels across and
@@ -446,7 +456,8 @@ fn letters(
 /// The rows of `text` within `range`, between its line breaks, shaped
 /// at `font_size` in `runs`, their letters as much wider as `stretches`
 /// say, for how they're stretched and how big they are, then set apart as `spacings` say, and the spaces of its drawings as
-/// wide as `widths` say.
+/// wide as `widths` say; and, where they're set apart, how wide each of
+/// their glyphs is on its own.
 fn shape_rows(
     text: &Text,
     range: Range<usize>,
@@ -454,7 +465,7 @@ fn shape_rows(
     (stretches, spacings): (&Stretches, &[(usize, f32)]),
     widths: &[(usize, f32)],
     text_system: &WindowTextSystem,
-) -> Vec<Rc<WrappedLine>> {
+) -> Vec<(Rc<WrappedLine>, Vec<f32>)> {
     let mut from = range.start;
     let shaped = text_system.shape_text(
         text.text[range].to_owned().into(),
@@ -470,16 +481,29 @@ fn shape_rows(
                     let at = from;
                     from += row.text.len() + 1;
                     let row = stretched(row, at, stretches);
-                    let row = if spacings.is_empty() {
-                        row
+                    let (row, own) = if spacings.is_empty() {
+                        (row, Vec::new())
                     } else {
-                        spaced_apart(row, at, spacings)
+                        let own = own_widths(&row.unwrapped_layout);
+                        (spaced_apart(row, at, spacings), own)
                     };
-                    Rc::new(widened(row, at, widths))
+                    (Rc::new(widened(row, at, widths)), own)
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// How wide each of `layout`'s glyphs is on its own, in order: from where
+/// it starts to where the next does, the last to its end.
+fn own_widths(layout: &LineLayout) -> Vec<f32> {
+    let starts = layout
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| f32::from(glyph.position.x));
+    let ends = starts.clone().skip(1).chain([f32::from(layout.width)]);
+    starts.zip(ends).map(|(start, end)| end - start).collect()
 }
 
 /// Where a line's text's letters are stretched, in bytes, and how many

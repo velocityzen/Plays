@@ -10,10 +10,12 @@ use super::{Line, swept};
 use crate::render::layout::TextMark;
 
 /// Where `line`'s karaoke sweeps are part way through, piece by piece: as
-/// far across each sweeping run's first row as it's sung, and a line up and
-/// down past it for what letters go over, its letters, underlines and
-/// strikethroughs (of those `ruled`) and drawings (of those `placed`) in
-/// their fills. `parts` are where its pieces' runs are.
+/// far across each sweeping run's first row as it's sung, from the left of
+/// its leftmost letter to the right of its rightmost, as libass sweeps it
+/// however far back they're set, and a line up and down past it for what
+/// letters go over, its letters, underlines and strikethroughs (of those
+/// `ruled`) and drawings (of those `placed`) in their fills. `parts` are
+/// where its pieces' runs are.
 pub(super) fn sweeps(
     line: &Line,
     parts: &[Part],
@@ -38,8 +40,9 @@ pub(super) fn sweeps(
             };
             let (top, bottom) = part.row;
             let down = run.row as f32 * height;
-            let x = left + run.start;
-            let across = (run.end - run.start) * singing.part;
+            let [from, to] = run.reach;
+            let x = left + from;
+            let across = (to - from) * singing.part;
             let bounds = Bounds::from_corners(
                 point(px(x), px(top + down - height)),
                 point(px(x + across), px(bottom + down + height)),

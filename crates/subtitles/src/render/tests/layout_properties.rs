@@ -16,7 +16,7 @@ const NUMBER: &str = r"-?[0-9]{1,6}(\.[0-9]{1,3})?(e[0-9]{1,2})?";
 /// Lines of a script whose styles are any sizes, outlines, shadows and
 /// boxes, and whose text is any words and drawings in override tags that
 /// place, size, outline, blur, clip, move, fade, lower, turn, slant and
-/// stretch it, space its letters, and set its fonts.
+/// stretch it, space its letters, set its fonts and sing it.
 #[hegel::composite]
 fn lines(tc: &TestCase) -> Vec<Text> {
     let number = || gs::from_regex(NUMBER).fullmatch(true);
@@ -42,16 +42,20 @@ fn lines(tc: &TestCase) -> Vec<Text> {
         r"\{(\\an[1-9]|\\pos\(#,#\)|\\fs#|\\bord#|\\shad#|\\i?clip\((#,){3}#\)",
         r"|\\[us]1|\\b1|\\i1|\\i?clip\(([1-4],)?m( #){2}( [lbs]( #){2,6}){0,3}\)",
         r"|\\move\((#,){3}#\)|\\fad\(#,#\)|\\p-?[0-4]|\\pbo#|\\fr[xyz]?#",
-        r"|\\fa[xy]#|\\fsc[xy]#|\\fs[-+]#|\\fsp#|\\blur#|\\be#",
+        r"|\\fa[xy]#|\\fsc[xy]#|\\fs[-+]#|\\fsp#|\\blur#|\\be#|\\k[fo]?#",
         r"|\\fn(Courier|Georgia|No Such Font)?|\\org\(#,#\))*\}"
     )
     .replace('#', NUMBER);
+    // A karaoke syllable less than a second long, its letters set apart
+    // or not.
+    let syllable = r"\{(\\fsp#)?\\k[fo]?[0-9]{1,2}\}".replace('#', NUMBER);
     let piece = || {
         hegel::one_of!(
             gs::from_regex(r"[A-Za-z ]{1,12}"),
             gs::sampled_from(vec![r"\N", " "]).map(str::to_owned),
             gs::from_regex(&drawing),
             gs::from_regex(&tags),
+            gs::from_regex(&syllable),
         )
     };
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
@@ -194,10 +198,13 @@ fn any_lines_in_any_style_lay_out_where_they_can_be_drawn(tc: TestCase) {
         controls_top: tc.draw(gs::booleans()).then(|| px(height * 0.8)),
         as_shapes: tc.draw(gs::booleans()),
     };
-    let cue = Arc::new(CueContent {
+    // Sung any time from before it starts to a while after.
+    let mut cue = CueContent {
         texts,
         bitmaps: Vec::new(),
-    });
+    };
+    cue.sing(tc.draw(gs::floats::<f64>().min_value(-1.0).max_value(5.0)));
+    let cue = Arc::new(cue);
     let mut cx = TestAppContext::with_native_text();
     let family = SharedString::from("Helvetica");
     let marks = cx.add_empty_window().update(|window, _| {
