@@ -1,13 +1,17 @@
 //! Dragging the window by a block's header, as by its title bar: where the
 //! header is at the window's top, or anywhere on it with no other block
-//! showing, as by the picture.
+//! showing, as by the picture. Its buttons, meanwhile.
 
-use gpui::{Entity, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Background, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px,
+};
 
 use crate::block::Block;
 use crate::player_window::PlayerWindowHandle;
-use crate::testing::{self, double_click, drag_from, find, fixture, hover};
+use crate::testing::{self, double_click, drag_from, find, fixture, hold_from, hover};
 use crate::ui::theme::layout::WINDOW_DRAG_HEIGHT;
+use crate::ui::theme::overlay;
 
 /// Far further than a click goes, and along the header, which only hears
 /// of the mouse moving while it's over it.
@@ -115,4 +119,41 @@ fn alone_or_maximized_its_whole_header_moves_the_window_not_in_full_screen(
     let header = find(&mut cx, "block-header");
     drag_from(&mut cx, point(x, header.bottom() - px(2.)), BY);
     assert_eq!(window_moves(window, &cx), [1, 1]);
+}
+
+/// Whether the header's button tagged `id` is drawn lit, as the mouse
+/// over it lights it.
+fn lit(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    let button = find(cx, id);
+    let hover = Background::from(overlay::hover());
+    cx.update(|window, _| {
+        window
+            .painted_quads()
+            .iter()
+            .any(|&(at, background)| background == hover && button.contains(&at.center()))
+    })
+}
+
+#[gpui::test]
+fn its_buttons_stay_unlit_while_its_header_drags_the_window(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"]);
+    hover(&mut cx, "close");
+    assert!(lit(&mut cx, "close"), "the mouse over it lights it");
+    hover(&mut cx, "block-0");
+    let (header, close) = (find(&mut cx, "block-header"), find(&mut cx, "close"));
+    let x = find(&mut cx, "block-0").center().x;
+    assert!(!lit(&mut cx, "close"));
+
+    hold_from(&mut cx, point(x, header.bottom() - px(2.)), BY);
+    assert_eq!(window_moves(window, &cx), [1]);
+    // The system has the mouse, which seems to go over Close.
+    cx.simulate_mouse_move(close.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!lit(&mut cx, "close"), "not while the window moves");
+
+    cx.simulate_mouse_up(close.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(lit(&mut cx, "close"), "once the button is up");
+    assert_eq!(blocks(window, &cx).len(), 1, "and the block is still open");
 }

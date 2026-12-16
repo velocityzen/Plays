@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, Window, div,
-    point, px,
+    Background, Bounds, Context, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, Window, div, point, px,
 };
 
 use super::Button;
 use crate::app;
 use crate::testing::{find, open_tabbed, painted, press, ringed, shows};
 use crate::ui::components::Tooltip;
+use crate::ui::theme::Theme;
 
 /// A button that says what it does with its keys, a disabled one, and one
 /// at the bottom right corner, with no room below or right of it.
@@ -159,6 +160,89 @@ fn with_no_room_under_it_its_tooltip_is_over_it_inside_the_window(cx: &mut TestA
             && (width - tooltip.right() - px(8.)).abs() <= px(1.),
         "{tooltip:?} is 8 px over {button:?} and from the window's side"
     );
+}
+
+/// Whether the window, as it last drew itself, lit `button` up, as the
+/// mouse over it does. Not drawn again for the test: what's lit changes
+/// only as the window draws it again.
+fn lit(cx: &mut VisualTestContext, button: Bounds<Pixels>) -> bool {
+    cx.update(|window, cx| {
+        let hover = Background::from(Theme::get(window, cx).surface_hover);
+        window
+            .painted_quads()
+            .iter()
+            .any(|&(at, background)| background == hover && button.contains(&at.center()))
+    })
+}
+
+fn is_moving(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| window.is_moving())
+}
+
+/// With the left button held down at `at`, the window following the
+/// mouse, as from a title bar; the mouse then seeming to go to `to`.
+fn drag_window(cx: &mut VisualTestContext, at: Point<Pixels>, to: Point<Pixels>) {
+    move_to(cx, at);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.update(|window, _| window.start_window_move());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn while_its_window_is_dragged_the_mouse_over_it_neither_lights_it_nor_shows_its_tooltip(
+    cx: &mut TestAppContext,
+) {
+    let cx = open(cx);
+    let button = find(cx, "loop");
+    let off = button.center() - point(px(0.), button.size.height * 3.);
+
+    // A press dragged over it, the window staying put, lights it.
+    move_to(cx, off);
+    cx.simulate_mouse_down(off, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(button.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(lit(cx, button), "a drag that moves no window");
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+    move_to(cx, off);
+    assert!(!lit(cx, button));
+
+    drag_window(cx, off, button.center());
+    assert!(is_moving(cx));
+    assert!(!lit(cx, button), "not while the window moves");
+    wait(cx, 1100);
+    assert!(!shows(cx, "tooltip"));
+
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!is_moving(cx));
+    assert!(lit(cx, button), "once the button is up");
+    move_to(cx, button.center() + point(px(2.), px(0.)));
+    wait(cx, 1100);
+    assert_eq!(tooltip_lines(cx), ["Loop", "⇧⌘L"], "once the mouse rests");
+}
+
+#[gpui::test]
+fn a_window_drag_ends_as_the_mouse_moves_with_its_button_up_or_is_pressed(cx: &mut TestAppContext) {
+    let cx = open(cx);
+    let button = find(cx, "loop");
+    let off = button.center() - point(px(0.), button.size.height * 3.);
+    drag_window(cx, off, button.center());
+    assert!(!lit(cx, button));
+
+    // Its release went to the system; the button is up as the mouse goes on.
+    move_to(cx, button.center() + point(px(2.), px(0.)));
+    assert!(!is_moving(cx));
+    assert!(lit(cx, button));
+
+    // A press ends it too.
+    drag_window(cx, off, button.center());
+    cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!is_moving(cx));
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(lit(cx, button));
 }
 
 /// A button, one disabled, one with nothing to do, and another.

@@ -158,7 +158,7 @@ impl BlockView {
 pub fn move_window_once_dragged(
     press: &mut Option<Point<Pixels>>,
     event: &MouseMoveEvent,
-    window: &Window,
+    window: &mut Window,
 ) -> bool {
     let Some(pressed) = *press else {
         return false;

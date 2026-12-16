@@ -983,6 +983,8 @@ pub struct Window {
     pub(crate) needs_present: Rc<Cell<bool>>,
     pub(crate) last_input_timestamp: Rc<Cell<Instant>>,
     pub(crate) refreshing: bool,
+    /// Plays: see `is_moving`.
+    moving: bool,
     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -1366,6 +1368,7 @@ impl Window {
             needs_present,
             last_input_timestamp,
             refreshing: false,
+            moving: false,
             activation_observers: SubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -1884,8 +1887,18 @@ impl Window {
     /// Tells the compositor to take control of window movement (Wayland and X11)
     ///
     /// Events may not be received during a move operation.
-    pub fn start_window_move(&self) {
+    pub fn start_window_move(&mut self) {
+        self.moving = true;
         self.platform_window.start_window_move()
+    }
+
+    /// Plays: whether the window follows the mouse, as `start_window_move`
+    /// asked, till its left button is up. The system may keep the release
+    /// to itself, so a press, or the mouse moving with the button up, ends
+    /// it too. What the mouse seems to be over meanwhile, it isn't over:
+    /// the system has the mouse.
+    pub fn is_moving(&self) -> bool {
+        self.moving
     }
 
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
@@ -4572,6 +4585,20 @@ impl Window {
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
+
+        // Plays: a move is over once the left button is up, or pressed
+        // again; drawn again for what the mouse is over then.
+        let ends_move = match &event {
+            PlatformInput::MouseMove(mouse_move) => {
+                mouse_move.pressed_button != Some(MouseButton::Left)
+            }
+            PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) => true,
+            _ => false,
+        };
+        if self.moving && ends_move {
+            self.moving = false;
+            self.refresh();
+        }
 
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform

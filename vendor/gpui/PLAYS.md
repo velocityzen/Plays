@@ -811,7 +811,9 @@ The macOS and test windows: `Window::start_window_move` moves a macOS
 window with the mouse while its button is down, as its title bar does
 (`performWindowDragWithEvent` with the event being handled, once it is
 done); the test window has nowhere to move, where it panicked, and
-counts the moves asked of it (`VisualTestContext::moves`). Minimizing it,
+counts the moves asked of it (`VisualTestContext::moves`).
+`Window::is_moving` says that a window follows the mouse in this way. A
+press, a release, or a move with the left button up ends it. Minimizing it,
 which panicked, marks it minimized (`VisualTestContext::is_minimized`).
 
 `src/platform/test/window.rs` and `src/app/test_context.rs`: a test
