@@ -17,7 +17,7 @@ use crate::media::audio::AudioSource;
 #[cfg(test)]
 use crate::media::clock::Wake;
 use crate::media::clock::{Clock, Time};
-use crate::media::frame_cache::{self, CACHE_BYTES, FrameCache};
+use crate::media::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
 #[cfg(test)]
@@ -197,10 +197,9 @@ pub struct Shared {
     /// Whether subtitles have been asked for since it opened, those
     /// showing or others, or none.
     subtitles_chosen: AtomicBool,
-    /// Frames decoded while paused, to show again without decoding.
-    cache: Arc<FrameCache>,
-    /// Who it takes frames as, in its cache: 0 where the cache is its own.
-    taker: u64,
+    /// Where frames decoded while paused are kept, to show again without
+    /// decoding: the cache of its file, once its decode thread joins it.
+    place: Arc<Place>,
     /// Whether the decode thread rests, paused.
     rest: Mutex<Rest>,
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
@@ -308,24 +307,19 @@ impl Shared {
 
     /// As `new`, its clock and its decoder reading the time from `time`.
     pub fn on(sample_rate: Option<u32>, volume: f32, time: Time) -> Self {
+        let cache = Arc::new(FrameCache::new(CACHE_BYTES));
         Self::caching(
             sample_rate,
             volume,
             time,
-            Arc::new(FrameCache::new(CACHE_BYTES)),
-            0,
+            Arc::new(Place::of_its_own(cache)),
         )
     }
 
-    /// As `on`, keeping frames in `cache` as `taker`: the cache of the
-    /// file it plays, which other players of it may share.
-    pub fn caching(
-        sample_rate: Option<u32>,
-        volume: f32,
-        time: Time,
-        cache: Arc<FrameCache>,
-        taker: u64,
-    ) -> Self {
+    /// As `on`, keeping frames in the cache `place` joins: the cache of
+    /// the file it plays, which other players of it may share, once its
+    /// decode thread joins it.
+    pub fn caching(sample_rate: Option<u32>, volume: f32, time: Time, place: Arc<Place>) -> Self {
         let wake = Bell::default();
         #[cfg(test)]
         {
@@ -366,8 +360,7 @@ impl Shared {
             next_track: AtomicUsize::new(0),
             subtitles_settled: AtomicBool::new(false),
             subtitles_chosen: AtomicBool::new(false),
-            cache,
-            taker,
+            place,
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
             refreshes: Mutex::default(),
             rest: Mutex::new(Rest {
@@ -692,14 +685,27 @@ impl Shared {
         queue.frames.back().map(|frame| frame.pts)
     }
 
-    /// The frames decoded while paused, kept to show again.
-    pub fn cache(&self) -> &Arc<FrameCache> {
-        &self.cache
+    /// The frames decoded while paused, kept to show again: none till its
+    /// decode thread joins its file's cache, nor once its player's gone.
+    pub fn cache(&self) -> Option<Arc<FrameCache>> {
+        self.place.cache()
+    }
+
+    /// The cache its decode thread joined, for tests that look in it once
+    /// it's decoded.
+    #[cfg(test)]
+    pub fn joined(&self) -> Arc<FrameCache> {
+        self.cache().expect("its file's cache joined")
+    }
+
+    /// Its place in its file's frame cache.
+    pub fn place(&self) -> &Arc<Place> {
+        &self.place
     }
 
     /// Who it takes frames as, in its cache.
     pub fn taker(&self) -> u64 {
-        self.taker
+        self.place.taker()
     }
 
     /// Where the media starts on its streams' timeline, once known: what's

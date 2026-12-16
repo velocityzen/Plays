@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::media::frame_cache::{FrameCache, Place};
 use crate::media::tests::made::{damaged, damaged_within};
 use crate::testing::{fixture, until};
 use ::hdr::ToneCurve;
@@ -395,7 +396,8 @@ fn keeping_one() -> Arc<FrameCache> {
 fn previewing_kept(cache: Arc<FrameCache>, (idle, time): (Idle, Time)) -> (Preview, Previewing) {
     let source = Source::File(fixture("clip.mp4"));
     let tone = SharedTone::default();
-    let preview = Preview::idling(source, options(false), tone, idle, time, Some(cache));
+    let place = Arc::new(Place::of_its_own(cache));
+    let preview = Preview::idling(source, options(false), tone, idle, time, Some(place));
     let previewing = preview.of(0, 7, 0.0, Some(2.0));
     (preview, previewing)
 }

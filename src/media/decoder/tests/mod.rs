@@ -17,7 +17,7 @@ use super::{
 };
 use crate::media::clock::Time;
 use crate::media::frame_cache::tests::picture;
-use crate::media::frame_cache::{self, Decoded, FrameCache, Keeper, Made};
+use crate::media::frame_cache::{self, Decoded, FrameCache, Keeper, Made, Place};
 use crate::media::player::{Player, PlayerOptions};
 use crate::media::source::Source;
 use crate::media::tests::options;
@@ -739,7 +739,8 @@ fn beside(ahead: usize) -> (Decoders, Demuxer, Arc<Shared>, Beside) {
     let joined = [frame_cache::join(file.clone()), frame_cache::join(file)];
     let cache = joined[0].cache.clone();
     let time = Time::stepped(Instant::now());
-    let shared = Arc::new(Shared::caching(None, 1.0, time.clone(), cache.clone(), 2));
+    let place = Arc::new(Place::taking(cache.clone(), 2));
+    let shared = Arc::new(Shared::caching(None, 1.0, time.clone(), place));
     let (decoders, demuxer, shared) = playing_as(&Source::File(fixture("clip.mp4")), shared);
     let video = decoders.video.as_ref().unwrap();
     let (made, duration) = (video.made(), video.frame_duration);
@@ -876,7 +877,7 @@ fn alone_or_beside_one_paused_it_decodes_its_own() {
     // The one other taker of a cache of its own plays ahead.
     let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
     let made = decoders.video.as_ref().unwrap().made();
-    let cache = shared.cache();
+    let cache = shared.joined();
     for taker in [0, 1] {
         cache.open_for(taker, made);
         cache.play_for(taker, Some(1.0), 0.0);

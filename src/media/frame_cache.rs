@@ -32,6 +32,7 @@ use std::sync::{Arc, Weak};
 
 use super::decoder::{EXACT_SKIP, VideoFrame};
 use super::picture::{Look, Picture};
+use super::source::Source;
 
 /// How many bytes of frames a player keeps: some 170 frames of 1080p, 40
 /// of 4K, 20 of 4K HDR.
@@ -1122,8 +1123,224 @@ pub struct Joined {
 }
 
 /// Join the cache of the file `file` names, of the app's files.
+#[cfg(test)]
 pub fn join(file: Option<String>) -> Joined {
     files().join(file)
+}
+
+/// What tells the file `source` is apart from others, to share its frame
+/// cache by: its whole path, size and time of change, and the resolution
+/// limit its frames are decoded at; none for a stream. Read from its disk,
+/// which may keep whoever reads it waiting.
+pub fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
+    let Source::File(path) = source else {
+        return None;
+    };
+    #[cfg(test)]
+    held::reading(path);
+    let path = std::fs::canonicalize(path).ok()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    let changed = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    let limit = limit.unwrap_or(0);
+    Some(format!(
+        "{}\0{}\0{changed}\0{limit}",
+        path.display(),
+        meta.len()
+    ))
+}
+
+/// A player's place in the frame cache of the file it plays, once it's
+/// joined it: what tells the file apart is read from its disk
+/// (`file_key`), which may keep whoever reads it waiting, so it's joined
+/// on the player's decode thread, not where it's opened. Shared by the
+/// player, its decode thread and its previews. Let go of, it's joined no
+/// more.
+pub struct Place {
+    /// The files whose caches it joins: those of the thread it was made on.
+    files: &'static Files,
+    taker: u64,
+    seat: parking_lot::Mutex<Seat>,
+}
+
+enum Seat {
+    /// Not joined yet: once it is, the cache takes frames made so for it,
+    /// if it's to.
+    Waiting(Option<Made>),
+    Joined(Joined),
+    Left,
+}
+
+impl Place {
+    /// One not joined yet, of the files of this thread's app: in a test,
+    /// its thread's.
+    pub fn waiting() -> Self {
+        Self {
+            files: files(),
+            taker: TAKERS.fetch_add(1, Atomic::Relaxed),
+            seat: parking_lot::Mutex::new(Seat::Waiting(None)),
+        }
+    }
+
+    /// One in `cache` alone, as its one taker.
+    pub fn of_its_own(cache: Arc<FrameCache>) -> Self {
+        Self::in_cache(cache, 0)
+    }
+
+    /// One in `cache` as `taker`, of no file.
+    fn in_cache(cache: Arc<FrameCache>, taker: u64) -> Self {
+        Self {
+            files: files(),
+            taker,
+            seat: parking_lot::Mutex::new(Seat::Joined(Joined {
+                cache,
+                taker,
+                file: None,
+            })),
+        }
+    }
+
+    /// One in `cache` as `taker`, for tests.
+    #[cfg(test)]
+    pub fn taking(cache: Arc<FrameCache>, taker: u64) -> Self {
+        Self::in_cache(cache, taker)
+    }
+
+    /// Join the cache of the file `file` tells apart, unless one's joined
+    /// or it's been let go of: `file` asked only then, and not with the
+    /// cache held from the player, which asks for it.
+    pub fn join(&self, file: impl FnOnce() -> Option<String>) {
+        if !matches!(*self.seat.lock(), Seat::Waiting(_)) {
+            return;
+        }
+        let joined = self.files.join_as(file(), self.taker);
+        let mut seat = self.seat.lock();
+        if let Seat::Waiting(takes) = *seat {
+            if let Some(made) = takes {
+                joined.cache.open_for(self.taker, made);
+            }
+            *seat = Seat::Joined(joined);
+            drop(seat);
+            #[cfg(test)]
+            crate::testing::changed();
+            return;
+        }
+        // Let go of meanwhile: left again at once.
+        drop(seat);
+        drop(joined);
+    }
+
+    /// The cache it's joined, if it has, and isn't let go of.
+    pub fn cache(&self) -> Option<Arc<FrameCache>> {
+        match &*self.seat.lock() {
+            Seat::Joined(joined) => Some(joined.cache.clone()),
+            Seat::Waiting(_) | Seat::Left => None,
+        }
+    }
+
+    /// Have the cache it joins take frames made as `made` for it from
+    /// then on, or none: as its player would have it opened now.
+    pub fn take_once_joined(&self, made: Option<Made>) {
+        if let Seat::Waiting(takes) = &mut *self.seat.lock() {
+            *takes = made;
+        }
+    }
+
+    /// Who it takes frames as, in its cache.
+    pub fn taker(&self) -> u64 {
+        self.taker
+    }
+
+    /// Leave the cache it joined, if it has, and join none from now on.
+    pub fn leave(&self) {
+        let seat = std::mem::replace(&mut *self.seat.lock(), Seat::Left);
+        // Left outside the lock: leaving takes the cache's and the files'.
+        drop(seat);
+    }
+}
+
+/// Files whose keys a test holds being read (`hold`), as on a disk that
+/// doesn't answer.
+#[cfg(test)]
+pub(crate) mod held {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Weak};
+    use std::thread::{self, ThreadId};
+
+    use parking_lot::Mutex;
+
+    use crate::testing::Gate;
+
+    static HELD: Mutex<Vec<Weak<Held>>> = Mutex::new(Vec::new());
+
+    /// A file whose key is held being read, while the test has it.
+    pub struct Held {
+        path: PathBuf,
+        by: ThreadId,
+        /// Where its key's read on another thread than the one that held
+        /// it, till it's open.
+        pub gate: Gate,
+        read_where_held: AtomicBool,
+    }
+
+    /// A hold on a file's key: let go of, its gate opens.
+    pub struct Hold(Arc<Held>);
+
+    impl std::ops::Deref for Hold {
+        type Target = Held;
+
+        fn deref(&self) -> &Held {
+            &self.0
+        }
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            self.0.gate.open();
+        }
+    }
+
+    /// Hold the key of the file at `path` being read on any thread but
+    /// this one till the gate's open. Read on this thread, it isn't held,
+    /// as this thread would wait on itself, but noted.
+    pub fn hold(path: &Path) -> Hold {
+        let held = Arc::new(Held {
+            path: path.to_owned(),
+            by: thread::current().id(),
+            gate: Gate::default(),
+            read_where_held: AtomicBool::new(false),
+        });
+        let mut all = HELD.lock();
+        all.retain(|held| held.strong_count() > 0);
+        all.push(Arc::downgrade(&held));
+        Hold(held)
+    }
+
+    impl Held {
+        /// Whether its key was read on the thread that held it.
+        pub fn read_where_held(&self) -> bool {
+            self.read_where_held.load(Ordering::Relaxed)
+        }
+    }
+
+    /// The key of the file at `path` is read here.
+    pub(super) fn reading(path: &Path) {
+        let held = (HELD.lock().iter())
+            .filter_map(Weak::upgrade)
+            .find(|held| held.path == path);
+        let Some(held) = held else {
+            return;
+        };
+        if held.by == thread::current().id() {
+            held.read_where_held.store(true, Ordering::Relaxed);
+        } else {
+            held.gate.pass();
+        }
+    }
 }
 
 impl Files {
@@ -1140,8 +1357,13 @@ impl Files {
     /// Join the cache of the file `file` names, made for the first to
     /// join: one of its own where none's named, or caches aren't shared.
     /// Its bound grows with the players joined, as its sharing says.
+    #[cfg(test)]
     pub fn join(&'static self, file: Option<String>) -> Joined {
-        let taker = TAKERS.fetch_add(1, Atomic::Relaxed);
+        self.join_as(file, TAKERS.fetch_add(1, Atomic::Relaxed))
+    }
+
+    /// As `join`, as `taker`.
+    fn join_as(&'static self, file: Option<String>, taker: u64) -> Joined {
         let mut state = self.state.lock();
         let sharing = state.sharing;
         let Some(file) = file.filter(|_| sharing.shared) else {

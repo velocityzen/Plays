@@ -188,9 +188,9 @@ impl Decoders {
             }),
         });
         demuxer.select(TrackKind::Video, None);
-        shared
-            .cache()
-            .follow_for(shared.taker(), Some(shared.bell()));
+        if let Some(cache) = shared.cache() {
+            cache.follow_for(shared.taker(), Some(shared.bell()));
+        }
     }
 
     /// How it follows another player of the file, if it does: the pick of
@@ -218,8 +218,10 @@ impl Decoders {
     /// No longer resting, nor following.
     fn woken(&mut self, shared: &Shared) -> Option<Resting> {
         let resting = self.resting.take()?;
-        if resting.follows.is_some() {
-            shared.cache().follow_for(shared.taker(), None);
+        if resting.follows.is_some()
+            && let Some(cache) = shared.cache()
+        {
+            cache.follow_for(shared.taker(), None);
         }
         Some(resting)
     }
@@ -414,9 +416,11 @@ impl Decoders {
     pub(super) fn keep_video(&mut self, pick: u64, shared: &Shared) {
         if let Some(video) = &mut self.video {
             video.pick = pick;
-            video
-                .keeping
-                .get_or_insert_with(|| Keeping::decoder(shared.cache().clone()));
+            if video.keeping.is_none()
+                && let Some(cache) = shared.cache()
+            {
+                video.keeping = Some(Keeping::decoder(cache));
+            }
         }
     }
 

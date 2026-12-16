@@ -254,7 +254,9 @@ fn blocks_on_one_file(
             steps += (-10..=10)
                 .filter(|&k| player.caches(spot + (f64::from(k) + 0.5) / fps))
                 .count();
-            let cache = player.frame_cache();
+            let Some(cache) = player.frame_cache() else {
+                continue;
+            };
             if seen.insert(Arc::as_ptr(&cache)) {
                 frames += cache.taken();
                 let (u, b) = cache.usage();
@@ -610,7 +612,7 @@ fn scenario_playing_beside_background() {
                 let before: Vec<_> = players.iter().map(Player::stats).collect();
                 let taken_before: u64 = players[playing..]
                     .iter()
-                    .map(|p| p.frame_cache().taken())
+                    .filter_map(|p| p.frame_cache().map(|cache| cache.taken()))
                     .sum();
                 pool::global().reset_stats();
                 let start = Instant::now();
@@ -643,7 +645,7 @@ fn scenario_playing_beside_background() {
                     .sum();
                 let taken: u64 = players[playing..]
                     .iter()
-                    .map(|p| p.frame_cache().taken())
+                    .filter_map(|p| p.frame_cache().map(|cache| cache.taken()))
                     .sum::<u64>()
                     - taken_before;
                 let stats = pool::global().stats();

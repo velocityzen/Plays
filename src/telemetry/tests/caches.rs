@@ -15,6 +15,7 @@ fn cache(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Arc<FrameCac
             player_window.players()[0].read(cx).player().frame_cache()
         })
         .unwrap()
+        .expect("joined")
 }
 
 /// Run `invocation` from the app, not inside a window's update, for a

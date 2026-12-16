@@ -69,7 +69,7 @@ pub(super) use video::{Threading, open_video, thread_count};
 use super::chapters::Chapter;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
-use super::frame_cache::{Follow, Followed, Made};
+use super::frame_cache::{self, Follow, Followed, Made};
 use super::orientation::Orientation;
 use super::picking::Wanted;
 use super::picture::{Look, SharedTone};
@@ -251,6 +251,12 @@ pub fn spawn(
         .spawn(move || {
             tone.follow();
             filters.follow();
+            // What tells its file apart is read here, as reading it may
+            // wait on the file's disk.
+            let limit = options.max_short_side;
+            shared
+                .place()
+                .join(|| frame_cache::file_key(&source, limit));
             guarded(&shared, &source, || {
                 run(&source, &shared, options, &wanted, &commands)
             });
@@ -745,7 +751,9 @@ impl Rest {
             && shared.rested_long(since, now)
         {
             self.rested = None;
-            shared.cache().close_for(shared.taker());
+            if let Some(cache) = shared.cache() {
+                cache.close_for(shared.taker());
+            }
         }
     }
 
@@ -1010,7 +1018,10 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
 /// (`Decoders::follow`). Says whether it did.
 fn follow(session: &Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
     let shared = session.shared;
-    let (clock, cache) = (shared.clock(), shared.cache());
+    let clock = shared.clock();
+    let Some(cache) = shared.cache() else {
+        return false;
+    };
     if !session.settled
         || session.scrub
         || !clock.is_running()
@@ -1066,7 +1077,9 @@ fn follow_on(
     }
     let clock = shared.clock();
     let now = clock.now();
-    if !decoders.plays_captions() {
+    if !decoders.plays_captions()
+        && let Some(cache) = shared.cache()
+    {
         let follower = Follow {
             taker: shared.taker(),
             made: Made {
@@ -1079,10 +1092,7 @@ fn follow_on(
             after,
             following: true,
         };
-        match shared
-            .cache()
-            .follow(follower, after + follows.frame_duration)
-        {
+        match cache.follow(follower, after + follows.frame_duration) {
             Followed::Frame(found) => {
                 decoders.followed(found.pts);
                 shared.push_frame(found.shown(session.serial));

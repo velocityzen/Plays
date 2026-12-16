@@ -796,3 +796,31 @@ fn cleared_under_a_follower_it_rings_it_to_find_its_frames_gone() {
     assert_eq!(rings.rang(), 1);
     assert_eq!(follows(&cache, FOUR[1], true), Seen::Not);
 }
+
+/// A place joins its file's cache once what tells the file apart is read;
+/// let go of before that, or while it's read, it joins none, and the file
+/// has no cache left joined.
+#[test]
+fn a_place_let_go_of_before_it_joins_joins_nothing() {
+    let files_before = super::files().len();
+    let place = Place::waiting();
+    assert!(place.cache().is_none(), "joined before it's read");
+    place.join(|| Some("a".into()));
+    assert!(place.cache().is_some_and(|cache| cache.players() == 1));
+    place.leave();
+    assert!(place.cache().is_none());
+    assert_eq!(super::files().len(), files_before);
+
+    let before = Place::waiting();
+    before.leave();
+    before.join(|| panic!("read once let go of"));
+    assert!(before.cache().is_none());
+
+    let reading = Place::waiting();
+    reading.join(|| {
+        reading.leave();
+        Some("b".into())
+    });
+    assert!(reading.cache().is_none());
+    assert_eq!(super::files().len(), files_before, "left again");
+}

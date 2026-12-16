@@ -3694,7 +3694,7 @@ fn closing_a_live_stream_doesnt_wait_for_its_playlist() {
     until(|| asked.lock().unwrap().iter().any(|path| path == "/last.ts"));
     // Each of its threads holds what it shares with them, and with that
     // the frames it keeps, which go once the last of them has ended.
-    let kept = Arc::downgrade(player.shared().cache());
+    let kept = Arc::downgrade(&player.shared().joined());
     drop(player);
     until(|| kept.strong_count() == 0);
 }

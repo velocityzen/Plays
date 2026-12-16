@@ -100,9 +100,6 @@ const FOLLOW_STILL: f64 = 0.04;
 /// UI-thread handle to one playing file.
 pub struct Player {
     source: Source,
-    /// Its place in the frame cache of the file it plays, shared with the
-    /// other players of it where caches are shared.
-    joined: frame_cache::Joined,
     /// How it decodes, as it was opened: its resolution limit among it.
     decoding: DecodeOptions,
     /// How its block tone maps HDR and filters frames, which its frames
@@ -322,13 +319,12 @@ impl Stats {
 impl Player {
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         let volume = options.volume.clamp(0.0, 1.0);
-        let joined = frame_cache::join(file_key(&source, options.max_short_side));
+        // Its file's frame cache is joined on its decode thread.
         let shared = Arc::new(Shared::caching(
             mixer.as_ref().map(|mixer| mixer.sample_rate()),
             volume,
             options.time.clone(),
-            joined.cache.clone(),
-            joined.taker,
+            Arc::new(frame_cache::Place::waiting()),
         ));
         let opened = options.time.now();
         if let (Some(mixer), Some(audio)) = (&mixer, shared.audio()) {
@@ -350,7 +346,7 @@ impl Player {
                 decoding,
                 tone.clone(),
                 options.time.clone(),
-                previews_from(&joined),
+                previews_from(&shared),
             )
         });
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
@@ -358,7 +354,6 @@ impl Player {
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
         let mut player = Self {
             source,
-            joined,
             decoding,
             tone,
             filters,
@@ -905,7 +900,8 @@ impl Player {
         if !self.keeps_frames() {
             return None;
         }
-        let (cache, made, taker) = (self.shared.cache(), self.made(), self.shared.taker());
+        let cache = self.shared.cache()?;
+        let (made, taker) = (self.made(), self.shared.taker());
         let exact = || (cache.find_for(taker, made, time, serial)).map(|found| (time, found));
         match mode {
             SeekMode::Exact | SeekMode::Scrub => exact(),
@@ -930,7 +926,7 @@ impl Player {
     /// video shown as decoded, not filtered, and not live, as far as it's
     /// known.
     fn keeps_frames(&self) -> bool {
-        (!self.playing || self.shared.cache().shared())
+        (!self.playing || self.shared.cache().is_some_and(|cache| cache.shared()))
             && !self.filters.get().any()
             && (self.info()).is_none_or(|info| info.has_video && !info.live)
     }
@@ -938,7 +934,13 @@ impl Player {
     /// Keep the frames it decodes, made as they are now, if it does now,
     /// telling the cache how it plays; else let go of those kept.
     fn keep_frames(&mut self) {
-        let cache = self.shared.cache().clone();
+        // None till its decode thread joins its file's cache, which takes
+        // its frames from then on, if it keeps them.
+        let Some(cache) = self.shared.cache() else {
+            let made = self.keeps_frames().then(|| self.made());
+            self.shared.place().take_once_joined(made);
+            return;
+        };
         let taker = self.shared.taker();
         if self.keeps_frames() {
             cache.open_for(taker, self.made());
@@ -986,10 +988,13 @@ impl Player {
     /// Fill the cache around `around`, or nothing: started the first time
     /// there's something to fill.
     fn prefetch_around(&mut self, around: Option<Around>) {
-        if around.is_some() && self.prefetch.is_none() {
+        if around.is_some()
+            && self.prefetch.is_none()
+            && let Some(cache) = self.shared.cache()
+        {
             self.prefetch = Some(Prefetch::spawn(
                 self.source.clone(),
-                self.shared.cache().clone(),
+                cache,
                 self.decoding,
                 (self.tone.clone(), self.filters.clone()),
             ));
@@ -1031,7 +1036,9 @@ impl Player {
             return;
         }
         // Those kept were converted as before.
-        self.shared.cache().close_for(self.shared.taker());
+        if let Some(cache) = self.shared.cache() {
+            cache.close_for(self.shared.taker());
+        }
         let shown = || self.frame_pts();
         if let Some(time) = self.seeking_to().or_else(shown) {
             self.seek(time);
@@ -1281,7 +1288,7 @@ impl Player {
                 self.decoding,
                 tone,
                 time,
-                previews_from(&self.joined),
+                previews_from(&self.shared),
             ));
         }
     }
@@ -1650,6 +1657,7 @@ impl Drop for Player {
         if let (Some(mixer), Some(audio)) = (&self.mixer, self.shared.audio()) {
             mixer.remove_source(audio);
         }
+        self.shared.place().leave();
     }
 }
 
@@ -1924,9 +1932,9 @@ pub mod os;
 /// What the telemetry window, and tests, ask of a player.
 #[cfg(any(test, debug_assertions))]
 impl Player {
-    /// The frame cache it keeps frames in.
-    pub(crate) fn frame_cache(&self) -> Arc<frame_cache::FrameCache> {
-        self.shared.cache().clone()
+    /// The frame cache it keeps frames in, once it's joined it.
+    pub(crate) fn frame_cache(&self) -> Option<Arc<frame_cache::FrameCache>> {
+        self.shared.cache()
     }
 
     /// What it decodes besides playing: whether its prefetching runs and
@@ -1975,40 +1983,18 @@ impl Player {
     /// Whether its frame cache keeps the frame at `time` of its video.
     pub(crate) fn caches(&self, time: f64) -> bool {
         let pick = self.shared.pick(TrackKind::Video);
-        self.shared.cache().peek(pick, time).is_some()
+        (self.shared.cache()).is_some_and(|cache| cache.peek(pick, time).is_some())
     }
 }
 
 /// The frame cache previews look in first: the file's. They keep their
 /// pictures while the player's open.
-fn previews_from(joined: &frame_cache::Joined) -> Option<Arc<frame_cache::FrameCache>> {
+fn previews_from(shared: &Shared) -> Option<Arc<frame_cache::Place>> {
     #[cfg(test)]
     if !crate::media::decoder::preview::from_cache() {
         return None;
     }
-    Some(joined.cache.clone())
-}
-
-/// What tells the file `source` is apart from others, to share its frame
-/// cache by: its whole path, size and time of change, and the resolution
-/// limit its frames are decoded at; none for a stream.
-fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
-    let Source::File(path) = source else {
-        return None;
-    };
-    let path = std::fs::canonicalize(path).ok()?;
-    let meta = std::fs::metadata(&path).ok()?;
-    let changed = meta
-        .modified()
-        .ok()
-        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_nanos());
-    let limit = limit.unwrap_or(0);
-    Some(format!(
-        "{}\0{}\0{changed}\0{limit}",
-        path.display(),
-        meta.len()
-    ))
+    Some(shared.place().clone())
 }
 
 #[cfg(test)]

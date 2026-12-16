@@ -32,7 +32,7 @@ use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
 use crate::media::clock::Time;
 #[cfg(test)]
 use crate::media::clock::Wake;
-use crate::media::frame_cache::FrameCache;
+use crate::media::frame_cache::Place;
 use crate::media::picture::{Picture, SharedTone, Tone};
 use crate::media::source::Source;
 use crate::media::still;
@@ -122,8 +122,8 @@ struct Control {
     idle: Idle,
     /// Where it reads the time, to tell how long nothing's been asked.
     time: Time,
-    /// The frames the file's players keep, looked in first.
-    cache: Option<Arc<FrameCache>>,
+    /// Where the file's players keep their frames, looked in first.
+    cache: Option<Arc<Place>>,
     state: Mutex<State>,
     changed: Condvar,
     stop: AtomicBool,
@@ -198,14 +198,14 @@ impl Wake for Control {
 impl Preview {
     /// Previews of `source`, decoded as `options` say and converted as its
     /// block's `tone` says, once one's asked for; idle by `time`. From the
-    /// frames `cache` keeps where it keeps them, its pictures then kept
-    /// till it's let go of.
+    /// frames kept in the cache `cache` joins where it keeps them, its
+    /// pictures then kept till it's let go of.
     pub fn new(
         source: Source,
         options: DecodeOptions,
         tone: SharedTone,
         time: Time,
-        cache: Option<Arc<FrameCache>>,
+        cache: Option<Arc<Place>>,
     ) -> Self {
         Self::idling(source, options, tone, IDLE, time, cache)
     }
@@ -217,7 +217,7 @@ impl Preview {
         tone: SharedTone,
         idle: Idle,
         time: Time,
-        cache: Option<Arc<FrameCache>>,
+        cache: Option<Arc<Place>>,
     ) -> Self {
         let last = time.now();
         let control = Arc::new(Control {
@@ -626,7 +626,7 @@ impl Previewer {
     /// Show the spot `ask` counted `changes` from the frame the file's
     /// players keep there, if one's kept: whether it showed.
     fn cached(&mut self, ask: Ask, changes: u64) -> bool {
-        let Some(cache) = &self.control.cache else {
+        let Some(cache) = self.control.cache.as_ref().and_then(|place| place.cache()) else {
             return false;
         };
         let time = ask.end.map_or(ask.time, |end| ask.time.min(end)).max(0.0);
