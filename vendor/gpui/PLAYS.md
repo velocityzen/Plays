@@ -813,8 +813,17 @@ window with the mouse while its button is down, as its title bar does
 done); the test window has nowhere to move, where it panicked, and
 counts the moves asked of it (`VisualTestContext::moves`).
 `Window::is_moving` says that a window follows the mouse in this way. A
-press, a release, or a move with the left button up ends it. Minimizing it,
-which panicked, marks it minimized (`VisualTestContext::is_minimized`).
+press, a release, or a move with the left button up ends it. The system
+can keep the release, so a press or a move with the button up is taken
+as a release there first. `Window::press_moved_window` says that the last
+press moved the window, and that press is not a click (`div.rs`). On
+macOS, gpui stops its made-up drag events (`synthetic_drag`) once the
+window moves. With `WindowOptions::moved_by_title_bar` off, the view
+says no to `mouseDownCanMoveWindow`, so macOS does not move the window by
+a press in its see-through title bar. With it on, macOS moves the window
+first, and the app still gets the press, also on a button there.
+Minimizing it, which panicked,
+marks it minimized (`VisualTestContext::is_minimized`).
 
 `src/platform/test/window.rs` and `src/app/test_context.rs`: a test
 window's look is light till a test changes it

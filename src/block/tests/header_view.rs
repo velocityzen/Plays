@@ -45,7 +45,7 @@ fn each_button_says_what_it_does_and_its_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_press_on_a_button_is_its_own_not_the_windows_to_move(cx: &mut TestAppContext) {
+fn a_press_on_a_button_dragged_moves_the_window_and_is_no_click(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |player_window, _, cx| {
@@ -63,14 +63,29 @@ fn a_press_on_a_button_is_its_own_not_the_windows_to_move(cx: &mut TestAppContex
         cx.update(|_, cx| api::recorded(cx))
     };
 
-    // Alone, a press anywhere else on the header moves the window.
-    testing::hover(&mut cx, "block-0");
-    for button in ["maximize", "close"] {
-        testing::drag_by(&mut cx, button, point(px(-40.), px(30.)));
-    }
     let view = testing::view_of(window, &block, &cx);
-    assert_eq!(view.read_with(&cx, |view, _| view.window_moves), 0);
-    assert_eq!(sent(&mut cx), [], "let go off them, they aren't clicked");
+    let moves = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.window_moves);
+
+    // The window follows the mouse, which stays over the button, and is let
+    // go there: the system's title bar no longer moves it first.
+    testing::hover(&mut cx, "block-0");
+    let (maximize, close) = (
+        testing::find(&mut cx, "maximize"),
+        testing::find(&mut cx, "close"),
+    );
+    let by = point(px(8.), px(0.));
+    for button in [maximize, close] {
+        assert!(button.contains(&(button.center() + by)), "{button:?}");
+        testing::drag_from(&mut cx, button.center(), by);
+    }
+    assert_eq!(moves(&cx), 2);
+    assert_eq!(sent(&mut cx), [], "let go over them, they aren't clicked");
+
+    // The system kept the release, and the mouse moves on.
+    testing::hold_from(&mut cx, close.center(), by);
+    cx.simulate_mouse_move(close.center(), None, Modifiers::none());
+    assert_eq!(moves(&cx), 3);
+    assert_eq!(sent(&mut cx), []);
 
     testing::click(&mut cx, "close");
     assert_eq!(

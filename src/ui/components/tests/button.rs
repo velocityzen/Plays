@@ -1,6 +1,8 @@
 //! A button's tooltip, on buttons in a window of their own, and buttons
 //! by keyboard, in a window Tab goes through.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -243,6 +245,85 @@ fn a_window_drag_ends_as_the_mouse_moves_with_its_button_up_or_is_pressed(cx: &m
     cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     assert!(lit(cx, button));
+}
+
+/// A button that counts its clicks.
+struct Counted(Rc<Cell<usize>>);
+
+impl Render for Counted {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clicks = self.0.clone();
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Button::icon("counted", "loop")
+                    .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+            )
+    }
+}
+
+/// Whether the window, as it last drew itself, showed `button` pressed in.
+fn pressed_in(cx: &mut VisualTestContext, button: Bounds<Pixels>) -> bool {
+    cx.update(|window, cx| {
+        let active = Background::from(Theme::get(window, cx).surface_active);
+        window
+            .painted_quads()
+            .iter()
+            .any(|&(at, background)| background == active && button.contains(&at.center()))
+    })
+}
+
+#[gpui::test]
+fn a_press_on_it_that_moves_its_window_is_no_click(cx: &mut TestAppContext) {
+    cx.update(app::set_up_for_tests);
+    let clicks = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view({
+        let clicks = clicks.clone();
+        |_, _| Counted(clicks)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let button = find(cx, "counted");
+    let at = button.center();
+    let press = |cx: &mut VisualTestContext| {
+        move_to(cx, at);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(pressed_in(cx, button), "pressed in as it's pressed");
+    };
+    // As something under it would, once the mouse goes further than a click.
+    let moves_window = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.start_window_move());
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(!pressed_in(cx, button), "not while the window moves");
+        assert!(!lit(cx, button));
+    };
+
+    // The window follows the mouse, which is let go over the button.
+    press(cx);
+    moves_window(cx);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(clicks.get(), 0, "let go over it");
+    assert!(
+        lit(cx, button) && !pressed_in(cx, button),
+        "and lit, not pressed in"
+    );
+
+    // The system kept the release, and the mouse moves on over it.
+    press(cx);
+    moves_window(cx);
+    move_to(cx, at + point(px(2.), px(0.)));
+    assert_eq!(clicks.get(), 0);
+    assert!(lit(cx, button) && !pressed_in(cx, button), "let go there");
+
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(clicks.get(), 1, "the next press is a click");
 }
 
 /// A button, one disabled, one with nothing to do, and another.

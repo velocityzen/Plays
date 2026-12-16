@@ -1,8 +1,9 @@
 //! Dragging a block by its picture: onto another block in its window, to
 //! take that one's place, or out of it, into a window of its own; or, as
 //! the only block there or maximized, the window with it, as its title bar
-//! does. Dragging the window by a block's header, as by its title bar.
-//! Not in full screen, where the window stays put.
+//! does. Dragging the window by a block's header, as by its title bar,
+//! from its buttons too, or on macOS by the block's top without one. Not
+//! in full screen, where the window stays put.
 
 use gpui::prelude::*;
 use gpui::{
@@ -112,7 +113,8 @@ impl BlockView {
     /// Let a press on its header, `header`, dragged, move the window, as
     /// one on a title bar does: in the window's top `WINDOW_DRAG_HEIGHT`,
     /// lower than the macOS title bar goes, or anywhere on it with no
-    /// other block showing, as the picture does. A press on the header is
+    /// other block showing, as the picture does. A press on one of its
+    /// buttons too, which then doesn't click. A press on the header is
     /// never the picture's under it, to drag or expand the block.
     pub(super) fn drag_by_header(
         &self,
@@ -147,6 +149,54 @@ impl BlockView {
                         }
                     }))
             })
+    }
+}
+
+impl BlockView {
+    /// Over the top of the picture of a block among others while its
+    /// header isn't drawn, as `header_drawn` says, on macOS: a press in
+    /// the window's top `WINDOW_DRAG_HEIGHT`, dragged, moves the window, as
+    /// the header's would, and as the system's title bar did there
+    /// (`PlayerWindow::options`). A lower one is the picture's.
+    pub(super) fn window_strip(
+        &self,
+        header_drawn: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let among_others = !self.layout.alone && !self.layout.maximized;
+        let shown = !header_drawn && among_others && !window.is_fullscreen();
+        (cfg!(target_os = "macos") && shown).then(|| {
+            div()
+                .id("window-strip")
+                .debug_selector(|| "window-strip".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(WINDOW_DRAG_HEIGHT)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        if event.position.y <= WINDOW_DRAG_HEIGHT {
+                            this.window_press = Some(event.position);
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, _| this.window_press = None),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
+                    if move_window_once_dragged(&mut this.window_press, event, window) {
+                        #[cfg(test)]
+                        {
+                            this.window_moves += 1;
+                        }
+                    }
+                }))
+        })
     }
 }
 

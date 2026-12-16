@@ -54,8 +54,9 @@ pub enum IconSide {
 /// optionally its keyboard shortcut after the label; or just an icon
 /// ([`Button::icon`]). It can show as selected (pressed in, or on) and as
 /// disabled, and say what it does while the mouse rests on it
-/// ([`Button::tooltip`]). While its window is dragged, the mouse over it
-/// neither lights it nor shows its tooltip. Size and place it like a
+/// ([`Button::tooltip`]). While its window is dragged, from it too, the
+/// mouse over it neither lights it nor shows its tooltip, and it doesn't
+/// look pressed. Size and place it like a
 /// `div`; styles set on it win over its own. A label too long for a width
 /// set on it is cut short.
 #[derive(IntoElement)]
@@ -354,7 +355,8 @@ impl RenderOnce for Button {
             IconSide::Right => (None, icon),
         };
         let (hover, active) = (look.hover, look.active);
-        // While its window moves, the mouse only seems to be over it.
+        // While its window moves, the mouse only seems to be over it, and a
+        // press on it is the window's.
         let moving = window.is_moving();
         // Space or Return presses it, as a click does.
         let stop = (!disabled && on_click.is_some())
@@ -401,14 +403,15 @@ impl RenderOnce for Button {
                     return this.opacity(DISABLED);
                 }
                 this.when(!moving, |this| {
-                    this.cursor_pointer().map(|this| match variant {
-                        ButtonVariant::Link => this.hover(|style| style.underline()),
-                        // A selected button stays pressed in while hovered.
-                        _ if selected => this,
-                        _ => this.hover(move |style| style.bg(hover)),
-                    })
+                    this.cursor_pointer()
+                        .map(|this| match variant {
+                            ButtonVariant::Link => this.hover(|style| style.underline()),
+                            // A selected button stays pressed in while hovered.
+                            _ if selected => this,
+                            _ => this.hover(move |style| style.bg(hover)),
+                        })
+                        .active(move |style| style.bg(active))
                 })
-                .active(move |style| style.bg(active))
                 .when_some(on_click, |this, handler| this.on_click(handler))
             })
             .key_focus(stop.as_ref(), Some(size.pick(radius::CONTROL)), window, cx);

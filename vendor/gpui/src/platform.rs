@@ -1201,6 +1201,12 @@ pub struct WindowOptions {
     /// USPosition). macOS always keeps it; Wayland never does.
     pub keep_position: bool,
 
+    /// Plays: whether macOS moves the window by a press dragged in its
+    /// see-through title bar, over what the window draws there. Off, it
+    /// moves only as the app asks (`Window::start_window_move`), and the
+    /// press is the app's alone.
+    pub moved_by_title_bar: bool,
+
     /// The appearance of the window background.
     pub window_background: WindowBackgroundAppearance,
 
@@ -1269,6 +1275,9 @@ pub(crate) struct WindowParams {
         allow(dead_code)
     )]
     pub keep_position: bool,
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub moved_by_title_bar: bool,
 
     #[cfg(target_os = "macos")]
     pub tabbing_identifier: Option<String>,
@@ -1340,6 +1349,7 @@ impl Default for WindowOptions {
             is_minimizable: true,
             display_id: None,
             keep_position: false,
+            moved_by_title_bar: true,
             window_background: WindowBackgroundAppearance::default(),
             app_id: None,
             window_min_size: None,

@@ -2239,7 +2239,12 @@ impl Interactivity {
                         // propagation.
                         DispatchPhase::Capture => {
                             let mut pending_mouse_down = pending_mouse_down.borrow_mut();
-                            if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
+                            // Plays: a press that moved the window is no
+                            // click.
+                            if pending_mouse_down.is_some()
+                                && hitbox.is_hovered(window)
+                                && !window.press_moved_window()
+                            {
                                 captured_mouse_down = pending_mouse_down.take();
                                 window.refresh();
                             } else if pending_mouse_down.is_some() {

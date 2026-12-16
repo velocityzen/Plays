@@ -218,7 +218,9 @@ impl PlayerWindow {
 
     /// What a window opens with: at `bounds` on `screen`, kept there if
     /// `keep_position`, its title bar see-through, the traffic lights
-    /// over it (`PLAYER_TRAFFIC_LIGHTS`).
+    /// over it (`PLAYER_TRAFFIC_LIGHTS`). The system doesn't move it by
+    /// its title bar, over the blocks' headers and their buttons: Plays
+    /// does (`drag_view`), so a press that moves it is no click.
     pub(super) fn options(
         screen: Option<DisplayId>,
         bounds: Bounds<Pixels>,
@@ -236,6 +238,7 @@ impl PlayerWindow {
             window_min_size: Some(WINDOW_MIN_SIZE),
             app_id: Some(APP_ID.into()),
             focus: true,
+            moved_by_title_bar: false,
             ..Default::default()
         }
     }

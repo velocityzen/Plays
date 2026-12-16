@@ -206,6 +206,10 @@ fn the_traffic_lights_are_level_with_a_blocks_buttons_and_as_far_in_as_in_other_
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], true);
     let options = PlayerWindow::options(None, Bounds::default(), false);
+    assert!(
+        !options.moved_by_title_bar,
+        "Plays moves it, from a block's header and its buttons"
+    );
     let lights = (options.titlebar)
         .and_then(|titlebar| titlebar.traffic_light_position)
         .expect("traffic lights placed");

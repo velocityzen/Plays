@@ -57,6 +57,9 @@ use std::{
 use util::ResultExt;
 
 const WINDOW_STATE_IVAR: &str = "windowState";
+/// Plays: whether macOS moves the view's window by a press in its title
+/// bar (`WindowOptions::moved_by_title_bar`), read without the lock.
+const MOVED_BY_TITLE_BAR_IVAR: &str = "movedByTitleBar";
 
 static mut WINDOW_CLASS: *const Class = ptr::null();
 static mut PANEL_CLASS: *const Class = ptr::null();
@@ -117,6 +120,7 @@ unsafe fn build_classes() {
         VIEW_CLASS = {
             let mut decl = ClassDecl::new("GPUIView", class!(NSView)).unwrap();
             decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
+            decl.add_ivar::<BOOL>(MOVED_BY_TITLE_BAR_IVAR);
             unsafe {
                 decl.add_method(sel!(dealloc), dealloc_view as extern "C" fn(&Object, Sel));
 
@@ -250,6 +254,11 @@ unsafe fn build_classes() {
                 decl.add_method(
                     sel!(acceptsFirstMouse:),
                     accepts_first_mouse as extern "C" fn(&Object, Sel, id) -> BOOL,
+                );
+
+                decl.add_method(
+                    sel!(mouseDownCanMoveWindow),
+                    mouse_down_can_move_window as extern "C" fn(&Object, Sel) -> BOOL,
                 );
 
                 decl.add_method(
@@ -673,6 +682,7 @@ impl MacWindow {
             window_min_size,
             // Plays: windows open where they are asked to here anyway.
             keep_position: _,
+            moved_by_title_bar,
             tabbing_identifier,
         }: WindowParams,
         executor: ForegroundExecutor,
@@ -838,6 +848,10 @@ impl MacWindow {
             (*native_view).set_ivar(
                 WINDOW_STATE_IVAR,
                 Arc::into_raw(window.0.clone()) as *const c_void,
+            );
+            (*native_view).set_ivar::<BOOL>(
+                MOVED_BY_TITLE_BAR_IVAR,
+                if moved_by_title_bar { YES } else { NO },
             );
 
             if let Some(title) = titlebar
@@ -1797,9 +1811,12 @@ impl PlatformWindow for MacWindow {
     // from the title bar. Once the event being handled is done, as the
     // system may move the window, and tell of it, at once.
     fn start_window_move(&self) {
-        let this = self.0.lock();
+        let mut this = self.0.lock();
         let window = this.native_window;
         let executor = this.executor.clone();
+        // The system has the mouse now: no more drags made up from the
+        // last one (`synthetic_drag`), which would go on past its release.
+        this.synthetic_drag_counter += 1;
         drop(this);
         unsafe {
             let app = NSApplication::sharedApplication(nil);
@@ -2784,6 +2801,13 @@ extern "C" fn view_did_change_effective_appearance(this: &Object, _: Sel) {
             state.lock().appearance_changed_callback = Some(callback);
         }
     }
+}
+
+// Plays: an NSView that isn't opaque says yes, so macOS moved the window
+// by any press dragged in its see-through title bar, before the app heard
+// of it, though the press was on a button there.
+extern "C" fn mouse_down_can_move_window(this: &Object, _: Sel) -> BOOL {
+    unsafe { *this.get_ivar::<BOOL>(MOVED_BY_TITLE_BAR_IVAR) }
 }
 
 extern "C" fn accepts_first_mouse(this: &Object, _: Sel, _: id) -> BOOL {

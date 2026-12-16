@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, Hsla, MouseButton, Pixels, Rems, TextRun, Window, div, font, linear_color_stop,
+    Context, Div, Hsla, Pixels, Rems, TextRun, Window, div, font, linear_color_stop,
     linear_gradient, px,
 };
 use serde_json::Value;
@@ -107,8 +107,8 @@ impl BlockHeaderView {
 /// The header's buttons, laid out in its window as `view` is: Picture in
 /// Picture where `block` can go into it, lit while the view's in it; Move
 /// to New Window among others; Maximize, or Restore once expanded; and
-/// Close. A press on them is theirs, not the header's, which may move the
-/// window (`drag_by_header`).
+/// Close. A press on one that's dragged moves the window, as one on the
+/// rest of the header does (`drag_by_header`), and is no click.
 fn render_buttons(
     view: &BlockView,
     block: &Block,
@@ -134,7 +134,6 @@ fn render_buttons(
         .flex_none()
         .items_center()
         .gap_1()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when(
             pip::supported() && block.player().frame().is_some() && !block.casts_picture(),
             |this| {

@@ -562,6 +562,8 @@ impl BlockView {
                 Some(cast) => cast,
                 None => self.render_content(block, &theme, framing, cover, cx),
             }))
+            // Over the picture, under the rest.
+            .children(self.window_strip(reveal.drawn && shown.top_bar, window, cx))
             // In Picture in Picture, the subtitles are in its window.
             .when(
                 !self.cues.is_empty() && !self.in_picture_in_picture() && !casting,

@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::block::Block;
 use crate::player_window::PlayerWindowHandle;
+use crate::settings::OverVideo;
 use crate::testing::{self, double_click, drag_from, find, fixture, hold_from, hover};
 use crate::ui::theme::layout::WINDOW_DRAG_HEIGHT;
 use crate::ui::theme::overlay;
@@ -156,4 +157,43 @@ fn its_buttons_stay_unlit_while_its_header_drags_the_window(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(lit(&mut cx, "close"), "once the button is up");
     assert_eq!(blocks(window, &cx).len(), 1, "and the block is still open");
+}
+
+/// Elsewhere the toolbar is the window's title bar, over its blocks.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn among_others_without_its_header_a_blocks_top_moves_the_window(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    // Two columns:
+    // 0 1
+    // 2
+    open(window, &mut cx, &["clip.mp4", "clip-ip.mkv", "clip.mp4"]);
+    let opened = blocks(window, &cx);
+    for block in &opened {
+        block.update(&mut cx, |block, cx| {
+            block.set_over_video(OverVideo::NONE, cx)
+        });
+    }
+    hover(&mut cx, "block-0");
+    assert!(!testing::shows(&mut cx, "block-header"));
+    let x = find(&mut cx, "block-0").center().x;
+
+    drag_from(&mut cx, point(x, px(4.)), BY);
+    assert_eq!(window_moves(window, &cx), [1, 0, 0], "under the title bar");
+    drag_from(&mut cx, point(x, WINDOW_DRAG_HEIGHT), BY);
+    assert_eq!(
+        window_moves(window, &cx),
+        [2, 0, 0],
+        "as far down as a header"
+    );
+    drag_from(&mut cx, point(x, WINDOW_DRAG_HEIGHT + px(2.)), BY);
+    assert_eq!(window_moves(window, &cx), [2, 0, 0], "lower, the picture's");
+
+    // Its top is lower than a header at the window's top would go.
+    hover(&mut cx, "block-2");
+    let lower = find(&mut cx, "block-2");
+    assert!(lower.top() > WINDOW_DRAG_HEIGHT, "{lower:?}");
+    drag_from(&mut cx, point(lower.center().x, lower.top() + px(4.)), BY);
+    assert_eq!(window_moves(window, &cx), [2, 0, 0], "a lower block's top");
+    assert_eq!(blocks(window, &cx), opened, "no block moved");
 }
