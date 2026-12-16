@@ -28,9 +28,15 @@ pub fn decodes(_: codec::Id, _: Kind) -> bool {
 }
 
 /// Whether VA-API's driver decodes a profile of `id` on `device`, as its
-/// profiles and their entry points say. CUDA and VDPAU say nothing before
-/// decoding, so they are said to decode nothing.
-pub fn says_decodes(id: codec::Id, kind: Kind, device: *mut ffi::AVBufferRef) -> bool {
+/// profiles and their entry points say: never ProRes, of any kind
+/// (`fourcc`). CUDA and VDPAU say nothing before decoding, so they are
+/// said to decode nothing.
+pub fn says_decodes(
+    id: codec::Id,
+    _: Option<[u8; 4]>,
+    kind: Kind,
+    device: *mut ffi::AVBufferRef,
+) -> bool {
     // VAProfile's values, of va.h.
     let profiles: &[c_int] = match id {
         // Main, High and Constrained Baseline.

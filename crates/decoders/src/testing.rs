@@ -36,6 +36,35 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
+/// A real file of each kind of ProRes, in `ignore/` (`ignored`).
+pub const PRORES: [(&str, crate::ProRes); 7] = [
+    (
+        "prores/Sequence_1-Apple_ProRes_422_Proxy.mov",
+        crate::ProRes::Proxy,
+    ),
+    (
+        "prores/Sequence_1-Apple_ProRes_422_LT.mov",
+        crate::ProRes::Lt,
+    ),
+    (
+        "prores/Sequence_1-Apple_ProRes_422.mov",
+        crate::ProRes::Standard,
+    ),
+    (
+        "prores/Sequence_1-Apple_ProRes_422_HQ.mov",
+        crate::ProRes::Hq,
+    ),
+    (
+        "prores/prores4444_with_transparency.mov",
+        crate::ProRes::P4444,
+    ),
+    ("prores/M001C007_161207_R00H.mov", crate::ProRes::Xq),
+    (
+        "prores/Filmplusgear-ProRes-RAW-testfiles-6.mov",
+        crate::ProRes::Raw,
+    ),
+];
+
 /// A pool of its own doing as `policy` says, apart from others'.
 pub fn pool(policy: Policy) -> &'static Pool {
     Box::leak(Box::new(Pool::new(policy)))

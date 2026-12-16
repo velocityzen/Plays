@@ -13,6 +13,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use decoders::ProRes;
 use futures::channel::mpsc::Receiver;
 use gpui::App;
 use peers::{Browser, Capabilities, Codec, Event, Peer, Sender};
@@ -203,7 +204,7 @@ pub(crate) fn profile(capabilities: &Capabilities) -> Profile {
             Codec::Hevc => VideoCodec::Hevc,
             Codec::Vp9 => VideoCodec::Vp9,
             Codec::Av1 => VideoCodec::Av1,
-            Codec::ProRes => VideoCodec::ProRes,
+            &kind => prores(kind).map_or(VideoCodec::Other, VideoCodec::ProRes),
         })
         .collect();
     let hdr = capabilities
@@ -221,22 +222,39 @@ pub(crate) fn profile(capabilities: &Capabilities) -> Profile {
     }
 }
 
+/// The kind of ProRes `codec` is, if it's one.
+pub fn prores(codec: Codec) -> Option<ProRes> {
+    match codec {
+        Codec::ProResProxy => Some(ProRes::Proxy),
+        Codec::ProResLt => Some(ProRes::Lt),
+        Codec::ProRes422 => Some(ProRes::Standard),
+        Codec::ProResHq => Some(ProRes::Hq),
+        Codec::ProRes4444 => Some(ProRes::P4444),
+        Codec::ProRes4444Xq => Some(ProRes::Xq),
+        Codec::H264 | Codec::Hevc | Codec::Vp9 | Codec::Av1 => None,
+    }
+}
+
 /// What a Plays says it can do, in a few words for its row in a menu:
-/// "HEVC, AV1 · PQ, HLG · 3840×2160 · 8 channels". What it decodes in
-/// software alone says "no hardware decoding".
+/// "HEVC, AV1, ProRes 422/HQ · PQ, HLG · 3840×2160 · 8 channels", its
+/// kinds of ProRes after one "ProRes". What it decodes in software alone
+/// says "no hardware decoding".
 pub fn said(capabilities: &Capabilities) -> String {
     let names = |names: Vec<&str>| names.join(", ");
     let mut said = Vec::new();
     said.push(if capabilities.decodes.is_empty() {
         "no hardware decoding".to_owned()
     } else {
-        names(
-            capabilities
-                .decodes
-                .iter()
-                .map(|codec| codec.name())
-                .collect(),
-        )
+        let decodes = || capabilities.decodes.iter();
+        let mut codecs: Vec<String> = decodes()
+            .filter(|codec| codec.prores_kind().is_none())
+            .map(|codec| codec.name().to_owned())
+            .collect();
+        let kinds: Vec<&str> = decodes().filter_map(|codec| codec.prores_kind()).collect();
+        if !kinds.is_empty() {
+            codecs.push(format!("ProRes {}", kinds.join("/")));
+        }
+        codecs.join(", ")
     });
     if !capabilities.hdr.is_empty() {
         said.push(names(

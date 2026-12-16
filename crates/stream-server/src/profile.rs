@@ -27,8 +27,8 @@ pub enum VideoCodec {
     Vp9,
     Av1,
     Mpeg2,
-    /// Apple's, which only another Plays is sent as it is.
-    ProRes,
+    /// Apple's, of a kind, which only another Plays is sent as it is.
+    ProRes(decoders::ProRes),
     Other,
 }
 

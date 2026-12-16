@@ -32,24 +32,38 @@ pub fn decodes(id: codec::Id, kind: Kind) -> bool {
         || unsafe { VTIsHardwareDecodeSupported(codec_type) } != 0
 }
 
-/// Whether VideoToolbox says the GPU decodes `id`: its supplemental VP9
-/// decoder registered first, which macOS leaves to each app.
-pub fn says_decodes(id: codec::Id, kind: Kind, _: *mut ffi::AVBufferRef) -> bool {
+/// The codec type VideoToolbox is asked of for `id`, of the kind `fourcc`
+/// names where it names one: ProRes by the FourCC of its kind alone, and
+/// none for a codec another Plays isn't told of.
+pub(crate) fn asked_of(id: codec::Id, fourcc: Option<[u8; 4]>) -> Option<[u8; 4]> {
+    match (id, fourcc) {
+        (codec::Id::PRORES | codec::Id::PRORES_RAW, Some(fourcc)) => Some(fourcc),
+        (codec::Id::H264, None) => Some(*b"avc1"),
+        (codec::Id::HEVC, None) => Some(*b"hvc1"),
+        (codec::Id::AV1, None) => Some(*b"av01"),
+        (codec::Id::VP9, None) => Some(*b"vp09"),
+        _ => None,
+    }
+}
+
+/// Whether VideoToolbox says the GPU decodes `id`, of the kind `fourcc`
+/// names where it names one (ProRes): its supplemental VP9 decoder
+/// registered first, which macOS leaves to each app.
+pub fn says_decodes(
+    id: codec::Id,
+    fourcc: Option<[u8; 4]>,
+    kind: Kind,
+    _: *mut ffi::AVBufferRef,
+) -> bool {
     #[link(name = "VideoToolbox", kind = "framework")]
     unsafe extern "C" {
         fn VTIsHardwareDecodeSupported(codec_type: u32) -> u8;
         fn VTRegisterSupplementalVideoDecoderIfAvailable(codec_type: u32);
     }
-    let codec_type = match id {
-        codec::Id::H264 => b"avc1",
-        codec::Id::HEVC => b"hvc1",
-        codec::Id::AV1 => b"av01",
-        codec::Id::VP9 => b"vp09",
-        // ProRes 422, which the GPUs that decode ProRes take with the rest.
-        codec::Id::PRORES => b"apcn",
-        _ => return false,
+    let Some(codec_type) = asked_of(id, fourcc) else {
+        return false;
     };
-    let codec_type = u32::from_be_bytes(*codec_type);
+    let codec_type = u32::from_be_bytes(codec_type);
     if kind != Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX {
         return false;
     }

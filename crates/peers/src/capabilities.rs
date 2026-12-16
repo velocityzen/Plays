@@ -6,18 +6,36 @@
 
 use std::collections::BTreeSet;
 
-/// A video codec a Plays's hardware may decode.
+/// A video codec a Plays's hardware may decode: ProRes by each of its
+/// kinds, as its files name them, since a GPU may decode some and not
+/// others. ProRes RAW, which no Plays decodes on its GPU, isn't one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Codec {
     H264,
     Hevc,
     Vp9,
     Av1,
-    ProRes,
+    ProResProxy,
+    ProResLt,
+    ProRes422,
+    ProResHq,
+    ProRes4444,
+    ProRes4444Xq,
 }
 
 impl Codec {
-    pub const ALL: [Self; 5] = [Self::H264, Self::Hevc, Self::Vp9, Self::Av1, Self::ProRes];
+    pub const ALL: [Self; 10] = [
+        Self::H264,
+        Self::Hevc,
+        Self::Vp9,
+        Self::Av1,
+        Self::ProResProxy,
+        Self::ProResLt,
+        Self::ProRes422,
+        Self::ProResHq,
+        Self::ProRes4444,
+        Self::ProRes4444Xq,
+    ];
 
     /// As the TXT record names it.
     pub const fn key(self) -> &'static str {
@@ -26,7 +44,12 @@ impl Codec {
             Self::Hevc => "hevc",
             Self::Vp9 => "vp9",
             Self::Av1 => "av1",
-            Self::ProRes => "prores",
+            Self::ProResProxy => "prores-proxy",
+            Self::ProResLt => "prores-lt",
+            Self::ProRes422 => "prores-422",
+            Self::ProResHq => "prores-hq",
+            Self::ProRes4444 => "prores-4444",
+            Self::ProRes4444Xq => "prores-xq",
         }
     }
 
@@ -37,7 +60,25 @@ impl Codec {
             Self::Hevc => "HEVC",
             Self::Vp9 => "VP9",
             Self::Av1 => "AV1",
-            Self::ProRes => "ProRes",
+            Self::ProResProxy => "ProRes 422 Proxy",
+            Self::ProResLt => "ProRes 422 LT",
+            Self::ProRes422 => "ProRes 422",
+            Self::ProResHq => "ProRes 422 HQ",
+            Self::ProRes4444 => "ProRes 4444",
+            Self::ProRes4444Xq => "ProRes 4444 XQ",
+        }
+    }
+
+    /// Its kind of ProRes, as it's shown after "ProRes", if it's one.
+    pub const fn prores_kind(self) -> Option<&'static str> {
+        match self {
+            Self::ProResProxy => Some("Proxy"),
+            Self::ProResLt => Some("LT"),
+            Self::ProRes422 => Some("422"),
+            Self::ProResHq => Some("HQ"),
+            Self::ProRes4444 => Some("4444"),
+            Self::ProRes4444Xq => Some("XQ"),
+            Self::H264 | Self::Hevc | Self::Vp9 | Self::Av1 => None,
         }
     }
 

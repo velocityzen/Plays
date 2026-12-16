@@ -9,7 +9,7 @@ use super::*;
 fn what_a_plays_can_do_is_read_back_from_its_txt_record(tc: TestCase) {
     let capabilities = Capabilities {
         decodes: tc
-            .draw(gs::vecs(gs::sampled_from(Codec::ALL.to_vec())).max_size(5))
+            .draw(gs::vecs(gs::sampled_from(Codec::ALL.to_vec())).max_size(Codec::ALL.len()))
             .into_iter()
             .collect(),
         hdr: tc

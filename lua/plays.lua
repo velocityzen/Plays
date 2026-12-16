@@ -3136,7 +3136,7 @@ do
   ---**List Devices**
   ---
   ---List the TVs and speakers that Plays found on the network to play on, by how Plays reaches them.
-  ---@return plays.cast.ls.Result? result {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. Another Plays has capabilities too: the video codecs its hardware decodes, the HDR its screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, the last two null where it does not say. A protocol with no devices found is not there.
+  ---@return plays.cast.ls.Result? result {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by each kind, as "ProRes 422 HQ"), the HDR its screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, the last two null where it does not say. A protocol with no devices found is not there.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 

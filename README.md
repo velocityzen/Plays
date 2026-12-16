@@ -113,8 +113,8 @@ GPU-accelerated UI framework of Zed.
 
 - Chromecast, Google TV, Nest, DLNA, Apple TV and TVs with AirPlay
 - Another Plays on the network, sent each file as it is. Plays shows what
-  the other Plays decodes on its GPU, the HDR it shows, its screen and its
-  speakers, and says what it plays in software
+  the other Plays decodes on its GPU, ProRes by each kind, the HDR it
+  shows, its screen and its speakers, and says what it plays in software
 - Other Plays cast to this one once you turn it on in Settings → Plays on
   Plays. What each Plays casts plays in a window of its own, named after
   it, a block for each of its blocks. The first cast from each Plays asks

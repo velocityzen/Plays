@@ -16,7 +16,13 @@ fn from(txt: &[(&str, &'static str)]) -> Capabilities {
 #[test]
 fn what_a_plays_can_do_is_read_back_from_its_txt_record() {
     let capabilities = Capabilities {
-        decodes: [Codec::H264, Codec::Hevc, Codec::ProRes].into(),
+        decodes: [
+            Codec::H264,
+            Codec::Hevc,
+            Codec::ProRes422,
+            Codec::ProRes4444Xq,
+        ]
+        .into(),
         hdr: [Hdr::Pq, Hdr::Hlg].into(),
         screen: Some((3840, 2160)),
         channels: Some(6),
@@ -24,7 +30,7 @@ fn what_a_plays_can_do_is_read_back_from_its_txt_record() {
     assert_eq!(
         capabilities.txt(),
         [
-            ("dec", "h264,hevc,prores".to_owned()),
+            ("dec", "h264,hevc,prores-422,prores-xq".to_owned()),
             ("hdr", "pq,hlg".to_owned()),
             ("px", "3840x2160".to_owned()),
             ("ch", "6".to_owned()),
@@ -45,6 +51,9 @@ fn a_codec_or_hdr_not_known_here_is_left_out() {
     let read = from(&[("dec", " HEVC,h266,,av1 ,vvc"), ("hdr", "hlg,dolby")]);
     assert_eq!(read.decodes, [Codec::Hevc, Codec::Av1].into());
     assert_eq!(read.hdr, [Hdr::Hlg].into());
+    // ProRes is told of by its kinds: RAW, or one of none, is no codec.
+    let kinds = from(&[("dec", "prores,prores-raw,PRORES-LT,prores-4444")]);
+    assert_eq!(kinds.decodes, [Codec::ProResLt, Codec::ProRes4444].into());
 }
 
 #[test]

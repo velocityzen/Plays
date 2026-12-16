@@ -36,9 +36,10 @@ pub const COMMANDS: &[Spec] = &[
         "{Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, \
          shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each \
          protocol, in order of name. The shows field is video for a TV and sound for a speaker. \
-         Another Plays has capabilities too: the video codecs its hardware decodes, the HDR its \
-         screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, \
-         the last two null where it does not say. A protocol with no devices found is not there.",
+         Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by \
+         each kind, as \"ProRes 422 HQ\"), the HDR its screen shows (PQ, HLG), its largest \
+         screen as [width, height] and its sound's channels, the last two null where it does not \
+         say. A protocol with no devices found is not there.",
         |_, _, cx| Ok(found(cx)),
     )
     .keywords(&[

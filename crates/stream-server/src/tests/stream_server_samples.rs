@@ -496,3 +496,31 @@ fn a_device_moving_between_versions_at_each_segment_sees_each_frame_once() {
     assert!(server.load().jobs <= 2);
     server.remove(&cast);
 }
+
+/// ProRes goes to another Plays as the kind its file is, as its FourCC
+/// says, RAW HQ's being RAW: so one whose GPU decodes another kind is told
+/// it decodes this one in software.
+#[test]
+fn prores_is_sent_as_its_own_kind() {
+    use decoders::ProRes;
+    let server = Server::segmented(LOCALHOST, 6.0);
+    for (name, kind) in [
+        ("prores/Sequence_1-Apple_ProRes_422_LT.mov", ProRes::Lt),
+        ("prores/prores4444_with_transparency.mov", ProRes::P4444),
+        ("prores/M001C007_161207_R00H.mov", ProRes::Xq),
+        (
+            "prores/Filmplusgear-ProRes-RAW-testfiles-6.mov",
+            ProRes::Raw,
+        ),
+    ] {
+        let Some(path) = ignored(name) else {
+            continue;
+        };
+        let request = CastRequest::new(Source::File(path), Profile::player());
+        let cast = server.add(request, LOCALHOST).expect("it casts");
+        let Some(VideoPlan::Copy { codec, .. }) = cast.plan().video else {
+            panic!("{name}: {:?}", cast.plan().video);
+        };
+        assert_eq!(codec, VideoCodec::ProRes(kind), "{name}");
+    }
+}

@@ -9,15 +9,32 @@ use gpui::App;
 use peers::{Capabilities, Codec, Hdr, MOST_CHANNELS, MOST_PIXELS};
 
 use crate::audio::{AudioEngine, Route};
+use crate::cast::plays;
 use crate::ffmpeg;
 use crate::screens::{self, Screen};
 
-/// The codecs this computer's GPU decodes, as its system says: slow to
-/// ask, as it opens the GPU, so asked once and off the main thread.
+/// The codecs this computer's GPU decodes, as its system says, ProRes by
+/// each of its kinds: slow to ask, as it opens the GPU, so asked once and
+/// off the main thread.
 pub fn hardware_decodes() -> BTreeSet<Codec> {
+    said_decoded(
+        decoders::hardware_decodes,
+        decoders::prores_hardware_decodes,
+    )
+}
+
+/// The codecs the system says the GPU decodes, as `codec` says of each
+/// codec and `prores` of each kind of ProRes.
+pub(super) fn said_decoded(
+    codec: impl Fn(Id) -> bool,
+    prores: impl Fn(decoders::ProRes) -> bool,
+) -> BTreeSet<Codec> {
     Codec::ALL
         .into_iter()
-        .filter(|&codec| decoders::hardware_decodes(id(codec)))
+        .filter(|&each| match plays::prores(each) {
+            Some(kind) => prores(kind),
+            None => codec(id(each)),
+        })
         .collect()
 }
 
@@ -28,7 +45,12 @@ pub fn id(codec: Codec) -> Id {
         Codec::Hevc => Id::HEVC,
         Codec::Vp9 => Id::VP9,
         Codec::Av1 => Id::AV1,
-        Codec::ProRes => Id::PRORES,
+        Codec::ProResProxy
+        | Codec::ProResLt
+        | Codec::ProRes422
+        | Codec::ProResHq
+        | Codec::ProRes4444
+        | Codec::ProRes4444Xq => Id::PRORES,
     }
 }
 

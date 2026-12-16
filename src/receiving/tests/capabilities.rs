@@ -62,17 +62,52 @@ fn what_it_cant_tell_it_doesnt_say() {
     assert_eq!(said.channels, None, "nor sound of no channels");
 }
 
+/// Each codec the system is asked of is one FFmpeg decodes, ProRes by
+/// each of its kinds, but RAW, which no Plays decodes on its GPU.
 #[test]
-fn each_codec_is_ffmpegs_own() {
+fn each_codec_is_asked_of_as_ffmpegs_own_and_prores_by_its_kind() {
+    let mut asked = BTreeSet::new();
     for codec in Codec::ALL {
         let named = ffmpeg::decoder::find(id(codec)).map(|found| found.id());
         assert_eq!(named, Some(id(codec)), "{codec:?}");
+        let kind = plays::prores(codec);
+        assert_eq!(kind.is_some(), id(codec) == Id::PRORES, "{codec:?}");
+        let what = format!("{:?} {kind:?}", id(codec));
+        assert!(asked.insert(what), "{codec:?} asked of as another is");
     }
-    let ids: BTreeSet<_> = Codec::ALL
-        .into_iter()
-        .map(|c| format!("{:?}", id(c)))
+    let kinds: BTreeSet<_> = Codec::ALL.into_iter().filter_map(plays::prores).collect();
+    let raw = decoders::ProRes::Raw;
+    let all: BTreeSet<_> = (decoders::ProRes::ALL.into_iter())
+        .filter(|&kind| kind != raw)
         .collect();
-    assert_eq!(ids.len(), Codec::ALL.len(), "one each");
+    assert_eq!(kinds, all);
+}
+
+/// Each kind of ProRes the system says the GPU decodes is in the advert,
+/// and each it says it doesn't is left out, as are the other codecs.
+#[hegel::test(test_cases = 200)]
+fn each_kind_of_prores_the_system_says_it_decodes_is_said_and_no_other(tc: hegel::TestCase) {
+    use decoders::ProRes;
+    let kinds: BTreeSet<ProRes> = tc
+        .draw(gs::vecs(gs::sampled_from(ProRes::ALL.to_vec())))
+        .into_iter()
+        .collect();
+    let said = said_decoded(|_| false, |kind| kinds.contains(&kind));
+    let said_kinds: BTreeSet<ProRes> = said.iter().filter_map(|&c| plays::prores(c)).collect();
+    let decoded: BTreeSet<ProRes> = (kinds.iter().copied())
+        .filter(|&kind| kind != ProRes::Raw)
+        .collect();
+    assert_eq!(said_kinds, decoded);
+    assert!(said.iter().all(|&codec| plays::prores(codec).is_some()));
+}
+
+/// The codecs other than ProRes are said as the system says of each.
+#[test]
+fn each_other_codec_the_system_says_it_decodes_is_said() {
+    let said = said_decoded(|id| id == Id::HEVC || id == Id::AV1, |_| false);
+    assert_eq!(said, [Codec::Hevc, Codec::Av1].into());
+    let none = said_decoded(|_| false, |_| false);
+    assert!(none.is_empty());
 }
 
 #[hegel::test(test_cases = 200)]

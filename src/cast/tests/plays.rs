@@ -1,4 +1,5 @@
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 use gpui::TestAppContext;
 use peers::fake::{Fake, paired_with};
@@ -278,15 +279,28 @@ fn a_plays_that_stopped_answering_is_gone() {
 #[test]
 fn what_another_plays_can_do_is_its_profile_and_is_shown() {
     let fake = Fake::start();
-    let able = able(&[Codec::Hevc, Codec::ProRes], &[peers::Hdr::Pq]);
+    let decodes = [Codec::Hevc, Codec::ProRes422, Codec::ProResHq];
+    let able = able(&decodes, &[peers::Hdr::Pq]);
     let (target, device) = found(&fake, able.clone(), &pairings());
     assert_eq!(target.capabilities(&device), Some(able.clone()));
     let profile = profile(&able);
     assert!(profile.player);
-    assert_eq!(profile.video, [VideoCodec::Hevc, VideoCodec::ProRes]);
+    let kinds = [ProRes::Standard, ProRes::Hq].map(VideoCodec::ProRes);
+    assert_eq!(profile.video, [&[VideoCodec::Hevc][..], &kinds].concat());
     assert_eq!(profile.hdr, [Hdr::Hdr10]);
 
-    assert_eq!(said(&able), "HEVC, ProRes · PQ · 3840×2160 · 2 channels");
+    assert_eq!(
+        said(&able),
+        "HEVC, ProRes 422/HQ · PQ · 3840×2160 · 2 channels"
+    );
+    let all = Capabilities {
+        decodes: Codec::ALL.into(),
+        ..Capabilities::default()
+    };
+    assert_eq!(
+        said(&all),
+        "H.264, HEVC, VP9, AV1, ProRes Proxy/LT/422/HQ/4444/XQ"
+    );
     let bare = Capabilities::default();
     assert_eq!(said(&bare), "no hardware decoding");
     let mono = Capabilities {
@@ -297,7 +311,7 @@ fn what_another_plays_can_do_is_its_profile_and_is_shown() {
     assert_eq!(
         listed(&able),
         serde_json::json!({
-            "decodes": ["HEVC", "ProRes"],
+            "decodes": ["HEVC", "ProRes 422", "ProRes 422 HQ"],
             "hdr": ["PQ"],
             "screen": [3840, 2160],
             "channels": 2,
@@ -528,38 +542,55 @@ fn a_subtitle_file_beside_the_video_is_served_and_its_url_given(cx: &mut TestApp
     assert_eq!(body, std::fs::read(srt).unwrap());
 }
 
+/// How the file at `path` goes to another Plays that can do as `able`
+/// says.
+fn serves(cx: &mut TestAppContext, able: Capabilities, path: PathBuf) -> String {
+    let fake = Fake::start();
+    let request = Request {
+        audio: Pick::Best,
+        ..request(Source::File(path))
+    };
+    let (link, _) = casting(cx, &fake, able, request);
+    match link.phase() {
+        Phase::On { serves, .. } => serves,
+        phase => panic!("{phase:?}"),
+    }
+}
+
 #[gpui::test]
 fn it_says_what_another_plays_does_in_software(cx: &mut TestAppContext) {
-    let serves = |cx: &mut TestAppContext, able: Capabilities, clip: &str| {
-        let fake = Fake::start();
-        let request = Request {
-            audio: Pick::Best,
-            ..request(Source::File(fixture(clip)))
-        };
-        let (link, _) = casting(cx, &fake, able, request);
-        match link.phase() {
-            Phase::On { serves, .. } => serves,
-            phase => panic!("{phase:?}"),
-        }
-    };
     // H.264, in SDR.
-    assert_eq!(serves(cx, able(&[Codec::H264], &[]), "clip.mp4"), "as is");
+    let clip = || fixture("clip.mp4");
+    assert_eq!(serves(cx, able(&[Codec::H264], &[]), clip()), "as is");
     assert_eq!(
-        serves(cx, able(&[Codec::Hevc, Codec::Av1], &[]), "clip.mp4"),
+        serves(cx, able(&[Codec::Hevc, Codec::Av1], &[]), clip()),
         "as is, decoded in software there"
     );
     // FFV1, which no hardware decodes, in PQ.
     let every = Codec::ALL;
+    let hdr10 = || fixture("clip-hdr10.mkv");
     assert_eq!(
-        serves(cx, able(&every, &[peers::Hdr::Pq]), "clip-hdr10.mkv"),
+        serves(cx, able(&every, &[peers::Hdr::Pq]), hdr10()),
         "as is, decoded in software there"
     );
     let sdr = "as is, decoded in software there, fitted to SDR there";
-    assert_eq!(serves(cx, able(&every, &[]), "clip-hdr10.mkv"), sdr);
+    assert_eq!(serves(cx, able(&every, &[]), hdr10()), sdr);
+    assert_eq!(serves(cx, able(&every, &[peers::Hdr::Hlg]), hdr10()), sdr);
+}
+
+/// ProRes is decoded in software there unless the other Plays decodes
+/// the file's own kind: a GPU decoding 422 and HQ may not decode LT.
+#[gpui::test]
+fn it_says_another_plays_decodes_prores_in_software_but_of_kinds_it_says(cx: &mut TestAppContext) {
+    let Some(lt) = crate::testing::ignored("prores/Sequence_1-Apple_ProRes_422_LT.mov") else {
+        return;
+    };
+    let others = able(&[Codec::ProRes422, Codec::ProResHq, Codec::ProRes4444], &[]);
     assert_eq!(
-        serves(cx, able(&every, &[peers::Hdr::Hlg]), "clip-hdr10.mkv"),
-        sdr
+        serves(cx, others, lt.clone()),
+        "as is, decoded in software there"
     );
+    assert_eq!(serves(cx, able(&[Codec::ProResLt], &[]), lt), "as is");
 }
 
 #[test]

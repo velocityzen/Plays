@@ -5,7 +5,8 @@
 //!   taken where it decodes on the GPU and FFmpeg's pick doesn't
 //!   (`instead_of`)
 //! - a frame on the GPU copied back to memory (`download`)
-//! - which codecs the GPU decodes, as the system says (`hardware_decodes`)
+//! - which codecs the GPU decodes, as the system says (`hardware_decodes`),
+//!   and which kinds of ProRes (`ProRes`, `prores_hardware_decodes`)
 //! - a decoder opened on the GPU where it can, else in software, and one
 //!   from a pool (`open`, `open_pooled`)
 //! - a decoder from the pool that goes on in software where the GPU keeps
@@ -59,10 +60,12 @@ mod error;
 pub mod keyframe;
 mod open;
 pub mod pool;
+mod prores;
 
 pub use decoder::{Decoder, ERROR_LIMIT, Setup, Threads};
 pub use error::{Error, Result};
 pub use open::{Opening, open, open_pooled};
+pub use prores::ProRes;
 
 #[cfg(test)]
 mod testing;
@@ -154,11 +157,26 @@ pub fn instead_of(default: &Codec) -> Option<Codec> {
 /// Whether this machine's GPU decodes `id`, as its system says before
 /// anything is decoded: VideoToolbox on macOS, VA-API's profiles on Linux
 /// (CUDA and VDPAU say nothing). Only where a decoder FFmpeg has for it
-/// decodes there.
+/// decodes there. Of H.264, HEVC, VP9 and AV1; ProRes is asked of by its
+/// kinds (`prores_hardware_decodes`).
 pub fn hardware_decodes(id: codec::Id) -> bool {
+    says_decodes(id, None)
+}
+
+/// Whether this machine's GPU decodes `prores`, as `hardware_decodes` says
+/// of the others: never RAW, which VideoToolbox says it decodes, but whose
+/// pictures FFmpeg can't take from it (-12905, as no pixel format it asks
+/// for is one VideoToolbox gives).
+pub fn prores_hardware_decodes(prores: ProRes) -> bool {
+    prores != ProRes::Raw && says_decodes(prores.id(), Some(prores.fourcc()))
+}
+
+/// Whether the system says the GPU decodes `id`, of the kind `fourcc`
+/// names where it names one.
+fn says_decodes(id: codec::Id, fourcc: Option<[u8; 4]>) -> bool {
     KINDS.iter().any(|&kind| {
         decoders(id).any(|codec| supports(&codec, kind))
-            && device(kind).is_some_and(|device| os::says_decodes(id, kind, device))
+            && device(kind).is_some_and(|device| os::says_decodes(id, fourcc, kind, device))
     })
 }
 
