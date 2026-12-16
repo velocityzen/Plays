@@ -395,9 +395,10 @@ fn an_hdr_buffer_as_drawn_is_its_own_surface() {
     let raw = source.as_concrete_TypeRef();
     let surface = converter.convert_buffer(&frame, raw, 16, 16).unwrap();
     assert_eq!(surface.buffer().as_concrete_TypeRef(), raw);
-    // Its gamma set as it's made, before it's shared: drawing it writes
-    // nothing more.
-    assert_eq!(attached_gamma(&source), Some(surface.gamma()));
+    // Drawn by the gamma handed over with it.
+    let (drawn, look) = surface.for_drawing(hdr::ToneMapping::default());
+    assert_eq!(drawn.as_concrete_TypeRef(), raw);
+    assert_eq!(look.gamma, surface.gamma());
     let smaller = converter.convert_buffer(&frame, raw, 8, 8).unwrap();
     assert_ne!(smaller.buffer().as_concrete_TypeRef(), raw);
     assert_eq!(smaller.size(), (8, 8));
@@ -487,7 +488,8 @@ pub(super) fn drawn_as(
                 point(px((at as u32 * width) as f32), px(0.)),
                 size(px(width as f32), px(height as f32)),
             );
-            (bounds, surface.for_drawing(tone))
+            let (buffer, look) = surface.for_drawing(tone);
+            (bounds, buffer, look)
         })
         .collect();
     let gamma = picture::gamma(true);
@@ -646,7 +648,7 @@ fn upscaled(
 ) -> Vec<[f32; 4]> {
     use gpui::{Bounds, point, px, size};
 
-    let buffer = surface.for_drawing(hdr::ToneMapping {
+    let (buffer, look) = surface.for_drawing(hdr::ToneMapping {
         own: false,
         curve: hdr::ToneCurve::Reinhard,
     });
@@ -654,7 +656,7 @@ fn upscaled(
         point(px(0.), px(0.)),
         size(px(width as f32), px(height as f32)),
     );
-    drawing((width, height)).draw_upscaled(&[(bounds, buffer)], upscaling)
+    drawing((width, height)).draw_upscaled(&[(bounds, buffer, look)], upscaling)
 }
 
 /// How far, at most, a color of a pixel of `big` is from that of the pixel
@@ -834,4 +836,119 @@ fn a_surface_drawn_smaller_is_the_same_scaled_up_any_way() {
             "{upscaling:?}"
         );
     }
+}
+
+/// Each of `buffer`'s attachments, by its key, as it describes itself: what
+/// was written to it.
+pub(in crate::media) fn attachments(buffer: &CVPixelBuffer) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = [
+        kCVAttachmentMode_ShouldPropagate,
+        kCVAttachmentMode_ShouldNotPropagate,
+    ]
+    .into_iter()
+    .filter_map(|mode| buffer.as_buffer().get_attachments(mode))
+    .flat_map(|attached| {
+        let (keys, values) = attached.get_keys_and_values();
+        // Read while `attached` holds them.
+        let read: Vec<_> = (keys.into_iter().zip(values))
+            .map(|(key, value)| {
+                // SAFETY: the dictionary's keys are strings, held while it
+                // is.
+                let key = unsafe { CFString::wrap_under_get_rule(key as CFStringRef) };
+                // SAFETY: its values are CoreFoundation objects, held while
+                // it is.
+                let value = unsafe { CFType::wrap_under_get_rule(value) };
+                (key.to_string(), format!("{value:?}"))
+            })
+            .collect();
+        read
+    })
+    .collect();
+    all.sort();
+    all
+}
+
+/// A 10-bit BT.2020 PQ frame whose luma is numbered pixel by pixel, up to
+/// PQ's peak, with Dolby Vision's curve for its shot as its RPU gives it.
+fn numbered_shot((width, height): (u32, u32)) -> frame::Video {
+    let mut frame = frame::Video::new(Pixel::P010LE, width, height);
+    ffmpeg_safe::plane_mut(&mut frame, 1).unwrap().0.fill(0x80);
+    let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, 0).unwrap();
+    for (row, samples) in data.chunks_mut(stride).enumerate() {
+        for (x, sample) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let code = (100 + row * 61 + x * 37) % 1024;
+            *sample = ((code as u16) << 6).to_le_bytes();
+        }
+    }
+    tag_pq(&mut frame);
+    let trim = ::hdr::Trim {
+        target: 2081,
+        codes: [2310, 2048, 2363, 993, 2089],
+    };
+    let shot = ::hdr::ShotCurve::new([12, 1716, 3026], [2048; 3], 3079, &[trim]);
+    hdr::attach_shot_curve(&mut frame, &shot).unwrap();
+    frame
+}
+
+/// Drawn following its video's own curves, then not, then by another of
+/// Plays', a Dolby Vision surface is handed over with its shot's curve,
+/// then without it, with its gamma and Plays' curve each time, and is drawn
+/// by them. Its buffer, which gpui reads on another thread meanwhile, is
+/// written to none of those times.
+#[test]
+fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
+    use gpui::{DevicePixels, size};
+
+    let frame = numbered_shot((16, 8));
+    let surface = Converter::new().unwrap().upload(&frame, 16, 8).unwrap();
+    let before = attachments(surface.buffer());
+    let tone = |own, curve| hdr::ToneMapping { own, curve };
+    let (buffer, own) = surface.for_drawing(tone(true, hdr::ToneCurve::Bt2390));
+    assert_eq!(
+        buffer.as_concrete_TypeRef(),
+        surface.buffer().as_concrete_TypeRef()
+    );
+    assert!(own.shot_curve.is_some(), "its shot's curve");
+    assert_eq!(own.gamma, surface.gamma());
+    let (_, plays) = surface.for_drawing(tone(false, hdr::ToneCurve::Bt2390));
+    assert_eq!((plays.scene_curve, plays.shot_curve), (None, None));
+    let bt2390 = hdr::gpui_tone_curve(hdr::ToneCurve::Bt2390);
+    assert_eq!((plays.gamma, plays.tone_curve), (own.gamma, bt2390));
+    let (_, reinhard) = surface.for_drawing(tone(false, hdr::ToneCurve::Reinhard));
+    let curve = hdr::gpui_tone_curve(hdr::ToneCurve::Reinhard);
+    assert_eq!(reinhard.tone_curve, curve);
+    assert_ne!(curve, bt2390);
+    assert_eq!(attachments(surface.buffer()), before, "written to");
+    // Drawn by them, on an SDR screen: Plays' curve isn't the shot's.
+    let at = (16, 8);
+    let mut drawing = gpui::OffscreenSurfaces::new(size(DevicePixels(16), DevicePixels(8)), 1.);
+    let mut drawn = |tone| drawn_as(&mut drawing, &[&surface], at, tone);
+    let by_own = drawn(tone(true, hdr::ToneCurve::Reinhard));
+    assert_ne!(by_own, drawn(tone(false, hdr::ToneCurve::Reinhard)));
+    assert_eq!(
+        by_own,
+        drawn(tone(true, hdr::ToneCurve::Bt2390)),
+        "the shot's"
+    );
+    // And by the gamma handed over with it.
+    let bent = picture::Look {
+        gamma: [1., 2.],
+        tone: tone(false, hdr::ToneCurve::Reinhard),
+    };
+    let (_, look) = picture::looking(bent, || surface.for_drawing(bent.tone));
+    assert_eq!(look.gamma, 2.);
+    let by_gamma = picture::looking(bent, || drawn(bent.tone));
+    assert_ne!(by_gamma, drawn(bent.tone), "its gamma");
+    // An SDR surface's too.
+    let sdr = Converter::new()
+        .unwrap()
+        .upload(&planar_8_bit(16, 8), 16, 8)
+        .unwrap();
+    let bent = picture::Look {
+        gamma: [2., 1.],
+        ..bent
+    };
+    let mut drawn = |tone| drawn_as(&mut drawing, &[&sdr], at, tone);
+    let by_gamma = picture::looking(bent, || drawn(bent.tone));
+    assert_ne!(by_gamma, drawn(bent.tone), "an SDR surface's gamma");
 }

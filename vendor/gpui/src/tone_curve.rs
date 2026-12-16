@@ -33,30 +33,6 @@ pub enum ToneCurve {
 }
 
 impl ToneCurve {
-    /// As a pixel buffer's `PlaysToneCurve` attachment says it: 1 for
-    /// BT.2390, 2 and 3 for Dolby static at 100 and 203 nits, 4 for
-    /// Reinhard's.
-    pub fn number(self) -> u8 {
-        match self {
-            Self::Bt2390 => 1,
-            Self::DolbyStatic => 2,
-            Self::DolbyStatic203 => 3,
-            Self::Reinhard => 4,
-        }
-    }
-
-    /// The one `number` says.
-    pub fn from_number(number: u8) -> Option<Self> {
-        [
-            Self::Bt2390,
-            Self::DolbyStatic,
-            Self::DolbyStatic203,
-            Self::Reinhard,
-        ]
-        .into_iter()
-        .find(|curve| curve.number() == number)
-    }
-
     /// For the shaders, fitted under `headroom` over SDR white for a video
     /// whose peak is `peak_nits` where known, 1,000 nits where not, as
     /// Plays' `crates/hdr` fits it. What it is first: 1 for Reinhard's,

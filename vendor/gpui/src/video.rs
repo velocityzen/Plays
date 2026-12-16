@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use core_video::pixel_buffer::CVPixelBuffer;
 
-use crate::Background;
+use crate::{Background, SceneCurve, ShotCurve, ToneCurve};
 
 /// Where a video's frames come from, asked off the main thread.
 pub trait VideoFeed: Send + Sync {
@@ -26,6 +26,38 @@ pub struct VideoFrame {
     pub id: u64,
     /// The frame, ready to draw.
     pub image_buffer: CVPixelBuffer,
+    /// How to draw it.
+    pub look: SurfaceLook,
+}
+
+/// Plays: how a surface is drawn, handed over with it, as its buffer is
+/// read off the main thread and its attachments can't change once it's
+/// shared.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceLook {
+    /// The gamma it's drawn with (see PLAYS.md).
+    pub gamma: f32,
+    /// HDR10+'s curve for an HDR surface's scene, if it's tone mapped by
+    /// it.
+    pub scene_curve: Option<SceneCurve>,
+    /// Dolby Vision's curve for an HDR surface's shot, if it's tone mapped
+    /// by it, before HDR10+'s.
+    pub shot_curve: Option<ShotCurve>,
+    /// Plays' curve, which an HDR surface is tone mapped by where neither
+    /// of those maps it.
+    pub tone_curve: ToneCurve,
+}
+
+impl Default for SurfaceLook {
+    /// As its samples say, by Plays' first curve.
+    fn default() -> Self {
+        Self {
+            gamma: 1.,
+            scene_curve: None,
+            shot_curve: None,
+            tone_curve: ToneCurve::default(),
+        }
+    }
 }
 
 /// A video painted with `Window::paint_video`: its frames, and what

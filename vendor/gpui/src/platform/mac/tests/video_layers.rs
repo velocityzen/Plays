@@ -59,6 +59,7 @@ impl VideoFeed for Still {
         Some(crate::VideoFrame {
             id: 1,
             image_buffer: self.0.clone(),
+            look: crate::SurfaceLook::default(),
         })
     }
 }
@@ -84,6 +85,7 @@ fn painted(
         bounds,
         content_mask: ContentMask { bounds: mask },
         image_buffer,
+        look: crate::SurfaceLook::default(),
         content: ContentTransform::IDENTITY,
         upscaling: Upscaling::Smooth,
         video: Some(Video {
@@ -191,7 +193,7 @@ fn a_videos_layer_draws_its_frame_over_what_its_drawn_over_moved_to_where_the_la
     );
     let placed = Placed::of(&surface, viewport(1000, 1000), 1.).unwrap();
     let frame = grey_frame(32, 32, 200);
-    let scene = scene_of(&surface, frame.clone(), &placed);
+    let scene = scene_of(&surface, frame.clone(), surface.look, &placed);
     let moved = device_bounds(0., -10., 100., 50.);
     let [under] = &scene.quads[..] else {
         panic!("one quad under it");
@@ -215,12 +217,43 @@ fn a_videos_layer_draws_its_frame_over_what_its_drawn_over_moved_to_where_the_la
         }),
         ..surface
     };
-    let scene = scene_of(&bare, frame, &placed);
+    let scene = scene_of(&bare, frame, bare.look, &placed);
     assert!(
         scene.quads.is_empty(),
         "nothing under it: what's behind shows"
     );
     assert_eq!(scene.surfaces.len(), 1);
+}
+
+/// A frame painted to look another way, as when its video's gamma or tone
+/// mapping changes while it's paused, isn't drawn alike: its layer draws
+/// it again, as it's given to look.
+#[test]
+fn a_frame_painted_to_look_another_way_is_drawn_again_as_it_now_looks() {
+    let feed = Arc::new(Still(grey_frame(16, 16, 128)));
+    let surface = painted(
+        device_bounds(10., 20., 100., 50.),
+        device_bounds(0., 0., 1000., 1000.),
+        feed.0.clone(),
+        &feed,
+        None,
+    );
+    assert!(drawn_alike(&surface, &surface.clone()));
+    let bent = SurfaceLook {
+        gamma: 2.,
+        ..surface.look
+    };
+    let repainted = PaintSurface {
+        look: bent,
+        ..surface.clone()
+    };
+    assert!(!drawn_alike(&surface, &repainted), "drawn as before");
+    let placed = Placed::of(&repainted, viewport(1000, 1000), 1.).unwrap();
+    let scene = scene_of(&repainted, feed.0.clone(), bent, &placed);
+    let [drawn] = &scene.surfaces[..] else {
+        panic!("its frame");
+    };
+    assert_eq!(drawn.look, bent);
 }
 
 /// `surfaces` drawn over red by a window's renderer, off screen, at a
@@ -371,7 +404,7 @@ fn a_videos_layer_is_drawn_into_its_own_texture() {
         Some(rgb(0x00ff00).into()),
     );
     let placed = Placed::of(&surface, viewport(8, 8), 1.).unwrap();
-    let scene = scene_of(&surface, video.0.clone(), &placed);
+    let scene = scene_of(&surface, video.0.clone(), surface.look, &placed);
     let mut renderer = MetalRenderer::for_videos(metal::Device::system_default().unwrap());
     let pixels = read_back(&mut renderer, &scene, placed.pixels.size);
     let [red, green, blue, alpha] = pixels[4 * 8 + 4];
@@ -400,6 +433,7 @@ impl VideoFeed for Asked {
         Some(crate::VideoFrame {
             id: 1,
             image_buffer: self.frame.clone(),
+            look: crate::SurfaceLook::default(),
         })
     }
 }
@@ -428,6 +462,7 @@ fn the_display_links_queue_asks_each_feed_for_the_frame_for_when_the_refresh_sho
             bounds: device_bounds(0., 0., 8., 8.),
         },
         image_buffer: feed.frame.clone(),
+        look: crate::SurfaceLook::default(),
         content: ContentTransform::IDENTITY,
         upscaling: Upscaling::Smooth,
         video: Some(video.clone()),

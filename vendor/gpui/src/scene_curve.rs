@@ -10,7 +10,7 @@ const REFERENCE_WHITE_NITS: f32 = 203.;
 /// The most control points a curve has between its ends.
 const MOST_ANCHORS: usize = 15;
 
-/// Floats in a curve's bytes, and in its shader parameters.
+/// Floats in a curve's shader parameters.
 pub const SCENE_CURVE_FLOATS: usize = 20;
 
 /// HDR10+'s curve for a scene, made for a display of `target_nits`: a
@@ -34,49 +34,6 @@ pub struct SceneCurve {
 }
 
 impl SceneCurve {
-    /// As a pixel buffer's `PlaysSceneCurve` attachment holds it: its
-    /// target, peak, knee, anchor count and anchors, as native-endian
-    /// `f32`s.
-    pub fn to_bytes(&self) -> [u8; SCENE_CURVE_FLOATS * 4] {
-        let mut floats = [0.; SCENE_CURVE_FLOATS];
-        floats[..5].copy_from_slice(&[
-            self.target_nits,
-            self.peak_nits,
-            self.knee[0],
-            self.knee[1],
-            self.anchor_count as f32,
-        ]);
-        floats[5..].copy_from_slice(&self.anchors);
-        let mut bytes = [0; SCENE_CURVE_FLOATS * 4];
-        for (bytes, float) in bytes.chunks_exact_mut(4).zip(floats) {
-            bytes.copy_from_slice(&float.to_ne_bytes());
-        }
-        bytes
-    }
-
-    /// As `to_bytes` made it, if it's a curve's.
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != SCENE_CURVE_FLOATS * 4 {
-            return None;
-        }
-        let mut floats = [0.; SCENE_CURVE_FLOATS];
-        for (float, bytes) in floats.iter_mut().zip(bytes.chunks_exact(4)) {
-            *float = f32::from_ne_bytes(bytes.try_into().ok()?);
-        }
-        let count = floats[4];
-        let fits = (1. ..=MOST_ANCHORS as f32).contains(&count)
-            && floats[1] > 0.
-            && (0. ..1.).contains(&floats[2])
-            && floats.iter().all(|float| float.is_finite());
-        fits.then(|| Self {
-            target_nits: floats[0],
-            peak_nits: floats[1],
-            knee: [floats[2], floats[3]],
-            anchors: floats[5..].try_into().unwrap(),
-            anchor_count: count as usize,
-        })
-    }
-
     /// For the shaders, fitted to a screen whose peak is `display_nits`:
     /// the Bézier curve's degree, which is 0 where the scene fits under the
     /// screen's peak as it is and the shaders tone map it their own way;

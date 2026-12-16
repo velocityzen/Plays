@@ -59,32 +59,31 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   brightest its video gets: tone mapping reaches the headroom there.
   Without it, BT.2390's and ST 2094-10's curves take 1,000 nits, and
   Reinhard's eases toward the headroom.
-- An HDR surface's `PlaysToneCurve` attachment (a `CFNumber`,
-  `ToneCurve::number`) picks which of Plays' curves (`src/tone_curve.rs`)
-  tone maps where no curve of the video's own does: 1, the default without
-  it, BT.2390's EETF in PQ, reference white SDR white; 2 and 3, ST 2094-10's
+- A surface is drawn as the `SurfaceLook` handed over with it says
+  (`src/video.rs`): with `VideoFrame`, `Window::paint_video` and the
+  `PaintSurface` it makes. Its buffer is read off the main thread, so how
+  it's drawn, which changes with Plays' settings, isn't attached to it.
+- An HDR surface's `tone_curve` picks which of Plays' curves
+  (`src/tone_curve.rs`) tone maps where no curve of the video's own does:
+  BT.2390's EETF in PQ, the default, reference white SDR white; ST 2094-10's
   with no shot's metadata, through black, the screen's middle and the
-  video's peak, SDR white 100 nits or 203; 4, Reinhard's from half the
+  video's peak, SDR white 100 nits or 203; Reinhard's from half the
   headroom. `ToneCurve::shader_params` fits it to
   the screen as Plays' `crates/hdr` does (`HdrSurfaceParams::tone_curve`),
   its first float saying which: ST 2094-10's are a shot's parameters,
   followed as a shot's curve is.
-- An HDR surface's `PlaysSceneCurve` attachment (a `CFData` of 20
-  native-endian `f32`s, as `SceneCurve::to_bytes` makes them) is HDR10+'s
-  curve for the scene (`src/scene_curve.rs`). Fitted to the screen's peak
+- An HDR surface's `scene_curve` is HDR10+'s curve for the scene
+  (`src/scene_curve.rs`). Fitted to the screen's peak
   as ST 2094-40's Annex B says (`SceneCurve::shader_params`), it tone maps
   in place of the shader's own curve wherever the scene is brighter than
   the screen.
-- An HDR surface's `PlaysShotCurve` attachment (a `CFData` of 53
-  native-endian `f32`s, as `ShotCurve::to_bytes` makes them) is Dolby
-  Vision's curve for the shot and the colorist's trims for displays
-  (`src/shot_curve.rs`). Fitted to the screen's peak, its SDR white taken
+- An HDR surface's `shot_curve` is Dolby Vision's curve for the shot and
+  the colorist's trims for displays (`src/shot_curve.rs`). Fitted to the screen's peak, its SDR white taken
   as Dolby's 100 nits, the parameters' fifteenth float
   (`ShotCurve::shader_params`), it tone maps in place of HDR10+'s curve
   and Plays' own: the brightest channel's PQ signal through ST 2094-10's
   curve, the trims, then saturation.
-- Every surface is drawn with the gamma in its `PlaysGamma` attachment (a
-  `CFNumber`, 1 without it), which Plays sets as it draws. It bends the
+- Every surface is drawn with its `gamma`, 1 by default. It bends the
   encoded signal between black and SDR white, `signal^(1/gamma)`; for HDR,
   tone mapping leaves room so highlights still end under the headroom:
   `bent_headroom` works that room out before the shader gets it.

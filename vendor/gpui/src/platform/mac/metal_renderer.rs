@@ -3,9 +3,8 @@ use crate::{
     AtlasTextureId, BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ContentMask,
     ContentTransform, DevicePixels, GRADED_WHITE_NITS, MonochromeSprite, PaintSurface, Path,
     PlatformAtlas, Point, PolychromeSprite, PrimitiveBatch, Quad, SCENE_CURVE_FLOATS,
-    SHOT_CURVE_PARAMS, ScaledPixels, Scene, SceneCurve, Shadow, ShotCurve, Size, Surface,
-    TONE_CURVE_PARAMS, ToneCurve, Underline, Visualizer, backdrop_level_region,
-    backdrop_level_size, point, size,
+    SHOT_CURVE_PARAMS, ScaledPixels, Scene, Shadow, Size, Surface, TONE_CURVE_PARAMS, Underline,
+    Visualizer, backdrop_level_region, backdrop_level_size, point, size,
 };
 use anyhow::Result;
 use block::ConcreteBlock;
@@ -81,25 +80,10 @@ const DOLBY_VISION_ATTACHMENT: &str = "PlaysDolbyVision";
 /// one-plane buffer ProRes RAW's mosaic, with how to develop it, as
 /// `RawParams` in shaders.metal. Plays sets it.
 const RAW_ATTACHMENT: &str = "PlaysRaw";
-/// Plays: the pixel buffer attachment (`CFNumber`) with the gamma to draw a
-/// surface with; 1 without it. Plays sets it.
-const GAMMA_ATTACHMENT: &str = "PlaysGamma";
 /// Plays: the pixel buffer attachment (`CFNumber`) with the brightest an HDR
 /// surface's video gets, in nits, which tone mapping reaches the headroom
 /// at; unknown without it. Plays sets it.
 const PEAK_ATTACHMENT: &str = "PlaysPeak";
-/// Plays: the pixel buffer attachment (`CFData`) with HDR10+'s curve for an
-/// HDR surface's scene, as `SceneCurve::to_bytes`, which tone mapping
-/// follows; its own curve without it. Plays sets it.
-const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
-/// Plays: the pixel buffer attachment (`CFData`) with Dolby Vision's curve
-/// for an HDR surface's shot and its trims, as `ShotCurve::to_bytes`, which
-/// tone mapping follows before HDR10+'s. Plays sets it.
-const SHOT_CURVE_ATTACHMENT: &str = "PlaysShotCurve";
-/// Plays: the pixel buffer attachment (`CFNumber`) with which of Plays'
-/// curves tone maps an HDR surface where neither of its video's own does,
-/// as `ToneCurve::number`; BT.2390 without it. Plays sets it.
-const TONE_CURVE_ATTACHMENT: &str = "PlaysToneCurve";
 
 pub type Context = Arc<Mutex<InstanceBufferPool>>;
 pub type Renderer = MetalRenderer;
@@ -1886,7 +1870,8 @@ impl MetalRenderer {
                 } else {
                     &self.hdr_surfaces_pipeline_state
                 });
-                let params = HdrSurfaceParams::new(&surface.image_buffer, self.edr_headroom);
+                let params =
+                    HdrSurfaceParams::new(&surface.image_buffer, &surface.look, self.edr_headroom);
                 command_encoder.set_fragment_bytes(
                     SurfaceInputIndex::HdrParams as u64,
                     mem::size_of_val(&params) as u64,
@@ -1903,7 +1888,7 @@ impl MetalRenderer {
             } else {
                 command_encoder.set_render_pipeline_state(&self.surfaces_pipeline_state);
             }
-            let gamma = surface_gamma(&surface.image_buffer);
+            let gamma = surface.look.gamma;
             command_encoder.set_fragment_bytes(
                 SurfaceInputIndex::Gamma as u64,
                 mem::size_of_val(&gamma) as u64,
@@ -3168,11 +3153,6 @@ fn attached_data(buffer: &CVPixelBuffer, key: &'static str) -> Option<CFData> {
     Some(unsafe { CFData::wrap_under_get_rule(value as CFDataRef) })
 }
 
-/// Plays: the gamma a surface is drawn with, which Plays attaches to it.
-fn surface_gamma(buffer: &CVPixelBuffer) -> f32 {
-    attached_number(buffer, GAMMA_ATTACHMENT).unwrap_or(1.)
-}
-
 /// Plays: a positive number Plays attached to a surface as `key`.
 fn attached_number(buffer: &CVPixelBuffer, key: &'static str) -> Option<f32> {
     let key = CFString::from_static_string(key);
@@ -3226,7 +3206,7 @@ struct HdrSurfaceParams {
 }
 
 impl HdrSurfaceParams {
-    fn new(buffer: &CVPixelBuffer, edr_headroom: f32) -> Self {
+    fn new(buffer: &CVPixelBuffer, look: &crate::SurfaceLook, edr_headroom: f32) -> Self {
         // ITU-T H.273 code points.
         let matrix = code_point(buffer, unsafe { kCVImageBufferYCbCrMatrixKey }, |s| unsafe {
             CVYCbCrMatrixGetIntegerCodePointForString(s)
@@ -3246,23 +3226,16 @@ impl HdrSurfaceParams {
         };
         let full_range =
             buffer.get_pixel_format() == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
-        let headroom = bent_headroom(edr_headroom, surface_gamma(buffer));
-        let scene_curve = attached_data(buffer, SCENE_CURVE_ATTACHMENT)
-            .and_then(|data| SceneCurve::from_bytes(&data))
-            .map_or([0.; SCENE_CURVE_FLOATS], |curve| {
-                curve.shader_params(headroom * REFERENCE_WHITE_NITS)
-            });
+        let headroom = bent_headroom(edr_headroom, look.gamma);
+        let scene_curve = (look.scene_curve).map_or([0.; SCENE_CURVE_FLOATS], |curve| {
+            curve.shader_params(headroom * REFERENCE_WHITE_NITS)
+        });
         // Dolby's trims are graded with SDR white at 100 nits.
-        let shot_curve = attached_data(buffer, SHOT_CURVE_ATTACHMENT)
-            .and_then(|data| ShotCurve::from_bytes(&data))
-            .map_or([0.; SHOT_CURVE_PARAMS], |curve| {
-                curve.shader_params(headroom * GRADED_WHITE_NITS)
-            });
+        let shot_curve = (look.shot_curve).map_or([0.; SHOT_CURVE_PARAMS], |curve| {
+            curve.shader_params(headroom * GRADED_WHITE_NITS)
+        });
         let peak_nits = attached_number(buffer, PEAK_ATTACHMENT);
-        let tone_curve = attached_number(buffer, TONE_CURVE_ATTACHMENT)
-            .and_then(|number| ToneCurve::from_number(number as u8))
-            .unwrap_or_default()
-            .shader_params(headroom, peak_nits);
+        let tone_curve = look.tone_curve.shader_params(headroom, peak_nits);
         let identity = [
             [1., 0., 0., 0.],
             [0., 1., 0., 0.],
@@ -3650,16 +3623,19 @@ impl OffscreenSurfaces {
         Self { renderer, size }
     }
 
-    /// `surfaces` (each its bounds and pixel buffer) drawn, the pixels read
-    /// back.
-    pub fn draw(&mut self, surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer)]) -> Vec<[f32; 4]> {
+    /// `surfaces` (each its bounds, pixel buffer and how it's drawn) drawn,
+    /// the pixels read back.
+    pub fn draw(
+        &mut self,
+        surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer, crate::SurfaceLook)],
+    ) -> Vec<[f32; 4]> {
         self.draw_upscaled(surfaces, crate::Upscaling::Smooth)
     }
 
     /// `draw`, each surface scaled up as `upscaling` says.
     pub fn draw_upscaled(
         &mut self,
-        surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer)],
+        surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer, crate::SurfaceLook)],
         upscaling: crate::Upscaling,
     ) -> Vec<[f32; 4]> {
         let viewport = Bounds::new(
@@ -3668,12 +3644,13 @@ impl OffscreenSurfaces {
         );
         let content_mask = ContentMask { bounds: viewport };
         let mut scene = Scene::default();
-        for (bounds, image_buffer) in surfaces {
+        for (bounds, image_buffer, look) in surfaces {
             scene.insert_primitive(PaintSurface {
                 order: 0,
                 bounds: bounds.scale(1.),
                 content_mask: content_mask.scale(1.),
                 image_buffer: image_buffer.clone(),
+                look: *look,
                 content: ContentTransform::IDENTITY,
                 upscaling,
                 video: None,
@@ -3693,7 +3670,7 @@ impl OffscreenSurfaces {
 #[cfg(any(test, feature = "test-support"))]
 pub fn render_offscreen_surfaces(
     size: Size<DevicePixels>,
-    surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer)],
+    surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer, crate::SurfaceLook)],
     edr_headroom: f32,
 ) -> Vec<[f32; 4]> {
     OffscreenSurfaces::new(size, edr_headroom).draw(surfaces)

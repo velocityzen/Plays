@@ -70,59 +70,28 @@ fn surfaces_match_software_colors() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// A surface's buffer carries the gamma it's drawn with, set as it's drawn
-/// and only when that changed: one Picture in Picture had is left as it is.
+/// A frame decoded on the GPU is drawn by the gamma handed over with it,
+/// and drawing it writes nothing to its buffer, as gpui reads it on
+/// another thread meanwhile, and Picture in Picture may hold it.
 #[test]
-fn a_surface_is_tagged_with_its_gamma_only_when_that_changed() {
-    use core_foundation::base::TCFType;
-    use core_foundation::number::CFNumber;
-    use core_foundation::string::CFString;
-    use core_video::buffer::{
-        CVAttachmentMode, TCVBuffer, kCVAttachmentMode_ShouldNotPropagate,
-        kCVAttachmentMode_ShouldPropagate,
-    };
-
+fn a_decoded_surface_is_drawn_by_its_gamma_handed_over_its_buffer_written_to_never() {
     use crate::media::picture::{self, Picture};
-    use crate::media::videotoolbox::GAMMA_ATTACHMENT;
+    use crate::media::videotoolbox::tests::attachments;
 
     let source = "testsrc2=size=640x360:rate=30:duration=1";
     let args = [
         "-f", "lavfi", "-i", source, "-c:v", "libx264", "-pix_fmt", "yuv420p",
     ];
-    let path = media("gamma-tagged.mp4", &args);
+    let path = media("gamma-handed-over.mp4", &args);
     let Picture::Frame(surface) = first_frame(&path, true) else {
         panic!("hardware frames should stay on the GPU");
     };
-    let buffer = surface.buffer().as_buffer();
-    let key = CFString::from_static_string(GAMMA_ATTACHMENT);
-    let tagged = || {
-        let mut mode: CVAttachmentMode = kCVAttachmentMode_ShouldPropagate;
-        let gamma = buffer
-            .get_attachment(&key, Some(&mut mode))
-            .and_then(|value| value.downcast::<CFNumber>())
-            .and_then(|number| number.to_f32());
-        (gamma, mode)
-    };
-    let tag = |gamma: f32| {
-        let gamma = CFNumber::from(gamma).as_CFType();
-        buffer.set_attachment(&key, &gamma, kCVAttachmentMode_ShouldPropagate);
-    };
-    let gamma = picture::gamma(false);
-    let drawn = (Some(gamma), kCVAttachmentMode_ShouldNotPropagate);
-
-    surface.for_drawing(ToneMapping::default());
-    assert_eq!(tagged(), drawn);
-
-    // Already its gamma, though set another way: left as it is.
-    tag(gamma);
-    surface.for_drawing(ToneMapping::default());
-    let kept = (Some(gamma), kCVAttachmentMode_ShouldPropagate);
-    assert_eq!(tagged(), kept, "set again");
-
-    // Another: set to its own.
-    tag(gamma + 1.);
-    surface.for_drawing(ToneMapping::default());
-    assert_eq!(tagged(), drawn);
+    let before = attachments(surface.buffer());
+    for _ in 0..2 {
+        let (_, look) = surface.for_drawing(ToneMapping::default());
+        assert_eq!(look.gamma, picture::gamma(false));
+    }
+    assert_eq!(attachments(surface.buffer()), before, "written to");
 }
 
 /// The first frame of the video at `path`, decoded on the GPU or in

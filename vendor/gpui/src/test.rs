@@ -336,8 +336,8 @@ pub fn render_offscreen_holed(
 #[cfg(target_os = "macos")]
 pub use crate::platform::metal_renderer::OffscreenSurfaces;
 
-/// Plays: draws `surfaces` (each its bounds and pixel buffer) as a window
-/// draws video, on a screen whose EDR headroom is `edr_headroom` (1 for
+/// Plays: draws `surfaces` (each its bounds, pixel buffer and how it's
+/// drawn) as a window draws video, on a screen whose EDR headroom is `edr_headroom` (1 for
 /// SDR), with the renderer windows use but off screen, at a scale of 1, and
 /// reads back the `size` pixels it made as `render_offscreen` does. On
 /// Metal, for now.
@@ -347,6 +347,7 @@ pub fn render_offscreen_surfaces(
     surfaces: &[(
         crate::Bounds<crate::Pixels>,
         core_video::pixel_buffer::CVPixelBuffer,
+        crate::SurfaceLook,
     )],
     edr_headroom: f32,
 ) -> Vec<[f32; 4]> {

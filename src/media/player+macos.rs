@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use core_video::pixel_buffer::CVPixelBuffer;
-use gpui::{VideoFeed, VideoFrame};
+use gpui::{SurfaceLook, VideoFeed, VideoFrame};
 use parking_lot::Mutex;
 
 use super::OnScreen;
@@ -48,9 +48,9 @@ impl PlayerFeed {
         self.moved_on.load(Ordering::Relaxed)
     }
 
-    /// `frame` ready to draw, HDR tone mapped as `tone` says, which its
-    /// frames are drawn by from now on.
-    pub fn for_drawing(&self, frame: &Frame, tone: ToneMapping) -> CVPixelBuffer {
+    /// `frame` ready to draw, and how, HDR tone mapped as `tone` says,
+    /// which its frames are drawn by from now on.
+    pub fn for_drawing(&self, frame: &Frame, tone: ToneMapping) -> (CVPixelBuffer, SurfaceLook) {
         let mut drawn_by = self.tone.lock();
         *drawn_by = Some(tone);
         frame.for_drawing(tone)
@@ -89,10 +89,11 @@ impl VideoFeed for PlayerFeed {
         let frame = frame?;
         // Not painted yet: not drawn.
         let tone = self.tone.lock();
-        let image_buffer = frame.for_drawing((*tone)?);
+        let (image_buffer, look) = frame.for_drawing((*tone)?);
         Some(VideoFrame {
             id: frame.id(),
             image_buffer,
+            look,
         })
     }
 }

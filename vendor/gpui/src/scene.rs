@@ -2163,6 +2163,9 @@ pub(crate) struct PaintSurface {
     pub content_mask: ContentMask<ScaledPixels>,
     #[cfg(target_os = "macos")]
     pub image_buffer: core_video::pixel_buffer::CVPixelBuffer,
+    /// Plays: how it's drawn.
+    #[cfg(target_os = "macos")]
+    pub look: crate::SurfaceLook,
     /// Plays: a video frame's planes, which the Linux renderer converts.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub frame: crate::YuvFrame,

@@ -7,9 +7,6 @@
 /// The most trims a curve has, each for a display.
 pub const SHOT_CURVE_TRIMS: usize = 8;
 
-/// Floats in a curve's bytes.
-pub const SHOT_CURVE_FLOATS: usize = 5 + 6 * SHOT_CURVE_TRIMS;
-
 /// Floats in a curve's shader parameters.
 pub const SHOT_CURVE_PARAMS: usize = 16;
 
@@ -48,54 +45,6 @@ pub struct ShotCurve {
 }
 
 impl ShotCurve {
-    /// As a pixel buffer's `PlaysShotCurve` attachment holds it: its shot,
-    /// mastering peak, trim count and trims, as native-endian `f32`s.
-    pub fn to_bytes(&self) -> [u8; SHOT_CURVE_FLOATS * 4] {
-        let mut floats = [0.; SHOT_CURVE_FLOATS];
-        floats[..5].copy_from_slice(&[
-            self.shot[0],
-            self.shot[1],
-            self.shot[2],
-            self.mastered,
-            self.trim_count as f32,
-        ]);
-        for (floats, trim) in floats[5..].chunks_exact_mut(6).zip(&self.trims) {
-            floats.copy_from_slice(trim);
-        }
-        let mut bytes = [0; SHOT_CURVE_FLOATS * 4];
-        for (bytes, float) in bytes.chunks_exact_mut(4).zip(floats) {
-            bytes.copy_from_slice(&float.to_ne_bytes());
-        }
-        bytes
-    }
-
-    /// As `to_bytes` made it, if it's a curve's.
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != SHOT_CURVE_FLOATS * 4 {
-            return None;
-        }
-        let mut floats = [0.; SHOT_CURVE_FLOATS];
-        for (float, bytes) in floats.iter_mut().zip(bytes.chunks_exact(4)) {
-            *float = f32::from_ne_bytes(bytes.try_into().ok()?);
-        }
-        let count = floats[4];
-        let fits = (0. ..=SHOT_CURVE_TRIMS as f32).contains(&count)
-            && count.fract() == 0.
-            && floats.iter().all(|float| float.is_finite());
-        fits.then(|| {
-            let mut trims = [[0.; 6]; SHOT_CURVE_TRIMS];
-            for (trim, floats) in trims.iter_mut().zip(floats[5..].chunks_exact(6)) {
-                trim.copy_from_slice(floats);
-            }
-            Self {
-                shot: [floats[0], floats[1], floats[2]],
-                mastered: floats[3],
-                trims,
-                trim_count: count as usize,
-            }
-        })
-    }
-
     /// For the shaders, fitted to a screen whose peak is `display_nits`,
     /// as Plays' `crates/hdr` fits it: 1; the shot's darkest and brightest
     /// signals, which signals outside are taken as; the curve's value at

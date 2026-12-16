@@ -4096,6 +4096,7 @@ impl Window {
             bounds,
             content_mask,
             image_buffer,
+            look: crate::SurfaceLook::default(),
             content,
             upscaling,
             video: None,
@@ -4103,16 +4104,17 @@ impl Window {
     }
 
     /// Plays: like `paint_surface_with_content`, `image_buffer` being the
-    /// frame of `video` showing now. Where the window can, it draws the
-    /// video's frames in a layer of its own under what it draws, off the
-    /// main thread, each as it's due, `video.under` under them, and
-    /// leaves a hole here for it; where it can't, it draws `image_buffer`
-    /// here, as a surface (see PLAYS.md).
+    /// frame of `video` showing now, drawn as `look` says. Where the window
+    /// can, it draws the video's frames in a layer of its own under what it
+    /// draws, off the main thread, each as it's due, `video.under` under
+    /// them, and leaves a hole here for it; where it can't, it draws
+    /// `image_buffer` here, as a surface (see PLAYS.md).
     #[cfg(target_os = "macos")]
     pub fn paint_video(
         &mut self,
         bounds: Bounds<Pixels>,
         image_buffer: CVPixelBuffer,
+        look: crate::SurfaceLook,
         content: ContentTransform,
         upscaling: Upscaling,
         video: crate::Video,
@@ -4134,6 +4136,7 @@ impl Window {
             bounds,
             content_mask,
             image_buffer,
+            look,
             content,
             upscaling,
             video: Some(video),

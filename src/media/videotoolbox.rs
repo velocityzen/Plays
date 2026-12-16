@@ -38,9 +38,8 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_video::buffer::{
-    CVBufferHasAttachment, CVBufferPropagateAttachments, CVBufferRemoveAttachment,
-    CVBufferSetAttachment, TCVBuffer, kCVAttachmentMode_ShouldNotPropagate,
-    kCVAttachmentMode_ShouldPropagate,
+    CVBufferHasAttachment, CVBufferPropagateAttachments, CVBufferSetAttachment, TCVBuffer,
+    kCVAttachmentMode_ShouldNotPropagate, kCVAttachmentMode_ShouldPropagate,
 };
 use core_video::image_buffer::{
     CVImageBufferColorPrimaries, CVImageBufferKeys, CVImageBufferTransferFunction,
@@ -71,9 +70,6 @@ use ffmpeg_safe::Colors;
 /// makes vendor/gpui draw a surface as Dolby Vision. Matches
 /// `DOLBY_VISION_ATTACHMENT` in its metal_renderer.rs.
 pub const DOLBY_VISION_ATTACHMENT: &str = "PlaysDolbyVision";
-/// The pixel buffer attachment (a `CFNumber`) with the gamma vendor/gpui
-/// draws a surface with. Matches `GAMMA_ATTACHMENT` in its metal_renderer.rs.
-pub(super) const GAMMA_ATTACHMENT: &str = "PlaysGamma";
 /// The pixel buffer attachment (a `CFNumber`) with the brightest an HDR
 /// surface's video gets, in nits (`hdr::peak_nits`), which vendor/gpui tone
 /// maps to. Matches `PEAK_ATTACHMENT` in its metal_renderer.rs.
@@ -82,19 +78,6 @@ pub const PEAK_ATTACHMENT: &str = "PlaysPeak";
 /// buffer ProRes RAW's mosaic, with how gpui develops it (`ForGpu`'s
 /// params). Matches `RAW_ATTACHMENT` in its metal_renderer.rs.
 pub const RAW_ATTACHMENT: &str = "PlaysRaw";
-/// The pixel buffer attachment (a `CFData` of `gpui::SceneCurve::to_bytes`)
-/// with HDR10+'s curve for an HDR surface's scene, which vendor/gpui tone
-/// maps by. Matches `SCENE_CURVE_ATTACHMENT` in its metal_renderer.rs.
-pub const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
-/// The pixel buffer attachment (a `CFData` of `gpui::ShotCurve::to_bytes`)
-/// with Dolby Vision's curve for an HDR surface's shot, which vendor/gpui
-/// tone maps by. Matches `SHOT_CURVE_ATTACHMENT` in its metal_renderer.rs.
-pub const SHOT_CURVE_ATTACHMENT: &str = "PlaysShotCurve";
-/// The pixel buffer attachment (a `CFNumber` of `gpui::ToneCurve::number`)
-/// with which of Plays' curves vendor/gpui tone maps an HDR surface by
-/// where neither of its video's own does. Matches `TONE_CURVE_ATTACHMENT`
-/// in its metal_renderer.rs.
-pub const TONE_CURVE_ATTACHMENT: &str = "PlaysToneCurve";
 
 type VTPixelTransferSessionRef = *mut c_void;
 
@@ -155,13 +138,13 @@ pub struct Surface {
 
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
 // writes to the pixels once they're decoded, uploaded or transferred, nor
-// to their attachments, set as they're made, before they're shared. Those
-// written later are written on the main thread alone, and CoreVideo locks
-// attachments: the gamma, the video's own curves and Plays' curve, by
-// `for_drawing`, only when they changed since it was made, as it paints,
-// which stops while Picture in Picture hands the buffer to AVKit; and the
-// clean aperture, by Picture in Picture's scaler (`Scaler::scale` in
-// src/pip/mod+macos.rs), for as long as it scales the buffer, then put back.
+// to their attachments, set as they're made, before they're shared: how
+// it's drawn, which changes with the settings, is handed to gpui with the
+// buffer (`for_drawing`), as gpui reads attachments off the main thread
+// without retaining them. The one written later is the clean aperture, by
+// Picture in Picture's scaler (`Scaler::scale` in src/pip/frames+macos.rs),
+// for as long as it scales the buffer, then put back: gpui doesn't read it,
+// and CoreVideo locks attachments.
 unsafe impl Send for Surface {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for Surface {}
@@ -223,31 +206,25 @@ impl Surface {
         picture::gamma(self.hdr)
     }
 
-    /// The buffer to draw now, with the current gamma for its kind of video
-    /// attached, HDR10+'s curve for its scene and Dolby Vision's for its
-    /// shot while `tone` follows them, and the curve of Plays' it gives: as
-    /// it was made, else set again as it's drawn, so a change shows at
-    /// once, paused surfaces included.
-    pub fn for_drawing(&self, tone: hdr::ToneMapping) -> CVPixelBuffer {
-        let gamma = self.gamma();
-        if attached_gamma(&self.buffer) != Some(gamma) {
-            tag_gamma(&self.buffer, gamma);
-        }
-        if self.hdr && attached_tone_curve(&self.buffer) != Some(tone.curve) {
-            tag_tone_curve(&self.buffer, tone.curve);
-        }
+    /// The buffer to draw now, as it is, and how to draw it: with the
+    /// current gamma for its kind of video, tone mapped by HDR10+'s curve
+    /// for its scene and Dolby Vision's for its shot while `tone` follows
+    /// them, else by the curve of Plays' it gives. Handed over with it,
+    /// not attached to it, as gpui reads its attachments off the main
+    /// thread: a change shows at once, paused surfaces included.
+    pub fn for_drawing(&self, tone: hdr::ToneMapping) -> (CVPixelBuffer, gpui::SurfaceLook) {
         let on = tone.own;
-        if let Some(curve) = &self.scene_curve
-            && has_attachment(&self.buffer, SCENE_CURVE_ATTACHMENT) != on
-        {
-            tag_scene_curve(&self.buffer, on.then_some(curve));
-        }
-        if let Some(curve) = self.shot_curve.as_deref()
-            && has_attachment(&self.buffer, SHOT_CURVE_ATTACHMENT) != on
-        {
-            tag_shot_curve(&self.buffer, on.then_some(curve));
-        }
-        self.buffer.clone()
+        let look = gpui::SurfaceLook {
+            gamma: self.gamma(),
+            scene_curve: (self.scene_curve.as_ref())
+                .filter(|_| on)
+                .map(hdr::gpui_curve),
+            shot_curve: (self.shot_curve.as_deref())
+                .filter(|_| on)
+                .map(hdr::gpui_shot_curve),
+            tone_curve: hdr::gpui_tone_curve(tone.curve),
+        };
+        (self.buffer.clone(), look)
     }
 
     /// Its samples, read back from GPU memory into a frame tagged with the
@@ -408,7 +385,6 @@ impl Mosaics {
         written?;
         tag_raw(&buffer, &raw.params);
         tag_peak(&buffer, raw.peak_nits);
-        tag_gamma(&buffer, picture::gamma(true));
         Ok(Surface {
             buffer,
             id: next_id(),
@@ -700,18 +676,8 @@ impl Converter {
             .is_none()
             .then(|| hdr::SceneCurve::of(frame))
             .flatten();
-        let tone = picture::tone_mapping();
-        if let Some(curve) = scene_curve.filter(|_| tone.own) {
-            tag_scene_curve(&destination, Some(&curve));
-        }
         // Dolby Vision's, reshaped or on HDR10, rather than HDR10+'s.
         let shot_curve = hdr::ShotCurve::of(frame);
-        if let Some(curve) = shot_curve.filter(|_| tone.own) {
-            tag_shot_curve(&destination, Some(&curve));
-        }
-        if hdr {
-            tag_tone_curve(&destination, tone.curve);
-        }
         picture::offer(if shot_curve.is_some() {
             picture::Offered::DolbyVision
         } else if scene_curve.is_some() {
@@ -721,7 +687,6 @@ impl Converter {
         } else {
             picture::Offered::Sdr
         });
-        tag_gamma(&destination, picture::gamma(hdr));
         Ok(Surface {
             buffer: destination,
             id: next_id(),
@@ -1052,65 +1017,6 @@ fn tag_dolby_vision(destination: &CVPixelBuffer, reshaping: &Reshaping) {
     }
 }
 
-/// The gamma `buffer` is drawn with, if it says.
-fn attached_gamma(buffer: &CVPixelBuffer) -> Option<f32> {
-    let key = CFString::from_static_string(GAMMA_ATTACHMENT);
-    buffer
-        .as_buffer()
-        .get_attachment(&key, None)
-        .and_then(|value| value.downcast::<CFNumber>())
-        .and_then(|number| number.to_f32())
-}
-
-/// Give a surface the gamma to draw it with: as it's made, or as it's
-/// drawn on the main thread, where gpui reads it, once it changed.
-fn tag_gamma(destination: &CVPixelBuffer, gamma: f32) {
-    let key = CFString::from_static_string(GAMMA_ATTACHMENT);
-    let gamma = CFNumber::from(gamma);
-    // SAFETY: the buffer is valid, and read elsewhere only as `Surface`
-    // says.
-    unsafe {
-        CVBufferSetAttachment(
-            destination.as_concrete_TypeRef(),
-            key.as_concrete_TypeRef(),
-            gamma.as_CFTypeRef(),
-            kCVAttachmentMode_ShouldNotPropagate,
-        );
-    }
-}
-
-/// The curve of Plays' an HDR surface is tone mapped by where its video's
-/// own aren't, if it's tagged with one.
-fn attached_tone_curve(buffer: &CVPixelBuffer) -> Option<hdr::ToneCurve> {
-    let key = CFString::from_static_string(TONE_CURVE_ATTACHMENT);
-    let number = buffer
-        .as_buffer()
-        .get_attachment(&key, None)
-        .and_then(|value| value.downcast::<CFNumber>())
-        .and_then(|number| number.to_i32())?;
-    hdr::ToneCurve::ALL
-        .into_iter()
-        .find(|&curve| i32::from(hdr::gpui_tone_curve(curve).number()) == number)
-}
-
-/// Give an HDR surface the curve of Plays' gpui tone maps it by where its
-/// video's own don't: as it's made, or as it's drawn on the main thread,
-/// where gpui reads it, once it changed.
-fn tag_tone_curve(destination: &CVPixelBuffer, curve: hdr::ToneCurve) {
-    let key = CFString::from_static_string(TONE_CURVE_ATTACHMENT);
-    let number = CFNumber::from(i32::from(hdr::gpui_tone_curve(curve).number()));
-    // SAFETY: the buffer is valid, and read elsewhere only as `Surface`
-    // says.
-    unsafe {
-        CVBufferSetAttachment(
-            destination.as_concrete_TypeRef(),
-            key.as_concrete_TypeRef(),
-            number.as_CFTypeRef(),
-            kCVAttachmentMode_ShouldNotPropagate,
-        );
-    }
-}
-
 /// Make a surface ProRes RAW's mosaic, which gpui develops by `params`.
 fn tag_raw(destination: &CVPixelBuffer, params: &[u8; gpui::RAW_PARAMS_SIZE]) {
     let key = CFString::from_static_string(RAW_ATTACHMENT);
@@ -1136,57 +1042,6 @@ fn tag_peak(destination: &CVPixelBuffer, nits: f32) {
             destination.as_concrete_TypeRef(),
             key.as_concrete_TypeRef(),
             peak.as_CFTypeRef(),
-            kCVAttachmentMode_ShouldNotPropagate,
-        );
-    }
-}
-
-/// Whether `buffer` carries the attachment `key`.
-fn has_attachment(buffer: &CVPixelBuffer, key: &'static str) -> bool {
-    let key = CFString::from_static_string(key);
-    // SAFETY: the buffer is valid.
-    unsafe { CVBufferHasAttachment(buffer.as_concrete_TypeRef(), key.as_concrete_TypeRef()) != 0 }
-}
-
-/// Give an HDR surface HDR10+'s curve for its scene, for gpui to tone map
-/// by, or take it away: as it's made, or as it's drawn on the main thread,
-/// where gpui reads it, once the setting changed.
-fn tag_scene_curve(destination: &CVPixelBuffer, curve: Option<&hdr::SceneCurve>) {
-    let bytes = curve.map(|curve| hdr::gpui_curve(curve).to_bytes());
-    tag_data(
-        destination,
-        SCENE_CURVE_ATTACHMENT,
-        bytes.as_ref().map(|b| &b[..]),
-    );
-}
-
-/// As `tag_scene_curve`, Dolby Vision's curve for its shot.
-fn tag_shot_curve(destination: &CVPixelBuffer, curve: Option<&hdr::ShotCurve>) {
-    let bytes = curve.map(|curve| hdr::gpui_shot_curve(curve).to_bytes());
-    tag_data(
-        destination,
-        SHOT_CURVE_ATTACHMENT,
-        bytes.as_ref().map(|b| &b[..]),
-    );
-}
-
-/// Give a surface `bytes` as its attachment `key`, or take it away.
-fn tag_data(destination: &CVPixelBuffer, key: &'static str, bytes: Option<&[u8]>) {
-    let buffer = destination.as_concrete_TypeRef();
-    let key = CFString::from_static_string(key);
-    let Some(bytes) = bytes else {
-        // SAFETY: the buffer is valid, and read elsewhere only as `Surface`
-        // says.
-        unsafe { CVBufferRemoveAttachment(buffer, key.as_concrete_TypeRef()) };
-        return;
-    };
-    let bytes = CFData::from_buffer(bytes);
-    // SAFETY: as above.
-    unsafe {
-        CVBufferSetAttachment(
-            buffer,
-            key.as_concrete_TypeRef(),
-            bytes.as_CFTypeRef(),
             kCVAttachmentMode_ShouldNotPropagate,
         );
     }

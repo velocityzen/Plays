@@ -30,8 +30,8 @@ pub fn paint(
     under: Option<Background>,
     feed: &Feed,
 ) {
-    let image_buffer = feed.for_drawing(&frame, tone);
+    let (image_buffer, look) = feed.for_drawing(&frame, tone);
     let feed = feed.clone();
     let video = Video { feed, under };
-    window.paint_video(shown, image_buffer, content, upscaling, video);
+    window.paint_video(shown, image_buffer, look, content, upscaling, video);
 }

@@ -24,8 +24,8 @@ use super::display_link::{DisplayLink, instant_of};
 use super::metal_renderer::{DrawableAsker, MetalRenderer, is_hdr, window_layer};
 use crate::dispatch_sys::dispatch_get_global_queue;
 use crate::{
-    Bounds, ContentMask, DevicePixels, PaintSurface, Quad, ScaledPixels, Scene, Size, Video, point,
-    size,
+    Bounds, ContentMask, DevicePixels, PaintSurface, Quad, ScaledPixels, Scene, Size, SurfaceLook,
+    Video, point, size,
 };
 
 /// `QOS_CLASS_USER_INTERACTIVE`: the queue frames are drawn on.
@@ -190,12 +190,12 @@ impl VideoLayers {
             let redraw = changed || !layer.shown;
             // While the window's resized, its frames too are drawn here.
             if redraw || with_transaction {
-                let (id, frame) = match layer.video.feed.frame(None) {
-                    Some(frame) => (Some(frame.id), frame.image_buffer),
-                    None => (None, surface.image_buffer.clone()),
+                let (id, frame, look) = match layer.video.feed.frame(None) {
+                    Some(frame) => (Some(frame.id), frame.image_buffer, frame.look),
+                    None => (None, surface.image_buffer.clone(), surface.look),
                 };
                 if redraw || id.is_none() || id != layer.drawn {
-                    layer.shown = layer.draw(renderer, frame, id, with_transaction);
+                    layer.shown = layer.draw(renderer, frame, look, id, with_transaction);
                 }
             }
             if layer.shown {
@@ -305,7 +305,13 @@ unsafe extern "C" fn draw_due(data: *mut c_void) {
         }
         // Shown already, or shown from now on: the window then leaves a
         // hole for it.
-        let drawn = layer.draw(renderer, frame.image_buffer, Some(frame.id), false);
+        let drawn = layer.draw(
+            renderer,
+            frame.image_buffer,
+            frame.look,
+            Some(frame.id),
+            false,
+        );
         layer.shown |= drawn;
     }
 }
@@ -384,6 +390,7 @@ impl VideoLayer {
         &mut self,
         renderer: &mut MetalRenderer,
         frame: CVPixelBuffer,
+        look: SurfaceLook,
         id: Option<u64>,
         with_transaction: bool,
     ) -> bool {
@@ -399,7 +406,7 @@ impl VideoLayer {
             // Made before it was put where it is now.
             return false;
         }
-        let scene = scene_of(&self.painted, frame, &self.placed);
+        let scene = scene_of(&self.painted, frame, look, &self.placed);
         match renderer.draw_into(&scene, target, drawn_size) {
             Ok(command_buffer) => {
                 present(&command_buffer, &drawable, with_transaction);
@@ -460,6 +467,7 @@ fn drawn_alike(a: &PaintSurface, b: &PaintSurface) -> bool {
         && a.content_mask == b.content_mask
         && a.content == b.content
         && a.upscaling == b.upscaling
+        && a.look == b.look
 }
 
 /// Where a video's layer goes: the whole pixels of the window's drawable
@@ -512,7 +520,12 @@ impl Placed {
 
 /// What a video's layer draws: `frame`, as `painted` draws its own, over
 /// what it's drawn over, moved to where `placed` puts the layer.
-pub(crate) fn scene_of(painted: &PaintSurface, frame: CVPixelBuffer, placed: &Placed) -> Scene {
+pub(crate) fn scene_of(
+    painted: &PaintSurface,
+    frame: CVPixelBuffer,
+    look: SurfaceLook,
+    placed: &Placed,
+) -> Scene {
     let origin = point(
         ScaledPixels(placed.pixels.origin.x.0 as f32),
         ScaledPixels(placed.pixels.origin.y.0 as f32),
@@ -542,6 +555,7 @@ pub(crate) fn scene_of(painted: &PaintSurface, frame: CVPixelBuffer, placed: &Pl
         bounds: moved(painted.bounds),
         content_mask,
         image_buffer: frame,
+        look,
         content: painted.content,
         upscaling: painted.upscaling,
         video: None,
