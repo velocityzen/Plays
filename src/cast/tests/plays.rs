@@ -324,6 +324,7 @@ fn request(source: Source) -> Request {
         looping: false,
         picture_here: false,
         changes: Changes::default(),
+        cast_id: "a block".into(),
     }
 }
 

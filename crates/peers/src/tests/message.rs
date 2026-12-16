@@ -176,6 +176,54 @@ fn the_picture_or_the_sound_turned_off_is_refused_saying_so() {
 }
 
 #[test]
+fn a_load_says_which_block_casts_it_in_a_word_of_its_own() {
+    let load = Load {
+        cast: "7f0c".into(),
+        ..Load::new("http://h/a.mkv")
+    };
+    let said = serde_json::to_value(Command::Load(load.clone())).unwrap();
+    assert_eq!(said["cast"], json!("7f0c"));
+    assert_eq!(command(said), Command::Load(load));
+    let unsaid = command(json!({"do": "load", "url": "http://h/a.mkv"}));
+    assert_eq!(unsaid, Command::Load(Load::new("http://h/a.mkv")));
+}
+
+#[test]
+fn a_cast_id_of_more_than_its_most_bytes_is_refused() {
+    let load = |cast: String| {
+        Command::Load(Load {
+            cast,
+            ..Load::new("http://h/a.mkv")
+        })
+    };
+    assert!(load("c".repeat(MOST_CAST)).checked().is_ok());
+    assert!(load("é".repeat(MOST_CAST / 2)).checked().is_ok());
+    assert_eq!(
+        load("c".repeat(MOST_CAST + 1)).checked(),
+        Err("a cast id of 65 bytes".to_owned())
+    );
+    assert!(load("é".repeat(MOST_CAST / 2 + 1)).checked().is_err());
+}
+
+#[test]
+fn each_new_cast_id_is_another_and_taken() {
+    let ids: Vec<String> = (0..64).map(|_| cast_id()).collect();
+    for id in &ids {
+        assert_eq!(id.len(), 32, "{id}");
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+        let load = Command::Load(Load {
+            cast: id.clone(),
+            ..Load::new("http://h/a.mkv")
+        });
+        assert!(load.checked().is_ok());
+    }
+    let mut unique = ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len());
+}
+
+#[test]
 fn numbers_out_of_their_range_are_refused() {
     let load = |change: fn(&mut Load)| {
         let mut load = Load::new("http://h/f.mkv");

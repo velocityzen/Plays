@@ -228,6 +228,9 @@ pub struct Load {
     /// of its tracks to play, with what subtitles, and what's done to it,
     /// all of which it does there.
     pub played: Option<Box<Played>>,
+    /// Which block casts it (`Request::cast_id`): the same for each file
+    /// the block plays.
+    pub cast_id: String,
 }
 
 /// How a device that plays the media itself is to play it.
@@ -325,6 +328,13 @@ pub trait Session: Send {
 
     /// Stop playing. The session ends here.
     fn stop(&mut self) -> Result<(), Error>;
+
+    /// End the session, the device left as it is for the block's next
+    /// file, which it plays in the same place: another Plays does. Others
+    /// stop.
+    fn pass_on(&mut self) -> Result<(), Error> {
+        self.stop()
+    }
 
     /// What it is doing now; `Error::Gone` once it's gone.
     fn status(&mut self) -> Result<Status, Error>;

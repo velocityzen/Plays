@@ -681,6 +681,7 @@ fn clip(start: f64, autoplay: bool) -> Load {
         picture_here: false,
         starts_at_url: false,
         played: None,
+        cast_id: String::new(),
     }
 }
 

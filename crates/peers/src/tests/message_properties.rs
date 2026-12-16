@@ -89,6 +89,20 @@ fn class(tc: &TestCase) -> String {
 
 /// A title or a name: often one of letters about where it's cut, at 256
 /// characters, with a space there, or any text past it.
+/// The id of a sender block's casts: any text, or one near `MOST_CAST`
+/// bytes long; cut to `MOST_CAST` bytes unless `any`.
+fn cast(tc: &TestCase, any: bool) -> String {
+    let mut cast = if tc.draw(gs::booleans()) {
+        "c".repeat(tc.draw(gs::integers::<usize>().min_value(60).max_value(68)))
+    } else {
+        tc.draw(gs::text().max_size(80))
+    };
+    while !any && cast.len() > MOST_CAST {
+        cast.pop();
+    }
+    cast
+}
+
 fn title(tc: &TestCase) -> String {
     if tc.draw(gs::booleans()) {
         let before = tc.draw(hegel::one_of!(
@@ -167,6 +181,7 @@ fn taken(tc: &TestCase) -> Command {
             audio: played(tc),
             subtitles: subtitles(tc),
             changes: changes(tc),
+            cast: cast(tc, false),
         }),
         2 => Command::Subtitles {
             subtitles: subtitles(tc),
@@ -228,6 +243,7 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
             audio: pick(tc),
             subtitles: subtitles(tc),
             changes: changes(tc, any),
+            cast: cast(tc, any),
         }),
         1 => Command::Play,
         2 => Command::Pause,
@@ -364,6 +380,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             assert!(load.start.is_finite() && load.start >= 0.0);
             assert!((0.0..=1.0).contains(&load.volume));
             assert!(changes_hold(&load.changes));
+            assert!(load.cast.len() <= MOST_CAST, "{}", load.cast.len());
             if let Some(Subtitles::File { url, class, .. }) = &load.subtitles {
                 assert!(web(url), "{url}");
                 assert!(class.as_deref().is_none_or(a_class), "{class:?}");

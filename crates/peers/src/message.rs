@@ -23,6 +23,8 @@ const MOST_TITLE: usize = 256;
 const MOST_WORD: usize = 32;
 /// The longest class of a subtitle file's lines, in bytes.
 const MOST_CLASS: usize = 64;
+/// The longest id of a sender block's casts (`Load::cast`), in bytes.
+pub const MOST_CAST: usize = 64;
 
 /// Whether a receiver takes `class` as the class of a subtitle file's
 /// lines to show: as the file names it, with any characters but control
@@ -155,6 +157,18 @@ pub struct Load {
     pub subtitles: Option<Subtitles>,
     #[serde(default)]
     pub changes: Changes,
+    /// Which of the sender's blocks casts it (`cast_id`): the same for
+    /// each file that block plays, so the receiver plays them all in one
+    /// block. Empty, it plays in a block of its own.
+    #[serde(default)]
+    pub cast: String,
+}
+
+/// A new id for what one of a sender's blocks casts (`Load::cast`): one
+/// no other block, nor any Plays, is likely ever to have.
+pub fn cast_id() -> String {
+    let bytes: [u8; 16] = rand::random();
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn yes() -> bool {
@@ -179,6 +193,7 @@ impl Load {
             audio: Pick::Default,
             subtitles: None,
             changes: Changes::default(),
+            cast: String::new(),
         }
     }
 }
@@ -253,6 +268,9 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
     played_checked(load.video, load.audio)?;
     load.title = shown(&load.title, MOST_TITLE);
     load.changes = checked_changes(load.changes)?;
+    if load.cast.len() > MOST_CAST {
+        return Err(format!("a cast id of {} bytes", load.cast.len()));
+    }
     Ok(load)
 }
 

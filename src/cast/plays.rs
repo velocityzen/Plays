@@ -358,6 +358,7 @@ impl Session for PlaysSession {
             audio: pick(played.audio),
             subtitles: played.subtitles.as_ref().map(subtitles),
             changes: changes(&played.changes),
+            cast: load.cast_id.clone(),
         };
         self.core.tell(|sender| sender.load(&sent))?;
         self.played = Some(played);
@@ -413,6 +414,14 @@ impl Session for PlaysSession {
 
     fn stop(&mut self) -> Result<(), Error> {
         self.core.stop();
+        Ok(())
+    }
+
+    /// The connection ends with no Stop: the other Plays plays the block's
+    /// next file in the block that played this one, as it's cast from the
+    /// same block (`peers::Load::cast`).
+    fn pass_on(&mut self) -> Result<(), Error> {
+        self.core.let_go();
         Ok(())
     }
 

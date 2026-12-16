@@ -580,6 +580,20 @@ impl Block {
     /// with its delays, where it has none of its own. The pictures of the
     /// one it played go to whoever drew them (`BlockEvent::Reopened`).
     pub(super) fn switch_to(&mut self, source: Source, playing: bool, cx: &mut Context<Self>) {
+        let autoplay = playing || cx.global::<Settings>().autoplay;
+        self.reopen_as(source, autoplay, cx);
+    }
+
+    /// Play `source` instead, out of any playlist, as `switch_to` does, but
+    /// paused as it opens, whatever Settings say: for another Plays casting
+    /// here, which says how it plays (`crate::receiving`).
+    pub fn open_in_place(&mut self, source: Source, cx: &mut Context<Self>) {
+        self.playlist = None;
+        self.reopen_as(source, false, cx);
+    }
+
+    /// `switch_to`, playing as it opens where `autoplay`.
+    fn reopen_as(&mut self, source: Source, autoplay: bool, cx: &mut Context<Self>) {
         if let Source::File(path) = &source {
             recents::note_file(path, cx);
         }
@@ -588,8 +602,6 @@ impl Block {
         progress::note(self.progress(), true, cx);
         // A cast goes on with the new file, which waits here meanwhile.
         let casting = self.casting().cloned();
-        let settings = cx.global::<Settings>();
-        let autoplay = playing || settings.autoplay;
         let player = self.playback.local();
         let info = player.info();
         let tracks = info
@@ -623,6 +635,11 @@ impl Block {
             None => self.held_sound.take(),
         };
         (self.title, self.stem) = names(&source);
+        // The device is left as it is for the new file, which it plays in
+        // the same place if it can.
+        if casting.is_some() {
+            self.playback.pass_on_cast();
+        }
         self.playback.reopen(source, options);
         self.adjustments = Adjustments::default();
         self.resume(cx);

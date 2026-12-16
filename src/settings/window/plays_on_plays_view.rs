@@ -104,7 +104,8 @@ impl Pane for PlaysOnPlaysPane {
 /// firewall asks the first time.
 fn receive_hint() -> String {
     let hint = "Other Plays on this network find this one and cast to it, each in a window \
-                of its own. The first cast from each asks for the PIN this one shows.";
+                of its own named after it. The first cast from each asks for the PIN this one \
+                shows.";
     if cfg!(target_os = "macos") {
         format!(
             "{hint} The first time, macOS asks whether Plays may accept incoming \

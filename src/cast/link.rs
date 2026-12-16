@@ -60,6 +60,9 @@ pub struct Request {
     pub picture_here: bool,
     /// What is done to the media on its way.
     pub changes: Changes,
+    /// Which block casts it: the same for each file it plays, for a device
+    /// that plays them all in one place (`peers::Load::cast`).
+    pub cast_id: String,
 }
 
 /// What a block does to what it plays, done to the media on its way to a
@@ -214,6 +217,9 @@ pub struct Link {
     commands: UnboundedSender<Command>,
     /// Set as the link goes, so the media isn't read on for it.
     cancel: Arc<AtomicBool>,
+    /// Set for the device to be left as it is once the link goes
+    /// (`pass_on`).
+    passing_on: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     /// Commands sent so far.
     sent: u64,
@@ -250,15 +256,17 @@ impl Link {
             playing: request.autoplay,
         };
         let cancel = Arc::new(AtomicBool::new(false));
+        let passing_on = Arc::new(AtomicBool::new(false));
         let spawned = {
             let device = device.clone();
             let shared = Arc::clone(&shared);
             let served = (server, Arc::clone(&cancel));
+            let passing = Arc::clone(&passing_on);
             let name = super::thread_name("cast to", &device.name);
             let looping = executor.clone();
             Hooked::apart(name, executor, async move {
                 let link = (&*target, &device, served);
-                run(link, request, receiver, shared, &looping).await;
+                run(link, request, (receiver, passing), shared, &looping).await;
             })
         };
         let task = spawned
@@ -270,6 +278,7 @@ impl Link {
             device,
             commands,
             cancel,
+            passing_on,
             shared,
             sent: 0,
             asked,
@@ -281,6 +290,14 @@ impl Link {
     /// Stop the device, and hand back the task stopping it, to wait for.
     pub fn stop(mut self) -> Option<Task<()>> {
         self.task.take()
+    }
+
+    /// Once the link goes, leave the device as it is, for the block's next
+    /// file, which it casts there once that's known: a device that plays
+    /// each file of a block in one place plays it there
+    /// (`Session::pass_on`). Others stop, as they would.
+    pub fn pass_on(&self) {
+        self.passing_on.store(true, Ordering::Relaxed);
     }
 
     pub fn device(&self) -> &Device {
@@ -511,12 +528,13 @@ trait Hooks {
 
 /// Cast to a device of a target, served from a server given up on as its
 /// flag is set (`link`): do what the block asks as it asks, and else a
-/// round each poll of `executor`'s time, until the block lets go or the
+/// round each poll of `executor`'s time, until the block lets go, which
+/// stops the device unless the block passes it on (`passing_on`), or the
 /// device goes away.
 async fn run(
     (target, device, served): (&dyn Target, &Device, (Arc<Server>, Arc<AtomicBool>)),
     request: Request,
-    mut commands: UnboundedReceiver<Command>,
+    (mut commands, passing_on): (UnboundedReceiver<Command>, Arc<AtomicBool>),
     shared: Arc<Mutex<Shared>>,
     executor: &BackgroundExecutor,
 ) {
@@ -534,6 +552,9 @@ async fn run(
         let mut batch = Vec::new();
         match select(commands.next(), pin!(poll)).await {
             Either::Left((Some(command), _)) => batch.push(command),
+            Either::Left((None, _)) if passing_on.load(Ordering::Relaxed) => {
+                return worker.pass_on();
+            }
             Either::Left((None, _)) => return worker.stop(),
             Either::Right(_) => {}
         }
@@ -636,6 +657,7 @@ impl Worker {
             volume: request.volume,
             muted: request.muted,
             picture_here: request.picture_here,
+            cast_id: request.cast_id,
             ..load_for(&cast)
         };
         let mut worker = Self {
@@ -946,6 +968,7 @@ impl Worker {
             volume: self.load.volume,
             muted: self.load.muted,
             picture_here: self.load.picture_here,
+            cast_id: std::mem::take(&mut self.load.cast_id),
             ..load_for(&self.cast)
         };
         self.load.subtitles = self.served_subtitles();
@@ -994,6 +1017,15 @@ impl Worker {
     fn stop(mut self) {
         if let Err(err) = self.session.stop() {
             log::debug!("casting: stopping: {err}");
+        }
+        self.server.remove(&self.cast);
+    }
+
+    /// End, the device left as it is for the block's next file
+    /// (`Session::pass_on`).
+    fn pass_on(mut self) {
+        if let Err(err) = self.session.pass_on() {
+            log::debug!("casting: passing on: {err}");
         }
         self.server.remove(&self.cast);
     }
@@ -1083,6 +1115,7 @@ fn load_for(cast: &Cast) -> Load {
         picture_here: false,
         starts_at_url: matches!(cast.plan().delivery, Delivery::Sound(_)),
         played: None,
+        cast_id: String::new(),
     }
 }
 

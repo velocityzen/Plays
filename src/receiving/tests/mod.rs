@@ -125,7 +125,7 @@ pub(super) fn pin_shown(cx: &mut VisualTestContext) -> String {
 }
 
 /// Paired with the receiver, by the PIN it shows.
-fn paired(cx: &mut VisualTestContext) -> Paired {
+pub(super) fn paired(cx: &mut VisualTestContext) -> Paired {
     let at = at(cx);
     let pairing = meanwhile(cx, move || peers::pair(&[at], "Den")).expect("pairing starts");
     let pin = pin_shown(cx);
@@ -155,6 +155,7 @@ pub(super) fn load_of(name: &str) -> Load {
         audio: Pick::Default,
         subtitles: None,
         changes: peers::Changes::default(),
+        cast: String::new(),
     }
 }
 
@@ -198,7 +199,10 @@ fn received(cx: &mut VisualTestContext) -> (PlayerWindowHandle, Entity<Block>) {
 }
 
 /// The next thing the sender is told, once it is.
-fn next_event(cx: &mut VisualTestContext, events: Heard<Event>) -> (Event, Heard<Event>) {
+pub(super) fn next_event(
+    cx: &mut VisualTestContext,
+    events: Heard<Event>,
+) -> (Event, Heard<Event>) {
     meanwhile(cx, move || {
         let mut events = events;
         let event = network::events::wait(&mut events).expect("an event");
@@ -642,7 +646,7 @@ fn stop_closes_the_window_and_closing_it_tells_the_sender(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn another_load_plays_in_the_same_window(cx: &mut TestAppContext) {
+fn another_load_plays_in_place_in_the_same_block(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
     let sender = std::sync::Arc::new(sender);
@@ -650,17 +654,26 @@ fn another_load_plays_in_the_same_window(cx: &mut TestAppContext) {
     let asked = sender.clone();
     meanwhile(&mut cx, move || asked.load(&load)).unwrap();
     let (window, first) = received(&mut cx);
-    let first = first.downgrade();
+    let open = windows(&mut cx);
     let load = load_of("clip-subs.mkv");
+    let next = source_of(&load.url);
     let asked = sender.clone();
     meanwhile(&mut cx, move || asked.load(&load)).unwrap();
     wait_until(&mut cx, |cx| {
-        found(cx).is_some_and(|(again, block)| {
-            again == window && first.upgrade().is_none_or(|first| first != block)
+        found(cx).is_some_and(|(_, block)| {
+            block.read_with(cx, |block, _| block.player().source() == &next)
         })
     });
+    let (again, block) = found(&mut cx).unwrap();
+    assert_eq!((again, block), (window, first));
+    assert_eq!(windows(&mut cx), open);
     let blocks = window.read_with(&cx, |player_window, _| player_window.players().len());
     assert_eq!(blocks.unwrap(), 1);
+}
+
+/// The source a URL loaded plays.
+pub(super) fn source_of(url: &str) -> crate::media::Source {
+    crate::media::Source::parse_url(url).expect("a URL")
 }
 
 #[gpui::test]
@@ -726,7 +739,7 @@ fn played_to_its_end_the_sender_is_told(cx: &mut TestAppContext) {
 }
 
 /// What `ask` gets of `sender`, asked on a thread of its own.
-fn ask<T: Send + 'static>(
+pub(super) fn ask<T: Send + 'static>(
     cx: &mut VisualTestContext,
     sender: &std::sync::Arc<Sender>,
     ask: impl FnOnce(&Sender) -> peers::Result<T> + Send + 'static,

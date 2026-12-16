@@ -116,8 +116,9 @@ GPU-accelerated UI framework of Zed.
   the other Plays decodes on its GPU, the HDR it shows, its screen and its
   speakers, and says what it plays in software
 - Other Plays cast to this one once you turn it on in Settings → Plays on
-  Plays. Each cast opens in a window of its own. The first cast from each
-  Plays asks for the PIN that this one shows
+  Plays. What each Plays casts plays in a window of its own, named after
+  it, a block for each of its blocks. The first cast from each Plays asks
+  for the PIN that this one shows
 - Plays sends files as they are, repackaged or re-encoded, as the device
   needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for

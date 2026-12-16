@@ -1,15 +1,19 @@
 //! What one sender casts here (`peers::Connection`): the stream it loads
-//! plays in a new player window, in front, as it asks, and it's told what
-//! happens there. A second load plays in the same window, in place of the
-//! first. Stop closes the block, and its window once that's empty. The
-//! sender is told the cast is over as the block is closed here, or plays
-//! another file, or fails. The sender gone, the block pauses where it is,
-//! and its window stays.
+//! plays as it asks, in a block of the window of the Plays that casts it,
+//! named after it, which opens in front. Each block of that Plays plays in
+//! a block of its own here, side by side: each file one of its blocks
+//! casts plays in the same block here, in place, as a second load on one
+//! connection does. The sender is told what happens there. Stop closes the
+//! block, and its window once that's empty. The sender is told the cast is
+//! over as the block is closed here, or plays another file, or fails, or
+//! another connection of the sender plays its next file there. The sender
+//! gone, the block pauses where it is, and its window stays.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use futures::StreamExt;
-use gpui::{App, AppContext, Context, Entity, EntityId, Subscription, WeakEntity};
+use gpui::{App, AppContext, Context, Entity, EntityId, Global, Subscription, WeakEntity};
 use peers::{Asked, Command, Connection, Event, Load, Pick, State, Status, Subtitles, Tells};
 use subtitles::captions::Kind;
 
@@ -32,12 +36,28 @@ const NOTHING: &str = "nothing plays";
 const MOST_SUBTITLES: usize = 16 << 20;
 
 pub struct ReceivedCast {
+    /// The sender's pairing id.
+    sender: String,
     /// The sender's name, as it says it.
     name: String,
     tells: Tells,
     /// What it plays, once loaded.
     playing: Option<Playing>,
 }
+
+/// Where what each Plays casts here plays.
+#[derive(Default)]
+struct Placed {
+    /// Each sender's window, by its pairing id, with the label it was
+    /// given.
+    windows: HashMap<String, (PlayerWindowHandle, String)>,
+    /// The block each block of a sender casts to, by the sender's pairing
+    /// id and the id of that block's casts (`peers::Load::cast`), with what
+    /// plays it there.
+    blocks: HashMap<(String, String), (WeakEntity<Block>, WeakEntity<ReceivedCast>)>,
+}
+
+impl Global for Placed {}
 
 /// The block playing what's cast here.
 struct Playing {
@@ -96,12 +116,15 @@ impl ReceivedCast {
             connection.version
         );
         let Connection {
+            sender,
             name,
             mut commands,
             tells,
             ..
         } = connection;
+        renamed(&sender, &name, cx);
         let cast = cx.new(|_| Self {
+            sender,
             name,
             tells,
             playing: None,
@@ -169,22 +192,30 @@ impl ReceivedCast {
         Ok(())
     }
 
-    /// Play `load` in a new window, in front, or in place of what plays.
-    /// Its URL is http or https, as `Command::checked` let it through.
+    /// Play `load`: in place of what this connection plays, or of what the
+    /// block of the sender that cast it last played here, while that
+    /// block is here; or else in a new block in the sender's window, in
+    /// front. Its URL is http or https, as `Command::checked` let it
+    /// through.
     fn load(&mut self, load: Load, cx: &mut Context<Self>) -> Result<(), String> {
         let source = match Source::parse_url(&load.url) {
             Ok(source @ Source::Url(_)) => source,
             _ => return Err("only http and https URLs are played".into()),
         };
-        // In place of what it played: in its window, if it's still open.
-        let window = self
-            .playing
-            .take()
-            .and_then(|playing| close_block(playing.block.entity_id(), false, cx));
-        let window = match window {
-            Some(window) => window,
-            None => opened(cx).map_err(|err| err.to_string())?,
+        let block = match self.block() {
+            Some(block) => Some(block),
+            None => self.cast_to(&load.cast, cx),
         };
+        // What it played, it plays no longer: it's told nothing of it.
+        self.playing = None;
+        // Another connection that played it hears it play another file,
+        // and is told it's replaced.
+        if let Some(block) = block {
+            block.update(cx, |block, cx| block.open_in_place(source.clone(), cx));
+            self.play_in(block, source, load, cx);
+            return Ok(());
+        }
+        let window = self.window(cx)?;
         let opening = Opening {
             autoplay: Some(false),
             ..Opening::default()
@@ -195,16 +226,6 @@ impl ReceivedCast {
                 player_window.open_as(vec![source.clone()], opening, cx)
             })
             .map_err(|_| "the window closed".to_owned())?;
-        let waiting = Waiting {
-            start: load.start,
-            autoplay: load.autoplay,
-            video: load.video,
-            audio: load.audio,
-            subtitles: load.subtitles.clone(),
-        };
-        let label = (!load.title.trim().is_empty()).then(|| load.title.clone());
-        let changes = load.changes.clone();
-        let (volume, muted) = (load.volume, load.muted);
         cx.spawn(async move |this, cx| {
             let Ok(ids) = made.await else {
                 return;
@@ -221,20 +242,79 @@ impl ReceivedCast {
                 }) else {
                     return;
                 };
-                block.update(cx, |block, cx| {
-                    block.set_label(label, cx);
-                    block.set_looping(false);
-                    block.set_volume(volume);
-                    block.set_muted(muted);
-                    let played = played_as(&changes, block.tone(), block.deblocking());
-                    block.play_as(played, cx);
-                });
-                this.watch(block, source, waiting, cx);
+                this.play_in(block, source, load, cx);
             })
             .ok();
         })
         .detach();
         Ok(())
+    }
+
+    /// The block that the sender's block with casts of `cast`, if any,
+    /// last cast to here, while it's here.
+    fn cast_to(&self, cast: &str, cx: &App) -> Option<Entity<Block>> {
+        if cast.is_empty() {
+            return None;
+        }
+        let placed = cx.try_global::<Placed>()?;
+        let key = (self.sender.clone(), cast.to_owned());
+        placed.blocks.get(&key)?.0.upgrade()
+    }
+
+    /// The sender's window, the one its casts play in while it's open, or
+    /// a new one in front, named after it.
+    fn window(&self, cx: &mut Context<Self>) -> Result<PlayerWindowHandle, String> {
+        let open = cx
+            .try_global::<Placed>()
+            .and_then(|placed| placed.windows.get(&self.sender))
+            .map(|&(window, _)| window)
+            .filter(|window| window.read(cx).is_ok());
+        if let Some(window) = open {
+            return Ok(window);
+        }
+        let window = opened(cx).map_err(|err| err.to_string())?;
+        let label = label_after(window, &self.name, cx);
+        let placed = cx.default_global::<Placed>();
+        placed.windows.insert(self.sender.clone(), (window, label));
+        Ok(window)
+    }
+
+    /// Play `source` in `block`, where it's opening, as `load` says.
+    fn play_in(
+        &mut self,
+        block: Entity<Block>,
+        source: Source,
+        load: Load,
+        cx: &mut Context<Self>,
+    ) {
+        let label = (!load.title.trim().is_empty()).then(|| load.title.clone());
+        block.update(cx, |block, cx| {
+            block.set_label(label, cx);
+            block.set_looping(false);
+            block.set_volume(load.volume);
+            block.set_muted(load.muted);
+            let played = played_as(&load.changes, block.tone(), block.deblocking());
+            block.play_as(played, cx);
+        });
+        if !load.cast.is_empty() {
+            let me = cx.entity().downgrade();
+            let key = (self.sender.clone(), load.cast.clone());
+            let blocks = &mut cx.default_global::<Placed>().blocks;
+            // Each block is cast to by one of the sender's blocks, as last
+            // asked; those let go of here are forgotten.
+            blocks.retain(|(sender, _), (placed, _)| {
+                placed.upgrade().is_some() && (*sender != key.0 || *placed != block.downgrade())
+            });
+            blocks.insert(key, (block.downgrade(), me));
+        }
+        let waiting = Waiting {
+            start: load.start,
+            autoplay: load.autoplay,
+            video: load.video,
+            audio: load.audio,
+            subtitles: load.subtitles,
+        };
+        self.watch(block, source, waiting, cx);
     }
 
     /// Follow `block`, playing what was loaded.
@@ -247,10 +327,9 @@ impl ReceivedCast {
     ) {
         let watching = [
             cx.observe(&block, |this, _, cx| this.block_changed(cx)),
-            cx.subscribe(&block, |this, _, event: &BlockEvent, cx| match event {
-                BlockEvent::Reopened(_) => this.over(Event::Replaced),
-                _ => this.block_changed(cx),
-            }),
+            // Another file played in it ends the cast, by its source: not
+            // what's loaded in it here.
+            cx.subscribe(&block, |this, _, _: &BlockEvent, cx| this.block_changed(cx)),
             cx.observe_release(&block, |this, _, _| {
                 if this.playing.take().is_some() {
                     this.tells.tell(&Event::Stopped);
@@ -574,7 +653,7 @@ impl ReceivedCast {
     /// Stop playing: the block closes, and its window once it's empty.
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(playing) = self.playing.take() {
-            close_block(playing.block.entity_id(), true, cx);
+            close_block(playing.block.entity_id(), cx);
         }
     }
 
@@ -661,9 +740,8 @@ fn rand_id() -> u64 {
 }
 
 /// Close the block `id`, in whatever window holds it, and the window if
-/// that leaves it empty and `window_too`: the window it was in, if that's
-/// still open.
-fn close_block(id: EntityId, window_too: bool, cx: &mut App) -> Option<PlayerWindowHandle> {
+/// that leaves it empty.
+fn close_block(id: EntityId, cx: &mut App) {
     let window = cx
         .windows()
         .into_iter()
@@ -675,20 +753,57 @@ fn close_block(id: EntityId, window_too: bool, cx: &mut App) -> Option<PlayerWin
                     .iter()
                     .any(|block| block.entity_id() == id)
             })
-        })?;
-    let empty = window
-        .update(cx, |player_window, _, cx| {
-            player_window.close(id, cx);
-            player_window.players().is_empty()
-        })
-        .ok()?;
-    if empty && window_too {
+        });
+    let Some(window) = window else {
+        return;
+    };
+    let empty = window.update(cx, |player_window, _, cx| {
+        player_window.close(id, cx);
+        player_window.players().is_empty()
+    });
+    if matches!(empty, Ok(true)) {
         window
             .update(cx, |_, window, _| window.remove_window())
             .ok();
-        return None;
     }
-    Some(window)
+}
+
+/// Name the window of the sender `sender`, if it has one, after it as
+/// `name` now calls it: unless it was named otherwise since it was named
+/// after it.
+fn renamed(sender: &str, name: &str, cx: &mut App) {
+    let Some((window, label)) = cx
+        .try_global::<Placed>()
+        .and_then(|placed| placed.windows.get(sender))
+        .cloned()
+    else {
+        return;
+    };
+    let named_so = window
+        .read(cx)
+        .is_ok_and(|player_window| player_window.label().unwrap_or_default() == label);
+    if !named_so || label == name.trim() {
+        return;
+    }
+    let label = label_after(window, name, cx);
+    let placed = cx.default_global::<Placed>();
+    placed.windows.insert(sender.to_owned(), (window, label));
+}
+
+/// Label `window` after the sender called `name`, numbered where another
+/// window has that label: the label it's given, empty if none.
+fn label_after(window: PlayerWindowHandle, name: &str, cx: &mut App) -> String {
+    let name = name.trim();
+    let labels = std::iter::once(name.to_owned()).chain((2..1000).map(|n| format!("{name} {n}")));
+    window
+        .update(cx, |player_window, window, cx| {
+            labels
+                .into_iter()
+                .find(|label| player_window.set_label(label, window, cx).is_ok())
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

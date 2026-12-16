@@ -129,6 +129,7 @@ fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
             picture_here: false,
             starts_at_url: false,
             played: None,
+            cast_id: String::new(),
         })
         .unwrap();
     assert_eq!(session.status().unwrap().state, State::Playing);
@@ -165,6 +166,7 @@ fn an_older_apple_tv_plays_from_where_the_block_is() {
         picture_here: false,
         starts_at_url: false,
         played: None,
+        cast_id: String::new(),
     };
     session.load(&load(Some(1404.0))).unwrap();
     let given = tv.state().items[0].start;

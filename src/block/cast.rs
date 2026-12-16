@@ -216,6 +216,7 @@ impl Block {
             looping: player.is_looping(),
             picture_here,
             changes: self.cast_changes(info, picture_here, cx),
+            cast_id: self.playback.cast_id.clone(),
         }
     }
 

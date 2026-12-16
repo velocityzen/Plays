@@ -202,6 +202,7 @@ pub(super) fn request() -> Request {
         looping: false,
         picture_here: false,
         changes: Changes::default(),
+        cast_id: String::new(),
     }
 }
 

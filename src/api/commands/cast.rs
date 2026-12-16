@@ -115,8 +115,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "cast.receiving.toggle",
         "Let Other Plays Cast Here/Stop",
-        "Let other Plays on the network cast here, or stop. Each cast opens in a window of its \
-         own. Settings → Plays on Plays does the same.",
+        "Let other Plays on the network cast here, or stop. What each casts plays in a window \
+         of its own, named after it, a block for each of its blocks. Settings → Plays on Plays \
+         does the same.",
         |cx| switch_receiving(Switch::Toggle, cx),
     )
     .tells(RECEIVING_TELLS)
@@ -126,8 +127,8 @@ pub const COMMANDS: &[Spec] = &[
         "cast.receiving.on",
         "Let Other Plays Cast Here",
         "Let other Plays on the network find this one and cast to it. The first cast from each \
-         asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → \
-         Plays on Plays does the same.",
+         asks for a PIN that this one shows. What each casts plays in a window of its own, named \
+         after it, a block for each of its blocks. Settings → Plays on Plays does the same.",
         |cx| switch_receiving(Switch::On, cx),
     )
     .tells(&["app.settings.changed", "cast.receiving.on"])
