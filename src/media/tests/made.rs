@@ -3,6 +3,7 @@
 //! once, and so do test runs, so each is made whole before it's where they
 //! look.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -74,10 +75,30 @@ pub fn made_from(program: &str, name: &str, inputs: &[(&str, &str)], args: &[&st
     )
 }
 
-/// How `program` makes something from `inputs` and `args`: made another
-/// way, it's made again.
+/// How `program` makes something from `inputs` and `args`, and which
+/// version of it: made another way, or by another version, as after an
+/// upgrade, it's made again.
 fn recipe(program: &str, inputs: &[(&str, &str)], args: &[&str]) -> String {
-    format!("{program} {args:?} {inputs:?}")
+    format!("{}: {program} {args:?} {inputs:?}", version(program))
+}
+
+/// The first line `program -version` says, as `ffmpeg version 8.0 …`,
+/// asked once a run: none where it says none, or can't be run.
+fn version(program: &str) -> String {
+    static SAID: std::sync::Mutex<BTreeMap<String, String>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let mut said = SAID.lock().unwrap_or_else(|err| err.into_inner());
+    let line = said.entry(program.to_owned()).or_insert_with(|| {
+        let output = Command::new(program).arg("-version").output();
+        output
+            .ok()
+            .and_then(|output| {
+                let text = String::from_utf8_lossy(&output.stdout);
+                text.lines().next().map(str::to_owned)
+            })
+            .unwrap_or_default()
+    });
+    line.clone()
 }
 
 /// What runs `program` to make `name`. Its `inputs` are written where it's
@@ -281,6 +302,31 @@ fn made_another_way_its_made_again() {
     made_in(&folder, "clip.txt", "another", writing("again"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "again");
     made_in(&folder, "clip.txt", "another", |_| Err("made again".into()));
+}
+
+/// Made by another version of its program, as after an upgrade, it's
+/// made again; by the same, it isn't. A program that can't be run has no
+/// version.
+#[test]
+fn made_by_another_version_of_its_program_its_made_again() {
+    let folder = crate::files::test_folder("made-by-a-version");
+    let args = ["-f", "lavfi", "-i", "color=size=16x16", "-frames:v", "1"];
+    let how = recipe("ffmpeg", &[], &args);
+    let making = running("ffmpeg", "frame.png", &[], &args);
+    let path = made_in(&folder, "frame.png", &how, making);
+    let said = Command::new("ffmpeg").arg("-version").output().unwrap();
+    let said = String::from_utf8_lossy(&said.stdout);
+    let line = said.lines().next().unwrap_or_default();
+    assert!(line.starts_with("ffmpeg version"), "{said}");
+    let made = path.with_added_extension("made");
+    assert_eq!(fs::read_to_string(&made).unwrap(), how);
+    assert!(how.contains(line), "{how} says nothing of {line}");
+    let again = |_: &Path| Err("made again by the same version".into());
+    made_in(&folder, "frame.png", &how, again);
+    fs::write(&made, how.replace(line, "ffmpeg version 0.1")).unwrap();
+    made_in(&folder, "frame.png", &how, writing("again"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "again", "made again");
+    assert_eq!(version("plays-no-such-tool"), "");
 }
 
 /// One cut short is never kept: none is where tests look, nor where it

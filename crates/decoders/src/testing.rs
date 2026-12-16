@@ -7,6 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ffmpeg::{Packet, Rational, codec, frame};
@@ -245,15 +246,32 @@ pub fn parameters(path: &Path) -> codec::Parameters {
     stream.parameters().clone()
 }
 
+/// The first line `ffmpeg -version` says, as `ffmpeg version 8.0 …`, asked
+/// once a run: none where it says none, or can't be run.
+pub fn ffmpeg_version() -> &'static str {
+    static SAID: OnceLock<String> = OnceLock::new();
+    SAID.get_or_init(|| {
+        let output = Command::new("ffmpeg").arg("-version").output();
+        output
+            .ok()
+            .and_then(|output| {
+                let text = String::from_utf8_lossy(&output.stdout);
+                text.lines().next().map(str::to_owned)
+            })
+            .unwrap_or_default()
+    })
+}
+
 /// `name`, which `ffmpeg` makes with `args`, the file named last. The test
 /// fails if it can't be made. One test makes it while the others wait;
-/// `name.made` beside it says how.
+/// `name.made` beside it says how, and by which version of `ffmpeg`: made
+/// by another, as after an upgrade, it's made again.
 pub fn media(name: &str, args: &[&str]) -> PathBuf {
     ffmpeg::init().unwrap();
     let folder = std::env::temp_dir().join("decoders-tests");
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(name);
-    let recipe = format!("{args:?}");
+    let recipe = format!("{}: {args:?}", ffmpeg_version());
     let mut how = OpenOptions::new()
         .read(true)
         .write(true)
@@ -293,3 +311,7 @@ pub fn media(name: &str, args: &[&str]) -> PathBuf {
     how.write_all(recipe.as_bytes()).unwrap();
     path
 }
+
+#[cfg(test)]
+#[path = "tests/testing.rs"]
+mod tests;
