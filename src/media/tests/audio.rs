@@ -200,6 +200,39 @@ fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
     }
 }
 
+/// A file's sound run out right at the end of a mix runs into the next
+/// then, heard from the start of the next mix: its player, which sees it
+/// ran out, may stop it before that. Run dry there with more of its file
+/// to come, it doesn't.
+#[test]
+fn a_files_sound_run_out_at_a_mixs_end_runs_into_the_next_from_the_next_mix() {
+    let mut mix = vec![0.0; 1000 * SOURCE_CHANNELS];
+    for finished in [true, false] {
+        let mixer = Mixer::detached(48_000);
+        let first = queued_in(&mixer, 1000, true);
+        let next = queued_in(&mixer, 2400, false);
+        *first.then.lock() = Some(next.clone());
+        if finished {
+            first.finish(0);
+        } else {
+            first.end(0);
+        }
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        assert_eq!(heard(&mix, 999), 999.0);
+        assert_eq!(next.run_into.load(Ordering::Relaxed), finished);
+        assert_eq!(next.playing.load(Ordering::Relaxed), finished);
+        // Its player stops it, as it ran out.
+        first.playing.store(false, Ordering::Relaxed);
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        let then = [0, 1, 999].map(|frame| heard(&mix, frame));
+        if finished {
+            assert_eq!(then, [0.0, 1.0, 999.0], "the next from its start");
+        } else {
+            assert_eq!(then, [0.0; 3], "nothing");
+        }
+    }
+}
+
 #[test]
 fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
     let mixer = Mixer::detached(48_000);

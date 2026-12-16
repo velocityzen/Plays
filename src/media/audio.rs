@@ -761,8 +761,11 @@ impl Mixer {
             }
             let written = play(source, queue, mix, master);
             // Its file's sound ran out partway through: what it runs into
-            // is heard from there.
-            if written < mix.len() / SOURCE_CHANNELS && queue.finished {
+            // is heard from there. Or right at the end, nothing left: what
+            // it runs into is heard from the next mix on, run into now, as
+            // its player, which sees it ran out, may stop it before then.
+            let ran_out = written < mix.len() / SOURCE_CHANNELS || queue.buffered_seconds() == 0.0;
+            if ran_out && queue.finished {
                 run_on(
                     source,
                     queue.serial,

@@ -93,6 +93,46 @@ fn sound_resampled_lasts_as_long_as_it_plays_each_frame_from_where_it_starts(tc:
 }
 
 #[hegel::test]
+fn sound_resampled_is_queued_whole_once_it_ends_the_last_of_it_at_its_end(tc: TestCase) {
+    let rate = tc.draw(
+        gs::integers::<u32>()
+            .min_value(LEAST_RATE)
+            .max_value(192_000),
+    );
+    // A sound at least the resampler's filter long: it gives none of a
+    // shorter one, under a millisecond at most rates, too short to hear.
+    let filter = (held(rate) * f64::from(rate) / PLAYS_AT).ceil() as usize;
+    let first = gs::integers::<usize>()
+        .min_value(filter)
+        .max_value(filter + 4096);
+    let more = gs::integers::<usize>().min_value(1).max_value(4096);
+    let sizes = [tc.draw(first)]
+        .into_iter()
+        .chain(tc.draw(gs::vecs(more).max_size(5)));
+    let (mut decoder, source) = decoder();
+    decoder.time_base = 1.0 / f64::from(rate);
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let session = session(&shared);
+    let mut at = 0;
+    for size in sizes {
+        decoder.decoded = tone(size, rate, at);
+        decoder.process(&session).unwrap();
+        at += size as i64;
+    }
+    decoder.finish(&session);
+    let lasts = at as f64 / f64::from(rate);
+    let played = lasts * PLAYS_AT;
+    let resampled = queued(&source) as f64;
+    assert!((resampled - played).abs() <= 1.0, "{resampled} of {played}");
+    let (pts, _, frames) = *chunks(&source).last().unwrap();
+    let end = pts + frames as f64 / PLAYS_AT;
+    assert!(
+        (end - lasts).abs() < 1e-9,
+        "the last ends at {end} of {lasts}"
+    );
+}
+
+#[hegel::test]
 fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCase) {
     let rate = tc.draw(
         gs::integers::<u32>()

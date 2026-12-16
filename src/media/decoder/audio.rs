@@ -135,9 +135,12 @@ impl AudioDecoder {
         self.drain(session);
     }
 
+    /// Queue all the sound left of its file, which ends: what the decoder
+    /// holds, and then what the resampler does, the last of it.
     pub(super) fn finish(&mut self, session: &Session) {
         let _ = self.decoder.send_eof();
         self.drain(session);
+        self.flush(session);
         self.finished = true;
         session.shared.set_audio_finished(session.serial);
     }
@@ -205,17 +208,33 @@ impl AudioDecoder {
         let mut output = frame::Audio::new(OUTPUT_FORMAT, capacity, ChannelLayout::STEREO);
         resampler.run(&self.decoded, &mut output)?;
 
-        let frames = output.samples();
-        let bytes = &output.data(0)[..frames * SOURCE_CHANNELS * 4];
-        let samples: Vec<f32> = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_ne_bytes(*b))
-            .collect();
-
-        self.push(pts, samples, out_rate, session);
+        self.push(pts, samples(&output), out_rate, session);
         Ok(())
+    }
+
+    /// Queue what the resampler holds back, as the sound ends: the last
+    /// samples it was given, which it gives only once it has those after
+    /// them. Unheard, the sound would stop short of its end, and the next
+    /// file's, run into, would jump from there. Its resampler is let go of
+    /// then, done.
+    fn flush(&mut self, session: &Session) {
+        let Some(mut resampler) = self.resampler.take() else {
+            return;
+        };
+        let Some(delay) = resampler.delay() else {
+            return;
+        };
+        let rate = resampler.output_rate();
+        let capacity = delay.output.max(0) as usize + 64;
+        let mut output = frame::Audio::new(OUTPUT_FORMAT, capacity, ChannelLayout::STEREO);
+        if let Err(err) = resampler.flush(&mut output) {
+            log::warn!("audio conversion failed at its end: {err}");
+            return;
+        }
+        // It ends where the sound it was given does.
+        let end = self.next_pts.unwrap_or(0.0);
+        let pts = end - output.samples() as f64 / f64::from(rate);
+        self.push(pts, samples(&output), rate, session);
     }
 
     /// Queue `samples`, at `rate` from `pts`, but for what's before where
@@ -238,6 +257,17 @@ impl AudioDecoder {
             });
         }
     }
+}
+
+/// The samples `output`, resampled, holds: interleaved stereo.
+fn samples(output: &frame::Audio) -> Vec<f32> {
+    let bytes = &output.data(0)[..output.samples() * SOURCE_CHANNELS * 4];
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_ne_bytes(*b))
+        .collect()
 }
 
 #[cfg(test)]
