@@ -345,7 +345,8 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
     // an enhancement layer, if its configuration is long enough to say.
     let dolby_vision = DolbyVision::is_tagged(&parameters).then(|| DolbyVision::of(&parameters));
     // SAFETY: the parameters belong to an open stream. They are read through
-    // the pointer, never a reference.
+    // the pointer, never a reference, and the field order as the number it
+    // is: a file can make it one that `AVFieldOrder` has no variant for.
     let (width, height, format, picture, fields) = unsafe {
         let raw = parameters.as_ptr();
         let disposition = (*stream.as_ptr()).disposition;
@@ -354,7 +355,7 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
             (*raw).height.max(0) as u32,
             (*raw).format,
             disposition & ffi::AV_DISPOSITION_ATTACHED_PIC != 0,
-            (*raw).field_order,
+            (&raw const (*raw).field_order).cast::<u32>().read(),
         )
     };
     let container_shape = ffmpeg_safe::container_aspect(stream).map(f64::from);
@@ -415,11 +416,18 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
         own,
         container_aspect: container_shape
             .is_some_and(|shape| (shape - coded_shape.unwrap_or(1.0)).abs() > 1e-9),
-        interlaced: !matches!(
-            fields,
-            ffi::AVFieldOrder::AV_FIELD_UNKNOWN | ffi::AVFieldOrder::AV_FIELD_PROGRESSIVE
-        ),
+        interlaced: is_interlaced(fields),
     }
+}
+
+/// Whether frames of a stream with this field order are interlaced: only
+/// where FFmpeg names the order of its fields, never where it has no name
+/// for the number.
+fn is_interlaced(order: u32) -> bool {
+    use ffi::AVFieldOrder::*;
+    [AV_FIELD_TT, AV_FIELD_BB, AV_FIELD_TB, AV_FIELD_BT]
+        .into_iter()
+        .any(|named| named as u32 == order)
 }
 
 /// How many times wider or narrower than square a pixel is taken to be at

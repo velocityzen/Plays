@@ -236,6 +236,32 @@ fn reads_whether_a_videos_frames_are_interlaced() {
     assert!(video_info(&stream).interlaced);
 }
 
+/// A field order is read as the number it is, which a file can make one
+/// FFmpeg has no name for: interlaced where FFmpeg names it so, and
+/// progressive where it names it so, doesn't know, or has no name for it.
+#[test]
+fn reads_a_field_order_ffmpeg_has_no_name_for_as_progressive() {
+    use ffi::AVFieldOrder::*;
+    let (mut input, index) = opened("clip.mp4");
+    let mut interlaced = |order: u32| {
+        // SAFETY: the stream is ours and open; its field order is written
+        // as the C int it is, as a demuxer passing a file's on would.
+        unsafe {
+            let parameters = (*input.stream_mut(index).unwrap().as_mut_ptr()).codecpar;
+            (&raw mut (*parameters).field_order)
+                .cast::<u32>()
+                .write(order);
+        }
+        video_info(&input.stream(index).unwrap()).interlaced
+    };
+    for order in [AV_FIELD_TT, AV_FIELD_BB, AV_FIELD_TB, AV_FIELD_BT] {
+        assert!(interlaced(order as u32), "{order:?}");
+    }
+    for order in [AV_FIELD_UNKNOWN as u32, AV_FIELD_PROGRESSIVE as u32, 100] {
+        assert!(!interlaced(order), "{order}");
+    }
+}
+
 /// Dolby Vision's enhancement layer in a track of its own, its base layer
 /// in another, is read as one alone, as the player takes it, and never
 /// picked to play, as a cover picture isn't.
