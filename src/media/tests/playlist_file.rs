@@ -171,6 +171,75 @@ fn entries_of_a_playlist_from_the_network_name_streams_from_where_it_is() {
 }
 
 #[test]
+fn a_playlist_on_the_internet_names_nothing_here_nor_on_the_lan() {
+    let base = Url::parse("http://radio.example/lists/all.m3u").unwrap();
+    let base = Base::Url(&base);
+    for public in [
+        "https://cdn.example/live.aac",
+        "http://93.184.216.34/live",
+        "http://[2606:2800:220:1::1]/live",
+        "rtmp://8.8.8.8/live",
+        "rtsp://cams.example.org./one",
+    ] {
+        assert_eq!(resolve(public, &base), Some(stream(public)), "{public}");
+    }
+    for refused in [
+        "http://127.0.0.1/",
+        "http://localhost:8080/",
+        "http://api.localhost/",
+        "http://[::1]/",
+        "http://192.168.1.1/apply.cgi?enable=1",
+        "http://10.0.0.2/",
+        "http://172.16.0.1/",
+        "http://169.254.169.254/latest/meta-data",
+        "http://100.64.0.1/",
+        "http://0.0.0.0/",
+        "http://255.255.255.255/",
+        "http://[fe80::1]/",
+        "http://[fd00::1]/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://2130706433/",
+        "http://0x7f.1/",
+        "http://nas/music.mp3",
+        "http://printer.local/",
+        "rtmp://127.0.0.1/live",
+        "rtmp://127.1/live",
+        "rtsp://[::1]/cam",
+        "tcp://127.0.0.1:6379",
+        "tcp://radio.example:6379",
+        "udp://@:5000",
+        "udp://radio.example:5000",
+        "rtp://radio.example:5004",
+        "//192.168.1.1/a.mp3",
+    ] {
+        assert_eq!(resolve(refused, &base), None, "{refused}");
+    }
+}
+
+#[test]
+fn a_playlist_on_the_lan_or_here_names_streams_there() {
+    for at in [
+        "http://192.168.1.10/list.m3u",
+        "http://nas/list.m3u",
+        "http://[::1]:8096/list.m3u",
+    ] {
+        let base = Url::parse(at).unwrap();
+        let base = Base::Url(&base);
+        for named in [
+            "http://192.168.1.20/a.mp3",
+            "udp://239.0.0.1:1234",
+            "https://cdn.example/b.aac",
+        ] {
+            assert_eq!(
+                resolve(named, &base),
+                Some(stream(named)),
+                "{named} from {at}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_playlist_file_lists_its_files_folders_playlists_and_streams() {
     let dir = test_folder("playlist-file");
     let album = dir.join("album");

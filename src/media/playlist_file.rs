@@ -4,9 +4,10 @@
 
 use std::fs::File;
 use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
 
-use url::Url;
+use url::{Host, Url};
 
 use super::decoder;
 use super::source::{Source, media_in};
@@ -181,8 +182,19 @@ pub(crate) enum Base<'a> {
 /// URL, or a file by its path, whole or from `base`. `None` for an
 /// address Plays can't open, or a Windows path anywhere else; nor a file
 /// from a playlist from the network, which no one there may open or list
-/// here.
+/// here; nor, from one on the internet, what's on this computer or the
+/// LAN, or a port of its own to connect or listen on (`may_name`).
 pub(crate) fn resolve(entry: &str, base: &Base) -> Option<Source> {
+    let source = named(entry, base)?;
+    match (base, &source) {
+        (Base::Url(base), Source::Url(url)) if is_public(base) => may_name(url).then_some(source),
+        _ => Some(source),
+    }
+}
+
+/// What `entry`, from a playlist at `base`, names, as `resolve` has it,
+/// wherever that is.
+fn named(entry: &str, base: &Base) -> Option<Source> {
     let entry = entry.trim();
     if entry.contains("://") {
         if entry
@@ -205,6 +217,71 @@ pub(crate) fn resolve(entry: &str, base: &Base) -> Option<Source> {
         Base::Url(base) => {
             let joined = base.join(&entry.replace('\\', "/")).ok()?;
             Source::parse_url(joined.as_str()).ok()
+        }
+    }
+}
+
+/// Whether a playlist on the internet may name the stream at `url`: one
+/// on the internet too, by a scheme that asks a server for it, not raw
+/// TCP or UDP, which would have Plays send what it's told to a port, or
+/// listen on one. Its host is taken as written: a name the LAN's DNS
+/// gives a LAN address, or an HTTP redirect, can still take FFmpeg there.
+fn may_name(url: &str) -> bool {
+    Url::parse(url)
+        .is_ok_and(|url| !matches!(url.scheme(), "tcp" | "udp" | "rtp") && is_public(&url))
+}
+
+/// Whether `url`'s host is on the internet, as its name or address says:
+/// not this computer, nor the LAN by an address of its own, a name of one
+/// word, or one under `.local`.
+fn is_public(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(ip)) => is_public_v4(ip),
+        Some(Host::Ipv6(ip)) => is_public_v6(ip),
+        // An address in a URL whose scheme the `url` crate keeps the host
+        // of as written, as `rtmp://127.0.0.1/`.
+        Some(Host::Domain(name)) => match name.parse::<IpAddr>() {
+            Ok(IpAddr::V4(ip)) => is_public_v4(ip),
+            Ok(IpAddr::V6(ip)) => is_public_v6(ip),
+            Err(_) => is_public_name(name),
+        },
+        None => false,
+    }
+}
+
+/// Whether `name` is a host on the internet's: of a domain, not under
+/// `localhost` or `.local`, and with no number for its last label, as
+/// `2130706433` or `127.1` would be read as an address.
+fn is_public_name(name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    let Some((_, last)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let number = last.starts_with("0x") || last.bytes().all(|byte| byte.is_ascii_digit());
+    let local = ["localhost", "local"].contains(&last);
+    !(number || local)
+}
+
+fn is_public_v4(ip: Ipv4Addr) -> bool {
+    let [first, second, ..] = ip.octets();
+    // 100.64.0.0/10, a carrier's own network.
+    let shared = first == 100 && second & 0xC0 == 64;
+    !(ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || shared)
+}
+
+fn is_public_v6(ip: Ipv6Addr) -> bool {
+    match ip.to_ipv4_mapped() {
+        Some(ip) => is_public_v4(ip),
+        None => {
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local())
         }
     }
 }
