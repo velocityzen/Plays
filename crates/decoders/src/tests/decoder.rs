@@ -295,7 +295,10 @@ fn where_the_gpu_declines_a_stream_it_says_its_in_software_and_goes_on_there_on_
     times.sort_unstable();
     assert_eq!(shown, times, "every frame, in turn: the one held too");
     if on_gpu.iter().all(|&gpu| gpu) {
-        // This GPU decodes it.
+        skipped::skip(
+            skipped::Need::Fallback,
+            "this GPU decodes H.264 8192 pixels wide, declining none of it",
+        );
         return;
     }
     assert!(!on_gpu[0], "declined from the first");
@@ -334,7 +337,10 @@ fn where_the_gpu_declines_a_stream_whose_keyframes_never_close_off_those_before_
     }
     let frames = decoded(&mut decoder, &packets, true);
     if frames.iter().all(is_hardware_frame) {
-        // This GPU decodes it.
+        skipped::skip(
+            skipped::Need::Fallback,
+            "this GPU decodes MPEG-2, declining none of it",
+        );
         return;
     }
     assert_eq!(pts(frames), wanted, "every frame, as in software");

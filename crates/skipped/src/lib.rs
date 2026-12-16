@@ -20,6 +20,10 @@ pub enum Need {
     Fonts,
     /// A GPU, as one that imports DMA-BUFs' images.
     Gpu,
+    /// A GPU that declines a stream it can't decode, so that the decoder
+    /// goes on in software, as VideoToolbox declines MPEG-2 and H.264
+    /// wider than 4096 pixels.
+    Fallback,
     /// A Wayland compositor, with what a test drives it by.
     Wayland,
     /// A shell to ask, as fish, Nushell or zsh.
@@ -38,11 +42,12 @@ pub enum Need {
 
 impl Need {
     /// Every need, in order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Assets,
         Self::Encoder,
         Self::Fonts,
         Self::Gpu,
+        Self::Fallback,
         Self::Wayland,
         Self::Shell,
         Self::Unprivileged,
@@ -58,6 +63,7 @@ impl Need {
             Self::Encoder => "encoder",
             Self::Fonts => "fonts",
             Self::Gpu => "gpu",
+            Self::Fallback => "fallback",
             Self::Wayland => "wayland",
             Self::Shell => "shell",
             Self::Unprivileged => "unprivileged",

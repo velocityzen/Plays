@@ -39,11 +39,11 @@ PLAYS_SKIPPED=$(mktemp "${TMPDIR:-/tmp}/plays-skipped.XXXXXX")
 export PLAYS_SKIPPED
 trap 'rm -f "$PLAYS_SKIPPED"' EXIT
 # What they fail for lacking instead: what PLAYS_REQUIRE names, or, where
-# it's unset, on macOS what every Mac has, a hardware encoder, Metal, its
-# fonts, a user who isn't root and counts of the energy used, so a probe
-# that breaks fails them.
+# it's unset, on macOS what every Mac has, a hardware encoder, Metal,
+# VideoToolbox declining what it can't decode, its fonts, a user who isn't
+# root and counts of the energy used, so a probe that breaks fails them.
 if [ -z "${PLAYS_REQUIRE+set}" ] && [ "$(uname -s)" = Darwin ]; then
-    export PLAYS_REQUIRE=encoder,gpu,fonts,unprivileged,energy
+    export PLAYS_REQUIRE=encoder,gpu,fallback,fonts,unprivileged,energy
 fi
 echo "== requiring ${PLAYS_REQUIRE:-nothing} (PLAYS_REQUIRE)"
 check cargo test --workspace
