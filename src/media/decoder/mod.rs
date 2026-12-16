@@ -82,6 +82,7 @@ use open::{
     Looking, add_files, found, interrupt, look_for_files, media_info, media_start, open_audio,
     open_best_video, recorder, start_demuxer, start_subtitles, waits_for_files,
 };
+use shared::Idle;
 use video::VideoDecoder;
 
 /// How far ahead of the playhead a subtitle file is decoded.
@@ -722,6 +723,7 @@ fn decode_until_stopped(
 struct Rest {
     still: Option<Instant>,
     rested: Option<Instant>,
+    idle: Idle,
 }
 
 impl Rest {
@@ -732,6 +734,7 @@ impl Rest {
     /// decodes again from then on.
     fn note(&mut self, busy: bool, decoders: &mut Decoders, demuxer: &Demuxer, shared: &Shared) {
         let clock = shared.clock();
+        let idle = !busy && !clock.is_running();
         let busy = busy || !decoders.may_rest() || clock.is_running();
         // Waking it decodes on to the frame queued last, those queued
         // playing meanwhile: however long, decoded to the end.
@@ -751,6 +754,11 @@ impl Rest {
             && shared.rested_long(since, now)
         {
             self.rested = None;
+            shared.place().close();
+        }
+        // Where it doesn't rest, they go all the same once it's been paused
+        // with nothing to do as long.
+        if shared.idle_long(&mut self.idle, idle, now) {
             shared.place().close();
         }
     }

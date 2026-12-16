@@ -37,6 +37,10 @@ use super::source::Source;
 /// How many bytes of frames a player keeps: some 170 frames of 1080p, 40
 /// of 4K, 20 of 4K HDR.
 pub const CACHE_BYTES: usize = 512 << 20;
+/// How many bytes of frames all caches keep together in a test: as much as
+/// its caches would keep alone, whatever the machine it runs on has.
+#[cfg(test)]
+const TEST_BUDGET: usize = 64 * CACHE_BYTES;
 /// The longest a frame shows, in seconds, as far back as one is looked
 /// for from a time it may show at.
 const LONGEST_FRAME: f64 = 1.0;
@@ -189,6 +193,10 @@ pub struct FrameCache {
     taken: AtomicU64,
     /// Whether it's open, taking frames, to tell without waiting.
     takes: AtomicBool,
+    /// When its players were drawn last, by the count of draws (`DRAWS`).
+    drawn: AtomicU64,
+    /// Whether it keeps less than it wants, its files over their budget.
+    short: AtomicBool,
 }
 
 /// A time to order frames by.
@@ -341,6 +349,8 @@ impl FrameCache {
             #[cfg(test)]
             taken: AtomicU64::new(0),
             takes: AtomicBool::new(false),
+            drawn: AtomicU64::new(0),
+            short: AtomicBool::new(false),
         }
     }
 
@@ -352,6 +362,30 @@ impl FrameCache {
     /// Whether it takes frames now: it's open for some taker.
     pub fn takes(&self) -> bool {
         self.takes.load(Atomic::Relaxed)
+    }
+
+    /// Note that a player of it was drawn now: over their budget, the
+    /// caches of players drawn latest keep most.
+    pub fn drawn_now(&self) {
+        let draw = DRAWS.fetch_add(1, Atomic::Relaxed) + 1;
+        self.drawn.store(draw, Atomic::Relaxed);
+    }
+
+    /// Whether it keeps less than it wants, its files over their budget.
+    pub fn is_short(&self) -> bool {
+        self.short.load(Atomic::Relaxed)
+    }
+
+    /// What it wants of its files' budget, growing with its players as
+    /// `growth` says.
+    fn want(&self, growth: Growth) -> Want {
+        let kept = self.lock();
+        Want {
+            bytes: growth.bound(self.players.load(Atomic::Relaxed)),
+            takes: !kept.takers.is_empty(),
+            playing: kept.takers.values().any(|t| t.playing.is_some()),
+            drawn: self.drawn.load(Atomic::Relaxed),
+        }
     }
 
     /// Take frames made as `made` from now on, for the one taker of a
@@ -1167,6 +1201,11 @@ pub struct Files {
 struct FilesState {
     sharing: Sharing,
     caches: HashMap<String, (Weak<FrameCache>, usize)>,
+    /// The caches of players of no file, or of one not shared.
+    apart: Vec<Weak<FrameCache>>,
+    /// How many bytes of frames they keep together, under no pressure.
+    budget: usize,
+    pressure: Pressure,
 }
 
 /// The app's.
@@ -1190,6 +1229,102 @@ fn files() -> &'static Files {
 /// Tells takers apart; 0 is a cache's own one taker.
 static TAKERS: AtomicU64 = AtomicU64::new(1);
 
+/// How many times players were drawn, all together: when a cache's was
+/// drawn last, by this count.
+static DRAWS: AtomicU64 = AtomicU64::new(0);
+
+/// How many bytes of frames all caches keep together, on a machine with
+/// `memory` bytes of it: a quarter, and never less than one player's.
+pub fn budget_of(memory: usize) -> usize {
+    (memory / 4).max(CACHE_BYTES)
+}
+
+/// How many bytes of memory the machine has, as the system says.
+pub fn machine_memory() -> usize {
+    // SAFETY: plain questions of the system.
+    let (pages, size) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    let count = |n: libc::c_long| usize::try_from(n).unwrap_or(0);
+    count(pages).saturating_mul(count(size))
+}
+
+/// How much the system wants its memory back, as it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressure {
+    Normal,
+    Warning,
+    Critical,
+}
+
+impl Pressure {
+    /// How much of `budget` the caches keep under it: half at a warning, a
+    /// quarter once it's critical.
+    pub fn part(self, budget: usize) -> usize {
+        match self {
+            Pressure::Normal => budget,
+            Pressure::Warning => budget / 2,
+            Pressure::Critical => budget / 4,
+        }
+    }
+}
+
+/// Have the app's caches keep as much as the system's `pressure` lets
+/// them.
+pub fn pressure(pressure: Pressure) {
+    files().set_pressure(pressure);
+}
+
+/// Have the caches this thread's players join keep `budget` bytes of
+/// frames in all, for tests.
+#[cfg(test)]
+pub fn set_budget(budget: usize) {
+    files().state.lock().budget = budget;
+    files().balance();
+}
+
+/// What a cache wants of the budget: the bound its players would have it
+/// keep alone; whether it takes frames for any of them, and plays for any;
+/// and when it was drawn last, by the count of draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Want {
+    pub bytes: usize,
+    pub takes: bool,
+    pub playing: bool,
+    pub drawn: u64,
+}
+
+impl Want {
+    /// How much it's wanted: one that takes frames more than one that
+    /// doesn't, and of those one playing first, then one drawn later.
+    fn rank(self) -> (bool, bool, u64) {
+        (self.takes, self.playing, self.drawn)
+    }
+}
+
+/// The bounds of the caches that `wants`, keeping `budget` bytes in all:
+/// each the bound it wants where they fit, else as much as it wants, those
+/// wanted most first, while the budget lasts. Of those wanted alike, the
+/// first first.
+pub fn share(budget: usize, wants: &[Want]) -> Vec<usize> {
+    let all = (wants.iter()).fold(0usize, |all, want| all.saturating_add(want.bytes));
+    if all <= budget {
+        return wants.iter().map(|want| want.bytes).collect();
+    }
+    let mut order: Vec<usize> = (0..wants.len()).collect();
+    order.sort_by_key(|&at| Reverse(wants[at].rank()));
+    let mut bounds = vec![0; wants.len()];
+    let mut left = budget;
+    for at in order {
+        bounds[at] = wants[at].bytes.min(left);
+        left -= bounds[at];
+    }
+    bounds
+}
+
 /// Share players' caches as `sharing` says, for those this thread joins
 /// from now on.
 #[cfg(all(test, target_os = "macos"))]
@@ -1202,7 +1337,10 @@ pub fn set_sharing(sharing: Sharing) {
 pub struct Joined {
     pub cache: Arc<FrameCache>,
     pub taker: u64,
-    file: Option<(&'static Files, String)>,
+    /// The files whose budget it keeps within, if it does, and the file
+    /// it's the cache of, if it's shared.
+    files: Option<&'static Files>,
+    file: Option<String>,
 }
 
 /// Join the cache of the file `file` names, of the app's files.
@@ -1285,6 +1423,7 @@ impl Place {
             seat: parking_lot::Mutex::new(Seat::Joined(Joined {
                 cache,
                 taker,
+                files: None,
                 file: None,
             })),
             closed: AtomicBool::new(false),
@@ -1312,6 +1451,9 @@ impl Place {
             }
             *seat = Seat::Joined(joined);
             drop(seat);
+            if takes.is_some() {
+                self.files.balance();
+            }
             #[cfg(test)]
             crate::testing::changed();
             return;
@@ -1340,6 +1482,12 @@ impl Place {
     /// Who it takes frames as, in its cache.
     pub fn taker(&self) -> u64 {
         self.taker
+    }
+
+    /// Bound the caches of its files by their budget again, as its player
+    /// is now wanted more, or less.
+    pub fn balance(&self) {
+        self.files.balance();
     }
 
     /// Have its cache let go of its frames, and take none for it till its
@@ -1447,14 +1595,58 @@ pub(crate) mod held {
 }
 
 impl Files {
-    /// None yet, shared as `sharing` says.
+    /// None yet, shared as `sharing` says, within the machine's budget.
     pub fn new(sharing: Sharing) -> Self {
+        #[cfg(not(test))]
+        let budget = budget_of(machine_memory());
+        #[cfg(test)]
+        let budget = TEST_BUDGET;
+        Self::with_budget(sharing, budget)
+    }
+
+    /// None yet, shared as `sharing` says, keeping `budget` bytes of
+    /// frames in all.
+    pub fn with_budget(sharing: Sharing, budget: usize) -> Self {
         Self {
             state: parking_lot::Mutex::new(FilesState {
                 sharing,
                 caches: HashMap::new(),
+                apart: Vec::new(),
+                budget,
+                pressure: Pressure::Normal,
             }),
         }
+    }
+
+    /// Bound each cache players are joined to within the budget, as the
+    /// system's pressure leaves it: each as it would be alone, where they
+    /// fit; else those wanted least keep least (`share`).
+    pub fn balance(&self) {
+        let caches = {
+            let mut state = self.state.lock();
+            state.apart.retain(|cache| cache.strong_count() > 0);
+            let caches: Vec<Arc<FrameCache>> = (state.caches.values())
+                .map(|(cache, _)| cache)
+                .chain(&state.apart)
+                .filter_map(Weak::upgrade)
+                .collect();
+            let growth = state.sharing.growth;
+            let wants: Vec<Want> = caches.iter().map(|cache| cache.want(growth)).collect();
+            let bounds = share(state.pressure.part(state.budget), &wants);
+            for ((cache, want), bound) in caches.iter().zip(&wants).zip(bounds) {
+                cache.short.store(bound < want.bytes, Atomic::Relaxed);
+                cache.set_bound(bound);
+            }
+            caches
+        };
+        // The last of one let go of outside the lock, with its frames.
+        drop(caches);
+    }
+
+    /// Have its caches keep as much as the system's `pressure` lets them.
+    pub fn set_pressure(&self, pressure: Pressure) {
+        self.state.lock().pressure = pressure;
+        self.balance();
     }
 
     /// Join the cache of the file `file` names, made for the first to
@@ -1467,12 +1659,22 @@ impl Files {
 
     /// As `join`, as `taker`.
     fn join_as(&'static self, file: Option<String>, taker: u64) -> Joined {
+        let joined = self.seat(file, taker);
+        self.balance();
+        joined
+    }
+
+    /// As `join_as`, its bound as yet as it was made.
+    fn seat(&'static self, file: Option<String>, taker: u64) -> Joined {
         let mut state = self.state.lock();
         let sharing = state.sharing;
         let Some(file) = file.filter(|_| sharing.shared) else {
+            let cache = Arc::new(FrameCache::new(CACHE_BYTES));
+            state.apart.push(Arc::downgrade(&cache));
             return Joined {
-                cache: Arc::new(FrameCache::new(CACHE_BYTES)),
+                cache,
                 taker,
+                files: Some(self),
                 file: None,
             };
         };
@@ -1487,11 +1689,11 @@ impl Files {
         *weak = Arc::downgrade(&cache);
         *players += 1;
         cache.players.store(*players, Atomic::Relaxed);
-        cache.set_bound(sharing.growth.bound(*players));
         Joined {
             cache,
             taker,
-            file: Some((self, file)),
+            files: Some(self),
+            file: Some(file),
         }
     }
 
@@ -1505,20 +1707,20 @@ impl Files {
 impl Drop for Joined {
     fn drop(&mut self) {
         self.cache.close_for(self.taker);
-        let Some((files, file)) = self.file.take() else {
+        let Some(files) = self.files else {
             return;
         };
-        let mut state = files.state.lock();
-        let growth = state.sharing.growth;
-        if let Some((_, players)) = state.caches.get_mut(&file) {
-            *players = players.saturating_sub(1);
-            self.cache.players.store((*players).max(1), Atomic::Relaxed);
-            if *players == 0 {
-                state.caches.remove(&file);
-            } else {
-                self.cache.set_bound(growth.bound(*players));
+        if let Some(file) = self.file.take() {
+            let mut state = files.state.lock();
+            if let Some((_, players)) = state.caches.get_mut(&file) {
+                *players = players.saturating_sub(1);
+                self.cache.players.store((*players).max(1), Atomic::Relaxed);
+                if *players == 0 {
+                    state.caches.remove(&file);
+                }
             }
         }
+        files.balance();
     }
 }
 

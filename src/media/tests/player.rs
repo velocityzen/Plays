@@ -3989,3 +3989,59 @@ fn a_tick_that_changes_nothing_it_tells_its_cache_doesnt_lock_it() {
         assert_eq!(keeps(&cache), autoplay, "then playing: {}", !autoplay);
     }
 }
+
+/// Kept awake, as while its block casts, or where waking would be slow, it
+/// never rests: the frames kept go all the same once it's been paused with
+/// nothing to do as long as resting and then those going would take. Its
+/// next tick has its cache take them again.
+#[test]
+fn kept_awake_its_frames_kept_go_once_paused_as_long_as_resting_would_take() {
+    let mixer = Mixer::patient(48_000);
+    let path = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(path), Some(mixer), stepped(false, false));
+    let pictures = Duration::from_millis(300);
+    player.shared.rest_after(REST, pictures);
+    player.stay_awake(true);
+    shown_till_landed(&mut player);
+    player.seek(1.5);
+    shown_till_landed(&mut player);
+    let cache = player.shared.joined();
+    assert!(!cache.is_empty(), "kept while paused");
+    assert!(!rests_after(&mut player, REST + pictures - STEP), "rested");
+    assert!(!cache.is_empty(), "let go of early");
+    assert!(!rests_after(&mut player, STEP), "rested");
+    assert!(cache.is_empty(), "{} kept", cache.len());
+    player.tick();
+    assert_eq!(cache.taker(player.shared.taker()), Some(None), "taken");
+    // Paused that long again, with nothing kept since, they go once.
+    assert!(!rests_after(&mut player, REST + pictures));
+    player.seek(0.5);
+    shown_till_landed(&mut player);
+    assert!(!cache.is_empty(), "kept after a seek");
+}
+
+/// Over the budget all caches keep together, the cache of the player
+/// drawn latest keeps its frames, and that of one drawn before lets them
+/// go. That one keeps them again once it seeks, drawn latest then.
+#[test]
+fn over_the_budget_the_cache_of_the_player_drawn_latest_keeps_its_frames() {
+    frame_cache::set_budget(frame_cache::CACHE_BYTES);
+    let clip = crate::testing::fixture("clip.mp4");
+    let other = made::in_own_folder(&clip, "drawn-later", &[] as &[(&str, &[u8])]);
+    let mut early = Player::open(Source::File(clip), None, stepped(false, false));
+    let early_cache = joined(&mut early);
+    shown_till_landed(&mut early);
+    assert!(!early_cache.is_empty(), "kept alone");
+    let mut late = Player::open(Source::File(other), None, stepped(false, false));
+    let late_cache = joined(&mut late);
+    shown_till_landed(&mut late);
+    assert!(!Arc::ptr_eq(&early_cache, &late_cache), "another file's");
+    assert_eq!(late_cache.usage().1, frame_cache::CACHE_BYTES);
+    assert!(!late_cache.is_empty(), "kept");
+    assert_eq!(early_cache.usage(), (0, 0), "drawn before");
+    early.seek(1.0);
+    shown_till_landed(&mut early);
+    assert_eq!(early_cache.usage().1, frame_cache::CACHE_BYTES);
+    assert!(!early_cache.is_empty(), "kept after its seek");
+    assert_eq!(late_cache.usage(), (0, 0), "drawn before then");
+}

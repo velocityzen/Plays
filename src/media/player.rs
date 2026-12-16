@@ -119,6 +119,9 @@ pub struct Player {
     told_takes: Option<Option<Made>>,
     /// What it last had its prefetch fill the cache around.
     told_around: Option<Around>,
+    /// The seek it last had its cache's files balanced for, as it kept
+    /// less than it wanted.
+    balanced_for: u64,
     /// Pictures of its frames for where the pointer is along the seek
     /// bar, while they're on: a file's alone, as a stream isn't read
     /// twice.
@@ -368,6 +371,7 @@ impl Player {
             told_playing: None,
             told_takes: None,
             told_around: None,
+            balanced_for: 0,
             preview,
             stats: Stats::new(name, opened),
             recent: Recent::default(),
@@ -949,14 +953,17 @@ impl Player {
             self.shared.place().take_once_joined(made);
             return;
         };
+        cache.drawn_now();
         // Told only what changed: each tick of each block tells it.
         if self.shared.place().was_closed() {
             (self.told_takes, self.told_playing) = (None, None);
         }
         let taker = self.shared.taker();
         let takes = self.keeps_frames().then(|| self.made());
+        let mut told = false;
         if self.told_takes != Some(takes) {
             self.told_takes = Some(takes);
+            told = true;
             match takes {
                 Some(made) => cache.open_for(taker, made),
                 None => cache.close_for(taker),
@@ -966,11 +973,20 @@ impl Player {
             let playing = self.playing.then(|| (self.speed, self.shared.serial()));
             if playing != self.told_playing {
                 self.told_playing = playing;
+                told = true;
                 cache.play_for(taker, playing.map(|(speed, _)| speed), self.position());
             }
         } else {
             self.told_playing = None;
             self.prefetch_around(None);
+        }
+        // Over their budget, the caches of players wanted more now keep
+        // more: of one playing, or one keeping less than it wants that
+        // seeks, as it's drawn later than those that don't.
+        let seek = self.shared.serial();
+        if told || (cache.is_short() && self.balanced_for != seek) {
+            self.balanced_for = seek;
+            self.shared.place().balance();
         }
     }
 

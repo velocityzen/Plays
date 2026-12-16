@@ -247,6 +247,17 @@ pub struct Shared {
     followed: AtomicU64,
 }
 
+/// How a paused player's decoder that doesn't rest has been: busy, paused
+/// with nothing to do since a time, or that long already, its frames kept
+/// let go of.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Idle {
+    #[default]
+    Busy,
+    Since(Instant),
+    LetGo,
+}
+
 /// How many of the refreshes its frames were drawn for lately it knows the
 /// length of.
 #[cfg(any(target_os = "macos", test))]
@@ -686,6 +697,31 @@ impl Shared {
         }
         *still = None;
         rest.resting = true;
+        true
+    }
+
+    /// Whether it's been paused with nothing to do, `idle`, by `now` as
+    /// long as resting and then the frames kept going take, where it
+    /// doesn't rest, as where waking would be slow or its block casts:
+    /// once, till it's busy again. `since` is how it's been.
+    pub(super) fn idle_long(&self, since: &mut Idle, idle: bool, now: Instant) -> bool {
+        let rest = self.rest.lock();
+        if !idle || rest.resting {
+            *since = Idle::Busy;
+            return false;
+        }
+        let from = match *since {
+            Idle::LetGo => return false,
+            Idle::Since(from) => from,
+            Idle::Busy => {
+                *since = Idle::Since(now);
+                now
+            }
+        };
+        if now.saturating_duration_since(from) < rest.after.saturating_add(rest.pictures_after) {
+            return false;
+        }
+        *since = Idle::LetGo;
         true
     }
 

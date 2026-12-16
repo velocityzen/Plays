@@ -20,6 +20,7 @@ pub mod picking;
 pub mod picture;
 pub mod player;
 pub mod playlist_file;
+pub mod pressure;
 pub mod probe;
 pub mod raw;
 #[cfg(test)]

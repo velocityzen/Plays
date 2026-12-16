@@ -847,3 +847,103 @@ fn a_picture_let_go_of_is_dropped_once_the_lock_is() {
     }
     assert!(image.upgrade().is_none(), "dropped once it's let go of");
 }
+
+/// Files of their own keeping `budget` bytes of frames in all.
+fn budgeted(budget: usize) -> &'static Files {
+    Box::leak(Box::new(Files::with_budget(Sharing::SHARED, budget)))
+}
+
+/// `n` caches of their own, of `files`, each taking frames for its one
+/// player, drawn one after another.
+fn taking(files: &'static Files, n: usize) -> Vec<Joined> {
+    let joined: Vec<Joined> = (0..n).map(|_| files.join(None)).collect();
+    for one in &joined {
+        one.cache.open_for(one.taker, made(0));
+        one.cache.drawn_now();
+    }
+    files.balance();
+    joined
+}
+
+/// The bound of each of `caches`.
+fn bounds(caches: &[Joined]) -> Vec<usize> {
+    caches.iter().map(|one| one.cache.usage().1).collect()
+}
+
+#[test]
+fn caches_within_their_budget_keep_as_much_as_they_would_alone() {
+    let caches = taking(budgeted(3 * CACHE_BYTES), 3);
+    assert_eq!(bounds(&caches), [CACHE_BYTES; 3]);
+    assert!(caches.iter().all(|one| !one.cache.is_short()));
+}
+
+/// Over their budget, a cache playing keeps its whole bound, then those
+/// drawn latest; one drawn earliest keeps none, and lets go of its frames.
+/// Drawn later, it keeps more. One let go of leaves its share to those
+/// left.
+#[test]
+fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
+    let files = budgeted(2 * CACHE_BYTES);
+    let caches = taking(files, 3);
+    let [playing, early, late] = &caches[..] else {
+        unreachable!("three");
+    };
+    assert_eq!(
+        bounds(&caches),
+        [0, CACHE_BYTES, CACHE_BYTES],
+        "drawn first"
+    );
+    let frame = decoded(0.0, None, 64);
+    assert!(
+        early
+            .cache
+            .keep(made(0), frame, keeper_at(early.taker, 1, 0.0))
+    );
+    playing.cache.play_for(playing.taker, Some(1.0), 0.0);
+    files.balance();
+    assert_eq!(bounds(&caches), [CACHE_BYTES, 0, CACHE_BYTES]);
+    assert_eq!(early.cache.usage().0, 0, "its frames let go of");
+    assert!(early.cache.is_short() && !late.cache.is_short());
+    early.cache.drawn_now();
+    files.balance();
+    assert_eq!(
+        bounds(&caches),
+        [CACHE_BYTES, CACHE_BYTES, 0],
+        "drawn again"
+    );
+    // One that takes no frames keeps least.
+    early.cache.close_for(early.taker);
+    files.balance();
+    assert_eq!(
+        bounds(&caches),
+        [CACHE_BYTES, 0, CACHE_BYTES],
+        "taking none"
+    );
+    let mut caches = caches;
+    drop(caches.remove(0));
+    assert_eq!(bounds(&caches), [CACHE_BYTES; 2], "one let go of");
+}
+
+/// Under memory pressure caches keep less: half the budget at a warning,
+/// a quarter once it's critical, those drawn latest keeping theirs; and as
+/// much as before once it's over.
+#[test]
+fn memory_pressure_shrinks_the_caches_till_its_over() {
+    let files = budgeted(4 * CACHE_BYTES);
+    let caches = taking(files, 4);
+    assert_eq!(bounds(&caches), [CACHE_BYTES; 4]);
+    files.set_pressure(Pressure::Warning);
+    assert_eq!(bounds(&caches), [0, 0, CACHE_BYTES, CACHE_BYTES]);
+    files.set_pressure(Pressure::Critical);
+    assert_eq!(bounds(&caches), [0, 0, 0, CACHE_BYTES]);
+    files.set_pressure(Pressure::Normal);
+    assert_eq!(bounds(&caches), [CACHE_BYTES; 4], "over");
+}
+
+#[test]
+fn the_budget_is_a_quarter_of_the_machines_memory_and_never_less_than_one_players() {
+    assert_eq!(budget_of(16 << 30), 4 << 30);
+    assert_eq!(budget_of(1 << 30), CACHE_BYTES);
+    assert_eq!(budget_of(0), CACHE_BYTES, "none known");
+    assert!(machine_memory() >= 1 << 30, "{}", machine_memory());
+}

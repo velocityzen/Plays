@@ -218,3 +218,51 @@ fn room_is_made_by_letting_go_of_the_frames_wanted_least(tc: TestCase) {
         assert_eq!(kept.playing, playing);
     }
 }
+
+/// Caches share their budget: each keeps the bound it wants, where they
+/// fit; else they keep the whole budget, none more than it wants, and one
+/// keeps less than it wants only where each wanted less keeps none.
+#[hegel::test]
+fn caches_share_their_budget_those_wanted_least_keeping_least(tc: TestCase) {
+    let wants: Vec<Want> = tc
+        .draw(
+            gs::vecs(gs::tuples!(
+                gs::integers::<usize>().max_value(8),
+                gs::booleans(),
+                gs::booleans(),
+                gs::integers::<u64>().max_value(6),
+            ))
+            .max_size(12),
+        )
+        .into_iter()
+        .map(|(bytes, takes, playing, drawn)| Want {
+            bytes: bytes * 1000,
+            takes,
+            playing,
+            drawn,
+        })
+        .collect();
+    let budget = tc.draw(gs::integers::<usize>().max_value(60_000));
+    let bounds = share(budget, &wants);
+    let all: usize = wants.iter().map(|want| want.bytes).sum();
+    if all <= budget {
+        let alone: Vec<usize> = wants.iter().map(|want| want.bytes).collect();
+        assert_eq!(bounds, alone);
+        return;
+    }
+    assert_eq!(bounds.iter().sum::<usize>(), budget, "all of it kept");
+    for (at, (want, &bound)) in wants.iter().zip(&bounds).enumerate() {
+        assert!(bound <= want.bytes, "{bound} of {want:?}");
+        if bound == want.bytes {
+            continue;
+        }
+        for (other, (less, &kept)) in wants.iter().zip(&bounds).enumerate() {
+            let wanted_less =
+                less.rank() < want.rank() || (less.rank() == want.rank() && other > at);
+            assert!(
+                !wanted_less || kept == 0,
+                "{less:?} keeps {kept}, {want:?} {bound}"
+            );
+        }
+    }
+}
