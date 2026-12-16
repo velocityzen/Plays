@@ -5,6 +5,7 @@
 //!   taken where it decodes on the GPU and FFmpeg's pick doesn't
 //!   (`instead_of`)
 //! - a frame on the GPU copied back to memory (`download`)
+//! - which codecs the GPU decodes, as the system says (`hardware_decodes`)
 //! - a decoder opened on the GPU where it can, else in software, and one
 //!   from a pool (`open`, `open_pooled`)
 //! - a decoder from the pool that goes on in software where the GPU keeps
@@ -147,6 +148,17 @@ pub fn instead_of(default: &Codec) -> Option<Codec> {
         KINDS.iter().any(|&kind| {
             supports(codec, kind) && decodes(codec.id(), kind) && device(kind).is_some()
         })
+    })
+}
+
+/// Whether this machine's GPU decodes `id`, as its system says before
+/// anything is decoded: VideoToolbox on macOS, VA-API's profiles on Linux
+/// (CUDA and VDPAU say nothing). Only where a decoder FFmpeg has for it
+/// decodes there.
+pub fn hardware_decodes(id: codec::Id) -> bool {
+    KINDS.iter().any(|&kind| {
+        decoders(id).any(|codec| supports(&codec, kind))
+            && device(kind).is_some_and(|device| os::says_decodes(id, kind, device))
     })
 }
 

@@ -1,3 +1,5 @@
+use std::ffi::c_void;
+
 use gpui::{App, Bounds, Pixels, Point, Window, px};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -58,6 +60,39 @@ pub fn names() -> Vec<(u32, String)> {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGDisplayIsBuiltin(screen: u32) -> u32;
+    fn CGDisplayCopyDisplayMode(screen: u32) -> *mut c_void;
+    fn CGDisplayModeGetPixelWidth(mode: *mut c_void) -> usize;
+    fn CGDisplayModeGetPixelHeight(mode: *mut c_void) -> usize;
+    fn CGDisplayModeRelease(mode: *mut c_void);
+}
+
+/// The pixels across and down that screen `id` shows now, as macOS says,
+/// asked on the main thread only, as `names` is.
+pub fn pixels(id: u32) -> Option<(u32, u32)> {
+    MainThreadMarker::new()?;
+    // SAFETY: Core Graphics answers for any id, null for one of no
+    // screen; the mode copied is let go of once read.
+    unsafe {
+        let mode = CGDisplayCopyDisplayMode(id);
+        if mode.is_null() {
+            return None;
+        }
+        let pixels = (
+            CGDisplayModeGetPixelWidth(mode),
+            CGDisplayModeGetPixelHeight(mode),
+        );
+        CGDisplayModeRelease(mode);
+        Some((u32::try_from(pixels.0).ok()?, u32::try_from(pixels.1).ok()?))
+    }
+}
+
+/// Whether screen `id` shows HDR: it can show more than SDR's white (its
+/// potential EDR headroom), as an XDR screen can, or an HDR one where it
+/// is set to.
+pub fn shows_hdr(id: u32) -> bool {
+    screen(id).is_some_and(|screen| {
+        screen.maximumPotentialExtendedDynamicRangeColorComponentValue() > 1.0
+    })
 }
 
 /// Whether screen `id` is the Mac's own, asked on the main thread only,

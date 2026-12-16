@@ -17,6 +17,10 @@ ffmpeg-safe = { workspace = true }
 log = { workspace = true }
 parking_lot = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# VA-API's profiles, looked up in libva as FFmpeg loaded it.
+libc = { workspace = true }
+
 [build-dependencies]
 ffmpeg-link = { workspace = true }
 

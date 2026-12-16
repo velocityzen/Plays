@@ -18,33 +18,53 @@ use crate::settings::Save;
 use crate::testing::{self, fixture, wait_until};
 
 /// What was advertised, in turn: `start <instance> <port>`, `rename
-/// <instance>`, `withdraw`.
+/// <instance>`, `withdraw`; and what each TXT record said it can do, as
+/// it started and as it said it again.
 #[derive(Clone, Default)]
-pub(super) struct Adverts(Rc<RefCell<Vec<String>>>);
+pub(super) struct Adverts(Rc<RefCell<Vec<String>>>, Rc<RefCell<Vec<Capabilities>>>);
 
 impl Adverts {
     fn said(&self) -> Vec<String> {
         self.0.borrow().clone()
     }
 
+    fn told(&self) -> Vec<Capabilities> {
+        self.1.borrow().clone()
+    }
+
     fn advertise(&self) -> Advertise {
-        let said = self.0.clone();
+        let Self(said, told) = self.clone();
         Rc::new(move |service, txt| {
             let id = txt.iter().find(|(key, _)| *key == "id").map(|(_, id)| *id);
             assert_eq!(service.kind, peers::SERVICE);
             assert_eq!(Some(service.host.as_str()), id.map(advert::host).as_deref());
             said.borrow_mut()
                 .push(format!("start {} {}", service.instance, service.port));
-            Ok(Box::new(Recorded(said.clone())))
+            told.borrow_mut().push(read(txt));
+            Ok(Box::new(Recorded(said.clone(), told.clone())))
         })
     }
 }
 
-struct Recorded(Rc<RefCell<Vec<String>>>);
+/// What a TXT record says it can do.
+fn read(txt: &[(&str, &str)]) -> Capabilities {
+    Capabilities::from_txt(|key| {
+        txt.iter()
+            .find(|(found, _)| *found == key)
+            .map(|(_, value)| *value)
+    })
+}
+
+struct Recorded(Rc<RefCell<Vec<String>>>, Rc<RefCell<Vec<Capabilities>>>);
 
 impl Advertised for Recorded {
     fn rename(&mut self, instance: &str) -> Result<(), AdvertError> {
         self.0.borrow_mut().push(format!("rename {instance}"));
+        Ok(())
+    }
+
+    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
+        self.1.borrow_mut().push(read(txt));
         Ok(())
     }
 }
@@ -223,6 +243,115 @@ fn nothing_is_advertised_or_listened_on_until_receiving_is_on(cx: &mut TestAppCo
 fn its_addresses_go_by_a_label_of_its_own() {
     assert_eq!(advert::host("0123456789abcdef"), "plays-01234567");
     assert_eq!(advert::host("abc"), "plays-abc");
+}
+
+fn screen(id: u32, across: f32, down: f32) -> screens::Screen {
+    screens::Screen {
+        id,
+        name: format!("Screen {id}"),
+        bounds: gpui::Bounds::new(
+            gpui::point(gpui::px(0.), gpui::px(0.)),
+            gpui::size(gpui::px(across), gpui::px(down)),
+        ),
+        built_in: false,
+    }
+}
+
+#[gpui::test]
+fn it_says_what_it_can_do_and_says_it_again_as_its_screens_change(cx: &mut TestAppContext) {
+    let (adverts, mut cx) = app(cx, false);
+    let small = vec![screen(1, 1920., 1080.)];
+    cx.update(|_, cx| screens::hooks::remember(small.clone(), cx));
+    turn(&mut cx, true);
+    let told = adverts.told();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].screen, Some((1920, 1080)));
+    assert_eq!(
+        told[0].decodes,
+        capabilities::hardware_decodes(),
+        "what its GPU decodes, as the system says"
+    );
+
+    let large = vec![screen(1, 1920., 1080.), screen(2, 3840., 2160.)];
+    cx.update(|_, cx| screens::hooks::remember(large.clone(), cx));
+    cx.run_until_parked();
+    let told = adverts.told();
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[1].screen, Some((3840, 2160)));
+    assert_eq!(told[1].decodes, told[0].decodes, "asked once");
+    // The same again: nothing new to say.
+    cx.update(|_, cx| screens::hooks::remember(large, cx));
+    cx.run_until_parked();
+    assert_eq!(adverts.told().len(), 2);
+
+    // Off, it says nothing as they change; on again, it says them.
+    turn(&mut cx, false);
+    cx.update(|_, cx| screens::hooks::remember(small, cx));
+    cx.run_until_parked();
+    assert_eq!(adverts.told().len(), 2);
+    turn(&mut cx, true);
+    let told = adverts.told();
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[2].screen, Some((1920, 1080)));
+}
+
+/// Opens the default output as six channels, and any other as two.
+fn open_any(
+    _: &mut crate::media::AudioOutput,
+    id: Option<&str>,
+    _: Box<dyn Fn(crate::media::output::DeviceEvent) + Send>,
+) -> Result<crate::media::output::Playing, crate::media::output::OpenError> {
+    Ok(crate::media::output::Playing {
+        id: id.map(str::to_owned),
+        name: id.unwrap_or("Speakers").into(),
+        rate: 48_000,
+        channels: if id.is_some() { 2 } else { 6 },
+    })
+}
+
+#[gpui::test]
+fn it_says_its_sounds_channels_again_as_its_sound_moves(cx: &mut TestAppContext) {
+    use crate::audio::{AudioEngine, Bluetooth, Devices, Local};
+    use crate::settings::AudioDevice;
+
+    let (adverts, mut cx) = app(cx, false);
+    cx.update(|_, cx| {
+        AudioEngine::start_with(
+            Devices {
+                local: Local {
+                    list: Vec::new,
+                    is_connected: |_| true,
+                    open: open_any,
+                    watch: drop,
+                },
+                bluetooth: Bluetooth::NONE,
+                speakers: None,
+            },
+            cx,
+        )
+    });
+    let channels = |cx: &mut TestAppContext| {
+        cx.update(|cx| match AudioEngine::route(cx) {
+            Some(crate::audio::Route::Device { playing, .. }) => Some(playing.channels),
+            _ => None,
+        })
+    };
+    wait_until(&mut cx, |cx| channels(cx) == Some(6));
+    turn(&mut cx, true);
+    assert_eq!(adverts.told()[0].channels, Some(6));
+
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.audio_output.device = Some(AudioDevice {
+                id: "desk".into(),
+                name: "Desk".into(),
+            })
+        })
+    });
+    wait_until(&mut cx, |cx| channels(cx) == Some(2));
+    cx.run_until_parked();
+    let told: Vec<_> = adverts.told().iter().map(|told| told.channels).collect();
+    assert_eq!(told, [Some(6), Some(2)], "said once, as it opened");
 }
 
 #[gpui::test]

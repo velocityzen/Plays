@@ -10,11 +10,18 @@ use network::mdns::{Advert, AdvertError, Service};
 pub trait Advertised {
     /// Shown as `instance` from now on.
     fn rename(&mut self, instance: &str) -> Result<(), AdvertError>;
+
+    /// Its TXT record `txt` from now on.
+    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError>;
 }
 
 impl Advertised for Advert {
     fn rename(&mut self, instance: &str) -> Result<(), AdvertError> {
         Advert::rename(self, instance)
+    }
+
+    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
+        Advert::set_txt(self, txt)
     }
 }
 
@@ -33,6 +40,10 @@ pub fn nowhere() -> Advertise {
     struct Nowhere;
     impl Advertised for Nowhere {
         fn rename(&mut self, _: &str) -> Result<(), AdvertError> {
+            Ok(())
+        }
+
+        fn set_txt(&mut self, _: &[(&str, &str)]) -> Result<(), AdvertError> {
             Ok(())
         }
     }

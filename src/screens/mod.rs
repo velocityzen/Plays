@@ -60,6 +60,24 @@ pub fn list(cx: &App) -> Vec<Screen> {
         .collect()
 }
 
+/// The pixels across and down that `screen` shows: as macOS says, else as
+/// gpui has its bounds.
+pub fn pixels(screen: &Screen) -> (u32, u32) {
+    os::pixels(screen.id).unwrap_or_else(|| {
+        let size = screen.bounds.size;
+        (
+            f32::from(size.width).round() as u32,
+            f32::from(size.height).round() as u32,
+        )
+    })
+}
+
+/// Whether `screen` shows HDR: as macOS says; never elsewhere, where Plays
+/// fits HDR to SDR.
+pub fn shows_hdr(screen: &Screen) -> bool {
+    os::shows_hdr(screen.id)
+}
+
 /// The screens connected when last looked (`watch`), as asking for them is
 /// too slow on X11 (a few round trips to the X server for each, and their
 /// EDIDs) to do for every frame drawn, or as often as Black out looks

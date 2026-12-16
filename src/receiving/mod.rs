@@ -2,23 +2,27 @@
 //! let them (`casting.receive`): this Plays listens, and advertises itself
 //! by the name Settings give it, or this computer's (`advert`). A sender
 //! it doesn't know pairs first with the PIN it shows (`PinView`); what it
-//! paired with is kept (`Kept`). What each sender casts plays in a window
+//! paired with is kept (`Kept`). Its advert says what it can do
+//! (`capabilities`), and says it again as its screens or its sound's
+//! device change. What each sender casts plays in a window
 //! of its own, which the sender drives (`ReceivedCast`). Turned off, it's
 //! found no more and every sender's connection ends, while the windows
 //! stay open.
 
 mod advert;
+mod capabilities;
 mod kept;
 mod pin_view;
 mod received;
 
+use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use futures::StreamExt;
 use gpui::{App, AppContext, Global, Task, WindowHandle};
 use network::mdns::Service;
-use peers::{Capabilities, Identity, Incoming};
+use peers::{Capabilities, Codec, Identity, Incoming};
 
 #[cfg(test)]
 pub use advert::nowhere;
@@ -27,7 +31,9 @@ pub use kept::Kept;
 pub use pin_view::PinView;
 pub use received::ReceivedCast;
 
+use crate::audio::{AudioEngine, Route};
 use crate::cast::computer;
+use crate::screens;
 use crate::settings::Settings;
 
 /// The version of Plays its advert says.
@@ -39,6 +45,8 @@ pub struct Receiving {
     state: State,
     /// The PIN window, while a sender pairs.
     pin: Option<WindowHandle<PinView>>,
+    /// The codecs its GPU decodes, once asked.
+    decodes: Option<BTreeSet<Codec>>,
 }
 
 impl Global for Receiving {}
@@ -60,6 +68,8 @@ struct On {
     advert: Option<Box<dyn Advertised>>,
     /// What it's advertised as.
     name: String,
+    /// What its advert says it can do.
+    told: Capabilities,
     /// Hears what the receiver hears, till it's let go of.
     _hearing: Task<()>,
 }
@@ -73,9 +83,13 @@ impl Receiving {
             advertise,
             state: State::Off,
             pin: None,
+            decodes: None,
         });
         Self::follow_settings(cx);
         cx.observe_global::<Settings>(Self::follow_settings)
+            .detach();
+        screens::on_change(cx, Self::capabilities_changed).detach();
+        cx.observe_global::<AudioEngine>(Self::capabilities_changed)
             .detach();
     }
 
@@ -100,19 +114,26 @@ impl Receiving {
         }
     }
 
-    /// Read its key, off the UI thread, then listen and advertise.
+    /// Read its key and ask what its GPU decodes, off the UI thread, then
+    /// listen and advertise.
     fn start(cx: &mut App) {
-        let kept = Arc::clone(&cx.global::<Self>().kept);
-        let identity = cx.background_spawn(async move { kept.identity() });
+        let receiving = cx.global::<Self>();
+        let (kept, asked) = (Arc::clone(&receiving.kept), receiving.decodes.clone());
+        let found = cx.background_spawn(async move {
+            let decodes = asked.unwrap_or_else(capabilities::hardware_decodes);
+            (kept.identity(), decodes)
+        });
         let starting = cx.spawn(async move |cx| {
-            let identity = identity.await;
-            cx.update(|cx| Self::started(identity, cx)).ok();
+            let (identity, decodes) = found.await;
+            cx.update(|cx| Self::started(identity, decodes, cx)).ok();
         });
         cx.global_mut::<Self>().state = State::Starting { _reading: starting };
     }
 
-    /// Listen as `identity`, and advertise it.
-    fn started(identity: Identity, cx: &mut App) {
+    /// Listen as `identity`, and advertise it, its GPU decoding `decodes`.
+    fn started(identity: Identity, decodes: BTreeSet<Codec>, cx: &mut App) {
+        let told = capabilities::now(&decodes, cx);
+        cx.global_mut::<Self>().decodes = Some(decodes);
         let senders = cx.global::<Self>().kept.senders();
         let at = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
         let (receiver, mut heard) = match peers::Receiver::start(identity, senders, at) {
@@ -130,12 +151,9 @@ impl Receiving {
             host: advert::host(receiver.id()),
             port: receiver.port(),
         };
-        let txt = peers::advert(receiver.id(), VERSION, &Capabilities::default());
-        let txt: Vec<(&str, &str)> = txt
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect();
-        let advert = (cx.global::<Self>().advertise)(service, &txt)
+        log::info!("receiving: as {name}, saying it can do {told:?}");
+        let txt = peers::advert(receiver.id(), VERSION, &told);
+        let advert = (cx.global::<Self>().advertise)(service, &pairs(&txt))
             .inspect_err(|err| log::error!("receiving: can't advertise it: {err}"))
             .ok();
         let hearing = cx.spawn(async move |cx| {
@@ -149,8 +167,36 @@ impl Receiving {
             receiver,
             advert,
             name,
+            told,
             _hearing: hearing,
         });
+    }
+
+    /// Say again what it can do, where that changed: a screen came, went
+    /// or changed, or its sound plays on another device, once that's open.
+    fn capabilities_changed(cx: &mut App) {
+        let Some(decodes) = &cx.global::<Self>().decodes else {
+            return;
+        };
+        if let Some(Route::Opening(_)) = AudioEngine::route(cx) {
+            return;
+        }
+        let now = capabilities::now(decodes, cx);
+        let State::On(on) = &mut cx.global_mut::<Self>().state else {
+            return;
+        };
+        if on.told == now {
+            return;
+        }
+        let txt = peers::advert(on.receiver.id(), VERSION, &now);
+        if let Some(advert) = &mut on.advert
+            && let Err(err) = advert.set_txt(&pairs(&txt))
+        {
+            log::warn!("receiving: can't say what it can do: {err}");
+            return;
+        }
+        log::info!("receiving: saying it can do {now:?}");
+        on.told = now;
     }
 
     /// Be found no more, and end every sender's connection; the windows of
@@ -221,6 +267,13 @@ impl Receiving {
     pub fn pin_window(cx: &App) -> Option<WindowHandle<PinView>> {
         cx.try_global::<Self>()?.pin
     }
+}
+
+/// `txt` as an advert takes it.
+fn pairs(txt: &[(String, String)]) -> Vec<(&str, &str)> {
+    txt.iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect()
 }
 
 /// What other Plays show this one as: `name` as Settings give it, else

@@ -84,6 +84,28 @@ fn a_frame_holds_room_for_a_gpu_frame_of_its_size_and_format_alone() {
 
 /// Frames of the H.264 file at `path` decoded on the GPU, as many as it
 /// has; none where nothing here decodes it, as in a container with no GPU.
+#[test]
+fn the_system_says_the_gpu_decodes_what_it_decodes_there() {
+    // FFmpeg decodes MPEG-4 Part 2 with VideoToolbox, but the system is
+    // asked only of the codecs another Plays is told of.
+    assert!(!hardware_decodes(codec::Id::MPEG4), "not asked, not said");
+    let says = hardware_decodes(codec::Id::H264);
+    if gpu_frames(&crate::testing::clip()).is_none() {
+        assert!(!says, "nothing it can't");
+        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        return;
+    }
+    let input = ffmpeg_safe::input_file(&crate::testing::clip()).unwrap();
+    let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
+    let mut context = codec::context::Context::from_parameters(stream.parameters()).unwrap();
+    let codec = ffmpeg::decoder::find(codec::Id::H264).unwrap();
+    match attach(&mut context, &codec) {
+        Some("VideoToolbox" | "VA-API") => assert!(says),
+        // CUDA and VDPAU say nothing before decoding.
+        _ => skipped::skip(skipped::Need::Gpu, "no GPU here says what it decodes"),
+    }
+}
+
 pub(super) fn gpu_frames(path: &std::path::Path) -> Option<Vec<frame::Video>> {
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
