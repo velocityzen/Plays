@@ -356,6 +356,24 @@ fn it_says_its_hdr_again_as_a_screen_turns_it_on_or_off(cx: &mut TestAppContext)
     assert_eq!(told[3].hdr, peers::Hdr::ALL.into());
 }
 
+/// A screen whose display says its size in pixels, as a Wayland output at
+/// a scale does, is said in those pixels, not its scaled size.
+#[gpui::test]
+fn it_says_its_screen_in_the_pixels_its_display_says(cx: &mut TestAppContext) {
+    use gpui::{DevicePixels, px, size};
+    let four_k = size(DevicePixels(3840), DevicePixels(2160));
+    let scaled = cx.add_display_of(size(px(1920.), px(1080.)), Some(four_k));
+    let (adverts, mut cx) = app(cx, false);
+    cx.update(|_, cx| {
+        let shown = (screens::list(cx).into_iter())
+            .filter(|screen| screen.id == u32::from(scaled))
+            .collect();
+        screens::hooks::remember(shown, cx);
+    });
+    turn(&mut cx, true);
+    assert_eq!(adverts.told()[0].screen, Some((3840, 2160)));
+}
+
 /// Opens the default output as six channels, and any other as two.
 fn open_any(
     _: &mut crate::media::AudioOutput,

@@ -63,7 +63,7 @@ pub fn now(decodes: &BTreeSet<Codec>, cx: &App) -> Capabilities {
     of(
         decodes,
         &screens::connected(cx),
-        screens::pixels,
+        |screen| screens::pixels(screen, cx),
         |screen| screens::shows_hdr(screen, cx),
         channels,
     )

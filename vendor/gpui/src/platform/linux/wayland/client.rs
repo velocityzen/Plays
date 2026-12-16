@@ -675,12 +675,8 @@ impl LinuxClient for WaylandClient {
             .outputs
             .iter()
             .map(|(id, output)| {
-                Rc::new(WaylandDisplay {
-                    id: id.clone(),
-                    name: output.name.clone(),
-                    description: output.description.clone(),
-                    bounds: output.bounds.to_pixels(output.scale as f32),
-                }) as Rc<dyn PlatformDisplay>
+                Rc::new(WaylandDisplay::of(id.clone(), output, output.scale as f32))
+                    as Rc<dyn PlatformDisplay>
             })
             .collect()
     }
@@ -692,12 +688,11 @@ impl LinuxClient for WaylandClient {
             .iter()
             .find_map(|(object_id, output)| {
                 (object_id.protocol_id() == id.0).then(|| {
-                    Rc::new(WaylandDisplay {
-                        id: object_id.clone(),
-                        name: output.name.clone(),
-                        description: output.description.clone(),
-                        bounds: output.bounds.to_pixels(output.scale as f32),
-                    }) as Rc<dyn PlatformDisplay>
+                    Rc::new(WaylandDisplay::of(
+                        object_id.clone(),
+                        output,
+                        output.scale as f32,
+                    )) as Rc<dyn PlatformDisplay>
                 })
             })
     }

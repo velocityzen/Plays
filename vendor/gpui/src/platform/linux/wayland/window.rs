@@ -893,12 +893,7 @@ impl PlatformWindow for WaylandWindow {
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         let state = self.borrow();
         state.display.as_ref().map(|(id, display)| {
-            Rc::new(WaylandDisplay {
-                id: id.clone(),
-                name: display.name.clone(),
-                description: display.description.clone(),
-                bounds: display.bounds.to_pixels(state.scale),
-            }) as Rc<dyn PlatformDisplay>
+            Rc::new(WaylandDisplay::of(id.clone(), display, state.scale)) as Rc<dyn PlatformDisplay>
         })
     }
 

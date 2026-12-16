@@ -2,10 +2,10 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::{Bounds, TestAppContext, point, px, size};
+use gpui::{Bounds, DevicePixels, TestAppContext, point, px, size};
 
 use super::hooks::remember;
-use super::{beside, connected, list, next_to, on_change, seen, shows_hdr, watch};
+use super::{beside, connected, list, next_to, on_change, pixels, seen, shows_hdr, watch};
 use crate::ui::theme::layout::WINDOW_GAP;
 
 #[cfg(target_os = "macos")]
@@ -154,4 +154,23 @@ fn a_screen_turning_hdr_on_or_off_is_a_change_and_one_noticed_as_it_was_is_not(
     assert!(!noticed(&[], cx));
     assert_eq!(changes.get(), 2, "as it was");
     assert_eq!(cx.update(|cx| connected(cx)), screens);
+}
+
+/// A screen whose display says its size in pixels, as a Wayland output of
+/// 3840×2160 at a scale of 2 does, shows those pixels; one that says no
+/// more than its bounds, as on X11, shows those.
+#[gpui::test]
+fn a_screen_shows_the_pixels_its_display_says_or_else_its_bounds(cx: &mut TestAppContext) {
+    let four_k = size(DevicePixels(3840), DevicePixels(2160));
+    let scaled = cx.add_display_of(size(px(1920.), px(1080.)), Some(four_k));
+    let plain = cx.add_display(size(px(1280.), px(720.)));
+    let shown = |id: gpui::DisplayId, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let screens = list(cx);
+            let screen = screens.iter().find(|screen| screen.id == u32::from(id));
+            pixels(screen.unwrap(), cx)
+        })
+    };
+    assert_eq!(shown(scaled, cx), (3840, 2160));
+    assert_eq!(shown(plain, cx), (1280, 720));
 }

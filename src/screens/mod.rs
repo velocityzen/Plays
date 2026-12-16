@@ -61,16 +61,31 @@ pub fn list(cx: &App) -> Vec<Screen> {
         .collect()
 }
 
-/// The pixels across and down that `screen` shows: as macOS says, else as
-/// gpui has its bounds.
-pub fn pixels(screen: &Screen) -> (u32, u32) {
-    os::pixels(screen.id).unwrap_or_else(|| {
-        let size = screen.bounds.size;
-        (
-            f32::from(size.width).round() as u32,
-            f32::from(size.height).round() as u32,
-        )
-    })
+/// The pixels across and down that `screen` shows: as macOS says, or as
+/// gpui says of its display where its bounds aren't that (a Wayland
+/// output's mode, its bounds being that at its scale), else as gpui has
+/// its bounds, as on X11.
+pub fn pixels(screen: &Screen, cx: &App) -> (u32, u32) {
+    os::pixels(screen.id)
+        .or_else(|| display_pixels(screen.id, cx))
+        .unwrap_or_else(|| {
+            let size = screen.bounds.size;
+            (
+                f32::from(size.width).round() as u32,
+                f32::from(size.height).round() as u32,
+            )
+        })
+}
+
+/// The pixels across and down that gpui says screen `id` shows, where it
+/// says more than its bounds.
+fn display_pixels(id: u32, cx: &App) -> Option<(u32, u32)> {
+    let display = (cx.displays().into_iter()).find(|display| u32::from(display.id()) == id)?;
+    let size = display.pixel_size()?;
+    Some((
+        u32::try_from(size.width.0).ok()?,
+        u32::try_from(size.height.0).ok()?,
+    ))
 }
 
 /// Whether `screen` shows HDR, as last looked (`watch`): as macOS says;
