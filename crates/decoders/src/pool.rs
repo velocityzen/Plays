@@ -381,9 +381,22 @@ impl Pool {
     /// Take back a decoder let go of: kept, or closed.
     fn give_back(
         &'static self,
+        decoder: ffmpeg::decoder::Video,
+        kept: Option<(Key, Hardware)>,
+        spoiled: bool,
+    ) {
+        self.give_back_resting(decoder, kept, spoiled, rest);
+    }
+
+    /// As `give_back`, one to be kept readied by `rest`, the pool's lock
+    /// let go of: a flush on VideoToolbox waits for the frames in flight,
+    /// and every decoder decoding takes the lock for each.
+    fn give_back_resting(
+        &'static self,
         mut decoder: ffmpeg::decoder::Video,
         kept: Option<(Key, Hardware)>,
         spoiled: bool,
+        rest: impl FnOnce(&mut ffmpeg::decoder::Video),
     ) {
         let Some((key, hardware)) = kept else {
             // In software: its threads end as it closes.
@@ -391,17 +404,24 @@ impl Pool {
             self.close(decoder, apart, false);
             return;
         };
+        let policy = {
+            let mut state = self.state.lock();
+            state.active = state.active.saturating_sub(1);
+            state.policy
+        };
+        if !keeps(policy) || spoiled {
+            self.close(decoder, policy.close_apart, true);
+            return;
+        }
+        rest(&mut decoder);
         let mut state = self.state.lock();
-        state.active = state.active.saturating_sub(1);
+        // As it's now, were it set while it rested.
         let policy = state.policy;
-        if !(policy.reuse && policy.idle_max > 0) || spoiled {
+        if !keeps(policy) {
             drop(state);
             self.close(decoder, policy.close_apart, true);
             return;
         }
-        decoder.flush();
-        // Passing over no frame, whatever it was told to pass over.
-        decoder.skip_frame(ffmpeg::Discard::Default);
         state.idle.push(Idle {
             key,
             decoder,
@@ -679,6 +699,18 @@ impl Drop for Permit {
         self.pool.state.lock().background -= 1;
         self.pool.admitted.notify_one();
     }
+}
+
+/// Whether `policy` keeps decoders let go of.
+fn keeps(policy: Policy) -> bool {
+    policy.reuse && policy.idle_max > 0
+}
+
+/// Ready `decoder` to be kept: flushed, and passing over no frame,
+/// whatever it was told to pass over.
+fn rest(decoder: &mut ffmpeg::decoder::Video) {
+    decoder.flush();
+    decoder.skip_frame(ffmpeg::Discard::Default);
 }
 
 /// How long from `now` till the first of those kept since `kept` is

@@ -188,6 +188,66 @@ fn the_closing_thread_closes_one_kept_once_due_with_nothing_else_sent_to_it() {
     assert_eq!(pool.stats().expired, 2);
 }
 
+/// A decoder of `parameters`' stream, in software, held by `pool` as
+/// one on the GPU: the pool keeps it all the same.
+fn opened_as_on_the_gpu(pool: &'static Pool, parameters: &ffmpeg::codec::Parameters) -> Pooled {
+    let context = codec::context::Context::from_parameters(parameters.clone()).unwrap();
+    let decoder = context.decoder().video().unwrap();
+    let hardware = Hardware {
+        api: "software",
+        only: false,
+    };
+    pool.opened(decoder, Key::new(parameters, 1), Some(hardware))
+}
+
+/// Let go of `pooled`, readied to be kept by `rest`.
+fn given_back_resting(mut pooled: Pooled, rest: impl FnOnce(&mut ffmpeg::decoder::Video)) {
+    let decoder = pooled.decoder.take().unwrap();
+    let kept = pooled.key.take().zip(pooled.hardware);
+    let (pool, spoiled) = (pooled.pool, pooled.spoiled);
+    drop(pooled);
+    pool.give_back_resting(decoder, kept, spoiled, rest);
+}
+
+#[test]
+fn a_decoder_let_go_of_is_flushed_with_the_pool_free_for_those_decoding() {
+    let pool = pool(Policy::POOLED);
+    let clip = parameters(&clip());
+    let decoder = opened_as_on_the_gpu(pool, &clip);
+    let mut rested = false;
+    given_back_resting(decoder, |decoder| {
+        assert!(pool.state.try_lock().is_some(), "the pool's lock let go of");
+        // As one decoding does, for each packet.
+        pool.playing(new_id(), 1.0e6);
+        super::rest(decoder);
+        rested = true;
+    });
+    assert!(rested);
+    assert_eq!(pool.counts(), (0, 1), "kept");
+    assert!(pool.take(&Key::new(&clip, 1)).is_some());
+}
+
+#[test]
+fn a_decoder_let_go_of_as_the_pool_is_told_to_keep_none_is_closed_not_kept() {
+    let pool = pool(Policy::POOLED);
+    let clip = parameters(&clip());
+    let decoder = opened_as_on_the_gpu(pool, &clip);
+    given_back_resting(decoder, |decoder| {
+        pool.set_policy(Policy::NONE);
+        super::rest(decoder);
+    });
+    assert_eq!(pool.counts(), (0, 0), "closed");
+    assert_eq!(pool.stats().closed, 1);
+
+    // Spoiled, it isn't readied to be kept at all.
+    pool.set_policy(Policy::POOLED);
+    let mut decoder = opened_as_on_the_gpu(pool, &clip);
+    decoder.spoiled = true;
+    given_back_resting(decoder, |_| panic!("readied"));
+    assert_eq!(pool.counts(), (0, 0));
+    assert_eq!(pool.stats().closed, 2);
+}
+
 #[test]
 fn closed_apart_the_thread_letting_go_waits_for_nothing() {
     let pool = pool(Policy::CLOSE_APART);
