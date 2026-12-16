@@ -359,8 +359,12 @@ impl Mosaics {
         let (width, height) = (frame.width(), frame.height());
         let (data, stride) = ffmpeg_safe::plane(frame, 0).context("ProRes RAW has no pictures")?;
         let row = 2 * width as usize;
+        // Its last row's end: none for a mosaic of no rows.
+        let end = (height as usize)
+            .checked_sub(1)
+            .and_then(|last| stride.checked_mul(last)?.checked_add(row));
         ensure!(
-            stride >= row && data.len() >= stride * (height as usize - 1) + row,
+            row > 0 && stride >= row && end.is_some_and(|end| data.len() >= end),
             "ProRes RAW's mosaic is short"
         );
         let format = kCVPixelFormatType_OneComponent16;

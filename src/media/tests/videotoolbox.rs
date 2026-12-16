@@ -136,6 +136,27 @@ fn surfaces_that_may_be_kept_are_each_their_own_not_a_pools() {
     });
 }
 
+#[test]
+fn a_mosaic_of_no_rows_or_no_columns_is_refused_and_one_of_both_is_uploaded() {
+    let (_, raw) = crate::media::raw::tests::developing().swap_remove(0);
+    let for_gpu = ForGpu::of(&raw).unwrap();
+    let mut mosaics = Mosaics::default();
+    assert!(mosaics.upload(&raw, &for_gpu).is_ok());
+    for (width, height) in [(raw.width(), 0), (0, raw.height()), (0, 0)] {
+        let mut empty = raw.clone();
+        // SAFETY: the frame is the test's own reference to the pictures;
+        // its size, not theirs, is written.
+        unsafe {
+            (*empty.as_mut_ptr()).width = width as i32;
+            (*empty.as_mut_ptr()).height = height as i32;
+        }
+        assert!(
+            mosaics.upload(&empty, &for_gpu).is_err(),
+            "{width} x {height}"
+        );
+    }
+}
+
 /// A 10-bit 4:2:0 frame of `width` x `height`, every sample different,
 /// tagged as `pq_frame` is.
 fn planar_frame(width: u32, height: u32) -> frame::Video {
