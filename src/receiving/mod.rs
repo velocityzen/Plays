@@ -272,6 +272,12 @@ impl Receiving {
         }
     }
 
+    /// Whether it's on, taking casts.
+    pub(super) fn is_on(cx: &App) -> bool {
+        let state = cx.try_global::<Self>().map(|receiving| &receiving.state);
+        matches!(state, Some(State::On(_)))
+    }
+
     /// The port it listens on, while it does.
     #[cfg(test)]
     pub fn port(cx: &App) -> Option<u16> {

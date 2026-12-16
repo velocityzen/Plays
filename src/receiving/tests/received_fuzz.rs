@@ -171,3 +171,293 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
     cx.run_until_parked();
     cx.quit();
 }
+
+/// What one of two paired Plays does here, by the place of a connection
+/// or a block among those there are, whichever it comes to.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// One of the two connects.
+    Connect(usize),
+    /// A connection loads a file cast from its Plays' block whose casts
+    /// have this id, none where it's empty: where it plays in a block here
+    /// already, the file that block plays, if `again`.
+    Load {
+        at: usize,
+        id: &'static str,
+        again: bool,
+    },
+    /// A connection asks to play, one whose cast is over among them.
+    Play(usize),
+    /// A connection stops.
+    Stop(usize),
+    /// A connection lets go with no Stop, as a block does that plays its
+    /// next file.
+    Leave(usize),
+    /// A block here is closed by hand.
+    Close(usize),
+    /// A block here plays a file of this computer's instead, by hand.
+    Open(usize),
+}
+
+fn step(tc: &TestCase) -> Step {
+    let at = |tc: &TestCase| tc.draw(gs::integers::<usize>().max_value(7));
+    match tc.draw(gs::integers::<u8>().max_value(10)) {
+        0 | 1 => Step::Connect(at(tc)),
+        2..=4 => Step::Load {
+            at: at(tc),
+            id: tc.draw(gs::sampled_from(vec!["", "a", "b"])),
+            again: tc.draw(gs::booleans()),
+        },
+        5 => Step::Play(at(tc)),
+        6 => Step::Stop(at(tc)),
+        7 => Step::Leave(at(tc)),
+        8 => Step::Open(at(tc)),
+        _ => Step::Close(at(tc)),
+    }
+}
+
+/// A connection, and what the model says of it.
+struct Link {
+    sender: std::sync::Arc<Sender>,
+    _events: network::events::Receiver<peers::Event>,
+    /// What does as it asks, here.
+    cast: gpui::WeakEntity<super::ReceivedCast>,
+    /// Which of the two Plays it's from.
+    from: usize,
+    /// The block it drives, if any.
+    drives: Option<gpui::EntityId>,
+    /// Whether its cast is over, as it was told: replaced, or its block
+    /// closed. Asked anything, it's refused.
+    over: bool,
+}
+
+/// A block here, as the model has it.
+struct Here {
+    block: gpui::EntityId,
+    /// Which of the two Plays casts to it.
+    from: usize,
+    /// What it plays.
+    load: Load,
+}
+
+/// What two paired Plays cast, over any connections, in any order, plays
+/// where each cast belongs: a load in place in the block its connection
+/// drives, else in the block its Plays' block last cast to while that's
+/// here, the same file again or another, which its connection then drives
+/// in place of the one before, whose cast is over; else in a new block in
+/// its Plays' window, or in a window of its own, named after it. Stop
+/// closes its block alone, and the window that leaves empty; a connection
+/// let go leaves its block; a block closed by hand is gone, and the cast to
+/// it over, as it is where the block plays another file by hand. Each
+/// window holds its Plays' blocks and no other, however Settings say
+/// several files open.
+#[hegel::test(test_cases = 200)]
+fn what_two_plays_cast_plays_in_its_block_and_their_window(tc: TestCase) {
+    use std::collections::{HashMap, HashSet};
+
+    use gpui::EntityId;
+
+    use super::tests::{casts_made, connect, named, playing};
+    use crate::player_window::PlayerWindowHandle;
+    use crate::receiving::tests::{ask, paired, source_of};
+    use crate::settings::{Save, Settings, SeveralFiles};
+    use crate::testing::wait_until;
+
+    const NAMES: [&str; 2] = ["Den", "Attic"];
+    let mut cx = TestAppContext::single();
+    let (_, mut cx) = app(&mut cx, true);
+    // Whatever Settings → Playback say of several files opened at once.
+    let several = tc.draw(gs::sampled_from(vec![
+        SeveralFiles::Together,
+        SeveralFiles::Playlist,
+        SeveralFiles::Windows,
+    ]));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.several_files = several));
+    let before = windows(&mut cx);
+    let plays = [paired(&mut cx), paired(&mut cx)];
+    let made = casts_made(&mut cx);
+    let mut connected = 0;
+    let mut links: Vec<Link> = Vec::new();
+    let mut blocks: Vec<Here> = Vec::new();
+    // The block each Plays' block last cast to, by the id of its casts.
+    let mut cast_to: HashMap<(usize, &str), EntityId> = HashMap::new();
+    // The window each Plays' casts play in.
+    let mut their: [Option<PlayerWindowHandle>; 2] = [None, None];
+
+    for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(12)) {
+        let step = step(&tc);
+        let here = |block: &EntityId, blocks: &[Here]| blocks.iter().any(|h| h.block == *block);
+        let live: Vec<usize> = (0..links.len()).filter(|&i| !links[i].over).collect();
+        // The cast over for the connection that drove `block`, if any.
+        let over = |block: EntityId, links: &mut Vec<Link>| {
+            for link in links.iter_mut().filter(|link| link.drives == Some(block)) {
+                link.drives = None;
+                link.over = true;
+            }
+        };
+        // What needs a connection, or a block, connects where there's none.
+        let step = match step {
+            Step::Load { at, .. } | Step::Stop(at) | Step::Leave(at) if live.is_empty() => {
+                Step::Connect(at)
+            }
+            Step::Play(at) if links.is_empty() => Step::Connect(at),
+            Step::Close(at) | Step::Open(at) if blocks.is_empty() => Step::Connect(at),
+            step => step,
+        };
+        match step {
+            Step::Connect(_) if live.len() == 4 => continue,
+            Step::Connect(from) => {
+                let from = from % 2;
+                let (sender, events) = connect(&mut cx, &plays[from], NAMES[from]);
+                connected += 1;
+                wait_until(&mut cx, |_| made.borrow().len() == connected);
+                links.push(Link {
+                    sender,
+                    _events: events,
+                    cast: made.borrow()[connected - 1].clone(),
+                    from,
+                    drives: None,
+                    over: false,
+                });
+            }
+            Step::Load { at, id, again } => {
+                let at = live[at % live.len()];
+                let from = links[at].from;
+                let expected = (links[at].drives)
+                    .or_else(|| cast_to.get(&(from, id)).copied())
+                    .filter(|block| here(block, &blocks));
+                let playing_there = expected
+                    .and_then(|block| blocks.iter().find(|h| h.block == block))
+                    .map(|h| h.load.clone());
+                let load = match playing_there {
+                    Some(load) if again => Load {
+                        cast: id.into(),
+                        ..load
+                    },
+                    _ => Load {
+                        cast: id.into(),
+                        ..load_of("clip.mp4")
+                    },
+                };
+                let source = source_of(&load.url);
+                let asked = load.clone();
+                ask(&mut cx, &links[at].sender, move |sender| {
+                    sender.load(&asked)
+                })
+                .expect("loaded");
+                let (window, block) = playing(&mut cx, &source);
+                let block = block.entity_id();
+                if let Some(expected) = expected {
+                    assert_eq!(block, expected, "{step:?} plays in place");
+                    // The connection that drove it before: its cast is over.
+                    let others = links.iter_mut().enumerate().filter(|(i, _)| *i != at);
+                    for (_, link) in others.filter(|(_, link)| link.drives == Some(block)) {
+                        link.drives = None;
+                        link.over = true;
+                    }
+                    let h = blocks.iter_mut().find(|h| h.block == block).unwrap();
+                    h.load = load;
+                } else {
+                    assert!(!here(&block, &blocks), "{step:?} plays in a new block");
+                    let opened = their[from].get_or_insert(window);
+                    assert_eq!(*opened, window, "{step:?} in its Plays' window");
+                    blocks.push(Here { block, from, load });
+                }
+                links[at].drives = Some(block);
+                if !id.is_empty() {
+                    cast_to.retain(|&(cast_from, _), &mut cast| cast_from != from || cast != block);
+                    cast_to.insert((from, id), block);
+                }
+            }
+            Step::Play(at) => {
+                let link = &links[at % links.len()];
+                let done = ask(&mut cx, &link.sender, |sender| sender.play()).is_ok();
+                assert_eq!(done, link.drives.is_some(), "{step:?}, over: {}", link.over);
+            }
+            Step::Stop(at) => {
+                let link = links.remove(live[at % live.len()]);
+                let sender = std::sync::Arc::into_inner(link.sender).unwrap();
+                meanwhile(&mut cx, move || sender.stop());
+                if let Some(block) = link.drives {
+                    blocks.retain(|h| h.block != block);
+                    if !blocks.iter().any(|h| h.from == link.from) {
+                        their[link.from] = None;
+                    }
+                }
+            }
+            Step::Leave(at) => {
+                drop(links.remove(live[at % live.len()]));
+                cx.run_until_parked();
+            }
+            Step::Close(at) => {
+                let Here { block, .. } = blocks.remove(at % blocks.len());
+                cx.update(|_, cx| {
+                    for window in windows_of(cx) {
+                        window
+                            .update(cx, |player_window, _, cx| player_window.close(block, cx))
+                            .ok();
+                    }
+                });
+                cx.run_until_parked();
+                over(block, &mut links);
+            }
+            Step::Open(at) => {
+                let block = blocks[at % blocks.len()].block;
+                cx.update(|_, cx| {
+                    let blocks = windows_of(cx).into_iter().flat_map(|window| {
+                        window.read(cx).map(|w| w.players()).unwrap_or_default()
+                    });
+                    let found = blocks.collect::<Vec<_>>().into_iter();
+                    for here in found.filter(|here| here.entity_id() == block) {
+                        let file = crate::testing::fixture("clip.mp4");
+                        here.update(cx, |here, cx| here.play_instead(file, cx));
+                    }
+                });
+                cx.run_until_parked();
+                over(block, &mut links);
+            }
+        }
+
+        // Each connection drives the block the model says, if any.
+        for (i, link) in links.iter().enumerate() {
+            let drives = cx.update(|_, cx| {
+                let cast = link.cast.upgrade()?;
+                Some(cast.read(cx).block()?.entity_id())
+            });
+            assert_eq!(drives, link.drives, "{step:?}: what connection {i} drives");
+        }
+
+        // Each Plays' window holds its blocks, named after it, and no
+        // other window opened.
+        let opened: HashSet<_> = windows(&mut cx)
+            .into_iter()
+            .filter(|window| !before.contains(window))
+            .collect();
+        let expected: HashSet<_> = their.iter().flatten().copied().collect();
+        assert_eq!(opened, expected, "{step:?}: the windows open");
+        for (from, window) in their.iter().enumerate() {
+            let Some(window) = *window else { continue };
+            let mut held: Vec<_> = cx.update(|_, cx| {
+                let players = window.read(cx).unwrap().players();
+                players.iter().map(|block| block.entity_id()).collect()
+            });
+            let mut theirs: Vec<_> = (blocks.iter())
+                .filter(|h| h.from == from)
+                .map(|h| h.block)
+                .collect();
+            held.sort();
+            theirs.sort();
+            assert_eq!(held, theirs, "{step:?}: {}'s blocks", NAMES[from]);
+            assert_eq!(named(&mut cx, window).0.as_deref(), Some(NAMES[from]));
+        }
+    }
+    cx.quit();
+}
+
+/// The player windows open.
+fn windows_of(cx: &mut gpui::App) -> Vec<crate::player_window::PlayerWindowHandle> {
+    let windows = cx.windows().into_iter();
+    windows
+        .filter_map(crate::player_window::PlayerWindowHandle::of)
+        .collect()
+}

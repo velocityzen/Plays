@@ -135,7 +135,8 @@ impl Default for Changes {
 /// What to play, and how.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Load {
-    /// Where the receiver fetches it: `http` or `https`.
+    /// Where the receiver plays it from: a network stream's URL at a scheme
+    /// Plays plays (`file_types::STREAM_SCHEMES`).
     pub url: String,
     #[serde(default)]
     pub title: String,
@@ -232,9 +233,10 @@ pub enum Command {
 }
 
 impl Command {
-    /// It, as a receiver acts on it, else why not: URLs only of `http` and
-    /// `https`, numbers finite and in their ranges, the picture and the
-    /// sound never off, and titles and names cut short.
+    /// It, as a receiver acts on it, else why not: URLs only of a network
+    /// stream, subtitles only from `http` and `https`, numbers
+    /// finite and in their ranges, the picture and the sound never off,
+    /// and titles and names cut short.
     pub fn checked(self) -> Result<Self, String> {
         match self {
             Self::Load(load) => checked_load(load).map(Self::Load),

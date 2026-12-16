@@ -27,7 +27,8 @@ use crate::media::picture::Tone;
 use crate::media::tracks::TrackKind;
 use crate::media::{Orientation, Source};
 use crate::player_window::{Opening, PlayerWindowHandle};
-use crate::settings::Deblocking;
+use crate::receiving::Receiving;
+use crate::settings::{Deblocking, SeveralFiles};
 
 /// What a command is refused with while nothing plays.
 const NOTHING: &str = "nothing plays";
@@ -110,8 +111,10 @@ enum Wanted {
         forced: bool,
         class: Option<String>,
     },
-    /// The file at a URL, fetching.
-    Fetching,
+    /// The file at `url`, fetching.
+    Fetching {
+        url: String,
+    },
 }
 
 impl ReceivedCast {
@@ -209,63 +212,54 @@ impl ReceivedCast {
             Ok(source @ Source::Url(_)) => source,
             _ => return Err("only network streams are played".into()),
         };
-        let block = match self.block() {
-            Some(block) => Some(block),
-            None => self.cast_to(&load.cast, cx),
+        let (block, before) = match self.block() {
+            Some(block) => (Some(block), None),
+            None => self.cast_to(&load.cast, cx).unzip(),
         };
         // What it played, it plays no longer: it's told nothing of it.
         self.playing = None;
-        // Another connection that played it hears it play another file,
-        // and is told it's replaced.
         if let Some(block) = block {
+            // The connection that played it is told it's replaced, though
+            // it's the same file again.
+            let me = cx.entity().downgrade();
+            if let Some(before) = before.filter(|before| *before != me) {
+                before
+                    .update(cx, |before, _| before.over(Event::Replaced))
+                    .ok();
+            }
             block.update(cx, |block, cx| block.open_in_place(source.clone(), cx));
             self.play_in(block, source, load, cx);
             return Ok(());
         }
+        // Made now, so what's asked next finds it; beside the sender's
+        // others, whatever Settings → Playback say of several files.
         let window = self.window(cx)?;
         let opening = Opening {
             autoplay: Some(false),
+            several_files: Some(SeveralFiles::Together),
             ..Opening::default()
         };
-        let made = window
+        let block = window
             .update(cx, |player_window, window, cx| {
                 window.activate_window();
-                player_window.open_as(vec![source.clone()], opening, cx)
+                player_window.open_now(source.clone(), opening, cx)
             })
-            .map_err(|_| "the window closed".to_owned())?;
-        cx.spawn(async move |this, cx| {
-            let Ok(ids) = made.await else {
-                return;
-            };
-            let Some(&id) = ids.first() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let Some(block) = window.read(cx).ok().and_then(|player_window| {
-                    player_window
-                        .players()
-                        .into_iter()
-                        .find(|block| block.read(cx).id() == id)
-                }) else {
-                    return;
-                };
-                this.play_in(block, source, load, cx);
-            })
-            .ok();
-        })
-        .detach();
+            .map_err(|_| "the window closed".to_owned())?
+            .ok_or_else(|| "the block didn't open".to_owned())?;
+        self.play_in(block, source, load, cx);
         Ok(())
     }
 
     /// The block that the sender's block with casts of `cast`, if any,
-    /// last cast to here, while it's here.
-    fn cast_to(&self, cast: &str, cx: &App) -> Option<Entity<Block>> {
+    /// last cast to here, while it's here, and what played it then.
+    fn cast_to(&self, cast: &str, cx: &App) -> Option<(Entity<Block>, WeakEntity<Self>)> {
         if cast.is_empty() {
             return None;
         }
         let placed = cx.try_global::<Placed>()?;
         let key = (self.sender.clone(), cast.to_owned());
-        placed.blocks.get(&key)?.0.upgrade()
+        let (block, played) = placed.blocks.get(&key)?;
+        Some((block.upgrade()?, played.clone()))
     }
 
     /// The sender's window, the one its casts play in while it's open, or
@@ -503,14 +497,42 @@ impl ReceivedCast {
                 forced,
                 class,
             }) => {
-                self.fetch(url, stream as usize, forced, class, cx);
-                Some(Wanted::Fetching)
+                self.fetch(url.clone(), stream as usize, forced, class, cx);
+                Some(Wanted::Fetching { url })
             }
         };
         if let Some(playing) = &mut self.playing {
             playing.subtitles = wanted;
         }
         self.show_wanted(cx);
+    }
+
+    /// The subtitle file at `url` fetched, as `wanted` says: shown in the
+    /// block, and kept for it till it goes, if it's still the one wanted
+    /// there while receiving is on. Whether it's kept: if not, it's deleted
+    /// now.
+    fn fetched(&mut self, url: &str, wanted: Wanted, cx: &mut Context<Self>) -> bool {
+        let Wanted::File { path, .. } = &wanted else {
+            return false;
+        };
+        let (Some(block), Some(playing)) = (self.block(), &mut self.playing) else {
+            return false;
+        };
+        let asked = Wanted::Fetching {
+            url: url.to_owned(),
+        };
+        // Not if others were asked for meanwhile.
+        if !Receiving::is_on(cx) || playing.subtitles.as_ref() != Some(&asked) {
+            return false;
+        }
+        let path = path.clone();
+        keep_for(&block, path.parent().map(Path::to_owned), cx);
+        playing.subtitles = Some(wanted);
+        block.update(cx, |block, cx| {
+            block.add_file(path, TrackKind::Subtitle, cx)
+        });
+        self.show_wanted(cx);
+        true
     }
 
     /// Fetch the subtitle file at `url`, then add it to the block. Its URL
@@ -523,6 +545,7 @@ impl ReceivedCast {
         class: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let asked = url.clone();
         let fetched = cx.background_spawn(async move {
             let fetched = decoder::fetch_small(&url, MOST_SUBTITLES)
                 .map_err(|err| err.to_string())?
@@ -543,31 +566,13 @@ impl ReceivedCast {
                 }
             };
             let folder = path.parent().map(Path::to_owned);
-            // The file is the block's, gone as it goes; with no block, now.
-            let kept = this.update(cx, |this, cx| {
-                let Some(block) = this.block() else {
-                    return false;
-                };
-                keep_for(&block, folder.clone(), cx);
-                let Some(playing) = &mut this.playing else {
-                    return true;
-                };
-                // Unless others were asked for meanwhile.
-                if playing.subtitles != Some(Wanted::Fetching) {
-                    return true;
-                }
-                playing.subtitles = Some(Wanted::File {
-                    path: path.clone(),
-                    stream,
-                    forced,
-                    class,
-                });
-                block.update(cx, |block, cx| {
-                    block.add_file(path, TrackKind::Subtitle, cx)
-                });
-                this.show_wanted(cx);
-                true
-            });
+            let wanted = Wanted::File {
+                path,
+                stream,
+                forced,
+                class,
+            };
+            let kept = this.update(cx, |this, cx| this.fetched(&asked, wanted, cx));
             if !matches!(kept, Ok(true)) {
                 let deleting = async move { delete(folder) };
                 cx.background_executor().spawn(deleting).detach();
@@ -613,7 +618,7 @@ impl ReceivedCast {
                             && (class.is_none() || track.class == *class)
                     })
                     .map(|track| (track.index, *forced)),
-                Wanted::Fetching => None,
+                Wanted::Fetching { .. } => None,
             };
             match found {
                 Some(found) => found,

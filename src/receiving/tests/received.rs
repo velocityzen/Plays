@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,10 +12,15 @@ use crate::receiving::Receiving;
 use crate::receiving::tests::{
     app, ask, at, load_of, meanwhile, next_event, paired, source_of, turn, windows,
 };
+use crate::settings::{Save, Settings};
 use crate::testing::{self, wait_until};
 
 /// Connected to the receiver as `paired`, called `name`.
-fn connect(cx: &mut VisualTestContext, paired: &Paired, name: &str) -> (Arc<Sender>, Heard<Event>) {
+pub(super) fn connect(
+    cx: &mut VisualTestContext,
+    paired: &Paired,
+    name: &str,
+) -> (Arc<Sender>, Heard<Event>) {
     let (paired, name, at) = (paired.clone(), name.to_owned(), at(cx));
     let (sender, events) =
         meanwhile(cx, move || Sender::connect(&[at], &paired, &name, "1.0")).expect("connected");
@@ -41,7 +48,10 @@ fn load(
 
 /// The block playing `source`, once it has opened, and its window: ticked,
 /// as its window ticks it, so it has said so.
-fn playing(cx: &mut VisualTestContext, source: &Source) -> (PlayerWindowHandle, Entity<Block>) {
+pub(super) fn playing(
+    cx: &mut VisualTestContext,
+    source: &Source,
+) -> (PlayerWindowHandle, Entity<Block>) {
     let mut got = None;
     wait_until(cx, |cx| {
         got = cx.update(|cx| {
@@ -64,7 +74,10 @@ fn playing(cx: &mut VisualTestContext, source: &Source) -> (PlayerWindowHandle, 
 }
 
 /// What `window` is labeled, and its title.
-fn named(cx: &mut TestAppContext, window: PlayerWindowHandle) -> (Option<String>, String) {
+pub(super) fn named(
+    cx: &mut TestAppContext,
+    window: PlayerWindowHandle,
+) -> (Option<String>, String) {
     cx.update(|cx| {
         let player_window = window.read(cx).unwrap();
         let label = player_window.label().map(str::to_owned);
@@ -75,6 +88,86 @@ fn named(cx: &mut TestAppContext, window: PlayerWindowHandle) -> (Option<String>
 /// How many blocks `window` has.
 fn blocks(cx: &mut TestAppContext, window: PlayerWindowHandle) -> usize {
     cx.update(|cx| window.read(cx).unwrap().players().len())
+}
+
+/// The casts of the connections made from now on, as each is made.
+pub(super) fn casts_made(cx: &mut VisualTestContext) -> Rc<RefCell<Vec<WeakEntity<ReceivedCast>>>> {
+    let made = Rc::new(RefCell::new(Vec::new()));
+    let noted = made.clone();
+    cx.update(|_, cx| {
+        let made =
+            move |_: &mut ReceivedCast, _: Option<&mut gpui::Window>, cx: &mut Context<_>| {
+                noted.borrow_mut().push(cx.weak_entity());
+            };
+        cx.observe_new(made).detach();
+    });
+    made
+}
+
+/// The cast that plays in `block`, as it was placed there.
+fn cast_in(cx: &mut VisualTestContext, block: &Entity<Block>) -> Entity<ReceivedCast> {
+    cx.update(|_, cx| {
+        let placed = cx.global::<Placed>();
+        let mut casts = placed.blocks.values();
+        let (_, cast) = casts.find(|(played, _)| played.upgrade().as_ref() == Some(block))?;
+        cast.upgrade()
+    })
+    .expect("a cast plays in it")
+}
+
+/// A copy of the fixture's subtitles where a fetch of `url` writes it,
+/// and what's wanted of it.
+fn fetched_copy(url: &str) -> (PathBuf, Wanted) {
+    let path = kept_as(url);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::copy(crate::testing::fixture("clip.srt"), &path).unwrap();
+    let wanted = Wanted::File {
+        path: path.clone(),
+        stream: 0,
+        forced: false,
+        class: None,
+    };
+    (path, wanted)
+}
+
+/// The subtitle file `block` shows, once it shows one.
+fn shown(cx: &mut VisualTestContext, block: &Entity<Block>) -> PathBuf {
+    let mut shown = None;
+    wait_until(cx, |cx| {
+        shown = block.read_with(cx, |block, _| {
+            let info = block.player().info()?;
+            let index = info.subtitle_track?;
+            let track = info
+                .tracks(TrackKind::Subtitle)
+                .find(|t| t.index == index)?;
+            Some(track.file.as_ref()?.path.clone())
+        });
+        shown.is_some()
+    });
+    shown.unwrap()
+}
+
+/// The subtitle files `block` lists.
+fn listed(cx: &mut VisualTestContext, block: &Entity<Block>) -> Vec<PathBuf> {
+    block.read_with(cx, |block, _| {
+        let Some(info) = block.player().info() else {
+            return Vec::new();
+        };
+        let files = info
+            .tracks(TrackKind::Subtitle)
+            .filter_map(|t| t.file.as_ref());
+        files.map(|file| file.path.clone()).collect()
+    })
+}
+
+/// The folders of subtitles kept for the blocks here.
+fn kept_folders(cx: &mut VisualTestContext) -> Vec<PathBuf> {
+    cx.update(|_, cx| {
+        let fetched = cx.try_global::<Fetched>();
+        fetched.map_or(Vec::new(), |fetched| {
+            fetched.0.values().flatten().cloned().collect()
+        })
+    })
 }
 
 #[test]
@@ -144,6 +237,58 @@ fn a_block_another_connection_of_its_sender_plays_in_is_no_longer_the_firsts(
     assert!(!block.read_with(&cx, |block, _| block.is_playing()));
     ask(&mut cx, &next, |sender| sender.play()).unwrap();
     assert!(block.read_with(&cx, |block, _| block.is_playing()));
+}
+
+#[gpui::test]
+fn a_block_another_connection_casts_the_same_file_to_again_is_no_longer_the_firsts(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (first, events) = connect(&mut cx, &paired, "Den");
+    let load = Load {
+        cast: "a block".into(),
+        ..load_of("clip.mp4")
+    };
+    let (source, again) = (source_of(&load.url), load.clone());
+    ask(&mut cx, &first, move |sender| sender.load(&load)).unwrap();
+    let (window, block) = playing(&mut cx, &source);
+
+    let (next, _events) = connect(&mut cx, &paired, "Den");
+    ask(&mut cx, &next, move |sender| sender.load(&again)).unwrap();
+    assert_eq!(playing(&mut cx, &source), (window, block.clone()));
+    assert_eq!(blocks(&mut cx, window), 1);
+    // It's the next connection's to drive, not the first's.
+    assert!(ask(&mut cx, &first, |sender| sender.play()).is_err());
+    let (event, _) = next_event(&mut cx, events);
+    assert_eq!(event, Event::Replaced);
+    ask(&mut cx, &next, |sender| sender.play()).unwrap();
+    // The first going doesn't pause it.
+    drop(first);
+    cx.run_until_parked();
+    assert!(block.read_with(&cx, |block, _| block.is_playing()));
+}
+
+#[gpui::test]
+fn what_is_loaded_before_the_block_of_the_last_load_opens_plays_in_that_block(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let made = casts_made(&mut cx);
+    let (_sender, _events) = connect(&mut cx, &paired, "Den");
+    wait_until(&mut cx, |_| !made.borrow().is_empty());
+    let cast = made.borrow()[0].upgrade().unwrap();
+    let (first, next) = (load_of("clip.mp4"), load_of("clip-subs.mkv"));
+    let source = source_of(&next.url);
+    // Both asked at once, before the first block opens.
+    cast.update(&mut cx, |cast, cx| {
+        cast.load(first, cx).unwrap();
+        cast.load(next, cx).unwrap();
+    });
+    let (window, block) = playing(&mut cx, &source);
+    assert_eq!(blocks(&mut cx, window), 1);
+    assert_eq!(cast.read_with(&cx, |cast, _| cast.block()), Some(block));
 }
 
 #[gpui::test]
@@ -421,12 +566,7 @@ fn subtitles_fetched_for_a_block_gone_meanwhile_are_deleted_at_once(cx: &mut Tes
     let (sender, _events) = connect(&mut cx, &paired, "Den");
     let clip = load(&mut cx, &sender, "clip.mp4", "Holiday", "a block");
     let (_, block) = playing(&mut cx, &clip);
-    let cast = cx.update(|_, cx| {
-        let placed = cx.global::<Placed>();
-        let mut casts = placed.blocks.values();
-        let (_, cast) = casts.find(|(played, _)| played.upgrade().as_ref() == Some(&block))?;
-        cast.upgrade()
-    });
+    let cast = cast_in(&mut cx, &block);
     // Beside the clip under a name of its own, which no other test fetches.
     let name = format!("gone-{:016x}.srt", rand_id());
     let served = std::env::temp_dir().join(format!("plays-served-{:016x}", rand_id()));
@@ -437,7 +577,6 @@ fn subtitles_fetched_for_a_block_gone_meanwhile_are_deleted_at_once(cx: &mut Tes
     // The block closes, then the fetch it asked for is done, the cast still
     // there.
     close(&mut cx, block);
-    let cast = cast.unwrap();
     let url = format!("http://{at}/{name}");
     cast.update(&mut cx, |cast, cx| cast.fetch(url, 0, false, None, cx));
     cx.run_until_parked();
@@ -451,6 +590,65 @@ fn subtitles_fetched_for_a_block_gone_meanwhile_are_deleted_at_once(cx: &mut Tes
     assert_eq!(kept, 0);
     drop(cast);
     std::fs::remove_dir_all(served).unwrap();
+}
+
+#[gpui::test]
+fn subtitles_fetched_once_others_were_asked_for_are_neither_shown_nor_kept(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let clip = load(&mut cx, &sender, "clip.mp4", "Holiday", "a block");
+    let (_, block) = playing(&mut cx, &clip);
+    let cast = cast_in(&mut cx, &block);
+    let (older, newer) = ("http://h/older.srt", "http://h/newer.srt");
+    let ((old, old_file), (new, new_file)) = (fetched_copy(older), fetched_copy(newer));
+
+    // The newer were asked for, and the older are fetched first.
+    let kept = cast.update(&mut cx, |cast, cx| {
+        let playing = cast.playing.as_mut().unwrap();
+        playing.subtitles = Some(Wanted::Fetching { url: newer.into() });
+        [
+            cast.fetched(older, old_file, cx),
+            cast.fetched(newer, new_file, cx),
+        ]
+    });
+    assert_eq!(kept, [false, true]);
+    assert_eq!(shown(&mut cx, &block), new);
+    assert!(!listed(&mut cx, &block).contains(&old));
+    assert_eq!(kept_folders(&mut cx), [new.parent().unwrap()]);
+    drop(cast);
+    close(&mut cx, block);
+    std::fs::remove_dir_all(old.parent().unwrap()).unwrap();
+}
+
+#[gpui::test]
+fn subtitles_fetched_once_receiving_turned_off_are_not_kept(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let clip = load(&mut cx, &sender, "clip.mp4", "Holiday", "a block");
+    let (_, block) = playing(&mut cx, &clip);
+    let cast = cast_in(&mut cx, &block);
+    let url = "http://h/late.srt";
+    let (path, file) = fetched_copy(url);
+    cast.update(&mut cx, |cast, _| {
+        let playing = cast.playing.as_mut().unwrap();
+        playing.subtitles = Some(Wanted::Fetching { url: url.into() });
+    });
+
+    // Receiving turns off; the fetch ends before the connection does.
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.casting.receive = false));
+    assert!(!cx.update(|_, cx| Receiving::is_on(cx)));
+    let kept = cast.update(&mut cx, |cast, cx| {
+        assert!(cast.playing.is_some(), "the cast isn't over yet");
+        cast.fetched(url, file, cx)
+    });
+    assert!(!kept);
+    assert_eq!(kept_folders(&mut cx), Vec::<PathBuf>::new());
+    assert!(!listed(&mut cx, &block).contains(&path));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]

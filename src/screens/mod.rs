@@ -317,3 +317,7 @@ pub(crate) mod hooks;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/mod_properties.rs"]
+mod properties;

@@ -69,6 +69,21 @@ impl PlayerWindow {
         blocks
     }
 
+    /// A block for `source`, as it is, here and now, as `opening` says:
+    /// a stream's URL, which lists no folder or playlist to open. The
+    /// block, unless it opened in a window of its own.
+    pub fn open_now(
+        &mut self,
+        source: Source,
+        opening: Opening,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Block>> {
+        let ids = self.add_players(vec![Listed::One(source)], opening, cx);
+        let id = *ids.first()?;
+        let blocks = self.players();
+        blocks.into_iter().find(|block| block.read(cx).id() == id)
+    }
+
     /// A block for each of `listed`, one playing them all one after
     /// another, or a window for each, as Settings → Playback say, unless
     /// `opening` says else; a playlist file's in one block either way. A
