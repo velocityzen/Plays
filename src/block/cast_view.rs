@@ -17,7 +17,7 @@ use super::controls_view::BlockControlsView;
 use crate::api::commands::{output, window as windows};
 use crate::audio::outputs::{self, SYSTEM_DEFAULT};
 use crate::audio::{AudioEngine, airplay_id, output_kind};
-use crate::cast::{Casting, Device, Phase, Protocol, Shows};
+use crate::cast::{Casting, Device, Phase, Protocol, Shows, plays};
 use crate::media::decoder::MediaInfo;
 use crate::media::output::DeviceInfo;
 use crate::screens::{self, Screen};
@@ -395,13 +395,24 @@ fn is_cast_to(id: &str, cast: &Device) -> bool {
 
 /// Device `device`, the `i`th the block can be cast to, `checked` while it
 /// is; picking it casts the block there.
+/// A device's row: its name, how Plays reaches it, and for another Plays,
+/// what it says it can do.
 fn cast_row(i: usize, device: Device, checked: bool, cx: &Context<BlockView>) -> AnyElement {
+    let detail = match Casting::capabilities(cx, &device) {
+        Some(capabilities) => format!("{} · {}", device.kind, plays::said(&capabilities)),
+        None => device.kind.name().to_owned(),
+    };
     MenuRow::new(
         ElementId::Name(format!("cast-{i}").into()),
         device.name.clone(),
     )
     .checked(checked)
-    .detail(div().text_xs().child(device.kind.name()))
+    .detail(
+        div()
+            .debug_selector(move || format!("cast-{i}-detail"))
+            .text_xs()
+            .child(detail),
+    )
     .mx_1()
     .on_click(cx.listener(move |this, _, _, cx| this.send_cast(Some(&device), cx)))
     .into_any_element()

@@ -34,7 +34,9 @@ pub(crate) use windows::{
 
 use crate::api::{self, Invocation};
 use crate::audio::AudioEngine;
-use crate::cast::{self, AppPairings, Casting, Certificates, Known, Looker, Pairings};
+use crate::cast::{
+    self, AppPairings, Casting, Certificates, Known, Looker, Pairings, PlaysPairings,
+};
 use crate::files::{self, Folder};
 use crate::media::nudge::Nudge;
 use crate::media::{Source, picture};
@@ -144,14 +146,19 @@ fn set_up(
     let folder = Folder::of(cx);
     cx.set_global(Progress::load(&folder));
     // Speakers are paired with as TVs are.
-    let pairings = Pairings::load(&folder, cast::pairings::system_keys());
+    let keys = cast::pairings::system_keys(cast::pairings::SERVICE);
+    let pairings = Pairings::load(&folder, keys);
     let pairings = Arc::new(pairings.saved_by(files::Saver::of(cx)));
     cx.set_global(AppPairings(Arc::clone(&pairings)));
+    let keys = cast::pairings::system_keys(cast::plays_pairings::SERVICE);
+    let plays = PlaysPairings::load(&folder, keys);
+    let plays = Arc::new(plays.saved_by(files::Saver::of(cx)));
     audio(cx);
     let certificates = Certificates::load(&folder).saved_by(files::Saver::of(cx));
     let known = Known {
         pairings,
         certificates: Arc::new(certificates),
+        plays,
     };
     cx.set_global(Casting::new(protocols(known)));
     Casting::watch(cx);

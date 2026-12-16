@@ -12,7 +12,7 @@ use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
-use crate::cast::{Casting, Device, Protocol, Shows};
+use crate::cast::{Casting, Device, Protocol, Shows, plays};
 
 /// Which device: its id, and how it's reached for an id two share.
 const DEVICE: &[Arg] = &[
@@ -32,9 +32,12 @@ pub const COMMANDS: &[Spec] = &[
         "List the TVs and speakers that Plays found on the network to play on, by how Plays \
          reaches them.",
         Scope::App,
-        "{Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […]}: the devices found for \
-         each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A \
-         protocol with no devices found is not there.",
+        "{Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, \
+         shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each \
+         protocol, in order of name. The shows field is video for a TV and sound for a speaker. \
+         Another Plays has capabilities too: the video codecs its hardware decodes, the HDR its \
+         screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, \
+         the last two null where it does not say. A protocol with no devices found is not there.",
         |_, _, cx| Ok(found(cx)),
     )
     .keywords(&[
@@ -45,6 +48,7 @@ pub const COMMANDS: &[Spec] = &[
         "chromecast",
         "airplay",
         "dlna",
+        "plays",
         "speaker",
     ]),
     Spec::block_with(
@@ -157,7 +161,11 @@ pub fn found(cx: &App) -> Value {
                         Shows::Video => "video",
                         Shows::Sound => "sound",
                     };
-                    json!({"id": device.id, "name": device.name, "shows": shows})
+                    let mut listed = json!({"id": device.id, "name": device.name, "shows": shows});
+                    if let Some(capabilities) = Casting::capabilities(cx, device) {
+                        listed["capabilities"] = plays::listed(&capabilities);
+                    }
+                    listed
                 })
                 .collect();
             (kind.name().to_owned(), Value::from(devices))

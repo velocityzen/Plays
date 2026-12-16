@@ -4,7 +4,7 @@
 use aes::Aes128;
 use aes::cipher::{BlockEncrypt, KeyInit};
 
-pub use pairing::crypto::{open, seal};
+pub use pairing::crypto::seal;
 
 /// AES's block, in bytes.
 pub const BLOCK: usize = 16;

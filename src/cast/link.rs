@@ -20,10 +20,14 @@ use futures::future::{Either, select};
 use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
 use stream_server::{
-    Adjustments, Cast, CastRequest, Delivery, Pick, Server, Source, SubtitleSource, TextDrawing,
+    Adjustments, Cast, CastRequest, Delivery, Hdr, Pick, Profile, Server, Source, SubtitleSource,
+    TextDrawing, VideoInfo, VideoPlan,
 };
 
-use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
+use super::target::{
+    Device, Error, FOLLOW_POLL, Load, Played, PlayedSubtitles, Session, State, Status, Subtitles,
+    Target,
+};
 use crate::hooks::{Unhooked, changed};
 use crate::media::decoder::pool;
 use crate::media::hdr::ToneMapping;
@@ -126,7 +130,9 @@ pub struct SubtitleChoice {
 pub enum Phase {
     Connecting,
     /// Playing there, the media served as `serves` says: "as is",
-    /// "repackaged", "re-encoded to H.264, subtitles drawn in".
+    /// "repackaged", "re-encoded to H.264, subtitles drawn in", "as is,
+    /// decoded in software there". A device that plays the media itself
+    /// shows the subtitles, adjusts, deblocks and delays it there.
     On {
         serves: String,
         /// Whether the subtitles are drawn into its video.
@@ -555,6 +561,8 @@ enum Round {
 /// The session, on the link's thread, and what it plays.
 struct Worker {
     session: Box<dyn Session>,
+    /// What it plays, as it said once connected.
+    profile: Profile,
     server: Arc<Server>,
     /// Set as the link goes: the media isn't read on for it.
     cancel: Arc<AtomicBool>,
@@ -598,7 +606,12 @@ impl Worker {
         shared: Arc<Mutex<Shared>>,
     ) -> Result<Self, Error> {
         let session = target.connect(device)?;
-        let subtitles = request.subtitles.map(with_encoding);
+        let profile = session.profile();
+        // A player reads a file's subtitles itself.
+        let subtitles = match profile.player {
+            true => request.subtitles,
+            false => request.subtitles.map(with_encoding),
+        };
         let cast_request = request.changes.asked_in(CastRequest {
             subtitles: subtitles.as_ref().map(|choice| choice.source.clone()),
             text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
@@ -606,7 +619,7 @@ impl Worker {
             audio: request.audio,
             // Casting shares decoders and room on the GPU with playback.
             decoders: pool::global(),
-            ..CastRequest::new(request.source, session.profile())
+            ..CastRequest::new(request.source, profile.clone())
         });
         let cast = server
             .add_unless(cast_request.clone(), device.address, &cancel)
@@ -622,6 +635,7 @@ impl Worker {
         };
         let mut worker = Self {
             session,
+            profile,
             server,
             cancel,
             address: device.address,
@@ -636,7 +650,16 @@ impl Worker {
             hooks: Hooked::default(),
             shared,
         };
-        worker.load.subtitles = worker.served_subtitles();
+        if worker.profile.player {
+            worker.load.played = Some(Box::new(Played {
+                video: request.video,
+                audio: request.audio,
+                subtitles: worker.played_subtitles(),
+                changes: request.changes,
+            }));
+        } else {
+            worker.load.subtitles = worker.served_subtitles();
+        }
         Ok(worker)
     }
 
@@ -654,14 +677,14 @@ impl Worker {
         }
         {
             let mut shared = self.shared.lock();
-            shared.phase = on(&self.cast);
+            shared.phase = on(&self.cast, &self.profile);
             shared.duration = self.cast.duration();
         }
         log::info!(
             "casting to {} ({}): {}",
             device.name,
             device.kind,
-            self.cast.plan().describe()
+            served(&self.cast, &self.profile)
         );
         Ok(self)
     }
@@ -732,6 +755,27 @@ impl Worker {
 
     fn apply(&mut self, command: Command) -> Result<(), Error> {
         match command {
+            // A device that plays the media itself is told of other tracks,
+            // subtitles and changes, and nothing is served again.
+            Command::Subtitles { subtitles, .. } if self.profile.player => {
+                self.subtitles = subtitles.map(|choice| *choice);
+                self.request.subtitles =
+                    self.subtitles.as_ref().map(|choice| choice.source.clone());
+                let subtitles = self.played_subtitles();
+                self.tell_played(|played| played.subtitles = subtitles)
+            }
+            Command::Reload { video, audio, .. } if self.profile.player => {
+                self.request.video = video;
+                self.request.audio = audio;
+                self.tell_played(|played| {
+                    played.video = video;
+                    played.audio = audio;
+                })
+            }
+            Command::Changes { changes, .. } if self.profile.player => {
+                self.request = changes.asked_in(self.request.clone());
+                self.tell_played(|played| played.changes = changes)
+            }
             Command::Play if self.state == State::Ended => self.restart(),
             Command::Play => self.session.play(),
             Command::Pause => self.session.pause(),
@@ -809,6 +853,71 @@ impl Worker {
         }
     }
 
+    /// Have the device play the media as `change` makes what it was told
+    /// to, unless that's as it was.
+    fn tell_played(&mut self, change: impl FnOnce(&mut Played)) -> Result<(), Error> {
+        let Some(played) = &mut self.load.played else {
+            return Ok(());
+        };
+        let was = played.clone();
+        change(played);
+        if *played == was {
+            return Ok(());
+        }
+        self.session.set_played(played)
+    }
+
+    /// The subtitles picked, as a device that plays the media itself shows
+    /// them: a file's served beside the media, as it is. None where it
+    /// can't be served.
+    fn played_subtitles(&self) -> Option<PlayedSubtitles> {
+        let choice = self.subtitles.as_ref()?;
+        let beside = |path: &std::path::Path| {
+            self.server
+                .add_beside(&self.cast, path)
+                .inspect_err(|err| {
+                    log::warn!("casting: can't serve {}: {err}", path.display());
+                    self.shared.lock().failure = Some(format!("can't serve the subtitles: {err}"));
+                })
+                .ok()
+        };
+        Some(match &choice.source {
+            SubtitleSource::Track(index) => PlayedSubtitles::Stream {
+                index: *index,
+                forced: false,
+            },
+            SubtitleSource::Forced(index) => PlayedSubtitles::Stream {
+                index: *index,
+                forced: true,
+            },
+            SubtitleSource::Captions(video, kind) => PlayedSubtitles::Captions {
+                video: *video,
+                kind: *kind,
+            },
+            SubtitleSource::File {
+                path,
+                stream,
+                class,
+                ..
+            } => PlayedSubtitles::File {
+                url: beside(path)?,
+                stream: *stream,
+                forced: false,
+                class: class.clone(),
+            },
+            SubtitleSource::Bitmaps {
+                path,
+                stream,
+                forced,
+            } => PlayedSubtitles::File {
+                url: beside(path)?,
+                stream: *stream,
+                forced: *forced,
+                class: None,
+            },
+        })
+    }
+
     /// Serve the media again as `request` says, with `subtitles`, and
     /// load it there from `start`.
     fn serve_again(
@@ -838,7 +947,7 @@ impl Worker {
         let loaded = self.session.load(&self.load);
         // The device leaves the old URL once it has the new one.
         self.server.remove(&old);
-        self.shared.lock().phase = on(&self.cast);
+        self.shared.lock().phase = on(&self.cast, &self.profile);
         loaded
     }
 
@@ -893,15 +1002,58 @@ impl Worker {
     }
 }
 
-/// Playing `cast`.
-fn on(cast: &Cast) -> Phase {
+/// Playing `cast` on a device that plays as `profile` says.
+fn on(cast: &Cast, profile: &Profile) -> Phase {
     let plan = cast.plan();
+    if profile.player {
+        return Phase::On {
+            serves: served(cast, profile),
+            draws_subtitles: true,
+            adjusts_picture: true,
+            deblocks: true,
+            delays_sound: true,
+        };
+    }
     Phase::On {
         serves: plan.describe(),
         draws_subtitles: plan.subtitles.is_some(),
         adjusts_picture: plan.adjustments.is_some(),
         deblocks: plan.filters.deblock != Deblock::Off,
         delays_sound: plan.audio_delay != 0.0,
+    }
+}
+
+/// How `cast` goes to a device that plays as `profile` says: as its plan
+/// says, and for one that plays the media itself, what it does with its
+/// video there that's less than it might: decoded in software, its HDR
+/// fitted to SDR.
+fn served(cast: &Cast, profile: &Profile) -> String {
+    let mut served = cast.plan().describe();
+    let Some(VideoPlan::Copy { stream, codec, .. }) = cast.plan().video else {
+        return served;
+    };
+    if !profile.player {
+        return served;
+    }
+    if !profile.video.contains(&codec) {
+        served.push_str(", decoded in software there");
+    }
+    if let Some(video) = cast.media().video(stream)
+        && !shows_hdr(video, profile)
+    {
+        served.push_str(", fitted to SDR there");
+    }
+    served
+}
+
+/// Whether a device that plays as `profile` says shows `video` as it is:
+/// SDR, or HDR its screen shows, PQ's (HDR10's, and Dolby Vision's, which
+/// a player reshapes into it) or HLG's.
+fn shows_hdr(video: &VideoInfo, profile: &Profile) -> bool {
+    match video.hdr {
+        None => true,
+        Some(Hdr::Hlg) => profile.hdr.contains(&Hdr::Hlg),
+        Some(Hdr::Hdr10 | Hdr::DolbyVision) => profile.hdr.contains(&Hdr::Hdr10),
     }
 }
 
@@ -925,6 +1077,7 @@ fn load_for(cast: &Cast) -> Load {
         subtitles: None,
         picture_here: false,
         starts_at_url: matches!(cast.plan().delivery, Delivery::Sound(_)),
+        played: None,
     }
 }
 

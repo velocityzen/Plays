@@ -3,13 +3,14 @@ use std::path::PathBuf;
 use std::thread;
 
 use gpui::TestAppContext;
-use stream_server::{Hdr, Profile, Segments, UHD, VideoCodec};
+use stream_server::{Hdr, Profile, Segments, UHD, VideoCodec, VideoInfo};
 
 use super::*;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
 use crate::media::hdr::{ToneCurve, ToneMapping};
+use crate::settings::SubtitleStyle;
 use crate::testing::fixture;
 
 #[test]
@@ -483,6 +484,207 @@ pub(super) fn changes(changes: Changes) -> Command {
     }
 }
 
+/// A device that plays the media itself is sent the file as it is, told
+/// which tracks, subtitles and changes to play it with, and told of each
+/// other one as it comes: nothing is served again, and what's as it was
+/// isn't told.
+#[test]
+fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
+    let fake = FakeTarget::default();
+    let device = fake.add("Plays", Shows::Video);
+    fake.screen(&device).lock().profile = Profile {
+        video: vec![VideoCodec::H264],
+        ..Profile::player()
+    };
+    let delayed = Changes {
+        audio_delay: 0.5,
+        ..Changes::default()
+    };
+    let request = Request {
+        source: Source::File(fixture("clip-subs.mkv")),
+        audio: Pick::Stream(1),
+        changes: delayed,
+        ..request()
+    };
+    let (mut worker, shared) = worker_for(&fake, &device, request);
+    let mut played = Played {
+        video: Pick::Best,
+        audio: Pick::Stream(1),
+        subtitles: None,
+        changes: delayed,
+    };
+    let told = |fake: &FakeTarget| calls(fake, &device);
+    let Call::Load(load) = &told(&fake)[0] else {
+        panic!("{:?}", told(&fake));
+    };
+    assert_eq!(load.played.as_deref(), Some(&played));
+    assert_eq!(load.subtitles, None);
+    assert_eq!(load.url, worker.cast.url());
+    assert_eq!(worker.cast.plan().delivery, Delivery::File);
+    assert!(matches!(
+        &shared.lock().phase,
+        Phase::On {
+            serves,
+            draws_subtitles: true,
+            adjusts_picture: true,
+            deblocks: true,
+            delays_sound: true,
+        } if serves == "as is"
+    ));
+
+    let reload = |video, audio| Command::Reload {
+        video,
+        audio,
+        start: 1.0,
+        autoplay: true,
+    };
+    worker.apply(reload(Pick::Off, Pick::Stream(1))).unwrap();
+    played.video = Pick::Off;
+    assert_eq!(
+        told(&fake).last(),
+        Some(&Call::Played(Box::new(played.clone())))
+    );
+    worker.apply(changes(delayed)).unwrap();
+    worker.apply(reload(Pick::Off, Pick::Stream(1))).unwrap();
+    assert_eq!(told(&fake).len(), 2, "told what's as it was");
+
+    let other = Changes {
+        subtitle_delay: -1.0,
+        ..delayed
+    };
+    worker.apply(changes(other)).unwrap();
+    played.changes = other;
+    assert_eq!(
+        told(&fake).last(),
+        Some(&Call::Played(Box::new(played.clone())))
+    );
+
+    let track = SubtitleChoice {
+        source: SubtitleSource::Track(2),
+        language: None,
+        name: "Track 1".into(),
+        style: SubtitleStyle::default(),
+        text: None,
+    };
+    worker
+        .apply(Command::Subtitles {
+            subtitles: Some(Box::new(track)),
+            start: 1.0,
+            autoplay: true,
+        })
+        .unwrap();
+    played.subtitles = Some(PlayedSubtitles::Stream {
+        index: 2,
+        forced: false,
+    });
+    assert_eq!(told(&fake).last(), Some(&Call::Played(Box::new(played))));
+    assert_eq!(loaded_from(&fake, &device), [0.0], "loaded again");
+    assert_eq!(worker.server.casts().len(), 1, "served again");
+}
+
+/// A subtitle file beside the video goes to a device that plays the media
+/// itself as it is, served beside it, and so do a VobSub's pictures and
+/// a forced picture subtitle's.
+#[test]
+fn a_subtitle_file_goes_to_a_player_as_it_is() {
+    let fake = FakeTarget::default();
+    let device = fake.add("Plays", Shows::Video);
+    fake.screen(&device).lock().profile = Profile::player();
+    let srt = fixture("clip.srt");
+    let request = Request {
+        subtitles: Some(SubtitleChoice {
+            source: SubtitleSource::File {
+                path: srt.clone(),
+                stream: 0,
+                encoding: None,
+                class: Some("ENCC".into()),
+            },
+            language: None,
+            name: "clip.srt".into(),
+            style: SubtitleStyle::default(),
+            text: None,
+        }),
+        ..request()
+    };
+    let (mut worker, _) = worker_for(&fake, &device, request);
+    let Some(Played {
+        subtitles:
+            Some(PlayedSubtitles::File {
+                url,
+                stream: 0,
+                forced: false,
+                class: Some(class),
+            }),
+        ..
+    }) = worker.load.played.as_deref().cloned()
+    else {
+        panic!("{:?}", worker.load.played);
+    };
+    assert_eq!(class, "ENCC");
+    assert!(url.ends_with(".srt"), "{url}");
+    // It shows the file itself: none are served for it.
+    assert!(
+        worker.load.subtitles.is_none(),
+        "{:?}",
+        worker.load.subtitles
+    );
+    let (status, body) = crate::cast::tests::get(&url);
+    assert_eq!((status, body), (200, std::fs::read(&srt).unwrap()));
+
+    let pictures = SubtitleChoice {
+        source: SubtitleSource::Bitmaps {
+            path: srt.clone(),
+            stream: 0,
+            forced: true,
+        },
+        language: None,
+        name: "Pictures".into(),
+        style: SubtitleStyle::default(),
+        text: None,
+    };
+    worker
+        .apply(Command::Subtitles {
+            subtitles: Some(Box::new(pictures)),
+            start: 0.0,
+            autoplay: true,
+        })
+        .unwrap();
+    let shown = worker.load.played.as_ref().unwrap().subtitles.clone();
+    assert!(
+        matches!(&shown, Some(PlayedSubtitles::File { url: again, forced: true, .. }) if *again == url),
+        "{shown:?}"
+    );
+    for (source, forced) in [
+        (SubtitleSource::Forced(2), true),
+        (SubtitleSource::Track(2), false),
+    ] {
+        let stream = SubtitleChoice {
+            source,
+            language: None,
+            name: "Track 1".into(),
+            style: SubtitleStyle::default(),
+            text: None,
+        };
+        worker
+            .apply(Command::Subtitles {
+                subtitles: Some(Box::new(stream)),
+                start: 0.0,
+                autoplay: true,
+            })
+            .unwrap();
+        let shown = worker.load.played.as_ref().unwrap().subtitles.clone();
+        assert_eq!(shown, Some(PlayedSubtitles::Stream { index: 2, forced }));
+    }
+    worker
+        .apply(Command::Subtitles {
+            subtitles: None,
+            start: 0.0,
+            autoplay: true,
+        })
+        .unwrap();
+    assert_eq!(worker.load.played.unwrap().subtitles, None);
+}
+
 /// The clip, sent as it is, is served again from where it was to delay
 /// its sound or subtitles; asked for what it's served with already, it's
 /// left as it is.
@@ -639,4 +841,40 @@ fn leaves_media_without_hdr_to_fit_as_it_is_for_another_tone_curve() {
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
     assert_eq!(worker.request.tone, asked.tone);
+}
+
+#[test]
+fn a_player_shows_hdr_only_where_its_screen_does() {
+    let video = |hdr| VideoInfo {
+        codec: VideoCodec::Hevc,
+        width: 3840,
+        height: 2160,
+        bit_depth: 10,
+        frame_rate: None,
+        hdr,
+        base_hdr: hdr,
+        ipt: false,
+        dolby_vision: None,
+        picture: false,
+        layer_only: false,
+        enhanced: false,
+        own: stream_server::Adjustments::default(),
+        container_aspect: false,
+        interlaced: false,
+    };
+    let screen = |hdr: &[Hdr]| Profile {
+        hdr: hdr.to_vec(),
+        ..Profile::player()
+    };
+    assert!(shows_hdr(&video(None), &screen(&[])));
+    for (hdr, shown) in [
+        (Hdr::Hlg, Hdr::Hlg),
+        (Hdr::Hdr10, Hdr::Hdr10),
+        (Hdr::DolbyVision, Hdr::Hdr10),
+    ] {
+        assert!(shows_hdr(&video(Some(hdr)), &screen(&[shown])), "{hdr:?}");
+        assert!(!shows_hdr(&video(Some(hdr)), &screen(&[])), "{hdr:?}");
+    }
+    assert!(!shows_hdr(&video(Some(Hdr::Hlg)), &screen(&[Hdr::Hdr10])));
+    assert!(!shows_hdr(&video(Some(Hdr::Hdr10)), &screen(&[Hdr::Hlg])));
 }

@@ -37,12 +37,34 @@ pub enum Pick {
 
 /// Subtitles to show.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "from", rename_all = "snake_case")]
 pub enum Subtitles {
-    /// A subtitle stream of the media, by its index.
-    Stream(u32),
-    /// A file beside the media, by its URL.
-    File(String),
+    /// A subtitle stream of the media, by its index: its forced events
+    /// alone where `forced`.
+    Stream {
+        index: u32,
+        #[serde(default)]
+        forced: bool,
+    },
+    /// The captions the packets of the media's video stream `video` carry:
+    /// CEA-708's where `cea708`, else CEA-608's.
+    Captions {
+        video: u32,
+        #[serde(default)]
+        cea708: bool,
+    },
+    /// A stream of a subtitle file beside the media, at `url`: its forced
+    /// events alone where `forced`, and of a SAMI file, the class of the
+    /// paragraphs to show.
+    File {
+        url: String,
+        #[serde(default)]
+        stream: u32,
+        #[serde(default)]
+        forced: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class: Option<String>,
+    },
 }
 
 /// What the block cast changed of how it plays, which the receiver does
@@ -222,7 +244,7 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
     Ok(load)
 }
 
-fn checked_changes(mut changes: Changes) -> Result<Changes, String> {
+fn checked_changes(changes: Changes) -> Result<Changes, String> {
     for (delay, what) in [
         (changes.audio_delay, "a sound delay"),
         (changes.subtitle_delay, "a subtitle delay"),
@@ -243,12 +265,20 @@ fn checked_changes(mut changes: Changes) -> Result<Changes, String> {
             return Err(format!("a picture's shape of {shape}"));
         }
     }
-    for word in [&mut changes.tone_curve, &mut changes.deblock] {
-        if word.len() > MOST_WORD || !word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return Err(format!("a setting called {word:?}"));
-        }
+    for word in [&changes.tone_curve, &changes.deblock] {
+        word_checked(word)?;
     }
     Ok(changes)
+}
+
+/// Whether `word` names a setting, a curve or a class as a receiver takes
+/// it: letters, digits, `_` and `-`, a few of them.
+fn word_checked(word: &str) -> Result<(), String> {
+    let letter = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    if word.len() > MOST_WORD || !word.bytes().all(letter) {
+        return Err(format!("a setting called {word:?}"));
+    }
+    Ok(())
 }
 
 /// Whether `url` is one a receiver fetches: `http` or `https`, never a
@@ -284,8 +314,11 @@ fn volume_checked(volume: f32) -> Result<(), String> {
 
 fn subtitles_checked(subtitles: Option<&Subtitles>) -> Result<(), String> {
     match subtitles {
-        Some(Subtitles::File(url)) => web_url(url),
-        Some(Subtitles::Stream(_)) | None => Ok(()),
+        Some(Subtitles::File { url, class, .. }) => {
+            web_url(url)?;
+            class.as_deref().map_or(Ok(()), word_checked)
+        }
+        Some(Subtitles::Stream { .. } | Subtitles::Captions { .. }) | None => Ok(()),
     }
 }
 

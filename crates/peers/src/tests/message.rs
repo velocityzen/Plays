@@ -39,9 +39,34 @@ fn each_command_has_its_own_words() {
     );
     assert_eq!(
         said(&Command::Subtitles {
-            subtitles: Some(Subtitles::File("http://h/t/beside1.srt".into()))
+            subtitles: Some(Subtitles::File {
+                url: "http://h/t/beside1.srt".into(),
+                stream: 0,
+                forced: false,
+                class: None,
+            })
         }),
-        json!({"do": "subtitles", "subtitles": {"file": "http://h/t/beside1.srt"}})
+        json!({"do": "subtitles", "subtitles": {
+            "from": "file", "url": "http://h/t/beside1.srt", "stream": 0, "forced": false
+        }})
+    );
+    assert_eq!(
+        command(json!({"do": "subtitles", "subtitles": {"from": "stream", "index": 3}})),
+        Command::Subtitles {
+            subtitles: Some(Subtitles::Stream {
+                index: 3,
+                forced: false
+            })
+        }
+    );
+    assert_eq!(
+        command(json!({"do": "subtitles", "subtitles": {"from": "captions", "video": 0}})),
+        Command::Subtitles {
+            subtitles: Some(Subtitles::Captions {
+                video: 0,
+                cea708: false
+            })
+        }
     );
     let changes = command(json!({"do": "changes", "audio_delay": 0.25, "turns": 1}));
     assert_eq!(
@@ -97,7 +122,12 @@ fn only_http_and_https_urls_are_played() {
         };
         assert!(why.contains("only http and https"), "{why}");
         let subtitles = Command::Subtitles {
-            subtitles: Some(Subtitles::File(url.to_owned())),
+            subtitles: Some(Subtitles::File {
+                url: url.to_owned(),
+                stream: 0,
+                forced: false,
+                class: None,
+            }),
         };
         assert!(subtitles.checked().is_err(), "{url} taken for subtitles");
     }

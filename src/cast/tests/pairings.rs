@@ -7,10 +7,10 @@ use super::*;
 
 /// A keychain of the tests' own, which may refuse to keep anything.
 #[derive(Default)]
-struct TestKeys {
-    kept: Mutex<HashMap<String, String>>,
+pub(crate) struct TestKeys {
+    pub(crate) kept: Mutex<HashMap<String, String>>,
     /// What each is called in the keychain.
-    labels: Mutex<HashMap<String, String>>,
+    pub(crate) labels: Mutex<HashMap<String, String>>,
     refusing: bool,
     /// Where a delete stops, once it's noted the thread it's on.
     deleting: Mutex<Option<Arc<crate::testing::Gate>>>,
@@ -18,14 +18,14 @@ struct TestKeys {
 }
 
 impl TestKeys {
-    fn refusing() -> Arc<Self> {
+    pub(crate) fn refusing() -> Arc<Self> {
         Arc::new(Self {
             refusing: true,
             ..Self::default()
         })
     }
 
-    fn accounts(&self) -> Vec<String> {
+    pub(crate) fn accounts(&self) -> Vec<String> {
         let mut accounts: Vec<_> = self.kept.lock().keys().cloned().collect();
         accounts.sort();
         accounts

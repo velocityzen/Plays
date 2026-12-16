@@ -673,8 +673,11 @@ impl FakeReceiver {
         }
     }
 
-    /// End the session, as a receiver does by closing the event connection.
+    /// End the session, as a receiver does by closing the event connection:
+    /// once the sender's on it, as its answer to what was said first there
+    /// shows, for a sender that connected may not yet have been taken.
     pub fn end_session(&self) {
+        self.wait_for(|state| state.event_reply.is_some());
         if let Some(stream) = lock(&self.shared.events).take() {
             let _ = stream.shutdown(Shutdown::Both);
         }
@@ -1341,7 +1344,7 @@ fn open(packet: &[u8], encryption: &Encryption) -> Option<(u16, u32, Vec<i16>)> 
             // The header, the sealed samples, and the nonce's eight bytes.
             let sealed = packet.len().checked_sub(12 + 8)?;
             let (sealed, nonce) = packet[12..].split_at(sealed);
-            crypto::open(key, nonce.try_into().ok()?, &packet[4..12], sealed).ok()?
+            pairing::crypto::open(key, nonce.try_into().ok()?, &packet[4..12], sealed).ok()?
         }
         Encryption::Aes { key, iv } => {
             let mut payload = packet[12..].to_vec();

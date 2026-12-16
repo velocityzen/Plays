@@ -4300,7 +4300,7 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 
 - Acts on the app.
 - Arguments: none.
-- Returns: {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A protocol with no devices found is not there.
+- Returns: {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. Another Plays has capabilities too: the video codecs its hardware decodes, the HDR its screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, the last two null where it does not say. A protocol with no devices found is not there.
 - Events: none.
 
 #### Play On

@@ -490,6 +490,7 @@ pub(crate) fn video_codec(id: Id) -> VideoCodec {
         Id::VP9 => VideoCodec::Vp9,
         Id::AV1 => VideoCodec::Av1,
         Id::MPEG2VIDEO => VideoCodec::Mpeg2,
+        Id::PRORES => VideoCodec::ProRes,
         _ => VideoCodec::Other,
     }
 }

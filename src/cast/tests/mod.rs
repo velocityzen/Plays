@@ -1,3 +1,6 @@
+use std::io::{Read, Write};
+use std::net::TcpStream;
+
 use super::*;
 
 fn device(kind: Protocol, id: &str, name: &str, ip: [u8; 4]) -> Device {
@@ -70,4 +73,25 @@ fn a_target_let_go_of_says_a_change_once_it_stops() {
     let said = changes_here();
     let_go(Arc::new(fake::FakeTarget::default()), Spawner::Here);
     assert_eq!(changes_here(), said + 1);
+}
+
+/// What `url` serves: its status and body.
+pub(super) fn get(url: &str) -> (u16, Vec<u8>) {
+    let rest = url.strip_prefix("http://").expect("an http:// URL");
+    let (host, path) = rest.split_once('/').expect("a path");
+    let mut stream = TcpStream::connect(host).expect("the stream server");
+    write!(
+        stream,
+        "GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("a response head");
+    let head = String::from_utf8_lossy(&response[..end]);
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, response[end + 4..].to_vec())
 }

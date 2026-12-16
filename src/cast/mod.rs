@@ -9,6 +9,7 @@
 pub mod airplay;
 pub mod certificates;
 pub mod chromecast;
+pub mod computer;
 pub mod dlna;
 #[cfg(test)]
 pub mod fake;
@@ -16,6 +17,8 @@ mod link;
 pub mod pairing;
 pub mod pairing_view;
 pub mod pairings;
+pub mod plays;
+pub mod plays_pairings;
 mod session;
 pub mod spawner;
 pub mod target;
@@ -25,11 +28,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext, Global, Task};
+use peers::Capabilities;
 use stream_server::Server;
 
 pub use certificates::Certificates;
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
+pub use plays_pairings::PlaysPairings;
 pub use spawner::Spawner;
 pub use target::{Device, Error, Protocol, Shows, Target};
 
@@ -91,11 +96,13 @@ impl Looker {
 }
 
 /// What Plays keeps of the devices it casts to: AirPlay receivers'
-/// pairings, and the certificates Cast devices showed.
+/// pairings, the certificates Cast devices showed, and the other Plays
+/// paired with.
 #[derive(Clone)]
 pub struct Known {
     pub pairings: Arc<Pairings>,
     pub certificates: Arc<Certificates>,
+    pub plays: Arc<PlaysPairings>,
 }
 
 /// The protocols Plays casts with, connecting as what's `known` says.
@@ -103,6 +110,7 @@ pub fn protocols(known: Known) -> Vec<Looker> {
     let Known {
         pairings,
         certificates,
+        plays,
     } = known;
     vec![
         Looker::new(Protocol::Chromecast, move || {
@@ -118,6 +126,11 @@ pub fn protocols(known: Known) -> Vec<Looker> {
         Looker::new(Protocol::AirPlay, move || {
             let target = airplay::AirPlayTarget::start(Arc::clone(&pairings))
                 .map_err(|err| format!("can't look for AirPlay receivers: {err}"))?;
+            Ok(Arc::new(target))
+        }),
+        Looker::new(Protocol::Plays, move || {
+            let target = plays::PlaysTarget::start(Arc::clone(&plays))
+                .map_err(|err| format!("can't look for other Plays: {err}"))?;
             Ok(Arc::new(target))
         }),
     ]
@@ -323,6 +336,11 @@ impl Casting {
             request,
             executor,
         ))
+    }
+
+    /// What `device` says it can do, where it says, as another Plays does.
+    pub fn capabilities(cx: &App, device: &Device) -> Option<Capabilities> {
+        Self::target(cx, device).ok()?.capabilities(device)
     }
 
     /// The target `device` was found by, while it's looking.

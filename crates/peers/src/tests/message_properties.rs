@@ -49,16 +49,28 @@ fn pick(tc: &TestCase) -> Pick {
 }
 
 fn subtitles(tc: &TestCase) -> Option<Subtitles> {
-    match tc.draw(gs::integers::<u8>().max_value(2)) {
+    match tc.draw(gs::integers::<u8>().max_value(3)) {
         0 => None,
-        1 => Some(Subtitles::Stream(tc.draw(gs::integers::<u32>()))),
-        _ => Some(Subtitles::File(url(tc))),
+        1 => Some(Subtitles::Stream {
+            index: tc.draw(gs::integers::<u32>()),
+            forced: tc.draw(gs::booleans()),
+        }),
+        2 => Some(Subtitles::Captions {
+            video: tc.draw(gs::integers::<u32>()),
+            cea708: tc.draw(gs::booleans()),
+        }),
+        _ => Some(Subtitles::File {
+            url: url(tc),
+            stream: tc.draw(gs::integers::<u32>()),
+            forced: tc.draw(gs::booleans()),
+            class: tc.draw(gs::booleans()).then(|| word(tc)),
+        }),
     }
 }
 
 fn word(tc: &TestCase) -> String {
     tc.draw(hegel::one_of!(
-        gs::from_regex(r"[a-z0-9_]{0,12}").fullmatch(true),
+        gs::from_regex(r"[a-z0-9_-]{0,12}").fullmatch(true),
         gs::text().max_size(40),
     ))
 }
@@ -188,6 +200,12 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
         let lower = url.to_ascii_lowercase();
         lower.starts_with("http://") || lower.starts_with("https://")
     };
+    let named = |word: &str| {
+        word.len() <= 32
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
     let changes_hold = |changes: &Changes| {
         [
             changes.audio_delay,
@@ -199,6 +217,8 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
         .chain(changes.crop)
         .all(f64::is_finite)
             && changes.turns <= 3
+            && named(&changes.tone_curve)
+            && named(&changes.deblock)
     };
     match &checked {
         Command::Load(load) => {
@@ -206,13 +226,17 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             assert!(load.start.is_finite() && load.start >= 0.0);
             assert!((0.0..=1.0).contains(&load.volume));
             assert!(changes_hold(&load.changes));
-            if let Some(Subtitles::File(url)) = &load.subtitles {
+            if let Some(Subtitles::File { url, class, .. }) = &load.subtitles {
                 assert!(web(url), "{url}");
+                assert!(class.as_deref().is_none_or(named), "{class:?}");
             }
         }
         Command::Subtitles {
-            subtitles: Some(Subtitles::File(url)),
-        } => assert!(web(url), "{url}"),
+            subtitles: Some(Subtitles::File { url, class, .. }),
+        } => {
+            assert!(web(url), "{url}");
+            assert!(class.as_deref().is_none_or(named), "{class:?}");
+        }
         Command::Seek { time } => assert!(time.is_finite() && *time >= 0.0),
         Command::Volume { volume, .. } => assert!((0.0..=1.0).contains(volume)),
         Command::Changes(changes) => assert!(changes_hold(changes)),

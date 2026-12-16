@@ -83,7 +83,10 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
     );
     let load = Load {
         start: 5.0,
-        subtitles: Some(Subtitles::Stream(2)),
+        subtitles: Some(Subtitles::Stream {
+            index: 2,
+            forced: true,
+        }),
         ..Load::new("http://127.0.0.1:7000/token/film.mkv")
     };
     sender.load(&load).unwrap();
