@@ -402,6 +402,10 @@ struct StreamInfo {
     frame_rate: Option<f64>,
     /// In seconds, when the file says.
     start_time: Option<f64>,
+    /// Where its last packet ends, in seconds, when the file says: as a
+    /// Matroska track's `DURATION` tag has it, or else as its start and
+    /// length in its container.
+    end: Option<f64>,
     /// For video, the shape of its pixels, where its container gives it.
     aspect: Option<Rational>,
 }
@@ -424,6 +428,7 @@ impl StreamInfo {
             frame_rate: ffmpeg_safe::frame_rate(stream).map(f64::from),
             start_time: (stream.start_time() != NO_PTS)
                 .then(|| stream.start_time() as f64 * f64::from(time_base)),
+            end: demux::stream_end(stream),
             aspect: ffmpeg_safe::container_aspect(stream),
         }
     }

@@ -1154,3 +1154,93 @@ fn the_pictures_packets_before_the_last_keyframe_due_are_passed_over() {
     // No picture: nothing.
     assert!(!demuxer_of(None, None).pass_to_keyframe(0, 10.0));
 }
+
+/// A track read to where its file says it ends makes the demuxer read on
+/// for it no more, its queue empty: the picture's read no further ahead
+/// than for sound that plays on, till a seek, after which it plays again.
+/// Sound that plays on, its queue empty, has the picture read on for it.
+/// Both read to their ends, the file's read on to its end.
+#[test]
+fn a_track_read_to_its_end_has_nothing_read_ahead_for_it() {
+    let picture = || Some(PacketQueue::new(0, 1.0 / 1000.0));
+    let ending = |end| Some(PacketQueue::new(0, 1.0 / 1000.0).ending_at(Some(end)));
+    let sound = |end| Some(PacketQueue::new(1, 1.0 / 1000.0).ending_at(Some(end)));
+    // Two seconds of sound, decoded, and the picture read two seconds on.
+    let read = |packets: &mut Packets| {
+        for frame in 0..50 {
+            packets.push(packet(1, frame * 40, 40));
+        }
+        for frame in 0..100 {
+            packets.push(packet(0, frame * 40, 40));
+        }
+        packets.audio.as_mut().unwrap().packets.clear();
+    };
+    let mut ended = packets_of(picture(), sound(2.0));
+    read(&mut ended);
+    assert!(!ended.wants_more(FILE_READ_AHEAD, 0.0), "the sound ended");
+    let mut playing = packets_of(picture(), sound(60.0));
+    read(&mut playing);
+    assert!(
+        playing.wants_more(FILE_READ_AHEAD, 0.0),
+        "the sound starves"
+    );
+    // Its last packet a little short of the end, it's still to come.
+    let mut short = packets_of(picture(), sound(2.1));
+    read(&mut short);
+    assert!(
+        short.wants_more(FILE_READ_AHEAD, 0.0),
+        "more of the sound to come"
+    );
+    let mut both = packets_of(ending(4.0), sound(2.0));
+    read(&mut both);
+    assert!(both.wants_more(FILE_READ_AHEAD, 0.0), "to the file's end");
+    // Sought back, the sound's read again.
+    ended.clear();
+    ended.push(packet(0, 0, 40));
+    ended.push(packet(0, 1000, 40));
+    assert!(
+        ended.wants_more(FILE_READ_AHEAD, 0.0),
+        "the sound sought back"
+    );
+}
+
+/// Where a track ends is read from its file: an MP4's from its track's
+/// length, a Matroska file's from its `DURATION` tag.
+#[test]
+fn where_a_track_ends_is_read_from_its_file() {
+    let args = |format: &'static str| {
+        vec![
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=25:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-f",
+            format,
+        ]
+    };
+    for (name, format) in [
+        ("sound-ends-early.mp4", "mp4"),
+        ("sound-ends-early.mkv", "matroska"),
+    ] {
+        let input = ffmpeg_safe::input_file(&media(name, &args(format))).unwrap();
+        let ends: Vec<f64> = input.streams().map(|s| stream_end(&s).unwrap()).collect();
+        assert!(
+            (ends[0] - 4.0).abs() < 0.05,
+            "{name}: the picture ends at {}",
+            ends[0]
+        );
+        assert!(
+            (ends[1] - 1.0).abs() < 0.05,
+            "{name}: the sound ends at {}",
+            ends[1]
+        );
+    }
+}

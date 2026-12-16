@@ -36,6 +36,9 @@ const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 /// with the other stream that much ahead of it: six seconds of 4K ProRes
 /// 422 HQ, the furthest the sound can be moved and a second more, fit.
 const MOST_DELAYED_BYTES: usize = 1024 * 1024 * 1024;
+/// How far before where its file says a stream ends its last packet may
+/// end, in seconds, for its packets to be taken as all read.
+const ENDS_WITHIN: f64 = 0.001;
 /// How far a skip's target can be from the keyframe before it and still be
 /// landed on exactly; further, it lands on the nearest keyframe its way
 /// instead of decoding everything in between, in seconds.
@@ -78,6 +81,10 @@ pub(super) struct PacketQueue {
     /// Dolby Vision's enhancement layer, with the video's.
     layer: Option<Layer>,
     packets: VecDeque<Packet>,
+    /// Where its stream ends, in seconds, when the file says.
+    end: Option<f64>,
+    /// A packet as late as `end` is read: no more are to come, till a seek.
+    ended: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -95,7 +102,15 @@ impl PacketQueue {
             time_base,
             layer: None,
             packets: VecDeque::new(),
+            end: None,
+            ended: false,
         }
+    }
+
+    /// Its stream ends at `end`, in seconds, as its file says.
+    pub(super) fn ending_at(mut self, end: Option<f64>) -> Self {
+        self.end = end;
+        self
     }
 
     /// Queue the packets of stream `index`, whose time base is `from`, with
@@ -244,14 +259,18 @@ impl Packets {
     /// Whether to read on, the sound moved `delay` seconds from its
     /// picture: while a stream starves, the other is read as far ahead of
     /// it as that, and as far again as `limits` say, within
-    /// `MOST_DELAYED_BYTES`.
+    /// `MOST_DELAYED_BYTES`. A stream read to its end starves for nothing;
+    /// once all are, the file's read on to its end, which their decoders
+    /// wait for to give their last frames.
     fn wants_more(&self, limits: ReadAhead, delay: f64) -> bool {
         let count: usize = self.queues().map(|q| q.packets.len()).sum();
         if self.eof || count >= MAX_QUEUED_PACKETS {
             return false;
         }
-        let starving = self.read_for().any(|q| q.packets.is_empty());
-        let short = self.read_for().any(|q| q.span() < limits.seconds);
+        let playing = || self.read_for().filter(|q| !q.ended);
+        let all_ended = self.read_for().next().is_some() && playing().next().is_none();
+        let starving = all_ended || playing().any(|q| q.packets.is_empty());
+        let short = playing().any(|q| q.span() < limits.seconds);
         let reach = if delay.abs() > 0.0 {
             delay.abs() + limits.seconds
         } else {
@@ -296,6 +315,13 @@ impl Packets {
             }
             self.bytes += packet.size();
             let waited = queue.packets.is_empty();
+            if layer.is_none()
+                && queue
+                    .end
+                    .is_some_and(|end| ends_by(&packet, queue.time_base) >= end - ENDS_WITHIN)
+            {
+                queue.ended = true;
+            }
             queue.packets.push_back(packet);
             return waited;
         }
@@ -363,6 +389,7 @@ impl Packets {
             .chain(&mut self.spare)
         {
             queue.packets.clear();
+            queue.ended = false;
         }
         self.bytes = 0;
         self.eof = false;
@@ -989,6 +1016,31 @@ fn ends_before(input: &Input, index: usize, seconds: f64) -> bool {
         .and_then(|stream| ffmpeg_safe::tag(&stream.metadata(), c"DURATION"))
         .and_then(|end| length_in_seconds(&end))
         .is_some_and(|end| end < seconds)
+}
+
+/// Where `stream` ends, in seconds, when its file says: as a Matroska
+/// track's `DURATION` tag has it, or else as its start and length in its
+/// container.
+pub(super) fn stream_end(stream: &ffmpeg::format::stream::Stream) -> Option<f64> {
+    let tagged =
+        ffmpeg_safe::tag(&stream.metadata(), c"DURATION").and_then(|end| length_in_seconds(&end));
+    let (start, length) = (stream.start_time(), stream.duration());
+    let counted = (length > 0 && length != i64::MIN).then(|| {
+        let start = if start == i64::MIN { 0 } else { start };
+        start.saturating_add(length) as f64 * f64::from(stream.time_base())
+    });
+    tagged.or(counted)
+}
+
+/// Where `packet` ends, in seconds, its time base `time_base`; where it
+/// starts if it doesn't say how long it is, and never if it has no time.
+fn ends_by(packet: &Packet, time_base: f64) -> f64 {
+    packet
+        .pts()
+        .or(packet.dts())
+        .map_or(f64::NEG_INFINITY, |start| {
+            start.saturating_add(packet.duration().max(0)) as f64 * time_base
+        })
 }
 
 /// The seconds in a length written `HH:MM:SS.fraction`, as Matroska tags

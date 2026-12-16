@@ -522,7 +522,8 @@ impl Decoders {
             return self.play_sound_file(file.index, serial, demuxer, shared);
         }
         let stream = self.stream(index)?;
-        let mut queue = Some(PacketQueue::new(index, f64::from(stream.time_base)));
+        let mut queue =
+            Some(PacketQueue::new(index, f64::from(stream.time_base)).ending_at(stream.end));
         match kind {
             TrackKind::Video => {
                 let (side, hardware) = (self.options.max_short_side, self.options.hardware);
@@ -634,7 +635,8 @@ impl Decoders {
     /// layer's when that has one of its own.
     pub(super) fn video_queue(&self, video: &VideoDecoder) -> Option<PacketQueue> {
         let stream = &self.streams[video.index];
-        let queue = PacketQueue::new(video.index, f64::from(stream.time_base));
+        let queue =
+            PacketQueue::new(video.index, f64::from(stream.time_base)).ending_at(stream.end);
         Some(match video.layer_stream() {
             Some(layer) => queue.with_layer(layer, self.streams[layer].time_base, stream.time_base),
             None => queue,

@@ -494,9 +494,10 @@ pub(super) fn start_demuxer(
 ) -> Result<Arc<Demuxer>> {
     let name = source.name();
     let queue = |kind: TrackKind| {
-        decoders
-            .selected(kind)
-            .map(|index| PacketQueue::new(index, f64::from(decoders.streams[index].time_base)))
+        decoders.selected(kind).map(|index| {
+            let stream = &decoders.streams[index];
+            PacketQueue::new(index, f64::from(stream.time_base)).ending_at(stream.end)
+        })
     };
     let demuxer = Arc::new(Demuxer {
         packets: Mutex::new(Packets {
