@@ -86,7 +86,7 @@ pub(super) fn app(cx: &mut TestAppContext, on: bool) -> (Adverts, VisualTestCont
     (adverts, cx)
 }
 
-fn turn(cx: &mut VisualTestContext, on: bool) {
+pub(super) fn turn(cx: &mut VisualTestContext, on: bool) {
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.casting.receive = on));
     wait_until(cx, |cx| cx.update(|cx| Receiving::port(cx).is_some()) == on);
 }
@@ -898,22 +898,20 @@ fn a_stream_that_cant_play_is_told_as_failed(cx: &mut TestAppContext) {
     ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
     let mut failed = None;
     wait_until(&mut cx, |cx| {
-        failed = windows(cx).into_iter().find_map(|window| {
+        failed = windows(cx).into_iter().find(|window| {
             window
                 .read_with(cx, |player_window, cx| {
-                    player_window
-                        .players()
-                        .into_iter()
-                        .find(|block| block.read(cx).player().error().is_some())
+                    (player_window.players().iter())
+                        .any(|block| block.read(cx).player().error().is_some())
                 })
-                .ok()
-                .flatten()
+                .unwrap_or(false)
         });
         failed.is_some()
     });
-    // Asked where it is, as a sender keeps asking, it's found failed,
-    // which ends the cast before the answer comes.
-    let _ = ask(&mut cx, &sender, |s| s.status());
+    // Told as its window draws, before it's asked anything: the cast is
+    // over, so the sender drives nothing there.
+    testing::tick(failed.unwrap(), &mut cx);
+    assert!(ask(&mut cx, &sender, |s| s.play()).is_err());
     let (event, _) = next_event(&mut cx, events);
     assert!(matches!(event, Event::Failed(_)), "{event:?}");
 }

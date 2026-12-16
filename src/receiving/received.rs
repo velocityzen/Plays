@@ -59,6 +59,13 @@ struct Placed {
 
 impl Global for Placed {}
 
+/// The folders of the subtitle files fetched for each block, by its id:
+/// each block's deleted as it goes, and all of them as receiving turns off.
+#[derive(Default)]
+struct Fetched(HashMap<EntityId, Vec<PathBuf>>);
+
+impl Global for Fetched {}
+
 /// The block playing what's cast here.
 struct Playing {
     block: WeakEntity<Block>,
@@ -361,14 +368,15 @@ impl ReceivedCast {
         };
         let read = block.read(cx);
         let player = read.player();
-        if let Some(why) = player.error() {
-            return self.over(Event::Failed(why));
-        }
         let Some(playing) = &self.playing else {
             return;
         };
+        // Another file's failure isn't the sender's.
         if player.source() != &playing.source {
             return self.over(Event::Replaced);
+        }
+        if let Some(why) = player.error() {
+            return self.over(Event::Failed(why));
         }
         let Some(info) = player.info() else {
             return;
@@ -520,7 +528,10 @@ impl ReceivedCast {
                 .map_err(|err| err.to_string())?
                 .ok_or("too large")?;
             let path = kept_as(&url);
-            crate::files::write_whole(&path, &fetched.body).map_err(|err| err.to_string())?;
+            if let Err(err) = crate::files::write_whole(&path, &fetched.body) {
+                delete(path.parent().map(Path::to_owned));
+                return Err(err.to_string());
+            }
             Ok::<_, String>(path)
         });
         cx.spawn(async move |this, cx| {
@@ -531,13 +542,19 @@ impl ReceivedCast {
                     return;
                 }
             };
-            this.update(cx, |this, cx| {
+            let folder = path.parent().map(Path::to_owned);
+            // The file is the block's, gone as it goes; with no block, now.
+            let kept = this.update(cx, |this, cx| {
+                let Some(block) = this.block() else {
+                    return false;
+                };
+                keep_for(&block, folder.clone(), cx);
                 let Some(playing) = &mut this.playing else {
-                    return;
+                    return true;
                 };
                 // Unless others were asked for meanwhile.
                 if playing.subtitles != Some(Wanted::Fetching) {
-                    return;
+                    return true;
                 }
                 playing.subtitles = Some(Wanted::File {
                     path: path.clone(),
@@ -545,14 +562,16 @@ impl ReceivedCast {
                     forced,
                     class,
                 });
-                if let Some(block) = playing.block.upgrade() {
-                    block.update(cx, |block, cx| {
-                        block.add_file(path, TrackKind::Subtitle, cx)
-                    });
-                }
+                block.update(cx, |block, cx| {
+                    block.add_file(path, TrackKind::Subtitle, cx)
+                });
                 this.show_wanted(cx);
-            })
-            .ok();
+                true
+            });
+            if !matches!(kept, Ok(true)) {
+                let deleting = async move { delete(folder) };
+                cx.background_executor().spawn(deleting).detach();
+            }
         })
         .detach();
     }
@@ -737,6 +756,51 @@ fn kept_as(url: &str) -> PathBuf {
 fn rand_id() -> u64 {
     use std::hash::{BuildHasher, RandomState};
     RandomState::new().hash_one(std::time::SystemTime::now())
+}
+
+/// Keep `folder`, of subtitles fetched for `block`, till the block goes, or
+/// receiving turns off (`delete_fetched`), deleting it then.
+fn keep_for(block: &Entity<Block>, folder: Option<PathBuf>, cx: &mut App) {
+    let Some(folder) = folder else {
+        return;
+    };
+    let id = block.entity_id();
+    let fetched = &mut cx.default_global::<Fetched>().0;
+    let first = !fetched.contains_key(&id);
+    fetched.entry(id).or_default().push(folder);
+    if first {
+        cx.observe_release(block, move |_, cx| {
+            let folders = cx.default_global::<Fetched>().0.remove(&id);
+            cx.background_spawn(async move { delete(folders.into_iter().flatten()) })
+                .detach();
+        })
+        .detach();
+    }
+}
+
+/// Delete the subtitles fetched for what's cast here, as receiving turns
+/// off.
+pub fn delete_fetched(cx: &mut App) {
+    let fetched = std::mem::take(&mut cx.default_global::<Fetched>().0);
+    cx.background_spawn(async move { delete(fetched.into_values().flatten()) })
+        .detach();
+}
+
+/// Delete `folders`, and what's in them: those already gone are no error.
+/// Those that can't be deleted, which it logs.
+fn delete(folders: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut kept = Vec::new();
+    for folder in folders {
+        match std::fs::remove_dir_all(&folder) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                log::warn!("receiving: can't delete {}: {err}", folder.display());
+                kept.push(folder);
+            }
+        }
+    }
+    kept
 }
 
 /// Close the block `id`, in whatever window holds it, and the window if

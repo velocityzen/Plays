@@ -983,3 +983,42 @@ fn a_block_played_to_its_end_tells_so_once(cx: &mut TestAppContext) {
     }
     assert_eq!(told.get(), 1, "once, at its end");
 }
+
+/// A block whose file fails tells so once, as it ticks, for another Plays
+/// casting here to be told at once.
+#[gpui::test]
+fn a_block_whose_file_fails_tells_so_once(cx: &mut TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (window, mut cx) = testing::start(cx);
+    let at = crate::media::tests::http::serve(fixture("clip.mp4").parent().unwrap().into(), None);
+    let missing = Source::parse_url(&format!("http://{at}/none.mp4")).unwrap();
+    let told = Rc::new(Cell::new(0));
+    let heard = Rc::clone(&told);
+    // Heard from as it's made, before the window is drawn, which ticks it:
+    // a block that knows nothing of its file yet has nothing to tell.
+    let _made = cx.update(|_, cx| {
+        cx.observe_new(move |_: &mut Block, _, cx| {
+            let heard = Rc::clone(&heard);
+            cx.subscribe_self(move |_, event: &BlockEvent, _| {
+                if matches!(event, BlockEvent::Changed) {
+                    heard.set(heard.get() + 1);
+                }
+            })
+            .detach();
+        })
+    });
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_sources(vec![missing], cx)
+        })
+        .unwrap();
+    let block = opened_or_failed(window, &mut cx);
+    assert!(block.read_with(&cx, |block, _| block.player().error().is_some()));
+    for _ in 0..3 {
+        testing::tick(window, &mut cx);
+        cx.run_until_parked();
+    }
+    assert_eq!(told.get(), 1, "failed, once");
+}

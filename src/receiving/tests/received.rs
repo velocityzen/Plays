@@ -8,7 +8,7 @@ use peers::{Paired, Sender};
 use super::*;
 use crate::receiving::Receiving;
 use crate::receiving::tests::{
-    app, ask, at, load_of, meanwhile, next_event, paired, source_of, windows,
+    app, ask, at, load_of, meanwhile, next_event, paired, source_of, turn, windows,
 };
 use crate::testing::{self, wait_until};
 
@@ -290,4 +290,184 @@ fn two_senders_play_in_two_windows_and_neither_reaches_the_others_blocks(cx: &mu
     ask(&mut cx, &from_attic, |sender| sender.seek(1.0)).unwrap();
     assert!(its.read_with(&cx, |block, _| block.position() < 0.1));
     assert!(theirs.read_with(&cx, |block, _| (block.position() - 1.0).abs() < 0.1));
+}
+
+#[gpui::test]
+fn a_failure_once_the_cast_is_over_is_not_told(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, events) = connect(&mut cx, &paired, "Den");
+    let clip = load(&mut cx, &sender, "clip.mp4", "Holiday", "a block");
+    let (window, block) = playing(&mut cx, &clip);
+    // Played another file here, which fails before the receiver hears it
+    // opened: it hears of both at once. It's no longer the cast, and the
+    // sender is told so, not of the failure.
+    let missing = crate::testing::fixture("clip.mp4").with_file_name("none.mp4");
+    block.update(&mut cx, |block, cx| {
+        block.open_in_place(Source::File(missing), cx);
+        crate::testing::until(|| block.player().error().is_some());
+    });
+    testing::tick(window, &mut cx);
+    let (event, mut events) = next_event(&mut cx, events);
+    assert_eq!(event, Event::Replaced);
+    testing::tick(window, &mut cx);
+    // Nothing more is told, till the connection ends.
+    turn(&mut cx, false);
+    let told = meanwhile(&mut cx, move || network::events::wait(&mut events));
+    assert_eq!(told, None);
+}
+
+/// The fixture `name` loaded by `sender`, labeled `title`, cast from its
+/// block `cast`, with the subtitles of `clip.srt` beside it: the file
+/// they're fetched to here, once the block shows them.
+fn load_with_subtitles(
+    cx: &mut VisualTestContext,
+    sender: &Arc<Sender>,
+    title: &str,
+    cast: &str,
+) -> (Entity<Block>, PathBuf) {
+    let at = crate::media::tests::http::serve(
+        crate::testing::fixture("clip.srt").parent().unwrap().into(),
+        None,
+    );
+    let load = Load {
+        title: title.into(),
+        cast: cast.into(),
+        subtitles: Some(peers::Subtitles::File {
+            url: format!("http://{at}/clip.srt"),
+            stream: 0,
+            forced: false,
+            class: None,
+        }),
+        ..load_of("clip.mp4")
+    };
+    let source = source_of(&load.url);
+    ask(cx, sender, move |sender| sender.load(&load)).expect("loaded");
+    let (_, block) = playing(cx, &source);
+    let mut fetched = None;
+    wait_until(cx, |cx| {
+        fetched = block.read_with(cx, |block, _| {
+            let info = block.player().info()?;
+            let shown = info.subtitle_track?;
+            let track = info
+                .tracks(TrackKind::Subtitle)
+                .find(|t| t.index == shown)?;
+            Some(track.file.as_ref()?.path.clone())
+        });
+        fetched.is_some()
+    });
+    (block, fetched.unwrap())
+}
+
+/// Close `block`, let go of here first, so it goes as it's closed.
+fn close(cx: &mut VisualTestContext, block: Entity<Block>) {
+    let id = block.entity_id();
+    drop(block);
+    cx.update(|_, cx| {
+        let windows = cx.windows().into_iter().filter_map(PlayerWindowHandle::of);
+        for window in windows.collect::<Vec<_>>() {
+            window
+                .update(cx, |player_window, _, cx| player_window.close(id, cx))
+                .ok();
+        }
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_blocks_subtitle_files_go_as_it_closes_and_all_as_receiving_turns_off(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (one, _events) = connect(&mut cx, &paired, "Den");
+    let (two, _events) = connect(&mut cx, &paired, "Den");
+    let (first, its) = load_with_subtitles(&mut cx, &one, "One", "a block");
+    let (second, theirs) = load_with_subtitles(&mut cx, &two, "Two", "another block");
+    assert_ne!(its.parent(), theirs.parent());
+    assert!(its.exists() && theirs.exists());
+
+    close(&mut cx, first);
+    assert!(!its.parent().unwrap().exists(), "gone with its block");
+    assert!(theirs.exists(), "another block's stays");
+
+    turn(&mut cx, false);
+    cx.run_until_parked();
+    assert!(
+        !theirs.parent().unwrap().exists(),
+        "gone as receiving turns off"
+    );
+    // The block stays, showing what it read of them.
+    assert!(second.read_with(&cx, |block, _| block.player().info().is_some()));
+}
+
+#[gpui::test]
+fn a_blocks_subtitle_files_gone_before_it_closes_are_no_error(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (one, _events) = connect(&mut cx, &paired, "Den");
+    let (block, its) = load_with_subtitles(&mut cx, &one, "One", "a block");
+    std::fs::remove_dir_all(its.parent().unwrap()).unwrap();
+    close(&mut cx, block);
+    let left = cx.update(|_, cx| {
+        cx.try_global::<Fetched>()
+            .map_or(0, |fetched| fetched.0.len())
+    });
+    assert_eq!(left, 0);
+}
+
+#[gpui::test]
+fn subtitles_fetched_for_a_block_gone_meanwhile_are_deleted_at_once(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let clip = load(&mut cx, &sender, "clip.mp4", "Holiday", "a block");
+    let (_, block) = playing(&mut cx, &clip);
+    let cast = cx.update(|_, cx| {
+        let placed = cx.global::<Placed>();
+        let mut casts = placed.blocks.values();
+        let (_, cast) = casts.find(|(played, _)| played.upgrade().as_ref() == Some(&block))?;
+        cast.upgrade()
+    });
+    // Beside the clip under a name of its own, which no other test fetches.
+    let name = format!("gone-{:016x}.srt", rand_id());
+    let served = std::env::temp_dir().join(format!("plays-served-{:016x}", rand_id()));
+    std::fs::create_dir_all(&served).unwrap();
+    std::fs::copy(crate::testing::fixture("clip.srt"), served.join(&name)).unwrap();
+    let (at, asked) = crate::media::tests::http::serve_noting(served.clone(), None);
+
+    // The block closes, then the fetch it asked for is done, the cast still
+    // there.
+    close(&mut cx, block);
+    let cast = cast.unwrap();
+    let url = format!("http://{at}/{name}");
+    cast.update(&mut cx, |cast, cx| cast.fetch(url, 0, false, None, cx));
+    cx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), [format!("/{name}")]);
+    let kept = std::fs::read_dir(std::env::temp_dir().join("plays-received"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|folder| folder.path().join(&name).exists())
+        .count();
+    assert_eq!(kept, 0);
+    drop(cast);
+    std::fs::remove_dir_all(served).unwrap();
+}
+
+#[test]
+fn folders_already_gone_are_no_error_and_those_that_cant_go_are_said() {
+    let root = std::env::temp_dir().join(format!("plays-delete-{:016x}", rand_id()));
+    let folder = root.join("a");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("x.srt"), "1").unwrap();
+    // Not a folder: it can't go as one.
+    let file = root.join("b.srt");
+    std::fs::write(&file, "1").unwrap();
+    let gone = root.join("gone");
+    assert_eq!(
+        delete([folder.clone(), gone, file.clone()]),
+        std::slice::from_ref(&file)
+    );
+    assert!(!folder.exists());
+    assert!(file.exists());
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -205,10 +205,11 @@ impl Receiving {
     }
 
     /// Be found no more, and end every sender's connection; the windows of
-    /// what they cast stay open.
+    /// what they cast stay open, and the subtitles fetched for them go.
     fn stop(cx: &mut App) {
         cx.global_mut::<Self>().state = State::Off;
         Self::close_pin(cx);
+        received::delete_fetched(cx);
     }
 
     fn hear(incoming: Incoming, cx: &mut App) {
