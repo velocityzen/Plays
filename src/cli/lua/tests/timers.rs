@@ -124,6 +124,9 @@ fn a_script_has_at_most_so_many_timers(cx: &mut TestAppContext) {
     }
 }
 
+/// The rename's event comes in before its timer is done (`plays.mark`):
+/// it comes on a connection of its own, and the test's clock is stepped
+/// through each tick's sleep at once, however late the event comes.
 #[gpui::test]
 fn a_timer_slower_than_its_period_keeps_no_handler_waiting(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-timers-slow", cx);
@@ -138,7 +141,10 @@ fn a_timer_slower_than_its_period_keeps_no_handler_waiting(cx: &mut TestAppConte
           if ticks == 10 then print("starved"); plays.stop() end
           plays.sleep(0.1)
         end)
-        plays.after(0.12, function() plays.window.rename{label = "Hall"} end)
+        plays.after(0.12, function()
+          plays.window.rename{label = "Hall"}
+          plays.mark()
+        end)
     "#;
     let clock = Clock::stepped();
     let args = ["do", "--for", "10", "-e", code];
