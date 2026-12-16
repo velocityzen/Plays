@@ -314,7 +314,17 @@ impl Connection {
 
     /// Transient pairing, then encrypt: for receivers open to everyone.
     pub fn pair_transient(&mut self) -> Result<Vec<u8>> {
-        let mut setup = Setup::transient();
+        self.pair_for_a_session(Setup::transient())
+    }
+
+    /// Transient pairing with the receiver's password as the PIN, then
+    /// encrypt: for an AirPlay 2 receiver with a password. A wrong one is
+    /// asked for again.
+    pub fn pair_with_password(&mut self, password: &str) -> Result<Vec<u8>> {
+        self.pair_for_a_session(Setup::transient_with_password(password))
+    }
+
+    fn pair_for_a_session(&mut self, mut setup: Setup) -> Result<Vec<u8>> {
         let m2 = self.pairing("/pair-setup", 4, setup.m1())?;
         let m4 = self.pairing("/pair-setup", 4, setup.m3(&m2)?)?;
         let secret = setup.m4(&m4)?;
@@ -369,17 +379,25 @@ impl Connection {
         }
     }
 
-    /// Whether the receiver takes `password`: asked for it by HTTP Digest,
-    /// it doesn't ask again.
-    pub fn try_password(&mut self, password: &str) -> Result<()> {
+    /// Whether the receiver takes `password`: on AirPlay 2, as the PIN of
+    /// transient pairing; on AirPlay 1, asked for it by HTTP Digest, it
+    /// doesn't ask again.
+    pub fn try_password(&mut self, password: &str, airplay2: bool) -> Result<()> {
         self.has_password = true;
         self.digest = Some(password.to_owned());
-        match self.exchange(Request::http("GET", "/playback-info")) {
-            // Its answer is to the password, whatever it is.
-            Ok(_) | Err(Error::Status { .. }) => Ok(()),
-            Err(Error::NeedsPassword) => Err(Error::pairing("the password is wrong")),
-            Err(err) => Err(err),
-        }
+        let tried = if airplay2 {
+            self.pair_with_password(password).map(drop)
+        } else {
+            match self.exchange(Request::http("GET", "/playback-info")) {
+                // Its answer is to the password, whatever it is.
+                Ok(_) | Err(Error::Status { .. }) => Ok(()),
+                Err(err) => Err(err),
+            }
+        };
+        tried.map_err(|err| match err {
+            Error::NeedsPassword => Error::pairing("the password is wrong"),
+            err => err,
+        })
     }
 }
 

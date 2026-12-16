@@ -65,17 +65,22 @@ impl PinPairing {
 /// finished with the password, which it checks.
 pub struct PasswordPairing {
     connection: Connection,
+    /// Whether it takes the password as the PIN of transient pairing.
+    airplay2: bool,
 }
 
 impl PasswordPairing {
     pub fn start(device: &Device) -> Result<Self> {
         let connection = Connection::open(&device.addresses)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            airplay2: device.airplay2(),
+        })
     }
 
     /// The password, once the receiver takes it: a wrong one fails.
     pub fn finish(mut self, password: &str) -> Result<Credentials> {
-        self.connection.try_password(password)?;
+        self.connection.try_password(password, self.airplay2)?;
         Ok(Credentials::password(password))
     }
 }

@@ -122,7 +122,8 @@ pub(crate) struct Control {
 
 impl Control {
     /// Connect, and pair as `device` wants: with `credentials`, or
-    /// transiently, giving it its password where it asks for one. The
+    /// transiently, with its password as the PIN where it has one on
+    /// AirPlay 2, giving it its password where it asks for one. The
     /// session goes by `clock`.
     pub fn connect(
         device: &Device,
@@ -140,13 +141,16 @@ impl Control {
         let secret = match (paired, device.pairing()) {
             (Some(paired), _) => Some(connection.verify(paired)?),
             (None, Pairing::Pin) => return Err(Error::NeedsPin),
-            (None, Pairing::Password) if connection.digest.is_none() => {
-                return Err(Error::NeedsPassword);
-            }
-            // Its password is asked for after pairing, as it'd pair without.
-            (None, Pairing::Password) if device.airplay2() => Some(connection.pair_transient()?),
+            (None, Pairing::Password) => match connection.digest.clone() {
+                None => return Err(Error::NeedsPassword),
+                // Its password is the PIN of transient pairing.
+                Some(password) if device.airplay2() => {
+                    Some(connection.pair_with_password(&password)?)
+                }
+                Some(_) => None,
+            },
             (None, Pairing::Transient) => Some(connection.pair_transient()?),
-            (None, Pairing::Password | Pairing::None) => None,
+            (None, Pairing::None) => None,
         };
         let stop = Arc::new(Stop::default());
         let timing = UdpSocket::bind((connection.local, 0))?;

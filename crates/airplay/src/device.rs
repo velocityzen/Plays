@@ -61,7 +61,8 @@ pub enum Pairing {
     Transient,
     /// Pairing once with the PIN it shows; verifying with that after.
     Pin,
-    /// A password set on it, which this crate doesn't do.
+    /// A password set on it: by HTTP Digest on AirPlay 1, the PIN of
+    /// transient pairing on AirPlay 2.
     Password,
 }
 

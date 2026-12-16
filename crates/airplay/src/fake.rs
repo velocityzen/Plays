@@ -1,7 +1,6 @@
 //! A pretend receiver on this computer, for tests: a TV that pairs with a
-//! PIN, an AirPlay 1 TV open to everyone, asking for the code it shows or
-//! with a password,
-//! an AirPlay 2 speaker open to
+//! PIN or has a password, an AirPlay 1 TV open to everyone, asking for the
+//! code it shows or with a password, an AirPlay 2 speaker open to
 //! everyone, or an AirPlay 1 speaker, plain or encrypted. It pairs,
 //! encrypts, answers as a receiver does, keeps every request, and turns
 //! the sound it's sent back into samples, each packet with when it came on
@@ -54,6 +53,10 @@ pub enum Kind {
     /// before all but pairing, and never paired with. It may be changed
     /// (`change_password`).
     PasswordTv { password: &'static str },
+    /// An Apple TV with a password, as tvOS 27 set to Require Password:
+    /// transient pairing with the password as the PIN, never 3939, then as
+    /// `Tv`. It may be changed (`change_password`).
+    LockedTv { password: &'static str },
     /// An AirPlay 2 speaker, open to everyone: transient pairing.
     Speaker,
     /// An AirPlay 1 speaker: no pairing, unencrypted sound.
@@ -424,14 +427,19 @@ impl FakeReceiver {
             Kind::CodeTv { code } => code,
             Kind::OldTv
             | Kind::PasswordTv { .. }
+            | Kind::LockedTv { .. }
             | Kind::Speaker
             | Kind::OldSpeaker
             | Kind::EncryptedSpeaker => "",
         };
         let digest = match kind {
-            Kind::PasswordTv { password } => password,
+            Kind::PasswordTv { password } | Kind::LockedTv { password } => password,
             _ => pin,
         };
+        let mut accessory = Accessory::new(id(kind), pin);
+        if let Kind::LockedTv { password } = kind {
+            accessory.set_password(password);
+        }
         let shared = Arc::new(Shared {
             kind,
             clock,
@@ -474,7 +482,7 @@ impl FakeReceiver {
                 announced: Encryption::None,
                 queue: Vec::new(),
             }),
-            accessory: Mutex::new(Accessory::new(id(kind), pin)),
+            accessory: Mutex::new(accessory),
             gone: AtomicBool::new(false),
             streams: Mutex::default(),
             events: Mutex::default(),
@@ -530,6 +538,15 @@ impl FakeReceiver {
                     ),
                 )),
                 Some(&record(raop_name("Fake TV"), "cn=0,1,2,3 et=0,3,5")),
+            ),
+            Kind::LockedTv { .. } => Device::from_records(
+                Some(&record(
+                    "Fake Locked TV".into(),
+                    &format!(
+                        "deviceid={id} features=0x4A7FDFD5,0x3C177FDE flags=0x4c4 model=AppleTV11,1"
+                    ),
+                )),
+                Some(&record(raop_name("Fake Locked TV"), "cn=0,1,2,3 et=0,3,5")),
             ),
             Kind::OldTv => Device::from_records(
                 Some(&record(
@@ -637,6 +654,9 @@ impl FakeReceiver {
     /// Ask for `password` from now on, as a TV whose password is changed.
     pub fn change_password(&self, password: &str) {
         self.state().digest = password.to_owned();
+        if matches!(self.shared.kind, Kind::LockedTv { .. }) {
+            lock(&self.shared.accessory).set_password(password);
+        }
     }
 
     /// Say `command` on the event connection, once the sender's on it.
@@ -685,6 +705,7 @@ fn id(kind: Kind) -> &'static str {
         Kind::OldTv => "02:00:00:00:00:05",
         Kind::CodeTv { .. } => "02:00:00:00:00:06",
         Kind::PasswordTv { .. } => "02:00:00:00:00:07",
+        Kind::LockedTv { .. } => "02:00:00:00:00:08",
     }
 }
 
@@ -967,7 +988,9 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Rep
         if shared.kind.old_tv() {
             return Reply::ok().plist(Dictionary::new());
         }
-        if !matches!(shared.kind, Kind::Tv { .. }) || shared.state().no_queue {
+        if !matches!(shared.kind, Kind::Tv { .. } | Kind::LockedTv { .. })
+            || shared.state().no_queue
+        {
             return Reply::status(400);
         }
         let mut answer = Dictionary::new();

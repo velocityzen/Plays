@@ -843,6 +843,89 @@ fn a_tv_refusing_a_password_asks_for_it_again() {
     ));
 }
 
+/// An AirPlay 2 TV with a password takes it as the PIN of transient
+/// pairing, never 3939: when it's checked, and on each connection, which
+/// is encrypted after, and plays. It's never asked for by HTTP Digest,
+/// and nothing is kept paired.
+#[test]
+fn an_airplay_2_tv_with_a_password_pairs_with_it_on_each_connection() {
+    let fake = FakeReceiver::start(Kind::LockedTv { password: "aaa" });
+    let device = fake.device();
+    assert!(device.airplay2());
+    assert_eq!(device.pairing(), Pairing::Password);
+    assert!(matches!(
+        VideoSession::connect(&device, None, &sender()),
+        Err(Error::NeedsPassword)
+    ));
+    assert!(fake.state().requests.is_empty(), "asked nothing first");
+
+    let credentials = PasswordPairing::start(&device)
+        .and_then(|pairing| pairing.finish("aaa"))
+        .unwrap();
+    assert!(credentials.is_password());
+    let kept = Credentials::from_text(&credentials.to_text()).unwrap();
+    let (mut session, _events) = VideoSession::connect(&device, Some(&kept), &sender()).unwrap();
+    session
+        .play(
+            "http://192.0.2.1:8080/stream/master.m3u8",
+            0.0,
+            Some(60.0),
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Playing
+    );
+    session.stop();
+    let (session, _events) = VideoSession::connect(&device, Some(&kept), &sender()).unwrap();
+    session.stop();
+    let state = fake.state();
+    let pairings: Vec<_> = state
+        .requests
+        .iter()
+        .filter(|request| request.path() == "/pair-setup")
+        .map(|request| request.header("X-Apple-HKP"))
+        .collect();
+    assert_eq!(pairings, [Some("4"); 6], "M1 and M3, three times");
+    assert!(
+        state
+            .requests
+            .iter()
+            .filter(|request| !request.path().starts_with("/pair-"))
+            .all(|request| request.sealed && request.header("Authorization").is_none())
+    );
+    drop(state);
+    assert!(fake.paired().is_empty(), "nothing kept");
+}
+
+/// An AirPlay 2 TV with a password takes no other: not a wrong one when
+/// it's checked, nor the one it had before it was changed, which is asked
+/// for again.
+#[test]
+fn an_airplay_2_tv_refusing_a_password_asks_for_it_again() {
+    let fake = FakeReceiver::start(Kind::LockedTv { password: "aaa" });
+    let device = fake.device();
+    let wrong = PasswordPairing::start(&device).and_then(|pairing| pairing.finish("aab"));
+    assert!(
+        matches!(&wrong, Err(Error::Pairing(why)) if why == "the password is wrong"),
+        "{wrong:?}"
+    );
+    let credentials = PasswordPairing::start(&device)
+        .and_then(|pairing| pairing.finish("aaa"))
+        .unwrap();
+    fake.change_password("bbb");
+    assert!(matches!(
+        VideoSession::connect(&device, Some(&credentials), &sender()),
+        Err(Error::NeedsPassword)
+    ));
+    let changed = PasswordPairing::start(&device)
+        .and_then(|pairing| pairing.finish("bbb"))
+        .unwrap();
+    let (session, _events) = VideoSession::connect(&device, Some(&changed), &sender()).unwrap();
+    session.stop();
+}
+
 /// A receiver is given only what it asks for: a TV with a password, still
 /// paired with from before it had one, its password; a TV that pairs, a
 /// pairing; and one open to everyone, a password from before, nothing.

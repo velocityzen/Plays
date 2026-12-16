@@ -1,7 +1,8 @@
 //! Pairing, as HomeKit has it. Pair-setup with the PIN a receiver shows
 //! leaves both sides with each other's long-term Ed25519 key; transient
-//! pair-setup, with a PIN everyone knows, only gives a session. Pair-verify
-//! then proves both sides on each connection, for a session's secret.
+//! pair-setup, with a PIN everyone knows or a receiver's password, only
+//! gives a session. Pair-verify then proves both sides on each
+//! connection, for a session's secret.
 
 use std::fmt;
 
@@ -244,6 +245,9 @@ fn verify(key: &[u8; 32], message: &[u8], signature: &[u8]) -> Result<()> {
 pub struct Setup {
     pin: String,
     transient: bool,
+    /// Whether the PIN is the receiver's password, which a wrong one asks
+    /// for again.
+    password: bool,
     client: srp::Client,
     session: Option<srp::Session>,
     id: String,
@@ -261,14 +265,34 @@ impl Setup {
         Self::start(TRANSIENT_PIN, true)
     }
 
+    /// For a session only, with the receiver's password as the PIN, as an
+    /// AirPlay 2 receiver with a password takes.
+    pub fn transient_with_password(password: &str) -> Self {
+        Self {
+            password: true,
+            ..Self::start(password, true)
+        }
+    }
+
     fn start(pin: &str, transient: bool) -> Self {
         Self {
             pin: pin.to_owned(),
             transient,
+            password: false,
             client: srp::Client::new(Group::pairing(), &rand::random::<[u8; 32]>()),
             session: None,
             id: uuid(),
             signing: SigningKey::from_bytes(&rand::random()),
+        }
+    }
+
+    /// What a receiver turning the PIN down means: a wrong password is
+    /// asked for again.
+    fn wrong(&self) -> Error {
+        if self.password {
+            Error::NeedsPassword
+        } else {
+            Error::pairing(WRONG_PIN)
         }
     }
 
@@ -284,7 +308,7 @@ impl Setup {
 
     /// Our public key and proof, from the receiver's salt and public key.
     pub fn m3(&mut self, m2: &[u8]) -> Result<Vec<u8>> {
-        let m2 = received(m2, 2, Error::pairing(WRONG_PIN))?;
+        let m2 = received(m2, 2, self.wrong())?;
         let session = self.client.session::<Sha512>(
             USERNAME,
             self.pin.as_bytes(),
@@ -302,7 +326,7 @@ impl Setup {
 
     /// The session's secret, once the receiver has proven it knows it.
     pub fn m4(&mut self, m4: &[u8]) -> Result<Vec<u8>> {
-        let m4 = received(m4, 4, Error::pairing(WRONG_PIN))?;
+        let m4 = received(m4, 4, self.wrong())?;
         let session = self.session()?;
         if !proves(m4.need(Tag::Proof)?, &session.server_proof) {
             return Err(Error::pairing("the receiver's proof doesn't match"));
@@ -471,11 +495,13 @@ impl Verify {
 pub mod receiver {
     use super::*;
 
-    /// A receiver's pairing: its identity, its PIN, and who it has paired.
+    /// A receiver's pairing: its identity, its PIN, the PIN it takes for a
+    /// session only, and who it has paired.
     pub struct Accessory {
         pub id: String,
         signing: SigningKey,
         pin: String,
+        transient_pin: String,
         paired: Vec<(Vec<u8>, [u8; 32])>,
         setup: Option<(srp::Server, bool)>,
         session: Option<srp::Session>,
@@ -496,6 +522,7 @@ pub mod receiver {
                 id: id.to_owned(),
                 signing: SigningKey::from_bytes(&rand::random()),
                 pin: pin.to_owned(),
+                transient_pin: TRANSIENT_PIN.to_owned(),
                 paired: Vec::new(),
                 setup: None,
                 session: None,
@@ -506,6 +533,12 @@ pub mod receiver {
         /// Pair with `pin` from now on, as a TV that shows another does.
         pub fn set_pin(&mut self, pin: &str) {
             pin.clone_into(&mut self.pin);
+        }
+
+        /// Take `password`, not the PIN everyone knows, for a session only,
+        /// as an AirPlay 2 receiver with a password does.
+        pub fn set_password(&mut self, password: &str) {
+            password.clone_into(&mut self.transient_pin);
         }
 
         /// The ids of the senders paired with a PIN.
@@ -541,7 +574,11 @@ pub mod receiver {
                 .get(Tag::Flags)
                 .and_then(|flags| flags.first())
                 .is_some_and(|flags| flags & TRANSIENT != 0);
-            let pin = if transient { TRANSIENT_PIN } else { &self.pin };
+            let pin = if transient {
+                &self.transient_pin
+            } else {
+                &self.pin
+            };
             let salt: [u8; 16] = rand::random();
             let server = srp::Server::new::<Sha512>(
                 Group::pairing(),

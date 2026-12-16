@@ -112,6 +112,31 @@ fn transient_pairing_gives_a_secret_after_four_steps() {
     assert!(accessory.paired().is_empty(), "nothing kept");
 }
 
+/// A receiver with a password takes it, and not the PIN everyone knows,
+/// for a session; a wrong one is asked for again.
+#[test]
+fn transient_pairing_with_a_password_takes_only_that_password() {
+    let mut accessory = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
+    accessory.set_password("aaa");
+    let mut setup = Setup::transient_with_password("aaa");
+    let (m2, outcome) = accessory.setup(&setup.m1()).unwrap();
+    going(outcome);
+    let (m4, outcome) = accessory.setup(&setup.m3(&m2).unwrap()).unwrap();
+    assert_eq!(setup.m4(&m4).unwrap(), secret(outcome));
+
+    let mut wrong = Setup::transient_with_password("aab");
+    let (m2, _) = accessory.setup(&wrong.m1()).unwrap();
+    let (m4, _) = accessory.setup(&wrong.m3(&m2).unwrap()).unwrap();
+    let err = wrong.m4(&m4).unwrap_err();
+    assert!(matches!(err, Error::NeedsPassword), "{err}");
+
+    let mut everyones = Setup::transient();
+    let (m2, _) = accessory.setup(&everyones.m1()).unwrap();
+    let (m4, _) = accessory.setup(&everyones.m3(&m2).unwrap()).unwrap();
+    let err = everyones.m4(&m4).unwrap_err();
+    assert!(err.to_string().contains("PIN is wrong"), "{err}");
+}
+
 #[test]
 fn verifying_with_another_receivers_credentials_fails() {
     let mut ours = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");

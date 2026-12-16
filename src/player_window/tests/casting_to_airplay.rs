@@ -337,6 +337,48 @@ fn a_tv_with_a_password_asks_for_it_hidden_and_again_if_wrong(cx: &mut TestAppCo
     assert!(!shows(&mut cx, "pairing"), "not asked for again");
 }
 
+/// An Apple TV 4K with a password asks for it in the sheet; a wrong one
+/// asks for it again, and given it, it's cast to, and isn't asked for it
+/// again.
+#[gpui::test]
+fn an_apple_tv_4k_with_a_password_is_cast_to_once_given_it(cx: &mut TestAppContext) {
+    let tv = FakeReceiver::start(Kind::LockedTv { password: "aaa" });
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", false);
+    let queued = |tv: &FakeReceiver| tv.state().items.len();
+    pick(&mut cx);
+    wait(&mut cx, "a sheet to ask for the password", |cx| {
+        wants_pin(window, cx)
+    });
+    assert_eq!(
+        sheet_says(window, &mut cx),
+        "Enter the password for Fake Locked TV."
+    );
+    assert!(sheet_hides(window, &mut cx));
+
+    cx.simulate_input("aab");
+    press(&mut cx, "enter");
+    wait(&mut cx, "a wrong password to be asked for again", |cx| {
+        wants_pin(window, cx) && sheet_says(window, cx).contains("wrong")
+    });
+    assert_eq!(queued(&tv), 0, "not till it's given it");
+
+    cx.simulate_input("aaa");
+    press(&mut cx, "enter");
+    wait(&mut cx, "it to be cast to once given it", |_| {
+        queued(&tv) == 1
+    });
+    assert!(!shows(&mut cx, "pairing"), "the sheet goes");
+    let kept = pairings(&mut cx).paired();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].1, "Fake Locked TV");
+
+    let view = block(window, &cx);
+    view.update(&mut cx, |view, cx| view.cast_to(None, cx));
+    pick(&mut cx);
+    wait(&mut cx, "it to be cast to again", |_| queued(&tv) == 2);
+    assert!(!shows(&mut cx, "pairing"), "not asked for again");
+}
+
 /// A TV that shows a PIN has the sheet show what's typed.
 #[gpui::test]
 fn a_tv_that_shows_a_pin_has_it_typed_in_the_open(cx: &mut TestAppContext) {
