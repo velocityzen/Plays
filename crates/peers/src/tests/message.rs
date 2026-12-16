@@ -1,0 +1,173 @@
+use serde_json::json;
+
+use super::*;
+
+fn command(value: serde_json::Value) -> Command {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn a_load_left_short_plays_from_the_start_as_the_media_has_it() {
+    let load = command(json!({"id": 1, "do": "load", "url": "http://10.0.0.2:7000/a/film.mkv"}));
+    assert_eq!(
+        load,
+        Command::Load(Load::new("http://10.0.0.2:7000/a/film.mkv"))
+    );
+    let Command::Load(load) = load else {
+        unreachable!()
+    };
+    assert!(load.autoplay);
+    assert_eq!(load.volume, 1.0);
+    assert_eq!(load.changes.subtitle_speed, 1.0);
+    assert!(load.changes.own_curves);
+}
+
+#[test]
+fn each_command_has_its_own_words() {
+    let said = |command: &Command| serde_json::to_value(command).unwrap();
+    assert_eq!(said(&Command::Play), json!({"do": "play"}));
+    assert_eq!(
+        said(&Command::Seek { time: 3.5 }),
+        json!({"do": "seek", "time": 3.5})
+    );
+    assert_eq!(
+        said(&Command::Tracks {
+            video: Pick::Off,
+            audio: Pick::Stream(2)
+        }),
+        json!({"do": "tracks", "video": "off", "audio": {"stream": 2}})
+    );
+    assert_eq!(
+        said(&Command::Subtitles {
+            subtitles: Some(Subtitles::File("http://h/t/beside1.srt".into()))
+        }),
+        json!({"do": "subtitles", "subtitles": {"file": "http://h/t/beside1.srt"}})
+    );
+    let changes = command(json!({"do": "changes", "audio_delay": 0.25, "turns": 1}));
+    assert_eq!(
+        changes,
+        Command::Changes(Changes {
+            audio_delay: 0.25,
+            turns: 1,
+            ..Changes::default()
+        })
+    );
+    let status = Said::Status {
+        re: 4,
+        status: Status {
+            state: State::Playing,
+            position: 12.0,
+            duration: Some(60.0),
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(&status).unwrap(),
+        json!({"said": "status", "re": 4, "status": {"state": "playing", "position": 12.0, "duration": 60.0}})
+    );
+    assert_eq!(
+        serde_json::to_value(Said::Ended).unwrap(),
+        json!({"said": "ended"})
+    );
+}
+
+#[test]
+fn only_http_and_https_urls_are_played() {
+    for url in [
+        "http://10.0.0.2/film.mkv",
+        "HTTPS://example.com/live.m3u8?token=1",
+        "http://[fe80::1%25en0]:7000/a",
+    ] {
+        assert!(Command::Load(Load::new(url)).checked().is_ok(), "{url}");
+    }
+    for url in [
+        "file:///etc/passwd",
+        "/Users/someone/film.mkv",
+        "ftp://example.com/film.mkv",
+        "rtmp://example.com/live",
+        "smb://nas/film.mkv",
+        "concat:http://a|http://b",
+        "http://",
+        "http:///etc/passwd",
+        "http://example.com/a film.mkv",
+        "http://example.com/\nfilm.mkv",
+        "",
+    ] {
+        let Err(why) = Command::Load(Load::new(url)).checked() else {
+            panic!("{url} taken");
+        };
+        assert!(why.contains("only http and https"), "{why}");
+        let subtitles = Command::Subtitles {
+            subtitles: Some(Subtitles::File(url.to_owned())),
+        };
+        assert!(subtitles.checked().is_err(), "{url} taken for subtitles");
+    }
+}
+
+#[test]
+fn numbers_out_of_their_range_are_refused() {
+    let load = |change: fn(&mut Load)| {
+        let mut load = Load::new("http://h/f.mkv");
+        change(&mut load);
+        Command::Load(load).checked()
+    };
+    assert!(load(|load| load.start = f64::NAN).is_err());
+    assert!(load(|load| load.start = -1.0).is_err());
+    assert!(load(|load| load.volume = 1.5).is_err());
+    assert!(load(|load| load.volume = f32::NAN).is_err());
+    assert!(load(|load| load.changes.audio_delay = f64::INFINITY).is_err());
+    assert!(load(|load| load.changes.subtitle_delay = -4000.0).is_err());
+    assert!(load(|load| load.changes.subtitle_speed = 0.0).is_err());
+    assert!(load(|load| load.changes.turns = 4).is_err());
+    assert!(load(|load| load.changes.aspect = Some(0.0)).is_err());
+    assert!(load(|load| load.changes.crop = Some(f64::NAN)).is_err());
+    assert!(load(|load| load.changes.tone_curve = "../../x".into()).is_err());
+    assert!(load(|load| load.changes.deblock = "a".repeat(33)).is_err());
+    assert!(Command::Seek { time: -0.1 }.checked().is_err());
+    assert!(
+        Command::Volume {
+            volume: -0.1,
+            muted: false
+        }
+        .checked()
+        .is_err()
+    );
+
+    // At their ends, they're taken.
+    assert!(
+        load(|load| {
+            load.volume = 0.0;
+            load.changes.audio_delay = -3600.0;
+            load.changes.subtitle_speed = 4.0;
+            load.changes.turns = 3;
+            load.changes.aspect = Some(16.0);
+            load.changes.crop = Some(1.0 / 16.0);
+            load.changes.tone_curve = "bt2390".into();
+            load.changes.deblock = "strong_1".into();
+        })
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_title_is_shown_without_what_cant_be_shown_and_cut_short() {
+    let mut load = Load::new("http://h/f.mkv");
+    load.title = format!("\u{202e}Film\u{0}{}", "x".repeat(300));
+    let Ok(Command::Load(load)) = Command::Load(load).checked() else {
+        panic!("refused");
+    };
+    assert!(load.title.starts_with("Filmxxx"), "{}", load.title);
+    assert_eq!(load.title.chars().count(), 256);
+}
+
+#[test]
+fn only_playing_to_the_end_leaves_the_cast_going() {
+    assert!(!Event::Ended.is_over());
+    for event in [
+        Event::Stopped,
+        Event::Replaced,
+        Event::Failed("no".into()),
+        Event::Gone,
+    ] {
+        assert!(event.is_over(), "{event:?}");
+    }
+}

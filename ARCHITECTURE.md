@@ -165,6 +165,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `chromecast`, `dlna`, `airplay` | Finding and driving Google Cast, UPnP and AirPlay devices |
 | `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS |
 | `pairing` | HomeKit's pairing with a PIN, both sides, and the encrypted channel it leads to |
+| `peers` | Finding other Plays, pairing with one, and casting to it or being cast to |
 | `stream-server` | Serves media to devices over HTTP: as is, repackaged or re-encoded |
 | `subtitles` | Subtitles read and timed; drawn, with its `gpui` feature |
 | `hdr` | PQ, HLG, tone mapping, Dolby Vision's reshaping, on the CPU and as a prelude for Metal and WGSL shaders |

@@ -1,0 +1,221 @@
+use hegel::TestCase;
+use hegel::generators as gs;
+
+use super::*;
+use crate::receiver::request;
+use crate::sender::heard;
+
+/// A number from `low` to `high`, at its ends, or none in range: out of
+/// it, or not a number, where `any`.
+pub(crate) fn number(tc: &TestCase, low: f64, high: f64, any: bool) -> f64 {
+    if any && tc.draw(gs::weighted_booleans(0.2)) {
+        return tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![
+                f64::NAN,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                low - 1.0,
+                high + 1.0,
+                -1e300,
+            ]),
+            gs::floats::<f64>(),
+        ));
+    }
+    tc.draw(hegel::one_of!(
+        gs::floats::<f64>().min_value(low).max_value(high),
+        gs::sampled_from(vec![low, high]),
+    ))
+}
+
+/// A URL, of the web or not, or any text.
+pub(crate) fn url(tc: &TestCase) -> String {
+    let scheme = tc.draw(gs::sampled_from(vec![
+        "http://", "https://", "HTTP://", "file://", "ftp://", "rtmp://", "", "/", "http:",
+    ]));
+    let rest = tc.draw(hegel::one_of!(
+        gs::from_regex(r"[a-z0-9.\-]{1,12}(:[0-9]{1,5})?(/[a-zA-Z0-9._%\-]{0,12}){0,3}")
+            .fullmatch(true),
+        gs::text().max_size(24),
+    ));
+    format!("{scheme}{rest}")
+}
+
+fn pick(tc: &TestCase) -> Pick {
+    match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => Pick::Default,
+        1 => Pick::Off,
+        _ => Pick::Stream(tc.draw(gs::integers::<u32>())),
+    }
+}
+
+fn subtitles(tc: &TestCase) -> Option<Subtitles> {
+    match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => None,
+        1 => Some(Subtitles::Stream(tc.draw(gs::integers::<u32>()))),
+        _ => Some(Subtitles::File(url(tc))),
+    }
+}
+
+fn word(tc: &TestCase) -> String {
+    tc.draw(hegel::one_of!(
+        gs::from_regex(r"[a-z0-9_]{0,12}").fullmatch(true),
+        gs::text().max_size(40),
+    ))
+}
+
+fn changes(tc: &TestCase, any: bool) -> Changes {
+    let shape = |tc: &TestCase| {
+        tc.draw(gs::booleans())
+            .then(|| number(tc, 1.0 / 16.0, 16.0, any))
+    };
+    Changes {
+        audio_delay: number(tc, -3600.0, 3600.0, any),
+        subtitle_delay: number(tc, -3600.0, 3600.0, any),
+        subtitle_speed: number(tc, 0.25, 4.0, any),
+        turns: tc.draw(gs::integers::<u8>().max_value(if any { 255 } else { 3 })),
+        mirrored: tc.draw(gs::booleans()),
+        aspect: shape(tc),
+        crop: shape(tc),
+        own_curves: tc.draw(gs::booleans()),
+        tone_curve: word(tc),
+        deinterlace: tc.draw(gs::booleans()),
+        deblock: word(tc),
+    }
+}
+
+/// A command, its numbers in range, else any where `any`.
+pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
+    let volume = |tc: &TestCase| number(tc, 0.0, 1.0, any) as f32;
+    match tc.draw(gs::integers::<u8>().max_value(9)) {
+        0 => Command::Load(Load {
+            url: url(tc),
+            title: tc.draw(gs::text().max_size(40)),
+            start: number(tc, 0.0, 1e6, any),
+            autoplay: tc.draw(gs::booleans()),
+            volume: volume(tc),
+            muted: tc.draw(gs::booleans()),
+            video: pick(tc),
+            audio: pick(tc),
+            subtitles: subtitles(tc),
+            changes: changes(tc, any),
+        }),
+        1 => Command::Play,
+        2 => Command::Pause,
+        3 => Command::Seek {
+            time: number(tc, 0.0, 1e6, any),
+        },
+        4 => Command::Volume {
+            volume: volume(tc),
+            muted: tc.draw(gs::booleans()),
+        },
+        5 => Command::Tracks {
+            video: pick(tc),
+            audio: pick(tc),
+        },
+        6 => Command::Subtitles {
+            subtitles: subtitles(tc),
+        },
+        7 => Command::Changes(changes(tc, any)),
+        8 => Command::Status,
+        _ => Command::Stop,
+    }
+}
+
+/// What a receiver says.
+pub(crate) fn said(tc: &TestCase) -> Said {
+    let re = tc.draw(gs::integers::<u64>());
+    match tc.draw(gs::integers::<u8>().max_value(6)) {
+        0 => Said::Done { re },
+        1 => Said::Status {
+            re,
+            status: Status {
+                state: tc.draw(gs::sampled_from(vec![
+                    State::Buffering,
+                    State::Playing,
+                    State::Paused,
+                    State::Ended,
+                ])),
+                position: number(tc, 0.0, 1e6, false),
+                duration: tc.draw(gs::booleans()).then(|| number(tc, 0.0, 1e6, false)),
+            },
+        },
+        2 => Said::Refused {
+            re,
+            why: tc.draw(gs::text().max_size(40)),
+        },
+        3 => Said::Ended,
+        4 => Said::Stopped,
+        5 => Said::Replaced,
+        _ => Said::Failed {
+            why: tc.draw(gs::text().max_size(40)),
+        },
+    }
+}
+
+#[hegel::test]
+fn each_command_goes_over_the_wire_as_it_is(tc: TestCase) {
+    let id = tc.draw(gs::integers::<u64>());
+    let command = command(&tc, false);
+    let line = serde_json::to_vec(&Request {
+        id,
+        command: command.clone(),
+    })
+    .unwrap();
+    assert!(!line.contains(&b'\n'));
+    let (read, taken) = request::<Command>(&line).unwrap();
+    assert_eq!(read, id);
+    assert_eq!(taken, Ok(command));
+}
+
+#[hegel::test]
+fn what_a_receiver_says_goes_over_the_wire_as_it_is(tc: TestCase) {
+    let said = said(&tc);
+    let line = serde_json::to_vec(&said).unwrap();
+    assert!(!line.contains(&b'\n'));
+    assert_eq!(heard(&line), Ok(Some(said)));
+}
+
+/// Whatever is asked, what a receiver acts on fetches only from the web,
+/// has its numbers in range, and is as it would be checked again.
+#[hegel::test]
+fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
+    let command = command(&tc, true);
+    let Ok(checked) = command.clone().checked() else {
+        return;
+    };
+    assert_eq!(checked.clone().checked(), Ok(checked.clone()));
+    let web = |url: &str| {
+        let lower = url.to_ascii_lowercase();
+        lower.starts_with("http://") || lower.starts_with("https://")
+    };
+    let changes_hold = |changes: &Changes| {
+        [
+            changes.audio_delay,
+            changes.subtitle_delay,
+            changes.subtitle_speed,
+        ]
+        .into_iter()
+        .chain(changes.aspect)
+        .chain(changes.crop)
+        .all(f64::is_finite)
+            && changes.turns <= 3
+    };
+    match &checked {
+        Command::Load(load) => {
+            assert!(web(&load.url), "{}", load.url);
+            assert!(load.start.is_finite() && load.start >= 0.0);
+            assert!((0.0..=1.0).contains(&load.volume));
+            assert!(changes_hold(&load.changes));
+            if let Some(Subtitles::File(url)) = &load.subtitles {
+                assert!(web(url), "{url}");
+            }
+        }
+        Command::Subtitles {
+            subtitles: Some(Subtitles::File(url)),
+        } => assert!(web(url), "{url}"),
+        Command::Seek { time } => assert!(time.is_finite() && *time >= 0.0),
+        Command::Volume { volume, .. } => assert!((0.0..=1.0).contains(volume)),
+        Command::Changes(changes) => assert!(changes_hold(changes)),
+        _ => assert_eq!(checked, command),
+    }
+}

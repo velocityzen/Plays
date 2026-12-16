@@ -1,0 +1,387 @@
+//! What goes over the control channel once it's sealed: a JSON object a
+//! line. The sender asks, each request numbered (`id`), and says who it
+//! is first (`hello`). The receiver answers each by its number (`re`),
+//! and tells what happens as it plays. These are plain types, which the
+//! app maps its own to. A receiver acts only on what it's asked once it's
+//! checked (`Command::checked`).
+
+use serde::{Deserialize, Serialize};
+
+/// The version of the protocol spoken here.
+pub const PROTOCOL: u32 = 1;
+
+/// The longest delay asked for either way, in seconds.
+const MOST_DELAY: f64 = 3600.0;
+/// The most subtitles' times are sped up or slowed down by.
+const MOST_SPEED: f64 = 4.0;
+/// The widest shape, or the narrowest as one over it, that a picture is
+/// shown at or cropped to.
+const MOST_SHAPE: f64 = 16.0;
+/// The longest title or name kept, in characters.
+const MOST_TITLE: usize = 256;
+/// The longest name of a tone curve or of deblocking, in bytes.
+const MOST_WORD: usize = 32;
+
+/// Which stream of a kind plays.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pick {
+    /// The one the media marks to play, as the receiver picks it.
+    #[default]
+    Default,
+    /// None.
+    Off,
+    /// This one, by its index in the media.
+    Stream(u32),
+}
+
+/// Subtitles to show.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Subtitles {
+    /// A subtitle stream of the media, by its index.
+    Stream(u32),
+    /// A file beside the media, by its URL.
+    File(String),
+}
+
+/// What the block cast changed of how it plays, which the receiver does
+/// itself. Left out, each is as the media has it.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Changes {
+    /// Seconds the sound is held back; before the picture where it's less
+    /// than 0.
+    pub audio_delay: f64,
+    /// Seconds the subtitles are held back.
+    pub subtitle_delay: f64,
+    /// What the subtitles' times are multiplied by, before their delay.
+    pub subtitle_speed: f64,
+    /// Quarter turns clockwise, 0 to 3, after mirroring.
+    pub turns: u8,
+    /// Mirrored left to right, before it's turned.
+    pub mirrored: bool,
+    /// The width over height to show the picture at, as decoded, instead
+    /// of its own.
+    pub aspect: Option<f64>,
+    /// The shape to crop the turned picture to, centered.
+    pub crop: Option<f64>,
+    /// Whether HDR is fitted to the screen by the video's own curves where
+    /// it has them.
+    pub own_curves: bool,
+    /// The tone curve HDR is fitted by otherwise, by its name; empty for
+    /// the receiver's own.
+    pub tone_curve: String,
+    /// Whether interlaced frames are deinterlaced.
+    pub deinterlace: bool,
+    /// How frames are deblocked, by its name; empty for the receiver's
+    /// own.
+    pub deblock: String,
+}
+
+impl Default for Changes {
+    fn default() -> Self {
+        Self {
+            audio_delay: 0.0,
+            subtitle_delay: 0.0,
+            subtitle_speed: 1.0,
+            turns: 0,
+            mirrored: false,
+            aspect: None,
+            crop: None,
+            own_curves: true,
+            tone_curve: String::new(),
+            deinterlace: false,
+            deblock: String::new(),
+        }
+    }
+}
+
+/// What to play, and how.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Load {
+    /// Where the receiver fetches it: `http` or `https`.
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    /// Where to start, in seconds.
+    #[serde(default)]
+    pub start: f64,
+    #[serde(default = "yes")]
+    pub autoplay: bool,
+    /// 0 to 1.
+    #[serde(default = "full")]
+    pub volume: f32,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub video: Pick,
+    #[serde(default)]
+    pub audio: Pick,
+    #[serde(default)]
+    pub subtitles: Option<Subtitles>,
+    #[serde(default)]
+    pub changes: Changes,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn full() -> f32 {
+    1.0
+}
+
+impl Load {
+    /// `url` from its start, with nothing changed.
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            title: String::new(),
+            start: 0.0,
+            autoplay: true,
+            volume: 1.0,
+            muted: false,
+            video: Pick::Default,
+            audio: Pick::Default,
+            subtitles: None,
+            changes: Changes::default(),
+        }
+    }
+}
+
+/// What a sender asks of a receiver.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Command {
+    /// Play this in place of what it played.
+    Load(Load),
+    Play,
+    Pause,
+    /// Go to this many seconds in.
+    Seek {
+        time: f64,
+    },
+    Volume {
+        volume: f32,
+        muted: bool,
+    },
+    /// Play these streams.
+    Tracks {
+        video: Pick,
+        audio: Pick,
+    },
+    /// Show these subtitles, or none.
+    Subtitles {
+        subtitles: Option<Subtitles>,
+    },
+    /// Play it so changed.
+    Changes(Changes),
+    /// Say what it's doing.
+    Status,
+    /// Stop playing: the cast is over.
+    Stop,
+}
+
+impl Command {
+    /// It, as a receiver acts on it, else why not: URLs only of `http` and
+    /// `https`, numbers finite and in their ranges, and titles and names
+    /// cut short.
+    pub fn checked(self) -> Result<Self, String> {
+        match self {
+            Self::Load(load) => checked_load(load).map(Self::Load),
+            Self::Seek { time } => {
+                at_or_past_start(time, "a time")?;
+                Ok(Self::Seek { time })
+            }
+            Self::Volume { volume, muted } => {
+                volume_checked(volume)?;
+                Ok(Self::Volume { volume, muted })
+            }
+            Self::Subtitles { subtitles } => {
+                subtitles_checked(subtitles.as_ref())?;
+                Ok(Self::Subtitles { subtitles })
+            }
+            Self::Changes(changes) => checked_changes(changes).map(Self::Changes),
+            command @ (Self::Play
+            | Self::Pause
+            | Self::Tracks { .. }
+            | Self::Status
+            | Self::Stop) => Ok(command),
+        }
+    }
+}
+
+fn checked_load(mut load: Load) -> Result<Load, String> {
+    web_url(&load.url)?;
+    at_or_past_start(load.start, "a start")?;
+    volume_checked(load.volume)?;
+    subtitles_checked(load.subtitles.as_ref())?;
+    load.title = shown(&load.title, MOST_TITLE);
+    load.changes = checked_changes(load.changes)?;
+    Ok(load)
+}
+
+fn checked_changes(mut changes: Changes) -> Result<Changes, String> {
+    for (delay, what) in [
+        (changes.audio_delay, "a sound delay"),
+        (changes.subtitle_delay, "a subtitle delay"),
+    ] {
+        if !(delay.is_finite() && delay.abs() <= MOST_DELAY) {
+            return Err(format!("{what} of {delay} seconds"));
+        }
+    }
+    let speed = changes.subtitle_speed;
+    if !(speed.is_finite() && (1.0 / MOST_SPEED..=MOST_SPEED).contains(&speed)) {
+        return Err(format!("subtitles sped up {speed} times"));
+    }
+    if changes.turns > 3 {
+        return Err(format!("{} quarter turns", changes.turns));
+    }
+    for shape in [changes.aspect, changes.crop].into_iter().flatten() {
+        if !(shape.is_finite() && (1.0 / MOST_SHAPE..=MOST_SHAPE).contains(&shape)) {
+            return Err(format!("a picture's shape of {shape}"));
+        }
+    }
+    for word in [&mut changes.tone_curve, &mut changes.deblock] {
+        if word.len() > MOST_WORD || !word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(format!("a setting called {word:?}"));
+        }
+    }
+    Ok(changes)
+}
+
+/// Whether `url` is one a receiver fetches: `http` or `https`, never a
+/// file or another protocol, with no space or control character in it.
+fn web_url(url: &str) -> Result<(), String> {
+    let refused = || Err(format!("only http and https URLs are played, not {url:?}"));
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return refused();
+    };
+    let web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if !web || host.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return refused();
+    }
+    Ok(())
+}
+
+fn at_or_past_start(time: f64, what: &str) -> Result<(), String> {
+    if time.is_finite() && time >= 0.0 {
+        Ok(())
+    } else {
+        Err(format!("{what} of {time} seconds"))
+    }
+}
+
+fn volume_checked(volume: f32) -> Result<(), String> {
+    if (0.0..=1.0).contains(&volume) {
+        Ok(())
+    } else {
+        Err(format!("a volume of {volume}"))
+    }
+}
+
+fn subtitles_checked(subtitles: Option<&Subtitles>) -> Result<(), String> {
+    match subtitles {
+        Some(Subtitles::File(url)) => web_url(url),
+        Some(Subtitles::Stream(_)) | None => Ok(()),
+    }
+}
+
+/// `text` as it's shown, at most `most` characters.
+pub(crate) fn shown(text: &str, most: usize) -> String {
+    network::shown_name(text).chars().take(most).collect()
+}
+
+/// What a receiver is doing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Opening the media, or waiting for more of it.
+    Buffering,
+    Playing,
+    Paused,
+    /// Played to the end.
+    Ended,
+}
+
+/// What a receiver is doing, and where.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Status {
+    pub state: State,
+    /// Where it is in the media, in seconds.
+    pub position: f64,
+    /// How long the media is, once it knows.
+    #[serde(default)]
+    pub duration: Option<f64>,
+}
+
+/// What a sender hears as the receiver plays.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Event {
+    /// It played to the end. The cast goes on: it's loaded again, or sent
+    /// elsewhere in it, to play on.
+    Ended,
+    /// Its window was closed there. The cast is over.
+    Stopped,
+    /// It plays something else there now. The cast is over.
+    Replaced,
+    /// It couldn't play it, as this says. The cast is over.
+    Failed(String),
+    /// The connection to it ended. The cast is over.
+    Gone,
+}
+
+impl Event {
+    /// Whether the cast is over.
+    pub fn is_over(&self) -> bool {
+        !matches!(self, Self::Ended)
+    }
+}
+
+/// A request: its number, and what's asked.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Request<C> {
+    pub id: u64,
+    #[serde(flatten)]
+    pub command: C,
+}
+
+/// What a sender says first, of itself.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub(crate) enum Opening {
+    Hello { name: String, version: String },
+}
+
+/// What a receiver says: an answer to a request, by its number, or what
+/// happened.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(tag = "said", rename_all = "snake_case")]
+pub(crate) enum Said {
+    Done { re: u64 },
+    Status { re: u64, status: Status },
+    Refused { re: u64, why: String },
+    Ended,
+    Stopped,
+    Replaced,
+    Failed { why: String },
+}
+
+impl Said {
+    /// The request it answers, if it's an answer.
+    pub fn answers(&self) -> Option<u64> {
+        match self {
+            Self::Done { re } | Self::Status { re, .. } | Self::Refused { re, .. } => Some(*re),
+            Self::Ended | Self::Stopped | Self::Replaced | Self::Failed { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/message_properties.rs"]
+pub(crate) mod properties;
+#[cfg(test)]
+#[path = "tests/message.rs"]
+mod tests;

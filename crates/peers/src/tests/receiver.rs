@@ -1,0 +1,392 @@
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpStream};
+
+use network::events;
+use pairing::Verify;
+
+use super::*;
+use crate::fake::{Fake, paired_with};
+use crate::message::{Changes, Load, Pick, State, Subtitles};
+use crate::sender::{Sender, pair};
+use crate::wire::{Kind, MOST_LINE, expect, keys, write_frame};
+
+/// A connection to the receiver at `address` verified as `paired`,
+/// sealed, before it's said anything: to say what a sender wouldn't.
+pub(super) struct Raw {
+    lines: Lines<Sealed<TcpStream>>,
+    writer: Sealed<TcpStream>,
+}
+
+impl Raw {
+    pub(super) fn connect(address: SocketAddr, paired: &pairing::Paired) -> Self {
+        let mut stream = TcpStream::connect(address).unwrap();
+        let mut verify = Verify::new(paired);
+        write_frame(&mut stream, Kind::Verify, &verify.m1()).unwrap();
+        let m3 = verify
+            .m3(&expect(&mut stream, Kind::Verify).unwrap())
+            .unwrap();
+        write_frame(&mut stream, Kind::Verify, &m3).unwrap();
+        let secret = verify
+            .m4(&expect(&mut stream, Kind::Verify).unwrap())
+            .unwrap();
+        let keys = keys(&secret);
+        Self {
+            lines: Lines::new(Sealed::new(stream.try_clone().unwrap(), keys)),
+            writer: Sealed::new(stream, keys),
+        }
+    }
+
+    /// Say who it is, as a sender does first.
+    pub(super) fn hello(&mut self) {
+        self.send(b"{\"id\":0,\"do\":\"hello\",\"name\":\"Raw\",\"version\":\"0\"}\n")
+            .unwrap();
+        assert_eq!(self.said(), Some(Said::Done { re: 0 }));
+    }
+
+    pub(super) fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.writer.write_all(bytes)
+    }
+
+    /// What it said next: `None` once the connection ends.
+    pub(super) fn said(&mut self) -> Option<Said> {
+        let line = self.lines.next().ok()??;
+        Some(serde_json::from_slice(&line).unwrap())
+    }
+
+    /// Whether the receiver ends the connection, all it says till then
+    /// let go of.
+    pub(super) fn ends(&mut self) -> bool {
+        while self.said().is_some() {}
+        true
+    }
+}
+
+fn localhost() -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
+}
+
+#[test]
+fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    {
+        let played = fake.wait_until(|played| played.pin.is_none() && played.paired.len() == 1);
+        assert_eq!(played.paired[0].id, paired.id);
+    }
+    assert_eq!(fake.receiver().paired().len(), 1);
+    assert_eq!(paired.accessory, fake.receiver().id());
+
+    let (sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1.4.0").unwrap();
+    assert_eq!(
+        fake.wait_until(|played| played.connected == 1).senders,
+        ["Den"]
+    );
+    let load = Load {
+        start: 5.0,
+        subtitles: Some(Subtitles::Stream(2)),
+        ..Load::new("http://127.0.0.1:7000/token/film.mkv")
+    };
+    sender.load(&load).unwrap();
+    let status = Status {
+        state: State::Playing,
+        position: 5.0,
+        duration: None,
+    };
+    assert_eq!(sender.status().unwrap(), status);
+    sender.pause().unwrap();
+    assert_eq!(sender.status().unwrap().state, State::Paused);
+    sender.seek(42.0).unwrap();
+    assert_eq!(sender.status().unwrap().position, 42.0);
+    sender.play().unwrap();
+    sender.set_volume(0.5, true).unwrap();
+    sender.set_tracks(Pick::Off, Pick::Stream(1)).unwrap();
+    sender.set_subtitles(None).unwrap();
+    let changes = Changes {
+        audio_delay: 0.2,
+        turns: 1,
+        ..Changes::default()
+    };
+    sender.set_changes(&changes).unwrap();
+
+    fake.tell(&Event::Ended);
+    assert_eq!(events::wait(&mut heard), Some(Event::Ended));
+    sender.stop();
+    let played = fake.wait_until(|played| played.connected == 0);
+    assert_eq!(
+        played.commands,
+        [
+            Command::Load(load),
+            Command::Pause,
+            Command::Seek { time: 42.0 },
+            Command::Play,
+            Command::Volume {
+                volume: 0.5,
+                muted: true
+            },
+            Command::Tracks {
+                video: Pick::Off,
+                audio: Pick::Stream(1)
+            },
+            Command::Subtitles { subtitles: None },
+            Command::Changes(changes),
+            Command::Stop,
+        ]
+    );
+    drop(played);
+    assert_eq!(events::wait(&mut heard), None, "stopped here, it's no news");
+}
+
+#[test]
+fn a_sender_hears_how_its_cast_ended_there() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    for event in [
+        Event::Stopped,
+        Event::Replaced,
+        Event::Failed("it can't play this".into()),
+    ] {
+        let (sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1").unwrap();
+        fake.wait_until(|played| played.connected == 1);
+        fake.tell(&event);
+        assert_eq!(events::wait(&mut heard).as_ref(), Some(&event));
+        assert_eq!(events::wait(&mut heard), None, "the last");
+        assert!(matches!(sender.play(), Err(Error::Ended)), "{event:?}");
+        fake.wait_until(|played| played.connected == 0);
+    }
+    let (_sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1").unwrap();
+    fake.wait_until(|played| played.connected == 1);
+    drop(fake);
+    assert_eq!(events::wait(&mut heard), Some(Event::Gone));
+}
+
+#[test]
+fn a_wrong_pin_is_spent_and_the_next_try_shows_another() {
+    let fake = Fake::start();
+    let pairing = pair(&fake.addresses()).unwrap();
+    let pin = fake.pin();
+    assert_eq!(pin.len(), 4);
+    let wrong = if pin == "0000" { "0001" } else { "0000" };
+    assert!(matches!(
+        pairing.finish(wrong),
+        Err(Error::Pairing(pairing::Error::WrongPin))
+    ));
+    assert!(
+        fake.wait_until(|played| played.pin.is_none())
+            .paired
+            .is_empty()
+    );
+    assert!(fake.receiver().paired().is_empty());
+
+    let paired = paired_with(&fake);
+    assert_eq!(fake.receiver().paired()[0].id, paired.id);
+}
+
+#[test]
+fn one_sender_pairs_at_a_time() {
+    let fake = Fake::start();
+    let first = pair(&fake.addresses()).unwrap();
+    let pin = fake.pin();
+    assert!(matches!(pair(&fake.addresses()), Err(Error::Refused(_))));
+    // Refused, the other doesn't spend the PIN.
+    let paired = first.finish(&pin).unwrap();
+    assert_eq!(fake.receiver().paired()[0].id, paired.id);
+
+    // A sender that goes before it tries takes its PIN with it.
+    let gone = pair(&fake.addresses()).unwrap();
+    fake.pin();
+    drop(gone);
+    fake.wait_until(|played| played.pin.is_none());
+    assert!(!lock(&fake.receiver().shared.accessory).has_pin(), "held");
+    paired_with(&fake);
+    assert_eq!(fake.receiver().paired().len(), 2);
+}
+
+#[test]
+fn a_sender_not_paired_gets_only_pairing() {
+    let identity = crate::identity([9; 32]);
+    let stranger = pairing::Paired {
+        id: "stranger".into(),
+        secret: [3; 32],
+        accessory: identity.id().to_owned(),
+        accessory_key: identity.public(),
+    };
+    let (receiver, mut incoming) = Receiver::start(identity, Vec::new(), localhost()).unwrap();
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
+    assert!(matches!(
+        Sender::connect(&[address], &stranger, "Stranger", "1"),
+        Err(Error::Pairing(pairing::Error::Forgotten(_)))
+    ));
+
+    // A request before pairing isn't a pairing message.
+    let mut plain = TcpStream::connect(address).unwrap();
+    plain.write_all(b"{\"id\":1,\"do\":\"play\"}\n").unwrap();
+    assert_eq!(plain.read(&mut [0; 16]).unwrap_or(0), 0, "not let go of");
+
+    // Pair-setup's later steps are of the pairing that showed the PIN.
+    let mut stream = TcpStream::connect(address).unwrap();
+    write_frame(
+        &mut stream,
+        Kind::Setup,
+        &Tlv::new().byte(Tag::State, 3).encode(),
+    )
+    .unwrap();
+    let m4 = Tlv::decode(&expect(&mut stream, Kind::Setup).unwrap()).unwrap();
+    assert_eq!(m4.get(Tag::Error), Some([AUTHENTICATION].as_slice()));
+    drop(stream);
+
+    drop(receiver);
+    let mut heard = Vec::new();
+    while let Some(incoming) = events::wait(&mut incoming) {
+        heard.push(format!("{incoming:?}"));
+    }
+    assert!(heard.is_empty(), "{heard:?}");
+}
+
+#[test]
+fn only_so_many_connections_are_taken_at_once() {
+    let fake = Fake::start();
+    let address = fake.addresses()[0];
+    let open: Vec<TcpStream> = (0..MOST_CONNECTIONS)
+        .map(|_| TcpStream::connect(address).unwrap())
+        .collect();
+    // Taken, it would show a PIN for this.
+    let mut one_more = TcpStream::connect(address).unwrap();
+    let mut m1 = Vec::new();
+    write_frame(&mut m1, Kind::Setup, &pairing::Setup::new("").m1()).unwrap();
+    let _ = one_more.write_all(&m1);
+    assert_eq!(one_more.read(&mut [0; 16]).unwrap_or(0), 0, "taken");
+    drop(open);
+}
+
+#[test]
+fn a_sender_forgotten_is_let_go_of_and_refused() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    let (_sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1").unwrap();
+    fake.wait_until(|played| played.connected == 1);
+    assert!(fake.receiver().forget(&paired.id));
+    assert_eq!(events::wait(&mut heard), Some(Event::Gone));
+    assert!(matches!(
+        Sender::connect(&fake.addresses(), &paired, "Den", "1"),
+        Err(Error::Pairing(pairing::Error::Forgotten(_)))
+    ));
+    assert!(!fake.receiver().forget(&paired.id));
+    assert!(fake.receiver().paired().is_empty());
+}
+
+#[test]
+fn a_line_past_the_bound_ends_the_connection() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    let mut raw = Raw::connect(fake.addresses()[0], &paired);
+    raw.hello();
+    fake.wait_until(|played| played.connected == 1);
+
+    // The longest line is taken.
+    let mut longest = br#"{"id":1,"do":"play"}"#.to_vec();
+    longest.resize(MOST_LINE, b' ');
+    longest.push(b'\n');
+    raw.send(&longest).unwrap();
+    assert_eq!(raw.said(), Some(Said::Done { re: 1 }));
+
+    let _ = raw.send(&vec![b' '; MOST_LINE + 1]);
+    assert!(raw.ends());
+    fake.wait_until(|played| played.connected == 0);
+}
+
+#[test]
+fn garbage_ends_the_connection_and_the_listener_goes_on() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    let address = fake.addresses()[0];
+    for garbage in [
+        b"not json\n".as_slice(),
+        b"{\"do\":\"play\"}\n",
+        b"[1, 2]\n",
+        b"{\"id\":-1,\"do\":\"play\"}\n",
+    ] {
+        let mut raw = Raw::connect(address, &paired);
+        raw.hello();
+        raw.send(garbage).unwrap();
+        assert!(raw.ends(), "{garbage:?}");
+    }
+    // Saying something else first.
+    let mut raw = Raw::connect(address, &paired);
+    raw.send(b"{\"id\":0,\"do\":\"play\"}\n").unwrap();
+    assert!(raw.ends());
+    // Bytes that aren't sealed.
+    let mut stream = TcpStream::connect(address).unwrap();
+    let mut verify = Verify::new(&paired);
+    write_frame(&mut stream, Kind::Verify, &verify.m1()).unwrap();
+    let m3 = verify
+        .m3(&expect(&mut stream, Kind::Verify).unwrap())
+        .unwrap();
+    write_frame(&mut stream, Kind::Verify, &m3).unwrap();
+    expect(&mut stream, Kind::Verify).unwrap();
+    stream.write_all(&[0x10, 0x00, 1, 2, 3]).unwrap();
+    stream.write_all(&[0; 64]).unwrap();
+    assert_eq!(stream.read(&mut [0; 16]).unwrap_or(0), 0);
+
+    fake.wait_until(|played| played.connected == 0);
+    let (sender, _heard) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    sender.status().unwrap();
+    assert!(fake.played().commands.is_empty());
+}
+
+#[test]
+fn what_isnt_known_or_checked_is_refused_and_the_connection_goes_on() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    let mut raw = Raw::connect(fake.addresses()[0], &paired);
+    raw.hello();
+    raw.send(b"{\"id\":3,\"do\":\"dance\"}\n").unwrap();
+    assert!(matches!(raw.said(), Some(Said::Refused { re: 3, .. })));
+    raw.send(b"{\"id\":4,\"do\":\"load\",\"url\":\"file:///etc/passwd\"}\n")
+        .unwrap();
+    let Some(Said::Refused { re: 4, why }) = raw.said() else {
+        panic!("taken");
+    };
+    assert!(why.contains("only http and https"), "{why}");
+    raw.send(b"{\"id\":5,\"do\":\"seek\",\"time\":\"soon\"}\n")
+        .unwrap();
+    assert!(matches!(raw.said(), Some(Said::Refused { re: 5, .. })));
+    raw.send(b"{\"id\":6,\"do\":\"status\"}\n").unwrap();
+    assert!(matches!(raw.said(), Some(Said::Status { re: 6, .. })));
+    let played = fake.played();
+    assert_eq!(played.loaded, None);
+    assert!(played.commands.is_empty(), "{:?}", played.commands);
+}
+
+#[test]
+fn a_request_the_app_lets_go_of_is_refused() {
+    let fake_identity = crate::identity([5; 32]);
+    let (receiver, mut incoming) = Receiver::start(fake_identity, Vec::new(), localhost()).unwrap();
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
+    let app = std::thread::spawn(move || {
+        let mut pin = None;
+        while let Some(heard) = events::wait(&mut incoming) {
+            match heard {
+                Incoming::Pin(shown) => pin = Some(shown),
+                Incoming::Connected(mut connection) => {
+                    while let Some(asked) = events::wait(&mut connection.commands) {
+                        drop(asked);
+                    }
+                }
+                Incoming::PinDone | Incoming::Paired(_) => {}
+            }
+            if let Some(pin) = pin.take() {
+                return Some(pin);
+            }
+        }
+        None
+    });
+    let pairing = pair(&[address]).unwrap();
+    let pin = app.join().unwrap().unwrap();
+    let paired = pairing.finish(&pin).unwrap();
+    // The app's thread took the PIN and went; one that lets go of each.
+    let (sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    let Err(Error::Refused(why)) = sender.play() else {
+        panic!("answered");
+    };
+    assert!(why.contains("isn't playing"), "{why}");
+}
