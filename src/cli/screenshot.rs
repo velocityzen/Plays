@@ -145,3 +145,7 @@ fn into(
 #[cfg(test)]
 #[path = "tests/screenshot.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/screenshot_samples.rs"]
+mod samples;

@@ -807,3 +807,7 @@ pub(super) fn read_through(
 #[cfg(test)]
 #[path = "tests/pipeline.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/pipeline_samples.rs"]
+mod samples;

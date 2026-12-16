@@ -557,3 +557,7 @@ impl SubtitleFile {
 #[cfg(test)]
 #[path = "tests/probe.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "tests/probe_samples.rs"]
+mod samples;

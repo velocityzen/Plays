@@ -71,7 +71,7 @@ fn frames_held_for_subtitles_are_drawn_once_the_source_is_read_past_them() {
 
 /// When the first keyframe of `name`'s picture read after it's sought to
 /// `start` shows, in seconds: a fixture's, or a file's in `ignore/`.
-fn keyframe_read_from(path: &std::path::Path, start: Start) -> f64 {
+pub(super) fn keyframe_read_from(path: &std::path::Path, start: Start) -> f64 {
     crate::init();
     let source = media::Source::File(path.to_path_buf());
     let mut input = media::open(&source, Arc::default()).unwrap();
@@ -90,34 +90,6 @@ fn fixture(name: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name)
-}
-
-/// Sought from a time, the picture of FFmpeg's MPEG-TS sample, which
-/// FFmpeg seeks by its packets' times alone, is read from its keyframe at
-/// or before the time: between keyframes, just before one, past the last;
-/// before the first, from that.
-#[test]
-fn from_a_time_an_mpeg_ts_files_picture_is_read_from_its_keyframe_by_then() {
-    let Some(path) = crate::tests::ignored("subtitles/scte20.ts") else {
-        return;
-    };
-    // Its keyframes show at 1.72, 3.22, 4.72, 6.22 and 7.73 s.
-    for (time, key) in [
-        (2.72, 1.72),
-        (3.2, 1.72),
-        (3.5, 3.22),
-        (5.5, 4.72),
-        (7.72, 6.22),
-        (8.2, 7.73),
-        (1.72, 1.72),
-        // As good as at one, for times rounded.
-        (3.2215, 3.22),
-        (1.0, 1.72),
-        (0.0, 1.72),
-    ] {
-        let read = keyframe_read_from(&path, Start::Time(time));
-        assert!((read - key).abs() < 0.01, "from {time} s: {read} s");
-    }
 }
 
 /// A file FFmpeg seeks to keyframes is read from the one before the time

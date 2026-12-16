@@ -10,7 +10,6 @@ use super::*;
 use crate::files::test_folder;
 use crate::media::audio::Mixer;
 use crate::media::decoder::{MediaInfo, Prefetch, Previewed};
-use crate::media::frame_cache::CACHE_BYTES;
 use crate::media::still::{self, Still};
 use crate::media::tests::{
     caught_up, http, looked_again, made, play_until, settled, step, step_heard, stepped_options,
@@ -45,7 +44,7 @@ fn time_of(player: &Player) -> Time {
 /// threads take, with no deadline. Its time steps on, a millisecond at a
 /// time, only while each thread a test slowed waits for it
 /// (`Shared::taking`).
-fn ticked_till(player: &mut Player, mut done: impl FnMut(&mut Player) -> bool) {
+pub(super) fn ticked_till(player: &mut Player, mut done: impl FnMut(&mut Player) -> bool) {
     loop {
         let seen = changes();
         player.tick();
@@ -2162,7 +2161,7 @@ fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) -> Vec<String
 }
 
 /// Options prefetching frames around the playhead while it's paused.
-fn prefetching() -> PlayerOptions {
+pub(super) fn prefetching() -> PlayerOptions {
     PlayerOptions {
         prefetch: true,
         ..stepped(false, false)
@@ -2443,31 +2442,6 @@ fn a_stream_is_not_prefetched() {
     player.tick();
     assert!(player.info().is_some() && player.shared.start_offset().is_some());
     assert!(player.prefetch.is_none());
-}
-
-#[test]
-fn frames_of_4k_video_kept_take_no_more_than_the_bound() {
-    let Some(path) = crate::testing::ignored("4K60p.mov") else {
-        return;
-    };
-    let options = PlayerOptions {
-        hardware_decoding: true,
-        ..prefetching()
-    };
-    let mut player = Player::open(Source::File(path), None, options);
-    player.seek(10.0);
-    landed(&mut player);
-    // Full, of those nearest the playhead.
-    let nearest = [10.0 - 1.0 / 60.0, 10.0, 10.0 + 1.0 / 60.0];
-    ticked_till(&mut player, |player| {
-        let (cache, made) = (player.shared.cache(), player.made());
-        let (used, kept) = (cache.used(), cache.len());
-        let full = kept > 0 && used + used / kept > CACHE_BYTES;
-        full && nearest.iter().all(|&time| cache.has(made, time))
-    });
-    let cache = player.shared.cache();
-    let (used, kept) = (cache.used(), cache.len());
-    assert!(used <= CACHE_BYTES, "{used} bytes in {kept} frames");
 }
 
 #[test]

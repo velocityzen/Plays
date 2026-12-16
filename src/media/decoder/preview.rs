@@ -945,3 +945,7 @@ fn image_of(picture: &Picture) -> Result<Arc<RenderImage>> {
 #[cfg(test)]
 #[path = "tests/preview.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/preview_samples.rs"]
+mod samples;

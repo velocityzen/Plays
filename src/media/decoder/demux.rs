@@ -1078,5 +1078,9 @@ pub(super) fn read_to(
 mod tests;
 
 #[cfg(test)]
+#[path = "tests/demux_samples.rs"]
+mod samples;
+
+#[cfg(test)]
 #[path = "tests/demux_properties.rs"]
 mod properties;

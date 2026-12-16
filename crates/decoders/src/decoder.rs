@@ -513,5 +513,9 @@ fn opened(
 mod tests;
 
 #[cfg(test)]
+#[path = "tests/decoder_samples.rs"]
+mod samples;
+
+#[cfg(test)]
 #[path = "tests/decoder_properties.rs"]
 mod properties;

@@ -530,3 +530,7 @@ pub(crate) fn is_styled_file(path: &Path, stream: usize) -> bool {
 #[cfg(test)]
 #[path = "tests/media.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/media_samples.rs"]
+mod samples;

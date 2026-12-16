@@ -101,7 +101,7 @@ const PQ: &[&str] = &[
 
 /// A second of HEVC Main 10 in BT.2020 and PQ, 24000/1001 frames a
 /// second, in a QuickTime file with a timecode.
-fn pq() -> PathBuf {
+pub(super) fn pq() -> PathBuf {
     media("probe/pq.mov", PQ)
 }
 
@@ -309,12 +309,12 @@ fn covered() -> PathBuf {
 }
 
 /// What `path` holds, as JSON.
-fn probed(path: &Path) -> Value {
+pub(super) fn probed(path: &Path) -> Value {
     serde_json::to_value(Probe::of(&Source::File(path.to_owned())).unwrap()).unwrap()
 }
 
 /// Stream `index` of what `probe` read.
-fn stream(probe: &Value, index: usize) -> &Value {
+pub(super) fn stream(probe: &Value, index: usize) -> &Value {
     &probe["streams"][index]
 }
 
@@ -721,66 +721,4 @@ fn formats_and_codes_are_named_as_ffmpeg_names_them() {
     for (numerator, denominator) in [(0, 1), (1, 0), (-1, -1), (0, 0)] {
         assert_eq!(ratio(Rational::new(numerator, denominator)), None);
     }
-}
-
-#[test]
-fn prores_raw_says_how_its_stored_and_what_its_first_frame_develops_into() {
-    let Some(path) = crate::testing::ignored("prores/Filmplusgear-ProRes-RAW-testfiles-6.mov")
-    else {
-        return;
-    };
-    let probe = probed(&path);
-    let raw = stream(&probe, 1);
-    assert_eq!(raw["codec"], "prores_raw");
-    let video = &raw["video"];
-    let stored = [
-        &video["width"],
-        &video["height"],
-        &video["pixel_format"],
-        &video["hdr"],
-    ];
-    assert_eq!(
-        stored,
-        [
-            &json!(4112),
-            &json!(2176),
-            &json!("bayer_rggb16le"),
-            &Value::Null
-        ]
-    );
-    assert_eq!(
-        video["developed"],
-        json!({
-            "width": 4096,
-            "height": 2160,
-            "pixel_format": "yuv420p10le",
-            "bit_depth": 10,
-            "matrix": "bt2020nc",
-            "primaries": "bt2020",
-            "transfer": "smpte2084",
-            "range": "limited",
-            "hdr": "HDR10",
-            "max_cll": 2384,
-        })
-    );
-    // Its sound and timecode develop into nothing, nor does other video.
-    assert_eq!(stream(&probe, 0)["video"], Value::Null);
-    assert_eq!(stream(&probed(&pq()), 0)["video"]["developed"], Value::Null);
-
-    // Its first frame alone, which a decoder may hold back till the end.
-    let one = media(
-        "prores-raw-one-frame.mov",
-        &[
-            "-i",
-            path.to_str().unwrap(),
-            "-map",
-            "0:v",
-            "-c",
-            "copy",
-            "-frames:v",
-            "1",
-        ],
-    );
-    let one = probed(&one);
-    assert_eq!(stream(&one, 0)["video"]["developed"]["max_cll"], 2384);
 }

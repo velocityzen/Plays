@@ -440,7 +440,7 @@ const HEADROOM: f32 = 64.0;
 /// screen with room for its every highlight, by Reinhard's curve, which
 /// leaves light under its knee as it is: its light by pixel, in BT.2020's
 /// primaries, SDR white 1.
-fn drawn(surface: &Surface, size: (u32, u32)) -> Vec<[f32; 3]> {
+pub(super) fn drawn(surface: &Surface, size: (u32, u32)) -> Vec<[f32; 3]> {
     drawn_by(&mut drawing(size), &[surface], size)
 }
 
@@ -467,7 +467,7 @@ fn drawn_by(
 }
 
 /// As `drawn_by`, tone mapped as `tone` says.
-fn drawn_as(
+pub(super) fn drawn_as(
     drawing: &mut gpui::OffscreenSurfaces,
     surfaces: &[&Surface],
     (width, height): (u32, u32),
@@ -512,7 +512,7 @@ fn drawn_as(
 }
 
 /// ProRes RAW's `frame`, its mosaic handed to the GPU to develop.
-fn on_the_gpu(frame: &frame::Video) -> Surface {
+pub(super) fn on_the_gpu(frame: &frame::Video) -> Surface {
     let raw = ForGpu::of(frame).expect("ProRes RAW");
     let mosaic = Mosaics::default().upload(frame, &raw).unwrap();
     assert!(mosaic.is_raw());
@@ -523,7 +523,7 @@ fn on_the_gpu(frame: &frame::Video) -> Surface {
 /// ProRes RAW's `frame` as the CPU develops it, before 4:2:0 shares each
 /// pair of rows' colors, so each pixel's own, as the GPU's are: its light
 /// by pixel, in BT.2020's primaries, SDR white 1.
-fn on_the_cpu(frame: &frame::Video) -> Vec<[f32; 3]> {
+pub(super) fn on_the_cpu(frame: &frame::Video) -> Vec<[f32; 3]> {
     use crate::media::hdr::{REFERENCE_WHITE_NITS, pq_to_nits};
     use crate::media::raw::tests::developed_signals;
 
@@ -536,7 +536,7 @@ fn on_the_cpu(frame: &frame::Video) -> Vec<[f32; 3]> {
 /// Assert each of `gpu`'s pixels, `width` a row, is as light as `cpu`'s:
 /// no color more than a hundredth of the brightest color of either apart,
 /// nor of a tenth of SDR white.
-fn assert_alike(gpu: &[[f32; 3]], cpu: &[[f32; 3]], width: usize, what: &str) {
+pub(super) fn assert_alike(gpu: &[[f32; 3]], cpu: &[[f32; 3]], width: usize, what: &str) {
     assert_eq!(gpu.len(), cpu.len(), "{what}");
     for (at, (&on_gpu, &on_cpu)) in gpu.iter().zip(cpu).enumerate() {
         let brightest = on_gpu.into_iter().chain(on_cpu).fold(0.1, f32::max);
@@ -634,50 +634,6 @@ fn a_prores_raw_frame_develops_once_however_often_its_drawn() {
     assert_alike(&half(0), &on_the_cpu(&next), width, what);
     assert_alike(&half(1), &on_the_cpu(&third), width, other);
     assert_eq!(wide.developed(), 2);
-}
-
-#[test]
-fn the_gpu_develops_the_prores_raw_sample_as_the_cpu_does() {
-    use crate::media::tests::decoded_first_frame;
-
-    let Some(path) = crate::testing::ignored("prores/Filmplusgear-ProRes-RAW-testfiles-6.mov")
-    else {
-        return;
-    };
-    let frame = decoded_first_frame(&path);
-    let mosaic = on_the_gpu(&frame);
-    let gpu = drawn(&mosaic, (4096, 2160));
-    assert_alike(&gpu, &on_the_cpu(&frame), 4096, "the sample");
-}
-
-/// The credits on black of a Dolby Vision profile 7 sample, whose shots'
-/// level 1 says they're no brighter than 0.008 nits, under the 100 nits
-/// Dolby's tools give a shot's brightest at least, decoded on the GPU and
-/// drawn for an SDR screen: by the video's own curves as by BT.2390's,
-/// their text bright.
-#[test]
-fn credits_on_black_whose_shots_level_1_is_too_dim_draw_as_by_bt2390() {
-    use crate::media::picture::Picture;
-    use crate::media::tests::first_frame;
-    use gpui::{DevicePixels, size};
-
-    let Some(path) = crate::testing::ignored("titles-on-black-dv-p7.mkv") else {
-        return;
-    };
-    let Picture::Frame(surface) = first_frame(&path, true) else {
-        panic!("HDR frames go to the GPU");
-    };
-    let at = (960, 540);
-    let mut sdr = gpui::OffscreenSurfaces::new(size(DevicePixels(960), DevicePixels(540)), 1.0);
-    let tone = |own| hdr::ToneMapping {
-        own,
-        curve: hdr::ToneCurve::Bt2390,
-    };
-    let own = drawn_as(&mut sdr, &[&surface], at, tone(true));
-    let bt2390 = drawn_as(&mut sdr, &[&surface], at, tone(false));
-    assert!(own == bt2390, "not as by BT.2390");
-    let brightest = own.iter().flatten().fold(0.0, |a: f32, &b| a.max(b));
-    assert!(brightest > 0.8, "the brightest is {brightest} of SDR white");
 }
 
 /// `surface` drawn alone at `size`, as a window draws it, scaled up as

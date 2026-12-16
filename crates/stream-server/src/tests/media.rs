@@ -215,25 +215,11 @@ fn reads_no_shape_from_too_little() {
 }
 
 /// Opened `name`, in `tests/fixtures`, and its video's index.
-fn opened(name: &str) -> (Input, usize) {
+pub(super) fn opened(name: &str) -> (Input, usize) {
     crate::init();
     let input = open(&Source::File(fixture(name)), Arc::default()).unwrap();
     let index = input.streams().best(Type::Video).unwrap().index();
     (input, index)
-}
-
-/// A video's frames are taken as interlaced as its stream's field order
-/// says: progressive ones aren't, broadcast MPEG-2's, top field first, are.
-#[test]
-fn reads_whether_a_videos_frames_are_interlaced() {
-    let (input, index) = opened("clip.mp4");
-    assert!(!video_info(&input.stream(index).unwrap()).interlaced);
-    let Some(path) = crate::tests::ignored("subtitles/scte20.ts") else {
-        return;
-    };
-    let input = open(&Source::File(path), Arc::default()).unwrap();
-    let stream = input.streams().best(Type::Video).unwrap();
-    assert!(video_info(&stream).interlaced);
 }
 
 /// A field order is read as the number it is, which a file can make one

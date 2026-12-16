@@ -1,11 +1,9 @@
 use std::path::PathBuf;
 
-use skipped::Need;
-
 use super::*;
 
 /// A folder of its own for the test `name`, empty.
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("screen-bench-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
@@ -23,20 +21,6 @@ fn made() -> Clip {
             })
             .collect(),
     }
-}
-
-/// The real 4K clip the benchmark plays first, where it's been put.
-fn real_clip() -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../ignore/bench/Test Jellyfin 4K AVC 40M.mp4");
-    if !path.exists() {
-        skipped::skip(
-            Need::Assets,
-            "ignore/bench/Test Jellyfin 4K AVC 40M.mp4 isn't there",
-        );
-        return None;
-    }
-    Some(path)
 }
 
 #[test]
@@ -206,26 +190,4 @@ fn what_isnt_a_video_fails_to_decode() {
     assert!(err.contains("Cargo.toml"), "{err}");
     assert!(decode(&manifest.join("none.mp4")).is_err());
     assert!(load(&manifest.join("none.mp4"), &folder("missing")).is_err());
-}
-
-#[test]
-fn a_clip_decodes_to_its_frames_and_is_kept() {
-    let Some(path) = real_clip() else { return };
-    let folder = folder("real");
-    let clip = load(&path, &folder).unwrap();
-    // 29.95 s at 60 frames a second, a keyframe every 0.2 s.
-    assert_eq!(clip.frames.len(), 1797);
-    assert!((clip.aspect - 16.0 / 9.0).abs() < 1e-9, "{}", clip.aspect);
-    assert!(
-        clip.frames
-            .windows(2)
-            .all(|pair| pair[0].time < pair[1].time)
-    );
-    let keyframes = clip.keyframes();
-    assert!(keyframes[0]);
-    assert_eq!(keyframes.iter().filter(|&&key| key).count(), 150);
-    let kept: Vec<_> = fs::read_dir(&folder).unwrap().collect();
-    assert_eq!(kept.len(), 1);
-    assert_eq!(load(&path, &folder).unwrap(), clip);
-    let _ = fs::remove_dir_all(folder);
 }

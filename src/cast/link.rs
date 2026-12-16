@@ -1014,5 +1014,9 @@ mod properties;
 mod tests;
 
 #[cfg(test)]
+#[path = "tests/link_samples.rs"]
+mod samples;
+
+#[cfg(test)]
 #[path = "tests/link_hardware.rs"]
 mod hardware;

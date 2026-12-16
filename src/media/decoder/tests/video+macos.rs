@@ -634,40 +634,6 @@ fn its_second_decoder_gone_its_own_decodes_every_run_from_the_next_on() {
 }
 
 #[test]
-fn two_decoders_queue_frames_about_twice_as_often_as_one() {
-    // The Jellyfin 4K clip, a keyframe every 12 frames, where it's been
-    // put in `ignore/bench`.
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("ignore/bench/Test Jellyfin 4K AVC 40M.mp4");
-    if !path.exists() {
-        eprintln!("skipped: {} isn't there", path.display());
-        return;
-    }
-    let (stream, packets) = video(&path);
-    let packets = &packets[..96];
-    let each = Duration::from_millis(20);
-    // How many steps of the time each frame takes to decode it takes.
-    let steps = |speed: f64| {
-        let (shared, time) = stepped_shared();
-        shared.slow_decoding(each);
-        let giving = Giving::default();
-        let at_work = || giving.at_work();
-        let (twinned, steps) = stepping(&shared, &time, each, at_work, || {
-            twinned_from(&stream, packets, speed, -100.0, &shared, &giving)
-        });
-        let (queued, twinned) = twinned?;
-        assert_eq!(queued, (0..96).collect::<Vec<_>>());
-        Some((steps, twinned))
-    };
-    let Some((alone, none)) = steps(1.0) else {
-        return;
-    };
-    let (two, twinned) = steps(4.0).unwrap();
-    assert_eq!((none, twinned), (0, 48));
-    assert_eq!((alone, two), (96, 48), "steps on one, then on two");
-}
-
-#[test]
 fn a_scrub_decodes_alone_however_fast_its_clock_runs() {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let shared = Arc::new(Shared::new(None, 1.0));
@@ -835,3 +801,6 @@ fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_r
     decoder.held.push_back(Out::Ended);
     assert!(!decoder.all_out(), "one held");
 }
+
+#[path = "video_samples+macos.rs"]
+mod samples;

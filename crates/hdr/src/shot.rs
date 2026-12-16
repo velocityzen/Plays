@@ -592,5 +592,9 @@ fn put<T>(bytes: &mut [u8], offset: usize, value: &T) -> bool {
 mod tests;
 
 #[cfg(test)]
+#[path = "tests/shot_samples.rs"]
+mod samples;
+
+#[cfg(test)]
 #[path = "tests/shot_properties.rs"]
 mod properties;

@@ -15,7 +15,7 @@ fn options(hardware: bool) -> DecodeOptions {
 
 /// Previews of `path`'s first stream, its video, `end` long, letting go
 /// of what it holds after `idle` of `time`.
-fn previewing_with(
+pub(super) fn previewing_with(
     path: &Path,
     end: f64,
     hardware: bool,
@@ -45,7 +45,7 @@ fn settled(previewing: &Previewing, time: f64) -> Previewed {
 
 /// The frame shown at `time` once it's settled.
 #[track_caller]
-fn exact(previewing: &Previewing, time: f64) -> Thumbnail {
+pub(super) fn exact(previewing: &Previewing, time: f64) -> Thumbnail {
     match settled(previewing, time) {
         Previewed::Exact(thumbnail) => thumbnail,
         other => panic!("no picture at {time}: {other:?}"),
@@ -57,7 +57,7 @@ fn frame(thumbnail: &Thumbnail) -> i64 {
     (thumbnail.time * 25.0).round() as i64
 }
 
-fn size(image: &RenderImage) -> (i32, i32) {
+pub(super) fn size(image: &RenderImage) -> (i32, i32) {
     let size = image.size(0);
     (size.width.0, size.height.0)
 }
@@ -84,20 +84,6 @@ fn its_picture_is_of_the_frame_at_the_spot() {
             assert_eq!(size(&thumbnail.image), (160, 120));
         }
     }
-}
-
-#[test]
-fn a_big_picture_is_made_small() {
-    let Some(path) = crate::testing::ignored("4K60p.mov") else {
-        return;
-    };
-    let (_preview, previewing) = previewing_with(&path, 10.0, true, (IDLE, Time::System));
-    let thumbnail = exact(&previewing, 1.0);
-    let (width, height) = size(&thumbnail.image);
-    assert!(
-        (i64::from(LONG_SIDE) - i64::from(width)).abs() <= 2 && height < width,
-        "{width}x{height}"
-    );
 }
 
 #[test]

@@ -1,6 +1,9 @@
 //! Files put in `ignore/`.
 
 use super::Player;
+use super::tests::{prefetching, ticked_till};
+use crate::media::frame_cache::CACHE_BYTES;
+use crate::media::player::PlayerOptions;
 use crate::media::source::Source;
 use crate::media::tests::stepped_options;
 use crate::testing::{changed_since, changes};
@@ -59,4 +62,29 @@ fn paused_a_seek_to_its_end_shows_its_last_frame_its_frame_rate_varying() {
     // An iPhone's HEVC, 59.98 fps on average: most frames 10/600 s long,
     // some 11/600 s.
     seeks_to_its_end_show_its_last_frame("4K60p.mov", 21.641_667);
+}
+
+#[test]
+fn frames_of_4k_video_kept_take_no_more_than_the_bound() {
+    let Some(path) = crate::testing::ignored("4K60p.mov") else {
+        return;
+    };
+    let options = PlayerOptions {
+        hardware_decoding: true,
+        ..prefetching()
+    };
+    let mut player = Player::open(Source::File(path), None, options);
+    player.seek(10.0);
+    landed(&mut player);
+    // Full, of those nearest the playhead.
+    let nearest = [10.0 - 1.0 / 60.0, 10.0, 10.0 + 1.0 / 60.0];
+    ticked_till(&mut player, |player| {
+        let (cache, made) = (player.shared.cache(), player.made());
+        let (used, kept) = (cache.used(), cache.len());
+        let full = kept > 0 && used + used / kept > CACHE_BYTES;
+        full && nearest.iter().all(|&time| cache.has(made, time))
+    });
+    let cache = player.shared.cache();
+    let (used, kept) = (cache.used(), cache.len());
+    assert!(used <= CACHE_BYTES, "{used} bytes in {kept} frames");
 }

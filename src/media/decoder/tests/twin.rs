@@ -96,16 +96,7 @@ fn each_decoder_decodes_as_many_frames_ahead_as_so_many_bytes_hold() {
 }
 
 #[test]
-fn a_streams_frames_ahead_are_counted_by_its_size_and_samples() {
+fn a_small_streams_frames_ahead_are_as_many_as_the_most() {
     let (small, _) = video(&fixture("clip.mp4"));
     assert_eq!(most_ahead(&small.parameters), 60);
-    // The Jellyfin 4K clips, where they've been put in `ignore/bench`.
-    let bench = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ignore/bench");
-    let clip = bench.join("Test Jellyfin 4K HEVC 8bit 40M.mp4");
-    if !clip.exists() {
-        eprintln!("skipped: {} isn't there", clip.display());
-        return;
-    }
-    let (four_k, _) = video(&clip);
-    assert_eq!(most_ahead(&four_k.parameters), 21);
 }

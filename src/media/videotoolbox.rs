@@ -1219,3 +1219,7 @@ fn tag_colors(source: CVPixelBufferRef, frame: &frame::Video) {
 #[cfg(test)]
 #[path = "tests/videotoolbox.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "tests/videotoolbox_samples.rs"]
+mod samples;

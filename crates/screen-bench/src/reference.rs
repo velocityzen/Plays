@@ -304,3 +304,7 @@ fn read(file: &Path) -> io::Result<Clip> {
 #[cfg(test)]
 #[path = "tests/reference.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/reference_samples.rs"]
+mod samples;

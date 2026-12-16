@@ -781,5 +781,9 @@ fn same_look(a: &Span, b: &Span) -> bool {
 mod tests;
 
 #[cfg(test)]
+#[path = "tests/ttml_samples.rs"]
+mod samples;
+
+#[cfg(test)]
 #[path = "tests/ttml_properties.rs"]
 mod properties;

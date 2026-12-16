@@ -16,7 +16,7 @@ const NUMBER: &str = r"-?[0-9]{1,6}(\.[0-9]{1,3})?(e[0-9]{1,2})?";
 /// Lines of a script whose styles are any sizes, outlines, shadows and
 /// boxes, and whose text is any words and drawings in override tags that
 /// place, size, outline, blur, clip, move, fade, lower, turn, slant and
-/// stretch it, and set its fonts.
+/// stretch it, space its letters, and set its fonts.
 #[hegel::composite]
 fn lines(tc: &TestCase) -> Vec<Text> {
     let number = || gs::from_regex(NUMBER).fullmatch(true);
@@ -42,7 +42,7 @@ fn lines(tc: &TestCase) -> Vec<Text> {
         r"\{(\\an[1-9]|\\pos\(#,#\)|\\fs#|\\bord#|\\shad#|\\i?clip\((#,){3}#\)",
         r"|\\[us]1|\\b1|\\i1|\\i?clip\(([1-4],)?m( #){2}( [lbs]( #){2,6}){0,3}\)",
         r"|\\move\((#,){3}#\)|\\fad\(#,#\)|\\p-?[0-4]|\\pbo#|\\fr[xyz]?#",
-        r"|\\fa[xy]#|\\fsc[xy]#|\\fs[-+]#|\\blur#|\\be#",
+        r"|\\fa[xy]#|\\fsc[xy]#|\\fs[-+]#|\\fsp#|\\blur#|\\be#",
         r"|\\fn(Courier|Georgia|No Such Font)?|\\org\(#,#\))*\}"
     )
     .replace('#', NUMBER);

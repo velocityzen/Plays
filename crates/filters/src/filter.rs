@@ -309,3 +309,7 @@ fn held_as_is(held: &Held) -> Filtered {
 #[cfg(test)]
 #[path = "tests/filter.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/filter_samples.rs"]
+mod samples;

@@ -143,3 +143,7 @@ impl Told for Player {
 #[cfg(test)]
 #[path = "tests/twin.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/twin_samples.rs"]
+mod samples;

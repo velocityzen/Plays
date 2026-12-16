@@ -120,8 +120,8 @@ cargo run -p airplay --example airplay -- list
   `all`, fails them instead: `assets`, `encoder`, `fonts`, `gpu`,
   `fallback`, `wayland`, `shell`, `unprivileged`, `network`, `keychain`,
   `energy`. Unset, `script/check` on macOS requires
-  `encoder,gpu,fallback,fonts,unprivileged,energy`, and CI what each
-  runner has.
+  `encoder,gpu,fallback,fonts,unprivileged,energy`, and `assets` where
+  `ignore/` exists; CI requires what each runner has.
 - GPU tests run on lavapipe (`mesa-vulkan-drivers`); where a driver can't
   import DMA-BUFs (Venus), `VK_DRIVER_FILES` names lavapipe's. Wayland
   tests use the compositor `WAYLAND_DISPLAY` names, such as headless Sway

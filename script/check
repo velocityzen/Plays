@@ -55,9 +55,17 @@ trap 'rm -f "$PLAYS_SKIPPED"' EXIT
 # What they fail for lacking instead: what PLAYS_REQUIRE names, or, where
 # it's unset, on macOS what every Mac has, a hardware encoder, Metal,
 # VideoToolbox declining what it can't decode, its fonts, a user who isn't
-# root and counts of the energy used, so a probe that breaks fails them.
-if [ -z "${PLAYS_REQUIRE+set}" ] && [ "$(uname -s)" = Darwin ]; then
-    export PLAYS_REQUIRE=encoder,gpu,fallback,fonts,unprivileged,energy
+# root and counts of the energy used, so a probe that breaks fails them;
+# and where there's an ignore/ folder, the files the tests read from it,
+# so one missing from it fails them too.
+if [ -z "${PLAYS_REQUIRE+set}" ]; then
+    if [ "$(uname -s)" = Darwin ]; then
+        PLAYS_REQUIRE=encoder,gpu,fallback,fonts,unprivileged,energy
+    fi
+    if [ -d ignore ]; then
+        PLAYS_REQUIRE=${PLAYS_REQUIRE:+$PLAYS_REQUIRE,}assets
+    fi
+    [ -n "${PLAYS_REQUIRE+set}" ] && export PLAYS_REQUIRE
 fi
 echo "== requiring ${PLAYS_REQUIRE:-nothing} (PLAYS_REQUIRE)"
 if $ci; then
