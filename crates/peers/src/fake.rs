@@ -157,10 +157,14 @@ impl Drop for Fake {
     }
 }
 
-/// Pair with `fake` as one types the PIN it shows.
+/// Pair with `fake` as one types the PIN it shows, once the fake has
+/// heard of it: its receiver tells it on a thread of its own.
 pub fn paired_with(fake: &Fake) -> Paired {
     let pairing = pair(&fake.addresses(), "Plays").expect("a fake receiver pairs");
-    pairing.finish(&fake.pin()).expect("its PIN pairs")
+    let paired = pairing.finish(&fake.pin()).expect("its PIN pairs");
+    let heard = |played: &Played| played.paired.iter().any(|sender| sender.id == paired.id);
+    drop(fake.wait_until(heard));
+    paired
 }
 
 fn hear(mut incoming: Heard<Incoming>, played: &Arc<Watched<Played>>, tells: &Mutex<Vec<Tells>>) {
@@ -248,3 +252,7 @@ fn play(mut commands: Heard<Asked>, played: &Watched<Played>) {
     }
     played.lock().connected -= 1;
 }
+
+#[cfg(test)]
+#[path = "tests/fake.rs"]
+mod tests;
