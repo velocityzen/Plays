@@ -97,6 +97,16 @@ pub const COMMANDS: &[Spec] = &[
         pair_with,
     )
     .keywords(&["cast", "pin", "code", "password", "apple tv", "airplay"]),
+    Spec::custom_with(
+        "cast.trust",
+        "Trust and Play On",
+        "Ask whether to trust a Chromecast or another Cast device that shows another \
+         certificate than when Plays last played on it. If you trust it, play the block on it.",
+        Scope::Block,
+        DEVICE,
+        trust_with,
+    )
+    .keywords(&["cast", "certificate", "trust", "chromecast", "google tv"]),
 ];
 
 /// Casting's events.
@@ -182,6 +192,17 @@ fn find(args: Args, casting: Option<&Device>, cx: &App) -> Result<Device, Error>
 
 /// Ask for the PIN the device shows, over the block's window, then cast the
 /// block there.
+fn trust_with(args: Args, target: &Target, cx: &mut App) -> Outcome {
+    let (window, block) = target::block(target, cx)?;
+    let device = find(args, block.read(cx).casting(), cx)?;
+    window
+        .update(cx, |player_window, window, cx| {
+            player_window.trust(&block, device, window, cx)
+        })
+        .map_err(|_| Error::failed("the window has closed"))?;
+    done()
+}
+
 fn pair_with(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let device = find(args, block.read(cx).casting(), cx)?;

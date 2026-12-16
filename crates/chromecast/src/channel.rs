@@ -1,12 +1,14 @@
 //! The TLS connection to a device: Cast messages each way, read on one
 //! thread while others write. Devices sign their own certificates, so any
-//! is taken, though the handshake is still checked against it. A write
-//! the device takes nothing of for too long fails, which closes the
-//! connection: the system times it, or in tests a thread of the channel's,
-//! by the clock it's given.
+//! is taken the first time, and after that only the one shown then; the
+//! handshake is still checked against it. A write the device takes nothing
+//! of for too long fails, which closes the connection: the system times
+//! it, or in tests a thread of the channel's, by the clock it's given.
 
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 #[cfg(any(test, feature = "fake"))]
 use std::thread;
@@ -19,11 +21,17 @@ use network::http::Deadline;
 use network::lock;
 #[cfg(any(test, feature = "fake"))]
 use network::sync::{Stop, Watched};
+use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, ClientConnection, Connection, DigitallySignedStruct, SignatureScheme};
+use rustls::{
+    CertificateError, ClientConfig, ClientConnection, Connection, DigitallySignedStruct,
+    SignatureScheme,
+};
+use sha2::{Digest, Sha256};
 
+use crate::error::{Error, Result};
 use crate::proto::{self, CastMessage};
 
 /// How long each address has to take the connection.
@@ -38,20 +46,67 @@ pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// Any certificate, as a device's is its own; the handshake's signature is
-/// still checked against it.
-#[derive(Debug)]
-struct AnyCertificate(Arc<CryptoProvider>);
+/// A device's certificate, as SHA-256 has it: what tells one device's
+/// apart from another's, as one that poses as a device shows its own.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Fingerprint(pub [u8; 32]);
 
-impl ServerCertVerifier for AnyCertificate {
+impl Fingerprint {
+    /// That of `certificate`, as DER.
+    pub fn of(certificate: &[u8]) -> Self {
+        Self(Sha256::digest(certificate).into())
+    }
+}
+
+/// As hex, as it's kept.
+impl fmt::Display for Fingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+/// As `Display` writes it, either case.
+impl FromStr for Fingerprint {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, String> {
+        if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!("not a certificate's fingerprint: {text:?}"));
+        }
+        let digit = |byte: u8| (byte as char).to_digit(16).unwrap_or_default() as u8;
+        let mut bytes = [0; 32];
+        for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
+            *byte = digit(pair[0]) << 4 | digit(pair[1]);
+        }
+        Ok(Self(bytes))
+    }
+}
+
+/// A device's certificate: any, the first time, as a device's is its own;
+/// after, only the one it showed then (`known`). The handshake's signature
+/// is still checked against it. Keeps the one shown, whichever it is.
+#[derive(Debug)]
+struct Pinned {
+    provider: Arc<CryptoProvider>,
+    known: Option<Fingerprint>,
+    shown: Mutex<Option<Fingerprint>>,
+}
+
+impl ServerCertVerifier for Pinned {
     fn verify_server_cert(
         &self,
-        _: &CertificateDer<'_>,
+        certificate: &CertificateDer<'_>,
         _: &[CertificateDer<'_>],
         _: &ServerName<'_>,
         _: &[u8],
         _: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        let shown = Fingerprint::of(certificate);
+        *lock(&self.shown) = Some(shown);
+        if self.known.is_some_and(|known| known != shown) {
+            let changed = CertificateError::ApplicationVerificationFailure;
+            return Err(rustls::Error::InvalidCertificate(changed));
+        }
         Ok(ServerCertVerified::assertion())
     }
 
@@ -60,12 +115,12 @@ impl ServerCertVerifier for AnyCertificate {
         message: &[u8],
         certificate: &CertificateDer<'_>,
         signed: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls12_signature(
             message,
             certificate,
             signed,
-            &self.0.signature_verification_algorithms,
+            &self.provider.signature_verification_algorithms,
         )
     }
 
@@ -74,29 +129,40 @@ impl ServerCertVerifier for AnyCertificate {
         message: &[u8],
         certificate: &CertificateDer<'_>,
         signed: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls13_signature(
             message,
             certificate,
             signed,
-            &self.0.signature_verification_algorithms,
+            &self.provider.signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 
-fn client_config() -> io::Result<Arc<ClientConfig>> {
+/// A connection's TLS, taking the certificate `known`, or any if none is,
+/// and what keeps the one shown. Never resumed, so each handshake shows
+/// one.
+fn client_config(known: Option<Fingerprint>) -> io::Result<(Arc<ClientConfig>, Arc<Pinned>)> {
     let provider = provider();
-    let config = ClientConfig::builder_with_provider(Arc::clone(&provider))
+    let pinned = Arc::new(Pinned {
+        provider: Arc::clone(&provider),
+        known,
+        shown: Mutex::default(),
+    });
+    let mut config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
+        .with_custom_certificate_verifier(Arc::clone(&pinned) as Arc<dyn ServerCertVerifier>)
         .with_no_client_auth();
-    Ok(Arc::new(config))
+    config.resumption = Resumption::disabled();
+    Ok((Arc::new(config), pinned))
 }
 
 /// What TLS has to send, as records.
@@ -290,11 +356,14 @@ pub(crate) struct Incoming {
 impl Channel {
     /// Connect at the first of `addresses` that takes it, how long that
     /// takes read off `clock`: the system's, or as a test has it, one it
-    /// steps, which times the writes after too.
+    /// steps, which times the writes after too. The device shows the
+    /// certificate `known`, if one is, or fails as `CertificateChanged`;
+    /// the one it showed comes back with the connection.
     pub fn connect_timed_by(
         addresses: &[SocketAddr],
+        known: Option<Fingerprint>,
         clock: &Clock,
-    ) -> io::Result<(Self, Incoming)> {
+    ) -> Result<(Self, Incoming, Fingerprint)> {
         let (tcp, remote) = network::connect_first_by(
             addresses,
             CONNECT_TIMEOUT,
@@ -302,8 +371,18 @@ impl Channel {
             TcpStream::connect_timeout,
         )?;
         let name = ServerName::IpAddress(remote.ip().into());
-        let tls = ClientConnection::new(client_config()?, name).map_err(io::Error::other)?;
-        Self::start(tcp, tls.into(), clock)
+        let (config, pinned) = client_config(known)?;
+        let tls = ClientConnection::new(config, name).map_err(io::Error::other)?;
+        let started = Self::start(tcp, tls.into(), clock);
+        let shown = *lock(&pinned.shown);
+        match (started, shown) {
+            (Ok((channel, incoming)), Some(shown)) => Ok((channel, incoming, shown)),
+            (_, Some(shown)) if known.is_some_and(|known| known != shown) => {
+                Err(Error::CertificateChanged)
+            }
+            (Err(err), _) => Err(err.into()),
+            (Ok(_), None) => Err(Error::protocol("no certificate shown")),
+        }
     }
 
     /// Shake hands on `tcp` as `tls` is to, client or server, within

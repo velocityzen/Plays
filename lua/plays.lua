@@ -747,6 +747,7 @@ function plays.exec.start(argv, options) end
 ---| "cast.to" # Play On
 ---| "cast.stop" # Play Here
 ---| "cast.pair" # Pair and Play On
+---| "cast.trust" # Trust and Play On
 ---| "output.ls" # List Outputs
 ---| "output.set_device" # Output Device
 ---| "output.set_block_device" # Block Output Device
@@ -3152,6 +3153,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.pair(args) end
+
+  ---**Trust and Play On**
+  ---
+  ---Ask whether to trust a Chromecast or another Cast device that shows another certificate than when Plays last played on it. If you trust it, play the block on it.
+  ---@param args plays.cast.trust.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.trust(args) end
 end
 
 do
@@ -4437,6 +4446,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.pair(args) end
+
+  ---**Trust and Play On**
+  ---
+  ---Ask whether to trust a Chromecast or another Cast device that shows another certificate than when Plays last played on it. If you trust it, play the block on it.
+  ---@param args plays.Block.cast.trust.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.trust(args) end
 end
 
 do
@@ -7208,6 +7225,12 @@ end
 ---@field kind? string How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
 
 ---@class plays.cast.pair.Args: plays.Block.cast.pair.Args, plays.OnBlock
+
+---@class plays.Block.cast.trust.Args
+---@field device string The id of the device.
+---@field kind? string How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
+
+---@class plays.cast.trust.Args: plays.Block.cast.trust.Args, plays.OnBlock
 
 ---@class plays.output.set_device.Args
 ---@field id? string The id of the output. Without it, Plays uses the default output of the system, or for a block, the output of the app.

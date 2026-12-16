@@ -182,7 +182,7 @@ fn describes_each_command() {
 #[test]
 fn what_menus_and_controls_send_is_what_their_commands_take() {
     use super::commands::{output, playback, video, window};
-    use crate::block::{cast_to, pair_and_cast};
+    use crate::block::{cast_to, pair_and_cast, trust_and_cast};
     use crate::cast::target::{Device, Protocol, Shows};
     use crate::media::framing::{ASPECT_RATIOS, CROPS};
     use crate::settings::AudioDevice;
@@ -213,6 +213,7 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
         cast_to(Some(&tv)),
         cast_to(None),
         pair_and_cast(&tv),
+        trust_and_cast(&tv),
     ];
     for Run(invocation) in sent {
         let command = &invocation.command;
@@ -230,6 +231,8 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
     assert_eq!(cast_to(None).0.command, "cast.stop");
     assert_eq!(pair_and_cast(&tv).0.command, "cast.pair");
     assert_eq!(pair_and_cast(&tv).0.args, cast_to(Some(&tv)).0.args);
+    assert_eq!(trust_and_cast(&tv).0.command, "cast.trust");
+    assert_eq!(trust_and_cast(&tv).0.args, cast_to(Some(&tv)).0.args);
     assert_eq!(
         video::set_crop(None).0.args,
         json!({"crop": null}),

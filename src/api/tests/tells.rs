@@ -566,7 +566,7 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.video.set_deblocking"
         | "window.video.set_deblocking"
         | "app.video.set_deblocking" => Plan::twice(plan.with(json!({"deblocking": "strong"}))),
-        "cast.to" | "cast.pair" => Plan::twice(plan.with(device())),
+        "cast.to" | "cast.pair" | "cast.trust" => Plan::twice(plan.with(device())),
         "cast.stop" => vec![way(
             vec![command("cast.to").with_args(device())],
             vec![plan.it()],

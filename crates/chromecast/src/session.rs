@@ -20,7 +20,7 @@ use network::lock;
 use network::sync::Stop;
 use serde_json::{Value, json};
 
-use crate::channel::{Channel, Incoming};
+use crate::channel::{Channel, Fingerprint, Incoming};
 use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::media::{IdleReason, Media, MediaStatus, PlayerState, TextTrackStyle, Volume};
@@ -414,6 +414,8 @@ fn keep_heartbeat(inner: &Inner, pinged: Instant) {
 pub struct Session {
     inner: Arc<Inner>,
     reader: Option<JoinHandle<()>>,
+    /// The certificate the device showed.
+    certificate: Fingerprint,
     /// The thread that keeps the heartbeat in tests.
     #[cfg(any(test, feature = "fake"))]
     heartbeat: Option<JoinHandle<()>>,
@@ -421,8 +423,11 @@ pub struct Session {
 
 impl Session {
     /// Connect to `device` and launch the Default Media Receiver on it.
-    pub fn connect(device: &Device) -> Result<(Self, Receiver<Event>)> {
-        Self::timed_by(device, Clock::system())
+    /// The device shows the certificate `known`, as it did before, if one
+    /// is, or fails as `CertificateChanged` before anything is sent to it;
+    /// the first time, any (`certificate`).
+    pub fn connect(device: &Device, known: Option<Fingerprint>) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, known, Clock::system())
     }
 
     /// As `connect`, with the heartbeat, the silence after which the cast
@@ -433,12 +438,21 @@ impl Session {
     /// a write under way as a test stepped past how long it may wait would
     /// be taken for a device that takes nothing.
     #[cfg(any(test, feature = "fake"))]
-    pub fn connect_by(device: &Device, clock: Clock) -> Result<(Self, Receiver<Event>)> {
-        Self::timed_by(device, clock)
+    pub fn connect_by(
+        device: &Device,
+        known: Option<Fingerprint>,
+        clock: Clock,
+    ) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, known, clock)
     }
 
-    fn timed_by(device: &Device, clock: Clock) -> Result<(Self, Receiver<Event>)> {
-        let (channel, incoming) = Channel::connect_timed_by(&device.addresses, &Clock::system())?;
+    fn timed_by(
+        device: &Device,
+        known: Option<Fingerprint>,
+        clock: Clock,
+    ) -> Result<(Self, Receiver<Event>)> {
+        let (channel, incoming, certificate) =
+            Channel::connect_timed_by(&device.addresses, known, &Clock::system())?;
         let (events, receiver) = network::events::events();
         let inner = Arc::new(Inner {
             channel,
@@ -466,6 +480,7 @@ impl Session {
         let mut session = Self {
             inner,
             reader: Some(reader),
+            certificate,
             #[cfg(any(test, feature = "fake"))]
             heartbeat: None,
         };
@@ -608,6 +623,12 @@ impl Session {
             payload["textTrackStyle"] = style.json();
         }
         self.command(payload)
+    }
+
+    /// The certificate the device showed, to know it by when it's
+    /// connected to again.
+    pub fn certificate(&self) -> Fingerprint {
+        self.certificate
     }
 
     /// What it's doing now, if anything is loaded.

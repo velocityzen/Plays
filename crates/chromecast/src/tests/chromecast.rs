@@ -69,7 +69,7 @@ fn beats_to_silence() -> usize {
 /// `clock`.
 pub(crate) fn casting_by(clock: Clock) -> (FakeDevice, Session, Receiver<Event>) {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, events) = Session::connect_by(&fake.device(), clock).unwrap();
+    let (session, events) = Session::connect_by(&fake.device(), None, clock).unwrap();
     session.load(&film(), &Load::default()).unwrap();
     (fake, session, events)
 }
@@ -87,7 +87,7 @@ pub(crate) fn casting() -> (FakeDevice, Session, Receiver<Event>) {
 fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
     let fake = FakeDevice::start(Kind::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (session, mut events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    let (session, mut events) = Session::connect_by(&fake.device(), None, clock.clone()).unwrap();
     // CONNECT has no answer to wait for.
     assert!(fake.wait_for(|state| state.received(CONNECTION, "CONNECT").len() == 2));
     {
@@ -125,7 +125,7 @@ fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
 #[test]
 fn load_carries_the_url_where_to_start_and_the_styled_subtitles() {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, mut events) = Session::connect(&fake.device()).unwrap();
+    let (session, mut events) = Session::connect(&fake.device(), None).unwrap();
     let style = TextTrackStyle {
         font_scale: 1.5,
         background: Color([0, 0, 0, 0x80]),
@@ -294,7 +294,7 @@ fn what_a_message_says_is_one_event_of_its_last_status_once() {
 fn a_refused_load_says_so() {
     let fake = FakeDevice::start(Kind::Tv);
     fake.state().refuse_load = true;
-    let (session, _events) = Session::connect(&fake.device()).unwrap();
+    let (session, _events) = Session::connect(&fake.device(), None).unwrap();
     assert!(matches!(
         session.load(&film(), &Load::default()),
         Err(Error::Refused { request, .. }) if request == "LOAD"
@@ -388,7 +388,7 @@ fn a_speaker_takes_a_cast_too() {
     let fake = FakeDevice::start(Kind::Speaker);
     let device = fake.device();
     assert!(!device.shows_video());
-    let (session, _events) = Session::connect(&device).unwrap();
+    let (session, _events) = Session::connect(&device, None).unwrap();
     let song = Media {
         url: "http://192.0.2.1:8080/cast/song.flac".into(),
         content_type: "audio/flac".into(),

@@ -49,7 +49,7 @@ fn a_wait_on_its_state_ends_once_another_thread_changes_it_so() {
 #[test]
 fn going_away_closes_its_listener_and_its_connections() {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, mut events) = Session::connect(&fake.device()).unwrap();
+    let (session, mut events) = Session::connect(&fake.device(), None).unwrap();
     fake.go_away();
     assert!(
         TcpStream::connect(fake.address).is_err(),

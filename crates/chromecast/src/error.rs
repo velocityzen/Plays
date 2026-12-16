@@ -15,6 +15,9 @@ pub enum Error {
     /// The session is over: the device went away, or another sender took
     /// it over.
     Ended,
+    /// It showed a certificate other than the one it showed before: it may
+    /// be something else posing as it.
+    CertificateChanged,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -33,6 +36,9 @@ impl fmt::Display for Error {
             Self::Refused { request, reason } => write!(f, "{request} refused: {reason}"),
             Self::Protocol(what) => write!(f, "not Cast: {what}"),
             Self::Ended => write!(f, "the cast is over"),
+            Self::CertificateChanged => {
+                write!(f, "it shows another certificate than it did before")
+            }
         }
     }
 }

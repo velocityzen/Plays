@@ -18,7 +18,7 @@ use crate::*;
 /// the fake has been asked to launch the app.
 fn connecting(fake: &FakeDevice, clock: &Clock) -> JoinHandle<Result<(Session, Receiver<Event>)>> {
     let (device, clock) = (fake.device(), clock.clone());
-    let connecting = thread::spawn(move || Session::connect_by(&device, clock));
+    let connecting = thread::spawn(move || Session::connect_by(&device, None, clock));
     assert!(fake.wait_for(|state| !state.received(RECEIVER, "LAUNCH").is_empty()));
     connecting
 }
@@ -134,4 +134,28 @@ fn what_was_loaded_long_before_ours_is_another_senders() {
         Some(Ended::Replaced),
         "the first, forgotten, is another sender's"
     );
+}
+
+/// A device is known again by the certificate it showed: one that shows
+/// it is cast to, and another with its id that shows its own is refused
+/// before anything is sent to it.
+#[test]
+fn a_device_is_known_again_by_its_certificate() {
+    let fake = FakeDevice::start(Kind::Tv);
+    let (session, _events) = Session::connect(&fake.device(), None).unwrap();
+    let certificate = session.certificate();
+    drop(session);
+    let (again, _events) = Session::connect(&fake.device(), Some(certificate)).unwrap();
+    assert_eq!(again.certificate(), certificate);
+
+    let posing = FakeDevice::start(Kind::Tv);
+    assert_eq!(posing.device().id, fake.device().id);
+    let refused = Session::connect(&posing.device(), Some(certificate)).err();
+    assert!(
+        matches!(refused, Some(Error::CertificateChanged)),
+        "{refused:?}"
+    );
+    assert!(posing.state().received.is_empty());
+    let (its_own, _events) = Session::connect(&posing.device(), None).unwrap();
+    assert_ne!(its_own.certificate(), certificate);
 }

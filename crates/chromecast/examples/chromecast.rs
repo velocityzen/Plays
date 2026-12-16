@@ -68,7 +68,7 @@ fn find(name: &str) -> Result<Device> {
 }
 
 fn play(name: &str, url: &str, content_type: &str) -> Result<()> {
-    let (session, mut events) = Session::connect(&find(name)?)?;
+    let (session, mut events) = Session::connect(&find(name)?, None)?;
     let media = Media {
         url: url.to_owned(),
         content_type: content_type.to_owned(),

@@ -19,6 +19,7 @@ mod session;
 mod tests;
 
 pub use browser::{Browser, Found};
+pub use channel::Fingerprint;
 pub use device::{Capabilities, Device, Record};
 pub use error::{Error, Result};
 pub use media::{

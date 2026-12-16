@@ -190,7 +190,7 @@ type List = fn(&Spec, &Map<String, Value>, &mut On) -> Option<Vec<Choice>>;
 
 /// The arguments with choices of their own: each as the command it's of
 /// is asked as, the argument, what the field says, and what lists them.
-const LISTED: [(&str, &str, &str, List); 26] = [
+const LISTED: [(&str, &str, &str, List); 27] = [
     (
         "block.audio.select_track",
         "number",
@@ -268,6 +268,9 @@ const LISTED: [(&str, &str, &str, List); 26] = [
     }),
     ("cast.to", "device", "Device", |_, _, on| Some(devices(on))),
     ("cast.pair", "device", "Device", |_, _, on| {
+        Some(devices(on))
+    }),
+    ("cast.trust", "device", "Device", |_, _, on| {
         Some(devices(on))
     }),
     ("output.set_device", "id", "Output", |spec, _, on| {

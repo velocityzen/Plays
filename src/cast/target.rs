@@ -112,6 +112,10 @@ pub trait Target: Send + Sync {
     fn asks(&self, _device: &Device) -> Asks {
         Asks::Pin
     }
+
+    /// Take whatever certificate `device` shows next, as the user said to
+    /// once `connect` failed as `Error::Changed`.
+    fn trust(&self, _device: &Device) {}
 }
 
 /// What pairing with a device asks for: the PIN it shows, or its password.
@@ -148,6 +152,10 @@ pub enum Error {
     NeedsPin,
     /// It asks for its password first (`Target::pair`).
     NeedsPassword,
+    /// It shows another certificate than when Plays last played on it, so
+    /// it may be something else posing as it: not played on till the user
+    /// trusts it (`Target::trust`).
+    Changed,
     /// It refused, or said something unexpected.
     Failed(String),
 }
@@ -162,6 +170,9 @@ impl fmt::Display for Error {
             Self::NotStarted => f.write_str("it didn't start playing"),
             Self::NeedsPin => f.write_str("it needs to be paired with the PIN it shows"),
             Self::NeedsPassword => f.write_str("it asks for its password"),
+            Self::Changed => {
+                f.write_str("it shows another certificate than when Plays last played on it")
+            }
             Self::Failed(why) => f.write_str(why),
         }
     }

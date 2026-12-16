@@ -40,7 +40,7 @@ pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 pub(crate) use cast::CAST_POLL;
 pub use cast::cast_to;
 #[cfg(test)]
-pub(crate) use cast::pair_and_cast;
+pub(crate) use cast::{pair_and_cast, trust_and_cast};
 pub use console_window::turn_console_window;
 pub use drag_view::{DraggedBlock, move_window_once_dragged};
 pub use graveyard::Graveyard;

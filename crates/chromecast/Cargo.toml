@@ -21,6 +21,7 @@ prost = "0.14"
 rcgen = { version = "0.14", optional = true, default-features = false, features = ["crypto", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the

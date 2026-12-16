@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use chromecast::Fingerprint;
 use chromecast::fake::{FakeDevice, Kind};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::Value;
@@ -11,7 +12,8 @@ use serde_json::Value;
 use super::casting::{block, get, wait};
 use super::open;
 use crate::cast::chromecast::ChromecastTarget;
-use crate::cast::{Casting, Shows};
+use crate::cast::{Casting, Certificates, Shows};
+use crate::files::Folder;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Rgb, Settings, SubtitleEdge};
@@ -28,8 +30,20 @@ pub(super) fn start(
     file: &str,
     playing: bool,
 ) -> (PlayerWindowHandle, VisualTestContext) {
+    let certificates = Arc::new(Certificates::load(&Folder::default()));
+    start_knowing(cx, device, certificates, file, playing)
+}
+
+/// As `start`, devices known by the certificates `certificates` keep.
+fn start_knowing(
+    cx: &mut TestAppContext,
+    device: &FakeDevice,
+    certificates: Arc<Certificates>,
+    file: &str,
+    playing: bool,
+) -> (PlayerWindowHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
-    let target = ChromecastTarget::with(vec![device.device()]);
+    let target = ChromecastTarget::with(vec![device.device()], certificates);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(target)])));
     open(window, &mut cx, &[file], playing);
     if !playing {
@@ -547,4 +561,63 @@ fn it_stopped_there_ends_the_cast(cx: &mut TestAppContext) {
 #[gpui::test]
 fn it_failing_to_play_it_ends_the_cast(cx: &mut TestAppContext) {
     ends_the_cast(cx, |tv| idle(tv, "ERROR"));
+}
+
+/// The first cast to a TV keeps the certificate it showed, which it's
+/// known by from then on.
+#[gpui::test]
+fn the_first_cast_to_a_tv_keeps_the_certificate_it_shows(cx: &mut TestAppContext) {
+    let tv = FakeDevice::start(Kind::Tv);
+    let id = tv.device().id;
+    let certificates = Arc::new(Certificates::load(&Folder::default()));
+    let (_window, mut cx) = start_knowing(cx, &tv, Arc::clone(&certificates), "clip.mp4", false);
+    assert_eq!(certificates.known(&id), None);
+    cast(&mut cx, &tv);
+    let known = certificates.known(&id).expect("kept");
+    let again = chromecast::Session::connect(&tv.device(), Some(known));
+    assert!(again.is_ok(), "the TV's own");
+}
+
+/// A TV that shows another certificate than the one kept for it may be
+/// something posing as it: it's sent nothing, and the user is asked
+/// whether to trust it. Not trusted, it's left be; trusted, it's cast to,
+/// and known by the one it showed.
+#[gpui::test]
+fn a_tv_showing_another_certificate_is_cast_to_only_once_trusted(cx: &mut TestAppContext) {
+    let tv = FakeDevice::start(Kind::Tv);
+    let id = tv.device().id;
+    let certificates = Arc::new(Certificates::load(&Folder::default()));
+    let before = Fingerprint([7; 32]);
+    certificates.keep(&id, "Fake TV", before);
+    let (window, mut cx) = start_knowing(cx, &tv, Arc::clone(&certificates), "clip.mp4", false);
+    let view = block(window, &cx);
+    let casting =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.casting().cloned());
+
+    click(&mut cx, "cast");
+    click(&mut cx, "cast-0");
+    wait(&mut cx, "the user to be asked", |cx| {
+        cx.has_pending_prompt()
+    });
+    let (question, detail) = cx.pending_prompt().unwrap();
+    assert_eq!(question, "Trust Fake TV?");
+    assert!(detail.contains("another certificate"), "{detail}");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(casting(&mut cx), None);
+    assert!(tv.state().received.is_empty(), "sent nothing");
+    assert_eq!(certificates.known(&id), Some(before));
+
+    click(&mut cx, "cast");
+    click(&mut cx, "cast-0");
+    wait(&mut cx, "the user to be asked again", |cx| {
+        cx.has_pending_prompt()
+    });
+    cx.simulate_prompt_answer("Trust");
+    wait(&mut cx, "the TV to be given it", |_| {
+        !sent(&tv, "LOAD").is_empty()
+    });
+    assert_eq!(casting(&mut cx).map(|device| device.id), Some(id.clone()));
+    let known = certificates.known(&id).expect("kept");
+    assert_ne!(known, before, "the one it showed");
 }

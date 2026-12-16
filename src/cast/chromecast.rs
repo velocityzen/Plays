@@ -10,6 +10,8 @@
 //! media again from where it is. The block's volume is the stream's own,
 //! so the device's stays as it is.
 
+use std::sync::Arc;
+
 use ::chromecast::{
     Browser, Color, Edge, Ended, Event, FontFamily, HlsSegments, IdleReason, Media, MediaStatus,
     PlayerState, StreamType, TextTrack, TextTrackStyle,
@@ -18,6 +20,7 @@ use stream_server::{
     AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, SubtitleSource, UHD, VideoCodec,
 };
 
+use super::certificates::Certificates;
 use super::session::{Core, Playback, Remote};
 use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
@@ -55,27 +58,33 @@ const SOUND: [AudioCodec; 6] = [
 pub struct ChromecastTarget {
     /// Looking for devices until dropped; tests have their fakes instead.
     browser: Option<Browser>,
+    /// The certificate each device showed the first time.
+    certificates: Arc<Certificates>,
     #[cfg(test)]
     fakes: Vec<::chromecast::Device>,
 }
 
 impl ChromecastTarget {
-    /// Look for devices on every network this computer is on.
-    pub fn start() -> ::chromecast::Result<Self> {
+    /// Look for devices on every network this computer is on, each known
+    /// by the certificate it showed the first time, as `certificates` keep.
+    pub fn start(certificates: Arc<Certificates>) -> ::chromecast::Result<Self> {
         // What's found is asked for when wanted, so news of it goes unheard.
         let (browser, _found) = Browser::start()?;
         Ok(Self {
             browser: Some(browser),
+            certificates,
             #[cfg(test)]
             fakes: Vec::new(),
         })
     }
 
-    /// For tests: these fake devices, as if found.
+    /// For tests: these fake devices, as if found, known by the
+    /// certificates `certificates` keep.
     #[cfg(test)]
-    pub fn with(fakes: Vec<::chromecast::Device>) -> Self {
+    pub fn with(fakes: Vec<::chromecast::Device>, certificates: Arc<Certificates>) -> Self {
         Self {
             browser: None,
+            certificates,
             fakes,
         }
     }
@@ -131,8 +140,15 @@ impl Target for ChromecastTarget {
             .find(|found| found.id == device.id)
             .ok_or(Error::Gone)?;
         let profile = profile(&device.model, device.shows_video());
-        let (session, events) = ::chromecast::Session::connect(&device)
-            .map_err(|err| Error::Failed(err.to_string()))?;
+        let known = self.certificates.known(&device.id);
+        let (session, events) = match ::chromecast::Session::connect(&device, known) {
+            Ok(connected) => connected,
+            Err(::chromecast::Error::CertificateChanged) => return Err(Error::Changed),
+            Err(err) => return Err(Error::Failed(err.to_string())),
+        };
+        if known.is_none() {
+            (self.certificates).keep(&device.id, &device.name, session.certificate());
+        }
         Ok(Box::new(ChromecastSession {
             core: Core::new(session, events),
             profile,
@@ -148,6 +164,12 @@ impl Target for ChromecastTarget {
             muted: false,
             playback: Playback::Paused,
         }))
+    }
+
+    /// Know `device` no longer, so the certificate it shows next is taken
+    /// and kept.
+    fn trust(&self, device: &Device) {
+        self.certificates.forget(&device.id);
     }
 }
 

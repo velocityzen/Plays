@@ -7,6 +7,7 @@
 //! `Spawner` says.
 
 pub mod airplay;
+pub mod certificates;
 pub mod chromecast;
 pub mod dlna;
 #[cfg(test)]
@@ -26,6 +27,7 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext, Global, Task};
 use stream_server::Server;
 
+pub use certificates::Certificates;
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
 pub use spawner::Spawner;
@@ -88,11 +90,23 @@ impl Looker {
     }
 }
 
-/// The protocols Plays casts with, AirPlay connecting as `pairings` say.
-pub fn protocols(pairings: Arc<Pairings>) -> Vec<Looker> {
+/// What Plays keeps of the devices it casts to: AirPlay receivers'
+/// pairings, and the certificates Cast devices showed.
+#[derive(Clone)]
+pub struct Known {
+    pub pairings: Arc<Pairings>,
+    pub certificates: Arc<Certificates>,
+}
+
+/// The protocols Plays casts with, connecting as what's `known` says.
+pub fn protocols(known: Known) -> Vec<Looker> {
+    let Known {
+        pairings,
+        certificates,
+    } = known;
     vec![
-        Looker::new(Protocol::Chromecast, || {
-            let target = chromecast::ChromecastTarget::start()
+        Looker::new(Protocol::Chromecast, move || {
+            let target = chromecast::ChromecastTarget::start(Arc::clone(&certificates))
                 .map_err(|err| format!("can't look for Cast devices: {err}"))?;
             Ok(Arc::new(target))
         }),
@@ -341,6 +355,13 @@ impl Casting {
     }
 
     /// The target `device` was found by, while it's looking.
+    /// Trust whatever certificate `device` shows next, as the user said
+    /// to once its connection failed as `Error::Changed`.
+    pub fn trust(cx: &App, device: &Device) -> Result<(), String> {
+        Self::target(cx, device)?.trust(device);
+        Ok(())
+    }
+
     pub fn target(cx: &App, device: &Device) -> Result<Arc<dyn Target>, String> {
         let casting = cx
             .try_global::<Self>()

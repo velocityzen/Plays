@@ -4334,6 +4334,17 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 - Returns: nothing.
 - Events: none.
 
+#### Trust and Play On
+
+`cast.trust`: Ask whether to trust a Chromecast or another Cast device that shows another certificate than when Plays last played on it. If you trust it, play the block on it.
+
+- Acts on a block.
+- Arguments:
+  - `device` (text): The id of the device.
+  - `kind` (text, optional): How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
+- Returns: nothing.
+- Events: none.
+
 ### Casting events
 
 #### cast.devices_changed

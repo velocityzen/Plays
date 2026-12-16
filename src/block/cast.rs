@@ -291,6 +291,12 @@ impl Block {
                 self.send_run(pair_and_cast(&device), cx);
                 return false;
             }
+            Phase::Over(Error::Changed) => {
+                let device = cast.link.device().clone();
+                self.end_cast(cx);
+                self.send_run(trust_and_cast(&device), cx);
+                return false;
+            }
             Phase::Over(err) => {
                 let note = match err {
                     Error::Gone if cast.on => format!("{name} went away"),
@@ -467,6 +473,16 @@ pub fn cast_to(device: Option<&Device>) -> Run {
 pub fn pair_and_cast(device: &Device) -> Run {
     Run::with(
         "cast.pair",
+        json!({"device": device.id, "kind": device.kind}),
+    )
+}
+
+/// Ask whether to trust `device`, which shows another certificate than
+/// before, then cast the block in front to it once the user says to:
+/// `cast.trust`.
+pub fn trust_and_cast(device: &Device) -> Run {
+    Run::with(
+        "cast.trust",
         json!({"device": device.id, "kind": device.kind}),
     )
 }
