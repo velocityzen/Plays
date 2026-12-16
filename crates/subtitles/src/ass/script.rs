@@ -474,7 +474,11 @@ fn style(format: &[String], values: &str, legacy: bool) -> Style {
                 let at = usize::from(field == "scaley");
                 style.scale[at] = number(value).map_or(style.scale[at], |n| scale(n.max(0.0)));
             }
-            "spacing" => style.spacing = number(value).map_or(style.spacing, |n| n.max(0.0)),
+            // As far as a point goes, as `\fsp` is.
+            "spacing" => {
+                style.spacing =
+                    number(value).map_or(style.spacing, |n| n.clamp(0.0, i32::MAX as f32));
+            }
             "angle" => style.angle = number(value).unwrap_or(style.angle),
             "alignment" => {
                 style.alignment = match (legacy, integer(value)) {

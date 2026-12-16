@@ -1036,6 +1036,27 @@ fn letters_are_set_apart_by_their_spacing_the_last_too() {
 }
 
 #[test]
+fn letters_spaced_further_than_a_point_goes_are_spaced_as_far_as_one_goes() {
+    // Spaced near the most an f32 holds, their row was past it.
+    let far = spread(r"{\fsp3e38}HHHH", 640.0);
+    let finite =
+        |(width, xs): &(f32, Vec<f32>)| width.is_finite() && xs.iter().all(|x| x.is_finite());
+    assert!(far.iter().all(finite), "{far:?}");
+    assert_eq!(far, spread(r"{\fsp2147483647}HHHH", 640.0));
+    // Their boxes too.
+    let boxes = |text: &str| backgrounds(texts(FONT, &[("Box", text)])).0;
+    let boxed = boxes(r"{\fsp3e38}HH");
+    let sides = |bounds: &Bounds<Pixels>| [bounds.left(), bounds.right()].map(f32::from);
+    assert!(
+        boxed
+            .iter()
+            .all(|(bounds, _)| sides(bounds).iter().all(|side| side.is_finite())),
+        "{boxed:?}"
+    );
+    assert_eq!(boxed, boxes(r"{\fsp2147483647}HH"));
+}
+
+#[test]
 fn letters_are_kerned_only_as_the_script_says() {
     if !installed(FONT) {
         return;

@@ -773,6 +773,23 @@ fn a_scale_is_a_thousand_times_at_most() {
 }
 
 #[test]
+fn a_spacing_is_read_as_far_as_a_point_goes() {
+    let script = script();
+    let (most, least) = (i32::MAX as f32, i32::MIN as f32);
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\fsp3e38}a{\fsp-1e39}b{\fsp7.5}c{\fscx200\fsp3e38}d",
+    );
+    let spacings: Vec<f32> = (0..4).map(|at| look_of(&text, at).spacing).collect();
+    assert_eq!(spacings, [most, least, 7.5, most * 2.0]);
+    // Changing from further, it changes from as far as a point goes.
+    let text = line_at(&script, r"{\fsp3e38\t(0,1000,\fsp0)}x", 500, 1000);
+    assert_eq!(look_of(&text, 0).spacing, most / 2.0);
+}
+
+#[test]
 fn fades_fade_the_whole_line_in_and_out_as_it_shows() {
     let script = script();
     let fade = r"x{\fad(100,200)}y";

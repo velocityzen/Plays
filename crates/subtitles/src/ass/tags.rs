@@ -178,7 +178,7 @@ struct State {
     size: f32,
     /// `\fscx` and `\fscy`, 1 for 100%, a thousand at most.
     scale: [f32; 2],
-    /// `\fsp`, before `\fscx`.
+    /// `\fsp`, before `\fscx`, as far as a point goes.
     spacing: f32,
     /// `\frx`, `\fry` and `\frz`, in degrees.
     angles: [f32; 3],
@@ -1320,7 +1320,10 @@ fn change(name: &str, args: Args) -> Option<Change> {
         "fscy" => Change::Scale(Axes::Down, number.map(scale)),
         // Whatever it's given.
         "fsc" => Change::Scale(Axes::Both, None),
-        "fsp" => Change::Spacing(number),
+        // As far as a point goes: letters set further apart are off any
+        // picture all the same, and near the most an f32 holds, the row
+        // they're in would be past it.
+        "fsp" => Change::Spacing(first.map(coordinate)),
         "frx" => Change::Turn(0, number),
         "fry" => Change::Turn(1, number),
         "frz" | "fr" => Change::Turn(2, number),

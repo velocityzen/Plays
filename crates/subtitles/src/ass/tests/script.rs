@@ -388,6 +388,10 @@ fn a_styles_values_are_read_as_libass_reads_them() {
         defined(&[(11, "99950"), (12, "1e5")]).scale,
         [999.5, 1000.0]
     );
+    // Spacing as far as a point goes.
+    let most = i32::MAX as f32;
+    assert_eq!(defined(&[(13, "3e38")]).spacing, most);
+    assert_eq!(defined(&[(13, "1e9")]).spacing, 1_000_000_000.0);
     assert_eq!(
         (Style::default().scale, Style::default().spacing),
         ([1.0; 2], 0.0)
