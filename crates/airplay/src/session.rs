@@ -322,17 +322,17 @@ impl Control {
     }
 
     /// Send `ask` `FEEDBACK` after the last on the session's clock, the
-    /// first `FEEDBACK` from now, as feedback (AirPlay 2) or OPTIONS
-    /// (AirPlay 1, which has no event connection either); it going
-    /// unanswered means the receiver is gone. Waiting for the next, the
-    /// thread ends as soon as the session stops.
+    /// first `FEEDBACK` from now, however late its thread first runs, as
+    /// feedback (AirPlay 2) or OPTIONS (AirPlay 1, which has no event
+    /// connection either); it going unanswered means the receiver is gone.
+    /// Waiting for the next, the thread ends as soon as the session stops.
     pub fn keep_alive(&mut self, ask: fn() -> Request) -> Result<()> {
         let connection = Arc::clone(&self.connection);
         let (stop, gone) = (Arc::clone(&self.stop), Arc::clone(&self.gone));
         let events = self.events.clone();
         let clock = self.clock.clone();
+        let mut due = clock.now() + FEEDBACK;
         self.threads.push(spawn("airplay keepalive", move || {
-            let mut due = clock.now() + FEEDBACK;
             while !clock.wait_until(due, &stop) {
                 due = clock.now() + FEEDBACK;
                 let sent = lock(&connection).exchange(ask());

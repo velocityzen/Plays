@@ -69,6 +69,21 @@ fn feedback_goes_every_two_seconds_and_none_before() {
     assert_eq!(feedback(&fake), 3, "none as it stopped");
 }
 
+/// The first feedback is due two seconds from setup, however late the
+/// keepalive's thread first runs: the clock stepped there at once, before
+/// the thread may have read it, has it sent.
+#[test]
+fn the_first_feedback_is_due_from_setup_however_late_its_thread_runs() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let control = set_up(&fake, &clock);
+    clock.step(FEEDBACK);
+    assert!(fake.wait_for(|state| state.requests("POST", "/feedback").len() == 1));
+    clock.until_waiting(1);
+    control.stop();
+    assert_eq!(feedback(&fake), 1);
+}
+
 /// A response to a command, numbered `id`, as the receiver says it.
 fn response(id: u64) -> Dictionary {
     let mut response = Dictionary::new();
