@@ -1,3 +1,10 @@
 # The test files that still wait on the clock, each with how many timers
 # it has. A count only goes down, and a line goes once its file has none.
 # crates/test-timers/src/lib.rs says what a timer is.
+# The clocks' own tests: each sleeps till a time on a stepped clock, and
+# on the system's for a time already past.
+crates/network/src/tests/clock.rs 3
+src/media/tests/clock.rs 1
+# A live stream's server, paced by the system's clock where its test steps
+# none, and a request waited for at most so long to be held.
+src/media/tests/mod.rs 2

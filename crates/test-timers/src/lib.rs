@@ -16,11 +16,14 @@ pub const LIST: &str = "crates/test-timers/allowed";
 /// How a test waits on the clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Sleeps, as `thread::sleep` does.
+    /// Sleeps, as `thread::sleep` and `sleep_until` do.
     Sleep,
-    /// Times itself, with `.elapsed()`.
+    /// Times itself, with `.elapsed()`, or the clock read less a time
+    /// before, as `Instant::now().duration_since(start)` or
+    /// `Instant::now() - start`.
     Elapsed,
-    /// Waits at most so long, as `recv_timeout` and `set_read_timeout` do.
+    /// Waits at most so long, or till a time, as `recv_timeout`,
+    /// `set_read_timeout`, `wait_timeout_while` and `recv_deadline` do.
     Timeout,
     /// Compares the clock with a deadline, as `Instant::now() < deadline`.
     Deadline,
@@ -41,8 +44,11 @@ pub fn timers(text: &str) -> Vec<Timer> {
     for (index, code) in blanked(text).lines().enumerate() {
         let kinds = [
             (Kind::Sleep, sleeps(code)),
-            (Kind::Elapsed, code.matches(".elapsed()").count()),
-            (Kind::Timeout, timeouts(code)),
+            (
+                Kind::Elapsed,
+                code.matches(".elapsed()").count() + since(code),
+            ),
+            (Kind::Timeout, timeouts(code) + waits_till(code)),
             (Kind::Deadline, deadlines(code)),
         ];
         for (kind, count) in kinds {
@@ -170,9 +176,58 @@ fn calls<'a>(code: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
         })
 }
 
-/// `sleep(…)`, as `thread::sleep` and an async runtime's sleep.
+/// `sleep(…)`, as `thread::sleep` and an async runtime's sleep, and
+/// `sleep_until(…)`.
 fn sleeps(code: &str) -> usize {
-    calls(code, "sleep(").count()
+    calls(code, "sleep(").count() + calls(code, "sleep_until(").count()
+}
+
+/// A wait till its condition holds or its time is up, as a condition
+/// variable's `wait_timeout_while(…)`, and one till a time, as a channel's
+/// `recv_deadline(…)`.
+fn waits_till(code: &str) -> usize {
+    ["wait_timeout_while(", "recv_deadline("]
+        .into_iter()
+        .map(|name| calls(code, name).count())
+        .sum()
+}
+
+/// The clock read less a time before: `Instant::now().duration_since(…)`,
+/// with `checked_` or `saturating_` too, and `Instant::now() - start`;
+/// not the clock less a length of time, as `Instant::now() - WAIT` or
+/// `- Duration::from_secs(1)`, which is a time, not one measured.
+fn since(code: &str) -> usize {
+    ["Instant::now()", "SystemTime::now()"]
+        .into_iter()
+        .flat_map(|now| code.match_indices(now))
+        .filter(|&(at, now)| {
+            let rest = &code[at + now.len()..];
+            let measured = [
+                "duration_since(",
+                "checked_duration_since(",
+                "saturating_duration_since(",
+            ]
+            .iter()
+            .any(|name| {
+                rest.strip_prefix('.')
+                    .is_some_and(|rest| rest.starts_with(name))
+            });
+            // Less a name with no type in its path, as `start`, not
+            // `WAIT` or `std::time::Duration::from_secs(1)`.
+            let less = rest.trim_start().strip_prefix('-').map(str::trim_start);
+            let less_a_time = less.is_some_and(|less| {
+                let end = less
+                    .find(|c: char| !(is_ident(c) || c == ':'))
+                    .unwrap_or(less.len());
+                let path = &less[..end];
+                !path.is_empty()
+                    && !path
+                        .split("::")
+                        .any(|part| part.starts_with(char::is_uppercase))
+            });
+            measured || less_a_time
+        })
+        .count()
 }
 
 /// A call to a name ending in `timeout`, given a time: `recv_timeout(…)`,

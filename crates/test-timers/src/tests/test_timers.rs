@@ -41,6 +41,48 @@ sleep(a); sleep(b);
 }
 
 #[test]
+fn sleeping_till_a_time_waiting_till_one_and_the_clock_less_a_time_before_are_timers() {
+    let text = "\
+std::thread::sleep_until(deadline);
+clock.sleep_until(start + WAIT);
+let (state, _) = changed.wait_timeout_while(state, WAIT, |held| !*held).unwrap();
+let heard = heard.recv_deadline(deadline);
+assert!(Instant::now().duration_since(start) < LIMIT);
+let took = Instant::now().saturating_duration_since(start);
+assert!(Instant::now() - start < LIMIT);
+let took = SystemTime::now().duration_since(written).unwrap();
+";
+    assert_eq!(
+        found(text),
+        [
+            (1, Kind::Sleep),
+            (2, Kind::Sleep),
+            (3, Kind::Timeout),
+            (4, Kind::Timeout),
+            (5, Kind::Elapsed),
+            (6, Kind::Elapsed),
+            (7, Kind::Elapsed),
+            (8, Kind::Elapsed),
+        ]
+    );
+}
+
+#[test]
+fn the_clock_less_a_length_of_time_and_two_times_apart_arent_timers() {
+    let text = "\
+let then = Instant::now() - WAIT;
+let ago = Instant::now() - Duration::from_secs(1);
+let ago = Instant::now() - std::time::Duration::from_secs(1);
+let apart = later.duration_since(earlier);
+let took = self.now.saturating_duration_since(at);
+fn sleep_until(&self, at: Instant) {}
+testing::wait_until(cx, |cx| done(cx));
+// clock.sleep_until(start + WAIT);
+";
+    assert_eq!(found(text), []);
+}
+
+#[test]
 fn the_clock_read_once_to_step_from_and_what_only_names_a_timer_arent_timers() {
     let text = "\
 // std::thread::sleep(Duration::from_millis(5));
