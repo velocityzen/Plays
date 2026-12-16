@@ -5,7 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 
 pub use network::mdns::Record;
 
-use crate::hex::unhex;
+use pairing::hex::unhex;
 
 /// What a receiver says it does: the `features` bits, low word first.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]

@@ -65,21 +65,16 @@ name = "airplay"
 version = "0.1.0"
 dependencies = [
  "aes",
- "chacha20poly1305",
- "ed25519-dalek",
  "hegeltest",
- "hkdf",
  "if-addrs",
  "log",
  "md-5",
  "network",
  "num-bigint",
+ "pairing",
  "plist",
  "rand 0.9.5",
  "sha1",
- "sha2 0.10.9",
- "subtle",
- "x25519-dalek",
 ]
 
 [[package]]
@@ -4925,6 +4920,22 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "pairing"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "hegeltest",
+ "hkdf",
+ "num-bigint",
+ "rand 0.9.5",
+ "sha1",
+ "sha2 0.10.9",
+ "subtle",
+ "x25519-dalek",
 ]
 
 [[package]]

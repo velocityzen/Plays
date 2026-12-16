@@ -1,5 +1,6 @@
 //! SRP-6a (RFC 5054), as pairing has it: the 3072-bit group with SHA-512.
-//! Both sides are here, the receiver's for the fake one.
+//! Both sides are here: the client, which knows the PIN, and the server,
+//! which keeps a verifier of it.
 
 use num_bigint::BigUint;
 use sha2::Digest;
@@ -133,7 +134,7 @@ fn session<D: Digest>(
     }
 }
 
-/// The side that knows the password: the sender, pairing.
+/// The side that knows the password: the controller, which types the PIN.
 pub struct Client {
     group: Group,
     a: BigUint,
@@ -164,11 +165,11 @@ impl Client {
         let group = &self.group;
         let b = number(server_public);
         if (&b % &group.n) == BigUint::ZERO {
-            return Err(Error::pairing("the receiver's public key is no good"));
+            return Err(Error::pairing("the accessory's public key is no good"));
         }
         let u = scrambler::<D>(group, &self.public, &b);
         if u == BigUint::ZERO {
-            return Err(Error::pairing("the receiver's public key is no good"));
+            return Err(Error::pairing("the accessory's public key is no good"));
         }
         let premaster = self.premaster::<D>(username, password, salt, &b, &u);
         Ok(session::<D>(
@@ -199,8 +200,7 @@ impl Client {
     }
 }
 
-/// The side that keeps a verifier: the receiver.
-#[cfg(any(test, feature = "fake"))]
+/// The side that keeps a verifier: the accessory, which shows the PIN.
 pub struct Server {
     group: Group,
     b: BigUint,
@@ -209,7 +209,6 @@ pub struct Server {
     salt: Vec<u8>,
 }
 
-#[cfg(any(test, feature = "fake"))]
 impl Server {
     /// For `password`, with `salt`, and the private value `b`.
     pub fn new<D: Digest>(
@@ -244,7 +243,7 @@ impl Server {
         let group = &self.group;
         let a = number(client_public);
         if (&a % &group.n) == BigUint::ZERO {
-            return Err(Error::pairing("the sender's public key is no good"));
+            return Err(Error::pairing("the controller's public key is no good"));
         }
         let u = scrambler::<D>(group, &a, &self.public);
         // S = (A * v^u) ^ b.

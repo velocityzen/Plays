@@ -16,10 +16,10 @@ use network::lock;
 use plist::{Dictionary, Value};
 
 use crate::connection::Request;
+use crate::credentials::Credentials;
 use crate::crypto;
 use crate::device::Device;
 use crate::error::{Error, Result};
-use crate::pairing::Credentials;
 use crate::rsa::PublicKey;
 use crate::rtp::{self, CHANNELS, FRAMES_PER_PACKET, SAMPLE_RATE};
 use crate::session::{Control, Event, Sender, unsigned};

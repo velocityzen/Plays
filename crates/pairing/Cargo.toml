@@ -1,0 +1,28 @@
+[package]
+name = "pairing"
+version = "0.1.0"
+edition = "2024"
+description = "Pairing as HomeKit has it, both sides: pair-setup with a PIN, pair-verify, and the encrypted channel they lead to"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+chacha20poly1305 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+hkdf = "0.12"
+num-bigint = "0.4"
+rand = "0.9"
+sha2 = { workspace = true }
+# Comparing pairing proofs in constant time.
+subtle = "2.6.1"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[dev-dependencies]
+# The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
+# fuzz tests, of what the other side might send, long.
+hegeltest = { workspace = true }
+# RFC 5054's SRP test vectors are with SHA-1.
+sha1 = "0.10"

@@ -2,13 +2,13 @@
 //! sessions and pairings are known by.
 
 /// `bytes` as lower-case hex digits, two a byte.
-pub(crate) fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The bytes `text` gives as hex digits, two a byte, of either case: none
 /// if it has anything else, a sign or space too, or a digit left over.
-pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
     let digits = text
         .chars()
         .map(|digit| {
@@ -24,7 +24,7 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 /// A random UUID, version 4, upper case.
-pub(crate) fn uuid() -> String {
+pub fn uuid() -> String {
     let mut bytes: [u8; 16] = rand::random();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;

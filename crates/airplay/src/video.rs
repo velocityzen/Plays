@@ -11,12 +11,12 @@ use plist::{Dictionary, Value};
 
 use crate::audio::volume_db;
 use crate::connection::{Connection, Request};
+use crate::credentials::Credentials;
 use crate::device::Device;
 use crate::error::{Error, Result};
-use crate::hex::uuid;
-use crate::pairing::Credentials;
 use crate::property_list::brief_dictionary;
 use crate::session::{Control, Event, Sender, command_body, unsigned};
+use pairing::hex::uuid;
 
 /// Within this of the end, a stopped item has played to it.
 const END: f64 = 0.5;

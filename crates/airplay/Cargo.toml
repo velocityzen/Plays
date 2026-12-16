@@ -16,9 +16,6 @@ fake = ["network/testing"]
 
 [dependencies]
 aes = "0.8"
-chacha20poly1305 = "0.10"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
-hkdf = "0.12"
 # HTTP Digest, which an AirPlay 1 TV asks for the code it shows by.
 md-5 = "0.10"
 # This computer's own addresses, where its own AirPlay Receiver is found.
@@ -26,13 +23,11 @@ if-addrs = { workspace = true }
 log = { workspace = true }
 network = { workspace = true, features = ["mdns"] }
 num-bigint = "0.4"
+# HomeKit's pairing with a PIN, and the encrypted channel it leads to.
+pairing = { workspace = true }
 plist = { workspace = true }
 rand = "0.9"
 sha1 = "0.10"
-sha2 = { workspace = true }
-# Comparing pairing proofs in constant time.
-subtle = "2.6.1"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the

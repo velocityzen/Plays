@@ -226,7 +226,7 @@ fn an_answer_to_another_request_is_refused_and_the_connection_let_go() {
 /// as the time runs out is read.
 #[test]
 fn an_encrypted_answer_sent_a_byte_at_a_time_takes_no_longer_either() {
-    let keys = Keys::control(b"a secret both sides have");
+    let keys = channel::control(b"a secret both sides have");
     let mut frame = Sealed::new(Vec::new(), keys.swapped());
     frame.write_all(ANSWER).unwrap();
     let frame = frame.get_ref().clone();

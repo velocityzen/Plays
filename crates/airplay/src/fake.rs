@@ -19,15 +19,16 @@ use std::time::Instant;
 use network::clock::Clock;
 use network::lock;
 use network::sync::{Changing, Watched};
+use pairing::{Accessory, Identity, Outcome, Verifying};
 use plist::{Dictionary, Value};
 
-use crate::channel::{Keys, Sealed};
+use crate::channel::{self, Keys, Sealed};
 use crate::connection::Link;
+use crate::credentials::TRANSIENT_PIN;
 use crate::crypto;
 use crate::device::{Device, Record};
 use crate::digest;
 use crate::message::{Message, Reader};
-use crate::pairing::receiver::{Accessory, Outcome};
 use crate::rsa::PrivateKey;
 use crate::rtp::{self, receiver};
 use crate::session::{command_body, command_in, unsigned};
@@ -436,10 +437,12 @@ impl FakeReceiver {
             Kind::PasswordTv { password } | Kind::LockedTv { password } => password,
             _ => pin,
         };
-        let mut accessory = Accessory::new(id(kind), pin);
-        if let Kind::LockedTv { password } = kind {
-            accessory.set_password(password);
-        }
+        let mut accessory = Accessory::new(Identity::new(id(kind)), Vec::new());
+        accessory.keep_pin(pin);
+        accessory.take_transient(match kind {
+            Kind::LockedTv { password } => password,
+            _ => TRANSIENT_PIN,
+        });
         let shared = Arc::new(Shared {
             kind,
             clock,
@@ -614,7 +617,11 @@ impl FakeReceiver {
 
     /// The ids of the senders paired with its PIN.
     pub fn paired(&self) -> Vec<String> {
-        lock(&self.shared.accessory).paired()
+        lock(&self.shared.accessory)
+            .paired()
+            .iter()
+            .map(|controller| controller.id.clone())
+            .collect()
     }
 
     /// Ask the sender for packets again, as a receiver missing them does.
@@ -648,14 +655,14 @@ impl FakeReceiver {
     /// one it asks for, and pairs with, from now on.
     pub fn show_code(&self, code: &str) {
         self.state().digest = code.to_owned();
-        lock(&self.shared.accessory).set_pin(code);
+        lock(&self.shared.accessory).keep_pin(code);
     }
 
     /// Ask for `password` from now on, as a TV whose password is changed.
     pub fn change_password(&self, password: &str) {
         self.state().digest = password.to_owned();
         if matches!(self.shared.kind, Kind::LockedTv { .. }) {
-            lock(&self.shared.accessory).set_password(password);
+            lock(&self.shared.accessory).take_transient(password);
         }
     }
 
@@ -764,7 +771,9 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
     let mut secret: Option<Vec<u8>> = None;
     // What a TV that asks by HTTP Digest asks with, and whether it was
     // given what it asks for.
-    let nonce = crate::hex::uuid();
+    let nonce = pairing::hex::uuid();
+    // Pair-verify under way on this connection.
+    let mut verifying = Verifying::default();
     let mut let_in = false;
     while let Ok(Some(request)) = reader.read(&mut link) {
         let (method, uri, version) = request.words();
@@ -782,7 +791,7 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
                 format!("Digest realm=\"airplay\", nonce=\"{nonce}\""),
             )
         } else {
-            answer(shared, &received, secret.as_deref())
+            answer(shared, &received, secret.as_deref(), &mut verifying)
         };
         let let_go = shared
             .state
@@ -809,7 +818,7 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
         }
         if let Some(paired) = reply.secret {
             let Link::Plain(stream) = link else { break };
-            link = Link::Sealed(Sealed::new(stream, Keys::control(&paired).swapped()));
+            link = Link::Sealed(Sealed::new(stream, channel::control(&paired).swapped()));
             secret = Some(paired);
         }
     }
@@ -846,11 +855,16 @@ fn asks_by_digest(shared: &Shared, request: &Received, nonce: &str, let_in: &mut
     !*let_in
 }
 
-fn answer(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Reply {
-    let pairing = |result: crate::Result<(Vec<u8>, Outcome)>| match result {
+fn answer(
+    shared: &Arc<Shared>,
+    request: &Received,
+    secret: Option<&[u8]>,
+    verifying: &mut Verifying,
+) -> Reply {
+    let pairing = |result: pairing::Result<(Vec<u8>, Outcome)>| match result {
         Ok((body, outcome)) => {
             let mut reply = Reply::ok().body("application/octet-stream", body);
-            if let Outcome::Secret(secret) = outcome {
+            if let Outcome::Secret { secret, .. } = outcome {
                 reply.secret = Some(secret);
             }
             reply
@@ -876,7 +890,9 @@ fn answer(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Re
             }
             pairing(lock(&shared.accessory).setup(&request.body))
         }
-        ("POST", "/pair-verify") => pairing(lock(&shared.accessory).verify(&request.body)),
+        ("POST", "/pair-verify") => {
+            pairing(lock(&shared.accessory).verify(verifying, &request.body))
+        }
         ("GET", "/info") => match shared.state().info.clone() {
             Some(info) => Reply::ok().plist(info),
             None => Reply::status(404),
@@ -1027,7 +1043,7 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Rep
     let mut answer = Dictionary::new();
     // Encrypted once paired; the AirPlay 1 TV's plain, as it doesn't pair.
     let keys = match (secret, shared.kind) {
-        (Some(secret), _) => Some(Some(Keys::events(secret).swapped())),
+        (Some(secret), _) => Some(Some(channel::events(secret).swapped())),
         (None, kind) if kind.old_tv() => Some(None),
         (None, _) => None,
     };

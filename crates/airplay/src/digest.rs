@@ -4,7 +4,7 @@
 
 use md5::{Digest, Md5};
 
-use crate::hex::hex;
+use pairing::hex::hex;
 
 /// The user a TV takes its code from.
 pub(crate) const USER: &str = "AirPlay";
