@@ -25,3 +25,21 @@ fn any_range_slices_the_text(tc: TestCase) {
     let _ = &text[range];
     let _ = &text[utf8_range(&text, &(start..end))];
 }
+
+#[hegel::test]
+fn the_lines_of_any_text_make_it_again_and_each_offset_is_on_the_one_that_holds_it(tc: TestCase) {
+    let text = tc.draw(gs::text().alphabet("aé中😀 \n\r").max_size(24));
+    let starts = line_starts(&text);
+    let lines: Vec<&str> = (0..starts.len())
+        .map(|line| &text[line_range(&text, &starts, line)])
+        .collect();
+    assert_eq!(lines.join("\n"), text);
+    assert!(lines.iter().all(|line| !line.contains('\n')));
+    for offset in 0..=text.len() {
+        let range = line_range(&text, &starts, line_of(&starts, offset));
+        assert!(
+            range.contains(&offset) || range.end == offset,
+            "{offset} in {range:?}"
+        );
+    }
+}

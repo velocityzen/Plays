@@ -574,6 +574,7 @@ function plays.exec.start(argv, options) end
 ---| "block.playlist.play" # Play from Playlist
 ---| "block.playlist.move" # Move in Playlist
 ---| "block.playlist.add" # Add to Playlist…
+---| "block.playlist.add_urls" # Add URLs to Playlist…
 ---| "block.playlist.remove" # Take Out of Playlist
 ---| "block.playlist.save" # Save Playlist…
 ---| "block.audio.volume_up" # Volume Up
@@ -2547,6 +2548,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.add(args) end
+
+  ---**Add URLs to Playlist…**
+  ---
+  ---Type or paste the URLs of streams to add to the block's playlist, in a sheet over its playlist window. The window opens if it is closed. Spaces and line breaks separate the URLs. To add URLs without the sheet, give them to block.playlist.add.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add_urls(args) end
 
   ---**Take Out of Playlist**
   ---
@@ -4768,6 +4777,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.add(args) end
+
+  ---**Add URLs to Playlist…**
+  ---
+  ---Type or paste the URLs of streams to add to the block's playlist, in a sheet over its playlist window. The window opens if it is closed. Spaces and line breaks separate the URLs. To add URLs without the sheet, give them to block.playlist.add.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add_urls() end
 
   ---**Take Out of Playlist**
   ---

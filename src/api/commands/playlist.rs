@@ -152,6 +152,21 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playlist.changed"])
     .keywords(&["append", "insert", "queue", "open", "file", "folder"]),
+    Spec::custom(
+        "block.playlist.add_urls",
+        "Add URLs to Playlist…",
+        "Type or paste the URLs of streams to add to the block's playlist, in a sheet over its \
+         playlist window. The window opens if it is closed. Spaces and line breaks separate the \
+         URLs. To add URLs without the sheet, give them to block.playlist.add.",
+        Scope::Block,
+        |_, target, cx| {
+            let (window, block) = target::block(target, cx)?;
+            crate::block::ask_for_playlist_urls(&block, window.into(), cx);
+            done()
+        },
+    )
+    .tells(&["block.playlist.window.on"])
+    .keywords(&["stream", "link", "url", "http", "paste", "queue"]),
     Spec::block_with(
         "block.playlist.remove",
         "Take Out of Playlist",

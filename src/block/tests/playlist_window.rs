@@ -196,3 +196,45 @@ fn turns_down_a_block_that_isnt_there(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(playlists(&cx).is_empty());
 }
+
+/// Whether the playlist window open asks for URLs.
+fn asks_for_urls(cx: &mut VisualTestContext) -> bool {
+    let open = playlists(cx);
+    assert_eq!(open.len(), 1, "one open");
+    open[0]
+        .read_with(cx, |view, _| view.asks_for_urls())
+        .unwrap()
+}
+
+#[gpui::test]
+fn adding_urls_opens_it_in_front_asking_for_them(cx: &mut TestAppContext) {
+    let (mut cx, _, blocks) = playing(cx, &["clip.mp4"]);
+    let block = &blocks[0];
+    run(&mut cx, "block.playlist.add_urls", block).unwrap();
+    assert!(shows(&cx, block), "it opens");
+    assert!(asks_for_urls(&mut cx));
+    let front = cx.update(|_, cx| cx.active_window());
+    assert!(
+        front == Some(playlists(&cx)[0].into()),
+        "in front, for the keys"
+    );
+
+    // Asked again, the one sheet up takes the keys.
+    run(&mut cx, "block.playlist.add_urls", block).unwrap();
+    assert_eq!(playlists(&cx).len(), 1);
+    assert!(asks_for_urls(&mut cx));
+}
+
+#[gpui::test]
+fn adding_urls_turns_down_a_block_that_isnt_there(cx: &mut TestAppContext) {
+    let (_, cx) = testing::start(cx);
+    let missing = TestAppContext::update(&cx, |cx| {
+        api::run(
+            Invocation::new("block.playlist.add_urls").on_block("nothing"),
+            cx,
+        )
+    });
+    assert!(missing.is_err());
+    cx.run_until_parked();
+    assert!(playlists(&cx).is_empty());
+}

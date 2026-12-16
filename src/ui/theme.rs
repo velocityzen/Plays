@@ -720,6 +720,9 @@ pub mod controls {
     /// How close to a text field's right edge the caret may get before the
     /// text scrolls.
     pub const TEXT_SCROLL_MARGIN: Pixels = px(2.);
+    /// A line break selected in a field of several lines, as a part of its
+    /// text's size: about as wide as a space.
+    pub const LINE_BREAK_WIDTH: f32 = 0.3;
     /// Selected text's background, as an opacity of the accent: as a
     /// button pressed or selected is tinted.
     pub const SELECTION: f32 = TINT_ACTIVE;
@@ -809,9 +812,10 @@ pub mod console {
 pub mod playlist {
     use gpui::{Pixels, Rems, Size, px, size};
 
-    /// Its window, as it opens, and the smallest it goes.
+    /// Its window, as it opens, and the smallest it goes: wide enough for
+    /// its count and its three buttons.
     pub const WINDOW_SIZE: Size<Pixels> = size(px(360.), px(480.));
-    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(280.), px(200.));
+    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(340.), px(200.));
     /// The room above the rows on macOS, where the traffic lights (at
     /// `layout::TRAFFIC_LIGHTS`) sit centered, as in Settings.
     pub const TOP: Pixels = super::settings::TITLE_HEIGHT;
@@ -826,6 +830,10 @@ pub mod playlist {
     /// A row's number: three quarters of the size of its name, which is
     /// `text_sm`.
     pub const NUMBER_SIZE: Rems = Rems(0.875 * 0.75);
+    /// The lines of the field URLs are added in, and how far below the
+    /// window's top its sheet sits: under the traffic lights.
+    pub const URLS_ROWS: usize = 6;
+    pub const URLS_TOP: Pixels = px(44.);
 }
 
 /// The About window.

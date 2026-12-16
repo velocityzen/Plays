@@ -350,7 +350,10 @@ fn a_hidden_field_shows_dots_and_keeps_its_text_off_the_clipboard(cx: &mut TestA
     draw(cx);
     let shown = cx.update(|_, cx| {
         let input = input.read(cx);
-        input.last_layout.as_ref().map(|line| line.text.to_string())
+        input
+            .last_layout
+            .as_ref()
+            .map(|layout| layout.shown.to_string())
     });
     assert_eq!(shown.as_deref(), Some("•••••"));
     assert_eq!(
@@ -423,4 +426,221 @@ fn says_when_its_text_changes_not_its_cursor(cx: &mut TestAppContext) {
     assert_eq!(edits.get(), 3);
     edit(cx, &input, |input, _, cx| input.set_text("set", cx));
     assert_eq!(edits.get(), 4);
+}
+
+/// A field drawn in a window of its own, in the test font, focused, with
+/// its keys bound: of `rows` lines, or of one.
+fn drawn_input(
+    cx: &mut TestAppContext,
+    rows: Option<usize>,
+) -> (Entity<TextInput>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.set_global(UiFont("Plays Test".into()));
+        bind_keys(cx);
+    });
+    let (input, cx) = cx.add_window_view(|_, cx| {
+        let input = TextInput::new("", cx);
+        match rows {
+            Some(rows) => input.multi_line(rows),
+            None => input,
+        }
+    });
+    cx.update(|window, cx| window.focus(&input.focus_handle(cx)));
+    draw(cx);
+    (input, cx)
+}
+
+/// Draw it again.
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn return_breaks_a_line_in_a_field_of_several(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("cd");
+    assert_eq!(state(cx, &input), ("ab\ncd".to_owned(), 5..5));
+}
+
+#[gpui::test]
+fn a_field_of_one_line_takes_no_line_break_typed_or_pasted(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("cd");
+    assert_eq!(state(cx, &input), ("abcd".to_owned(), 4..4));
+    cx.write_to_clipboard(ClipboardItem::new_string("\ne\r\nf\n".into()));
+    cx.simulate_keystrokes("secondary-v");
+    assert_eq!(state(cx, &input), ("abcdef".to_owned(), 6..6));
+}
+
+#[gpui::test]
+fn lines_pasted_in_a_field_of_several_keep_their_breaks(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    cx.write_to_clipboard(ClipboardItem::new_string("a\r\nb\rc\n".into()));
+    cx.simulate_keystrokes("secondary-v");
+    assert_eq!(state(cx, &input), ("a\nb\nc\n".to_owned(), 6..6));
+}
+
+/// Up and Down, with and without Shift, Home and End, and ⌘ with Up or
+/// Down, from the end of "aaaa", "aa", "aaaa".
+fn moves_between_lines(cx: &mut VisualTestContext, input: &Entity<TextInput>) {
+    let cursor = |cx: &mut VisualTestContext| state(cx, input).1;
+    let press = |cx: &mut VisualTestContext, key: &str| {
+        cx.simulate_keystrokes(key);
+        cursor(cx)
+    };
+    assert_eq!(cursor(cx), 12..12);
+    assert_eq!(press(cx, "up"), 7..7, "no further than the shorter line");
+    assert_eq!(press(cx, "up"), 2..2, "as far across as it was");
+    assert_eq!(press(cx, "up"), 0..0, "above the first line, its start");
+    assert_eq!(press(cx, "down"), 5..5);
+    assert_eq!(press(cx, "down"), 8..8);
+    assert_eq!(press(cx, "down"), 12..12, "below the last line, its end");
+    assert_eq!(press(cx, "shift-up"), 7..12);
+    assert_eq!(press(cx, "shift-up"), 2..12);
+    assert_eq!(press(cx, "down"), 12..12, "from the selection's end");
+    assert_eq!(press(cx, "shift-up shift-up"), 2..12);
+    assert_eq!(press(cx, "up"), 0..0, "from the selection's start");
+    assert_eq!(press(cx, "down end"), 7..7, "the end of its own line");
+    assert_eq!(press(cx, "home"), 5..5, "the start of its own line");
+    assert_eq!(press(cx, "secondary-down"), 12..12);
+    assert_eq!(press(cx, "secondary-up"), 0..0);
+}
+
+#[gpui::test]
+fn up_and_down_move_between_lines_as_they_were_drawn(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    type_text(cx, &input, "aaaa\naa\naaaa");
+    draw(cx);
+    moves_between_lines(cx, &input);
+}
+
+#[gpui::test]
+fn up_and_down_go_by_characters_across_lines_not_drawn_yet(cx: &mut TestAppContext) {
+    let (input, cx) = new_input(cx);
+    let vertically = |cx: &mut VisualTestContext, text: &str, from: usize, by: isize| {
+        edit(cx, &input, |input, window, cx| {
+            input.rows = 3;
+            input.selected_range = 0..input.content.len();
+            input.replace_text_in_range(None, text, window, cx);
+            input.vertically(from, by)
+        })
+    };
+    assert_eq!(vertically(cx, "aaaa\naa\naaaa", 12, -1), 7);
+    assert_eq!(vertically(cx, "aaaa\naa\naaaa", 7, -1), 2);
+    assert_eq!(vertically(cx, "aaaa\naa\naaaa", 2, -1), 0);
+    assert_eq!(vertically(cx, "aaaa\naa\naaaa", 0, 1), 5);
+    assert_eq!(vertically(cx, "aaaa\naa\naaaa", 8, 1), 12);
+    // é is two bytes: three characters across is after the a after it.
+    assert_eq!(vertically(cx, "aéa\nbbbb", 8, -1), 4);
+    assert_eq!(
+        vertically(cx, "aéa\nbbbb", 2, 1),
+        6,
+        "from é's middle, as from its start"
+    );
+}
+
+gpui::actions!(text_input_test, [Above]);
+
+/// What a field is in, which takes Up itself where the field doesn't, as
+/// the palette's list does: how many times it has.
+struct Holder {
+    input: Entity<TextInput>,
+    ups: usize,
+}
+
+impl Render for Holder {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .key_context("Holder")
+            .on_action(cx.listener(|this, _: &Above, _, _| this.ups += 1))
+            .child(self.input.clone())
+    }
+}
+
+/// How many times Up goes past a field, of `rows` lines or of one, to
+/// what it's in, pressed twice.
+fn ups_past(cx: &mut TestAppContext, rows: Option<usize>) -> usize {
+    cx.update(|cx| {
+        cx.set_global(UiFont("Plays Test".into()));
+        bind_keys(cx);
+        cx.bind_keys([KeyBinding::new("up", Above, Some("Holder"))]);
+    });
+    let (holder, cx) = cx.add_window_view(|_, cx| {
+        let input = cx.new(|cx| {
+            let input = TextInput::new("", cx);
+            match rows {
+                Some(rows) => input.multi_line(rows),
+                None => input,
+            }
+        });
+        Holder { input, ups: 0 }
+    });
+    let input = cx.update(|_, cx| holder.read(cx).input.clone());
+    cx.update(|window, cx| window.focus(&input.focus_handle(cx)));
+    draw(cx);
+    type_text(cx, &input, "a\nb");
+    cx.simulate_keystrokes("up up");
+    cx.update(|_, cx| holder.read(cx).ups)
+}
+
+#[gpui::test]
+fn up_goes_past_a_field_of_one_line_to_what_it_is_in(cx: &mut TestAppContext) {
+    assert_eq!(ups_past(cx, None), 2);
+}
+
+#[gpui::test]
+fn a_field_of_several_lines_takes_up_itself(cx: &mut TestAppContext) {
+    assert_eq!(ups_past(cx, Some(2)), 0);
+}
+
+#[gpui::test]
+fn its_lines_scroll_to_the_cursor_and_by_the_wheel(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(2));
+    type_text(cx, &input, "a\nb\nc\nd");
+    draw(cx);
+    let (line, field) = cx.update(|_, cx| {
+        let input = input.read(cx);
+        let layout = input.last_layout.as_ref().expect("drawn");
+        (layout.line_height, input.last_bounds.expect("drawn"))
+    });
+    let scrolled = |cx: &mut VisualTestContext| cx.update(|_, cx| input.read(cx).scrolled());
+    assert_eq!(field.size.height, line * 2., "two lines high");
+    assert_eq!(
+        scrolled(cx),
+        line * 2.,
+        "down to the cursor, on the last line"
+    );
+
+    cx.simulate_keystrokes("secondary-up");
+    draw(cx);
+    assert_eq!(scrolled(cx), px(0.), "up to it");
+
+    let wheel = |cx: &mut VisualTestContext, by: Pixels| {
+        cx.simulate_event(ScrollWheelEvent {
+            position: field.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), -by)),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        draw(cx);
+    };
+    wheel(cx, line * 1.5);
+    assert_eq!(scrolled(cx), line * 1.5);
+    assert_eq!(state(cx, &input).1, 0..0, "the cursor stays");
+    wheel(cx, line * 10.);
+    assert_eq!(scrolled(cx), line * 2., "no further than its last line");
+
+    // Its top line in sight is its third.
+    let at = point(field.left() + px(1.), field.top() + line * 0.5);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(state(cx, &input).1, 4..4);
+    let ime = edit(cx, &input, |input, window, cx| {
+        input.character_index_for_point(point(field.left(), field.top() + line * 1.5), window, cx)
+    });
+    assert_eq!(ime, Some(6), "the fourth line, d");
 }

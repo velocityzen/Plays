@@ -2,21 +2,25 @@
 //! file, by its place and name, the one playing marked; one taken out of
 //! it as it played shows where it was, unnumbered. A click plays a row's
 //! file, a row dragged moves it, its cross takes it out, and files dropped
-//! on it from elsewhere are added there; below, Add Files… and Save….
-//! What's done here is done by the `block.playlist` commands.
+//! on it from elsewhere are added there; below, Add Files…, Add URL… and
+//! Save…. Add URL… asks for streams' URLs in a sheet over it
+//! (`AddUrlsSheet`), and ⌘V adds the URLs on the clipboard, or shows them
+//! there where one won't do. What's done here is done by the
+//! `block.playlist` commands.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Background, Bounds, Context, Div, Entity, ExternalPaths, FontFeatures,
-    Hsla, Pixels, SharedString, Subscription, TextRun, TitlebarOptions, UniformListScrollHandle,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, font, linear_color_stop,
-    linear_gradient, px, uniform_list,
+    AnyWindowHandle, App, Background, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle,
+    FontFeatures, Hsla, KeyBinding, Pixels, SharedString, Subscription, TextRun, TitlebarOptions,
+    UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
+    actions, div, font, linear_color_stop, linear_gradient, px, uniform_list,
 };
 use serde_json::{Value, json};
 
+use super::add_urls_view::{AddUrlsEvent, AddUrlsSheet, urls};
 use super::block::{self, Block};
 use super::playlist::Place;
 use super::playlist_editing::PlaylistRow;
@@ -36,6 +40,15 @@ use crate::ui::theme::playlist::{
 };
 use crate::ui::theme::text::TextStyle;
 
+actions!(playlist_window, [Paste]);
+
+const CONTEXT: &str = "PlaylistWindow";
+
+/// Its keys: ⌘V adds the URLs on the clipboard.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("secondary-v", Paste, Some(CONTEXT))]);
+}
+
 pub struct PlaylistWindowView {
     pub(super) block: WeakEntity<Block>,
     /// The block's, which what's done here is sent to.
@@ -51,8 +64,14 @@ pub struct PlaylistWindowView {
     /// What its rows were drawn from (`Block::playlist_state`).
     drawn_from: Option<(u64, Option<Place>, Source)>,
     scroll: UniformListScrollHandle,
+    /// Its list's, which takes the keys once it's in front.
+    focus_handle: FocusHandle,
+    /// The sheet asking for URLs to add, while it's up.
+    add_urls: Option<(Entity<AddUrlsSheet>, Subscription)>,
     /// Draws it again as its block's playlist changes.
     _changes: Subscription,
+    /// Gives its list the keys as it comes to the front.
+    _activation: Subscription,
     /// Closes it as its block closes.
     _closes: Subscription,
 }
@@ -150,6 +169,13 @@ impl PlaylistWindowView {
                 cx.notify();
             }
         });
+        // Opened, it leaves the keys with the video; brought to the front,
+        // its list takes them, unless something in it has them.
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && window.focused(cx).is_none() {
+                window.focus(&this.focus_handle);
+            }
+        });
         Self {
             block: block.downgrade(),
             id: block.read(cx).id(),
@@ -159,7 +185,10 @@ impl PlaylistWindowView {
             number_width: px(0.),
             drawn_from: None,
             scroll: UniformListScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
+            add_urls: None,
             _changes: changes,
+            _activation: activation,
             _closes: closes,
         }
     }
@@ -167,6 +196,58 @@ impl PlaylistWindowView {
     /// Run `command` on its block, given `args` (null for none).
     fn send(&self, command: &str, args: Value, cx: &mut App) {
         block::send(self.id, command, args, cx);
+    }
+
+    /// Ask for URLs to add to its block's playlist, in a sheet over it, its
+    /// field holding `text`, if any. One up already takes the keys.
+    pub(super) fn ask_for_urls(
+        &mut self,
+        text: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((sheet, _)) = &self.add_urls {
+            sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
+            return;
+        }
+        let sheet = cx.new(|cx| AddUrlsSheet::new(text.as_deref(), window, cx));
+        let subscription = cx.subscribe_in(&sheet, window, |this, _, event, window, cx| {
+            if let AddUrlsEvent::Add(sources) = event {
+                this.add_streams(sources, cx);
+            }
+            this.add_urls = None;
+            window.focus(&this.focus_handle);
+            cx.notify();
+        });
+        self.add_urls = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// Whether it asks for URLs to add.
+    #[cfg(test)]
+    pub(super) fn asks_for_urls(&self) -> bool {
+        self.add_urls.is_some()
+    }
+
+    /// Add `streams` to its block's playlist, after the rest.
+    fn add_streams(&self, streams: &[Source], cx: &mut App) {
+        let paths: Vec<String> = streams.iter().map(Source::address).collect();
+        self.send("block.playlist.add", json!({"paths": paths}), cx);
+    }
+
+    /// Add the URLs on the clipboard after the rest; where one won't do,
+    /// show them all in the sheet asking for URLs, to put right there.
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if text.trim().is_empty() {
+            return;
+        }
+        match urls(&text) {
+            Ok(streams) => self.add_streams(&streams, cx),
+            Err(_) => self.ask_for_urls(Some(text), window, cx),
+        }
     }
 
     /// Take what it lists, and its title, from `block`.
@@ -208,40 +289,13 @@ impl Render for PlaylistWindowView {
         .min_h_0()
         .pt(under_top + LIST_PADDING)
         .pb(LIST_PADDING);
-        let footer =
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .debug_selector(|| "playlist-count".into())
-                        .text_sm()
-                        .text_color(theme.text_muted)
-                        .child(files(count)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(Button::new("playlist-add", "Add Files…").small().on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.send("block.playlist.add", Value::Null, cx);
-                            }),
-                        ))
-                        .child(Button::new("playlist-save", "Save…").small().on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.send("block.playlist.save", Value::Null, cx);
-                            }),
-                        )),
-                );
+        let footer = self.render_footer(count, &theme, cx);
+        let sheet = self.add_urls.as_ref().map(|(sheet, _)| sheet.clone());
         let content = div()
+            .key_context(CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::paste))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -278,12 +332,57 @@ impl Render for PlaylistWindowView {
                             .block_mouse_except_scroll()
                     })),
             )
-            .child(footer);
+            .child(footer)
+            .children(sheet);
         framed(content, true, window, &theme)
     }
 }
 
 impl PlaylistWindowView {
+    /// Below its rows: how many files it lists, `count`, and its buttons.
+    fn render_footer(&self, count: usize, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let button = |id: &'static str, label: &'static str, command: &'static str| {
+            Button::new(id, label)
+                .small()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.send(command, Value::Null, cx);
+                }))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.border)
+            // Short of room, the count is cut short, not the buttons.
+            .child(
+                div()
+                    .debug_selector(|| "playlist-count".into())
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(files(count)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(button("playlist-add", "Add Files…", "block.playlist.add"))
+                    .child(button(
+                        "playlist-add-urls",
+                        "Add URL…",
+                        "block.playlist.add_urls",
+                    ))
+                    .child(button("playlist-save", "Save…", "block.playlist.save")),
+            )
+    }
+
     /// What the row at `at` shows, left to right: the play mark where it's
     /// the one playing, its place and its name.
     fn cells(&self, at: usize, theme: &Theme) -> [Div; 3] {

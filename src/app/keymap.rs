@@ -23,6 +23,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.clear_key_bindings();
     text_input::bind_keys(cx);
     crate::player_window::bind_keys(cx);
+    crate::block::bind_keys(cx);
     name_sheet::bind_keys(cx);
     pairing_view::bind_keys(cx);
     palette::bind_keys(cx);

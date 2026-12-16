@@ -9,6 +9,7 @@
 - Subtitles synced to the speech in the sound, also subtitles timed for another frame rate
 - Gapless playback of sound files in a playlist
 - A new rudimentary playlist window for each block (⇧P)
+- Add URL… in the playlist window adds several streams at once, and ⌘V there adds the URLs copied
 - A console window for each block (⌥~)
 - Add File… in the Audio Track and Subtitle Track menus
 - Files in a playlist can start from their beginning
@@ -59,7 +60,7 @@
   - `block.video.set_deblocking`, `next_deblocking` and `previous_deblocking`
   - `block.subtitles.sync`
   - `block.console.window.toggle`, `.on` and `.off`
-  - `block.playlist.ls`, `.window.toggle`, `.window.on`, `.window.off`, `.play`, `.move`, `.add`, `.remove` and `.save`
+  - `block.playlist.ls`, `.window.toggle`, `.window.on`, `.window.off`, `.play`, `.move`, `.add`, `.add_urls`, `.remove` and `.save`
 - New events: `block.video.deinterlace.on` and `.off`, `block.console.window.on` and `.off`, `block.playlist.changed`, `block.playlist.window.on` and `.off`
 - New settings: `upscaling`, `deinterlace`, `deblocking`, `icon_color`, `gapless`, `resume_in_playlists` and `seek_preview`
 - `tone_mapping` takes `auto` in place of `video`

@@ -6,6 +6,7 @@
 //! notes on what shortcuts did. The API, the menus and the palette reach a
 //! block through its `Block`; only its window draws it.
 
+mod add_urls_view;
 #[allow(clippy::module_inception)]
 mod block;
 mod block_view;
@@ -44,4 +45,10 @@ pub use drag_view::{DraggedBlock, move_window_once_dragged};
 pub use graveyard::Graveyard;
 pub use osd_view::update_note;
 pub use playlist_editing::PlaylistRow;
-pub use playlist_window::turn_playlist_window;
+pub use playlist_window::{ask_for_playlist_urls, turn_playlist_window};
+
+/// The keys of the playlist window and its sheet.
+pub fn bind_keys(cx: &mut gpui::App) {
+    add_urls_view::bind_keys(cx);
+    playlist_window_view::bind_keys(cx);
+}

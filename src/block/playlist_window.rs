@@ -2,7 +2,8 @@
 //! (`PlaylistWindowView`): what it plays, one after another, to pick one
 //! to play from, move them, add files and take them out, and save it. One
 //! a block, opened for the block in front and showing it wherever it
-//! moves, until it closes, as the block does. ⇧P opens and closes it.
+//! moves, until it closes, as the block does. ⇧P opens and closes it; Add
+//! URLs to Playlist… opens it to ask for streams' URLs.
 
 use gpui::{AnyWindowHandle, App, Entity, WindowHandle};
 
@@ -46,6 +47,21 @@ pub fn turn_playlist_window(
             Err(err) => log::error!("could not open the playlist window: {err:#}"),
         },
         (None, false) => {}
+    }
+}
+
+/// Ask for URLs to add to `block`'s playlist, in a sheet over its
+/// playlist window, opened beside `window`, the player window it's in, if
+/// it's closed, and brought to the front for the keys.
+pub fn ask_for_playlist_urls(block: &Entity<Block>, window: AnyWindowHandle, cx: &mut App) {
+    turn_playlist_window(block, window, |_| true, cx);
+    if let Some(handle) = block.read(cx).playlist_window {
+        handle
+            .update(cx, |view, window, cx| {
+                window.activate_window();
+                view.ask_for_urls(None, window, cx);
+            })
+            .ok();
     }
 }
 

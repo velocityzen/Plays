@@ -29,7 +29,8 @@ GPU-accelerated UI framework of Zed.
   or one after another as a playlist
 - Playlist files (`.m3u`, `.m3u8`, `.pls`), on disk or over HTTP
 - A playlist window (⇧P): you can play any file in it, drag files into
-  order, add and remove files, and save the playlist as an `.m3u8`
+  order, add and remove files, add or paste streams' URLs, and save the
+  playlist as an `.m3u8`
 - Gapless: sound files in a playlist play with no gap between them
 - Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream
   and seek back in it

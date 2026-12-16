@@ -594,3 +594,90 @@ fn counts_its_files() {
     assert_eq!(files(1), "1 file");
     assert_eq!(files(12), "12 files");
 }
+
+#[gpui::test]
+fn add_url_asks_for_streams_and_adds_them_after_the_rest(cx: &mut TestAppContext) {
+    let (_cx, _block, mut playlist) = playlist_of(cx, &["clip.mp4", "tone.m4a"]);
+    click(&mut playlist, "playlist-add-urls");
+    assert!(testing::shows(&mut playlist, "add-urls-sheet"));
+    playlist.simulate_input("https://a.example/one.mp4");
+    testing::press(&mut playlist, "enter");
+    playlist.simulate_input("rtsp://b.example/two");
+    testing::press(&mut playlist, "secondary-enter");
+    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
+    assert_eq!(
+        rows(&mut playlist),
+        [
+            "1 clip.mp4",
+            "2 tone.m4a",
+            "3 a.example/one.mp4",
+            "4 b.example/two"
+        ]
+    );
+
+    // Dismissed, it adds nothing.
+    click(&mut playlist, "playlist-add-urls");
+    playlist.simulate_input("https://a.example/three");
+    testing::press(&mut playlist, "escape");
+    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
+    assert_eq!(rows(&mut playlist).len(), 4);
+}
+
+#[gpui::test]
+fn the_urls_pasted_on_it_are_added_and_shown_to_put_right_where_one_wont_do(
+    cx: &mut TestAppContext,
+) {
+    let (_cx, _block, mut playlist) = playlist_of(cx, &["clip.mp4"]);
+    let paste = |playlist: &mut VisualTestContext, text: &str| {
+        playlist.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        testing::press(playlist, "secondary-v");
+    };
+    paste(
+        &mut playlist,
+        "https://a.example/one\nhttps://a.example/two\n",
+    );
+    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 clip.mp4", "2 a.example/one", "3 a.example/two"]
+    );
+
+    paste(&mut playlist, " \n ");
+    assert!(
+        !testing::shows(&mut playlist, "add-urls-sheet"),
+        "nothing to add"
+    );
+
+    paste(&mut playlist, "https://a.example/three oops");
+    assert!(testing::shows(&mut playlist, "add-urls-sheet"));
+    assert_eq!(rows(&mut playlist).len(), 3, "nothing added");
+    assert!(text_in(&mut playlist, "add-urls-error").starts_with("oops: "));
+    // All of it selected, typed over.
+    playlist.simulate_input("https://a.example/four");
+    testing::press(&mut playlist, "secondary-enter");
+    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
+    assert_eq!(rows(&mut playlist)[3], "4 a.example/four");
+}
+
+#[gpui::test]
+fn its_count_and_buttons_fit_side_by_side_at_its_narrowest(cx: &mut TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a"];
+    let (_cx, _block, mut playlist) = playlist_of(cx, &files);
+    playlist.simulate_resize(crate::ui::theme::playlist::WINDOW_MIN_SIZE);
+    let window = testing::find(&mut playlist, "playlist-window");
+    let parts = [
+        "playlist-count",
+        "playlist-add",
+        "playlist-add-urls",
+        "playlist-save",
+    ];
+    let bounds: Vec<_> = parts
+        .into_iter()
+        .map(|part| testing::find(&mut playlist, part))
+        .collect();
+    for (part, pair) in parts.iter().zip(bounds.windows(2)) {
+        assert!(pair[0].right() <= pair[1].left(), "{part} before the next");
+    }
+    let save = bounds[3];
+    assert!(save.right() <= window.right(), "{save:?} in {window:?}");
+}

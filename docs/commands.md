@@ -3660,6 +3660,15 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 - Returns: nothing.
 - Events: [`block.playlist.changed`](#blockplaylistchanged).
 
+#### Add URLs to Playlist…
+
+`block.playlist.add_urls`: Type or paste the URLs of streams to add to the block's playlist, in a sheet over its playlist window. The window opens if it is closed. Spaces and line breaks separate the URLs. To add URLs without the sheet, give them to block.playlist.add.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playlist.window.on`](#blockplaylistwindowon).
+
 #### Take Out of Playlist
 
 `block.playlist.remove`: Take a file out of the block's playlist. If it is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
@@ -3752,7 +3761,7 @@ A block's playlist window opened.
 - Heard by listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
-- Caused by: [`block.playlist.window.toggle`](#showhide-playlist-window), or [`block.playlist.window.on`](#show-playlist-window).
+- Caused by: [`block.playlist.window.toggle`](#showhide-playlist-window), [`block.playlist.window.on`](#show-playlist-window), or [`block.playlist.add_urls`](#add-urls-to-playlist).
 
 #### block.playlist.window.off
 
