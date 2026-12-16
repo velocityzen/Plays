@@ -915,12 +915,13 @@ pub mod settings {
     pub const VIDEO_COLOR: u32 = light::BLUE;
     pub const SUBTITLES_COLOR: u32 = light::ORANGE;
     pub const CASTING_COLOR: u32 = light::MINT;
-    pub const PLAYS_ON_PLAYS_COLOR: u32 = light::RED;
     pub const SCREENSHOTS_COLOR: u32 = light::PURPLE;
     pub const HOTKEYS_COLOR: u32 = light::INDIGO;
     pub const APPEARANCE_COLOR: u32 = light::GRAY;
     /// As Plays' own icon is.
     pub const DEFAULT_PLAYER_COLOR: u32 = 0xfc0a6e;
+    /// As Plays' own icon is, as Default Player is.
+    pub const PLAYS_ON_PLAYS_COLOR: u32 = DEFAULT_PLAYER_COLOR;
     /// Dark, as a terminal is.
     pub const COMMAND_LINE_COLOR: u32 = dark::GRAY3;
     pub const ABOUT_COLOR: u32 = light::TEAL;

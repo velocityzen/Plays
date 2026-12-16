@@ -45,16 +45,19 @@ impl Pane for PlaysOnPlaysPane {
     ) -> Vec<Group> {
         let receive = row_for(
             &setting::CASTING_RECEIVE,
-            Some(
-                "Other Plays on this network find this one and cast to it, each in a window \
-                 of its own. The first cast from each asks for the PIN this one shows."
-                    .into(),
-            ),
+            Some(receive_hint().into()),
             div().debug_selector(|| "plays-receive".into()).child(
                 Switch::new("plays-receive", s.casting.receive)
                     .on_toggle(|&on, _, cx| set(&setting::CASTING_RECEIVE, on, cx)),
             ),
-        );
+        )
+        .found_by(cfg!(target_os = "macos").then_some("firewall"))
+        .wrapped(|row| {
+            div()
+                .debug_selector(|| "plays-receive-row".into())
+                .child(row)
+                .into_any_element()
+        });
         let name = row_for(
             &setting::CASTING_RECEIVE_NAME,
             Some("What other Plays call this one; empty, this computer's name.".into()),
@@ -94,6 +97,21 @@ impl Pane for PlaysOnPlaysPane {
         if event.keystroke.key == "enter" {
             take_name(view, cx);
         }
+    }
+}
+
+/// What letting other Plays cast here does; on macOS, with what the
+/// firewall asks the first time.
+fn receive_hint() -> String {
+    let hint = "Other Plays on this network find this one and cast to it, each in a window \
+                of its own. The first cast from each asks for the PIN this one shows.";
+    if cfg!(target_os = "macos") {
+        format!(
+            "{hint} The first time, macOS asks whether Plays may accept incoming \
+             connections: Allow, or other Plays can't cast here."
+        )
+    } else {
+        hint.to_owned()
     }
 }
 

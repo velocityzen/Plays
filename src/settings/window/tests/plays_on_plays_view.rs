@@ -253,3 +253,25 @@ fn the_search_finds_its_rows_and_casting_lists_no_plays(cx: &mut TestAppContext)
     assert!(!shows(&mut settings, "look-with-Plays"), "its own pane's");
     assert!(!shows(&mut settings, "found-Plays-Den"));
 }
+
+#[test]
+fn it_has_the_color_of_plays_icon() {
+    assert_eq!(
+        PlaysOnPlaysPane.color(),
+        crate::ui::theme::settings::DEFAULT_PLAYER_COLOR
+    );
+}
+
+#[gpui::test]
+fn on_macos_it_says_that_the_firewall_asks_once(cx: &mut TestAppContext) {
+    let (_, mut settings) = pane(cx);
+    let mac = cfg!(target_os = "macos");
+    let said = text_in(&mut settings, "plays-receive-row");
+    assert!(said.contains("Other Plays on this network"), "{said:?}");
+    assert_eq!(said.contains("incoming connections"), mac, "{said:?}");
+
+    press(&mut settings, "secondary-f");
+    settings.simulate_input("firewall");
+    settings.run_until_parked();
+    assert_eq!(shows(&mut settings, "pane-Plays on Plays"), mac);
+}
