@@ -24,8 +24,8 @@
 //! frame decoded before it isn't (`Decoded::after`). A skip is found as
 //! the demuxer lands it (`land`), from the keyframes known around it.
 
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as Atomic};
 use std::sync::{Arc, Weak};
@@ -243,6 +243,12 @@ struct Kept {
     bound: usize,
     used: usize,
     frames: BTreeMap<(usize, Time), Entry>,
+    /// The frames kept while playing, as their stamps say: those let go
+    /// of once no playhead reaches them.
+    playing: BTreeSet<(usize, Time)>,
+    /// The pictures of frames let go of, dropped once the lock's let go
+    /// of: one on the GPU takes a while to go.
+    gone: Vec<Picture>,
     /// Keyframes a seek lands on, of each pick of a video track, each with
     /// the next a seek lands on after it, where that's known: infinite past
     /// the last.
@@ -270,7 +276,38 @@ impl Entry {
     }
 }
 
+/// The cache's lock, held: the pictures let go of under it are dropped
+/// once it's let go of.
+struct Locked<'a>(Option<parking_lot::MutexGuard<'a, Kept>>);
+
+impl std::ops::Deref for Locked<'_> {
+    type Target = Kept;
+
+    fn deref(&self) -> &Kept {
+        self.0.as_ref().expect("held till dropped")
+    }
+}
+
+impl std::ops::DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Kept {
+        self.0.as_mut().expect("held till dropped")
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        let gone = self.0.as_mut().map(|kept| std::mem::take(&mut kept.gone));
+        drop(self.0.take());
+        drop(gone);
+    }
+}
+
 impl FrameCache {
+    /// Hold its lock.
+    fn lock(&self) -> Locked<'_> {
+        Locked(Some(self.kept.lock()))
+    }
+
     /// Keeping no more than `bound` bytes of frames, and none till it's
     /// opened.
     pub fn new(bound: usize) -> Self {
@@ -281,6 +318,8 @@ impl FrameCache {
                 bound,
                 used: 0,
                 frames: BTreeMap::new(),
+                playing: BTreeSet::new(),
+                gone: Vec::new(),
                 keys: HashMap::new(),
                 bells: HashMap::new(),
             }),
@@ -312,7 +351,7 @@ impl FrameCache {
     /// taker opens it again.
     #[cfg(test)]
     pub fn close(&self) {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         kept.takers.clear();
         kept.clear();
         self.takes.store(false, Atomic::Relaxed);
@@ -321,7 +360,7 @@ impl FrameCache {
     /// Take frames made as `made` for `taker` from now on: those it kept
     /// made otherwise let go of, where no other taker makes them so.
     pub fn open_for(&self, taker: u64, made: Made) {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         let before = kept.takers.get(&taker).copied();
         let taker_now = Taker {
             made,
@@ -342,7 +381,7 @@ impl FrameCache {
     /// Take no more frames for `taker`: those no other taker makes so let
     /// go of.
     pub fn close_for(&self, taker: u64) {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         kept.bells.remove(&taker);
         if let Some(before) = kept.takers.remove(&taker) {
             kept.let_go_unused(before.made);
@@ -360,7 +399,7 @@ impl FrameCache {
     /// playhead at `at` on, or that it doesn't, paused, or plays on from
     /// a seek: what it kept before isn't ahead of it.
     pub fn play_for(&self, taker: u64, rate: Option<f64>, at: f64) {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         if let Some(t) = kept.takers.get_mut(&taker) {
             t.playing = rate.map(|rate| Playing {
                 rate,
@@ -378,9 +417,8 @@ impl FrameCache {
     /// find the frames they follow on to gone and decode their own.
     #[cfg(any(test, debug_assertions))]
     pub fn clear(&self) {
-        let mut kept = self.kept.lock();
-        kept.frames.clear();
-        kept.used = 0;
+        let mut kept = self.lock();
+        kept.let_go_of_all();
         let bells = kept.bells_where(|_| true);
         drop(kept);
         ring(bells);
@@ -389,13 +427,16 @@ impl FrameCache {
     /// Keep no more than `bound` bytes from now on, letting go of those
     /// wanted least past it.
     pub fn set_bound(&self, bound: usize) {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         kept.bound = bound;
-        while kept.used > kept.bound {
-            let Some(key) = kept.least() else {
-                break;
-            };
-            kept.remove(key);
+        if kept.used > kept.bound {
+            let playheads = kept.playheads();
+            let mut least = kept.least_first(&playheads);
+            while kept.used > kept.bound
+                && let Some(Reverse((_, key))) = least.pop()
+            {
+                kept.remove(key);
+            }
         }
     }
 
@@ -404,7 +445,7 @@ impl FrameCache {
     /// nor one it can't make room for without letting go of one kept or
     /// wanted more.
     pub fn keep(&self, made: Made, decoded: Decoded, keeper: Keeper) -> bool {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         let Some(slot) = kept.slot_of(made) else {
             return false;
         };
@@ -432,7 +473,7 @@ impl FrameCache {
     /// lands on after it is the one at `next`, where that's known: an
     /// infinite one, where there's none.
     pub fn keyframe(&self, made: Made, key: f64, next: Option<f64>) {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         if kept.slot_of(made).is_none() {
             return;
         }
@@ -456,7 +497,7 @@ impl FrameCache {
 
     /// As `find`, for `taker`.
     pub fn find_for(&self, taker: u64, made: Made, time: f64, seek: u64) -> Option<Found> {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         let slot = kept.slot_of(made)?;
         kept.saw(taker, seek);
         let at = kept.shown_at(slot, time)?;
@@ -466,7 +507,7 @@ impl FrameCache {
     /// What `follower` finds after the frame it queued last: as `Follow`
     /// says, whose frame shows from `till` on.
     pub fn follow(&self, follower: Follow, till: f64) -> Followed {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         let Follow {
             taker,
             made,
@@ -521,14 +562,14 @@ impl FrameCache {
     /// it does: for tests.
     #[cfg(test)]
     pub fn taker(&self, taker: u64) -> Option<Option<f64>> {
-        let kept = self.kept.lock();
+        let kept = self.lock();
         (kept.takers.get(&taker)).map(|t| t.playing.map(|playing| playing.rate))
     }
 
     /// Ring `taker`'s `bell` as another taker playing keeps a frame, plays
     /// or not, or goes: while it follows, or no more, `None`.
     pub fn follow_for(&self, taker: u64, bell: Option<Weak<dyn Bell>>) {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         if let Some(t) = kept.takers.get_mut(&taker) {
             t.following = bell.is_some();
         }
@@ -557,7 +598,7 @@ impl FrameCache {
         forward: bool,
         seek: u64,
     ) -> Option<(f64, Found)> {
-        let mut kept = self.kept.lock();
+        let mut kept = self.lock();
         let slot = kept.slot_of(made)?;
         kept.saw(taker, seek);
         let keys = kept.keys.get(&made.pick)?;
@@ -578,7 +619,7 @@ impl FrameCache {
 
     /// Whether an exact seek to `time` shows a frame kept, made as `made`.
     pub fn has(&self, made: Made, time: f64) -> bool {
-        let kept = self.kept.lock();
+        let kept = self.lock();
         kept.slot_of(made)
             .is_some_and(|slot| kept.shown_at(slot, time).is_some())
     }
@@ -588,7 +629,7 @@ impl FrameCache {
     /// from, and till when it shows: for a preview, which makes its own
     /// look.
     pub fn peek(&self, pick: u64, time: f64) -> Option<(Found, f64)> {
-        let kept = self.kept.lock();
+        let kept = self.lock();
         (0..kept.mades.len())
             .filter(|&slot| kept.mades[slot].is_some_and(|made| made.pick == pick))
             .find_map(|slot| {
@@ -606,7 +647,7 @@ impl FrameCache {
     /// The times from `from` to `to` an exact seek shows no frame kept at,
     /// made as `made`, in order: all of it if it takes none made so.
     pub fn gaps(&self, made: Made, from: f64, to: f64) -> Vec<(f64, f64)> {
-        let kept = self.kept.lock();
+        let kept = self.lock();
         if from >= to {
             return Vec::new();
         }
@@ -639,7 +680,7 @@ impl FrameCache {
     /// How many bytes of frames it keeps, and may.
     #[cfg(any(test, debug_assertions))]
     pub fn usage(&self) -> (usize, usize) {
-        let kept = self.kept.lock();
+        let kept = self.lock();
         (kept.used, kept.bound)
     }
 
@@ -647,7 +688,7 @@ impl FrameCache {
     /// each where it's known, of every pick.
     #[cfg(test)]
     pub fn keyframes(&self) -> Vec<(f64, Option<f64>)> {
-        let kept = self.kept.lock();
+        let kept = self.lock();
         let mut keys: Vec<_> = (kept.keys.values())
             .flat_map(|keys| keys.iter().map(|(&Time(key), &next)| (key, next)))
             .collect();
@@ -658,13 +699,13 @@ impl FrameCache {
     /// How many bytes of frames it keeps.
     #[cfg(test)]
     pub fn used(&self) -> usize {
-        self.kept.lock().used
+        self.lock().used
     }
 
     /// How many frames it keeps.
     #[cfg(any(test, debug_assertions))]
     pub fn len(&self) -> usize {
-        self.kept.lock().frames.len()
+        self.lock().frames.len()
     }
 
     /// How many players it's the cache of, one at least.
@@ -698,9 +739,17 @@ impl Drop for FrameCache {
 
 impl Kept {
     fn clear(&mut self) {
-        self.frames.clear();
+        self.let_go_of_all();
         self.keys.clear();
         self.mades.clear();
+    }
+
+    /// Let go of every frame kept.
+    fn let_go_of_all(&mut self) {
+        let frames = std::mem::take(&mut self.frames);
+        self.gone
+            .extend(frames.into_values().map(|entry| entry.picture));
+        self.playing.clear();
         self.used = 0;
     }
 
@@ -792,10 +841,8 @@ impl Kept {
         let range = (slot, Time(f64::NEG_INFINITY))..=(slot, Time(f64::INFINITY));
         let (mut passed, mut reached) = (0, 0);
         let mut unreached = Vec::new();
-        for (&key, entry) in self.frames.range(range) {
-            if !entry.stamp.playing {
-                continue;
-            }
+        for &key in self.playing.range(range) {
+            let entry = &self.frames[&key];
             // Ahead of the nearest behind, from it on.
             let ahead = heads.partition_point(|&head| head < entry.till);
             if ahead != passed {
@@ -813,9 +860,9 @@ impl Kept {
 
     /// The playheads playing in `slot`, the earliest first.
     fn heads_in(&self, slot: usize) -> Vec<f64> {
-        let mut heads: Vec<f64> = (self.playheads().into_iter())
-            .filter(|&(of, _)| of == slot)
-            .map(|(_, at)| at)
+        let mut heads: Vec<f64> = (self.takers.values())
+            .filter(|t| self.slot_of(t.made) == Some(slot))
+            .filter_map(|t| Some(t.playing?.at))
             .collect();
         heads.sort_by(f64::total_cmp);
         heads
@@ -931,17 +978,36 @@ impl Kept {
             .fold(stamped, Rank::max)
     }
 
-    /// The frame wanted least.
-    fn least(&self) -> Option<(usize, Time)> {
-        let playheads = self.playheads();
+    /// The frames kept, the one wanted least first, the takers playing at
+    /// `playheads`, as `rank` has them; of those wanted alike, the first.
+    /// Each is ranked once, as letting go of frames ranks none again.
+    fn least_first(
+        &self,
+        playheads: &[(usize, f64)],
+    ) -> BinaryHeap<Reverse<(Rank, (usize, Time))>> {
         (self.frames.iter())
-            .min_by_key(|&(&key, entry)| self.rank(entry.stamp, key, &playheads))
-            .map(|(&key, _)| key)
+            .map(|(&key, entry)| Reverse((self.rank(entry.stamp, key, playheads), key)))
+            .collect()
     }
 
     fn remove(&mut self, key: (usize, Time)) {
         if let Some(entry) = self.frames.remove(&key) {
             self.used -= entry.bytes;
+            self.playing.remove(&key);
+            self.gone.push(entry.picture);
+        }
+    }
+
+    /// Have the frame kept at `key` wanted as `stamp` says.
+    fn restamp(&mut self, key: (usize, Time), stamp: Stamp) {
+        let Some(entry) = self.frames.get_mut(&key) else {
+            return;
+        };
+        entry.stamp = stamp;
+        if stamp.playing {
+            self.playing.insert(key);
+        } else {
+            self.playing.remove(&key);
         }
     }
 
@@ -954,10 +1020,10 @@ impl Kept {
         if self.frames.contains_key(&key) {
             // The same frame, decoded again.
             let wanted = self.rank(self.frames[&key].stamp, key, &playheads);
-            let entry = self.frames.get_mut(&key).expect("there");
             if rank > wanted {
-                entry.stamp = stamp;
+                self.restamp(key, stamp);
             }
+            let entry = self.frames.get_mut(&key).expect("there");
             entry.from = from.or(entry.from);
             return true;
         }
@@ -965,16 +1031,19 @@ impl Kept {
         if bytes > self.bound {
             return false;
         }
-        while self.used + bytes > self.bound {
-            let least = (self.frames.iter())
-                .map(|(&key, entry)| (key, self.rank(entry.stamp, key, &playheads)))
-                .min_by_key(|&(_, rank)| rank);
-            let Some((key, _)) = least.filter(|&(_, least)| least < rank) else {
-                return false;
-            };
-            self.remove(key);
+        if self.used + bytes > self.bound {
+            let mut least = self.least_first(&playheads);
+            while self.used + bytes > self.bound {
+                match least.pop() {
+                    Some(Reverse((least, key))) if least < rank => self.remove(key),
+                    _ => return false,
+                }
+            }
         }
         self.used += bytes;
+        if stamp.playing {
+            self.playing.insert(key);
+        }
         self.frames.insert(
             key,
             Entry {
@@ -1005,10 +1074,10 @@ impl Kept {
         let playheads = self.playheads();
         let rank = self.rank(stamp, (slot, at), &playheads);
         let wanted = self.rank(self.frames[&(slot, at)].stamp, (slot, at), &playheads);
-        let entry = self.frames.get_mut(&(slot, at)).expect("found just now");
         if rank > wanted {
-            entry.stamp = stamp;
+            self.restamp((slot, at), stamp);
         }
+        let entry = &self.frames[&(slot, at)];
         Found {
             pts: at.0,
             timestamp: entry.timestamp,

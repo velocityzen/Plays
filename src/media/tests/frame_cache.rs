@@ -824,3 +824,26 @@ fn a_place_let_go_of_before_it_joins_joins_nothing() {
     assert!(reading.cache().is_none());
     assert_eq!(super::files().len(), files_before, "left again");
 }
+
+/// A picture let go of to make room for another is dropped once the
+/// cache's lock is let go of, not while it's held, as one on the GPU takes
+/// a while to go.
+#[test]
+fn a_picture_let_go_of_is_dropped_once_the_lock_is() {
+    let cache = FrameCache::new(64);
+    cache.open(made(0));
+    let first = decoded(0.0, None, 64);
+    let Picture::Image(image) = &first.picture else {
+        unreachable!("a picture in memory");
+    };
+    let image = Arc::downgrade(image);
+    assert!(cache.keep(made(0), first, keeper_at(0, 1, 0.0)));
+    {
+        let mut kept = cache.lock();
+        kept.saw(0, 2);
+        assert!(kept.keep(0, decoded(1.0, None, 64), keeper_at(0, 2, 1.0)));
+        assert!(!kept.frames.contains_key(&(0, Time(0.0))), "let go of");
+        assert!(image.upgrade().is_some(), "dropped under the lock");
+    }
+    assert!(image.upgrade().is_none(), "dropped once it's let go of");
+}
