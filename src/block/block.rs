@@ -20,8 +20,10 @@ use super::playlist_window_view::PlaylistWindowView;
 use crate::api::events::cues;
 use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
+use crate::cast::Device;
 use crate::id::Id;
 use crate::media::added::Added;
+use crate::media::chapters;
 use crate::media::clock::Time;
 use crate::media::decoder::MediaInfo;
 use crate::media::filtering::SharedFilters;
@@ -81,6 +83,9 @@ pub enum BlockEvent {
     PictureInPicture(bool),
     /// It was told where to play (`cast_to`): its cast menu has done.
     CastTo,
+    /// What the menus show of it changed by itself, with no command
+    /// (`Block::tell_changes`).
+    Changed,
 }
 
 /// Where Picture in Picture is, as the view drawing the block says.
@@ -91,6 +96,18 @@ pub enum PictureInPicture {
     /// Asked for, not yet showing.
     Opening,
     Open,
+}
+
+/// What the menus show of a block that changes by itself, as it last
+/// told of it (`Block::tell_changes`).
+#[derive(Default)]
+struct Told {
+    /// What its file holds, held: changed, it is another (`Arc::make_mut`).
+    info: Option<Arc<MediaInfo>>,
+    /// The chapter it's in.
+    chapter: Option<usize>,
+    /// The device it casts to.
+    casting: Option<Device>,
 }
 
 pub struct Block {
@@ -172,6 +189,9 @@ pub struct Block {
     /// The speakers of the screen its window follows, which it plays
     /// through unless it has an output of its own.
     screen_sound: Option<AudioDevice>,
+    /// What the menus show of it that changes by itself, as last told
+    /// (`tell_changes`).
+    told: Told,
     /// What its every tick panics with, for tests.
     #[cfg(test)]
     pub panic_while_ticking: Option<&'static str>,
@@ -360,6 +380,7 @@ impl Block {
             picture_in_picture: PictureInPicture::Closed,
             sound: None,
             screen_sound: None,
+            told: Told::default(),
             #[cfg(test)]
             panic_while_ticking: None,
         }
@@ -761,17 +782,44 @@ impl Block {
     }
 
     /// Move playback along, as its window draws a frame: frame queues, end
-    /// of file, looping; and tell the cues set on it where it is. What it
-    /// hands back, the view drawing it takes: the picture it retired, and
-    /// whether anything moves.
-    pub(super) fn tick(&mut self, cx: &mut App) -> Tick {
+    /// of file, looping; tell the cues set on it where it is, and whoever
+    /// draws it what changed by itself (`tell_changes`). What it hands
+    /// back, the view drawing it takes: the picture it retired, and whether
+    /// anything moves.
+    pub(super) fn tick(&mut self, cx: &mut Context<Self>) -> Tick {
         #[cfg(test)]
         if let Some(why) = self.panic_while_ticking {
             panic!("{why}");
         }
         let tick = self.playback.tick();
         self.watch_cues(cx);
+        self.tell_changes(cx);
         tick
+    }
+
+    /// Tell whoever draws it (`BlockEvent::Changed`) if what the menus show
+    /// of it changed by itself since it last told: what its file holds, as
+    /// it opens or its tracks are picked, the chapter it's in, or the device
+    /// it casts to, as a cast starts or ends.
+    fn tell_changes(&mut self, cx: &mut Context<Self>) {
+        let info = self.playback.local().info();
+        let chapter =
+            (info.as_ref()).and_then(|info| chapters::at(&info.chapters, self.position()));
+        let casting = self.casting();
+        let told = &self.told;
+        let same_info = match (&told.info, &info) {
+            (Some(told), Some(now)) => Arc::ptr_eq(told, now),
+            (told, now) => told.is_none() && now.is_none(),
+        };
+        if same_info && told.chapter == chapter && told.casting.as_ref() == casting {
+            return;
+        }
+        self.told = Told {
+            casting: casting.cloned(),
+            info,
+            chapter,
+        };
+        cx.emit(BlockEvent::Changed);
     }
 
     /// Keeps playback moving (frame queues, end of file, looping) while the

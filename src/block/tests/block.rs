@@ -879,3 +879,44 @@ fn a_sound_file_runs_into_the_next_only_as_settings_and_the_block_say(cx: &mut T
     assert_eq!(ahead(&block, &mut cx), None, "it resumes");
     assert!(!played_on_to(&block, "western-tags.wav", &mut cx));
 }
+
+/// A block tells whoever draws it when what the menus show of it changes
+/// by itself, as it ticks, once for each change: not while nothing
+/// changes.
+#[gpui::test]
+fn a_block_tells_once_what_the_menus_show_of_it_changes_by_itself(cx: &mut TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-chapters.mkv")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    block.update(&mut cx, |block, _| block.pause());
+    // What it has to show is decoded, and what that says of the file told.
+    testing::caught_up(&mut cx, testing::STEP);
+    let told = Rc::new(Cell::new(0));
+    let heard = Rc::clone(&told);
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&block, move |_, event: &BlockEvent, _| {
+            if matches!(event, BlockEvent::Changed) {
+                heard.set(heard.get() + 1);
+            }
+        })
+    });
+
+    for _ in 0..3 {
+        testing::tick(window, &mut cx);
+        cx.run_until_parked();
+    }
+    assert_eq!(told.get(), 0, "nothing changed");
+
+    block.update(&mut cx, |block, cx| block.go_to_chapter(1, cx));
+    testing::tick(window, &mut cx);
+    testing::tick(window, &mut cx);
+    cx.run_until_parked();
+    assert_eq!(told.get(), 1, "in another chapter, once");
+}

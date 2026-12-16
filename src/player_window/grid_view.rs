@@ -139,6 +139,8 @@ impl PlayerWindowView {
             BlockViewEvent::PictureClicked { to_front: false } => this.picture_clicked(cx),
             // Whether the window lets what's behind it show changes.
             BlockViewEvent::SeeThrough => cx.notify(),
+            // For the menus, which hear it themselves.
+            BlockViewEvent::Changed => {}
         });
         Slot {
             block,

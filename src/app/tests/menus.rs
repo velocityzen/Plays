@@ -1924,8 +1924,8 @@ fn the_menu_bar_is_set_again_only_as_what_it_shows_changes(cx: &mut TestAppConte
     assert_eq!(cx.menus_set(), set + 2);
 }
 
-/// Opening a file, running a command, changing Settings and waiting
-/// longer than the menus look at what nothing tells them of.
+/// Opening a file, running a command, changing Settings and letting the
+/// app's clock move on.
 fn use_the_app(cx: &mut TestAppContext) -> VisualTestContext {
     let (window, mut cx) = testing::start(cx);
     window
@@ -1960,7 +1960,7 @@ fn use_the_app(cx: &mut TestAppContext) -> VisualTestContext {
         .update(&mut cx, |_, window, _| window.remove_window())
         .unwrap();
     cx.update(|_, cx| Settings::update(cx, Save::Later, |settings| settings.autoplay ^= true));
-    cx.executor().advance_clock(OUTPUTS_POLL * 3);
+    cx.executor().advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
     cx
 }
@@ -1990,7 +1990,8 @@ fn the_system_has_a_menu_bar_on_macos_alone() {
     assert_eq!(MenuBar::SYSTEM, MenuBar(cfg!(target_os = "macos")));
 }
 
-/// A window with two blocks playing clip.mp4, the first in front.
+/// A window with two blocks playing clip.mp4, the first in front, each
+/// with what's due decoded, so what that says of its file has been told.
 fn two_blocks(
     cx: &mut TestAppContext,
 ) -> (PlayerWindowHandle, VisualTestContext, [Entity<Block>; 2]) {
@@ -2011,7 +2012,7 @@ fn two_blocks(
             player_window.bring_block(blocks[0].entity_id(), cx)
         })
         .unwrap();
-    cx.run_until_parked();
+    testing::caught_up(&mut cx, testing::STEP);
     (window, cx, blocks)
 }
 
@@ -2097,4 +2098,188 @@ fn the_audio_menu_lists_an_output_as_soon_as_it_connects(cx: &mut TestAppContext
     TestAppContext::update(&cx, |cx| AudioEngine::set_devices(dac.clone(), cx));
     assert_eq!(outputs(&mut cx), dac);
     assert_eq!(cx.menus_set(), set + 1, "not again as it was");
+}
+
+/// What the menus show, as they were last set.
+fn menus_shown(cx: &mut VisualTestContext) -> MenuState {
+    cx.run_until_parked();
+    cx.update(|_, cx| cx.try_global::<MenuState>().cloned().unwrap_or_default())
+}
+
+/// How often the menus have looked at what they show.
+fn looks(cx: &mut VisualTestContext) -> usize {
+    cx.run_until_parked();
+    cx.update(|_, cx| cx.default_global::<Looked>().0)
+}
+
+/// Whether the block in front in `window` knows what its file holds.
+fn known(window: PlayerWindowHandle, cx: &mut TestAppContext) -> bool {
+    let mut known = false;
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.with_active(cx, |block, _| known = block.player().is_known())
+        })
+        .unwrap();
+    known
+}
+
+/// `file` open in `window`, what it holds known.
+fn open_known(window: PlayerWindowHandle, file: &str, cx: &mut VisualTestContext) {
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture(file)], cx)
+        })
+        .unwrap();
+    testing::wait_until(cx, |cx| known(window, cx));
+}
+
+/// Left alone, the app has the menus look at nothing, however long it
+/// waits: they look only when told of a change.
+#[gpui::test]
+fn the_menus_of_an_app_left_alone_look_at_nothing(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let looked = looks(&mut cx);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    assert_eq!(looks(&mut cx), looked);
+}
+
+/// A file's chapters and tracks show in the menus as soon as its block
+/// ticks once it has opened, with no command and no wait.
+#[gpui::test]
+fn the_menus_show_a_file_s_chapters_and_tracks_as_it_opens(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open_known(window, "clip-chapters.mkv", &mut cx);
+    testing::tick(window, &mut cx);
+    let shown = menus_shown(&mut cx);
+    assert_eq!(shown.chapters.len(), 3, "{:?}", shown.chapters);
+    assert_eq!(shown.tracks[0].len(), 1, "its video");
+    assert!(shown.pictured);
+}
+
+/// A block playing into another chapter has Playback → Chapters check it
+/// at once, with no command; playing on in a chapter, the menus look at
+/// nothing.
+#[gpui::test]
+fn the_menus_follow_a_block_playing_into_another_chapter(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open_known(window, "clip-chapters.mkv", &mut cx);
+    // Its first chapter ends at 0.8 s.
+    let chapter = |cx: &mut VisualTestContext| {
+        (menus_shown(cx).state("block.playback.go_to_chapter")).clone()
+    };
+    assert!(testing::play_until(&mut cx, |cx| chapter(cx) == json!(1)));
+
+    let looked = looks(&mut cx);
+    testing::play_on(&mut cx, 2);
+    assert_eq!(looks(&mut cx), looked, "not as it plays on in it");
+    assert!(
+        testing::play_until(&mut cx, |cx| chapter(cx) == json!(2)),
+        "into the next"
+    );
+}
+
+/// The app's clock moved on a cast poll at a time, as casting has it,
+/// until `done`.
+fn cast_until(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
+    loop {
+        let seen = testing::changes();
+        testing::step_clock(cx, crate::block::CAST_POLL);
+        if done(cx) {
+            return;
+        }
+        testing::changed_since(seen);
+    }
+}
+
+/// A cast that ends with no command, its device gone, has the menus check
+/// no device at once; and so does one that can't start, its device gone
+/// before it could.
+#[gpui::test]
+fn the_menus_follow_a_cast_that_ends_by_itself(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+    open_known(window, "clip.mp4", &mut cx);
+    let cast = |cx: &mut VisualTestContext| {
+        let to = Invocation::new("cast.to").with_args(json!({"device": tv.id}));
+        TestAppContext::update(cx, |cx| api::run(to, cx)).unwrap();
+    };
+    let casts = |cx: &mut VisualTestContext| {
+        let mut casting = None;
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.with_active(cx, |block, _| casting = block.casting().cloned())
+            })
+            .unwrap();
+        casting
+    };
+
+    cast(&mut cx);
+    assert_eq!(menus_shown(&mut cx).casting.as_ref(), Some(&tv));
+    let screen = fake.screen(&tv);
+    cast_until(&mut cx, |_| !screen.lock().calls.is_empty());
+    fake.remove(&tv);
+    cast_until(&mut cx, |cx| casts(cx).is_none());
+    assert_eq!(menus_shown(&mut cx).casting, None, "its device gone");
+
+    // Still listed, as nothing looked again for devices.
+    cast(&mut cx);
+    cast_until(&mut cx, |cx| casts(cx).is_none());
+    assert_eq!(menus_shown(&mut cx).casting, None, "it couldn't start");
+}
+
+/// Another window brought to the front with no command, as a click on it
+/// does, has the menus show it and its block at once; the one in front
+/// brought to the front again, they aren't set again.
+#[gpui::test]
+fn the_menus_follow_a_window_brought_to_the_front(cx: &mut TestAppContext) {
+    let (first, mut cx) = testing::start(cx);
+    open_known(first, "clip-chapters.mkv", &mut cx);
+    testing::tick(first, &mut cx);
+    let second =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    let to_front = |window: PlayerWindowHandle, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        let shown = menus_shown(cx);
+        (shown.state("window.move").clone(), shown.chapters.len())
+    };
+
+    assert_eq!(to_front(second, &mut cx), (json!(2), 0), "the empty one");
+    assert_eq!(to_front(first, &mut cx), (json!(1), 3));
+    let set = cx.menus_set();
+    assert_eq!(to_front(first, &mut cx), (json!(1), 3));
+    assert_eq!(cx.menus_set(), set, "not again");
+}
+
+/// The window in front put full screen on another screen with no command,
+/// as the system can, has Video → Output Device check that screen and
+/// View → Full Screen checked at once, and out of full screen, not.
+/// Resized on its screen, the menus look at nothing.
+#[gpui::test]
+fn the_menus_follow_the_window_in_front_to_another_screen_and_full_screen(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let tv = u32::from(cx.add_display(gpui::size(gpui::px(1920.), gpui::px(1080.))));
+    let shown = |cx: &mut VisualTestContext| {
+        let shown = menus_shown(cx);
+        (
+            shown.front,
+            shown.state("window.full_screen.toggle").clone(),
+        )
+    };
+    let (here, _) = shown(&mut cx);
+    assert_ne!(here, Some(tv));
+
+    let looked = looks(&mut cx);
+    cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(500.)));
+    assert_eq!(looks(&mut cx), looked, "not as it's resized");
+
+    cx.update(|window, cx| screens::full_screen_on(window, tv, cx));
+    assert_eq!(shown(&mut cx), (Some(tv), json!(true)));
+    // Out of full screen, its size given back, as macOS has it.
+    cx.update(|window, _| window.toggle_fullscreen());
+    cx.simulate_resize(WINDOW_SIZE);
+    assert_eq!(shown(&mut cx), (Some(tv), json!(false)));
 }

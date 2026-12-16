@@ -53,6 +53,9 @@ pub enum BlockViewEvent {
     /// It started or stopped showing what's behind the window where its
     /// video is see-through (`BlockView::see_through`).
     SeeThrough,
+    /// What the menus show of its block changed by itself
+    /// (`BlockEvent::Changed`).
+    Changed,
 }
 
 /// Where a block is in its window, and where the mouse is, as the window
@@ -244,6 +247,7 @@ impl BlockView {
                 self.controls.cast_menu.set_open(false, cx);
                 cx.notify();
             }
+            BlockEvent::Changed => cx.emit(BlockViewEvent::Changed),
             // It opens from the window the block is in, once the event is
             // handled.
             BlockEvent::PictureInPicture(true) => {
