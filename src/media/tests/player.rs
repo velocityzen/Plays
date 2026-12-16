@@ -3206,6 +3206,9 @@ fn resting_a_while_longer_it_lets_go_of_the_frames_kept_but_those_queued() {
     rests_after(&mut player, STEP);
     assert!(cache.is_empty(), "{} kept", cache.len());
     assert_eq!(frame_number(&player), Some(at));
+    // Taken again for once it's next ticked.
+    player.tick();
+    assert_eq!(cache.taker(player.shared.taker()), Some(None), "taken");
     // Decoded again for a seek back onto it.
     player.step_to(1.46);
     assert_eq!(*shown_till_landed(&mut player).last().unwrap(), 36);
@@ -3949,4 +3952,40 @@ fn played_at_4x_faster_than_it_decodes_the_picture_keeps_up_going_on_from_a_keyf
         .filter(|&&frame| (1..25).contains(&frame))
         .count();
     assert!(before < 20, "{shown:?}");
+}
+
+/// A tick that changes nothing it tells its cache takes the cache's lock
+/// no more, nor its prefetch's: paused, keeping its frames, or playing on
+/// a cache of its own, keeping none. One that does, as it plays or
+/// pauses, tells it.
+#[test]
+fn a_tick_that_changes_nothing_it_tells_its_cache_doesnt_lock_it() {
+    for autoplay in [false, true] {
+        let clip = crate::testing::fixture("clip.mp4");
+        let options = PlayerOptions {
+            prefetch: true,
+            ..stepped(autoplay, false)
+        };
+        let mut player = Player::open(Source::File(clip), None, options);
+        shown_till_landed(&mut player);
+        let cache = joined(&mut player);
+        let taker = player.shared.taker();
+        let keeps = |cache: &frame_cache::FrameCache| cache.taker(taker).is_some();
+        assert_eq!(keeps(&cache), !autoplay, "playing: {autoplay}");
+        player.tick();
+        assert_eq!(player.prefetch.is_some(), !autoplay, "playing: {autoplay}");
+        let locks = (frame_cache::locks_here(), Prefetch::wants_here());
+        for _ in 0..3 {
+            player.tick();
+        }
+        let now = (frame_cache::locks_here(), Prefetch::wants_here());
+        assert_eq!(now, locks, "playing: {autoplay}");
+        if autoplay {
+            player.pause();
+        } else {
+            player.play();
+        }
+        player.tick();
+        assert_eq!(keeps(&cache), autoplay, "then playing: {}", !autoplay);
+    }
 }

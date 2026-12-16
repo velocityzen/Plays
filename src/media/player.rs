@@ -113,6 +113,12 @@ pub struct Player {
     /// How it last told its cache it plays: at what speed after which
     /// seek, or not.
     told_playing: Option<(f64, u64)>,
+    /// What it last told its cache it takes: frames made so, or none.
+    /// `None` till it's told it anything, and once its cache let go of
+    /// its frames by itself.
+    told_takes: Option<Option<Made>>,
+    /// What it last had its prefetch fill the cache around.
+    told_around: Option<Around>,
     /// Pictures of its frames for where the pointer is along the seek
     /// bar, while they're on: a file's alone, as a stream isn't read
     /// twice.
@@ -360,6 +366,8 @@ impl Player {
             prefetch: None,
             prefetches: options.prefetch && !network,
             told_playing: None,
+            told_takes: None,
+            told_around: None,
             preview,
             stats: Stats::new(name, opened),
             recent: Recent::default(),
@@ -941,9 +949,20 @@ impl Player {
             self.shared.place().take_once_joined(made);
             return;
         };
+        // Told only what changed: each tick of each block tells it.
+        if self.shared.place().was_closed() {
+            (self.told_takes, self.told_playing) = (None, None);
+        }
         let taker = self.shared.taker();
-        if self.keeps_frames() {
-            cache.open_for(taker, self.made());
+        let takes = self.keeps_frames().then(|| self.made());
+        if self.told_takes != Some(takes) {
+            self.told_takes = Some(takes);
+            match takes {
+                Some(made) => cache.open_for(taker, made),
+                None => cache.close_for(taker),
+            }
+        }
+        if takes.is_some() {
             let playing = self.playing.then(|| (self.speed, self.shared.serial()));
             if playing != self.told_playing {
                 self.told_playing = playing;
@@ -951,7 +970,6 @@ impl Player {
             }
         } else {
             self.told_playing = None;
-            cache.close_for(taker);
             self.prefetch_around(None);
         }
     }
@@ -999,7 +1017,10 @@ impl Player {
                 (self.tone.clone(), self.filters.clone()),
             ));
         }
-        if let Some(prefetch) = &self.prefetch {
+        if let Some(prefetch) = &self.prefetch
+            && around != self.told_around
+        {
+            self.told_around = around;
             prefetch.want(around);
         }
     }
@@ -1038,6 +1059,7 @@ impl Player {
         // Those kept were converted as before.
         if let Some(cache) = self.shared.cache() {
             cache.close_for(self.shared.taker());
+            (self.told_takes, self.told_playing) = (None, None);
         }
         let shown = || self.frame_pts();
         if let Some(time) = self.seeking_to().or_else(shown) {

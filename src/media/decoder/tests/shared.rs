@@ -660,3 +660,30 @@ fn rung_to_look_again_while_looking_its_decode_thread_looks_once_more_after() {
         shared.ring();
     });
 }
+
+/// How long a refresh lasts is worked out as each is noted, not each time
+/// it's read, as each frame decoded reads it: and not for one passed over.
+#[test]
+fn how_long_a_refresh_lasts_is_worked_out_as_each_is_noted_not_as_its_read() {
+    let shared = Shared::new(None, 1.0);
+    let start = Instant::now();
+    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
+    for refresh in 0..4 {
+        shared.note_refresh(at(f64::from(refresh) * 8.333));
+    }
+    assert_eq!(shared.refreshes_worked_out(), 3);
+    for _ in 0..10 {
+        let refresh = shared.refresh().unwrap();
+        assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
+    }
+    assert_eq!(shared.refreshes_worked_out(), 3, "worked out as it's read");
+    // A gap in drawing, and one noted out of turn, are passed over.
+    shared.note_refresh(at(600.0));
+    shared.note_refresh(at(590.0));
+    assert_eq!(
+        shared.refreshes_worked_out(),
+        3,
+        "worked out for one passed over"
+    );
+    assert!((shared.refresh().unwrap() - 0.008_333).abs() < 1e-6);
+}

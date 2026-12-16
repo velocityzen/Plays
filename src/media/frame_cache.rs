@@ -302,9 +302,23 @@ impl Drop for Locked<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread took a cache's lock, for tests.
+    static LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread took a cache's lock so far, for tests.
+#[cfg(test)]
+pub fn locks_here() -> usize {
+    LOCKS.with(std::cell::Cell::get)
+}
+
 impl FrameCache {
     /// Hold its lock.
     fn lock(&self) -> Locked<'_> {
+        #[cfg(test)]
+        LOCKS.with(|locks| locks.set(locks.get() + 1));
         Locked(Some(self.kept.lock()))
     }
 
@@ -1233,6 +1247,9 @@ pub struct Place {
     files: &'static Files,
     taker: u64,
     seat: parking_lot::Mutex<Seat>,
+    /// Whether its cache let go of its frames since its player last
+    /// asked, as its decode thread rested long.
+    closed: AtomicBool,
 }
 
 enum Seat {
@@ -1251,6 +1268,7 @@ impl Place {
             files: files(),
             taker: TAKERS.fetch_add(1, Atomic::Relaxed),
             seat: parking_lot::Mutex::new(Seat::Waiting(None)),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -1269,6 +1287,7 @@ impl Place {
                 taker,
                 file: None,
             })),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -1321,6 +1340,21 @@ impl Place {
     /// Who it takes frames as, in its cache.
     pub fn taker(&self) -> u64 {
         self.taker
+    }
+
+    /// Have its cache let go of its frames, and take none for it till its
+    /// player tells it to again: noted for the player once it has.
+    pub fn close(&self) {
+        if let Some(cache) = self.cache() {
+            cache.close_for(self.taker);
+            self.closed.store(true, Atomic::Release);
+        }
+    }
+
+    /// Whether its cache let go of its frames, by `close`, since this was
+    /// last asked.
+    pub fn was_closed(&self) -> bool {
+        self.closed.swap(false, Atomic::Acquire)
     }
 
     /// Leave the cache it joined, if it has, and join none from now on.

@@ -51,6 +51,12 @@ pub struct Around {
     pub end: Option<f64>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread told a prefetch what it wants.
+    static WANTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A player's prefetching thread, stopped once this is let go of.
 pub struct Prefetch {
     control: Arc<Control>,
@@ -124,12 +130,21 @@ impl Prefetch {
 
     /// Fill the cache around `around` from now on, or nothing.
     pub fn want(&self, around: Option<Around>) {
+        #[cfg(test)]
+        WANTS.with(|wants| wants.set(wants.get() + 1));
         let mut wanted = self.control.wanted.lock();
         if wanted.around != around {
             wanted.around = around;
             wanted.changes += 1;
             self.control.changed.notify_all();
         }
+    }
+
+    /// How many times this thread told a prefetch what it wants, for
+    /// tests.
+    #[cfg(test)]
+    pub fn wants_here() -> usize {
+        WANTS.with(std::cell::Cell::get)
     }
 
     /// What it fills the cache around now.

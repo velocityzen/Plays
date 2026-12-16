@@ -751,9 +751,7 @@ impl Rest {
             && shared.rested_long(since, now)
         {
             self.rested = None;
-            if let Some(cache) = shared.cache() {
-                cache.close_for(shared.taker());
-            }
+            shared.place().close();
         }
     }
 

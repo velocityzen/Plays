@@ -264,6 +264,12 @@ struct Refreshes {
     #[cfg(any(target_os = "macos", test))]
     last: Option<Instant>,
     lasted: VecDeque<f64>,
+    /// The middle of those, worked out as they change: each frame decoded
+    /// reads it.
+    middle: Option<f64>,
+    /// How many times that was worked out, for tests.
+    #[cfg(test)]
+    middles: usize,
 }
 
 /// How decoding a player's frames on a second decoder goes, for tests.
@@ -588,6 +594,17 @@ impl Shared {
             if refreshes.lasted.len() > REFRESHES_KEPT {
                 refreshes.lasted.pop_front();
             }
+            let mut sorted = [0.0; REFRESHES_KEPT];
+            let sorted = &mut sorted[..refreshes.lasted.len()];
+            for (to, &from) in sorted.iter_mut().zip(&refreshes.lasted) {
+                *to = from;
+            }
+            sorted.sort_by(f64::total_cmp);
+            refreshes.middle = sorted.get(sorted.len() / 2).copied();
+            #[cfg(test)]
+            {
+                refreshes.middles += 1;
+            }
         }
         if refreshes.last.is_none_or(|last| at > last) {
             refreshes.last = Some(at);
@@ -598,9 +615,13 @@ impl Shared {
     /// seconds: the middle of those it was drawn for lately; `None` till
     /// it's known.
     pub fn refresh(&self) -> Option<f64> {
-        let mut lasted: Vec<f64> = self.refreshes.lock().lasted.iter().copied().collect();
-        lasted.sort_by(f64::total_cmp);
-        lasted.get(lasted.len() / 2).copied()
+        self.refreshes.lock().middle
+    }
+
+    /// How many times how long a refresh lasts was worked out, for tests.
+    #[cfg(test)]
+    pub fn refreshes_worked_out(&self) -> usize {
+        self.refreshes.lock().middles
     }
 
     /// Whether the decode thread rests, its video decoder let go of till
