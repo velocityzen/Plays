@@ -82,8 +82,8 @@ fn pairings_are_saved_in_the_apps_folder_and_read_back() {
     let pairings = Pairings::load(&folder, None);
     let sender = pairings.sender();
     assert_eq!(sender.name, "Plays");
-    pairings.keep("TV2", "Bedroom", &credentials);
-    pairings.keep("TV1", "living room", &credentials);
+    pairings.keep("TV2", "Bedroom", Said::default(), &credentials);
+    pairings.keep("TV1", "living room", Said::default(), &credentials);
 
     let again = Pairings::load(&folder, None);
     assert_eq!(again.sender().id, sender.id, "known again by the same id");
@@ -110,7 +110,7 @@ fn a_receiver_forgotten_is_saved_off_the_ui_thread_for_its_owner_alone(
 ) {
     let folder = Folder::for_test("airplay-pairings-soon");
     let path = folder.file(FILE).unwrap();
-    Pairings::load(&folder, None).keep("TV1", "Living Room", &credentials());
+    Pairings::load(&folder, None).keep("TV1", "Living Room", Said::default(), &credentials());
     let pairings = cx.update(|cx| Pairings::load(&folder, None).saved_by(Saver::of(cx)));
     assert_eq!(pairings.paired().len(), 1);
     fs::remove_file(&path).unwrap();
@@ -135,7 +135,7 @@ fn a_broken_file_is_no_pairings_and_is_saved_over() {
     files::write_whole(&path, b"{ \"receivers\": ").unwrap();
     let pairings = Pairings::load(&folder, None);
     assert!(pairings.paired().is_empty());
-    pairings.keep("TV1", "Den", &credentials());
+    pairings.keep("TV1", "Den", Said::default(), &credentials());
     assert_eq!(Pairings::load(&folder, None).paired().len(), 1);
 }
 
@@ -144,7 +144,7 @@ fn without_a_folder_they_are_kept_while_the_app_runs() {
     let pairings = Pairings::load(&Folder::default(), None);
     let id = pairings.sender().id;
     assert_eq!(pairings.sender().id, id);
-    pairings.keep("TV1", "Den", &credentials());
+    pairings.keep("TV1", "Den", Said::default(), &credentials());
     assert!(pairings.credentials("TV1").is_some());
 }
 
@@ -156,17 +156,17 @@ fn the_code_a_receiver_showed_is_kept_while_the_app_runs() {
     let pairings = Pairings::load(&folder, None);
     let paired = paired();
     assert_eq!(paired.code(), Some("1234"));
-    pairings.keep("TV1", "Den", &paired);
-    pairings.keep("TV2", "Bedroom", &paired);
+    pairings.keep("TV1", "Den", Said::default(), &paired);
+    pairings.keep("TV2", "Bedroom", Said::default(), &paired);
     assert_eq!(pairings.credentials("TV1"), Some(paired.clone()));
     let read = Pairings::load(&folder, None).credentials("TV1").unwrap();
     assert_eq!(read.code(), None, "not saved");
 
     let without = Credentials::from_text(&paired.to_text()).unwrap();
-    pairings.keep("TV1", "Den", &without);
+    pairings.keep("TV1", "Den", Said::default(), &without);
     assert_eq!(pairings.credentials("TV1"), Some(without.clone()));
     pairings.forget("TV2");
-    pairings.keep("TV2", "Bedroom", &without);
+    pairings.keep("TV2", "Bedroom", Said::default(), &without);
     assert_eq!(pairings.credentials("TV2"), Some(without));
 }
 
@@ -183,7 +183,7 @@ fn credentials_are_kept_in_the_keychain_not_the_file() {
     let keys = Arc::new(TestKeys::default());
     let credentials = credentials();
     let pairings = Pairings::load(&folder, Some(keys.clone()));
-    pairings.keep("TV1", "Den", &credentials);
+    pairings.keep("TV1", "Den", Said::default(), &credentials);
     assert_eq!(keys.accounts(), [credentials.id()]);
     let file = fs::read_to_string(folder.file(FILE).unwrap()).unwrap();
     assert!(!file.contains(&secret_of(&credentials)), "{file}");
@@ -202,7 +202,7 @@ fn a_password_is_kept_in_the_keychain_and_goes_with_the_receiver() {
     let keys = Arc::new(TestKeys::default());
     let password = Credentials::password("secret words");
     let pairings = Pairings::load(&folder, Some(keys.clone())).deleting_by(Spawner::Here);
-    pairings.keep("TV1", "Den", &password);
+    pairings.keep("TV1", "Den", Said::default(), &password);
     assert_eq!(keys.accounts(), [password.id()]);
     assert_eq!(
         keys.labels.lock().get(password.id()).map(String::as_str),
@@ -217,7 +217,12 @@ fn a_password_is_kept_in_the_keychain_and_goes_with_the_receiver() {
     assert!(keys.accounts().is_empty());
 
     let refused = Folder::for_test("airplay-pairings-password-file");
-    Pairings::load(&refused, Some(TestKeys::refusing())).keep("TV1", "Den", &password);
+    Pairings::load(&refused, Some(TestKeys::refusing())).keep(
+        "TV1",
+        "Den",
+        Said::default(),
+        &password,
+    );
     let read = Pairings::load(&refused, None);
     assert_eq!(read.credentials("TV1"), Some(password));
 }
@@ -229,14 +234,19 @@ fn what_a_receiver_asks_for_is_kept_with_it() {
     let folder = Folder::for_test("airplay-pairings-asks");
     let keys = Arc::new(TestKeys::default());
     let pairings = Pairings::load(&folder, Some(keys.clone()));
-    pairings.keep("TV1", "Den", &credentials());
-    pairings.keep("TV2", "Bedroom", &Credentials::password("aaa"));
+    pairings.keep("TV1", "Den", Said::default(), &credentials());
+    pairings.keep(
+        "TV2",
+        "Bedroom",
+        Said::default(),
+        &Credentials::password("aaa"),
+    );
     let asks = |pairings: &Pairings| ["TV1", "TV2", "TV3"].map(|id| pairings.asks(id));
     assert_eq!(asks(&pairings), [Asks::Pin, Asks::Password, Asks::Pin]);
     let again = Pairings::load(&folder, Some(TestKeys::refusing()));
     assert_eq!(asks(&again), [Asks::Pin, Asks::Password, Asks::Pin]);
 
-    again.keep("TV2", "Bedroom", &credentials());
+    again.keep("TV2", "Bedroom", Said::default(), &credentials());
     assert_eq!(again.asks("TV2"), Asks::Pin, "paired with since");
 }
 
@@ -250,15 +260,15 @@ fn what_the_keychain_kept_for_a_pairing_goes_with_it() {
     let first = credentials();
     let again = credentials();
     let other = credentials();
-    pairings.keep("TV1", "Den", &first);
-    pairings.keep("TV2", "Bedroom", &other);
-    pairings.keep("TV1", "Den", &again);
+    pairings.keep("TV1", "Den", Said::default(), &first);
+    pairings.keep("TV2", "Bedroom", Said::default(), &other);
+    pairings.keep("TV1", "Den", Said::default(), &again);
     let mut kept = [again.id(), other.id()];
     kept.sort_unstable();
     assert_eq!(keys.accounts(), kept, "the first let go of at once");
     assert_eq!(pairings.credentials("TV1"), Some(again.clone()));
     // The same pairing kept again keeps it, as forgetting another shows.
-    pairings.keep("TV2", "Bedroom", &other);
+    pairings.keep("TV2", "Bedroom", Said::default(), &other);
 
     pairings.forget("TV1");
     assert_eq!(keys.accounts(), [other.id()]);
@@ -273,7 +283,7 @@ fn where_the_keychain_wont_keep_them_they_are_kept_in_the_file() {
     let folder = Folder::for_test("airplay-pairings-keychain-refusing");
     let credentials = credentials();
     let pairings = Pairings::load(&folder, Some(TestKeys::refusing()));
-    pairings.keep("TV1", "Den", &credentials);
+    pairings.keep("TV1", "Den", Said::default(), &credentials);
     let file = fs::read_to_string(folder.file(FILE).unwrap()).unwrap();
     assert!(file.contains(&secret_of(&credentials)), "{file}");
     let again = Pairings::load(&folder, Some(TestKeys::refusing()));
@@ -291,7 +301,7 @@ fn credentials_the_keychain_doesnt_give_are_none() {
     let folder = Folder::for_test("airplay-pairings-keychain-lost");
     let keys = Arc::new(TestKeys::default());
     let pairings = Pairings::load(&folder, Some(keys.clone()));
-    pairings.keep("TV1", "Den", &credentials());
+    pairings.keep("TV1", "Den", Said::default(), &credentials());
     assert_eq!(Pairings::load(&folder, None).credentials("TV1"), None);
     keys.kept.lock().clear();
     assert_eq!(pairings.credentials("TV1"), None);
@@ -306,7 +316,7 @@ fn what_the_keychain_kept_is_deleted_on_a_thread_of_its_own() {
     let keys = Arc::new(TestKeys::default());
     let pairings = Pairings::load(&folder, Some(keys.clone()));
     let credentials = credentials();
-    pairings.keep("TV1", "Den", &credentials);
+    pairings.keep("TV1", "Den", Said::default(), &credentials);
     assert_eq!(keys.accounts(), [credentials.id()]);
     let deleted = Arc::new(crate::testing::Gate::default());
     *keys.deleting.lock() = Some(Arc::clone(&deleted));
@@ -318,4 +328,32 @@ fn what_the_keychain_kept_is_deleted_on_a_thread_of_its_own() {
         "deleted off this thread"
     );
     deleted.open();
+}
+
+/// A password kept without what its receiver said of itself, as before
+/// that was kept, isn't given to it: it's asked for again, and kept then
+/// with what it says. A pairing goes to it either way.
+#[test]
+fn a_password_kept_without_what_its_receiver_said_isnt_given_till_kept_again() {
+    let tv = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let device = tv.device();
+    let folder = Folder::for_test("airplay-pairings-unsaid");
+    let password = Credentials::password("aaa");
+    let kept = serde_json::json!({ "receivers": { &device.id: {
+        "name": "Den",
+        "credentials": password.to_text(),
+        "password": true,
+    } } });
+    files::write_whole(&folder.file(FILE).unwrap(), kept.to_string().as_bytes()).unwrap();
+    let pairings = Pairings::load(&folder, None);
+    assert_eq!(pairings.credentials(&device.id), Some(password.clone()));
+    assert_eq!(pairings.credentials_for(&device), None, "asked for again");
+    pairings.keep(&device.id, "Den", Said::of(&device), &password);
+    assert_eq!(pairings.credentials_for(&device), Some(password));
+
+    let paired = credentials();
+    pairings.keep(&device.id, "Den", Said::default(), &paired);
+    let mut other = device.clone();
+    other.public_key = Some([7; 32]);
+    assert_eq!(pairings.credentials_for(&other), Some(paired), "a pairing");
 }

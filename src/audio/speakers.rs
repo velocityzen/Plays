@@ -214,7 +214,7 @@ impl Speakers {
         on_event: impl Fn(DeviceEvent) + Send + 'static,
     ) -> Result<Playing, OpenError> {
         let receiver = self.receiver(id).ok_or(OpenError::Missing)?;
-        let credentials = self.pairings.credentials(&receiver.id);
+        let credentials = self.pairings.credentials_for(&receiver);
         let sender = self.pairings.sender();
         let (mut stream, events) =
             match AudioStream::connect(&receiver, credentials.as_ref(), &sender) {

@@ -86,6 +86,34 @@ struct Paired {
     /// known without the keychain.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     password: bool,
+    /// What it said of itself as they were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said: Option<Said>,
+}
+
+/// What a receiver says of itself, as anyone on the network could: the key
+/// it says it has (`pk`), and whether it speaks AirPlay 2. A password goes
+/// only to one that says what it said as the password was kept, so another
+/// that takes its id, or says it's AirPlay 1, which asks for the password
+/// by HTTP Digest, where it was AirPlay 2, is asked for it again instead.
+/// A pairing goes by the key the receiver proved it has, so not by this.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Said {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    airplay2: bool,
+}
+
+impl Said {
+    pub fn of(receiver: &airplay::Device) -> Self {
+        Self {
+            key: receiver
+                .public_key
+                .map(|key| key.iter().map(|byte| format!("{byte:02x}")).collect()),
+            airplay2: receiver.airplay2(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -185,6 +213,24 @@ impl Pairings {
         })
     }
 
+    /// What's kept for `receiver`, as `credentials` gives it, where it may
+    /// be given it: its password only where it says of itself what it said
+    /// as that was kept; none, so it's asked for again, where it doesn't.
+    pub fn credentials_for(&self, receiver: &airplay::Device) -> Option<Credentials> {
+        {
+            let kept = self.kept.lock();
+            let paired = kept.receivers.get(&receiver.id)?;
+            if paired.password && paired.said.as_ref() != Some(&Said::of(receiver)) {
+                log::warn!(
+                    "airplay: {} doesn't say what it said as its password was kept; asking for it again",
+                    paired.name
+                );
+                return None;
+            }
+        }
+        self.credentials(&receiver.id)
+    }
+
     fn kept_credentials(&self, id: &str) -> Option<Credentials> {
         // Not held while the keychain's asked.
         let paired = self.kept.lock().receivers.get(id)?.clone();
@@ -208,11 +254,11 @@ impl Pairings {
         }
     }
 
-    /// Keep what pairing with the receiver `id`, called `name`, left: in
-    /// the keychain, or where it doesn't take it, the file; and the code
-    /// it showed, while the app runs. What an earlier pairing with it left
-    /// is let go of.
-    pub fn keep(&self, id: &str, name: &str, credentials: &Credentials) {
+    /// Keep what pairing with the receiver `id`, called `name`, which said
+    /// of itself `said`, left: in the keychain, or where it doesn't take
+    /// it, the file; and the code it showed, while the app runs. What an
+    /// earlier pairing with it left is let go of.
+    pub fn keep(&self, id: &str, name: &str, said: Said, credentials: &Credentials) {
         match credentials.code() {
             Some(code) => self.codes.lock().insert(id.to_owned(), code.to_owned()),
             None => self.codes.lock().remove(id),
@@ -231,6 +277,7 @@ impl Pairings {
                 key: Some(key.clone()),
                 credentials: None,
                 password: credentials.is_password(),
+                said: Some(said),
             },
             in_keys => {
                 if let Some(Err(err)) = in_keys {
@@ -241,6 +288,7 @@ impl Pairings {
                     key: None,
                     credentials: Some(text),
                     password: credentials.is_password(),
+                    said: Some(said),
                 }
             }
         };

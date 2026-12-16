@@ -23,7 +23,7 @@ use ::airplay::{
 use futures::channel::mpsc::Receiver;
 use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 
-use super::pairings::Pairings;
+use super::pairings::{Pairings, Said};
 use super::session::{Core, Playback, Remote};
 use super::target::{
     Asks, Device, Error, Load, Pairing, Protocol, Session, Shows, State, Status, Subtitles, Target,
@@ -121,7 +121,7 @@ impl Target for AirPlayTarget {
 
     fn connect(&self, device: &Device) -> Result<Box<dyn Session>, Error> {
         let receiver = self.receiver(device)?;
-        let credentials = self.pairings.credentials(&receiver.id);
+        let credentials = self.pairings.credentials_for(&receiver);
         let sender = self.pairings.sender();
         // Only a TV that stretches pictures to its screen is asked its shape.
         let screen = (!by_apple(&receiver.model))
@@ -338,8 +338,12 @@ impl Pairing for AirPlayPairing {
             Started::Password(pairing) => pairing.finish(pin),
         }
         .map_err(|err| failed_at(&self.receiver, &err))?;
-        self.pairings
-            .keep(&self.receiver.id, &self.receiver.name, &credentials);
+        self.pairings.keep(
+            &self.receiver.id,
+            &self.receiver.name,
+            Said::of(&self.receiver),
+            &credentials,
+        );
         Ok(())
     }
 }

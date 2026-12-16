@@ -1,4 +1,5 @@
 use super::*;
+use crate::cast::pairings::Said;
 
 fn device(kind: Protocol, id: &str, name: &str, shows: Shows) -> Device {
     Device {
@@ -76,8 +77,13 @@ fn a_tv_kept_says_what_it_asks_for_again_once_forgotten(cx: &mut gpui::TestAppCo
         .and_then(|pairing| pairing.finish("1234"))
         .expect("paired with the fake");
     let pairings = cx.update(|_, cx| Arc::clone(&cx.global::<AppPairings>().0));
-    pairings.keep("TV1", "Den", &credentials);
-    pairings.keep("TV2", "Bedroom", &Credentials::password("aaa"));
+    pairings.keep("TV1", "Den", Said::default(), &credentials);
+    pairings.keep(
+        "TV2",
+        "Bedroom",
+        Said::default(),
+        &Credentials::password("aaa"),
+    );
     let settings = crate::testing::open_settings(&mut cx);
     let view = settings
         .windows()

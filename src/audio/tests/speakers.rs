@@ -2,6 +2,7 @@ use airplay::Features;
 use airplay::fake::{FakeReceiver, Kind};
 
 use super::*;
+use crate::cast::pairings::Said;
 use crate::files::Folder;
 use crate::media::Mixer;
 
@@ -113,6 +114,47 @@ fn a_tv_with_a_password_wants_it_until_given_it() {
     assert!(tv.wait_for(|state| !state.packets.is_empty()));
 }
 
+/// A password kept goes only to a receiver that says of itself what it
+/// said as it was kept: one with its id that says another key, or AirPlay
+/// 1 where it spoke AirPlay 2, isn't given it, and it's asked for again.
+#[test]
+fn a_password_kept_goes_only_to_the_receiver_as_it_was_kept() {
+    let tv = FakeReceiver::start(Kind::PasswordTv { password: "aaa" });
+    let real = tv.device();
+    // The password kept as `kept_as` said, `found` found: whether it's
+    // given, and what it opens.
+    let open = |kept_as: &airplay::Device, found: airplay::Device| {
+        tv.state().requests.clear();
+        let speakers = self::found(vec![found]);
+        let password = airplay::Credentials::password("aaa");
+        (speakers.pairings).keep(&real.id, &real.name, Said::of(kept_as), &password);
+        let id = speakers.list()[0].id.clone();
+        let opened = speakers.open(&mut output(), &id, |_| {});
+        let given = (tv.state().requests.iter()).any(|r| r.header("Authorization").is_some());
+        (opened, given)
+    };
+    let (opened, given) = open(&real, real.clone());
+    assert!(given && opened.is_ok(), "as it was: {opened:?}");
+
+    let mut other_key = real.clone();
+    other_key.public_key = Some([7; 32]);
+    let (opened, given) = open(&real, other_key);
+    assert!(
+        matches!(opened, Err(OpenError::NeedsPassword)),
+        "{opened:?}"
+    );
+    assert!(!given, "another key");
+
+    let mut airplay2 = real.clone();
+    airplay2.features = Features(real.features.0 | 1 << Features::UNIFIED_MEDIA_CONTROL);
+    let (opened, given) = open(&airplay2, real.clone());
+    assert!(
+        matches!(opened, Err(OpenError::NeedsPassword)),
+        "{opened:?}"
+    );
+    assert!(!given, "AirPlay 1 where it spoke AirPlay 2");
+}
+
 #[test]
 fn one_that_turns_this_computer_away_says_what_lets_it_in() {
     let speaker = FakeReceiver::start(Kind::Speaker);
@@ -141,7 +183,7 @@ fn credentials_it_turns_down_ask_for_its_pin_again_and_are_kept_till_then() {
     let device = tv.device();
     speakers
         .pairings
-        .keep(&device.id, &device.name, &credentials);
+        .keep(&device.id, &device.name, Said::of(&device), &credentials);
     let id = speakers.list()[0].id.clone();
     let opened = speakers.open(&mut output(), &id, |_| {});
     assert!(matches!(opened, Err(OpenError::NeedsPin)), "{opened:?}");

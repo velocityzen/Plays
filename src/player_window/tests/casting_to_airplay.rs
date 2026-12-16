@@ -17,6 +17,7 @@ use super::sound_to_airplay::forget_tv;
 use crate::api::{self, Invocation};
 use crate::audio::AudioEngine;
 use crate::cast::airplay::{AirPlayTarget, START_LIMIT};
+use crate::cast::pairings::Said;
 use crate::cast::{AppPairings, Casting, Pairings, Protocol};
 use crate::media::output::DeviceInfo;
 use crate::media::tracks::TrackKind;
@@ -80,7 +81,7 @@ fn paired_before_as(cx: &mut VisualTestContext, tv: &FakeReceiver, device: &airp
     let credentials = PinPairing::start(device)
         .and_then(|pairing| pairing.finish(PIN))
         .expect("paired with the fake");
-    pairings(cx).keep(&device.id, &device.name, &credentials);
+    pairings(cx).keep(&device.id, &device.name, Said::of(device), &credentials);
     tv.state().pin_shown = false;
 }
 
@@ -603,7 +604,7 @@ fn a_tv_that_forgot_this_computer_asks_for_its_pin_again(cx: &mut TestAppContext
         .and_then(|pairing| pairing.finish(PIN))
         .expect("paired with the other");
     let device = tv.device();
-    pairings(&mut cx).keep(&device.id, &device.name, &credentials);
+    pairings(&mut cx).keep(&device.id, &device.name, Said::of(&device), &credentials);
 
     pick(&mut cx);
     wait(&mut cx, "a sheet to ask for the PIN", |cx| {

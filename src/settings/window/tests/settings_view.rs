@@ -20,6 +20,7 @@ use crate::app::about::{self, REPOSITORY};
 use crate::app::updates::{self, Found, Source};
 use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
+use crate::cast::pairings::Said;
 use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
@@ -640,7 +641,7 @@ fn a_tv_paired_with_is_listed_and_forgotten_there(cx: &mut TestAppContext) {
     click(&mut settings, "pane-Casting");
     assert!(!shows(&mut settings, "forget-Fake TV"), "none paired yet");
 
-    pairings.keep(&device.id, &device.name, &credentials);
+    pairings.keep(&device.id, &device.name, Said::of(&device), &credentials);
     settings.update(|window, _| window.refresh());
     settings.run_until_parked();
     assert!(shows(&mut settings, "forget-Fake TV"));
