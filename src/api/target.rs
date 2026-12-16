@@ -5,7 +5,7 @@
 //! block in it that keys go to.
 //!
 //! A name is, in this order: an id, a label, a position (windows in the
-//! order ⌘1 to ⌘9 count them, blocks in the order their grid shows them,
+//! order ⌥⌘1 to ⌥⌘9 count them, blocks in the order their grid shows them,
 //! from 1), or the end of an id, as long as it's one id's.
 
 use gpui::{AnyWindowHandle, App, Context, Entity, Window};
@@ -44,7 +44,7 @@ pub struct Named<'a> {
 /// Which of `among` `name` names, a `what`: the one with that id, else
 /// that label, else at that position (from 1) in `positions` (places in
 /// `among`, in their order), else the one whose id ends so. `#` and a
-/// number name by position alone, as ⌘1 to ⌘9 do: none is labeled so
+/// number name by position alone, as ⌥⌘1 to ⌥⌘9 do: none is labeled so
 /// or has an id ending so. Nor is a number past the last the end of an
 /// id: `5` with three is none, not the one whose id ends in 5.
 pub fn pick(what: &str, name: &str, among: &[Named], positions: &[usize]) -> Result<usize, Error> {
@@ -97,7 +97,7 @@ fn one_of(
     }
 }
 
-/// The player windows, in the order ⌘1 to ⌘9 count them.
+/// The player windows, in the order ⌥⌘1 to ⌥⌘9 count them.
 pub fn windows(cx: &App) -> Vec<PlayerWindowHandle> {
     player_windows(cx)
         .into_iter()

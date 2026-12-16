@@ -123,7 +123,7 @@ pub enum Scenario {
     StepBack,
     /// Floating on top while playing, as the system sees the windows.
     FloatOnTop,
-    /// ⌘1 and Ctrl+Tab bringing player windows to the front.
+    /// ⌥⌘1 and Ctrl+Tab bringing player windows to the front.
     Windows,
     /// The command line, run as another process, asking this Plays over
     /// its socket.
@@ -1127,10 +1127,10 @@ async fn windows(cx: &mut AsyncApp) -> Result<(), String> {
     let front_is = |id| move |cx: &mut App| cx.active_window().map(|w| w.window_id()) == Some(id);
     wait_for(cx, "the second window to open in front", front_is(second)).await?;
 
-    press_in_front(cx, "secondary-1")?;
+    press_in_front(cx, "secondary-alt-1")?;
     wait_for(
         cx,
-        "⌘1 to bring the first window to the front",
+        "⌥⌘1 to bring the first window to the front",
         front_is(first),
     )
     .await?;

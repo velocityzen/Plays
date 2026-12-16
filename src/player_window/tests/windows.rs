@@ -1,6 +1,6 @@
 //! The window commands, run as the API runs them: opening an empty window,
 //! closing the others, naming one, going back to one in front before, and
-//! moving one in the ⌘1 to ⌘9 numbering; and a closed one, which its
+//! moving one in the ⌥⌘1 to ⌥⌘9 numbering; and a closed one, which its
 //! platform may still call about.
 
 use gpui::{TestAppContext, VisualTestContext, WindowId};
@@ -75,7 +75,7 @@ fn front(cx: &VisualTestContext) -> Option<WindowId> {
     TestAppContext::read(cx, |cx| cx.active_window().map(|window| window.window_id()))
 }
 
-/// The player windows, in the order ⌘1 to ⌘9 count them.
+/// The player windows, in the order ⌥⌘1 to ⌥⌘9 count them.
 fn numbered(cx: &VisualTestContext) -> Vec<WindowId> {
     TestAppContext::read(cx, |cx| {
         player_windows(cx)
@@ -295,8 +295,8 @@ fn move_puts_a_window_at_another_number(cx: &mut TestAppContext) {
     let invocation = on("window.move", json!({"position": 1}), c, &cx);
     run(&mut cx, invocation).unwrap();
     assert_eq!(numbered(&cx), ids(&[c, a, b]));
-    press_in(a, &cx, "secondary-1");
-    assert_eq!(front(&cx), Some(c.window_id()), "⌘1 goes to it");
+    press_in(a, &cx, "secondary-alt-1");
+    assert_eq!(front(&cx), Some(c.window_id()), "⌥⌘1 goes to it");
     let place = TestAppContext::update(&cx, |cx| {
         let target = Target {
             window: Some("1".into()),

@@ -345,3 +345,37 @@ fn a_file_to_play_instead_is_picked_from_the_folder_and_given_whole() {
     assert_eq!(files[0].args["path"], json!("file:///m%FF/a%FE.mkv"));
     assert_eq!(files[1].args["path"], json!("/m/b.mkv"));
 }
+
+#[test]
+fn a_block_is_picked_by_its_number_as_read_and_a_part_of_its_file_by_tenths() {
+    let blocks = json!([
+        {"id": "b1", "label": null, "title": "One", "number": 1, "read": 1, "front": false},
+        {"id": "b2", "label": "Mine", "title": "Two", "number": 2, "read": 3, "front": true},
+        {"id": "b3", "label": null, "title": "Three", "number": 3, "read": 2, "front": false},
+    ]);
+    let mut told = Told::default().query("block.ls", Some("w1"), blocks);
+    let question = first("block.focus.number", Value::Null, &mut told).unwrap();
+    assert_eq!(question.prompt, "Block");
+    let read = chosen(question);
+    assert_eq!(labels(&read), ["1", "2", "3"]);
+    let names: Vec<_> = read.iter().map(|choice| choice.detail.as_deref()).collect();
+    assert_eq!(names, [Some("One"), Some("Three"), Some("Mine")]);
+    assert_eq!(current(&read), ["3"], "the one keys go to");
+    assert_eq!(read[1].args["number"], json!(2));
+
+    for command in [
+        "block.playback.seek_to_percent",
+        "window.playback.seek_to_percent",
+        "app.playback.seek_to_percent",
+    ] {
+        let tenths = chosen(first(command, Value::Null, &mut told).unwrap());
+        assert_eq!(
+            labels(&tenths),
+            [
+                "0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"
+            ],
+            "{command}"
+        );
+        assert_eq!(tenths[5].args["percent"], json!(50));
+    }
+}

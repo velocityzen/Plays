@@ -319,6 +319,21 @@ impl Node {
         }
     }
 
+    /// The blocks as they're read in a window `room` big: row by row from
+    /// the top, each row from the left. Cells starting within a pixel of
+    /// each other start level, as parts laid out by other splits may.
+    pub fn reading_order(&self, room: Size<Pixels>) -> Vec<EntityId> {
+        let coordinate = |at: Pixels| f32::from(at);
+        let mut cells = self.cells(room);
+        cells.sort_by(|(_, a), (_, b)| coordinate(a.top()).total_cmp(&coordinate(b.top())));
+        let mut read = Vec::with_capacity(cells.len());
+        for row in cells.chunk_by_mut(|(_, a), (_, b)| b.top() - a.top() < px(1.)) {
+            row.sort_by(|(_, a), (_, b)| coordinate(a.left()).total_cmp(&coordinate(b.left())));
+            read.extend(row.iter().map(|&(id, _)| id));
+        }
+        read
+    }
+
     /// The block `toward` the block `id` in a window `room` big, as they're
     /// laid out: the one just past its edge there, level with its middle,
     /// the first where two meet there. Not before or after it in their

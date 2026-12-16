@@ -30,7 +30,7 @@ fn names_by_id_then_label_then_position_then_the_end_of_the_id() {
     assert_eq!(pick("eeee"), Err(Error::not_found("block", "eeee")));
     assert_eq!(pick(""), Err(Error::not_found("block", "with no name")));
 
-    // By position alone, as ⌘1 to ⌘9 name windows.
+    // By position alone, as ⌥⌘1 to ⌥⌘9 name windows.
     assert_eq!(pick("#2"), Ok(1), "not the one labeled 2");
     assert_eq!(pick(" #4 "), Ok(3));
     assert_eq!(

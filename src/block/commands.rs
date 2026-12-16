@@ -36,6 +36,16 @@ impl Block {
         cx.notify();
     }
 
+    /// Play from `percent` of the way through its file, here or there, as
+    /// its seek bar has it there; with no length known, as for a live
+    /// stream, it says so.
+    pub fn seek_to_percent(&mut self, percent: f64, cx: &mut Context<Self>) {
+        match self.duration() {
+            Some(duration) => self.seek_to(duration * percent / 100.0, cx),
+            None => self.note("No length to seek in", cx),
+        }
+    }
+
     /// Show the seek bar at `time` as it's dragged there, the picture
     /// following it here (or, while it casts, waiting for it): from where
     /// the drag `starts`, it plays on once it's let go if it played.

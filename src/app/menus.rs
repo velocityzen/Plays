@@ -531,7 +531,7 @@ fn window_menu(state: &MenuState) -> Menu {
             "block.move.up",
             "block.move.down",
             "",
-            // ⌘1 to ⌘9 go to a window by its number; macOS lists the
+            // ⌥⌘1 to ⌥⌘9 go to a window by its number; macOS lists the
             // windows below.
             "window.next",
             "window.previous",

@@ -40,6 +40,27 @@ impl PlayerWindow {
         self.bring_block(id, cx);
     }
 
+    /// Put block `number`, from 1, in front, counted as the blocks are read:
+    /// row by row from the top, each row from the left. While one is
+    /// maximized, that one is shown instead. False if there are fewer.
+    pub fn focus_block_number(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
+        let read = self.reading_order();
+        let Some(&id) = number.checked_sub(1).and_then(|at| read.get(at)) else {
+            return false;
+        };
+        self.bring_block(id, cx);
+        true
+    }
+
+    /// The blocks as they're read: row by row from the top, each row from
+    /// the left; in rows as Settings' columns lay them out, their order.
+    pub(in crate::player_window) fn reading_order(&self) -> Vec<EntityId> {
+        match &self.arranged {
+            Some(arranged) => arranged.reading_order(self.room()),
+            None => self.block_ids(),
+        }
+    }
+
     /// Put the block clicked or put in front from the keyboard last, before
     /// the one in front, in front: twice over, the one in front first.
     pub fn recent_block(&mut self, cx: &mut Context<Self>) {

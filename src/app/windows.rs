@@ -1,4 +1,4 @@
-//! Going from window to window from the keyboard: ⌘1 to ⌘9 bring the
+//! Going from window to window from the keyboard: ⌥⌘1 to ⌥⌘9 bring the
 //! player window of that number to the front, counted in the order they
 //! opened unless one is moved (`window.move`), and Ctrl+Tab and
 //! Ctrl+Shift+Tab the one after the window in front or the one before,
@@ -13,7 +13,7 @@ use super::menus;
 use crate::api;
 use crate::player_window::PlayerWindow;
 
-/// The player windows, in the order ⌘1 to ⌘9 count them: the order they
+/// The player windows, in the order ⌥⌘1 to ⌥⌘9 count them: the order they
 /// opened, unless one was moved. Closed ones are left out as the list is
 /// read.
 #[derive(Default)]

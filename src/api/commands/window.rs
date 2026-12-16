@@ -23,7 +23,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "window.ls",
         "List Windows",
-        "List the player windows, in the order that ⌘1 to ⌘9 number them.",
+        "List the player windows, in the order that ⌥⌘1 to ⌥⌘9 number them.",
         Scope::App,
         "[{id, label, title, number, front, blocks}]: for each window, its id, its label (or \
          null), and its title as its title bar shows it. Then its number from 1, whether it is in \
@@ -176,12 +176,12 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.focus",
         "Go to Window",
-        "Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.",
+        "Bring the window to the front. ⌥⌘1 to ⌥⌘9 go to the first nine windows by their numbers.",
         |_, window, _| window.activate_window(),
     )
     .tells(&["window.active_changed"])
     .keywords(&["switch", "show", "raise"])
-    // The window in front is in front already; ⌘1 to ⌘9 name theirs.
+    // The window in front is in front already; ⌥⌘1 to ⌥⌘9 name theirs.
     .needs_target(),
     Spec::app(
         "window.next",
@@ -225,8 +225,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "window.move",
         "Move Window To",
-        "Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the \
-         windows between move up or down by one.",
+        "Give the window another number, from 1. ⌥⌘1 to ⌥⌘9 go to windows by these numbers, and \
+         the windows between move up or down by one.",
         Scope::Window,
         &[Arg::required(
             "position",

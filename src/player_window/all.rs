@@ -24,7 +24,7 @@ impl PlayerWindow {
 }
 
 /// The blocks in every player window but `except`, window by window as
-/// ⌘1 to ⌘9 count them.
+/// ⌥⌘1 to ⌥⌘9 count them.
 fn views_but(except: Option<WindowId>, cx: &App) -> Vec<Entity<Block>> {
     let mut views = Vec::new();
     for window in player_windows(cx) {
@@ -58,7 +58,7 @@ pub fn playing_elsewhere(window: WindowId, cx: &App) -> bool {
 pub struct Players(Vec<(PlayerWindowHandle, Entity<Block>)>);
 
 impl Players {
-    /// Those in every player window, window by window as ⌘1 to ⌘9 count
+    /// Those in every player window, window by window as ⌥⌘1 to ⌥⌘9 count
     /// them.
     pub fn everywhere(cx: &App) -> Self {
         Self(

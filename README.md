@@ -35,6 +35,7 @@ GPU-accelerated UI framework of Zed.
 - Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream
   and seek back in it
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
+- The keys 1 to 9 seek to 10% to 90% of the file
 - Frame-accurate scrubbing and frame stepping
 - Hardware decoding: VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on
   Linux
@@ -54,7 +55,8 @@ GPU-accelerated UI framework of Zed.
   new window where you drop it
 - Drag a block to any side of another block, or onto it to swap the two, in
   the same window or in another window
-- Move between blocks and windows with the keyboard
+- Move between blocks and windows with the keyboard: ⌘1 to ⌘9 go to
+  the blocks of a window, and ⌥⌘1 to ⌥⌘9 to the windows
 - Name blocks and windows
 - Windows that take the size of their videos, and open again at the place
   where they closed

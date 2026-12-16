@@ -416,7 +416,7 @@ fn a_command_aimed_at_a_block_acts_on_it_not_on_the_one_in_front(cx: &mut TestAp
     let in_front = |cx: &mut VisualTestContext| TestAppContext::update(cx, |cx| front_window(cx));
     assert_eq!(in_front(&mut cx), Some(front));
 
-    // The window by its position, ⌘2's, and the block keys go to in it.
+    // The window by its position, ⌥⌘2's, and the block keys go to in it.
     let mute = || Invocation::new("block.audio.mute.toggle");
     run_now(mute().in_window("2"), &mut cx).unwrap();
     assert!(muted(&other, &mut cx));

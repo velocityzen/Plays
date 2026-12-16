@@ -276,7 +276,7 @@ pub enum Api {
 
 #[derive(Debug, Subcommand)]
 pub enum Window {
-    /// List the windows, in the order ⌘1 to ⌘9 number them.
+    /// List the windows, in the order ⌥⌘1 to ⌥⌘9 number them.
     Ls,
     /// Say all about a window.
     Inspect { window: Option<String> },

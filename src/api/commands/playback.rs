@@ -69,6 +69,25 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.chapter_changed",
     ])
     .keywords(&["jump", "position", "time", "go to", "scrub"]),
+    Spec::block_with(
+        "block.playback.seek_to_percent",
+        "Seek to Percent",
+        "Play from a part of the way through the file, as its seek bar has it there, here or on \
+         the device that it is cast to. The keys 1 to 9 seek to 10% to 90%. A stream of no known \
+         length shows a note and does not seek.",
+        PERCENT,
+        |args, player, _, cx| {
+            let SeekPercent { percent } = args.read()?;
+            player.seek_to_percent(percent, cx);
+            done()
+        },
+    )
+    .tells(&[
+        "block.playback.seeked",
+        "block.playback.ended",
+        "block.playback.chapter_changed",
+    ])
+    .keywords(&["jump", "position", "percent", "part", "go to"]),
     Spec::block(
         "block.playback.seek_forward",
         "Seek Forward",
@@ -400,6 +419,20 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.chapter_changed",
     ])
     .keywords(&["every", "all", "jump", "position", "time"]),
+    Spec::blocks_with(
+        "window.playback.seek_to_percent",
+        "Seek to Percent in Window",
+        "Play every file in the window from a part of the way through it. A stream of no known \
+         length shows a note and does not seek.",
+        PERCENT,
+        seek_each_to_percent,
+    )
+    .tells(&[
+        "block.playback.seeked",
+        "block.playback.ended",
+        "block.playback.chapter_changed",
+    ])
+    .keywords(&["every", "all", "jump", "position", "percent", "part"]),
     Spec::blocks(
         "window.playback.seek_forward",
         "Seek Forward in Window",
@@ -727,6 +760,16 @@ const TIME: &[Arg] = &[Arg::required(
     "Seconds from the start, where a time past the end means the end.",
 )];
 
+/// How far through the file to play from.
+const PERCENT: &[Arg] = &[Arg::required(
+    "percent",
+    Kind::Number {
+        min: 0.0,
+        max: Some(100.0),
+    },
+    "How far through the file, from 0 at its start to 100 at its end.",
+)];
+
 /// How fast to play.
 const SPEED: &[Arg] = &[Arg::required(
     "speed",
@@ -781,6 +824,11 @@ struct Seek {
 }
 
 #[derive(Deserialize)]
+struct SeekPercent {
+    percent: f64,
+}
+
+#[derive(Deserialize)]
 struct PlayFile {
     path: String,
 }
@@ -801,6 +849,13 @@ fn file(args: Args) -> Result<PathBuf, Error> {
 fn seek_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
     let Seek { time } = args.read()?;
     players.each(cx, |player, cx| player.seek_to(time, cx));
+    done()
+}
+
+/// Play each from as far through its file as `args` say.
+fn seek_each_to_percent(args: Args, players: &Players, cx: &mut App) -> Outcome {
+    let SeekPercent { percent } = args.read()?;
+    players.each(cx, |player, cx| player.seek_to_percent(percent, cx));
     done()
 }
 
@@ -846,6 +901,14 @@ pub fn set_speed(speed: f64) -> Run {
 /// Play the block in front from the start of chapter `number`, from 1.
 pub fn go_to_chapter(number: usize) -> Run {
     Run::with("block.playback.go_to_chapter", json!({"number": number}))
+}
+
+/// Play the block in front from `percent` of the way through its file.
+pub fn seek_to_percent(percent: usize) -> Run {
+    Run::with(
+        "block.playback.seek_to_percent",
+        json!({"percent": percent}),
+    )
 }
 
 #[cfg(test)]

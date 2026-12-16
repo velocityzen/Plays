@@ -1,8 +1,11 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use serde_json::json;
 
 use super::Toward::*;
 use super::*;
+use crate::api::{Error, Invocation};
 use crate::player_window::tests::{in_front, open};
+use crate::player_window::{PlayerWindowHandle, Side};
 use crate::settings::Save;
 use crate::testing::{self, find, hover, press, shows};
 
@@ -89,4 +92,99 @@ fn where_the_block_clicked_is_in_front_its_ring_stays_till_a_click(cx: &mut Test
     cx.simulate_click(at, Modifiers::none());
     assert_eq!(ringed(&mut cx), None, "a click takes it");
     assert_eq!(in_front(window, &cx), Some(0));
+}
+
+/// The blocks of `window`, in its order.
+fn ids(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<EntityId> {
+    window
+        .read_with(cx, |player_window, _| player_window.block_ids())
+        .unwrap()
+}
+
+/// The block keys go to in `window`.
+fn front(window: PlayerWindowHandle, cx: &VisualTestContext) -> Option<EntityId> {
+    window
+        .read_with(cx, |player_window, _| {
+            player_window.active_block().map(|block| block.entity_id())
+        })
+        .unwrap()
+}
+
+/// Run `command` with `args` on the window in front.
+fn run(command: &str, args: serde_json::Value, cx: &mut VisualTestContext) -> Result<(), Error> {
+    let done = TestAppContext::update(cx, |cx| {
+        api::run(Invocation::new(command).with_args(args), cx)
+    });
+    cx.run_until_parked();
+    done.map(drop)
+}
+
+#[gpui::test]
+fn command_and_a_number_goes_to_the_block_read_so_far_into_the_window(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let files = ["clip.mp4", "clip-ip.mkv", "clip.mp4", "tone.m4a"];
+    open(window, &mut cx, &files, false);
+    let [a, b, c, d] = ids(window, &cx)[..] else {
+        panic!("four blocks");
+    };
+    // In rows, as they're read:
+    // a b
+    // c d
+    for (key, block) in [("secondary-4", d), ("secondary-2", b), ("secondary-3", c)] {
+        press(&mut cx, key);
+        assert_eq!(front(window, &cx), Some(block), "{key}");
+    }
+    assert_eq!(ringed(&mut cx), Some(2), "a ring round the block gone to");
+    press(&mut cx, "secondary-5");
+    assert_eq!(front(window, &cx), Some(c), "no fifth: it stays");
+
+    // Arranged by hand, by where they are, not by their order:
+    // a | b
+    // d | c
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.place_block(c, b, Side::Below, cx);
+            player_window.place_block(d, a, Side::Below, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(ids(window, &cx), [a, d, b, c], "their order");
+    for (key, block) in [("secondary-2", b), ("secondary-3", d), ("secondary-4", c)] {
+        press(&mut cx, key);
+        assert_eq!(front(window, &cx), Some(block), "{key}");
+    }
+    press(&mut cx, "secondary-1");
+    assert_eq!(front(window, &cx), Some(a));
+
+    // One maximized, the one gone to fills the window instead.
+    run("block.zoom", serde_json::Value::Null, &mut cx).unwrap();
+    press(&mut cx, "secondary-4");
+    let maximized = window
+        .read_with(&cx, |player_window, _| player_window.maximized())
+        .unwrap();
+    assert_eq!((maximized, front(window, &cx)), (Some(c), Some(c)));
+}
+
+#[gpui::test]
+fn a_block_number_past_the_last_or_below_one_is_none(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "tone.m4a"], false);
+    let [_, b] = ids(window, &cx)[..] else {
+        panic!("two blocks");
+    };
+    run("block.focus.number", json!({"number": 2}), &mut cx).unwrap();
+    assert_eq!(front(window, &cx), Some(b));
+    for number in [3, 1000] {
+        let err = run("block.focus.number", json!({"number": number}), &mut cx).unwrap_err();
+        assert!(
+            matches!(&err, Error::NotFound { what, .. } if what == "block"),
+            "{number}: {err:?}"
+        );
+    }
+    for number in [json!(0), json!(-1), json!(1.5), json!("1")] {
+        let err = run("block.focus.number", json!({"number": number}), &mut cx).unwrap_err();
+        assert!(matches!(err, Error::BadArgs { .. }), "{number}: {err:?}");
+    }
+    assert_eq!(front(window, &cx), Some(b), "and keys stay where they went");
+    assert_eq!(in_front(window, &cx), Some(1));
 }

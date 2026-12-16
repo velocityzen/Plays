@@ -342,6 +342,7 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
         ],
         "block.rename" => Plan::twice(plan.with(json!({"label": "Low"}))),
         "block.move" => Plan::twice(plan.with(json!({"position": 2}))),
+        "block.focus.number" => Plan::twice(plan.with(json!({"number": 2}))),
         "block.move_to_window" => Plan::twice(plan.with(json!({"window": plan.world.back}))),
         // The block keys go to below the second, then the back window's
         // beside it, from the back window.
@@ -402,6 +403,13 @@ fn playback_ways(plan: &Plan) -> Option<Vec<Way>> {
                 vec![on_chapters()],
             )]
         }
+        "seek_to_percent" => vec![
+            way(
+                vec![chapters()],
+                vec![on_chapters().with_args(json!({"percent": 50}))],
+            ),
+            way(Vec::new(), vec![plan.with(json!({"percent": 100}))]),
+        ],
         "go_to_chapter" => vec![way(
             vec![chapters()],
             vec![on_chapters().with_args(json!({"number": 2}))],

@@ -1,11 +1,12 @@
 //! The keymap: every command's keys, from Settings (where they start out
 //! as the commands' own), bound again whenever Settings change them, and
-//! ⌘1 to ⌘9 for the player windows.
+//! the number keys: 1 to 9 seek the block in front, ⌘1 to ⌘9 go to the
+//! blocks of the window in front, and ⌥⌘1 to ⌥⌘9 to the player windows.
 
 use gpui::{App, Global, KeyBinding};
 
 use super::menus;
-use crate::api::commands::window;
+use crate::api::commands::{block, playback, window};
 use crate::cast::pairing_view;
 use crate::hotkeys::Hotkeys;
 use crate::palette;
@@ -29,21 +30,36 @@ pub(super) fn bind_keys(cx: &mut App) {
     palette::bind_keys(cx);
     crate::settings::window::bind_keys(cx);
     cx.bind_keys(hotkeys.bindings());
-    cx.bind_keys(window_numbers());
+    cx.bind_keys(number_keys());
     cx.set_global(BoundHotkeys(hotkeys));
     menus::set_menus(cx);
 }
 
-/// ⌘1 to ⌘9: the player windows, in the order they opened, wherever
-/// they're pressed, but while Settings records a shortcut.
-fn window_numbers() -> Vec<KeyBinding> {
+/// 1 to 9: the block in front, 10% to 90% through its file, where they
+/// don't type. ⌘1 to ⌘9: the blocks of the window in front, as they're
+/// read, while typing too. ⌥⌘1 to ⌥⌘9: the player windows, in the order
+/// they opened, wherever they're pressed. None while Settings records a
+/// shortcut.
+fn number_keys() -> Vec<KeyBinding> {
     (1..=9)
-        .map(|n| {
-            KeyBinding::new(
-                &format!("secondary-{n}"),
-                window::focus(n),
-                Some("!Recording"),
-            )
+        .flat_map(|n| {
+            [
+                KeyBinding::new(
+                    &n.to_string(),
+                    playback::seek_to_percent(n * 10),
+                    Some("PlayerWindow && !TextInput && !Recording"),
+                ),
+                KeyBinding::new(
+                    &format!("secondary-{n}"),
+                    block::focus_number(n),
+                    Some("PlayerWindow && !Recording"),
+                ),
+                KeyBinding::new(
+                    &format!("secondary-alt-{n}"),
+                    window::focus(n),
+                    Some("!Recording"),
+                ),
+            ]
         })
         .collect()
 }

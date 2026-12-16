@@ -23,12 +23,13 @@ pub const COMMANDS: &[Spec] = &[
         "List Blocks",
         "List the blocks in the window, in the order of the grid.",
         Scope::Window,
-        "[{id, label, title, file, url, playing, opened, error, number, front}]: for each block, \
-         its id, its label (or null) and the name of its file. Then the path of the file or the \
-         URL of the stream, and null for the other. The URL has no user, password or query. Then \
-         whether the block plays and whether its file opened. Then why it did not open or why it \
-         stopped playing, or null. If this is null and the file did not open yet, the file is \
-         still opening. Last, its place from 1, and whether keys go to it.",
+        "[{id, label, title, file, url, playing, opened, error, number, read, front}]: for each \
+         block, its id, its label (or null) and the name of its file. Then the path of the file or \
+         the URL of the stream, and null for the other. The URL has no user, password or query. \
+         Then whether the block plays and whether its file opened. Then why it did not open or why \
+         it stopped playing, or null. If this is null and the file did not open yet, the file is \
+         still opening. Last, its place from 1, its place from 1 as the blocks are read (as \
+         block.focus.number counts them), and whether keys go to it.",
         |_, target, cx| {
             let window = target::window(target, cx)?;
             Ok(Value::from(target::read(window, cx)?.blocks_listed(cx)))
@@ -183,6 +184,26 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.active_changed"])
     .keys(&["secondary-]"]),
+    Spec::window_with(
+        "block.focus.number",
+        "Focus Block by Number",
+        "Send keys to the block of a number, counted from 1 as the blocks are read: row by row \
+         from the top, each row from the left. ⌘1 to ⌘9 go to the first nine blocks.",
+        &[Arg::required(
+            "number",
+            Kind::Integer { min: 1 },
+            "The number of the block, from 1.",
+        )],
+        |args, player_window, _, cx| {
+            let Numbered { number } = args.read()?;
+            if !player_window.focus_block_number(number, cx) {
+                return Err(Error::not_found("block", number.to_string()));
+            }
+            done()
+        },
+    )
+    .tells(&["block.active_changed"])
+    .keywords(&["switch", "select", "go to", "number"]),
     Spec::window(
         "block.back",
         "Go Back One Block",
@@ -888,6 +909,11 @@ struct Place {
     position: usize,
 }
 
+#[derive(Deserialize)]
+struct Numbered {
+    number: usize,
+}
+
 /// Put the block at the place `args` give, from 1.
 fn put(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let Place { position } = args.read()?;
@@ -1041,6 +1067,11 @@ fn move_to_new_window(_: Args, target: &Target, cx: &mut App) -> Outcome {
         Some(opened) => Ok(json!({"window": target::read(opened, cx)?.id().to_string()})),
         None => done(),
     }
+}
+
+/// Send keys to block `number`, from 1, of the window in front.
+pub fn focus_number(number: usize) -> Run {
+    Run::with("block.focus.number", json!({"number": number}))
 }
 
 /// Put the block in front at place `position` in its window's grid, from 1.

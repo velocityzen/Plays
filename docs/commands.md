@@ -71,6 +71,16 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
+#### Seek to Percent
+
+`block.playback.seek_to_percent`: Play from a part of the way through the file, as its seek bar has it there, here or on the device that it is cast to. The keys 1 to 9 seek to 10% to 90%. A stream of no known length shows a note and does not seek.
+
+- Acts on a block.
+- Arguments:
+  - `percent` (a number from 0 to 100): How far through the file, from 0 at its start to 100 at its end.
+- Returns: nothing.
+- Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
+
 #### Seek Forward
 
 `block.playback.seek_forward`: Skip ahead by the seek step set in Settings.
@@ -326,6 +336,16 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
+#### Seek to Percent in Window
+
+`window.playback.seek_to_percent`: Play every file in the window from a part of the way through it. A stream of no known length shows a note and does not seek.
+
+- Acts on every block in a window.
+- Arguments:
+  - `percent` (a number from 0 to 100): How far through the file, from 0 at its start to 100 at its end.
+- Returns: nothing.
+- Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
+
 #### Seek Forward in Window
 
 `window.playback.seek_forward`: Skip every file in the window ahead by the seek step.
@@ -537,6 +557,16 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 - Acts on every block in every window.
 - Arguments:
   - `time` (a number, at least 0): Seconds from the start, where a time past the end means the end.
+- Returns: nothing.
+- Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
+
+#### Seek to Percent in Every Window
+
+`app.playback.seek_to_percent`: Play every file in every window from a part of the way through it. A stream of no known length shows a note and does not seek.
+
+- Acts on every block in every window.
+- Arguments:
+  - `percent` (a number from 0 to 100): How far through the file, from 0 at its start to 100 at its end.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.ended`](#blockplaybackended), [`block.playback.chapter_changed`](#blockplaybackchapter_changed).
 
@@ -807,7 +837,7 @@ A seek moved a file to another time, here or on the device that it is cast to. T
   - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
   - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
-- Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_forward`](#seek-forward), [`block.playback.seek_backward`](#seek-backward), [`block.playback.next_frame`](#next-frame), [`block.playback.previous_frame`](#previous-frame), [`block.playback.next_chapter`](#next-chapter), [`block.playback.previous_chapter`](#previous-chapter), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.go_to_chapter`](#go-to-chapter), [`block.playback.restart`](#restart), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`window.playback.seek_backward`](#seek-backward-in-window), [`window.playback.next_frame`](#next-frame-in-window), [`window.playback.previous_frame`](#previous-frame-in-window), [`window.playback.next_chapter`](#next-chapter-in-window), [`window.playback.previous_chapter`](#previous-chapter-in-window), [`window.playback.go_to_chapter`](#go-to-chapter-in-window), [`window.playback.restart`](#restart-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), [`app.playback.seek_backward`](#seek-backward-in-every-window), [`app.playback.next_frame`](#next-frame-in-every-window), [`app.playback.previous_frame`](#previous-frame-in-every-window), [`app.playback.next_chapter`](#next-chapter-in-every-window), [`app.playback.previous_chapter`](#previous-chapter-in-every-window), [`app.playback.go_to_chapter`](#go-to-chapter-in-every-window), or [`app.playback.restart`](#restart-in-every-window).
+- Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_to_percent`](#seek-to-percent), [`block.playback.seek_forward`](#seek-forward), [`block.playback.seek_backward`](#seek-backward), [`block.playback.next_frame`](#next-frame), [`block.playback.previous_frame`](#previous-frame), [`block.playback.next_chapter`](#next-chapter), [`block.playback.previous_chapter`](#previous-chapter), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.go_to_chapter`](#go-to-chapter), [`block.playback.restart`](#restart), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_to_percent`](#seek-to-percent-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`window.playback.seek_backward`](#seek-backward-in-window), [`window.playback.next_frame`](#next-frame-in-window), [`window.playback.previous_frame`](#previous-frame-in-window), [`window.playback.next_chapter`](#next-chapter-in-window), [`window.playback.previous_chapter`](#previous-chapter-in-window), [`window.playback.go_to_chapter`](#go-to-chapter-in-window), [`window.playback.restart`](#restart-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_to_percent`](#seek-to-percent-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), [`app.playback.seek_backward`](#seek-backward-in-every-window), [`app.playback.next_frame`](#next-frame-in-every-window), [`app.playback.previous_frame`](#previous-frame-in-every-window), [`app.playback.next_chapter`](#next-chapter-in-every-window), [`app.playback.previous_chapter`](#previous-chapter-in-every-window), [`app.playback.go_to_chapter`](#go-to-chapter-in-every-window), or [`app.playback.restart`](#restart-in-every-window).
 
 #### block.playback.ended
 
@@ -819,7 +849,7 @@ A file played to its end, and stopped there.
   - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
   - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
-- Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_forward`](#seek-forward), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), or a file playing to its end.
+- Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_to_percent`](#seek-to-percent), [`block.playback.seek_forward`](#seek-forward), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_to_percent`](#seek-to-percent-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_to_percent`](#seek-to-percent-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), or a file playing to its end.
 
 #### block.playback.position
 
@@ -852,7 +882,7 @@ A file is now in another chapter.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `chapter`: The chapter, from 1, or none before the first chapter.
-- Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_forward`](#seek-forward), [`block.playback.seek_backward`](#seek-backward), [`block.playback.next_chapter`](#next-chapter), [`block.playback.previous_chapter`](#previous-chapter), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.go_to_chapter`](#go-to-chapter), [`block.playback.restart`](#restart), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`window.playback.seek_backward`](#seek-backward-in-window), [`window.playback.next_chapter`](#next-chapter-in-window), [`window.playback.previous_chapter`](#previous-chapter-in-window), [`window.playback.go_to_chapter`](#go-to-chapter-in-window), [`window.playback.restart`](#restart-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), [`app.playback.seek_backward`](#seek-backward-in-every-window), [`app.playback.next_chapter`](#next-chapter-in-every-window), [`app.playback.previous_chapter`](#previous-chapter-in-every-window), [`app.playback.go_to_chapter`](#go-to-chapter-in-every-window), [`app.playback.restart`](#restart-in-every-window), or a file playing into its next chapter.
+- Caused by: [`block.playback.seek`](#seek-to), [`block.playback.seek_to_percent`](#seek-to-percent), [`block.playback.seek_forward`](#seek-forward), [`block.playback.seek_backward`](#seek-backward), [`block.playback.next_chapter`](#next-chapter), [`block.playback.previous_chapter`](#previous-chapter), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.go_to_chapter`](#go-to-chapter), [`block.playback.restart`](#restart), [`window.playback.seek`](#seek-to-in-window), [`window.playback.seek_to_percent`](#seek-to-percent-in-window), [`window.playback.seek_forward`](#seek-forward-in-window), [`window.playback.seek_backward`](#seek-backward-in-window), [`window.playback.next_chapter`](#next-chapter-in-window), [`window.playback.previous_chapter`](#previous-chapter-in-window), [`window.playback.go_to_chapter`](#go-to-chapter-in-window), [`window.playback.restart`](#restart-in-window), [`app.playback.seek`](#seek-to-in-every-window), [`app.playback.seek_to_percent`](#seek-to-percent-in-every-window), [`app.playback.seek_forward`](#seek-forward-in-every-window), [`app.playback.seek_backward`](#seek-backward-in-every-window), [`app.playback.next_chapter`](#next-chapter-in-every-window), [`app.playback.previous_chapter`](#previous-chapter-in-every-window), [`app.playback.go_to_chapter`](#go-to-chapter-in-every-window), [`app.playback.restart`](#restart-in-every-window), or a file playing into its next chapter.
 
 #### block.playback.track_changed
 
@@ -3304,7 +3334,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: [{id, label, title, file, url, playing, opened, error, number, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, and whether keys go to it.
+- Returns: [{id, label, title, file, url, playing, opened, error, number, read, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it.
 - Events: none.
 
 #### Inspect Block
@@ -3411,6 +3441,16 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 - Acts on a player window.
 - Keys: ⌘]
 - Arguments: none.
+- Returns: nothing.
+- Events: [`block.active_changed`](#blockactive_changed).
+
+#### Focus Block by Number
+
+`block.focus.number`: Send keys to the block of a number, counted from 1 as the blocks are read: row by row from the top, each row from the left. ⌘1 to ⌘9 go to the first nine blocks.
+
+- Acts on a player window.
+- Arguments:
+  - `number` (a whole number, at least 1): The number of the block, from 1.
 - Returns: nothing.
 - Events: [`block.active_changed`](#blockactive_changed).
 
@@ -3760,7 +3800,7 @@ Keys now go to another block in a window, or to no block.
   - `window_id`, `window_title`: the values for its window.
   - `block_id`: The id of the block that keys go to, or none.
   - `block_title`: Its title, as its header shows it, or none without a block.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block, or the mouse moving onto a block.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.focus.number`](#focus-block-by-number), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block, or the mouse moving onto a block.
 
 #### block.playlist.changed
 
@@ -3798,7 +3838,7 @@ A block's playlist window closed, and the block stays open.
 
 #### List Windows
 
-`window.ls`: List the player windows, in the order that ⌘1 to ⌘9 number them.
+`window.ls`: List the player windows, in the order that ⌥⌘1 to ⌥⌘9 number them.
 
 - Acts on the app.
 - Arguments: none.
@@ -3895,7 +3935,7 @@ A block's playlist window closed, and the block stays open.
 
 #### Go to Window
 
-`window.focus`: Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.
+`window.focus`: Bring the window to the front. ⌥⌘1 to ⌥⌘9 go to the first nine windows by their numbers.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3943,7 +3983,7 @@ A block's playlist window closed, and the block stays open.
 
 #### Move Window To
 
-`window.move`: Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the windows between move up or down by one.
+`window.move`: Give the window another number, from 1. ⌥⌘1 to ⌥⌘9 go to windows by these numbers, and the windows between move up or down by one.
 
 - Acts on a player window.
 - Arguments:

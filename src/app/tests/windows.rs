@@ -63,19 +63,19 @@ fn the_number_keys_and_ctrl_tab_bring_player_windows_to_the_front(cx: &mut TestA
     let second = open_player(&mut cx);
     let third = open_player(&mut cx);
     assert_eq!(in_front(&mut cx), Some(first.window_id()));
-    // Numbers that aren't theirs: ⌘N goes by number alone.
+    // Numbers that aren't theirs: ⌥⌘N goes by number alone.
     label(first, "9", &mut cx);
     label(third, "2", &mut cx);
 
-    press_in_front(&mut cx, "secondary-3");
-    assert_eq!(in_front(&mut cx), Some(third.window_id()), "⌘3");
-    press_in_front(&mut cx, "secondary-2");
-    assert_eq!(in_front(&mut cx), Some(second.window_id()), "⌘2");
-    press_in_front(&mut cx, "secondary-9");
+    press_in_front(&mut cx, "secondary-alt-3");
+    assert_eq!(in_front(&mut cx), Some(third.window_id()), "⌥⌘3");
+    press_in_front(&mut cx, "secondary-alt-2");
+    assert_eq!(in_front(&mut cx), Some(second.window_id()), "⌥⌘2");
+    press_in_front(&mut cx, "secondary-alt-9");
     assert_eq!(
         in_front(&mut cx),
         Some(second.window_id()),
-        "⌘9: there's no ninth"
+        "⌥⌘9: there's no ninth"
     );
 
     press_in_front(&mut cx, "ctrl-tab");
@@ -116,11 +116,11 @@ fn the_number_keys_and_ctrl_tab_bring_player_windows_to_the_front(cx: &mut TestA
         "from Settings, the last"
     );
     open_settings(&mut cx);
-    press_in_front(&mut cx, "secondary-2");
+    press_in_front(&mut cx, "secondary-alt-2");
     assert_eq!(
         in_front(&mut cx),
         Some(second.window_id()),
-        "from Settings, ⌘2"
+        "from Settings, ⌥⌘2"
     );
 
     // A window closed, the ones after it move up a number, and one
@@ -131,14 +131,14 @@ fn the_number_keys_and_ctrl_tab_bring_player_windows_to_the_front(cx: &mut TestA
     let mut window = VisualTestContext::from_window(first, &cx);
     window.update(|window, _| window.activate_window());
     window.run_until_parked();
-    press_in_front(&mut cx, "secondary-2");
+    press_in_front(&mut cx, "secondary-alt-2");
     assert_eq!(
         in_front(&mut cx),
         Some(third.window_id()),
         "the third is second now"
     );
     let fourth = open_player(&mut cx);
-    press_in_front(&mut cx, "secondary-3");
+    press_in_front(&mut cx, "secondary-alt-3");
     assert_eq!(
         in_front(&mut cx),
         Some(fourth.window_id()),

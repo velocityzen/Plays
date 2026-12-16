@@ -172,6 +172,7 @@ fn block_ls_says_what_each_block_is(cx: &mut TestAppContext) {
                 "opened": true,
                 "error": null,
                 "number": 1,
+                "read": 1,
                 "front": true,
             },
             {
@@ -184,9 +185,55 @@ fn block_ls_says_what_each_block_is(cx: &mut TestAppContext) {
                 "opened": true,
                 "error": null,
                 "number": 2,
+                "read": 2,
                 "front": false,
             },
         ])
+    );
+}
+
+#[gpui::test]
+fn block_ls_and_inspect_number_the_blocks_as_they_are_read_too(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(
+        window,
+        &mut cx,
+        &["clip.mp4", "clip-ip.mkv", "tone.m4a"],
+        false,
+    );
+    let [a, b, c] = <[String; 3]>::try_from(block_ids(window, &cx)).expect("three blocks");
+    let places = |cx: &mut VisualTestContext| -> Vec<(String, Value, Value)> {
+        let listed = query(cx, Invocation::new("block.ls"));
+        (listed.as_array().unwrap().iter())
+            .map(|block| {
+                let id = block["id"].as_str().unwrap().to_owned();
+                (id, block["number"].clone(), block["read"].clone())
+            })
+            .collect()
+    };
+    let place = |id: &str, number: u64, read: u64| (id.to_owned(), json!(number), json!(read));
+    assert_eq!(
+        places(&mut cx),
+        [place(&a, 1, 1), place(&b, 2, 2), place(&c, 3, 3)],
+        "in rows, read in their order"
+    );
+
+    // a | b
+    // c |
+    on_block(
+        &mut cx,
+        "block.place",
+        json!({"beside": a, "side": "below"}),
+        &c,
+    );
+    assert_eq!(
+        places(&mut cx),
+        [place(&a, 1, 1), place(&c, 2, 3), place(&b, 3, 2)]
+    );
+    let inspected = on_block(&mut cx, "block.inspect", Value::Null, &c);
+    assert_eq!(
+        (&inspected["number"], &inspected["read"]),
+        (&json!(2), &json!(3))
     );
 }
 
@@ -324,6 +371,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "playing": false,
         "opened": true, "error": null,
         "number": 2,
+        "read": 2,
         "front": false,
         "window": id(window, &cx),
         "window_title": "clip-chapters.mkv",

@@ -200,6 +200,7 @@ fn choices(
         }
         ("block.playback.go_to_chapter", "number") => ("Chapter", chapters(on)),
         ("block.playback.set_speed", "speed") => ("Speed", speeds(spec, on)),
+        ("block.playback.seek_to_percent", "percent") => ("Where", tenths()),
         ("block.playback.play_file", "path") => ("File", folder_files(on)),
         ("block.playlist.play", "number") => ("File", playlist_files("number", false, on)),
         ("block.playlist.remove" | "block.playlist.reveal", "numbers") => {
@@ -210,6 +211,7 @@ fn choices(
         ("window.move", "position") => ("Where", window_places(on)),
         ("window.show_on_screen", "screen") => ("Screen", screens(on)),
         ("block.move", "position") => ("Where", block_places(on)),
+        ("block.focus.number", "number") => ("Block", blocks_as_read(on)),
         ("block.move_to_window", "window") => ("Window", other_windows(on)),
         ("block.place", "beside") => ("Beside", other_blocks("beside", on)),
         ("block.swap", "with") => ("With", other_blocks("with", on)),
@@ -343,7 +345,7 @@ fn chapters(on: &mut On) -> Vec<Choice> {
         .collect()
 }
 
-/// Each player window's place, ⌘1 and on, by the window there now.
+/// Each player window's place, ⌥⌘1 and on, by the window there now.
 fn window_places(on: &mut On) -> Vec<Choice> {
     let windows = on.query("window.ls");
     let this = on.window_id();
@@ -380,6 +382,27 @@ fn block_places(on: &mut On) -> Vec<Choice> {
             )
         })
         .collect()
+}
+
+/// Each block by its number as the blocks are read, in that order, the
+/// one keys go to picked.
+fn blocks_as_read(on: &mut On) -> Vec<Choice> {
+    let blocks = on.query("block.ls");
+    let mut read: Vec<(u64, Choice)> = blocks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| {
+            let number = block["read"].as_u64()?;
+            let name = text(&block["label"]).or_else(|| text(&block["title"]));
+            let choice = Choice::new(number.to_string(), json!({ "number": number }))
+                .detail(name.map(str::to_owned))
+                .current(block["front"] == true);
+            Some((number, choice))
+        })
+        .collect();
+    read.sort_by_key(|&(number, _)| number);
+    read.into_iter().map(|(_, choice)| choice).collect()
 }
 
 /// The blocks in the window but the one keys go to, each named by `arg`.
@@ -593,6 +616,14 @@ fn speeds(spec: &Spec, on: &mut On) -> Vec<Choice> {
             let current = now.is_some_and(|now| (now - speed).abs() < 1e-6);
             Choice::new(speed_text(speed), json!({ "speed": speed })).current(current)
         })
+        .collect()
+}
+
+/// From the start to the end of a file by tenths, as the keys 1 to 9 seek.
+fn tenths() -> Vec<Choice> {
+    (0..=100)
+        .step_by(10)
+        .map(|percent| Choice::new(format!("{percent}%"), json!({ "percent": percent })))
         .collect()
 }
 

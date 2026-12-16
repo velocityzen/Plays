@@ -25,7 +25,7 @@ pub struct Seen {
     pub route: Value,
     /// The devices found to cast to, as `cast.ls` lists them.
     pub devices: Value,
-    /// The player windows, in the order ⌘1 to ⌘9 count them.
+    /// The player windows, in the order ⌥⌘1 to ⌥⌘9 count them.
     pub windows: Vec<WindowSeen>,
     /// The player window in front.
     pub front: Option<Id>,

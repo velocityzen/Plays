@@ -453,6 +453,7 @@ function plays.exec.start(argv, options) end
 ---| "block.focus.down" # Focus Block Below
 ---| "block.focus.previous" # Focus Previous Block
 ---| "block.focus.next" # Focus Next Block
+---| "block.focus.number" # Focus Block by Number
 ---| "block.back" # Go Back One Block
 ---| "block.recent" # Go to Recent Block
 ---| "block.move.left" # Move Block Left
@@ -499,6 +500,7 @@ function plays.exec.start(argv, options) end
 ---| "block.playback.play" # Play
 ---| "block.playback.pause" # Pause
 ---| "block.playback.seek" # Seek To
+---| "block.playback.seek_to_percent" # Seek to Percent
 ---| "block.playback.seek_forward" # Seek Forward
 ---| "block.playback.seek_backward" # Seek Backward
 ---| "block.playback.next_frame" # Next Frame
@@ -525,6 +527,7 @@ function plays.exec.start(argv, options) end
 ---| "window.playback.play" # Play in Window
 ---| "window.playback.pause" # Pause in Window
 ---| "window.playback.seek" # Seek To in Window
+---| "window.playback.seek_to_percent" # Seek to Percent in Window
 ---| "window.playback.seek_forward" # Seek Forward in Window
 ---| "window.playback.seek_backward" # Seek Backward in Window
 ---| "window.playback.next_frame" # Next Frame in Window
@@ -548,6 +551,7 @@ function plays.exec.start(argv, options) end
 ---| "app.playback.play" # Play in Every Window
 ---| "app.playback.pause" # Pause in Every Window
 ---| "app.playback.seek" # Seek To in Every Window
+---| "app.playback.seek_to_percent" # Seek to Percent in Every Window
 ---| "app.playback.seek_forward" # Seek Forward in Every Window
 ---| "app.playback.seek_backward" # Seek Backward in Every Window
 ---| "app.playback.next_frame" # Next Frame in Every Window
@@ -1184,6 +1188,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.seek(args) end
 
+  ---**Seek to Percent in Every Window**
+  ---
+  ---Play every file in every window from a part of the way through it. A stream of no known length shows a note and does not seek.
+  ---@param args plays.app.playback.seek_to_percent.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.seek_to_percent(args) end
+
   ---**Seek Forward in Every Window**
   ---
   ---Skip every file in every window ahead by the seek step.
@@ -1794,7 +1806,7 @@ do
   ---
   ---List the blocks in the window, in the order of the grid.
   ---@param args? plays.OnWindow
-  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, and whether keys go to it.
+  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, read, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it.
   ---@return string? why Why not, if it failed.
   function node.ls(args) end
 
@@ -2194,6 +2206,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next(args) end
+
+  ---**Focus Block by Number**
+  ---
+  ---Send keys to the block of a number, counted from 1 as the blocks are read: row by row from the top, each row from the left. ⌘1 to ⌘9 go to the first nine blocks.
+  ---@param args plays.block.focus.number.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.number(args) end
 end
 
 do
@@ -2331,6 +2351,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.seek(args) end
+
+  ---**Seek to Percent**
+  ---
+  ---Play from a part of the way through the file, as its seek bar has it there, here or on the device that it is cast to. The keys 1 to 9 seek to 10% to 90%. A stream of no known length shows a note and does not seek.
+  ---@param args plays.block.playback.seek_to_percent.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.seek_to_percent(args) end
 
   ---**Seek Forward**
   ---
@@ -3200,7 +3228,7 @@ do
 
   ---**List Windows**
   ---
-  ---List the player windows, in the order that ⌘1 to ⌘9 number them.
+  ---List the player windows, in the order that ⌥⌘1 to ⌥⌘9 number them.
   ---@return plays.window.ls.Item[]? result [{id, label, title, number, front, blocks}]: for each window, its id, its label (or null), and its title as its title bar shows it. Then its number from 1, whether it is in front, and how many blocks it has.
   ---@return string? why Why not, if it failed.
   function node.ls() end
@@ -3278,7 +3306,7 @@ do
 
   ---**Go to Window**
   ---
-  ---Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.
+  ---Bring the window to the front. ⌥⌘1 to ⌥⌘9 go to the first nine windows by their numbers.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3574,7 +3602,7 @@ end
 do
   ---**Move Window To**
   ---
-  ---Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the windows between move up or down by one.
+  ---Give the window another number, from 1. ⌥⌘1 to ⌥⌘9 go to windows by these numbers, and the windows between move up or down by one.
   ---@class plays.window.move
   ---@overload fun(args: plays.window.move.Args): true?, string?
   local node = {}
@@ -3661,6 +3689,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.seek(args) end
+
+  ---**Seek to Percent in Window**
+  ---
+  ---Play every file in the window from a part of the way through it. A stream of no known length shows a note and does not seek.
+  ---@param args plays.window.playback.seek_to_percent.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.seek_to_percent(args) end
 
   ---**Seek Forward in Window**
   ---
@@ -4596,6 +4632,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.seek(args) end
+
+  ---**Seek to Percent**
+  ---
+  ---Play from a part of the way through the file, as its seek bar has it there, here or on the device that it is cast to. The keys 1 to 9 seek to 10% to 90%. A stream of no known length shows a note and does not seek.
+  ---@param args plays.Block.playback.seek_to_percent.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.seek_to_percent(args) end
 
   ---**Seek Forward**
   ---
@@ -5634,7 +5678,7 @@ do
   ---**List Blocks**
   ---
   ---List the blocks in the window, in the order of the grid.
-  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, and whether keys go to it.
+  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, read, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -5705,6 +5749,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next() end
+
+  ---**Focus Block by Number**
+  ---
+  ---Send keys to the block of a number, counted from 1 as the blocks are read: row by row from the top, each row from the left. ⌘1 to ⌘9 go to the first nine blocks.
+  ---@param args plays.Window.block.focus.number.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.number(args) end
 end
 
 do
@@ -5811,7 +5863,7 @@ end
 do
   ---**Move Window To**
   ---
-  ---Give the window another number, from 1. ⌘1 to ⌘9 go to windows by these numbers, and the windows between move up or down by one.
+  ---Give the window another number, from 1. ⌥⌘1 to ⌥⌘9 go to windows by these numbers, and the windows between move up or down by one.
   ---@class plays.Window.move
   ---@overload fun(args: plays.Window.move.Args): true?, string?
   local node = {}
@@ -5890,6 +5942,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.seek(args) end
+
+  ---**Seek to Percent in Window**
+  ---
+  ---Play every file in the window from a part of the way through it. A stream of no known length shows a note and does not seek.
+  ---@param args plays.Window.playback.seek_to_percent.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.seek_to_percent(args) end
 
   ---**Seek Forward in Window**
   ---
@@ -6551,7 +6611,7 @@ do
 
   ---**Go to Window**
   ---
-  ---Bring the window to the front. ⌘1 to ⌘9 go to the first nine windows by their numbers.
+  ---Bring the window to the front. ⌥⌘1 to ⌥⌘9 go to the first nine windows by their numbers.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.focus() end
@@ -6662,6 +6722,7 @@ end
 ---@field opened any
 ---@field error any
 ---@field number any
+---@field read any
 ---@field front any
 
 ---@class plays.block.inspect.Result.tracks.subtitles
@@ -6855,6 +6916,11 @@ end
 
 ---@class plays.window.fit.Args: plays.Window.fit.Args, plays.OnWindow
 
+---@class plays.Window.block.focus.number.Args
+---@field number integer The number of the block, from 1. At least 1.
+
+---@class plays.block.focus.number.Args: plays.Window.block.focus.number.Args, plays.OnWindow
+
 ---@class plays.Block.rename.Args
 ---@field label? string The label, which no other block in any window can have.
 
@@ -6896,6 +6962,11 @@ end
 
 ---@class plays.block.playback.seek.Args: plays.Block.playback.seek.Args, plays.OnBlock
 
+---@class plays.Block.playback.seek_to_percent.Args
+---@field percent number How far through the file, from 0 at its start to 100 at its end. From 0 to 100.
+
+---@class plays.block.playback.seek_to_percent.Args: plays.Block.playback.seek_to_percent.Args, plays.OnBlock
+
 ---@class plays.Block.playback.go_to_chapter.Args
 ---@field number integer The number of the chapter, from 1. At least 1.
 
@@ -6916,6 +6987,11 @@ end
 
 ---@class plays.window.playback.seek.Args: plays.Window.playback.seek.Args, plays.OnWindow
 
+---@class plays.Window.playback.seek_to_percent.Args
+---@field percent number How far through the file, from 0 at its start to 100 at its end. From 0 to 100.
+
+---@class plays.window.playback.seek_to_percent.Args: plays.Window.playback.seek_to_percent.Args, plays.OnWindow
+
 ---@class plays.Window.playback.go_to_chapter.Args
 ---@field number integer The number of the chapter, from 1. At least 1.
 
@@ -6933,6 +7009,9 @@ end
 
 ---@class plays.app.playback.seek.Args
 ---@field time number Seconds from the start, where a time past the end means the end. At least 0.
+
+---@class plays.app.playback.seek_to_percent.Args
+---@field percent number How far through the file, from 0 at its start to 100 at its end. From 0 to 100.
 
 ---@class plays.app.playback.go_to_chapter.Args
 ---@field number integer The number of the chapter, from 1. At least 1.

@@ -255,6 +255,76 @@ fn beside_a_block_is_the_one_past_its_edge_level_with_its_middle() {
 }
 
 #[test]
+fn blocks_are_read_row_by_row_from_the_top_each_row_from_the_left() {
+    let [a, b, c, d, e] = blocks();
+    // a | b
+    // d | c
+    let arranged = Node::Block(a)
+        .with(b, a, Side::Right)
+        .with(c, b, Side::Below)
+        .with(d, a, Side::Below);
+    assert_eq!(arranged.blocks(), [a, d, b, c], "their order");
+    assert_eq!(arranged.reading_order(room()), [a, b, d, c]);
+    // A tall block, then the two beside it from the top.
+    let tall = Node::Block(a)
+        .with(b, a, Side::Right)
+        .with(c, b, Side::Below);
+    assert_eq!(tall.reading_order(room()), [a, b, c]);
+    let grid = Node::grid(&[a, b, c, d, e], 3).unwrap();
+    assert_eq!(grid.reading_order(room()), [a, b, c, d, e]);
+    assert_eq!(Node::Block(a).reading_order(room()), [a]);
+}
+
+#[test]
+fn cells_laid_out_a_hair_apart_are_read_as_one_row() {
+    // Fifths down the left. Down the right, a fifth over four fifths
+    // split in four, which lays some of them out a hair off the left's:
+    // 1 | 6
+    // 2 | 7
+    // 3 | 8
+    // 4 | 9
+    // 5 | 10
+    let id = EntityId::from;
+    let column = |parts: Vec<Part>| Node::Split(Axis::Column, parts);
+    let blocks = |ids: std::ops::RangeInclusive<u64>| {
+        ids.map(|n| Part::new(1., Node::Block(id(n))))
+            .collect::<Vec<_>>()
+    };
+    let arranged = Node::Split(
+        Axis::Row,
+        vec![
+            Part::new(1., column(blocks(1..=5))),
+            Part::new(
+                1.,
+                column(vec![
+                    Part::new(1., Node::Block(id(6))),
+                    Part::new(4., column(blocks(7..=10))),
+                ]),
+            ),
+        ],
+    );
+    let top = |n, room| {
+        let cells: Vec<(EntityId, Bounds<Pixels>)> = arranged.cells(room);
+        let (_, cell) = cells
+            .into_iter()
+            .find(|&(block, _)| block == id(n))
+            .unwrap();
+        cell.top()
+    };
+    let rooms: Vec<Size<Pixels>> = (200..400)
+        .map(|height| size(px(800.), px(height as f32)))
+        .collect();
+    assert!(
+        rooms.iter().any(|&room| top(4, room) > top(9, room)),
+        "the left one a hair lower in some room"
+    );
+    let read: Vec<EntityId> = [1, 6, 2, 7, 3, 8, 4, 9, 5, 10].map(id).into();
+    for room in rooms {
+        assert_eq!(arranged.reading_order(room), read, "{room:?}");
+    }
+}
+
+#[test]
 fn a_cell_splits_along_its_longer_side() {
     let [a, b, c, ..] = blocks();
     let row = Node::Block(a).with(b, a, Side::Right);

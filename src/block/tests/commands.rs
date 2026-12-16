@@ -68,3 +68,42 @@ fn no_subtitles_is_a_choice_but_no_sound_isnt(cx: &mut TestAppContext) {
         "subtitles off"
     );
 }
+
+/// How many times `block` was sought, and where to last.
+fn seeks(block: &Entity<Block>, cx: &VisualTestContext) -> (u64, f64) {
+    block.read_with(cx, |block, _| {
+        let seen = block.seen();
+        (seen.seeks, seen.sought)
+    })
+}
+
+#[gpui::test]
+fn the_number_keys_seek_to_tenths_of_the_file(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing("clip.mp4", cx);
+    let duration = block
+        .read_with(&cx, |block, _| block.duration())
+        .expect("its length");
+    let (before, _) = seeks(&block, &cx);
+    for (at, tenths) in [5, 1, 9].into_iter().enumerate() {
+        testing::press(&mut cx, &tenths.to_string());
+        assert_eq!(
+            seeks(&block, &cx),
+            (before + at as u64 + 1, duration * f64::from(tenths) / 10.0),
+            "{tenths}"
+        );
+    }
+    assert_eq!(block.read_with(&cx, |block, _| block.noted()), None);
+}
+
+#[gpui::test]
+fn a_file_of_no_known_length_is_not_sought_and_says_so(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing("clip-no-duration.mkv", cx);
+    assert_eq!(block.read_with(&cx, |block, _| block.duration()), None);
+    let before = seeks(&block, &cx);
+    testing::press(&mut cx, "5");
+    assert_eq!(seeks(&block, &cx), before, "not sought");
+    assert_eq!(
+        block.read_with(&cx, |block, _| block.noted()),
+        Some("No length to seek in".into())
+    );
+}

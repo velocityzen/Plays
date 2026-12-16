@@ -11,7 +11,7 @@ use crate::screens;
 
 impl PlayerWindow {
     /// What `window.ls` says of it: its id, label and title, its `number`
-    /// (from 1, as ⌘1 to ⌘9 go to it), whether it's in `front`, and how
+    /// (from 1, as ⌥⌘1 to ⌥⌘9 go to it), whether it's in `front`, and how
     /// many blocks it has.
     pub fn summary(&self, number: usize, front: bool, cx: &App) -> Map<String, Value> {
         let mut summary = Map::new();
@@ -59,16 +59,14 @@ impl PlayerWindow {
     }
 
     /// What `block.ls` says of each block, in the grid's order: its summary,
-    /// its number there (from 1), and whether keys go to it.
+    /// its number there and as the blocks are read (each from 1), and
+    /// whether keys go to it.
     pub fn blocks_listed(&self, cx: &App) -> Vec<Value> {
-        let front = self.active_block().map(|block| block.entity_id());
         self.blocks
             .iter()
-            .enumerate()
-            .map(|(at, block)| {
-                let view = block.read(cx);
-                let front = Some(block.entity_id()) == front;
-                Value::Object(placed(view.summary(), at, front))
+            .map(|block| {
+                let about = block.read(cx).summary();
+                Value::Object(self.placed(about, block))
             })
             .collect()
     }
@@ -107,19 +105,24 @@ impl PlayerWindow {
     /// All `block.inspect` says of `block`, as `block.ls` does and more, with
     /// its window's id and title; none if it isn't here.
     pub fn inspect_block(&self, block: &Entity<Block>, cx: &App) -> Option<Value> {
-        let at = self.blocks.iter().position(|other| other == block)?;
-        let front = self.active_block().as_ref() == Some(block);
-        let mut inspected = placed(block.read(cx).inspect(cx), at, front);
+        self.place_of(block.entity_id())?;
+        let mut inspected = self.placed(block.read(cx).inspect(cx), block);
         inspected.insert("window".into(), json!(self.id().to_string()));
         inspected.insert("window_title".into(), json!(self.title(cx)));
         Some(Value::Object(inspected))
     }
-}
 
-/// `about` a block, with its number in the grid (it's at `at`, from 0) and
-/// whether it's in `front`.
-fn placed(mut about: Map<String, Value>, at: usize, front: bool) -> Map<String, Value> {
-    about.insert("number".into(), json!(at + 1));
-    about.insert("front".into(), json!(front));
-    about
+    /// `about` its `block`, with its number in the grid and as the blocks
+    /// are read (each from 1, null if it isn't here), and whether keys go
+    /// to it.
+    fn placed(&self, mut about: Map<String, Value>, block: &Entity<Block>) -> Map<String, Value> {
+        let id = block.entity_id();
+        let number = |at: Option<usize>| json!(at.map(|at| at + 1));
+        let read = self.reading_order().iter().position(|&other| other == id);
+        let front = self.active_block().map(|front| front.entity_id()) == Some(id);
+        about.insert("number".into(), number(self.place_of(id)));
+        about.insert("read".into(), number(read));
+        about.insert("front".into(), json!(front));
+        about
+    }
 }

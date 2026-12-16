@@ -16,6 +16,8 @@
 - Files in a playlist can start from their beginning
 - The app icon in one of ten colors
 - In Music Mode, a blur of the cover fills the block behind it
+- The keys 1 to 9 seek to 10% to 90% of the file
+- ⌘1 to ⌘9 go to the blocks of the window in front, as they are read
 
 ## 🔧 Improvements
 
@@ -52,6 +54,7 @@
 - The Video tone mapping is now Auto
 - Resolution limit starts at Full on a new install
 - Show chapters and the time under the seek bar moved to Settings → Playback → Seek bar
+- ⌥⌘1 to ⌥⌘9 bring the windows to the front, where ⌘1 to ⌘9 did
 
 ## For scripts
 
@@ -62,7 +65,10 @@
   - `block.subtitles.sync`
   - `block.console.window.toggle`, `.on` and `.off`
   - `block.playlist.ls`, `.window.toggle`, `.window.on`, `.window.off`, `.play`, `.move`, `.add`, `.add_urls`, `.remove`, `.reveal`, `.copy` and `.save`
+  - `block.playback.seek_to_percent`, `window.playback.seek_to_percent` and `app.playback.seek_to_percent`
+  - `block.focus.number`
 - New events: `block.video.deinterlace.on` and `.off`, `block.console.window.on` and `.off`, `block.playlist.changed`, `block.playlist.window.on` and `.off`
 - New settings: `upscaling`, `deinterlace`, `deblocking`, `icon_color`, `gapless`, `resume_in_playlists` and `seek_preview`
 - `tone_mapping` takes `auto` in place of `video`
 - `block.inspect` reports `upscaling`, `deinterlace`, `deblocking`, `subtitle_speed` and the console window
+- `block.ls` and `block.inspect` report `read`, a block's place as the blocks are read
