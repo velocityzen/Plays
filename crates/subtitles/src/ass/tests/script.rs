@@ -379,6 +379,15 @@ fn a_styles_values_are_read_as_libass_reads_them() {
     assert_eq!((style.scale, style.spacing), ([1.5, 0.5], 2.5));
     let style = defined(&[(11, "-10"), (12, "0"), (13, "-3")]);
     assert_eq!((style.scale, style.spacing), ([0.0; 2], 0.0));
+    // A thousand times at most.
+    assert_eq!(
+        defined(&[(11, "3e38"), (12, "100000.5")]).scale,
+        [1000.0; 2]
+    );
+    assert_eq!(
+        defined(&[(11, "99950"), (12, "1e5")]).scale,
+        [999.5, 1000.0]
+    );
     assert_eq!(
         (Style::default().scale, Style::default().spacing),
         ([1.0; 2], 0.0)

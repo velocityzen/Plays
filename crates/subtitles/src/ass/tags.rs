@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::dialogue::Dialogue;
 use super::drawing::Drawing;
-use super::script::{CANVAS, Script, Style, from_legacy};
+use super::script::{CANVAS, Script, Style, from_legacy, scale};
 use crate::cue::{
     Align, BorderStyle, Clip, DRAWN, Drawn, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll,
     ShapeClip, Span, Styled, Syllable, Text, TextBuilder, Turn, Wrap, merge_spans,
@@ -176,7 +176,7 @@ struct State {
     look: Look,
     font: Arc<str>,
     size: f32,
-    /// `\fscx` and `\fscy`, 1 for 100%.
+    /// `\fscx` and `\fscy`, 1 for 100%, a thousand at most.
     scale: [f32; 2],
     /// `\fsp`, before `\fscx`.
     spacing: f32,
@@ -1316,8 +1316,8 @@ fn change(name: &str, args: Args) -> Option<Change> {
         "bord" => Change::Outline(Axes::Both, number),
         "xbord" => Change::Outline(Axes::Across, number),
         "ybord" => Change::Outline(Axes::Down, number),
-        "fscx" => Change::Scale(Axes::Across, number.map(|percent| percent / 100.0)),
-        "fscy" => Change::Scale(Axes::Down, number.map(|percent| percent / 100.0)),
+        "fscx" => Change::Scale(Axes::Across, number.map(scale)),
+        "fscy" => Change::Scale(Axes::Down, number.map(scale)),
         // Whatever it's given.
         "fsc" => Change::Scale(Axes::Both, None),
         "fsp" => Change::Spacing(number),

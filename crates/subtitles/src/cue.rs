@@ -444,8 +444,9 @@ pub struct Styled {
     /// The fonts its script and its file bring, if they bring any.
     pub fonts: Option<Arc<Fonts>>,
     /// How many times taller its first letter's `\fscy` makes it, which
-    /// `size` is already, and its drawings: VSFilter's boxes are that much
-    /// bigger again, and as much wider again as its letters are stretched.
+    /// `size` is already, and its drawings, a thousand at most: VSFilter's
+    /// boxes are that much bigger again, and as much wider again as its
+    /// letters are stretched.
     pub scale: f32,
     pub clip: Option<Clip>,
     /// Its first vector `\clip` or `\iclip`, which it's clipped to as well

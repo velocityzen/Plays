@@ -1136,6 +1136,40 @@ fn alike_scales_scale_a_line_and_its_boxes_twice() {
 }
 
 #[test]
+fn a_line_scaled_past_a_thousand_times_is_drawn_as_at_a_thousand() {
+    // Its box as much bigger again as its letters are scaled, which,
+    // scaled as far as an f32 goes, would be past what it holds.
+    let boxes = |text: &str| backgrounds(texts(FONT, &[("Box", text)])).0;
+    let most = boxes(r"{\fscy100000}A");
+    let [(bounds, _)] = most[..] else {
+        panic!("{most:?}");
+    };
+    let sides = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()];
+    assert!(
+        sides.iter().all(|side| f32::from(*side).is_finite()),
+        "{bounds:?}"
+    );
+    assert_eq!(boxes(r"{\fscy3e38}A"), most);
+    // A drawing as much bigger as its letters are scaled.
+    let style = SubtitleStyle::default();
+    let drawings = |text: &str| -> Vec<[f32; 4]> {
+        let texts = texts(FONT, &[("Default", text)]);
+        let marks = marks_in(texts, &style, &place(640.0, 360.0, false));
+        drawings_among(&marks)
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect()
+    };
+    let square =
+        |scale: &str| format!(r"{{\an7\pos(0,0)\fscx{scale}\fscy{scale}\p1}}m 0 0 l 1 0 1 1 0 1");
+    let [drawn] = drawings(&square("3e38"))[..] else {
+        panic!("one drawing");
+    };
+    near_all(drawn, [0.0, 0.0, 1000.0, 1000.0]);
+    near_all(drawings(&square("200"))[0], [0.0, 0.0, 2.0, 2.0]);
+}
+
+#[test]
 fn boxes_are_where_letters_have_outlines_or_shadows_and_take_in_their_spacing() {
     let boxes = |text: &str| backgrounds(texts(FONT, &[("Box", text)])).0;
     // None without an outline or a shadow; a pixel out at least with one.

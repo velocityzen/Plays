@@ -472,7 +472,7 @@ fn style(format: &[String], values: &str, legacy: bool) -> Style {
             // Percentages, none less than none, nor letters closer.
             "scalex" | "scaley" => {
                 let at = usize::from(field == "scaley");
-                style.scale[at] = number(value).map_or(style.scale[at], |n| n.max(0.0) / 100.0);
+                style.scale[at] = number(value).map_or(style.scale[at], |n| scale(n.max(0.0)));
             }
             "spacing" => style.spacing = number(value).map_or(style.spacing, |n| n.max(0.0)),
             "angle" => style.angle = number(value).unwrap_or(style.angle),
@@ -566,6 +566,14 @@ pub(super) fn number(value: &str) -> Option<f32> {
         .parse::<f32>()
         .ok()
         .filter(|number| number.is_finite())
+}
+
+/// A scale's percentage as a fraction, a thousand times at most, as a
+/// stretch is: a line's boxes and drawings are as much bigger as it's
+/// scaled, and scaled further they would be past what an f32 holds once
+/// on the picture.
+pub(super) fn scale(percent: f32) -> f32 {
+    (percent / 100.0).min(1e3)
 }
 
 /// SSA's alignments, 1 to 3 along the bottom, 5 to 7 the top and 9 to 11

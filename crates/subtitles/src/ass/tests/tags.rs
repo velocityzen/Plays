@@ -746,6 +746,33 @@ fn a_slant_is_a_thousand_at_most_either_way() {
 }
 
 #[test]
+fn a_scale_is_a_thousand_times_at_most() {
+    let script = script();
+    let styled = |source| line(&script, "Default", [0; 3], source).styled.unwrap();
+    // `\fscy` sizes the line, as far as a thousand times.
+    let tall = styled(r"{\fscy3e38}x");
+    assert_eq!((tall.size, tall.scale), (20_000.0, 1000.0));
+    assert_eq!(styled(r"{\fscy100000.5}x").scale, 1000.0);
+    assert_eq!(styled(r"{\fscy99950}x").scale, 999.5);
+    // `\fscx` sets letters apart a thousand times at most, and with
+    // `\fscy` stretches them as much as both are scaled.
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\fsp2\fscx3e38}a{\fscy1e6}b{\fscx99950\fscy99950}c",
+    );
+    let looks: Vec<Look> = (0..3).map(|at| look_of(&text, at)).collect();
+    let spacings: Vec<f32> = looks.iter().map(|look| look.spacing).collect();
+    assert_eq!(spacings, [2000.0, 2000.0, 1999.0]);
+    let stretches: Vec<f32> = looks.iter().map(|look| look.turn.stretch).collect();
+    assert_eq!(stretches, [1000.0, 1.0, 1.0]);
+    // Changing from past a thousand, it changes from a thousand.
+    let text = line_at(&script, r"{\fscy3e38\t(0,1000,\fscy100)}x", 500, 1000);
+    assert_eq!(text.styled.unwrap().scale, 500.5);
+}
+
+#[test]
 fn fades_fade_the_whole_line_in_and_out_as_it_shows() {
     let script = script();
     let fade = r"x{\fad(100,200)}y";
