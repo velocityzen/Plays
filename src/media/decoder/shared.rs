@@ -274,6 +274,7 @@ const REFRESH_LENGTHS: std::ops::RangeInclusive<f64> = 0.002..=0.05;
 struct Refreshes {
     #[cfg(any(target_os = "macos", test))]
     last: Option<Instant>,
+    #[cfg(any(target_os = "macos", test))]
     lasted: VecDeque<f64>,
     /// The middle of those, worked out as they change: each frame decoded
     /// reads it.
