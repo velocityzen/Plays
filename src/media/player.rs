@@ -17,6 +17,7 @@ use super::decoder::{
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
+use super::moving::{Go, Moving};
 use super::picking::Wanted;
 use super::picture::{Look, Picture, SharedTone};
 use super::source::Source;
@@ -135,25 +136,13 @@ pub struct Player {
     /// Draws its frames off the main thread, as each comes due.
     #[cfg(target_os = "macos")]
     feed: Arc<os::PlayerFeed>,
-    /// The user wants playback to run.
-    playing: bool,
+    /// Whether the user wants playback to run, and whether it has since.
+    run: Run,
     /// Whether it waits for data, has it, or played out.
     phase: Phase,
-    /// It's playing, and has moved since it was set to: what it plays from
-    /// was there. A seek or a stall after doesn't take it back.
-    started: bool,
-    /// The last seek is a scrub: whatever it has decoded shows.
-    scrubbing: bool,
-    /// Where a frame step goes once the seek on its way shows its frame
-    /// (`step_to`).
-    step: Option<f64>,
-    /// Where a frame step that went on without a seek goes, till its frame
-    /// shows (`step_on`).
-    stepping_to: Option<f64>,
-    /// Skips pressed while a seek or step is on its way, added up: how far
-    /// the next goes from where that one lands, once its frame shows
-    /// (`seek_by`).
-    skip: Option<f64>,
+    /// The last seek, scrub or step on, and the step and skips pressed
+    /// while one was on its way (`step_to`, `seek_by`).
+    moving: Moving,
     network: bool,
     /// Where a live stream plays against its live edge.
     live: Live,
@@ -194,6 +183,17 @@ impl Phase {
     fn has_ended(self) -> bool {
         matches!(self, Phase::Ended | Phase::Waiting { ended: true, .. })
     }
+}
+
+/// Whether the user wants a player's playback to run.
+#[derive(Clone, Copy, PartialEq)]
+enum Run {
+    Paused,
+    Playing {
+        /// It has moved since it was set to: what it plays from was there.
+        /// A seek or a stall after doesn't take it back.
+        started: bool,
+    },
 }
 
 /// Where a live stream plays against its live edge.
@@ -382,16 +382,16 @@ impl Player {
             #[cfg(target_os = "macos")]
             feed,
             on_screen,
-            playing: options.autoplay,
+            run: if options.autoplay {
+                Run::Playing { started: false }
+            } else {
+                Run::Paused
+            },
             phase: Phase::Waiting {
                 since: opened,
                 ended: false,
             },
-            started: false,
-            scrubbing: false,
-            step: None,
-            stepping_to: None,
-            skip: None,
+            moving: Moving::default(),
             live: Live::AtEdge {
                 edge: None,
                 paused: false,
@@ -453,7 +453,7 @@ impl Player {
     /// How long until the next frame decoded is due, while it plays: for
     /// what ticks it on its own, to know when to again.
     pub fn until_next_frame(&self) -> Option<Duration> {
-        if !self.playing || self.phase.is_waiting() {
+        if !self.is_set_to_play() || self.phase.is_waiting() {
             return None;
         }
         let frames = self.shared.frames()?;
@@ -523,12 +523,12 @@ impl Player {
     /// Whether it plays: it's set to, and hasn't failed, after which
     /// nothing more comes.
     pub fn is_playing(&self) -> bool {
-        self.playing && !self.shared.has_failed()
+        self.is_set_to_play() && !self.shared.has_failed()
     }
 
     /// Whether it failed while set to play.
     pub fn failed_playing(&self) -> bool {
-        self.playing && self.shared.has_failed()
+        self.is_set_to_play() && self.shared.has_failed()
     }
 
     /// Waiting for data before (re)starting playback.
@@ -649,7 +649,7 @@ impl Player {
     }
 
     pub fn play(&mut self) {
-        self.stepping_to = None;
+        self.moving.play();
         self.on_screen.lock().stepping = false;
         let resting = self.shared.stir();
         if self.phase.has_ended() {
@@ -661,18 +661,20 @@ impl Player {
             // play meanwhile.
             self.send(Command::Wake);
         }
-        self.playing = true;
+        if self.run == Run::Paused {
+            self.run = Run::Playing { started: false };
+        }
         self.apply_running();
         self.note_started();
         self.keep_frames();
     }
 
     pub fn pause(&mut self) {
-        let playing_live = self.playing && self.started && self.is_live();
+        let playing_live = self.has_started() && self.is_live();
         if let Live::AtEdge { paused, .. } = &mut self.live {
             *paused |= playing_live;
         }
-        self.playing = false;
+        self.run = Run::Paused;
         self.apply_running();
         self.note_started();
         self.keep_frames();
@@ -736,13 +738,22 @@ impl Player {
     /// It's playing, and has moved since it was set to: not just set to
     /// play while what it plays from isn't there yet.
     pub fn has_started(&self) -> bool {
-        self.started
+        self.run == (Run::Playing { started: true })
+    }
+
+    /// Whether the user wants playback to run, whether or not it has
+    /// failed or waits for data.
+    fn is_set_to_play(&self) -> bool {
+        matches!(self.run, Run::Playing { .. })
     }
 
     /// Note whether it has started, as it's set to play or not, and as it
     /// waits for data or not.
     fn note_started(&mut self) {
-        self.started = self.playing && (self.started || !self.phase.is_waiting());
+        let waiting = self.phase.is_waiting();
+        if let Run::Playing { started } = &mut self.run {
+            *started |= !waiting;
+        }
     }
 
     /// Seek to exactly `time`.
@@ -758,39 +769,31 @@ impl Player {
     /// Another seek lets go of it.
     pub fn step_to(&mut self, time: f64) {
         // Skips waiting are where it steps from (`seeking_to`).
-        self.skip = None;
-        if self.is_seeking() || self.stepping_to.is_some() {
-            self.step = Some(time);
-        } else if !self.step_on(time) {
-            self.seek(time);
-        }
+        let steps_on = self.steps_on(time);
+        let go = self.moving.step(time, self.is_seeking(), steps_on);
+        self.go(go);
     }
 
-    /// Step on to `time` without a seek, as a paused player that has what
-    /// it plays from, where it's ahead of the frame shown by no more than
-    /// `STEP_ON_MOST`. The clock is set to it, and the frames queued or
-    /// decoded on to it are passed over to the last by then, the one a
-    /// seek to it shows (`take_step`); the sound before it too, queued or
-    /// decoded on to. Whether it did.
-    fn step_on(&mut self, time: f64) -> bool {
+    /// Whether it can step on to `time` without a seek: as a paused player
+    /// that has what it plays from, where it's ahead of the frame shown by
+    /// no more than `STEP_ON_MOST`. Not from a scrub's (`Moving::step`).
+    fn steps_on(&self, time: f64) -> bool {
         let ahead = (self.on_screen.lock().current.as_ref())
             .filter(|f| f.serial == self.shared.serial())
             .is_some_and(|f| time > f.pts && time - f.pts <= STEP_ON_MOST);
-        if !ahead
-            || self.playing
-            || self.scrubbing
-            || self.is_live()
-            || !matches!(self.phase, Phase::Ready)
-        {
-            return false;
-        }
+        ahead && !self.is_set_to_play() && !self.is_live() && matches!(self.phase, Phase::Ready)
+    }
+
+    /// Step on to `time` without a seek (`steps_on`). The clock is set to
+    /// it, and the frames queued or decoded on to it are passed over to the
+    /// last by then, the one a seek to it shows (`take_step`); the sound
+    /// before it too, queued or decoded on to.
+    fn step_on(&mut self, time: f64) {
         // A decoder resting wakes to decode on after the frames queued,
         // stepped on to meanwhile.
         if self.shared.stir() {
             self.send(Command::Wake);
         }
-        self.step = None;
-        self.stepping_to = Some(time);
         self.shared.clock().set(time);
         if let Some(audio) = self.shared.audio() {
             audio.pass_over(time);
@@ -798,7 +801,19 @@ impl Player {
         self.on_screen.lock().stepping = true;
         // The sound passed over makes room to decode more.
         self.shared.ring();
-        true
+    }
+
+    /// Do what a move asks (`Moving`), which has already noted it.
+    fn go(&mut self, go: Go) {
+        match go {
+            Go::Stay => {}
+            Go::StepOn(to) => self.step_on(to),
+            Go::Seek(to) => self.go_to(to, SeekMode::Exact),
+            Go::Skip(by) => {
+                let forward = by > 0.0;
+                self.go_to(self.position() + by, SeekMode::Skip { forward });
+            }
+        }
     }
 
     /// Whether the frame a step on to `time` goes to is on screen: the
@@ -815,13 +830,7 @@ impl Player {
     /// else its own time; or where a step goes on to, till its frame
     /// shows; and on from there by the skips waiting.
     pub fn seeking_to(&self) -> Option<f64> {
-        let to = (self.step)
-            .or(self.stepping_to)
-            .or_else(|| self.is_seeking().then(|| self.position()));
-        match self.skip {
-            Some(by) => Some(self.within(to.unwrap_or_else(|| self.position()) + by)),
-            None => to,
-        }
+        (self.moving).seeking_to(self.is_seeking(), self.position(), |to| self.within(to))
     }
 
     /// Show `time` while the slider is dragged, with nothing read ahead and
@@ -835,9 +844,12 @@ impl Player {
     }
 
     fn seek_to(&mut self, time: f64, mode: SeekMode) {
-        self.step = None;
-        self.skip = None;
-        self.stepping_to = None;
+        self.moving.let_go();
+        self.go_to(time, mode);
+    }
+
+    /// Seek to `time` as `mode` says, with what moves it noted already.
+    fn go_to(&mut self, time: f64, mode: SeekMode) {
         self.on_screen.lock().stepping = false;
         let (time, mode) = if self.is_live() {
             if !self.seeks_back() || mode == SeekMode::Scrub {
@@ -880,9 +892,10 @@ impl Player {
         self.phase = Phase::Ready;
         // A scrub waits for nothing: it has no sound, and plays on only
         // after a seek.
-        self.scrubbing = mode == SeekMode::Scrub;
-        self.on_screen.lock().scrubbing = self.scrubbing;
-        if self.scrubbing {
+        let scrub = mode == SeekMode::Scrub;
+        self.moving.sought(scrub);
+        self.on_screen.lock().scrubbing = scrub;
+        if scrub {
             self.apply_running();
         } else {
             self.start_buffering();
@@ -938,7 +951,7 @@ impl Player {
     /// video shown as decoded, not filtered, and not live, as far as it's
     /// known.
     fn keeps_frames(&self) -> bool {
-        (!self.playing || self.shared.cache().is_some_and(|cache| cache.shared()))
+        (!self.is_set_to_play() || self.shared.cache().is_some_and(|cache| cache.shared()))
             && !self.filters.get().any()
             && (self.info()).is_none_or(|info| info.has_video && !info.live)
     }
@@ -970,7 +983,9 @@ impl Player {
             }
         }
         if takes.is_some() {
-            let playing = self.playing.then(|| (self.speed, self.shared.serial()));
+            let playing = self
+                .is_set_to_play()
+                .then(|| (self.speed, self.shared.serial()));
             if playing != self.told_playing {
                 self.told_playing = playing;
                 told = true;
@@ -997,13 +1012,10 @@ impl Player {
     /// it is wanted more.
     fn around(&self) -> Option<Around> {
         if !self.prefetches
-            || self.playing
+            || self.is_set_to_play()
             || !self.keeps_frames()
-            || self.scrubbing
+            || !self.moving.is_still()
             || self.is_seeking()
-            || self.step.is_some()
-            || self.stepping_to.is_some()
-            || self.skip.is_some()
         {
             return None;
         }
@@ -1045,7 +1057,7 @@ impl Player {
     /// of it before: it's opened again, and its clock set to where that
     /// lands.
     fn catch_up_live(&mut self) {
-        self.step = None;
+        self.moving.caught_up();
         self.live = Live::AtEdge {
             edge: None,
             paused: false,
@@ -1300,12 +1312,8 @@ impl Player {
     /// where each let go of the seek before it and none showed till they
     /// stopped.
     pub fn seek_by(&mut self, delta: f64) {
-        if self.seeking_to().is_some() {
-            self.skip = Some(self.skip.unwrap_or(0.0) + delta);
-            return;
-        }
-        let forward = delta > 0.0;
-        self.seek_to(self.position() + delta, SeekMode::Skip { forward });
+        let go = self.moving.skip(delta, self.is_seeking());
+        self.go(go);
     }
 
     pub fn set_looping(&mut self, looping: bool) {
@@ -1454,7 +1462,7 @@ impl Player {
     /// Start or hold the clock and the audio to match `playing` and whether
     /// it waits for data.
     fn apply_running(&self) {
-        let running = self.playing && !self.phase.is_waiting();
+        let running = self.is_set_to_play() && !self.phase.is_waiting();
         if running {
             self.shared.clock().start();
         } else {
@@ -1491,12 +1499,12 @@ impl Player {
         let serial = self.shared.serial();
         let eof = self.shared.eof();
         let has_audio = info.has_audio && self.shared.audio().is_some();
-        let running = self.playing && !self.phase.is_waiting();
+        let running = self.is_set_to_play() && !self.phase.is_waiting();
         self.keep_live_edge(running && info.live);
         // A step waiting for a seek or a step goes on at a tick after the
         // one that one's frame shows at: one onto a frame kept would show
         // its own at once, that one's never seen.
-        let waited = self.is_seeking() || self.stepping_to.is_some();
+        let waited = self.moving.waits(self.is_seeking());
         let queued_frames = self.next_frame(running, &mut tick);
         let video_drained = queued_frames == Some(0);
         let current_pts = (self.on_screen.lock().current.as_ref())
@@ -1505,13 +1513,13 @@ impl Player {
 
         if let Phase::Waiting { since, ended } = self.phase {
             // Skips waiting go on from here, waiting again.
-            if self.skip.is_none()
+            if !self.moving.skips_wait()
                 && self.done_waiting(&info, has_audio, eof, since, current_pts, queued_frames)
             {
                 self.phase = if ended { Phase::Ended } else { Phase::Ready };
                 self.apply_running();
             }
-        } else if self.playing
+        } else if self.is_set_to_play()
             && eof
             && (!info.has_video || video_drained)
             && (!has_audio || self.shared.queued_audio() == 0.0)
@@ -1520,7 +1528,7 @@ impl Player {
                 self.seek(0.0);
             } else {
                 self.phase = Phase::Ended;
-                self.playing = false;
+                self.run = Run::Paused;
                 self.apply_running();
             }
         } else if running
@@ -1531,44 +1539,27 @@ impl Player {
             log::debug!("{}: stream ran dry, buffering", self.stats.name);
             self.start_buffering();
         }
-        if let Some(time) = self.stepping_to
+        if let Some(time) = self.moving.stepping_to()
             && self.stepped_to(time)
         {
-            self.stepping_to = None;
+            self.moving.stepped();
         }
-        if let Some(time) =
-            (self.step).filter(|_| !waited && !self.is_seeking() && self.stepping_to.is_none())
-        {
-            self.step = None;
-            // Skips pressed meanwhile go on from it.
-            let skip = self.skip.take();
-            if !self.step_on(time) {
-                self.seek(time);
-            }
-            self.skip = skip;
-        }
-        if let Some(by) = (self.skip).filter(|_| {
-            !waited && !self.is_seeking() && self.step.is_none() && self.stepping_to.is_none()
-        }) {
-            self.skip = None;
-            // Back as far as on: none, where a skip back to where it is
-            // would go back to the keyframe before.
-            if by.abs() > 1e-9 {
-                let forward = by > 0.0;
-                self.seek_to(self.position() + by, SeekMode::Skip { forward });
-            }
+        // The step waiting goes, then the skips waiting from where it went,
+        // once it has: each goes once.
+        loop {
+            let steps_on = (self.moving.next_step()).is_some_and(|to| self.steps_on(to));
+            let Some(go) = self.moving.due(waited, self.is_seeking(), steps_on) else {
+                break;
+            };
+            self.go(go);
         }
 
         self.note_started();
         self.keep_frames();
         self.prefetch_around(self.around());
         // Moved on as it now plays, between ticks.
-        self.on_screen.lock().running = self.playing && !self.phase.is_waiting();
-        tick.animate = self.playing
-            || self.phase.is_waiting()
-            || self.scrubbing
-            || self.step.is_some()
-            || self.stepping_to.is_some();
+        self.on_screen.lock().running = self.is_set_to_play() && !self.phase.is_waiting();
+        tick.animate = self.is_set_to_play() || self.phase.is_waiting() || self.moving.moves_on();
         tick
     }
 
