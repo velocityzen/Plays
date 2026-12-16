@@ -17,6 +17,7 @@ use crate::id::Id;
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, click, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -289,6 +290,10 @@ fn a_block_maximized_is_told_as_the_layout_changes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_file_set_to_play_is_told_playing_once_it_moves_where_it_is_then(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
+    // Paused as it opens: played, it would have moved before it's listened
+    // to, once its frames are decoded and the window draws them, and be
+    // seen playing already.
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     open(window, &mut cx, &["clip.mp4"], false);
     let w = window_id(window, &cx);
     let mut heard = listen(&mut cx, Scope::Window(w), false);
