@@ -592,14 +592,21 @@ fn what_a_sender_loads_plays_in_a_new_window_in_front_as_it_asks(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn what_isnt_http_is_refused_and_opens_nothing(cx: &mut TestAppContext) {
+fn a_file_or_a_scheme_plays_doesnt_play_is_refused_and_opens_nothing(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let before = windows(&mut cx);
     let (sender, _events) = connected(&mut cx);
     let sender = std::sync::Arc::new(sender);
-    for url in ["file:///etc/passwd", "/etc/passwd", "rtsp://10.0.0.1/cam"] {
+    let here = fixture("clip.mp4").display().to_string();
+    for url in [
+        format!("file://{here}"),
+        format!("FILE://{here}"),
+        here,
+        "smb://nas/film.mkv".to_owned(),
+        "pipe://0".to_owned(),
+    ] {
         let load = Load {
-            url: url.into(),
+            url: url.clone(),
             ..load_of("clip.mp4")
         };
         let asked = sender.clone();
@@ -890,14 +897,58 @@ fn a_subtitle_file_beside_the_stream_is_fetched_and_shown(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_stream_at_another_scheme_plays_here_from_its_own_url(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let (sender, _events) = connected(&mut cx);
+    let sender = std::sync::Arc::new(sender);
+    let at = crate::media::tests::tcp::serve(fixture("clip-chapters.mkv"));
+    let url = format!("TCP://{at}");
+    let load = Load {
+        url: url.clone(),
+        ..load_of("clip.mp4")
+    };
+    ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
+    let (_, block) = received(&mut cx);
+    let source = block.read_with(&cx, |block, _| block.player().source().clone());
+    assert_eq!(source, crate::media::Source::Url(format!("tcp://{at}")));
+}
+
+#[gpui::test]
+fn a_stream_at_another_scheme_it_cant_reach_is_told_as_failed(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let (sender, events) = connected(&mut cx);
+    let sender = std::sync::Arc::new(sender);
+    // A port nothing listens on any more.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    let load = Load {
+        url: format!("rtsp://{closed}/cam"),
+        ..load_of("clip.mp4")
+    };
+    ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
+    told_it_failed(&mut cx, &sender, events);
+}
+
+#[gpui::test]
 fn a_stream_that_cant_play_is_told_as_failed(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, events) = connected(&mut cx);
     let sender = std::sync::Arc::new(sender);
     let load = load_of("missing.mp4");
     ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
+    told_it_failed(&mut cx, &sender, events);
+}
+
+/// Once what `sender` cast fails here, it's told so, as its window draws,
+/// before it asks anything: the cast is over, so it drives nothing there.
+fn told_it_failed(
+    cx: &mut VisualTestContext,
+    sender: &std::sync::Arc<Sender>,
+    events: Heard<Event>,
+) {
     let mut failed = None;
-    wait_until(&mut cx, |cx| {
+    wait_until(cx, |cx| {
         failed = windows(cx).into_iter().find(|window| {
             window
                 .read_with(cx, |player_window, cx| {
@@ -908,11 +959,9 @@ fn a_stream_that_cant_play_is_told_as_failed(cx: &mut TestAppContext) {
         });
         failed.is_some()
     });
-    // Told as its window draws, before it's asked anything: the cast is
-    // over, so the sender drives nothing there.
-    testing::tick(failed.unwrap(), &mut cx);
-    assert!(ask(&mut cx, &sender, |s| s.play()).is_err());
-    let (event, _) = next_event(&mut cx, events);
+    testing::tick(failed.unwrap(), cx);
+    assert!(ask(cx, sender, |s| s.play()).is_err());
+    let (event, _) = next_event(cx, events);
     assert!(matches!(event, Event::Failed(_)), "{event:?}");
 }
 

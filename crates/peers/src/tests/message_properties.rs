@@ -27,10 +27,11 @@ pub(crate) fn number(tc: &TestCase, low: f64, high: f64, any: bool) -> f64 {
     ))
 }
 
-/// A URL, of the web or not, or any text.
+/// A URL, of a stream or not, or any text.
 pub(crate) fn url(tc: &TestCase) -> String {
     let scheme = tc.draw(gs::sampled_from(vec![
-        "http://", "https://", "HTTP://", "file://", "ftp://", "rtmp://", "", "/", "http:",
+        "http://", "https://", "HTTP://", "rtsp://", "Udp://", "file://", "File://", "smb://",
+        "pipe://", "data:", "", "/", "http:",
     ]));
     let rest = tc.draw(hegel::one_of!(
         gs::from_regex(r"[a-z0-9.\-]{1,12}(:[0-9]{1,5})?(/[a-zA-Z0-9._%\-]{0,12}){0,3}")
@@ -118,11 +119,33 @@ fn title(tc: &TestCase) -> String {
     ))
 }
 
-/// A URL a receiver fetches: http or https, of either case, and a host.
+/// A URL a receiver fetches: http or https, of any case, and a host.
 fn web_url(tc: &TestCase) -> String {
-    let scheme = tc.draw(gs::sampled_from(vec!["http", "https", "HTTP", "Https"]));
+    let scheme = tc.draw(gs::sampled_from(vec!["http", "https"]));
+    url_at(tc, scheme)
+}
+
+/// A URL a receiver plays: a scheme Plays streams from, of any case, and a
+/// host.
+fn stream_url(tc: &TestCase) -> String {
+    let scheme = tc.draw(gs::sampled_from(file_types::STREAM_SCHEMES.to_vec()));
+    url_at(tc, scheme)
+}
+
+/// A URL at `scheme`, its letters of any case, with a host.
+fn url_at(tc: &TestCase, scheme: &str) -> String {
+    let scheme: String = scheme
+        .chars()
+        .map(|c| {
+            if tc.draw(gs::booleans()) {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            }
+        })
+        .collect();
     let rest = tc.draw(
-        gs::from_regex(r"[a-z0-9.\-]{1,12}(:[0-9]{1,5})?(/[a-zA-Z0-9._%\-]{0,12}){0,3}")
+        gs::from_regex(r"[a-z0-9.\-@]{1,12}(:[0-9]{1,5})?(/[a-zA-Z0-9._%\-]{0,12}){0,3}")
             .fullmatch(true),
     );
     format!("{scheme}://{rest}")
@@ -151,8 +174,9 @@ fn taken_class(tc: &TestCase) -> String {
     ))
 }
 
-/// A command a receiver can act on: web URLs, numbers in range, names it
-/// knows the form of, and classes as files name them.
+/// A command a receiver can act on: URLs of streams Plays plays, subtitles
+/// on the web, numbers in range, names it knows the form of, and classes as
+/// files name them.
 fn taken(tc: &TestCase) -> Command {
     let subtitles = |tc: &TestCase| match tc.draw(gs::integers::<u8>().max_value(2)) {
         0 => None,
@@ -171,7 +195,7 @@ fn taken(tc: &TestCase) -> Command {
     };
     match tc.draw(gs::integers::<u8>().max_value(5)) {
         0 | 1 => Command::Load(Load {
-            url: web_url(tc),
+            url: stream_url(tc),
             title: title(tc),
             start: number(tc, 0.0, 1e6, false),
             autoplay: tc.draw(gs::booleans()),
@@ -338,8 +362,9 @@ fn a_command_taken_is_taken_again_as_it_is(tc: TestCase) {
     assert_eq!(checked.clone().checked(), Ok(checked));
 }
 
-/// Whatever is asked, what a receiver acts on fetches only from the web,
-/// has its numbers in range, and is as it would be checked again.
+/// Whatever is asked, what a receiver acts on plays only a stream at a
+/// scheme Plays streams from, of any case, fetches subtitles only from the
+/// web, has its numbers in range, and is as it would be checked again.
 #[hegel::test]
 fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
     let command = command(&tc, true);
@@ -347,10 +372,11 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
         return;
     };
     assert_eq!(checked.clone().checked(), Ok(checked.clone()));
-    let web = |url: &str| {
+    let at = |url: &str, schemes: &[&str]| {
         let lower = url.to_ascii_lowercase();
-        lower.starts_with("http://") || lower.starts_with("https://")
+        (schemes.iter()).any(|scheme| lower.starts_with(&format!("{scheme}://")))
     };
+    let web = |url: &str| at(url, &["http", "https"]);
     let named = |word: &str| {
         word.len() <= 32
             && word
@@ -376,7 +402,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
     match &checked {
         Command::Load(load) => {
             assert!(on(load.video, load.audio), "{load:?}");
-            assert!(web(&load.url), "{}", load.url);
+            assert!(at(&load.url, file_types::STREAM_SCHEMES), "{}", load.url);
             assert!(load.start.is_finite() && load.start >= 0.0);
             assert!((0.0..=1.0).contains(&load.volume));
             assert!(changes_hold(&load.changes));

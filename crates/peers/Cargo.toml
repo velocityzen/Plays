@@ -15,6 +15,8 @@ workspace = true
 fake = ["network/testing"]
 
 [dependencies]
+# The URL schemes of the streams a receiver opens.
+file-types = { workspace = true }
 log = { workspace = true }
 network = { workspace = true, features = ["mdns"] }
 pairing = { workspace = true }

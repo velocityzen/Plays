@@ -107,23 +107,59 @@ fn each_command_has_its_own_words() {
     );
 }
 
+/// `url` asked for as subtitles.
+fn subtitles_at(url: &str) -> Command {
+    Command::Subtitles {
+        subtitles: Some(Subtitles::File {
+            url: url.to_owned(),
+            stream: 0,
+            forced: false,
+            class: None,
+        }),
+    }
+}
+
 #[test]
-fn only_http_and_https_urls_are_played() {
+fn network_streams_are_played_and_subtitles_fetched_only_from_the_web() {
     for url in [
         "http://10.0.0.2/film.mkv",
         "HTTPS://example.com/live.m3u8?token=1",
         "http://[fe80::1%25en0]:7000/a",
     ] {
         assert!(Command::Load(Load::new(url)).checked().is_ok(), "{url}");
+        assert!(subtitles_at(url).checked().is_ok(), "{url}");
     }
     for url in [
-        "file:///etc/passwd",
-        "/Users/someone/film.mkv",
+        "rtsp://10.0.0.2:8554/cam",
+        "RTMP://example.com/live/key",
+        "udp://@:1234",
+        "udp://239.0.0.1:1234?pkt_size=1316",
+        "srt://example.com:9000?mode=caller",
+        "Rtp://10.0.0.2:5004",
+        "tcp://10.0.0.2:9000",
         "ftp://example.com/film.mkv",
-        "rtmp://example.com/live",
+    ] {
+        assert!(Command::Load(Load::new(url)).checked().is_ok(), "{url}");
+        let Err(why) = subtitles_at(url).checked() else {
+            panic!("{url} taken for subtitles");
+        };
+        assert!(why.contains("only http and https"), "{why}");
+    }
+}
+
+#[test]
+fn files_and_schemes_plays_does_not_play_are_refused() {
+    for url in [
+        "file:///etc/passwd",
+        "FILE://localhost/etc/passwd",
+        "/Users/someone/film.mkv",
         "smb://nas/film.mkv",
+        "pipe://0",
         "concat:http://a|http://b",
+        "subfile,,start,0,end,0,,:http://a",
+        "data:video/mp4;base64,AAAA",
         "http://",
+        "rtsp:///cam",
         "http:///etc/passwd",
         "http://example.com/a film.mkv",
         "http://example.com/\nfilm.mkv",
@@ -132,16 +168,11 @@ fn only_http_and_https_urls_are_played() {
         let Err(why) = Command::Load(Load::new(url)).checked() else {
             panic!("{url} taken");
         };
-        assert!(why.contains("only http and https"), "{why}");
-        let subtitles = Command::Subtitles {
-            subtitles: Some(Subtitles::File {
-                url: url.to_owned(),
-                stream: 0,
-                forced: false,
-                class: None,
-            }),
-        };
-        assert!(subtitles.checked().is_err(), "{url} taken for subtitles");
+        assert!(why.contains("only network streams"), "{why}");
+        assert!(
+            subtitles_at(url).checked().is_err(),
+            "{url} taken for subtitles"
+        );
     }
 }
 

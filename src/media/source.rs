@@ -4,11 +4,7 @@ use std::fmt;
 use std::fs::{self, DirEntry, FileType};
 use std::path::{Path, PathBuf};
 
-/// URL schemes FFmpeg can stream from.
-const STREAM_SCHEMES: &[&str] = &[
-    "http", "https", "rtmp", "rtmps", "rtmpe", "rtmpt", "rtmpte", "rtmpts", "rtsp", "rtsps", "rtp",
-    "srt", "udp", "tcp", "mms", "mmsh", "mmst", "ftp",
-];
+use file_types::STREAM_SCHEMES;
 
 /// The media files directly in `folder`, by name.
 ///

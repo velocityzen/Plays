@@ -410,6 +410,24 @@ fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_stream_at_another_scheme_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let at = crate::media::tests::tcp::serve(fixture("clip-chapters.mkv"));
+    let url = format!("tcp://{at}");
+    let stream = Source::Stream {
+        url: url.clone(),
+        live: false,
+    };
+    let (_link, server) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
+    let played = fake.wait_until(|played| played.loaded.is_some());
+    assert_eq!(played.loaded.as_ref().unwrap().url, url);
+    assert_eq!(
+        server.casts()[0].plan().delivery,
+        stream_server::Delivery::Direct
+    );
+}
+
+#[gpui::test]
 fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
     cx: &mut TestAppContext,
 ) {

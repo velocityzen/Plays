@@ -202,12 +202,12 @@ impl ReceivedCast {
     /// Play `load`: in place of what this connection plays, or of what the
     /// block of the sender that cast it last played here, while that
     /// block is here; or else in a new block in the sender's window, in
-    /// front. Its URL is http or https, as `Command::checked` let it
+    /// front. Its URL is a network stream's, as `Command::checked` let it
     /// through.
     fn load(&mut self, load: Load, cx: &mut Context<Self>) -> Result<(), String> {
         let source = match Source::parse_url(&load.url) {
             Ok(source @ Source::Url(_)) => source,
-            _ => return Err("only http and https URLs are played".into()),
+            _ => return Err("only network streams are played".into()),
         };
         let block = match self.block() {
             Some(block) => Some(block),

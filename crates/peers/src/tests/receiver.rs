@@ -500,7 +500,7 @@ fn what_isnt_known_or_checked_is_refused_and_the_connection_goes_on() {
     let Some(Said::Refused { re: 4, why }) = raw.said() else {
         panic!("taken");
     };
-    assert!(why.contains("only http and https"), "{why}");
+    assert!(why.contains("only network streams"), "{why}");
     raw.send(b"{\"id\":5,\"do\":\"seek\",\"time\":\"soon\"}\n")
         .unwrap();
     assert!(matches!(raw.said(), Some(Said::Refused { re: 5, .. })));

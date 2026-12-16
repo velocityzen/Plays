@@ -261,7 +261,7 @@ impl Command {
 }
 
 fn checked_load(mut load: Load) -> Result<Load, String> {
-    web_url(&load.url)?;
+    stream_url(&load.url)?;
     at_or_past_start(load.start, "a start")?;
     volume_checked(load.volume)?;
     subtitles_checked(load.subtitles.as_ref())?;
@@ -322,19 +322,36 @@ fn word_checked(word: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `url` is one a receiver fetches: `http` or `https`, never a
-/// file or another protocol, with no space or control character in it.
-fn web_url(url: &str) -> Result<(), String> {
-    let refused = || Err(format!("only http and https URLs are played, not {url:?}"));
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return refused();
-    };
-    let web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if !web || host.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return refused();
+/// Whether `url` is one a receiver opens: a stream at a scheme Plays
+/// streams from (`file_types::STREAM_SCHEMES`), never a file.
+fn stream_url(url: &str) -> Result<(), String> {
+    if !of_a_host(url, file_types::STREAM_SCHEMES) {
+        return Err(format!("only network streams are played, not {url:?}"));
     }
     Ok(())
+}
+
+/// Whether `url` is one a receiver fetches subtitles from: `http` or
+/// `https`.
+fn web_url(url: &str) -> Result<(), String> {
+    if !of_a_host(url, &["http", "https"]) {
+        return Err(format!("only http and https URLs are fetched, not {url:?}"));
+    }
+    Ok(())
+}
+
+/// Whether `url` is at one of `schemes`, of any case, with a host, and no
+/// space or control character in it.
+fn of_a_host(url: &str, schemes: &[&str]) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    schemes
+        .iter()
+        .any(|taken| scheme.eq_ignore_ascii_case(taken))
+        && !host.is_empty()
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 fn at_or_past_start(time: f64, what: &str) -> Result<(), String> {

@@ -5015,6 +5015,7 @@ dependencies = [
 name = "peers"
 version = "0.1.0"
 dependencies = [
+ "file-types",
  "hegeltest",
  "log",
  "network",
