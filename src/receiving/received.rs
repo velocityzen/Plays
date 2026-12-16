@@ -349,7 +349,10 @@ impl ReceivedCast {
             .unwrap_or((info.video_track, info.audio_track));
         let index = |kind: TrackKind, pick: Pick, default: Option<usize>| match pick {
             Pick::Default => Ok(default),
-            Pick::Off => Ok(None),
+            // Refused before it comes here (`Command::checked`): the
+            // decoder plays on what plays.
+            Pick::Off if kind == TrackKind::Video => Err("the picture can't be turned off".into()),
+            Pick::Off => Err("the sound can't be turned off".into()),
             Pick::Stream(index) => {
                 let index = index as usize;
                 info.tracks(kind)

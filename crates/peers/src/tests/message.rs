@@ -134,6 +134,36 @@ fn only_http_and_https_urls_are_played() {
 }
 
 #[test]
+fn the_picture_or_the_sound_turned_off_is_refused_saying_so() {
+    let load = |video, audio| {
+        Command::Load(Load {
+            video,
+            audio,
+            ..Load::new("http://h/a.mkv")
+        })
+    };
+    let tracks = |video, audio| Command::Tracks { video, audio };
+    for command in [load, tracks] {
+        for (video, audio, why) in [
+            (Pick::Off, Pick::Default, "the picture can't be turned off"),
+            (Pick::Stream(0), Pick::Off, "the sound can't be turned off"),
+            (Pick::Off, Pick::Off, "the picture can't be turned off"),
+        ] {
+            assert_eq!(command(video, audio).checked(), Err(why.to_owned()));
+        }
+        for (video, audio) in [
+            (Pick::Default, Pick::Default),
+            (Pick::Stream(0), Pick::Stream(1)),
+        ] {
+            assert!(
+                command(video, audio).checked().is_ok(),
+                "{video:?} {audio:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn numbers_out_of_their_range_are_refused() {
     let load = |change: fn(&mut Load)| {
         let mut load = Load::new("http://h/f.mkv");

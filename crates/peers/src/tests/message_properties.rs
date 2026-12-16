@@ -40,6 +40,15 @@ pub(crate) fn url(tc: &TestCase) -> String {
     format!("{scheme}{rest}")
 }
 
+/// A pick a receiver can act on: never off.
+fn played(tc: &TestCase) -> Pick {
+    if tc.draw(gs::booleans()) {
+        Pick::Default
+    } else {
+        Pick::Stream(tc.draw(gs::integers::<u32>()))
+    }
+}
+
 fn pick(tc: &TestCase) -> Pick {
     match tc.draw(gs::integers::<u8>().max_value(2)) {
         0 => Pick::Default,
@@ -146,7 +155,7 @@ fn taken(tc: &TestCase) -> Command {
         deblock: name(tc),
         ..changes(tc, false)
     };
-    match tc.draw(gs::integers::<u8>().max_value(4)) {
+    match tc.draw(gs::integers::<u8>().max_value(5)) {
         0 | 1 => Command::Load(Load {
             url: web_url(tc),
             title: title(tc),
@@ -154,8 +163,8 @@ fn taken(tc: &TestCase) -> Command {
             autoplay: tc.draw(gs::booleans()),
             volume: number(tc, 0.0, 1.0, false) as f32,
             muted: tc.draw(gs::booleans()),
-            video: pick(tc),
-            audio: pick(tc),
+            video: played(tc),
+            audio: played(tc),
             subtitles: subtitles(tc),
             changes: changes(tc),
         }),
@@ -163,8 +172,15 @@ fn taken(tc: &TestCase) -> Command {
             subtitles: subtitles(tc),
         },
         3 => Command::Changes(changes(tc)),
+        4 => Command::Tracks {
+            video: played(tc),
+            audio: played(tc),
+        },
         _ => match command(tc, false) {
-            Command::Load(_) | Command::Subtitles { .. } | Command::Changes(_) => Command::Play,
+            Command::Load(_)
+            | Command::Subtitles { .. }
+            | Command::Changes(_)
+            | Command::Tracks { .. } => Command::Play,
             command => command,
         },
     }
@@ -339,8 +355,10 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             && named(&changes.tone_curve)
             && named(&changes.deblock)
     };
+    let on = |video: Pick, audio: Pick| video != Pick::Off && audio != Pick::Off;
     match &checked {
         Command::Load(load) => {
+            assert!(on(load.video, load.audio), "{load:?}");
             assert!(web(&load.url), "{}", load.url);
             assert!(load.start.is_finite() && load.start >= 0.0);
             assert!((0.0..=1.0).contains(&load.volume));
@@ -359,6 +377,10 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
         Command::Seek { time } => assert!(time.is_finite() && *time >= 0.0),
         Command::Volume { volume, .. } => assert!((0.0..=1.0).contains(volume)),
         Command::Changes(changes) => assert!(changes_hold(changes)),
+        Command::Tracks { video, audio } => {
+            assert!(on(*video, *audio));
+            assert_eq!(checked, command);
+        }
         _ => assert_eq!(checked, command),
     }
 }

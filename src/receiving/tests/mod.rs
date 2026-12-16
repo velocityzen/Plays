@@ -693,15 +693,19 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
     let sender = std::sync::Arc::new(sender);
-    let load = load_of("clip-subs.mkv");
+    let load = load_of("clip-languages.mkv");
     ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
     let (_, block) = received(&mut cx);
-    let (subtitle, audio) = block.read_with(&cx, |block, _| {
+    let (subtitle, audio, other) = block.read_with(&cx, |block, _| {
         let info = block.player().info().unwrap();
         let subtitle = info.tracks(TrackKind::Subtitle).next().unwrap().index;
-        (subtitle, info.audio_track)
+        let audio = info.audio_track.unwrap();
+        let other = (info.tracks(TrackKind::Audio))
+            .find(|track| track.index != audio)
+            .unwrap()
+            .index;
+        (subtitle, Some(audio), other)
     });
-    assert!(audio.is_some());
 
     let curve = crate::media::hdr::ToneCurve::ALL[1];
     let changes = peers::Changes {
@@ -719,7 +723,10 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         deblock: "strong".into(),
     };
     ask(&mut cx, &sender, move |s| s.set_changes(&changes)).unwrap();
-    ask(&mut cx, &sender, |s| s.set_tracks(Pick::Default, Pick::Off)).unwrap();
+    ask(&mut cx, &sender, move |s| {
+        s.set_tracks(Pick::Default, Pick::Stream(other as u32))
+    })
+    .unwrap();
     let shown = Subtitles::Stream {
         index: subtitle as u32,
         forced: true,
@@ -739,7 +746,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         assert!(block.deinterlaces());
         assert_eq!(block.deblocking(), Deblocking::Strong);
         let info = block.player().info().unwrap();
-        assert_eq!(info.audio_track, None);
+        assert_eq!(info.audio_track, Some(other));
         assert_eq!(info.subtitle_track, Some(subtitle));
         assert!(block.shows_forced_alone());
     });
@@ -767,9 +774,16 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
 
     // A stream it hasn't is refused, and nothing changes.
     let refused = ask(&mut cx, &sender, |s| {
-        s.set_tracks(Pick::Stream(99), Pick::Off)
+        s.set_tracks(Pick::Stream(99), Pick::Default)
     });
     assert!(refused.is_err());
+    let audio_now = block.read_with(&cx, |block, _| block.player().info().unwrap().audio_track);
+    assert_eq!(audio_now, audio);
+
+    // No sound is refused, saying why, and the sound plays on.
+    let refused = ask(&mut cx, &sender, |s| s.set_tracks(Pick::Default, Pick::Off));
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("the sound can't be turned off"), "{why}");
     let audio_now = block.read_with(&cx, |block, _| block.player().info().unwrap().audio_track);
     assert_eq!(audio_now, audio);
 }

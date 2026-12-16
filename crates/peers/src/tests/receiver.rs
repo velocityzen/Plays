@@ -102,7 +102,7 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
     assert_eq!(sender.status().unwrap().position, 42.0);
     sender.play().unwrap();
     sender.set_volume(0.5, true).unwrap();
-    sender.set_tracks(Pick::Off, Pick::Stream(1)).unwrap();
+    sender.set_tracks(Pick::Default, Pick::Stream(1)).unwrap();
     sender.set_subtitles(None).unwrap();
     let changes = Changes {
         audio_delay: 0.2,
@@ -127,7 +127,7 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
                 muted: true
             },
             Command::Tracks {
-                video: Pick::Off,
+                video: Pick::Default,
                 audio: Pick::Stream(1)
             },
             Command::Subtitles { subtitles: None },

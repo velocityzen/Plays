@@ -38,7 +38,8 @@ pub enum Pick {
     /// The one the media marks to play, as the receiver picks it.
     #[default]
     Default,
-    /// None.
+    /// None. A receiver refuses it (`Command::checked`): it plays the
+    /// picture and the sound while there are any.
     Off,
     /// This one, by its index in the media.
     Stream(u32),
@@ -217,8 +218,8 @@ pub enum Command {
 
 impl Command {
     /// It, as a receiver acts on it, else why not: URLs only of `http` and
-    /// `https`, numbers finite and in their ranges, and titles and names
-    /// cut short.
+    /// `https`, numbers finite and in their ranges, the picture and the
+    /// sound never off, and titles and names cut short.
     pub fn checked(self) -> Result<Self, String> {
         match self {
             Self::Load(load) => checked_load(load).map(Self::Load),
@@ -235,11 +236,11 @@ impl Command {
                 Ok(Self::Subtitles { subtitles })
             }
             Self::Changes(changes) => checked_changes(changes).map(Self::Changes),
-            command @ (Self::Play
-            | Self::Pause
-            | Self::Tracks { .. }
-            | Self::Status
-            | Self::Stop) => Ok(command),
+            Self::Tracks { video, audio } => {
+                played_checked(video, audio)?;
+                Ok(Self::Tracks { video, audio })
+            }
+            command @ (Self::Play | Self::Pause | Self::Status | Self::Stop) => Ok(command),
         }
     }
 }
@@ -249,9 +250,21 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
     at_or_past_start(load.start, "a start")?;
     volume_checked(load.volume)?;
     subtitles_checked(load.subtitles.as_ref())?;
+    played_checked(load.video, load.audio)?;
     load.title = shown(&load.title, MOST_TITLE);
     load.changes = checked_changes(load.changes)?;
     Ok(load)
+}
+
+/// Whether a receiver can play the picture and the sound as `video` and
+/// `audio` pick them: neither off, as a receiver can't turn them off.
+fn played_checked(video: Pick, audio: Pick) -> Result<(), String> {
+    for (pick, what) in [(video, "the picture"), (audio, "the sound")] {
+        if pick == Pick::Off {
+            return Err(format!("{what} can't be turned off"));
+        }
+    }
+    Ok(())
 }
 
 fn checked_changes(changes: Changes) -> Result<Changes, String> {

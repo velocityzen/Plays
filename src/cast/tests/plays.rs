@@ -339,7 +339,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
     let first = server.casts().remove(0).url();
     fake.wait_until(|played| played.loaded.is_some());
 
-    link.reload(Pick::Stream(0), Pick::Off);
+    link.reload(Pick::Stream(0), Pick::Stream(1));
     let delayed = Changes {
         audio_delay: 0.25,
         subtitle_delay: -1.0,
@@ -367,7 +367,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
             [
                 peers::Command::Tracks {
                     video: peers::Pick::Stream(0),
-                    audio: peers::Pick::Off
+                    audio: peers::Pick::Stream(1)
                 },
                 peers::Command::Changes(changes),
                 peers::Command::Subtitles {
