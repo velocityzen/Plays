@@ -485,7 +485,7 @@ fn read_demuxed(
 /// Every cue of the TTML file at `path`, which FFmpeg can't read: read
 /// whole by the `subtitles` crate, timed from zero.
 fn read_ttml(path: &Path) -> Result<Vec<Cue>, Error> {
-    let bytes = std::fs::read(path)
+    let bytes = subtitles::file::read(path)
         .map_err(|err| Error::Source(format!("can't read {}: {err}", path.display())))?;
     let document = ttml::Document::read(&bytes)
         .ok_or_else(|| Error::Unsupported(format!("{} isn't TTML", path.display())))?;
@@ -502,7 +502,7 @@ fn read_ttml(path: &Path) -> Result<Vec<Cue>, Error> {
 /// from zero, its text in `encoding` where it isn't UTF-8 and has no byte
 /// order mark.
 fn read_webvtt(path: &Path, encoding: Option<&str>) -> Result<Vec<Cue>, Error> {
-    let bytes = std::fs::read(path)
+    let bytes = subtitles::file::read(path)
         .map_err(|err| Error::Source(format!("can't read {}: {err}", path.display())))?;
     let text = SubtitleText::told(encoding).file(&bytes);
     let file = webvtt::File::read(&text)

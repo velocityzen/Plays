@@ -34,6 +34,7 @@ pub mod captions;
 mod css;
 mod cue;
 pub mod demuxed;
+pub mod file;
 pub mod moov;
 pub mod mov_text;
 pub mod mp4;

@@ -179,6 +179,34 @@ fn cues_in((path, stream): (std::path::PathBuf, usize), class: Option<&str>) -> 
     .unwrap()
 }
 
+/// A TTML file longer than subtitle files are isn't read for a cast,
+/// said why.
+#[test]
+fn a_ttml_file_longer_than_subtitles_are_isnt_read() {
+    let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>\
+                <p begin=\"1s\" end=\"2s\">Hi</p></div></body></tt>";
+    let path = written("ttml-too-long", "long.ttml", ttml);
+    assert_eq!(cues_of(path.clone()).len(), 1, "one no longer is read");
+    // Written no further, as a file of nothing but its length.
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(subtitles::file::MAX_BYTES + 1).unwrap();
+    drop(file);
+    let subtitles = SubtitleSource::File {
+        path: path.clone(),
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let media = Source::File(std::path::PathBuf::from("unused.mp4"));
+    let stop = Arc::new(AtomicBool::new(false));
+    let refused = read(&subtitles, &media, stop, false, None).unwrap_err();
+    assert!(
+        matches!(&refused, Error::Source(why) if why.ends_with("it's longer than 64 MB")),
+        "{refused:?}"
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn a_text_files_line_of_no_length_is_cast_as_nothing_a_matroska_blocks_a_while() {
     let srt = "1\n00:00:01,000 --> 00:00:01,000\nNothing\n\n\

@@ -766,6 +766,46 @@ fn a_ttml_file_is_a_track_in_the_language_it_says_playing_its_cues() {
     assert!(opened.is_err());
 }
 
+/// A long TTML file's language is found from its start alone, and one
+/// longer than subtitle files are is listed, but not read, said why.
+#[test]
+fn a_long_ttml_files_language_is_found_from_its_start_and_one_too_long_isnt_read() {
+    let ttml = |language: &str, cues: usize| {
+        let cues: String = (1..=cues)
+            .map(|at| format!("<p begin='{at}s' end='{at}.5s'>Hallo</p>"))
+            .collect();
+        format!(
+            "<tt xmlns='http://www.w3.org/ns/ttml' xml:lang='{language}'><body>{cues}</body></tt>"
+        )
+    };
+    let long = ttml("de", 4096);
+    assert!(long.len() as u64 > subtitles::file::START_BYTES);
+    let folder = folder_of(
+        "ttml-long",
+        &[
+            ("Movie.mkv", ""),
+            ("Movie.ttml", &long),
+            ("Movie.fr.ttml", &ttml("fr", 1)),
+        ],
+    );
+    // Written no further, as a file of nothing but its length.
+    let too_long = folder.join("Movie.fr.ttml");
+    let file = fs::OpenOptions::new().write(true).open(&too_long).unwrap();
+    file.set_len(subtitles::file::MAX_BYTES + 1).unwrap();
+    drop(file);
+    let mut languages: Vec<_> = tracks(&folder.join("Movie.mkv"))
+        .into_iter()
+        .map(|track| track.language)
+        .collect();
+    languages.sort();
+    assert_eq!(languages, [Some("de".to_owned()), Some("fr".to_owned())]);
+    let video = Video::default();
+    assert_eq!(played(&folder.join("Movie.ttml"), 0, &video).len(), 4096);
+    let opened = SubtitleFile::open((&too_long, 0), 0, &video, &AtomicBool::new(false));
+    let refused = format!("{:#}", opened.err().expect("refused"));
+    assert!(refused.contains("it's longer than 64 MB"), "{refused}");
+}
+
 #[test]
 fn a_webvtt_file_is_read_whole_its_blocks_ending_at_arrows_too() {
     // No blank lines between its cues: one cue to FFmpeg, the others'

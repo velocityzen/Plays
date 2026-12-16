@@ -339,7 +339,9 @@ impl Found {
         #[cfg(test)]
         slow::held(&slow::HELD, &self.path);
         if ttml::is_named(&self.path) {
-            let bytes = fs::read(&self.path).context("reading it")?;
+            // Its start alone, as its language is on its root: as the
+            // video opens, so are the files beside it.
+            let bytes = subtitles::file::start(&self.path).context("reading it")?;
             let language = ttml::Document::language(&bytes).context("it isn't TTML")?;
             return Ok(vec![self.named(Track::ttml(language))]);
         }
@@ -549,7 +551,7 @@ impl SubtitleFile {
 
     /// A TTML file, read whole by the `subtitles` crate, as FFmpeg can't.
     fn ttml(path: &Path) -> Result<Self> {
-        let bytes = fs::read(path).context("reading it")?;
+        let bytes = subtitles::file::read(path).context("reading it")?;
         let document = ttml::Document::read(&bytes).context("it isn't TTML")?;
         let cues = document
             .cues
@@ -575,7 +577,7 @@ impl SubtitleFile {
     /// `encoding`, an iconv name, where it isn't UTF-8 and has no byte
     /// order mark.
     fn webvtt(path: &Path, encoding: Option<&str>) -> Result<Self> {
-        let bytes = fs::read(path).context("reading it")?;
+        let bytes = subtitles::file::read(path).context("reading it")?;
         let text = SubtitleText::told(encoding).file(&bytes);
         let file = webvtt::File::read(&text).context("it isn't WebVTT")?;
         let cues = file
