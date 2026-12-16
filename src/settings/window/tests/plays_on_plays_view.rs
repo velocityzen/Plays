@@ -6,6 +6,7 @@ use peers::{Capabilities, Codec};
 use super::*;
 use crate::cast::fake::FakeTarget;
 use crate::cast::plays::PlaysTarget;
+use crate::cast::spawner::Spawner;
 use crate::cast::{Looker, PlaysPairings, Shows, Target};
 use crate::files::Folder;
 use crate::settings::Save;
@@ -163,6 +164,33 @@ fn it_is_drawn_again_as_what_receiving_keeps_changes(cx: &mut TestAppContext) {
     assert!(told.get() > 0, "not drawn again");
 }
 
+/// As what pairing with other Plays left changes by itself, as when
+/// another Plays forgets this one, the pane is drawn again.
+#[gpui::test]
+fn it_is_drawn_again_as_another_plays_forgets_this_one(cx: &mut TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (_, mut settings) = pane(cx);
+    let fake = Fake::start();
+    let pairings = Arc::new(PlaysPairings::load(&Folder::default(), None));
+    let den = fake.receiver().id().to_owned();
+    pairings.keep(&den, "Den", &paired_with(&fake));
+    settings.update(|_, cx| cx.set_global(AppPlaysPairings(Arc::clone(&pairings))));
+    let view = settings.update(|window, _| window.root::<SettingsView>().flatten().unwrap());
+    let told = Rc::new(Cell::new(0));
+    let _counted = settings.update(|_, cx| {
+        let told = told.clone();
+        cx.observe(&view, move |_, _| told.set(told.get() + 1))
+    });
+    settings.run_until_parked();
+    told.set(0);
+    settings.update(|_, cx| plays::forgotten_by(&den, cx));
+    settings.run_until_parked();
+    assert!(pairings.paired(&den).is_none());
+    assert!(told.get() > 0, "not drawn again");
+}
+
 #[gpui::test]
 fn other_plays_found_show_what_they_can_do_and_those_gone_go(cx: &mut TestAppContext) {
     let (_, mut settings) = pane(cx);
@@ -189,12 +217,21 @@ fn other_plays_found_show_what_they_can_do_and_those_gone_go(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn a_plays_paired_with_is_forgotten_and_asks_for_its_pin_again(cx: &mut TestAppContext) {
+fn a_plays_paired_with_is_forgotten_there_too_and_asks_for_its_pin_again(cx: &mut TestAppContext) {
     let (_, mut settings) = pane(cx);
     let fake = Fake::start();
-    let pairings = settings.update(|_, cx| Arc::clone(&cx.global::<AppPlaysPairings>().0));
+    // The other Plays told on this thread, at once.
+    let pairings = PlaysPairings::load(&Folder::default(), None).deleting_by(Spawner::Here);
+    let pairings = Arc::new(pairings);
+    settings.update(|_, cx| cx.set_global(AppPlaysPairings(Arc::clone(&pairings))));
     let id = fake.receiver().id().to_owned();
     pairings.keep(&id, "Den", &paired_with(&fake));
+    let this = fake.played().paired[0].id.clone();
+    let found = PlaysTarget::with(
+        vec![fake.peer("Den", Capabilities::default())],
+        Arc::clone(&pairings),
+    );
+    settings.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(found)])));
     settings.update(|window, _| window.refresh());
     settings.run_until_parked();
     assert!(shows(&mut settings, "forget-plays-Den"));
@@ -202,6 +239,13 @@ fn a_plays_paired_with_is_forgotten_and_asks_for_its_pin_again(cx: &mut TestAppC
     testing::scroll_to(&mut settings, "forget-plays-Den");
     click(&mut settings, "forget-plays-Den");
     assert!(pairings.paired(&id).is_none(), "it asks for its PIN again");
+    assert!(
+        fake.receiver().paired().is_empty(),
+        "forgot this one there too"
+    );
+    let played = fake.wait_until(|played| !played.forgotten.is_empty());
+    assert_eq!(played.forgotten, [this]);
+    drop(played);
     let target = PlaysTarget::with(vec![fake.peer("Den", Capabilities::default())], pairings);
     let device = target.devices().remove(0);
     assert!(matches!(

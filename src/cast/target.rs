@@ -168,6 +168,9 @@ pub enum Error {
     /// it may be something else posing as it: not played on till the user
     /// trusts it (`Target::trust`).
     Changed,
+    /// Another Plays forgot this one as it cast there: it pairs with the
+    /// PIN shown again to cast to it.
+    Forgotten,
     /// It refused, or said something unexpected.
     Failed(String),
 }
@@ -185,6 +188,7 @@ impl fmt::Display for Error {
             Self::Changed => {
                 f.write_str("it shows another certificate than when Plays last played on it")
             }
+            Self::Forgotten => f.write_str("it forgot this Plays"),
             Self::Failed(why) => f.write_str(why),
         }
     }

@@ -25,6 +25,9 @@ pub struct Played {
     pub asked_by: Option<String>,
     /// The senders that paired, in order.
     pub paired: Vec<Controller>,
+    /// The ids of the senders that asked to be forgotten, and were, in
+    /// order.
+    pub forgotten: Vec<String>,
     /// The names of the senders that connected, in order.
     pub senders: Vec<String>,
     /// How many are connected now.
@@ -42,6 +45,7 @@ impl Default for Played {
             pin: None,
             asked_by: None,
             paired: Vec::new(),
+            forgotten: Vec::new(),
             senders: Vec::new(),
             connected: 0,
             loaded: None,
@@ -176,6 +180,10 @@ fn hear(mut incoming: Heard<Incoming>, played: &Arc<Watched<Played>>, tells: &Mu
                 }
                 Incoming::Paired { sender, .. } => {
                     now.paired.push(sender);
+                    continue;
+                }
+                Incoming::Forgot { sender } => {
+                    now.forgotten.push(sender);
                     continue;
                 }
                 Incoming::Connected(connection) => {

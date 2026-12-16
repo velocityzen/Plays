@@ -254,7 +254,7 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
 /// What a receiver says.
 pub(crate) fn said(tc: &TestCase) -> Said {
     let re = tc.draw(gs::integers::<u64>());
-    match tc.draw(gs::integers::<u8>().max_value(6)) {
+    match tc.draw(gs::integers::<u8>().max_value(7)) {
         0 => Said::Done { re },
         1 => Said::Status {
             re,
@@ -276,6 +276,7 @@ pub(crate) fn said(tc: &TestCase) -> Said {
         3 => Said::Ended,
         4 => Said::Stopped,
         5 => Said::Replaced,
+        6 => Said::Forgot,
         _ => Said::Failed {
             why: tc.draw(gs::text().max_size(40)),
         },

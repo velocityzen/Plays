@@ -299,6 +299,13 @@ impl Block {
                 self.send_run(trust_and_cast(&device), cx);
                 return false;
             }
+            Phase::Over(Error::Forgotten) => {
+                let id = cast.link.device().id.clone();
+                self.end_cast(cx);
+                crate::cast::plays::forgotten_by(&id, cx);
+                self.note(format!("{name} forgot this Plays"), cx);
+                return false;
+            }
             Phase::Over(err) => {
                 let note = match err {
                     Error::Gone if cast.on => format!("{name} went away"),

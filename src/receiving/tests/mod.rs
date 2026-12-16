@@ -431,14 +431,43 @@ fn a_sender_paired_is_listed_by_the_name_it_asked_by_till_it_connects(cx: &mut T
 }
 
 #[gpui::test]
-fn a_sender_forgotten_is_let_go_of_and_pairs_again_with_a_pin(cx: &mut TestAppContext) {
+fn a_sender_that_asks_to_be_forgotten_is_and_pairs_again_with_a_pin(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let at = at(&mut cx);
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
+    let pin = pin_shown(&mut cx);
+    let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
+    let den = vec![(paired.id.clone(), "Den".to_owned())];
+    wait_until(&mut cx, |cx| cx.update(|cx| Receiving::senders(cx)) == den);
+
+    let kept = paired.clone();
+    meanwhile(&mut cx, move || peers::forget(&[at], &kept)).unwrap();
+    let again = meanwhile(&mut cx, move || {
+        Sender::connect(&[at], &paired, "Den", "1.0")
+    });
+    assert!(again.is_err(), "not as it was paired");
+
+    // Told it was forgotten before it's told of the pairing after.
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
+    let pin = pin_shown(&mut cx);
+    assert!(cx.update(|_, cx| Receiving::senders(cx)).is_empty());
+    assert!(cx.update(|_, cx| Receiving::paired(cx)).is_empty());
+    let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
+    meanwhile(&mut cx, move || {
+        Sender::connect(&[at], &paired, "Den", "1.0")
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+fn a_sender_forgotten_is_told_let_go_of_and_pairs_again_with_a_pin(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let at = at(&mut cx);
     let pairing = meanwhile(&mut cx, move || peers::pair(&[at], "Den")).unwrap();
     let pin = pin_shown(&mut cx);
     let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
     let kept = paired.clone();
-    let (sender, _events) =
+    let (sender, events) =
         meanwhile(&mut cx, move || Sender::connect(&[at], &kept, "Den", "1.0")).unwrap();
     let den = vec![(paired.id.clone(), "Den".to_owned())];
     wait_until(&mut cx, |cx| cx.update(|cx| Receiving::senders(cx)) == den);
@@ -447,6 +476,8 @@ fn a_sender_forgotten_is_let_go_of_and_pairs_again_with_a_pin(cx: &mut TestAppCo
     cx.update(|_, cx| Receiving::forget_sender(&id, cx));
     assert!(cx.update(|_, cx| Receiving::senders(cx)).is_empty());
     assert!(cx.update(|_, cx| Receiving::paired(cx)).is_empty());
+    let (told, _) = next_event(&mut cx, events);
+    assert_eq!(told, Event::Forgotten, "told");
     assert!(
         meanwhile(&mut cx, move || sender.status()).is_err(),
         "let go of"

@@ -10,16 +10,19 @@
 //! into its profile, which says what it decodes on its hardware and what
 //! HDR its screen shows, for the block to say what it does in software.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use futures::channel::mpsc::Receiver;
+use gpui::App;
 use peers::{Browser, Capabilities, Codec, Event, Peer, Sender};
 use stream_server::{Hdr, Pick, Profile, VideoCodec};
 use subtitles::captions::Kind;
 
+use super::Casting;
 use super::computer;
 use super::link::Changes;
-use super::plays_pairings::PlaysPairings;
+use super::plays_pairings::{AppPlaysPairings, PlaysPairings};
 use super::session::{Core, Remote};
 use super::target::{
     Device, Error, Load, Pairing, Played, PlayedSubtitles, Protocol, Session, Shows, State, Status,
@@ -28,6 +31,39 @@ use super::target::{
 
 /// The version of Plays this is, as others are told.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Forget the Plays `id`, which asks for its PIN again to be cast to. Off
+/// the UI thread, where it's found, ask it to forget this one too, proven
+/// as this Plays: whatever it answers, or if it can't be reached, it's
+/// forgotten here.
+pub fn forget(id: &str, cx: &mut App) {
+    let found: Vec<SocketAddr> = Casting::devices(cx)
+        .iter()
+        .filter(|device| device.kind == Protocol::Plays && device.id == id)
+        .map(|device| device.address)
+        .collect();
+    if !cx.has_global::<AppPlaysPairings>() {
+        return;
+    }
+    // Through `global_mut`, so what shows the pairings shows them again.
+    let pairings = &cx.global_mut::<AppPlaysPairings>().0;
+    pairings.forget_telling(id, move |paired| {
+        if found.is_empty() {
+            return;
+        }
+        if let Err(err) = peers::forget(&found, &paired) {
+            log::info!("plays: a Plays forgotten here wasn't told: {err}");
+        }
+    });
+}
+
+/// The Plays `id` forgot this one, as it said while cast to: what pairing
+/// with it left goes, and it pairs with a PIN again.
+pub fn forgotten_by(id: &str, cx: &mut App) {
+    if cx.has_global::<AppPlaysPairings>() {
+        cx.global_mut::<AppPlaysPairings>().0.forget(id);
+    }
+}
 
 pub struct PlaysTarget {
     /// Looking for other Plays until dropped; tests have their fakes
@@ -265,6 +301,7 @@ impl Remote for Sender {
                 Some(Error::Unplayable)
             }
             Event::Gone => Some(Error::Gone),
+            Event::Forgotten => Some(Error::Forgotten),
         }
     }
 

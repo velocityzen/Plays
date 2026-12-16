@@ -21,7 +21,7 @@ use super::{
     subtitles_view,
 };
 use crate::api::socket::NotListening;
-use crate::cast::Casting;
+use crate::cast::{AppPlaysPairings, Casting};
 use crate::player_window::float_with_players;
 use crate::receiving::Receiving;
 use crate::screens;
@@ -80,7 +80,7 @@ pub struct SettingsView {
     /// Plays and receiving in Plays on Plays, and why Plays doesn't answer
     /// the command line; and what's found as what's typed in the search
     /// changes.
-    _shows: [Subscription; 4],
+    _shows: [Subscription; 5],
     /// Notes where the window is as it moves and is resized, and saves it
     /// once it closes.
     _place: [Subscription; 2],
@@ -193,6 +193,7 @@ impl SettingsView {
             _shows: [
                 cx.observe_global::<Casting>(|_, cx| cx.notify()),
                 cx.observe_global::<Receiving>(|_, cx| cx.notify()),
+                cx.observe_global::<AppPlaysPairings>(|_, cx| cx.notify()),
                 cx.observe_global::<NotListening>(|_, cx| cx.notify()),
                 searched,
             ],

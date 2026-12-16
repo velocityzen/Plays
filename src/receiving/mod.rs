@@ -228,6 +228,9 @@ impl Receiving {
                 kept.connected(&connection.sender, &connection.name);
                 ReceivedCast::start(connection, cx);
             }
+            Incoming::Forgot { sender } => {
+                cx.global_mut::<Self>().kept.forget(&sender);
+            }
         }
     }
 

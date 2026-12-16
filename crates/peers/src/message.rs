@@ -397,6 +397,9 @@ pub enum Event {
     Failed(String),
     /// The connection to it ended. The cast is over.
     Gone,
+    /// It forgot this Plays, which pairs with it again to cast to it. The
+    /// cast is over.
+    Forgotten,
 }
 
 impl Event {
@@ -414,11 +417,14 @@ pub(crate) struct Request<C> {
     pub command: C,
 }
 
-/// What a sender says first, of itself.
+/// What a sender says first, proven as the sender paired by pair-verify:
+/// who it is, to cast; or that it's to be forgotten, as it forgot the
+/// receiver.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub(crate) enum Opening {
     Hello { name: String, version: String },
+    Forget,
 }
 
 /// What a receiver says: an answer to a request, by its number, or what
@@ -426,13 +432,25 @@ pub(crate) enum Opening {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "said", rename_all = "snake_case")]
 pub(crate) enum Said {
-    Done { re: u64 },
-    Status { re: u64, status: Status },
-    Refused { re: u64, why: String },
+    Done {
+        re: u64,
+    },
+    Status {
+        re: u64,
+        status: Status,
+    },
+    Refused {
+        re: u64,
+        why: String,
+    },
     Ended,
     Stopped,
     Replaced,
-    Failed { why: String },
+    Failed {
+        why: String,
+    },
+    /// It forgot the sender: the connection ends.
+    Forgot,
 }
 
 impl Said {
@@ -440,7 +458,9 @@ impl Said {
     pub fn answers(&self) -> Option<u64> {
         match self {
             Self::Done { re } | Self::Status { re, .. } | Self::Refused { re, .. } => Some(*re),
-            Self::Ended | Self::Stopped | Self::Replaced | Self::Failed { .. } => None,
+            Self::Ended | Self::Stopped | Self::Replaced | Self::Failed { .. } | Self::Forgot => {
+                None
+            }
         }
     }
 }

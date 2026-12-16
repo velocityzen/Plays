@@ -36,7 +36,7 @@ use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
 
 /// How often the device is asked what it's doing.
-const STATUS_POLL: Duration = Duration::from_millis(500);
+pub(super) const STATUS_POLL: Duration = Duration::from_millis(500);
 
 /// The furthest a device is taken to be in its media, or to say it lasts,
 /// in seconds: a hundred years, past a live stream's time since 1970.

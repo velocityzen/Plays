@@ -65,6 +65,9 @@ pub enum Incoming {
     },
     /// A sender paired with connected.
     Connected(Connection),
+    /// A sender asked to be forgotten, proven as it, and was: let go of
+    /// what's kept of it. It pairs again with a PIN.
+    Forgot { sender: String },
 }
 
 impl fmt::Debug for Incoming {
@@ -78,6 +81,7 @@ impl fmt::Debug for Incoming {
                 .field("name", name)
                 .finish(),
             Self::Connected(connection) => f.debug_tuple("Connected").field(connection).finish(),
+            Self::Forgot { sender } => f.debug_struct("Forgot").field("sender", sender).finish(),
         }
     }
 }
@@ -112,14 +116,15 @@ pub struct Tells(Writer);
 
 impl Tells {
     /// Tell it `event`: whether it was told. `Event::Gone` isn't: it's
-    /// what the sender makes of the connection ending.
+    /// what the sender makes of the connection ending. Nor is
+    /// `Event::Forgotten`, which forgetting it tells (`Receiver::forget`).
     pub fn tell(&self, event: &Event) -> bool {
         let said = match event {
             Event::Ended => Said::Ended,
             Event::Stopped => Said::Stopped,
             Event::Replaced => Said::Replaced,
             Event::Failed(why) => Said::Failed { why: why.clone() },
-            Event::Gone => return false,
+            Event::Gone | Event::Forgotten => return false,
         };
         write_line(&mut *lock(&self.0), &said).is_ok()
     }
@@ -171,8 +176,9 @@ impl fmt::Debug for Asked {
 /// A connection open now.
 struct Live {
     stream: TcpStream,
-    /// The sender verified on it.
-    sender: Option<String>,
+    /// The sender verified on it, and what tells it what happens, once it
+    /// said who it is.
+    sender: Option<(String, Writer)>,
 }
 
 struct Shared {
@@ -257,16 +263,12 @@ impl Receiver {
         lock(&self.shared.accessory).paired().to_vec()
     }
 
-    /// Take the sender paired as `id` no more, and end its connections:
-    /// whether it was paired.
+    /// Take the sender paired as `id` no more, and end its connections,
+    /// telling it it's forgotten (`Event::Forgotten`) on each: whether it
+    /// was paired. One not connected hears it as it next connects
+    /// (`pairing::Error::Forgotten`).
     pub fn forget(&self, id: &str) -> bool {
-        let forgot = lock(&self.shared.accessory).forget(id);
-        for live in lock(&self.shared.connections).values() {
-            if live.sender.as_deref() == Some(id) {
-                let _ = live.stream.shutdown(Shutdown::Both);
-            }
-        }
-        forgot
+        self.shared.forget(id)
     }
 
     /// End the pairing that shows a PIN now, as the user turned it down:
@@ -466,6 +468,20 @@ impl Shared {
         }
     }
 
+    /// Take the sender paired as `id` no more, and end its connections,
+    /// telling it so on each: whether it was paired.
+    fn forget(&self, id: &str) -> bool {
+        let forgot = lock(&self.accessory).forget(id);
+        for live in lock(&self.connections).values() {
+            if let Some((_, writer)) = live.sender.as_ref().filter(|(sender, _)| sender == id) {
+                // Gone already, it hears nothing.
+                let _ = write_line(&mut *lock(writer), &Said::Forgot);
+                let _ = live.stream.shutdown(Shutdown::Both);
+            }
+        }
+        forgot
+    }
+
     /// Whether `sender` is paired with.
     fn knows(&self, sender: &str) -> bool {
         lock(&self.accessory)
@@ -498,12 +514,24 @@ fn sealed(
     let Some(line) = lines.next()? else {
         return Ok(());
     };
-    let (id, hello) = request(&line)?;
-    let Opening::Hello { name, version } =
-        hello.map_err(|why| Error::protocol(format!("a sender's first words: {why}")))?;
+    let (id, opening) = request(&line)?;
+    let opening =
+        opening.map_err(|why| Error::protocol(format!("a sender's first words: {why}")))?;
+    let (name, version) = match opening {
+        Opening::Hello { name, version } => (name, version),
+        // As pair-verify proved it's that sender, it alone asks. Its
+        // other connections end, as it forgot this one.
+        Opening::Forget => {
+            if shared.forget(&sender) {
+                shared.incoming.send(Incoming::Forgot { sender });
+            }
+            write_line(&mut *lock(&writer), &Said::Done { re: id })?;
+            return Ok(());
+        }
+    };
     // Forgotten as it verified, it's let go of here.
     if let Some(live) = lock(&shared.connections).get_mut(&number) {
-        live.sender = Some(sender.clone());
+        live.sender = Some((sender.clone(), Arc::clone(&writer)));
     }
     if !shared.knows(&sender) {
         return Ok(());

@@ -59,6 +59,36 @@ pub fn pair(addresses: &[SocketAddr], name: &str) -> Result<Pairing> {
     }
 }
 
+/// Ask the receiver at `addresses`, paired with as `paired`, to forget
+/// this Plays, proven as it by pair-verify as `connect` is: it pairs with a
+/// PIN again. One that forgot it already says so as it verifies
+/// (`pairing::Error::Forgotten`).
+pub fn forget(addresses: &[SocketAddr], paired: &Paired) -> Result<()> {
+    let (mut stream, _) = connect_first(addresses, CONNECT)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(ANSWER))?;
+    stream.set_write_timeout(Some(ANSWER))?;
+    let secret = verify(&mut stream, paired)?;
+    let keys = wire::keys(&secret);
+    let mut writer = Sealed::new(stream.try_clone()?, keys);
+    write_line(
+        &mut writer,
+        &Request {
+            id: 1,
+            command: Opening::Forget,
+        },
+    )?;
+    let mut lines = Lines::new(Sealed::new(stream, keys));
+    while let Some(line) = lines.next()? {
+        match heard(&line).map_err(Error::protocol)? {
+            Some(Said::Done { re: 1 }) => return Ok(()),
+            Some(Said::Refused { re: 1, why }) => return Err(Error::Refused(why)),
+            _ => {}
+        }
+    }
+    Err(Error::Ended)
+}
+
 /// Pairing with a receiver, which shows a PIN for it.
 pub struct Pairing {
     stream: TcpStream,
@@ -286,6 +316,7 @@ fn read(inner: &Inner, reading: Sealed<TcpStream>) {
             Said::Stopped => break Event::Stopped,
             Said::Replaced => break Event::Replaced,
             Said::Failed { why } => break Event::Failed(why),
+            Said::Forgot => break Event::Forgotten,
             Said::Done { .. } | Said::Status { .. } | Said::Refused { .. } => {}
         }
     };

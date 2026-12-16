@@ -163,7 +163,7 @@ fn take_name(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
 }
 
 /// The senders paired with, each with Forget, after which it pairs again
-/// with a PIN.
+/// with a PIN: one connected is told.
 fn senders(cx: &mut Context<SettingsView>) -> Vec<Row> {
     Receiving::senders(cx)
         .into_iter()
@@ -179,7 +179,7 @@ fn senders(cx: &mut Context<SettingsView>) -> Vec<Row> {
             );
             row(
                 name,
-                Some("Casts here; asks for a PIN again once forgotten".into()),
+                Some("Casts here; once forgotten, it's told, and asks for a PIN again".into()),
                 forget,
             )
         })
@@ -258,7 +258,7 @@ fn found(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> Vec<Row
 }
 
 /// The other Plays paired with, each with Forget, after which casting to
-/// it asks for its PIN again.
+/// it asks for its PIN again: one found is asked to forget this one too.
 fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
     let Some(pairings) = cx
         .try_global::<AppPlaysPairings>()
@@ -271,18 +271,13 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
         .into_iter()
         .map(|(id, name)| {
             let tag = format!("forget-plays-{name}");
-            let pairings = Arc::clone(&pairings);
             let forget = div().debug_selector(move || tag).child(
-                Button::new(SharedString::from(format!("forget-plays-{id}")), "Forget").on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        pairings.forget(&id);
-                        cx.notify();
-                    }),
-                ),
+                Button::new(SharedString::from(format!("forget-plays-{id}")), "Forget")
+                    .on_click(cx.listener(move |_, _, _, cx| plays::forget(&id, cx))),
             );
             row(
                 name,
-                Some("Paired with; asks for its PIN again once forgotten".into()),
+                Some("Paired with; once forgotten, it forgets this Plays too, and asks for its PIN again".into()),
                 forget,
             )
         })

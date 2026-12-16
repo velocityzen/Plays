@@ -5,7 +5,8 @@ use peers::fake::{Fake, paired_with};
 use stream_server::{Server, Source};
 
 use super::*;
-use crate::cast::link::{Link, Phase, Request};
+use crate::cast::link::{Link, Phase, Request, STATUS_POLL};
+use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
 use crate::files::Folder;
 use crate::media::Orientation;
@@ -131,6 +132,82 @@ fn a_plays_that_forgot_this_computer_asks_for_a_pin_again() {
     let pairing = target.pair(&device).unwrap();
     pairing.finish(&fake.pin()).unwrap();
     assert!(target.connect(&device).is_ok());
+}
+
+/// Pairings kept while the test runs, told and let go of at once.
+fn pairings_here() -> Arc<PlaysPairings> {
+    Arc::new(PlaysPairings::load(&Folder::default(), None).deleting_by(Spawner::Here))
+}
+
+/// `pairings` as the app's, and `targets` what it casts with.
+fn app_with(cx: &mut TestAppContext, pairings: &Arc<PlaysPairings>, targets: Vec<Arc<dyn Target>>) {
+    cx.update(|cx| {
+        cx.set_global(Casting::local(targets));
+        cx.set_global(AppPlaysPairings(Arc::clone(pairings)));
+    });
+}
+
+#[gpui::test]
+fn a_plays_forgotten_here_is_asked_to_forget_this_one_too(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let pairings = pairings_here();
+    let (target, device) = found(&fake, Capabilities::default(), &pairings);
+    paired(&fake, &pairings);
+    let this = fake.played().paired[0].id.clone();
+    let target = Arc::new(target);
+    app_with(cx, &pairings, vec![target.clone()]);
+
+    cx.update(|cx| forget(&device.id, cx));
+    assert!(pairings.receivers().is_empty());
+    // Told at once, as here it's told on this thread.
+    assert!(fake.receiver().paired().is_empty());
+    let played = fake.wait_until(|played| !played.forgotten.is_empty());
+    assert_eq!(played.forgotten, [this]);
+    drop(played);
+    assert!(matches!(
+        target.connect(&device).map(drop),
+        Err(Error::NeedsPin)
+    ));
+}
+
+/// Not found, or gone, the other Plays isn't told, and it's forgotten
+/// here all the same.
+#[gpui::test]
+fn a_plays_forgotten_here_is_forgotten_whether_or_not_it_hears(cx: &mut TestAppContext) {
+    let unfound = Fake::start();
+    let gone = Fake::start();
+    let pairings = pairings_here();
+    paired(&unfound, &pairings);
+    let (target, device) = found(&gone, Capabilities::default(), &pairings);
+    pairings.keep(gone.receiver().id(), "Studio", &paired_with(&gone));
+    app_with(cx, &pairings, vec![Arc::new(target)]);
+    drop(gone);
+
+    cx.update(|cx| forget(unfound.receiver().id(), cx));
+    cx.update(|cx| forget(&device.id, cx));
+    assert!(pairings.receivers().is_empty());
+    assert!(unfound.played().forgotten.is_empty(), "told, not found");
+    assert_eq!(unfound.receiver().paired().len(), 1);
+}
+
+#[gpui::test]
+fn a_plays_that_forgets_this_one_as_it_casts_there_ends_the_cast(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let (link, _server) = casting(
+        cx,
+        &fake,
+        able(&[Codec::H264], &[]),
+        request(Source::File(fixture("clip.mp4"))),
+    );
+    fake.wait_until(|played| played.loaded.is_some());
+    let this = fake.played().paired[0].id.clone();
+    assert!(fake.receiver().forget(&this));
+    wait_until(cx, |cx| {
+        cx.executor().advance_clock(STATUS_POLL);
+        cx.run_until_parked();
+        !matches!(link.phase(), Phase::On { .. })
+    });
+    assert_eq!(link.phase(), Phase::Over(Error::Forgotten));
 }
 
 /// Another Plays answering at the address of one paired with, by its id,

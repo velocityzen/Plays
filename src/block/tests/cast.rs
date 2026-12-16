@@ -189,3 +189,64 @@ fn the_sound_playing_is_sent_but_a_files_the_media_has_none_of() {
     assert_eq!(pick(Some(&info(None)), TrackKind::Audio), Pick::Best);
     assert_eq!(pick(None, TrackKind::Audio), Pick::Best);
 }
+
+/// A Plays that forgets this one while cast to ends the cast, saying so,
+/// and what pairing with it left goes, so casting to it asks for its PIN.
+#[gpui::test]
+fn a_plays_that_forgets_this_one_ends_the_cast_and_its_pairing_goes(cx: &mut gpui::TestAppContext) {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use peers::Capabilities;
+    use peers::fake::{Fake, paired_with};
+
+    use crate::block::osd::Osd;
+    use crate::cast::plays::PlaysTarget;
+    use crate::cast::{AppPlaysPairings, Casting, PlaysPairings, Target};
+    use crate::files::Folder;
+    use crate::testing::{self, fixture};
+
+    let (window, mut cx) = testing::start(cx);
+    let fake = Fake::start();
+    let pairings = Arc::new(PlaysPairings::load(&Folder::default(), None));
+    let paired = paired_with(&fake);
+    pairings.keep(fake.receiver().id(), "Den", &paired);
+    let target = PlaysTarget::with(
+        vec![fake.peer("Den", Capabilities::default())],
+        Arc::clone(&pairings),
+    );
+    let den = target.devices().remove(0);
+    cx.update(|_, cx| {
+        cx.set_global(Casting::local(vec![Arc::new(target)]));
+        cx.set_global(AppPlaysPairings(Arc::clone(&pairings)));
+    });
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, cx| block.cast_to(Some(den.clone()), cx));
+    testing::wait_until(&mut cx, |cx| {
+        testing::tick(window, cx);
+        fake.played().loaded.is_some()
+    });
+
+    assert!(fake.receiver().forget(&paired.id));
+    testing::wait_until(&mut cx, |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        testing::tick(window, cx);
+        block.read_with(cx, |block, _| block.casting().is_none())
+    });
+    let noted = block.read_with(&cx, |block, _| {
+        block.osd().map(|(osd, _)| match osd {
+            Osd::Text(text) => text.to_string(),
+            Osd::Reel(_) => String::new(),
+        })
+    });
+    assert_eq!(noted.as_deref(), Some("Den forgot this Plays"));
+    assert!(pairings.receivers().is_empty());
+}

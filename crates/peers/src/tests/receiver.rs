@@ -5,9 +5,10 @@ use network::events;
 use pairing::{Setup, Verify};
 
 use super::*;
+use crate::Paired;
 use crate::fake::{Fake, paired_with};
 use crate::message::{Changes, Load, Pick, State, Subtitles};
-use crate::sender::{Sender, pair};
+use crate::sender::{Sender, forget, pair};
 use crate::wire::{Kind, MOST_LINE, expect, keys, write_frame};
 
 /// A connection to the receiver at `address` verified as `paired`,
@@ -357,19 +358,74 @@ fn only_so_many_connections_are_taken_at_once() {
 }
 
 #[test]
-fn a_sender_forgotten_is_let_go_of_and_refused() {
+fn a_sender_forgotten_is_told_let_go_of_and_refused() {
     let fake = Fake::start();
     let paired = paired_with(&fake);
     let (_sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1").unwrap();
     fake.wait_until(|played| played.connected == 1);
     assert!(fake.receiver().forget(&paired.id));
-    assert_eq!(events::wait(&mut heard), Some(Event::Gone));
+    assert_eq!(events::wait(&mut heard), Some(Event::Forgotten));
+    assert_eq!(events::wait(&mut heard), None, "the last");
     assert!(matches!(
         Sender::connect(&fake.addresses(), &paired, "Den", "1"),
         Err(Error::Pairing(pairing::Error::Forgotten(_)))
     ));
     assert!(!fake.receiver().forget(&paired.id));
     assert!(fake.receiver().paired().is_empty());
+}
+
+#[test]
+fn a_sender_asking_to_be_forgotten_is_and_its_casts_end() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    let (_sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1").unwrap();
+    fake.wait_until(|played| played.connected == 1);
+    forget(&fake.addresses(), &paired).unwrap();
+    // Forgotten before it says so, and the app told before it's told what
+    // comes after, as a pairing.
+    assert!(fake.receiver().paired().is_empty());
+    assert_eq!(events::wait(&mut heard), Some(Event::Forgotten));
+    let pairing = pair(&fake.addresses(), "Den").unwrap();
+    let played = fake.wait_until(|played| played.pin.is_some());
+    assert_eq!(played.forgotten, std::slice::from_ref(&paired.id));
+    drop(played);
+    drop(pairing);
+    assert!(matches!(
+        Sender::connect(&fake.addresses(), &paired, "Den", "1"),
+        Err(Error::Pairing(pairing::Error::Forgotten(_)))
+    ));
+
+    // Asked again, it says it forgot it already, as it verifies.
+    assert!(matches!(
+        forget(&fake.addresses(), &paired),
+        Err(Error::Pairing(pairing::Error::Forgotten(_)))
+    ));
+    assert_eq!(fake.played().forgotten.len(), 1);
+}
+
+#[test]
+fn a_sender_that_cant_prove_who_it_is_isnt_forgotten() {
+    let fake = Fake::start();
+    let paired = paired_with(&fake);
+    let other = paired_with(&fake);
+    for unproven in [
+        // Its id, another's key.
+        Paired {
+            secret: other.secret,
+            ..paired.clone()
+        },
+        // Another key, of no sender paired.
+        Paired {
+            secret: [9; 32],
+            ..paired.clone()
+        },
+    ] {
+        assert!(forget(&fake.addresses(), &unproven).is_err());
+    }
+    let kept: Vec<_> = fake.receiver().paired().into_iter().map(|c| c.id).collect();
+    assert_eq!(kept, [paired.id.clone(), other.id.clone()]);
+    assert!(fake.played().forgotten.is_empty());
+    assert!(Sender::connect(&fake.addresses(), &paired, "Den", "1").is_ok());
 }
 
 #[test]
@@ -470,7 +526,7 @@ fn a_request_the_app_lets_go_of_is_refused() {
                         drop(asked);
                     }
                 }
-                Incoming::PinDone | Incoming::Paired { .. } => {}
+                Incoming::PinDone | Incoming::Paired { .. } | Incoming::Forgot { .. } => {}
             }
             if let Some(pin) = pin.take() {
                 return Some(pin);

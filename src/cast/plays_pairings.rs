@@ -108,24 +108,7 @@ impl PlaysPairings {
     pub fn paired(&self, id: &str) -> Option<Paired> {
         // Not held while the keychain's asked.
         let receiver = self.kept.lock().receivers.get(id)?.clone();
-        if let Some(text) = &receiver.paired {
-            return from_text(text);
-        }
-        let key = receiver.key?;
-        let Some(keys) = &self.keys else {
-            log::info!(
-                "plays: {} was paired with in the keychain, not used here",
-                receiver.name
-            );
-            return None;
-        };
-        match keys.get(&key) {
-            Ok(text) => text.and_then(|text| from_text(&text)),
-            Err(err) => {
-                log::warn!("plays: can't read {}'s pairing: {err}", receiver.name);
-                None
-            }
-        }
+        read(&receiver, self.keys.as_ref())
     }
 
     /// Keep what pairing with the Plays `id`, called `name`, left: in the
@@ -168,17 +151,44 @@ impl PlaysPairings {
 
     /// Forget the Plays `id`, which then asks for a PIN again.
     pub fn forget(&self, id: &str) {
-        let removed = {
-            let mut kept = self.kept.lock();
-            let removed = kept.receivers.remove(id);
-            if removed.is_some() {
-                self.save(&kept);
-            }
-            removed
-        };
-        if let Some(key) = removed.and_then(|receiver| receiver.key) {
+        if let Some(key) = self.take(id).and_then(|receiver| receiver.key) {
             self.let_go_of(key);
         }
+    }
+
+    /// Forget the Plays `id`, as `forget` does, and give `tell` what
+    /// pairing with it left, to ask it to forget this one too: where the
+    /// spawner says, off the UI thread, as the keychain may ask the user
+    /// first. What the keychain kept is deleted once `tell` is done.
+    pub fn forget_telling(&self, id: &str, tell: impl FnOnce(Paired) + Send + 'static) {
+        let Some(receiver) = self.take(id) else {
+            return;
+        };
+        let keys = self.keys.clone();
+        let name = receiver.name.clone();
+        let telling = self.spawner.spawn("forget", &name, move || {
+            if let Some(paired) = read(&receiver, keys.as_ref()) {
+                tell(paired);
+            }
+            if let (Some(key), Some(keys)) = (&receiver.key, &keys)
+                && let Err(err) = keys.delete(key)
+            {
+                log::warn!("plays: can't delete a pairing from the keychain: {err}");
+            }
+        });
+        if let Err(err) = telling {
+            log::warn!("plays: can't ask {name} to forget this Plays: {err}");
+        }
+    }
+
+    /// What's kept of the Plays `id`, taken out of what's kept.
+    fn take(&self, id: &str) -> Option<Receiver> {
+        let mut kept = self.kept.lock();
+        let removed = kept.receivers.remove(id);
+        if removed.is_some() {
+            self.save(&kept);
+        }
+        removed
     }
 
     /// The Plays paired with, by name: id and name.
@@ -224,6 +234,29 @@ impl PlaysPairings {
             });
         if let Err(err) = result {
             log::warn!("could not save {}: {err}", path.display());
+        }
+    }
+}
+
+/// What pairing with `receiver` left, as the file or the keychain (`keys`)
+/// keeps it: none where neither can say.
+fn read(receiver: &Receiver, keys: Option<&Arc<dyn Keys>>) -> Option<Paired> {
+    if let Some(text) = &receiver.paired {
+        return from_text(text);
+    }
+    let key = receiver.key.as_ref()?;
+    let Some(keys) = keys else {
+        log::info!(
+            "plays: {} was paired with in the keychain, not used here",
+            receiver.name
+        );
+        return None;
+    };
+    match keys.get(key) {
+        Ok(text) => text.and_then(|text| from_text(&text)),
+        Err(err) => {
+            log::warn!("plays: can't read {}'s pairing: {err}", receiver.name);
+            None
         }
     }
 }

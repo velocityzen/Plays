@@ -93,6 +93,18 @@ fn each_command_has_its_own_words() {
         serde_json::to_value(Said::Ended).unwrap(),
         json!({"said": "ended"})
     );
+    assert_eq!(
+        serde_json::to_value(Said::Forgot).unwrap(),
+        json!({"said": "forgot"})
+    );
+    let forget = Request {
+        id: 1,
+        command: Opening::Forget,
+    };
+    assert_eq!(
+        serde_json::to_value(&forget).unwrap(),
+        json!({"id": 1, "do": "forget"})
+    );
 }
 
 #[test]
