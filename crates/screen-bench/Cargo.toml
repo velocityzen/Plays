@@ -15,7 +15,6 @@ clap = { workspace = true, features = ["derive"] }
 ffmpeg-next = { workspace = true }
 ffmpeg-safe = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 # The player launched, its window placed and captured, and input posted to
 # it as a person's is.
@@ -92,6 +91,8 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
     "SCShareableContent",
     "SCStream",
 ] }
+# Each run written as a line of JSON, and the lines read back.
+serde_json = { workspace = true }
 
 [build-dependencies]
 ffmpeg-link = { workspace = true }

@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::block::Block;
 use crate::player_window::PlayerWindowHandle;
+#[cfg(target_os = "macos")]
 use crate::settings::OverVideo;
 use crate::testing::{self, double_click, drag_from, find, fixture, hold_from, hover};
 use crate::ui::theme::layout::WINDOW_DRAG_HEIGHT;

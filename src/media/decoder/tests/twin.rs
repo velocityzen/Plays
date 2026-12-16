@@ -1,7 +1,9 @@
 use super::*;
 use crate::media::decoder::video::tests::video;
 use crate::media::decoder::video::{Threading, setup_of};
-use crate::testing::{fixture, until};
+use crate::testing::fixture;
+#[cfg(target_os = "macos")]
+use crate::testing::until;
 
 /// A twin decoding `clip`'s picture, with the player it decodes for and
 /// the clip's packets.
