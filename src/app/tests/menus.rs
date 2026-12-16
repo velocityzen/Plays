@@ -8,6 +8,9 @@ use crate::api::Invocation;
 use crate::audio::AudioEngine;
 use crate::block::Block;
 use crate::cast::fake::FakeTarget;
+use crate::media::Player;
+use crate::media::tests::held_open;
+use crate::media::tests::made::in_own_folder;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::all;
@@ -1991,7 +1994,8 @@ fn the_system_has_a_menu_bar_on_macos_alone() {
 }
 
 /// A window with two blocks playing clip.mp4, the first in front, each
-/// with what's due decoded, so what that says of its file has been told.
+/// knowing all its file holds, clip.srt beside it too, and with what's
+/// due decoded: so all they say of their file has been told.
 fn two_blocks(
     cx: &mut TestAppContext,
 ) -> (PlayerWindowHandle, VisualTestContext, [Entity<Block>; 2]) {
@@ -2007,6 +2011,9 @@ fn two_blocks(
     let Ok(blocks) = <[_; 2]>::try_from(blocks) else {
         panic!("two blocks");
     };
+    testing::wait_until(&mut cx, |cx| {
+        (blocks.iter()).all(|block| block.read_with(cx, |block, _| all_known(block.player())))
+    });
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.bring_block(blocks[0].entity_id(), cx)
@@ -2112,18 +2119,34 @@ fn looks(cx: &mut VisualTestContext) -> usize {
     cx.update(|_, cx| cx.default_global::<Looked>().0)
 }
 
-/// Whether the block in front in `window` knows what its file holds.
-fn known(window: PlayerWindowHandle, cx: &mut TestAppContext) -> bool {
-    let mut known = false;
-    window
-        .update(cx, |player_window, _, cx| {
-            player_window.with_active(cx, |block, _| known = block.player().is_known())
-        })
-        .unwrap();
-    known
+/// Whether `player` knows all its file holds: its streams, and the
+/// subtitle files beside it, looked for apart from what it decodes, and
+/// so maybe found after its first frames.
+fn all_known(player: &Player) -> bool {
+    player.is_known() && player.subtitles_settled()
 }
 
-/// `file` open in `window`, what it holds known.
+/// Whether the player of the block in front in `window` `is` so.
+fn front_is(
+    window: PlayerWindowHandle,
+    is: impl Fn(&Player) -> bool,
+    cx: &mut TestAppContext,
+) -> bool {
+    let mut so = false;
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.with_active(cx, |block, _| so = is(block.player()))
+        })
+        .unwrap();
+    so
+}
+
+/// Whether the block in front in `window` knows all its file holds.
+fn known(window: PlayerWindowHandle, cx: &mut TestAppContext) -> bool {
+    front_is(window, all_known, cx)
+}
+
+/// `file` open in `window`, all it holds known.
 fn open_known(window: PlayerWindowHandle, file: &str, cx: &mut VisualTestContext) {
     window
         .update(cx, |player_window, _, cx| {
@@ -2154,6 +2177,42 @@ fn the_menus_show_a_file_s_chapters_and_tracks_as_it_opens(cx: &mut TestAppConte
     assert_eq!(shown.chapters.len(), 3, "{:?}", shown.chapters);
     assert_eq!(shown.tracks[0].len(), 1, "its video");
     assert!(shown.pictured);
+}
+
+/// A subtitle file beside a file, found after the block shows it, as on a
+/// share slow to answer, is listed in the menus as soon as the block
+/// ticks, with no command. Till it's found, they look at nothing, however
+/// often the block ticks.
+#[gpui::test]
+fn the_menus_list_a_subtitle_file_found_beside_a_file_after_it_shows(cx: &mut TestAppContext) {
+    let srt = std::fs::read(testing::fixture("clip.srt")).unwrap();
+    let clip = in_own_folder(
+        &testing::fixture("clip.mp4"),
+        "menus-found-late",
+        &[("clip.srt", srt)],
+    );
+    let held = held_open(clip.with_file_name("clip.srt"));
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![clip], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| front_is(window, Player::is_known, cx));
+    testing::caught_up(&mut cx, testing::STEP);
+    held.wait_reached(1);
+    let subtitles = |cx: &mut VisualTestContext| menus_shown(cx).tracks[2].clone();
+    assert_eq!(subtitles(&mut cx), Vec::<String>::new(), "none found yet");
+    let looked = looks(&mut cx);
+    for _ in 0..3 {
+        testing::tick(window, &mut cx);
+    }
+    assert_eq!(looks(&mut cx), looked, "not while it's looked for");
+
+    held.open();
+    testing::wait_until(&mut cx, |cx| known(window, cx));
+    testing::tick(window, &mut cx);
+    assert_eq!(subtitles(&mut cx).len(), 1, "clip.srt");
 }
 
 /// A block playing into another chapter has Playback → Chapters check it

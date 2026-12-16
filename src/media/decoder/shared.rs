@@ -749,11 +749,11 @@ impl Shared {
         *self.info.lock() = Some(Arc::new(info));
     }
 
-    /// Change what the file holds, on a copy, as anyone may be reading it;
-    /// nothing until it is known.
+    /// Change what the file holds (`change_info`); nothing until it is
+    /// known.
     pub(super) fn update_info(&self, change: impl FnOnce(&mut MediaInfo)) {
         if let Some(info) = self.info.lock().as_mut() {
-            change(Arc::make_mut(info));
+            change_info(info, change);
         }
     }
 
@@ -777,7 +777,7 @@ impl Shared {
         for track in tracks.iter_mut() {
             track.index = self.number_track();
         }
-        Arc::make_mut(info).tracks.extend(tracks.iter().cloned());
+        change_info(info, |info| info.tracks.extend(tracks.iter().cloned()));
         true
     }
 
@@ -794,7 +794,7 @@ impl Shared {
         }
         let info = info.as_mut()?;
         if info.selected(kind) != index {
-            Arc::make_mut(info).select(kind, index);
+            change_info(info, |info| info.select(kind, index));
         } else if !subtitles || self.subtitles_settled() {
             return None;
         }
@@ -830,7 +830,7 @@ impl Shared {
         let info = info
             .as_mut()
             .filter(|info| info.subtitle_track.is_some() && info.forced_subtitles != alone)?;
-        Arc::make_mut(info).forced_subtitles = alone;
+        change_info(info, |info| info.forced_subtitles = alone);
         let slot = pick_slot(TrackKind::Subtitle);
         Some(self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1)
     }
@@ -853,7 +853,7 @@ impl Shared {
             return;
         }
         if let Some(info) = info.as_mut() {
-            Arc::make_mut(info).select(kind, index);
+            change_info(info, |info| info.select(kind, index));
         }
     }
 
@@ -866,9 +866,10 @@ impl Shared {
             return;
         }
         if let Some(info) = info.as_mut() {
-            let info = Arc::make_mut(info);
-            info.subtitle_track = index;
-            info.forced_subtitles = alone && index.is_some();
+            change_info(info, |info| {
+                info.subtitle_track = index;
+                info.forced_subtitles = alone && index.is_some();
+            });
         }
     }
 
@@ -1222,6 +1223,18 @@ impl Shared {
     #[cfg(all(test, target_os = "macos"))]
     pub fn set_alpha(&self) {
         self.update_info(|info| info.alpha = true);
+    }
+}
+
+/// Change what a file holds, `info`, on a copy, as anyone may be reading
+/// it: new info only if it changed. Said again as it was, by a decoder
+/// opened again or by what plays, it stays the info it was, so whoever
+/// holds that, as a block does to tell the menus, finds no change.
+fn change_info(info: &mut Arc<MediaInfo>, change: impl FnOnce(&mut MediaInfo)) {
+    let mut changed = MediaInfo::clone(info);
+    change(&mut changed);
+    if changed != **info {
+        *info = Arc::new(changed);
     }
 }
 

@@ -234,6 +234,46 @@ fn the_decode_thread_says_what_plays_once_it_has_done_the_last_pick() {
     assert_eq!(info.selected(TrackKind::Subtitle), Some(4));
 }
 
+/// What a file holds is new info only where it changes. Said again as it
+/// is, as a decoder opened again says its video, or the decode thread
+/// what plays, it stays the info it was, which whoever holds it finds no
+/// change in. Changed, it's new info, the old left as it was for whoever
+/// reads it.
+#[test]
+fn what_a_file_holds_is_new_info_only_where_it_changes() {
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo {
+        has_video: true,
+        video_track: Some(0),
+        ..MediaInfo::default()
+    });
+    let held = shared.info().unwrap();
+    let still = |shared: &Shared| Arc::ptr_eq(&held, &shared.info().unwrap());
+
+    shared.update_info(|info| {
+        info.video_track = Some(0);
+        info.hardware = None;
+        info.alpha = false;
+    });
+    assert!(still(&shared), "its video said again");
+    assert!(shared.add_tracks(&mut []));
+    assert!(still(&shared), "no files found beside it");
+    shared.played(TrackKind::Video, Some(0), 0);
+    shared.played_subtitles(None, false, 0);
+    assert!(still(&shared), "what plays said again");
+
+    shared.update_info(|info| info.alpha = true);
+    let changed = shared.info().unwrap();
+    assert!(!Arc::ptr_eq(&held, &changed) && changed.alpha);
+    assert!(!held.alpha, "the old as it was");
+    shared.played(TrackKind::Video, None, 0);
+    assert_eq!(shared.info().unwrap().video_track, None);
+    assert!(
+        !Arc::ptr_eq(&changed, &shared.info().unwrap()),
+        "what plays changed"
+    );
+}
+
 /// Forced events alone are picked for the subtitles showing, in turn with
 /// picks of them: what the decode thread says of an earlier pick doesn't
 /// hide a later one, and another track picked shows whole.

@@ -138,7 +138,7 @@ pub enum Command {
     Stop,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaInfo {
     pub duration: Option<f64>,
     /// A network stream without an end.
