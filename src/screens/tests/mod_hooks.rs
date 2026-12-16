@@ -1,6 +1,8 @@
 //! A test's hooks into screens: where it puts the mouse, and the screens
 //! it says were looked at.
 
+use std::collections::BTreeSet;
+
 use gpui::{App, Global, Pixels, Point};
 
 use super::{Connected, Hooks, Screen};
@@ -20,7 +22,11 @@ pub struct MouseAt(pub u32, pub Point<Pixels>);
 
 impl Global for MouseAt {}
 
-/// Take `screens` as the ones last looked at, as `watch` does.
+/// Take `screens` as the ones last looked at, none showing HDR, as `watch`
+/// does.
 pub fn remember(screens: Vec<Screen>, cx: &mut App) {
-    cx.set_global(Connected(screens));
+    cx.set_global(Connected {
+        screens,
+        hdr: BTreeSet::new(),
+    });
 }

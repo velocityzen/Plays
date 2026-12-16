@@ -311,6 +311,51 @@ fn it_says_what_it_can_do_and_says_it_again_as_its_screens_change(cx: &mut TestA
     assert_eq!(told[2].screen, Some((1920, 1080)));
 }
 
+/// A screen that turns HDR on or off, its size as it was, is said at once:
+/// what the system says as it notices is said again only where HDR
+/// changed, and nothing while it's off.
+#[gpui::test]
+fn it_says_its_hdr_again_as_a_screen_turns_it_on_or_off(cx: &mut TestAppContext) {
+    use std::collections::BTreeSet;
+    let (adverts, mut cx) = app(cx, false);
+    let shown = vec![screen(1, 3840., 2160.), screen(2, 1920., 1080.)];
+    cx.update(|_, cx| screens::hooks::remember(shown.clone(), cx));
+    turn(&mut cx, true);
+    assert!(adverts.told()[0].hdr.is_empty());
+    let noticed = |hdr: &[u32], cx: &mut VisualTestContext| {
+        let hdr: BTreeSet<u32> = hdr.iter().copied().collect();
+        cx.update(|_, cx| screens::seen(shown.clone(), hdr, cx));
+        cx.run_until_parked();
+    };
+
+    noticed(&[2], &mut cx);
+    let told = adverts.told();
+    assert_eq!(told.len(), 2);
+    assert_eq!(
+        told[1].hdr,
+        peers::Hdr::ALL.into(),
+        "the second screen shows it"
+    );
+    assert_eq!(told[1].screen, told[0].screen);
+    // Noticed as it was, or HDR on another screen: nothing new to say.
+    noticed(&[2], &mut cx);
+    noticed(&[1, 2], &mut cx);
+    assert_eq!(adverts.told().len(), 2);
+    noticed(&[], &mut cx);
+    let told = adverts.told();
+    assert_eq!(told.len(), 3);
+    assert!(told[2].hdr.is_empty(), "none shows it");
+
+    // Off, it says nothing as HDR turns on; on again, it says it.
+    turn(&mut cx, false);
+    noticed(&[1], &mut cx);
+    assert_eq!(adverts.told().len(), 3);
+    turn(&mut cx, true);
+    let told = adverts.told();
+    assert_eq!(told.len(), 4);
+    assert_eq!(told[3].hdr, peers::Hdr::ALL.into());
+}
+
 /// Opens the default output as six channels, and any other as two.
 fn open_any(
     _: &mut crate::media::AudioOutput,

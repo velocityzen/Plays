@@ -14,6 +14,7 @@
 //! when none is. A window's
 //! bounds are relative to its screen, as gpui opens and reports them.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::{
@@ -72,46 +73,75 @@ pub fn pixels(screen: &Screen) -> (u32, u32) {
     })
 }
 
-/// Whether `screen` shows HDR: as macOS says; never elsewhere, where Plays
-/// fits HDR to SDR.
-pub fn shows_hdr(screen: &Screen) -> bool {
-    os::shows_hdr(screen.id)
+/// Whether `screen` shows HDR, as last looked (`watch`): as macOS says;
+/// never elsewhere, where Plays fits HDR to SDR. Asked now where nothing
+/// watches the screens.
+pub fn shows_hdr(screen: &Screen, cx: &App) -> bool {
+    cx.try_global::<Connected>().map_or_else(
+        || os::shows_hdr(screen.id),
+        |connected| connected.hdr.contains(&screen.id),
+    )
 }
 
 /// The screens connected when last looked (`watch`), as asking for them is
 /// too slow on X11 (a few round trips to the X server for each, and their
 /// EDIDs) to do for every frame drawn, or as often as Black out looks
 /// where the mouse is.
-struct Connected(Vec<Screen>);
+struct Connected {
+    screens: Vec<Screen>,
+    /// The ids of those that show HDR.
+    hdr: BTreeSet<u32>,
+}
 impl Global for Connected {}
 
 /// The screens connected, as last looked (`watch`); looked at now where
 /// nothing watches them, as in tests.
 pub fn connected(cx: &App) -> Vec<Screen> {
     cx.try_global::<Connected>()
-        .map_or_else(|| list(cx), |connected| connected.0.clone())
+        .map_or_else(|| list(cx), |connected| connected.screens.clone())
 }
 
 /// Look at the screens now, and again whenever the system says they
 /// changed (on macOS AppKit, on X11 RandR, on Wayland the outputs), drawing
-/// the windows again when one comes, goes or moves.
+/// the windows again when one comes, goes, moves, or turns HDR on or off
+/// (macOS: an external screen's High Dynamic Range switch, an XDR
+/// screen's preset).
 pub fn watch(cx: &mut App) {
-    let now = list(cx);
-    cx.set_global(Connected(now));
+    let screens = list(cx);
+    let hdr = showing_hdr(&screens);
+    cx.set_global(Connected { screens, hdr });
     cx.on_displays_change(look).detach();
 }
 
-/// Look at the screens again, as they changed.
+/// Look at the screens again, as the system says they changed.
 fn look(cx: &mut App) {
-    let now = list(cx);
-    if cx.global::<Connected>().0 != now {
-        cx.set_global(Connected(now));
-        cx.refresh_windows();
-    }
+    let screens = list(cx);
+    let hdr = showing_hdr(&screens);
+    seen(screens, hdr, cx);
 }
 
-/// Run `then` whenever the screens connected change: one comes, goes or
-/// moves, as `watch` sees it.
+/// The ids of those of `screens` that show HDR, as the system says.
+fn showing_hdr(screens: &[Screen]) -> BTreeSet<u32> {
+    screens
+        .iter()
+        .map(|screen| screen.id)
+        .filter(|&id| os::shows_hdr(id))
+        .collect()
+}
+
+/// Take `screens`, of which those `hdr` names show HDR, as connected, if
+/// they differ from those last looked at, and draw the windows again.
+pub(crate) fn seen(screens: Vec<Screen>, hdr: BTreeSet<u32>, cx: &mut App) {
+    let connected = cx.global::<Connected>();
+    if connected.screens == screens && connected.hdr == hdr {
+        return;
+    }
+    cx.set_global(Connected { screens, hdr });
+    cx.refresh_windows();
+}
+
+/// Run `then` whenever the screens connected change: one comes, goes,
+/// moves, or turns HDR on or off, as `watch` sees it.
 pub fn on_change(cx: &mut App, mut then: impl FnMut(&mut App) + 'static) -> Subscription {
     cx.observe_global::<Connected>(move |cx| then(cx))
 }
