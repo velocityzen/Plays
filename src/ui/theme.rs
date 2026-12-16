@@ -834,6 +834,8 @@ pub mod playlist {
     /// window's top its sheet sits: under the traffic lights.
     pub const URLS_ROWS: usize = 6;
     pub const URLS_TOP: Pixels = px(44.);
+    /// The menu of the rows picked.
+    pub const MENU_WIDTH: Pixels = px(200.);
 }
 
 /// The About window.

@@ -1,22 +1,27 @@
 //! A block's playlist in a window of its own (`playlist_window`): a row a
 //! file, by its place and name, the one playing marked; one taken out of
-//! it as it played shows where it was, unnumbered. A click plays a row's
-//! file, a row dragged moves it, its cross takes it out, and files dropped
-//! on it from elsewhere are added there; below, Add Files…, Add URL… and
-//! Save…. Add URL… asks for streams' URLs in a sheet over it
-//! (`AddUrlsSheet`), and ⌘V adds the URLs on the clipboard, or shows them
-//! there where one won't do. What's done here is done by the
-//! `block.playlist` commands.
+//! it as it played shows where it was, unnumbered. A click picks a row,
+//! with ⌘ another, with ⇧ a run of them (`Selection`), and ↑ and ↓ move
+//! through them; a double click or Return plays a row's file. Rows picked
+//! move together, dragged, and Delete or the cross shown over a row takes
+//! them out; right-clicked, they have a menu. Files dropped on it from
+//! elsewhere are added there; below, Add Files…, Add URL… and Save…. Add
+//! URL… asks for streams' URLs in a sheet over it (`AddUrlsSheet`), and ⌘V
+//! adds the URLs on the clipboard, or shows them there where one won't
+//! do; what's added goes after the rows picked. Its block's keys work
+//! here too. What's done here is done by the `block.playlist` commands.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Background, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle,
-    FontFeatures, Hsla, KeyBinding, Pixels, SharedString, Subscription, TextRun, TitlebarOptions,
+    AnyElement, AnyWindowHandle, App, Background, Bounds, ClickEvent, Context, Corner, Div, Entity,
+    ExternalPaths, FocusHandle, FontFeatures, Hsla, KeyBinding, MouseButton, MouseDownEvent,
+    Pixels, Point, ScrollStrategy, SharedString, Subscription, TextRun, TitlebarOptions,
     UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
-    actions, div, font, linear_color_stop, linear_gradient, px, uniform_list,
+    actions, div, font, linear_color_stop, linear_gradient, point, px, uniform_list, white,
 };
 use serde_json::{Value, json};
 
@@ -24,29 +29,83 @@ use super::add_urls_view::{AddUrlsEvent, AddUrlsSheet, urls};
 use super::block::{self, Block};
 use super::playlist::Place;
 use super::playlist_editing::PlaylistRow;
+use super::playlist_selection::{Selection, next_after};
 use super::playlist_window;
+use crate::api::{self, Run, Scope};
 use crate::id::Id;
 use crate::media::Source;
 use crate::player_window::float_with_players;
 use crate::screens;
 use crate::ui::APP_ID;
-use crate::ui::components::{Button, ComponentSize, Icon, Sizable};
+use crate::ui::components::{
+    Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable,
+};
 use crate::ui::frame::{framed, title_bar};
 use crate::ui::theme::Theme;
 use crate::ui::theme::controls::ICON;
 use crate::ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
+use crate::ui::theme::menu;
 use crate::ui::theme::playlist::{
-    FADE_FROM, LIST_PADDING, NUMBER_SIZE, ROW_HEIGHT, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE,
+    FADE_FROM, LIST_PADDING, MENU_WIDTH, NUMBER_SIZE, ROW_HEIGHT, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
 use crate::ui::theme::text::TextStyle;
 
-actions!(playlist_window, [Paste]);
+actions!(
+    playlist_window,
+    [
+        Paste,
+        Up,
+        Down,
+        StretchUp,
+        StretchDown,
+        PickAll,
+        Unpick,
+        PlayPicked,
+        TakeOut
+    ]
+);
 
+/// The window's, where its block's keys work too (`hotkeys`).
 const CONTEXT: &str = "PlaylistWindow";
+/// Its rows', whose keys win there over its block's.
+const ROWS_CONTEXT: &str = "PlaylistRows";
+/// Each row's, showing its cross while hovered.
+const ROW_GROUP: &str = "playlist-row";
 
-/// Its keys: ⌘V adds the URLs on the clipboard.
+/// Its rows' keys: ↑ and ↓ move through them, with ⇧ picking the run, ⌘A
+/// picks all, Escape none, Return plays the row the keys are at, Delete
+/// takes out those picked, and ⌘V adds the URLs on the clipboard.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("secondary-v", Paste, Some(CONTEXT))]);
+    let context = Some(ROWS_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("up", Up, context),
+        KeyBinding::new("down", Down, context),
+        KeyBinding::new("shift-up", StretchUp, context),
+        KeyBinding::new("shift-down", StretchDown, context),
+        KeyBinding::new("secondary-a", PickAll, context),
+        KeyBinding::new("escape", Unpick, context),
+        KeyBinding::new("enter", PlayPicked, context),
+        KeyBinding::new("backspace", TakeOut, context),
+        KeyBinding::new("delete", TakeOut, context),
+        KeyBinding::new("secondary-backspace", TakeOut, context),
+        KeyBinding::new("secondary-v", Paste, context),
+    ]);
+}
+
+/// A row as it's known across changes to what's listed: its file, and
+/// how many rows above it list that file too.
+type RowKey = (Source, usize);
+
+/// The key of each of `rows`.
+fn row_keys(rows: &[PlaylistRow]) -> Vec<RowKey> {
+    let mut seen: HashMap<&Source, usize> = HashMap::new();
+    (rows.iter())
+        .map(|row| {
+            let before = seen.entry(&row.source).or_default();
+            *before += 1;
+            (row.source.clone(), *before - 1)
+        })
+        .collect()
 }
 
 pub struct PlaylistWindowView {
@@ -55,8 +114,16 @@ pub struct PlaylistWindowView {
     id: Id,
     /// Its window's title, as last set.
     title: SharedString,
-    /// What it lists, as last drawn.
+    /// What it lists, as last drawn, and each row's key.
     rows: Vec<PlaylistRow>,
+    keys: Vec<RowKey>,
+    /// The rows picked.
+    selection: Selection<RowKey>,
+    /// The menu of the rows picked, where it opens, and the row it was
+    /// opened on.
+    menu: MenuFade,
+    menu_at: Point<Pixels>,
+    menu_row: Option<RowKey>,
     /// Whether its block has a playlist, not just the one it plays.
     listed: bool,
     /// How wide its rows' numbers are, as wide as the longest of them.
@@ -76,15 +143,16 @@ pub struct PlaylistWindowView {
     _closes: Subscription,
 }
 
-/// A row being dragged to another place: the block's, and the place from
-/// 1 it's dragged from.
-#[derive(Clone, Copy)]
+/// Rows being dragged to another place: the block's, and their places
+/// from 1, in order.
+#[derive(Clone)]
 struct DraggedPlaylistRow {
     block: Id,
-    from: usize,
+    from: Vec<usize>,
 }
 
-/// What follows the mouse while a row is dragged: its name.
+/// What follows the mouse while rows are dragged: the name of one, or how
+/// many.
 struct DraggedName(SharedString);
 
 impl Render for DraggedName {
@@ -171,16 +239,23 @@ impl PlaylistWindowView {
         });
         // Opened, it leaves the keys with the video; brought to the front,
         // its list takes them, unless something in it has them.
+        // The rows picked show dimmer while it's behind.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() && window.focused(cx).is_none() {
                 window.focus(&this.focus_handle);
             }
+            cx.notify();
         });
         Self {
             block: block.downgrade(),
             id: block.read(cx).id(),
             title,
             rows: Vec::new(),
+            keys: Vec::new(),
+            selection: Selection::default(),
+            menu: MenuFade::default(),
+            menu_at: point(px(0.), px(0.)),
+            menu_row: None,
             listed: false,
             number_width: px(0.),
             drawn_from: None,
@@ -229,14 +304,233 @@ impl PlaylistWindowView {
         self.add_urls.is_some()
     }
 
-    /// Add `streams` to its block's playlist, after the rest.
-    fn add_streams(&self, streams: &[Source], cx: &mut App) {
-        let paths: Vec<String> = streams.iter().map(Source::address).collect();
-        self.send("block.playlist.add", json!({"paths": paths}), cx);
+    /// Where the rows picked are among its rows.
+    #[cfg(test)]
+    fn picked(&self) -> Vec<usize> {
+        self.selection.places(&self.keys)
     }
 
-    /// Add the URLs on the clipboard after the rest; where one won't do,
-    /// show them all in the sheet asking for URLs, to put right there.
+    /// Add `streams` to its block's playlist, after the rows picked or the
+    /// rest.
+    fn add_streams(&self, streams: &[Source], cx: &mut App) {
+        let paths: Vec<String> = streams.iter().map(Source::address).collect();
+        self.send(
+            "block.playlist.add",
+            self.adding(json!({"paths": paths})),
+            cx,
+        );
+    }
+
+    /// `args` of adding to its block's playlist, with where: after the
+    /// last row picked, if any, else after the rest.
+    fn adding(&self, mut args: Value) -> Value {
+        let picked = self.selection.places(&self.keys);
+        if let Some(&last) = picked.last() {
+            let after = self.rows[last + 1..].iter().find_map(|row| row.number);
+            args["at"] = after.unwrap_or(self.count() + 1).into();
+        }
+        args
+    }
+
+    /// How many files its block's playlist has.
+    fn count(&self) -> usize {
+        self.rows.iter().filter(|row| row.number.is_some()).count()
+    }
+
+    /// The places, from 1, of the rows picked in the playlist, in order.
+    fn picked_numbers(&self) -> Vec<usize> {
+        (self.selection.places(&self.keys).into_iter())
+            .filter_map(|at| self.rows[at].number)
+            .collect()
+    }
+
+    /// A key or menu item for a block, pressed here, is for its block,
+    /// not the one keys go to in the window in front; others go on.
+    fn run(&mut self, Run(invocation): &Run, _: &mut Window, cx: &mut Context<Self>) {
+        let for_block =
+            api::find(&invocation.command).is_some_and(|spec| spec.scope == Scope::Block);
+        if !for_block || !invocation.target.is_empty() {
+            cx.propagate();
+            return;
+        }
+        let invocation = invocation.clone().on_block(self.id.to_string());
+        api::dispatch(invocation, cx);
+    }
+
+    /// The row at `at` clicked: picked alone, with ⌘ added or dropped, with
+    /// ⇧ the run to it; clicked twice, played.
+    fn clicked(&mut self, at: usize, event: &ClickEvent, cx: &mut Context<Self>) {
+        if !event.standard_click() {
+            return;
+        }
+        let modifiers = event.modifiers();
+        if event.click_count() > 1 && !modifiers.modified() {
+            self.play(at, cx);
+        } else if modifiers.shift {
+            self.selection.stretch_to(&self.keys, at);
+        } else if modifiers.secondary() {
+            self.selection.toggle(&self.keys, at);
+        } else {
+            self.selection.pick(&self.keys, at);
+        }
+        cx.notify();
+    }
+
+    /// Play the file of the row at `at`, if it's in the playlist.
+    fn play(&self, at: usize, cx: &mut App) {
+        if let Some(number) = self.rows.get(at).and_then(|row| row.number) {
+            self.send("block.playlist.play", json!({"number": number}), cx);
+        }
+    }
+
+    /// Move the keys a row `down`, or up, picking the row there or,
+    /// `stretching`, the run to it, and scroll to it.
+    fn step(&mut self, down: bool, stretching: bool, cx: &mut Context<Self>) {
+        self.menu.close_now();
+        self.selection.step(&self.keys, down, stretching);
+        if let Some(lead) = self.selection.lead(&self.keys) {
+            self.scroll.scroll_to_item(lead, ScrollStrategy::Center);
+        }
+        cx.notify();
+    }
+
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(false, false, cx);
+    }
+
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(true, false, cx);
+    }
+
+    fn stretch_up(&mut self, _: &StretchUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(false, true, cx);
+    }
+
+    fn stretch_down(&mut self, _: &StretchDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(true, true, cx);
+    }
+
+    fn pick_all(&mut self, _: &PickAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.selection.pick_all(&self.keys);
+        cx.notify();
+    }
+
+    /// Escape: the menu closed, else none picked.
+    fn unpick(&mut self, _: &Unpick, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_open() {
+            self.menu.set_open(false, cx);
+        } else {
+            self.selection.clear();
+        }
+        cx.notify();
+    }
+
+    /// Return: the row the keys are at played.
+    fn play_picked(&mut self, _: &PlayPicked, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(lead) = self.selection.lead(&self.keys) {
+            self.play(lead, cx);
+        }
+    }
+
+    fn take_out(&mut self, _: &TakeOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.take_out_picked(cx);
+    }
+
+    /// Take the rows picked out of the playlist, and pick the row after
+    /// them.
+    fn take_out_picked(&mut self, cx: &mut Context<Self>) {
+        let taken: Vec<usize> = (self.selection.places(&self.keys).into_iter())
+            .filter(|&at| self.rows[at].number.is_some())
+            .collect();
+        if !self.listed || taken.is_empty() {
+            return;
+        }
+        let numbers: Vec<usize> = taken
+            .iter()
+            .filter_map(|&at| self.rows[at].number)
+            .collect();
+        match next_after(self.rows.len(), &taken) {
+            Some(next) => self.selection.pick(&self.keys, next),
+            None => self.selection.clear(),
+        }
+        self.send("block.playlist.remove", json!({"numbers": numbers}), cx);
+        cx.notify();
+    }
+
+    /// Open the menu of the rows picked at `position`, right-clicked on
+    /// the row at `at`, picking it alone unless it's picked.
+    fn open_menu(&mut self, at: usize, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(key) = self.keys.get(at).cloned() else {
+            return;
+        };
+        if !self.selection.is_picked(&key) {
+            self.selection.pick(&self.keys, at);
+        }
+        self.menu_row = Some(key);
+        if !self.menu_items().is_empty() {
+            self.menu_at = position;
+            self.menu.set_open(true, cx);
+        }
+        cx.notify();
+    }
+
+    /// The row the menu was opened on.
+    fn menu_row(&self) -> Option<usize> {
+        let key = self.menu_row.as_ref()?;
+        self.keys.iter().position(|listed| listed == key)
+    }
+
+    /// How many of the rows picked in the playlist are files, and how many
+    /// streams.
+    fn picked_kinds(&self) -> (usize, usize) {
+        let picked = self.selection.places(&self.keys).into_iter();
+        let sources = picked.filter(|&at| self.rows[at].number.is_some());
+        let files = sources
+            .filter(|&at| !self.rows[at].source.is_network())
+            .count();
+        (files, self.picked_numbers().len() - files)
+    }
+
+    /// What its menu offers, for the rows picked.
+    fn menu_items(&self) -> Vec<Item> {
+        let clicked_in = self
+            .menu_row()
+            .is_some_and(|at| self.rows[at].number.is_some());
+        let (files, streams) = self.picked_kinds();
+        items(clicked_in, files, streams, self.count(), self.listed)
+    }
+
+    /// Do what `item` of its menu says, closing it.
+    fn pick_item(&mut self, item: Item, cx: &mut Context<Self>) {
+        self.menu.set_open(false, cx);
+        let numbers = self.picked_numbers();
+        match item {
+            Item::Play => {
+                if let Some(at) = self.menu_row() {
+                    self.play(at, cx);
+                }
+            }
+            Item::Reveal => self.send("block.playlist.reveal", json!({"numbers": numbers}), cx),
+            Item::Copy => self.send("block.playlist.copy", json!({"numbers": numbers}), cx),
+            Item::ToTop => {
+                self.send("block.playlist.move", json!({"from": numbers, "to": 1}), cx);
+            }
+            Item::ToBottom => {
+                let to = self.count() + 1 - numbers.len();
+                self.send(
+                    "block.playlist.move",
+                    json!({"from": numbers, "to": to}),
+                    cx,
+                );
+            }
+            Item::TakeOut => self.take_out_picked(cx),
+        }
+        cx.notify();
+    }
+
+    /// Add the URLs on the clipboard after the rows picked or the rest;
+    /// where one won't do, show them all in the sheet asking for URLs, to
+    /// put right there.
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
@@ -250,10 +544,13 @@ impl PlaylistWindowView {
         }
     }
 
-    /// Take what it lists, and its title, from `block`.
+    /// Take what it lists, and its title, from `block`: those picked that
+    /// are still listed stay picked.
     fn take_rows(&mut self, block: &Block, window: &mut Window) {
         self.drawn_from = Some(block.playlist_state());
         self.rows = block.playlist_rows();
+        self.keys = row_keys(&self.rows);
+        self.selection.keep(&self.keys);
         self.listed = block.has_playlist();
         let title = title_of(block);
         if title != self.title {
@@ -269,18 +566,19 @@ impl Render for PlaylistWindowView {
         if let Some(block) = self.block.upgrade() {
             self.take_rows(block.read(cx), window);
         }
-        let count = self.rows.iter().filter(|row| row.number.is_some()).count();
+        let count = self.count();
         self.number_width = number_width(count, &theme, window);
         let top = top(window);
         let under_top = top.as_ref().map_or(px(0.), |(_, height)| *height);
         let rows = self.rows.len();
         let row_theme = theme.clone();
+        let active = window.is_window_active();
         let list = uniform_list(
             "playlist-rows",
             rows,
             cx.processor(move |this, range: Range<usize>, _, cx| {
                 range
-                    .map(|at| this.render_row(at, &row_theme, cx))
+                    .map(|at| this.render_row(at, &row_theme, active, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -291,10 +589,18 @@ impl Render for PlaylistWindowView {
         .pb(LIST_PADDING);
         let footer = self.render_footer(count, &theme, cx);
         let sheet = self.add_urls.as_ref().map(|(sheet, _)| sheet.clone());
+        let menu = Popover::new("playlist-menu-backdrop", div())
+            .anchor_in_window(Corner::TopLeft, self.menu_at)
+            .when(self.menu.drawn(cx), |this| {
+                this.menu(self.render_menu(&theme, cx), self.menu)
+            })
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.menu.set_open(false, cx);
+                cx.notify();
+            }));
         let content = div()
             .key_context(CONTEXT)
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::run))
             .relative()
             .size_full()
             .flex()
@@ -307,6 +613,17 @@ impl Render for PlaylistWindowView {
                 div()
                     .id("playlist-window")
                     .debug_selector(|| "playlist-window".into())
+                    .key_context(ROWS_CONTEXT)
+                    .track_focus(&self.focus_handle)
+                    .on_action(cx.listener(Self::paste))
+                    .on_action(cx.listener(Self::up))
+                    .on_action(cx.listener(Self::down))
+                    .on_action(cx.listener(Self::stretch_up))
+                    .on_action(cx.listener(Self::stretch_down))
+                    .on_action(cx.listener(Self::pick_all))
+                    .on_action(cx.listener(Self::unpick))
+                    .on_action(cx.listener(Self::play_picked))
+                    .on_action(cx.listener(Self::take_out))
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -318,6 +635,13 @@ impl Render for PlaylistWindowView {
                     // Dropped past the rows, after them.
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                         this.add(paths, None, cx);
+                    }))
+                    .on_drop(cx.listener(|this, dragged: &DraggedPlaylistRow, _, cx| {
+                        if dragged.block == this.id {
+                            let to = this.count() + 1 - dragged.from.len();
+                            let args = json!({"from": dragged.from, "to": to});
+                            this.send("block.playlist.move", args, cx);
+                        }
                     }))
                     .child(list)
                     // Over the rows, which scroll under it fading out. It
@@ -333,7 +657,8 @@ impl Render for PlaylistWindowView {
                     })),
             )
             .child(footer)
-            .children(sheet);
+            .children(sheet)
+            .child(div().absolute().top_0().left_0().child(menu));
         framed(content, true, window, &theme)
     }
 }
@@ -341,11 +666,16 @@ impl Render for PlaylistWindowView {
 impl PlaylistWindowView {
     /// Below its rows: how many files it lists, `count`, and its buttons.
     fn render_footer(&self, count: usize, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        // Add Files… adds after the rows picked too.
         let button = |id: &'static str, label: &'static str, command: &'static str| {
             Button::new(id, label)
                 .small()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.send(command, Value::Null, cx);
+                    let args = match command {
+                        "block.playlist.add" => this.adding(json!({})),
+                        _ => Value::Null,
+                    };
+                    this.send(command, args, cx);
                 }))
         };
         div()
@@ -384,9 +714,15 @@ impl PlaylistWindowView {
     }
 
     /// What the row at `at` shows, left to right: the play mark where it's
-    /// the one playing, its place and its name.
-    fn cells(&self, at: usize, theme: &Theme) -> [Div; 3] {
+    /// the one playing, its place and its name; `lit`, in white, as it's
+    /// picked in the window in front.
+    fn cells(&self, at: usize, lit: bool, theme: &Theme) -> [Div; 3] {
         let row = &self.rows[at];
+        let (accent, muted) = if lit {
+            (white(), white().opacity(0.7))
+        } else {
+            (theme.accent, theme.text_muted)
+        };
         // As wide as the play mark, with no room around it: the row's gap
         // alone keeps it from the number.
         let marker = div()
@@ -394,7 +730,7 @@ impl PlaylistWindowView {
             .w(ComponentSize::Small.pick(ICON))
             .flex_none()
             .when(row.current, |this| {
-                this.child(Icon::new("play").small().color(theme.accent))
+                this.child(Icon::new("play").small().color(accent))
             });
         let label = div()
             .debug_selector(move || format!("playlist-number-{at}"))
@@ -403,7 +739,7 @@ impl PlaylistWindowView {
             .text_right()
             .text_size(NUMBER_SIZE)
             .text_figures_even()
-            .text_color(theme.text_muted)
+            .text_color(muted)
             .child(
                 row.number
                     .map_or_else(String::new, |number| number.to_string()),
@@ -413,12 +749,12 @@ impl PlaylistWindowView {
             .flex_1()
             .min_w_0()
             .truncate()
-            .when(row.current, |this| this.text_color(theme.accent))
+            .when(row.current, |this| this.text_color(accent))
             .child(SharedString::from(row.source.name()))
             .when(row.number.is_none(), |this| {
                 this.child(
                     div()
-                        .text_color(theme.text_muted)
+                        .text_color(muted)
                         .child(" — playing, not in the playlist"),
                 )
             });
@@ -426,35 +762,55 @@ impl PlaylistWindowView {
     }
 
     /// The row at `at`, from edge to edge of the window: its place, its
-    /// name, the one playing marked; its cross at its end, where there's
-    /// more than the one playing alone.
-    fn render_row(&self, at: usize, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// name, the one playing marked, lit where it's picked; its cross at its
+    /// end while hovered, where there's more than the one playing alone.
+    fn render_row(
+        &self,
+        at: usize,
+        theme: &Theme,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let row = &self.rows[at];
-        let name: SharedString = row.source.name().into();
         let block = self.id;
         let number = row.number;
+        let picked = self.selection.is_picked(&self.keys[at]);
         // Where what's dropped here goes: in its place, or after the one
         // playing taken out of it, next.
         let next = self.rows[at..]
             .iter()
             .find_map(|row| row.number)
-            .unwrap_or(self.rows.iter().filter(|row| row.number.is_some()).count() + 1);
+            .unwrap_or(self.count() + 1);
         let place = number.unwrap_or(next);
         let elsewhere = move |dragged: &DraggedPlaylistRow| {
-            dragged.block == block && Some(dragged.from) != number
+            dragged.block == block && number.is_none_or(|number| !dragged.from.contains(&number))
         };
         let highlight = theme.drop_highlight;
         let element = div()
             .id(("playlist-row", at))
             .debug_selector(move || format!("playlist-row-{at}"))
+            .group(ROW_GROUP)
             .w_full()
             .h(ROW_HEIGHT)
             .px_3()
             .flex()
             .items_center()
             .gap_2()
-            .hover(|style| style.bg(theme.surface_hover))
-            .children(self.cells(at, theme))
+            .map(|this| match (picked, active) {
+                (true, true) => this.bg(theme.accent).text_color(white()),
+                (true, false) => this.bg(theme.surface_active),
+                (false, _) => this.hover(|style| style.bg(theme.surface_hover)),
+            })
+            .children(self.cells(at, picked && active, theme))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.clicked(at, event, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_menu(at, event.position, cx);
+                }),
+            )
             .drag_over::<DraggedPlaylistRow>(move |style, dragged, _, _| {
                 if elsewhere(dragged) {
                     style.bg(highlight)
@@ -465,12 +821,9 @@ impl PlaylistWindowView {
             .on_drop(
                 cx.listener(move |this, dragged: &DraggedPlaylistRow, _, cx| {
                     if elsewhere(dragged) {
-                        let to = moved_to(dragged.from, number, next);
-                        this.send(
-                            "block.playlist.move",
-                            json!({"from": dragged.from, "to": to}),
-                            cx,
-                        );
+                        let to = moved_to(&dragged.from, number, next);
+                        let args = json!({"from": dragged.from, "to": to});
+                        this.send("block.playlist.move", args, cx);
                     }
                 }),
             )
@@ -481,30 +834,62 @@ impl PlaylistWindowView {
         let Some(number) = number else {
             return element.into_any_element();
         };
+        // Picked, those picked go with it; else it alone.
+        let from = if picked {
+            self.picked_numbers()
+        } else {
+            vec![number]
+        };
+        let name: SharedString = match from.len() {
+            1 => row.source.name().into(),
+            several => format!("{several} files").into(),
+        };
         element
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.send("block.playlist.play", json!({"number": number}), cx);
-            }))
-            .on_drag(
-                DraggedPlaylistRow {
-                    block,
-                    from: number,
-                },
-                move |_, _, _, cx| cx.new(|_| DraggedName(name.clone())),
-            )
+            .on_drag(DraggedPlaylistRow { block, from }, move |_, _, _, cx| {
+                cx.new(|_| DraggedName(name.clone()))
+            })
             .when(self.listed, |this| {
                 this.child(
-                    Button::icon(("playlist-remove", at), "close")
-                        .small()
-                        .ghost()
-                        .tooltip("Take Out of the Playlist")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.send("block.playlist.remove", json!({"number": number}), cx);
-                        })),
+                    div()
+                        .invisible()
+                        .group_hover(ROW_GROUP, |style| style.visible())
+                        .child(
+                            Button::icon(("playlist-remove", at), "close")
+                                .small()
+                                .ghost()
+                                .tooltip("Take Out of the Playlist")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let args = json!({"numbers": [number]});
+                                    this.send("block.playlist.remove", args, cx);
+                                })),
+                        ),
                 )
             })
+            .into_any_element()
+    }
+
+    /// The menu of the rows picked: playing the one right-clicked, showing
+    /// and copying where they are, moving them, and taking them out.
+    fn render_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let items = self.menu_items();
+        let (files, streams) = self.picked_kinds();
+        let rows = items.iter().enumerate().map(|(at, &item)| {
+            let apart = at > 0 && items[at - 1].group() != item.group();
+            let row = MenuRow::new(item.id(), item.label(files, streams))
+                .uncheckable()
+                .mx_1()
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_item(item, cx)));
+            div()
+                .when(apart, |this| {
+                    this.child(div().mx_2().my_1().border_t_1().border_color(theme.border))
+                })
+                .child(row)
+        });
+        Panel::new()
+            .occlude()
+            .w(MENU_WIDTH)
+            .child(div().py(menu::PADDING).children(rows))
             .into_any_element()
     }
 
@@ -522,17 +907,102 @@ impl PlaylistWindowView {
     }
 }
 
-/// Where the row at `from`, from 1, goes, dropped on the row of the one at
-/// `onto`, or on the one playing taken out of the playlist (none), before
-/// the one at `next`: in its place, or, on the one taken out, next after
-/// it.
-fn moved_to(from: usize, onto: Option<usize>, next: usize) -> usize {
+/// Where the first of the rows at `from`, from 1, in order, goes, they
+/// dropped on the row of the one at `onto`, or on the one playing taken
+/// out of the playlist (none), before the one at `next`: above them all,
+/// in its place; else after it; on the one taken out, where it is.
+fn moved_to(from: &[usize], onto: Option<usize>, next: usize) -> usize {
+    // Those before a place fewer once they're out from among them.
+    let before = |place: usize| from.iter().filter(|&&at| at < place).count();
     match onto {
-        Some(onto) => onto,
-        // Those before it one fewer once it's out from among them.
-        None if from < next => next - 1,
-        None => next,
+        Some(onto) if from.first().is_some_and(|&first| onto < first) => onto,
+        Some(onto) => onto - before(onto) + 1,
+        None => next - before(next),
     }
+}
+
+/// What the menu of the rows picked offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Item {
+    /// The row right-clicked played.
+    Play,
+    /// Its files shown in their folders.
+    Reveal,
+    /// Their paths and URLs copied, one a line.
+    Copy,
+    ToTop,
+    ToBottom,
+    TakeOut,
+}
+
+/// "Show in Finder", as the system calls it.
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else {
+    "Show in Folder"
+};
+
+impl Item {
+    /// What its row says, `files` and `streams` picked.
+    fn label(self, files: usize, streams: usize) -> &'static str {
+        match self {
+            Self::Play => "Play",
+            Self::Reveal => REVEAL,
+            Self::Copy => match (files, streams) {
+                (1, 0) => "Copy Path",
+                (0, 1) => "Copy URL",
+                (_, 0) => "Copy Paths",
+                (0, _) => "Copy URLs",
+                _ => "Copy Paths and URLs",
+            },
+            Self::ToTop => "Move to Top",
+            Self::ToBottom => "Move to Bottom",
+            Self::TakeOut => "Take Out of Playlist",
+        }
+    }
+
+    /// What its row is tagged with.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Play => "playlist-menu-play",
+            Self::Reveal => "playlist-menu-reveal",
+            Self::Copy => "playlist-menu-copy",
+            Self::ToTop => "playlist-menu-top",
+            Self::ToBottom => "playlist-menu-bottom",
+            Self::TakeOut => "playlist-menu-take-out",
+        }
+    }
+
+    /// Which part of the menu it's in, a line between each.
+    fn group(self) -> u8 {
+        match self {
+            Self::Play => 0,
+            Self::Reveal | Self::Copy => 1,
+            Self::ToTop | Self::ToBottom => 2,
+            Self::TakeOut => 3,
+        }
+    }
+}
+
+/// What the menu offers, in order, for `files` and `streams` picked in a
+/// playlist of `count`: playing the row right-clicked, where it's in the
+/// playlist (`clicked_in`); showing the files; copying where they are;
+/// and, where there's a playlist (`listed`), moving them, unless they're
+/// all of it, and taking them out.
+fn items(clicked_in: bool, files: usize, streams: usize, count: usize, listed: bool) -> Vec<Item> {
+    let picked = files + streams;
+    let moves = listed && picked > 0 && picked < count;
+    [
+        (Item::Play, clicked_in),
+        (Item::Reveal, files > 0),
+        (Item::Copy, picked > 0),
+        (Item::ToTop, moves),
+        (Item::ToBottom, moves),
+        (Item::TakeOut, listed && picked > 0),
+    ]
+    .into_iter()
+    .filter_map(|(item, offered)| offered.then_some(item))
+    .collect()
 }
 
 /// How wide the longest of the numbers 1 to `count` is, in figures all as

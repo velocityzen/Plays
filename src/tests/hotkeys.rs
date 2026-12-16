@@ -384,3 +384,40 @@ fn shows_keys() {
     assert_eq!(display("f11"), "F11");
     assert_eq!(display("."), ".");
 }
+
+#[test]
+fn a_blocks_keys_work_in_its_playlist_window_but_while_typing_there() {
+    let keymap = Keymap::new(Hotkeys::default().bindings());
+    let root = KeyContext::new_with_defaults();
+    let list = [
+        root.clone(),
+        context("PlaylistWindow"),
+        context("PlaylistRows"),
+    ];
+    let typing = [
+        root,
+        context("PlaylistWindow"),
+        context("AddUrls"),
+        context("TextInput"),
+    ];
+    let run = |key: &str, contexts: &[KeyContext]| bound(&keymap, key, contexts);
+    assert_eq!(
+        run("space", &list).as_deref(),
+        Some("block.playback.play_pause")
+    );
+    assert_eq!(
+        run("shift-p", &list).as_deref(),
+        Some("block.playlist.window.toggle")
+    );
+    assert_eq!(
+        run("secondary-right", &list).as_deref(),
+        Some("block.playback.next_file")
+    );
+    assert_eq!(run("space", &typing), None);
+    assert_eq!(run("m", &typing), None);
+    // ⌘W closes it, not the file; a window's keys and every block's don't
+    // work there.
+    assert_eq!(run("secondary-w", &list).as_deref(), Some("window.close"));
+    assert_eq!(run("h", &list), None);
+    assert_eq!(run("shift-space", &list), None);
+}

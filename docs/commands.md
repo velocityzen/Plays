@@ -3640,12 +3640,12 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move in Playlist
 
-`block.playlist.move`: Move a file in the block's playlist to another place.
+`block.playlist.move`: Move files in the block's playlist to another place. They go together and keep their order.
 
 - Acts on a block.
 - Arguments:
-  - `from` (a whole number, at least 1): The place of the file, from 1.
-  - `to` (a whole number, at least 1): The place of the file after the move, from 1.
+  - `from` (a list of whole numbers, each at least 1): The places of the files, from 1.
+  - `to` (a whole number, at least 1): The place of the first of them after the move, from 1.
 - Returns: nothing.
 - Events: [`block.playlist.changed`](#blockplaylistchanged).
 
@@ -3671,13 +3671,33 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Take Out of Playlist
 
-`block.playlist.remove`: Take a file out of the block's playlist. If it is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
+`block.playlist.remove`: Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
 
 - Acts on a block.
 - Arguments:
-  - `number` (a whole number, at least 1): The place of the file, from 1.
+  - `numbers` (a list of whole numbers, each at least 1): The places of the files, from 1.
 - Returns: nothing.
 - Events: [`block.playlist.changed`](#blockplaylistchanged).
+
+#### Show Playlist Files
+
+`block.playlist.reveal`: Show files of the block's playlist in the file manager of the system. Streams have no file to show.
+
+- Acts on a block.
+- Arguments:
+  - `numbers` (a list of whole numbers, each at least 1): The places of the files, from 1.
+- Returns: The paths of the files that it showed.
+- Events: none.
+
+#### Copy Playlist Paths and URLs
+
+`block.playlist.copy`: Copy the path of each file and the URL of each stream in the block's playlist, one a line.
+
+- Acts on a block.
+- Arguments:
+  - `numbers` (a list of whole numbers, each at least 1, optional): The places of the files, from 1. If it is not given, all of them are copied.
+- Returns: The text that it copied.
+- Events: none.
 
 #### Save Playlist…
 

@@ -72,9 +72,9 @@ fn picks_any_file_in_it_and_no_other() {
 fn the_one_playing_stays_the_one_playing_as_others_move() {
     let mut list = of(&["a.mkv", "b.mkv", "c.mkv", "d.mkv"]).unwrap();
     list.play(1);
-    assert!(list.move_to(3, 0), "d before the rest");
+    assert!(list.move_to(&[3], 0), "d before the rest");
     assert_eq!(list.counter(), "3 of 4", "b, after d and a");
-    assert!(list.move_to(2, 3), "b moved itself, to the end");
+    assert!(list.move_to(&[2], 3), "b moved itself, to the end");
     assert_eq!(list.counter(), "4 of 4");
     assert_eq!(list.beside(-1), Some(&file("c.mkv")));
     assert_eq!(
@@ -86,8 +86,8 @@ fn the_one_playing_stays_the_one_playing_as_others_move() {
 #[test]
 fn moves_none_from_or_to_past_its_last() {
     let mut list = of(&["a.mkv", "b.mkv"]).unwrap();
-    assert!(!list.move_to(2, 0));
-    assert!(!list.move_to(0, 2));
+    assert!(!list.move_to(&[2], 0));
+    assert!(!list.move_to(&[0], 2));
     assert_eq!(list.sources(), [file("a.mkv"), file("b.mkv")]);
 }
 
@@ -109,7 +109,7 @@ fn files_added_before_the_one_playing_go_before_it() {
 fn the_one_playing_taken_out_plays_on_between_the_two_it_was_between() {
     let mut list = of(&["a.mkv", "b.mkv", "c.mkv"]).unwrap();
     list.play(1);
-    assert!(list.remove(1));
+    assert!(list.remove(&[1]));
     assert_eq!(list.place(), Place::After(1));
     assert_eq!(list.counter(), "after 1 of 2");
     assert_eq!(list.beside(-1), Some(&file("a.mkv")));
@@ -121,7 +121,7 @@ fn the_one_playing_taken_out_plays_on_between_the_two_it_was_between() {
         Some(&file("d.mkv")),
         "one put where the next was goes next"
     );
-    assert!(list.move_to(0, 2), "a after the next");
+    assert!(list.move_to(&[0], 2), "a after the next");
     assert_eq!(list.counter(), "before 1 of 3");
     assert_eq!(list.step(1), Some(file("d.mkv")));
     assert_eq!(list.place(), Place::In(0), "in it again");
@@ -130,7 +130,7 @@ fn the_one_playing_taken_out_plays_on_between_the_two_it_was_between() {
 #[test]
 fn takes_out_none_past_its_last() {
     let mut list = of(&["a.mkv", "b.mkv"]).unwrap();
-    assert!(!list.remove(2));
+    assert!(!list.remove(&[2]));
     assert_eq!(list.counter(), "1 of 2");
 }
 
@@ -138,11 +138,57 @@ fn takes_out_none_past_its_last() {
 fn says_nothing_with_the_one_playing_alone_or_none_in_it() {
     let mut list = of(&["a.mkv", "b.mkv"]).unwrap();
     assert!(!list.says_nothing());
-    list.remove(1);
+    list.remove(&[1]);
     assert!(list.says_nothing(), "a, playing, alone");
     let mut list = of(&["a.mkv", "b.mkv"]).unwrap();
-    list.remove(0);
+    list.remove(&[0]);
     assert!(!list.says_nothing(), "b, after the one playing");
-    list.remove(0);
+    list.remove(&[0]);
     assert!(list.says_nothing(), "none");
+}
+
+#[test]
+fn several_move_together_in_their_order_to_where_the_first_goes() {
+    let mut list = of(&["a.mkv", "b.mkv", "c.mkv", "d.mkv", "e.mkv"]).unwrap();
+    list.play(2);
+    assert!(list.move_to(&[4, 0, 3], 1), "a, d and e after b");
+    assert_eq!(
+        list.sources(),
+        [
+            file("b.mkv"),
+            file("a.mkv"),
+            file("d.mkv"),
+            file("e.mkv"),
+            file("c.mkv")
+        ]
+    );
+    assert_eq!(list.counter(), "5 of 5", "c plays on");
+    assert!(list.move_to(&[4, 4, 1], 0), "each once");
+    assert_eq!(list.sources()[..2], [file("a.mkv"), file("c.mkv")]);
+    assert_eq!(list.counter(), "2 of 5");
+}
+
+#[test]
+fn moves_none_with_none_given_one_past_its_last_or_no_room_for_them_all() {
+    let mut list = of(&["a.mkv", "b.mkv", "c.mkv"]).unwrap();
+    assert!(!list.move_to(&[], 0), "none");
+    assert!(!list.move_to(&[0, 3], 0), "one past its last");
+    assert!(!list.move_to(&[0, 1], 2), "the second past its end");
+    assert_eq!(
+        list.sources(),
+        [file("a.mkv"), file("b.mkv"), file("c.mkv")]
+    );
+    assert_eq!(list.counter(), "1 of 3");
+}
+
+#[test]
+fn several_taken_out_with_the_one_playing_leave_it_playing_where_it_was() {
+    let mut list = of(&["a.mkv", "b.mkv", "c.mkv", "d.mkv"]).unwrap();
+    list.play(2);
+    assert!(list.remove(&[3, 1, 2, 1]));
+    assert_eq!(list.sources(), [file("a.mkv")]);
+    assert_eq!(list.place(), Place::After(1), "after a, where c was");
+    assert!(!list.remove(&[0, 1]), "one past its last");
+    assert!(!list.remove(&[]), "none");
+    assert_eq!(list.sources(), [file("a.mkv")]);
 }

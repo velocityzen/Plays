@@ -95,6 +95,7 @@ fn takes_numbers_and_lists_of_text() {
             "How loud.",
         ),
         Arg::optional("urls", Kind::Texts, "What."),
+        Arg::optional("numbers", Kind::Integers { min: 1 }, "Which."),
     ];
     let checked = |args: Value| check("go", &takes, &args);
     assert_eq!(checked(json!({"at": 12.5, "level": 100})), Ok(()));
@@ -119,6 +120,27 @@ fn takes_numbers_and_lists_of_text() {
     );
     assert_eq!(takes[0].describe()["max"], Value::Null, "none");
     assert_eq!(takes[2].describe()["type"], "texts");
+
+    assert_eq!(checked(json!({"numbers": [3, 1, 3]})), Ok(()));
+    assert_eq!(
+        checked(json!({"numbers": [2, 0]})),
+        bad("numbers has each at least 1")
+    );
+    assert_eq!(
+        checked(json!({"numbers": [1, 2.5]})),
+        bad("numbers is a list of whole numbers")
+    );
+    for numbers in [json!([]), json!(2), json!("1,2")] {
+        assert_eq!(
+            checked(json!({ "numbers": numbers })),
+            bad("numbers is a list of whole numbers, at least one"),
+            "{numbers}"
+        );
+    }
+    assert_eq!(
+        takes[3].describe(),
+        json!({"name": "numbers", "type": "integers", "min": 1, "required": false, "description": "Which."})
+    );
 }
 
 #[test]

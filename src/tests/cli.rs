@@ -678,6 +678,21 @@ fn arguments_are_typed_as_their_commands_take_them() {
         json!({"urls": ["a.mkv", "b.mkv"]})
     );
     assert_eq!(
+        args("block.playlist.remove", &["numbers=2"]),
+        json!({"numbers": [2]}),
+        "a list of one"
+    );
+    assert_eq!(
+        args("block.playlist.remove", &["numbers=1, 3", "numbers=5"]),
+        json!({"numbers": [1, 3, 5]}),
+        "at commas, and given again"
+    );
+    assert_eq!(
+        args("block.playlist.remove", &["numbers=two"]),
+        json!({"numbers": ["two"]}),
+        "left for the command to turn down"
+    );
+    assert_eq!(
         args("app.open", &["urls=a.mkv", "autoplay=false"]),
         json!({"urls": ["a.mkv"], "autoplay": false}),
         "true or false"

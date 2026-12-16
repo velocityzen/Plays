@@ -1,10 +1,11 @@
 use std::cell::Cell;
 use std::fs;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    Decorations, ExternalPaths, FileDropEvent, Modifiers, ScrollDelta, ScrollWheelEvent,
-    TestAppContext, Tiling, TouchPhase, VisualTestContext, point, px, size,
+    Decorations, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta,
+    ScrollWheelEvent, TestAppContext, Tiling, TouchPhase, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -174,7 +175,7 @@ fn lists_each_file_by_place_and_name_as_its_block_has_them(cx: &mut TestAppConte
         &mut cx,
         &block,
         "block.playlist.move",
-        json!({"from": 3, "to": 1}),
+        json!({"from": [3], "to": 1}),
     );
     assert_eq!(
         rows(&mut playlist),
@@ -207,7 +208,7 @@ fn draws_again_as_what_it_lists_changes_and_only_then(cx: &mut TestAppContext) {
         &mut cx,
         &block,
         "block.playlist.move",
-        json!({"from": 3, "to": 2}),
+        json!({"from": [3], "to": 2}),
     );
     assert!(told.get() > 0, "drawn again");
     assert_eq!(
@@ -216,13 +217,29 @@ fn draws_again_as_what_it_lists_changes_and_only_then(cx: &mut TestAppContext) {
     );
 }
 
+/// Where the rows picked in `playlist`'s window are among its rows.
+fn picked(playlist: &mut VisualTestContext) -> Vec<usize> {
+    let window = playlist.update(|window, _| window.window_handle());
+    let handle = window.downcast::<PlaylistWindowView>().unwrap();
+    handle.read_with(playlist, |view, _| view.picked()).unwrap()
+}
+
 #[gpui::test]
-fn a_click_plays_a_row_and_its_cross_takes_it_out(cx: &mut TestAppContext) {
+fn a_click_picks_a_row_a_double_click_plays_it_and_its_cross_takes_it_out(cx: &mut TestAppContext) {
     let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a"];
     let (_cx, block, mut playlist) = playlist_of(cx, &files);
     click(&mut playlist, "playlist-row-1");
+    assert_eq!(picked(&mut playlist), [1]);
+    assert_eq!(plays(&block, &mut playlist), "clip.mp4", "not played");
+    testing::double_click(&mut playlist, "playlist-row-1");
     assert_eq!(plays(&block, &mut playlist), "clip-subs.mkv");
 
+    // Its cross shows only while it's hovered.
+    assert!(!testing::shows(&mut playlist, "playlist-remove-2"));
+    testing::hover(&mut playlist, "playlist-row-2");
+    assert!(testing::shows(&mut playlist, "playlist-remove-2"));
+    assert!(!testing::shows(&mut playlist, "playlist-remove-1"));
+    testing::hover(&mut playlist, "playlist-row-1");
     click(&mut playlist, "playlist-remove-1");
     assert_eq!(plays(&block, &mut playlist), "clip-subs.mkv", "it plays on");
     assert_eq!(
@@ -234,9 +251,9 @@ fn a_click_plays_a_row_and_its_cross_takes_it_out(cx: &mut TestAppContext) {
         ]
     );
     assert_eq!(text_in(&mut playlist, "playlist-count"), "2 files");
-    // Out of it, it's neither picked nor taken out again.
+    // Out of it, it's neither played nor taken out again.
     assert!(!testing::shows(&mut playlist, "playlist-remove-1"));
-    click(&mut playlist, "playlist-row-1");
+    testing::double_click(&mut playlist, "playlist-row-1");
     assert_eq!(plays(&block, &mut playlist), "clip-subs.mkv");
     assert_eq!(rows(&mut playlist).len(), 3);
 }
@@ -246,8 +263,9 @@ fn a_file_alone_is_listed_with_no_cross(cx: &mut TestAppContext) {
     let (_cx, block, mut playlist) = playlist_of(cx, &["clip.mp4"]);
     assert_eq!(rows(&mut playlist), ["1 clip.mp4"]);
     assert_eq!(text_in(&mut playlist, "playlist-count"), "1 file");
+    testing::hover(&mut playlist, "playlist-row-0");
     assert!(!testing::shows(&mut playlist, "playlist-remove-0"));
-    click(&mut playlist, "playlist-row-0");
+    testing::double_click(&mut playlist, "playlist-row-0");
     assert_eq!(
         plays(&block, &mut playlist),
         "clip.mp4",
@@ -271,6 +289,16 @@ fn a_row_dragged_onto_another_moves_there(cx: &mut TestAppContext) {
     assert_eq!(
         rows(&mut playlist),
         ["1 clip-subs.mkv", "2 tone.m4a", "3 clip.mp4"]
+    );
+
+    // Past the rows, to the end.
+    let list = testing::find(&mut playlist, "playlist-window");
+    let from = testing::find(&mut playlist, ROWS[0]).center();
+    let below = point(list.center().x, list.bottom() - px(4.));
+    testing::drag_from(&mut playlist, from, below - from);
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 tone.m4a", "2 clip.mp4", "3 clip-subs.mkv"]
     );
 }
 
@@ -400,10 +428,11 @@ fn scrolls_under_its_top(playlist: &mut VisualTestContext, block: &Entity<Block>
         .expect("the second row's name drawn");
     assert!(clip.top() < top.bottom(), "not cut at its foot: {clip:?}");
 
-    // A click on it, over the second row, doesn't play that.
+    // A click on it, over the second row, doesn't pick that.
     let over = point(list.center().x, (second.top() + top.bottom()) / 2.);
     playlist.simulate_click(over, Modifiers::none());
     playlist.run_until_parked();
+    assert!(picked(playlist).is_empty());
     assert_eq!(plays(block, playlist), "clip.mp4");
 }
 
@@ -460,6 +489,7 @@ fn each_row_runs_from_edge_to_edge_with_its_cross_at_its_end(cx: &mut TestAppCon
     let list = testing::find(&mut playlist, "playlist-window");
     let padding = px(12.);
     for at in 0..files.len() {
+        testing::hover(&mut playlist, ROWS[at]);
         let row = testing::find(&mut playlist, ROWS[at]);
         assert_eq!((row.left(), row.right()), (list.left(), list.right()));
         let number = testing::find(&mut playlist, NUMBERS[at]);
@@ -472,6 +502,7 @@ fn each_row_runs_from_edge_to_edge_with_its_cross_at_its_end(cx: &mut TestAppCon
     }
 
     // The one playing, taken out, runs as wide, with no cross.
+    testing::hover(&mut playlist, ROWS[0]);
     click(&mut playlist, CROSSES[0]);
     let row = testing::find(&mut playlist, ROWS[0]);
     assert_eq!((row.left(), row.right()), (list.left(), list.right()));
@@ -547,6 +578,7 @@ fn a_name_too_long_for_its_row_is_cut_short_before_its_cross(cx: &mut TestAppCon
     playlist.simulate_resize(WINDOW_MIN_SIZE);
     playlist.run_until_parked();
     let list = testing::find(&mut playlist, "playlist-window");
+    testing::hover(&mut playlist, ROWS[0]);
     let row = testing::find(&mut playlist, ROWS[0]);
     let name = testing::find(&mut playlist, NAMES[0]);
     let cross = testing::find(&mut playlist, CROSSES[0]);
@@ -578,14 +610,20 @@ fn its_names_are_as_big_as_the_count_below_them_and_its_numbers_three_quarters_o
 }
 
 #[test]
-fn a_row_dropped_on_the_one_playing_out_of_it_goes_next() {
+fn rows_dropped_go_before_a_row_above_them_after_one_below_and_where_one_out_of_it_is() {
     // Onto a row, in its place.
-    assert_eq!(moved_to(1, Some(3), 4), 3);
-    assert_eq!(moved_to(3, Some(1), 2), 1);
+    assert_eq!(moved_to(&[1], Some(3), 4), 3);
+    assert_eq!(moved_to(&[3], Some(1), 2), 1);
     // Onto the one playing taken out before the second: from before it,
     // the first; from after it, the second.
-    assert_eq!(moved_to(1, None, 2), 1);
-    assert_eq!(moved_to(3, None, 2), 2);
+    assert_eq!(moved_to(&[1], None, 2), 1);
+    assert_eq!(moved_to(&[3], None, 2), 2);
+    // Several, in five: above them all, before it; else after it, as it
+    // is without them.
+    assert_eq!(moved_to(&[3, 5], Some(2), 6), 2);
+    assert_eq!(moved_to(&[1, 2], Some(4), 6), 3);
+    assert_eq!(moved_to(&[1, 4], Some(2), 6), 2, "between them");
+    assert_eq!(moved_to(&[2, 5], None, 4), 3);
 }
 
 #[test]
@@ -680,4 +718,359 @@ fn its_count_and_buttons_fit_side_by_side_at_its_narrowest(cx: &mut TestAppConte
     }
     let save = bounds[3];
     assert!(save.right() <= window.right(), "{save:?} in {window:?}");
+}
+
+/// Click the row at `at` holding `modifiers`, the mouse moving there first.
+fn click_with(cx: &mut VisualTestContext, at: usize, modifiers: Modifiers) {
+    testing::hover(cx, ROWS[at]);
+    let center = testing::find(cx, ROWS[at]).center();
+    cx.simulate_click(center, modifiers);
+}
+
+#[gpui::test]
+fn clicks_with_shift_and_command_pick_several_which_move_and_go_together(cx: &mut TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a", "tune.flac"];
+    let (_cx, block, mut playlist) = playlist_of(cx, &files);
+    click_with(&mut playlist, 1, Modifiers::none());
+    click_with(&mut playlist, 3, Modifiers::shift());
+    assert_eq!(picked(&mut playlist), [1, 2, 3], "the run");
+    click_with(&mut playlist, 2, Modifiers::secondary_key());
+    assert_eq!(picked(&mut playlist), [1, 3], "one dropped");
+
+    // Dragged, they go together, in their order, and stay picked.
+    let from = testing::find(&mut playlist, ROWS[1]).center();
+    let onto = testing::find(&mut playlist, ROWS[0]).center();
+    let at = testing::hold_from(&mut playlist, from, onto - from);
+    assert!(lines(&mut playlist).contains(&"2 files".to_string()));
+    playlist.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    playlist.run_until_parked();
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 clip-subs.mkv", "2 tune.flac", "3 clip.mp4", "4 tone.m4a"]
+    );
+    assert_eq!(picked(&mut playlist), [0, 1]);
+
+    // Taken out, the row after them is picked.
+    testing::press(&mut playlist, "backspace");
+    assert_eq!(rows(&mut playlist), ["1 clip.mp4", "2 tone.m4a"]);
+    assert_eq!(picked(&mut playlist), [0]);
+    assert_eq!(plays(&block, &mut playlist), "clip.mp4");
+
+    // With none picked, nothing.
+    click_with(&mut playlist, 0, Modifiers::secondary_key());
+    assert!(picked(&mut playlist).is_empty());
+    testing::press(&mut playlist, "backspace");
+    assert_eq!(rows(&mut playlist).len(), 2);
+}
+
+#[gpui::test]
+fn the_keys_move_through_its_rows_pick_play_and_take_out_not_the_blocks_volume(
+    cx: &mut TestAppContext,
+) {
+    let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a"];
+    let (_cx, block, mut playlist) = playlist_of(cx, &files);
+    let volume = |playlist: &mut VisualTestContext| {
+        block.read_with(playlist, |block, _| block.player().volume())
+    };
+    let loud = volume(&mut playlist);
+    testing::press(&mut playlist, "down");
+    assert_eq!(picked(&mut playlist), [0], "the first, from none");
+    testing::press(&mut playlist, "down shift-down shift-down");
+    assert_eq!(picked(&mut playlist), [1, 2], "no further than the last");
+    testing::press(&mut playlist, "up");
+    assert_eq!(picked(&mut playlist), [1], "alone again");
+    assert_eq!(volume(&mut playlist), loud, "not the block's");
+    testing::press(&mut playlist, "secondary-a");
+    assert_eq!(picked(&mut playlist), [0, 1, 2]);
+    testing::press(&mut playlist, "escape");
+    assert!(picked(&mut playlist).is_empty());
+
+    testing::press(&mut playlist, "up enter");
+    assert_eq!(picked(&mut playlist), [2], "the last, from none");
+    assert_eq!(plays(&block, &mut playlist), "tone.m4a");
+    // The one playing taken out stays, out of it; the one before is next.
+    testing::press(&mut playlist, "delete");
+    assert_eq!(
+        rows(&mut playlist),
+        [
+            "1 clip.mp4",
+            "2 clip-subs.mkv",
+            "tone.m4a — playing, not in the playlist"
+        ]
+    );
+    assert_eq!(picked(&mut playlist), [1]);
+}
+
+#[gpui::test]
+fn a_row_moved_to_with_the_keys_is_scrolled_to(cx: &mut TestAppContext) {
+    let files = [
+        "clip.mp4",
+        "clip-subs.mkv",
+        "tone.m4a",
+        "tune.flac",
+        "clip-opus.mkv",
+        "clip-ip.mkv",
+        "clip-chapters.mkv",
+        "clip-languages.mkv",
+        "clip-hdr10.mkv",
+        "western-tags.mkv",
+    ];
+    let (_cx, _block, mut playlist) = playlist_of(cx, &files);
+    playlist.simulate_resize(WINDOW_MIN_SIZE);
+    playlist.run_until_parked();
+    assert!(!testing::shows(&mut playlist, ROWS[9]), "out of sight");
+    testing::press(&mut playlist, "up");
+    assert_eq!(picked(&mut playlist), [9]);
+    let list = testing::find(&mut playlist, "playlist-window");
+    let last = testing::find(&mut playlist, ROWS[9]);
+    assert!(last.bottom() <= list.bottom(), "{last:?} in {list:?}");
+    testing::press(&mut playlist, "secondary-a down");
+    assert_eq!(picked(&mut playlist), [9], "on from where the keys were");
+}
+
+/// The player window's two blocks once each has opened its file, `files`,
+/// one apiece, and the window's context.
+fn two_blocks(
+    cx: &mut TestAppContext,
+    files: [&str; 2],
+) -> (VisualTestContext, Entity<Block>, Entity<Block>) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |settings| {
+            settings.autoplay = false;
+            settings.several_files = SeveralFiles::Together;
+        });
+    });
+    let paths = files.iter().map(|file| fixture(file)).collect();
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
+        .unwrap();
+    let blocks = |cx: &TestAppContext| {
+        (window.read_with(cx, |player_window, _| player_window.players())).unwrap()
+    };
+    testing::wait_until(&mut cx, |cx| {
+        let blocks = blocks(cx);
+        blocks.len() == 2
+            && (blocks.iter())
+                .all(|block| block.read_with(cx, |block, _| block.player().is_known()))
+    });
+    let active = window
+        .read_with(&cx, |player_window, _| player_window.active_player())
+        .unwrap()
+        .expect("one in front");
+    let other = blocks(&cx)
+        .into_iter()
+        .find(|block| *block != active)
+        .unwrap();
+    (cx, active, other)
+}
+
+#[gpui::test]
+fn its_blocks_keys_work_in_it_on_its_block_and_command_w_closes_it(cx: &mut TestAppContext) {
+    let (mut cx, front, block) = two_blocks(cx, ["clip.mp4", "tone.m4a"]);
+    run(&mut cx, &block, "block.playlist.window.on", Value::Null);
+    let handle = (cx.windows().into_iter())
+        .find_map(|window| window.downcast::<PlaylistWindowView>())
+        .expect("a playlist window");
+    let mut playlist = VisualTestContext::from_window(handle.into(), &cx);
+    playlist.update(|window, _| window.activate_window());
+    playlist.run_until_parked();
+
+    testing::press(&mut playlist, "m");
+    let muted = |block: &Entity<Block>, cx: &mut VisualTestContext| {
+        block.read_with(cx, |block, _| block.is_muted())
+    };
+    assert!(muted(&block, &mut playlist), "its block's");
+    assert!(!muted(&front, &mut playlist), "not the one in front");
+
+    testing::press(&mut playlist, "secondary-w");
+    assert!(!block.read_with(&cx, |block, _| block.shows_playlist_window()));
+    let open = cx.windows().into_iter();
+    assert!(
+        !open
+            .into_iter()
+            .any(|window| window.downcast::<PlaylistWindowView>().is_some())
+    );
+    assert_eq!(
+        (cx.windows().into_iter())
+            .filter_map(crate::player_window::PlayerWindowHandle::of)
+            .count(),
+        1,
+        "its player window stays"
+    );
+}
+
+#[gpui::test]
+fn a_right_click_opens_a_menu_for_the_rows_picked(cx: &mut TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a"];
+    let (_cx, block, mut playlist) = playlist_of(cx, &files);
+    testing::fade_over(&mut playlist, Duration::ZERO);
+    let offered = |playlist: &mut VisualTestContext| {
+        [
+            "playlist-menu-play",
+            "playlist-menu-reveal",
+            "playlist-menu-copy",
+            "playlist-menu-top",
+            "playlist-menu-bottom",
+            "playlist-menu-take-out",
+        ]
+        .into_iter()
+        .filter(|item| testing::shows(playlist, item))
+        .collect::<Vec<_>>()
+    };
+
+    // A row not picked is picked alone, and the menu opens where clicked.
+    click(&mut playlist, ROWS[0]);
+    testing::right_click(&mut playlist, ROWS[2]);
+    assert_eq!(picked(&mut playlist), [2]);
+    assert_eq!(offered(&mut playlist).len(), 6);
+    let row = testing::find(&mut playlist, ROWS[2]);
+    let item = testing::find(&mut playlist, "playlist-menu-play");
+    let list = testing::find(&mut playlist, "playlist-window");
+    assert!(
+        item.top() >= row.center().y && item.top() < row.bottom() + px(12.),
+        "just below the click: {item:?}"
+    );
+    assert!(item.right() <= list.right(), "kept in the window: {item:?}");
+    assert_eq!(text_in(&mut playlist, "playlist-menu-copy"), "Copy Path");
+    click(&mut playlist, "playlist-menu-top");
+    testing::faded(&mut playlist);
+    assert!(offered(&mut playlist).is_empty(), "closed");
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 tone.m4a", "2 clip.mp4", "3 clip-subs.mkv"]
+    );
+    assert_eq!(picked(&mut playlist), [0], "picked still");
+
+    // Picked, it keeps the others picked: what they are is copied.
+    click_with(&mut playlist, 1, Modifiers::secondary_key());
+    testing::right_click(&mut playlist, ROWS[1]);
+    assert_eq!(picked(&mut playlist), [0, 1]);
+    assert_eq!(text_in(&mut playlist, "playlist-menu-copy"), "Copy Paths");
+    click(&mut playlist, "playlist-menu-copy");
+    playlist.run_until_parked();
+    let copied = playlist.read_from_clipboard().and_then(|item| item.text());
+    let addresses = [fixture("tone.m4a"), fixture("clip.mp4")]
+        .map(|path| Source::File(path).address())
+        .join("\n");
+    assert_eq!(copied, Some(addresses));
+
+    testing::right_click(&mut playlist, ROWS[0]);
+    click(&mut playlist, "playlist-menu-bottom");
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 clip-subs.mkv", "2 tone.m4a", "3 clip.mp4"]
+    );
+
+    // Escape closes it, then picks none.
+    testing::right_click(&mut playlist, ROWS[0]);
+    testing::press(&mut playlist, "escape");
+    testing::faded(&mut playlist);
+    assert!(offered(&mut playlist).is_empty());
+    assert_eq!(picked(&mut playlist), [0]);
+    testing::press(&mut playlist, "escape");
+    assert!(picked(&mut playlist).is_empty());
+
+    // Play plays the row right-clicked; Take Out takes out those picked.
+    testing::right_click(&mut playlist, ROWS[1]);
+    click(&mut playlist, "playlist-menu-play");
+    assert_eq!(plays(&block, &mut playlist), "tone.m4a");
+    testing::right_click(&mut playlist, ROWS[0]);
+    click(&mut playlist, "playlist-menu-take-out");
+    assert_eq!(rows(&mut playlist), ["1 tone.m4a", "2 clip.mp4"]);
+}
+
+#[gpui::test]
+fn a_file_alone_or_a_stream_offers_only_what_it_can(cx: &mut TestAppContext) {
+    let (mut cx, block, mut playlist) = playlist_of(cx, &["clip.mp4"]);
+    testing::fade_over(&mut playlist, Duration::ZERO);
+    testing::right_click(&mut playlist, ROWS[0]);
+    for item in [
+        "playlist-menu-play",
+        "playlist-menu-reveal",
+        "playlist-menu-copy",
+    ] {
+        assert!(testing::shows(&mut playlist, item), "{item}");
+    }
+    for item in [
+        "playlist-menu-top",
+        "playlist-menu-bottom",
+        "playlist-menu-take-out",
+    ] {
+        assert!(!testing::shows(&mut playlist, item), "{item}: no playlist");
+    }
+    testing::press(&mut playlist, "escape escape");
+
+    let stream = "https://radio.example/live";
+    run(
+        &mut cx,
+        &block,
+        "block.playlist.add",
+        json!({"paths": [stream]}),
+    );
+    testing::right_click(&mut playlist, ROWS[1]);
+    assert!(
+        !testing::shows(&mut playlist, "playlist-menu-reveal"),
+        "no file"
+    );
+    assert_eq!(text_in(&mut playlist, "playlist-menu-copy"), "Copy URL");
+}
+
+#[gpui::test]
+fn what_is_added_goes_after_the_rows_picked(cx: &mut TestAppContext) {
+    let files = ["clip.mp4", "tone.m4a"];
+    let (_cx, _block, mut playlist) = playlist_of(cx, &files);
+    click(&mut playlist, ROWS[0]);
+    playlist.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "https://a.example/one".to_owned(),
+    ));
+    testing::press(&mut playlist, "secondary-v");
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 clip.mp4", "2 a.example/one", "3 tone.m4a"]
+    );
+
+    click(&mut playlist, "playlist-add-urls");
+    playlist.simulate_input("https://a.example/two");
+    testing::press(&mut playlist, "secondary-enter");
+    assert_eq!(
+        rows(&mut playlist),
+        [
+            "1 clip.mp4",
+            "2 a.example/two",
+            "3 a.example/one",
+            "4 tone.m4a"
+        ]
+    );
+}
+
+#[test]
+fn its_menu_offers_what_suits_the_rows_picked() {
+    use Item::{Copy, Play, Reveal, TakeOut, ToBottom, ToTop};
+    assert_eq!(
+        items(true, 1, 0, 3, true),
+        [Play, Reveal, Copy, ToTop, ToBottom, TakeOut]
+    );
+    assert_eq!(
+        items(false, 0, 2, 3, true),
+        [Copy, ToTop, ToBottom, TakeOut]
+    );
+    assert_eq!(
+        items(true, 2, 1, 3, true),
+        [Play, Reveal, Copy, TakeOut],
+        "all"
+    );
+    assert_eq!(
+        items(true, 1, 0, 1, false),
+        [Play, Reveal, Copy],
+        "no playlist"
+    );
+    assert!(items(false, 0, 0, 3, true).is_empty(), "the one out of it");
+    assert_eq!(Copy.label(1, 0), "Copy Path");
+    assert_eq!(Copy.label(0, 1), "Copy URL");
+    assert_eq!(Copy.label(3, 0), "Copy Paths");
+    assert_eq!(Copy.label(0, 2), "Copy URLs");
+    assert_eq!(Copy.label(1, 1), "Copy Paths and URLs");
 }

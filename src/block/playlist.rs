@@ -103,28 +103,37 @@ impl Playlist {
         }
     }
 
-    /// Move the one at `from` to `to`, where it is once moved; the one
-    /// playing stays the one playing, and one taken out of it plays on
-    /// between those it was between. Whether both are in it.
-    pub fn move_to(&mut self, from: usize, to: usize) -> bool {
-        if from >= self.sources.len() || to >= self.sources.len() {
+    /// Move the ones at `from`, in their order, together to `to`, where
+    /// the first of them is once moved; the one playing stays the one
+    /// playing, and one taken out of it plays on between those it was
+    /// between. Whether there are some, all in it, with room for them all
+    /// from `to`.
+    pub fn move_to(&mut self, from: &[usize], to: usize) -> bool {
+        let moved = in_order(from);
+        let count = self.sources.len();
+        if moved.is_empty() || moved.iter().any(|&at| at >= count) || to + moved.len() > count {
             return false;
         }
-        let source = self.sources.remove(from);
-        self.sources.insert(to, source);
+        let rest = (0..count).filter(|at| moved.binary_search(at).is_err());
+        let rest: Vec<usize> = rest.collect();
+        let order: Vec<usize> = (rest[..to].iter().chain(&moved).chain(&rest[to..]))
+            .copied()
+            .collect();
         if self.playing_in_it {
-            if self.at == from {
-                self.at = to;
-            } else {
-                self.at -= usize::from(from < self.at);
-                self.at += usize::from(to <= self.at);
-            }
+            self.at = order.iter().position(|&at| at == self.at).expect("in it");
         } else {
-            // Taken out, the one playing stays between the same two: one
-            // put where the next was goes after it.
-            self.at -= usize::from(from < self.at);
-            self.at += usize::from(to < self.at);
+            // Taken out, the one playing stays between the same two: those
+            // put where the next was go after it.
+            let before = self.at - moved.iter().filter(|&&at| at < self.at).count();
+            self.at = before + if to < before { moved.len() } else { 0 };
         }
+        let mut sources: Vec<Option<Source>> = std::mem::take(&mut self.sources)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.sources = (order.into_iter())
+            .map(|at| sources[at].take().expect("each once"))
+            .collect();
         true
     }
 
@@ -139,17 +148,20 @@ impl Playlist {
         }
     }
 
-    /// Take the one at `at` out of it: the one playing plays on, out of
-    /// it, where it was. Whether there was one there.
-    pub fn remove(&mut self, at: usize) -> bool {
-        if at >= self.sources.len() {
+    /// Take the ones at `at` out of it: the one playing plays on, out of
+    /// it, where it was. Whether there are some, all in it.
+    pub fn remove(&mut self, at: &[usize]) -> bool {
+        let removed = in_order(at);
+        if removed.is_empty() || removed.iter().any(|&at| at >= self.sources.len()) {
             return false;
         }
-        self.sources.remove(at);
-        if at == self.at {
-            self.playing_in_it = false;
-        } else if at < self.at {
-            self.at -= 1;
+        for &at in removed.iter().rev() {
+            self.sources.remove(at);
+            if at == self.at && self.playing_in_it {
+                self.playing_in_it = false;
+            } else if at < self.at {
+                self.at -= 1;
+            }
         }
         true
     }
@@ -164,6 +176,14 @@ impl Playlist {
             Place::After(before) => format!("after {before} of {count}"),
         }
     }
+}
+
+/// `places` in order, each once.
+fn in_order(places: &[usize]) -> Vec<usize> {
+    let mut places = places.to_vec();
+    places.sort_unstable();
+    places.dedup();
+    places
 }
 
 #[cfg(test)]

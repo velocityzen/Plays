@@ -127,26 +127,37 @@ impl Played {
     }
 
     #[rule]
-    fn move_one(&mut self, tc: TestCase) {
-        let (from, to) = (self.draw_at(&tc, 1), self.draw_at(&tc, 1));
+    fn move_some(&mut self, tc: TestCase) {
         let count = self.sources().len();
-        let moved = self.list.move_to(from, to);
-        assert_eq!(moved, from < count && to < count, "{from} to {to}");
-        if !moved {
+        let places = gs::integers::<usize>().max_value(count);
+        let from = tc.draw(gs::vecs(places).max_size(4));
+        let to = self.draw_at(&tc, 1);
+        let mut moved = from.clone();
+        moved.sort_unstable();
+        moved.dedup();
+        let fits = !moved.is_empty() && moved.iter().all(|&at| at < count);
+        let fits = fits && to + moved.len() <= count;
+        assert_eq!(self.list.move_to(&from, to), fits, "{from:?} to {to}");
+        if !fits {
             return;
         }
-        // Out of its row, then in before the row of the one at `to`, as
-        // they are without it: past one taken out right before that.
-        let row = self.row_of(from);
-        let source = self.rows.remove(row);
-        let moving_the_one_playing = row == self.playing;
-        self.playing -= usize::from(row < self.playing);
+        // Out of their rows, then in together, in their order, before the
+        // row of the one at `to`, as they are without them: past one
+        // taken out right before that.
+        let rows: Vec<usize> = moved.iter().map(|&at| self.row_of(at)).collect();
+        let playing_among = rows.iter().position(|&row| row == self.playing);
+        let mut taken = Vec::new();
+        for &row in rows.iter().rev() {
+            taken.push(self.rows.remove(row));
+            self.playing -= usize::from(row < self.playing);
+        }
+        taken.reverse();
         let place = self.row_of(to);
-        self.rows.insert(place, source);
-        if moving_the_one_playing {
-            self.playing = place;
-        } else {
-            self.playing += usize::from(place <= self.playing);
+        let count = taken.len();
+        self.rows.splice(place..place, taken);
+        match playing_among {
+            Some(among) => self.playing = place + among,
+            None => self.playing += count * usize::from(place <= self.playing),
         }
     }
 
@@ -167,18 +178,25 @@ impl Played {
 
     #[rule]
     fn remove(&mut self, tc: TestCase) {
-        let at = self.draw_at(&tc, 1);
         let count = self.sources().len();
-        assert_eq!(self.list.remove(at), at < count, "{at}");
-        if at >= count {
+        let places = gs::integers::<usize>().max_value(count);
+        let at = tc.draw(gs::vecs(places).max_size(4));
+        let mut removed = at.clone();
+        removed.sort_unstable();
+        removed.dedup();
+        let all_in = !removed.is_empty() && removed.iter().all(|&at| at < count);
+        assert_eq!(self.list.remove(&at), all_in, "{at:?}");
+        if !all_in {
             return;
         }
-        let row = self.row_of(at);
-        if row == self.playing {
-            self.rows[row] = Row::TakenOut;
-        } else {
-            self.rows.remove(row);
-            self.playing -= usize::from(row < self.playing);
+        for &at in removed.iter().rev() {
+            let row = self.row_of(at);
+            if row == self.playing {
+                self.rows[row] = Row::TakenOut;
+            } else {
+                self.rows.remove(row);
+                self.playing -= usize::from(row < self.playing);
+            }
         }
     }
 

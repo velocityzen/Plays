@@ -221,6 +221,7 @@ fn sample_args(spec: &Spec) -> Value {
     for arg in spec.args {
         let value = match &arg.kind {
             Kind::Integer { min } => json!(min + 1),
+            Kind::Integers { min } => json!([min + 1]),
             Kind::Number { min, max } => json!(max.map_or(min + 1.0, |max| (min + 1.0).min(max))),
             Kind::Toggle => json!(true),
             Kind::Choice(choices) => json!(choices().last()),

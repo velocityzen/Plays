@@ -22,6 +22,7 @@ mod header_view;
 mod osd_view;
 mod pip;
 mod playlist;
+mod playlist_selection;
 mod playlist_window_view;
 mod seek_picture;
 mod skip_view;

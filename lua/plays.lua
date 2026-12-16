@@ -576,6 +576,8 @@ function plays.exec.start(argv, options) end
 ---| "block.playlist.add" # Add to Playlist…
 ---| "block.playlist.add_urls" # Add URLs to Playlist…
 ---| "block.playlist.remove" # Take Out of Playlist
+---| "block.playlist.reveal" # Show Playlist Files
+---| "block.playlist.copy" # Copy Playlist Paths and URLs
 ---| "block.playlist.save" # Save Playlist…
 ---| "block.audio.volume_up" # Volume Up
 ---| "block.audio.volume_down" # Volume Down
@@ -2535,7 +2537,7 @@ do
 
   ---**Move in Playlist**
   ---
-  ---Move a file in the block's playlist to another place.
+  ---Move files in the block's playlist to another place. They go together and keep their order.
   ---@param args plays.block.playlist.move.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2559,11 +2561,27 @@ do
 
   ---**Take Out of Playlist**
   ---
-  ---Take a file out of the block's playlist. If it is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
+  ---Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
   ---@param args plays.block.playlist.remove.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.remove(args) end
+
+  ---**Show Playlist Files**
+  ---
+  ---Show files of the block's playlist in the file manager of the system. Streams have no file to show.
+  ---@param args plays.block.playlist.reveal.Args
+  ---@return any? result The paths of the files that it showed.
+  ---@return string? why Why not, if it failed.
+  function node.reveal(args) end
+
+  ---**Copy Playlist Paths and URLs**
+  ---
+  ---Copy the path of each file and the URL of each stream in the block's playlist, one a line.
+  ---@param args? plays.block.playlist.copy.Args
+  ---@return any? result The text that it copied.
+  ---@return string? why Why not, if it failed.
+  function node.copy(args) end
 
   ---**Save Playlist…**
   ---
@@ -4764,7 +4782,7 @@ do
 
   ---**Move in Playlist**
   ---
-  ---Move a file in the block's playlist to another place.
+  ---Move files in the block's playlist to another place. They go together and keep their order.
   ---@param args plays.Block.playlist.move.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4787,11 +4805,27 @@ do
 
   ---**Take Out of Playlist**
   ---
-  ---Take a file out of the block's playlist. If it is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
+  ---Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
   ---@param args plays.Block.playlist.remove.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.remove(args) end
+
+  ---**Show Playlist Files**
+  ---
+  ---Show files of the block's playlist in the file manager of the system. Streams have no file to show.
+  ---@param args plays.Block.playlist.reveal.Args
+  ---@return any? result The paths of the files that it showed.
+  ---@return string? why Why not, if it failed.
+  function node.reveal(args) end
+
+  ---**Copy Playlist Paths and URLs**
+  ---
+  ---Copy the path of each file and the URL of each stream in the block's playlist, one a line.
+  ---@param args? plays.Block.playlist.copy.Args
+  ---@return any? result The text that it copied.
+  ---@return string? why Why not, if it failed.
+  function node.copy(args) end
 
   ---**Save Playlist…**
   ---
@@ -6915,8 +6949,8 @@ end
 ---@class plays.block.playlist.play.Args: plays.Block.playlist.play.Args, plays.OnBlock
 
 ---@class plays.Block.playlist.move.Args
----@field from integer The place of the file, from 1. At least 1.
----@field to integer The place of the file after the move, from 1. At least 1.
+---@field from integer[] The places of the files, from 1. Each at least 1.
+---@field to integer The place of the first of them after the move, from 1. At least 1.
 
 ---@class plays.block.playlist.move.Args: plays.Block.playlist.move.Args, plays.OnBlock
 
@@ -6927,9 +6961,19 @@ end
 ---@class plays.block.playlist.add.Args: plays.Block.playlist.add.Args, plays.OnBlock
 
 ---@class plays.Block.playlist.remove.Args
----@field number integer The place of the file, from 1. At least 1.
+---@field numbers integer[] The places of the files, from 1. Each at least 1.
 
 ---@class plays.block.playlist.remove.Args: plays.Block.playlist.remove.Args, plays.OnBlock
+
+---@class plays.Block.playlist.reveal.Args
+---@field numbers integer[] The places of the files, from 1. Each at least 1.
+
+---@class plays.block.playlist.reveal.Args: plays.Block.playlist.reveal.Args, plays.OnBlock
+
+---@class plays.Block.playlist.copy.Args
+---@field numbers? integer[] The places of the files, from 1. If it is not given, all of them are copied. Each at least 1.
+
+---@class plays.block.playlist.copy.Args: plays.Block.playlist.copy.Args, plays.OnBlock
 
 ---@class plays.Block.playlist.save.Args
 ---@field path? string Where to save it, as the path of a `.m3u8` file. With none, you pick it in a dialog. From where the script runs, or from `~`.

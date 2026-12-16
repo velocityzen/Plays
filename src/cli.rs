@@ -551,7 +551,8 @@ fn given_arguments(command: &str, pairs: &[String], json: Option<&str>) -> Resul
 /// `pairs`, each `KEY=VALUE`, as `command`'s arguments: each value as its
 /// argument takes it, text as given, numbers and the rest read as JSON.
 /// A key given again, or one taking a list, makes a list; one taking a
-/// list of words takes them apart at commas, and none from `KEY=`.
+/// list of words or numbers takes them apart at commas, and none from
+/// `KEY=`.
 fn arguments(command: &str, pairs: &[String]) -> Result<Value, Stop> {
     if pairs.is_empty() {
         return Ok(Value::Null);
@@ -565,14 +566,14 @@ fn arguments(command: &str, pairs: &[String]) -> Result<Value, Stop> {
         let kind = spec
             .and_then(|spec| spec.args.iter().find(|arg| arg.name == key))
             .map(|arg| &arg.kind);
-        if let Some(Kind::Choices(_)) = kind {
-            let words = text
+        if let Some(Kind::Choices(_) | Kind::Integers { .. }) = kind {
+            let items = text
                 .split(',')
                 .map(str::trim)
-                .filter(|word| !word.is_empty());
+                .filter(|item| !item.is_empty());
             let listed = args.entry(key).or_insert_with(|| json!([]));
             if let Value::Array(listed) = listed {
-                listed.extend(words.map(Value::from));
+                listed.extend(items.map(|item| typed(kind, item)));
             }
             continue;
         }

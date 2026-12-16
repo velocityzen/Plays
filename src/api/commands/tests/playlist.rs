@@ -101,7 +101,7 @@ fn lists_its_files_the_one_playing_and_the_next(cx: &mut TestAppContext) {
     );
 
     // The one playing taken out of it: none in it plays.
-    run(&mut cx, "block.playlist.remove", json!({"number": 1})).unwrap();
+    run(&mut cx, "block.playlist.remove", json!({"numbers": [1]})).unwrap();
     let (listed, playing, next) = listed(&mut cx);
     assert_eq!(listed.len(), 3);
     assert_eq!((playing, next), (Value::Null, json!(1)));
@@ -119,7 +119,12 @@ fn lists_a_file_alone_as_the_one_playing_with_none_next(cx: &mut TestAppContext)
 #[gpui::test]
 fn plays_moves_and_takes_out_only_what_is_in_it(cx: &mut TestAppContext) {
     let mut cx = playing(cx, &["clip.mp4", "clip-subs.mkv"]);
-    run(&mut cx, "block.playlist.move", json!({"from": 2, "to": 1})).unwrap();
+    run(
+        &mut cx,
+        "block.playlist.move",
+        json!({"from": [2], "to": 1}),
+    )
+    .unwrap();
     assert_eq!(
         listed(&mut cx),
         (items(&["clip-subs.mkv", "clip.mp4"]), json!(2), Value::Null)
@@ -130,19 +135,39 @@ fn plays_moves_and_takes_out_only_what_is_in_it(cx: &mut TestAppContext) {
         assert!(matches!(error, Error::NotFound { .. }), "{error:?}");
     };
     not_found(run(&mut cx, "block.playlist.play", json!({"number": 3})));
-    not_found(run(&mut cx, "block.playlist.remove", json!({"number": 3})));
     not_found(run(
         &mut cx,
-        "block.playlist.move",
-        json!({"from": 1, "to": 3}),
+        "block.playlist.remove",
+        json!({"numbers": [1, 3]}),
     ));
     not_found(run(
         &mut cx,
         "block.playlist.move",
-        json!({"from": 3, "to": 1}),
+        json!({"from": [1], "to": 3}),
+    ));
+    not_found(run(
+        &mut cx,
+        "block.playlist.move",
+        json!({"from": [3], "to": 1}),
+    ));
+    not_found(run(
+        &mut cx,
+        "block.playlist.move",
+        json!({"from": [1, 2], "to": 2}),
     ));
     let bad = run(&mut cx, "block.playlist.play", json!({"number": 0}));
     assert!(matches!(bad, Err(Error::BadArgs { .. })), "{bad:?}");
+    for numbers in [json!([]), json!([0]), json!(2), json!(["2"])] {
+        let bad = run(
+            &mut cx,
+            "block.playlist.remove",
+            json!({ "numbers": numbers }),
+        );
+        assert!(
+            matches!(bad, Err(Error::BadArgs { .. })),
+            "{numbers}: {bad:?}"
+        );
+    }
     assert_eq!(
         listed(&mut cx),
         (items(&["clip-subs.mkv", "clip.mp4"]), json!(2), Value::Null),
@@ -180,4 +205,65 @@ fn adds_and_saves_by_whole_paths_and_urls_only(cx: &mut TestAppContext) {
             Source::File(fixture("clip.mp4"))
         ]
     );
+}
+
+#[gpui::test]
+fn moves_and_takes_out_several_together(cx: &mut TestAppContext) {
+    let mut cx = playing(cx, &["clip.mp4", "clip-subs.mkv", "tone.m4a"]);
+    run(
+        &mut cx,
+        "block.playlist.move",
+        json!({"from": [3, 1], "to": 2}),
+    )
+    .unwrap();
+    assert_eq!(
+        listed(&mut cx),
+        (
+            items(&["clip-subs.mkv", "clip.mp4", "tone.m4a"]),
+            json!(2),
+            json!(3)
+        ),
+        "in their order, the first where it was asked"
+    );
+    run(&mut cx, "block.playlist.remove", json!({"numbers": [3, 1]})).unwrap();
+    assert_eq!(
+        listed(&mut cx),
+        (items(&["clip.mp4"]), json!(1), Value::Null)
+    );
+}
+
+#[gpui::test]
+fn copies_and_shows_the_files_at_places_given(cx: &mut TestAppContext) {
+    let mut cx = playing(cx, &["clip.mp4", "clip-subs.mkv"]);
+    let stream = "https://someone:secret@radio.example/live?id=1";
+    run(&mut cx, "block.playlist.add", json!({"paths": [stream]})).unwrap();
+    let clip = Source::File(fixture("clip.mp4")).address();
+    let subs = Source::File(fixture("clip-subs.mkv")).address();
+
+    let copied = run(&mut cx, "block.playlist.copy", json!({"numbers": [3, 1]})).unwrap();
+    assert_eq!(
+        copied,
+        json!(format!("{stream}\n{clip}")),
+        "whole, as given"
+    );
+    let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(clipboard.as_deref(), copied.as_str());
+    let all = run(&mut cx, "block.playlist.copy", Value::Null).unwrap();
+    assert_eq!(all, json!(format!("{clip}\n{subs}\n{stream}")));
+
+    let shown = run(&mut cx, "block.playlist.reveal", json!({"numbers": [3, 1]})).unwrap();
+    assert_eq!(shown, json!([fixture("clip.mp4")]), "streams left out");
+
+    let failed = run(&mut cx, "block.playlist.reveal", json!({"numbers": [3]}));
+    assert!(matches!(failed, Err(Error::Failed { .. })), "{failed:?}");
+    for command in ["block.playlist.reveal", "block.playlist.copy"] {
+        let missing = run(&mut cx, command, json!({"numbers": [1, 4]}));
+        assert_eq!(
+            missing,
+            Err(Error::not_found("file in its playlist", "4")),
+            "{command}"
+        );
+    }
+    let kept = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(kept.as_deref(), all.as_str(), "none copied for one missing");
 }

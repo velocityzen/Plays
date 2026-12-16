@@ -152,7 +152,7 @@ fn plays_and_moves_files_in_it_and_no_others(cx: &mut TestAppContext) {
     assert!(pick(&block, 2, &mut cx));
 
     // The one playing stays the one playing as it moves.
-    assert!(block.update(&mut cx, |block, cx| block.move_in_playlist(2, 3, cx)));
+    assert!(block.update(&mut cx, |block, cx| block.move_in_playlist(&[2], 3, cx)));
     assert_eq!(
         rows(&block, &cx),
         [
@@ -164,9 +164,9 @@ fn plays_and_moves_files_in_it_and_no_others(cx: &mut TestAppContext) {
 
     assert!(!pick(&block, 4, &mut cx), "past its last");
     assert!(!pick(&block, 0, &mut cx));
-    assert!(!block.update(&mut cx, |block, cx| block.move_in_playlist(4, 1, cx)));
-    assert!(!block.update(&mut cx, |block, cx| block.move_in_playlist(1, 0, cx)));
-    assert!(!block.update(&mut cx, |block, cx| block.remove_from_playlist(4, cx)));
+    assert!(!block.update(&mut cx, |block, cx| block.move_in_playlist(&[4], 1, cx)));
+    assert!(!block.update(&mut cx, |block, cx| block.move_in_playlist(&[1], 0, cx)));
+    assert!(!block.update(&mut cx, |block, cx| block.remove_from_playlist(&[4], cx)));
     assert_eq!(plays(&block, &cx), "clip-subs.mkv", "left as it was");
     assert_eq!(rows(&block, &cx).len(), 3);
 }
@@ -177,7 +177,7 @@ fn the_file_playing_taken_out_plays_on_and_the_playlist_goes_on_from_there(
 ) {
     let (mut cx, block) = playing(cx, &["clip.mp4", "clip-subs.mkv", "tone.m4a"]);
     pick(&block, 2, &mut cx);
-    assert!(block.update(&mut cx, |block, cx| block.remove_from_playlist(2, cx)));
+    assert!(block.update(&mut cx, |block, cx| block.remove_from_playlist(&[2], cx)));
     assert_eq!(plays(&block, &cx), "clip-subs.mkv", "it plays on");
     assert_eq!(
         rows(&block, &cx),
@@ -208,7 +208,7 @@ fn the_file_playing_taken_out_plays_on_and_the_playlist_goes_on_from_there(
 #[gpui::test]
 fn all_but_the_one_playing_taken_out_it_plays_alone_as_if_opened_alone(cx: &mut TestAppContext) {
     let (mut cx, block) = playing(cx, &["clip.mp4", "tone.m4a"]);
-    assert!(block.update(&mut cx, |block, cx| block.remove_from_playlist(2, cx)));
+    assert!(block.update(&mut cx, |block, cx| block.remove_from_playlist(&[2], cx)));
     assert!(!block.read_with(&cx, |block, _| block.has_playlist()));
     assert_eq!(
         block.read_with(&cx, |block, _| block.playlist_counter()),
@@ -217,7 +217,7 @@ fn all_but_the_one_playing_taken_out_it_plays_alone_as_if_opened_alone(cx: &mut 
     assert_eq!(rows(&block, &cx), [row(Some(1), "clip.mp4", true)]);
 
     // Taken out of the list of it alone, it plays on alone.
-    assert!(block.update(&mut cx, |block, cx| block.remove_from_playlist(1, cx)));
+    assert!(block.update(&mut cx, |block, cx| block.remove_from_playlist(&[1], cx)));
     assert!(!block.read_with(&cx, |block, _| block.has_playlist()));
     assert_eq!(plays(&block, &cx), "clip.mp4");
 }
@@ -269,13 +269,13 @@ fn a_sound_file_runs_into_the_file_next_in_its_playlist_once_edited(cx: &mut Tes
     add(&block, &["tone.m4a"], Some(2), &mut cx);
     assert_eq!(opened(&block, &cx), Some("tone.m4a".into()));
     // Moved away, the next is opened in its place.
-    block.update(&mut cx, |block, cx| block.move_in_playlist(2, 3, cx));
+    block.update(&mut cx, |block, cx| block.move_in_playlist(&[2], 3, cx));
     assert_eq!(opened(&block, &cx), Some("western-tags.wav".into()));
 
     // None next, none.
     block.update(&mut cx, |block, cx| {
-        block.remove_from_playlist(3, cx);
-        block.remove_from_playlist(2, cx);
+        block.remove_from_playlist(&[3], cx);
+        block.remove_from_playlist(&[2], cx);
     });
     assert_eq!(opened(&block, &cx), None, "nothing to run into");
 }

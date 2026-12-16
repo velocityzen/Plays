@@ -460,6 +460,7 @@ fn argument(out: &mut String, arg: &Arg) {
         Kind::Number { min, max: None } => ("number".to_owned(), format!(" At least {min}.")),
         Kind::Text => ("string".to_owned(), String::new()),
         Kind::Texts => ("string[]".to_owned(), String::new()),
+        Kind::Integers { min } => ("integer[]".to_owned(), format!(" Each at least {min}.")),
         Kind::Toggle => ("boolean".to_owned(), String::new()),
         Kind::Choice(choices) => (words(&choices()), String::new()),
         Kind::Choices(choices) => (format!("({})[]", words(&choices())), String::new()),

@@ -12,7 +12,7 @@ use gpui::{App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate, Key
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::api::{self, Invocation, Reach, Run, Spec};
+use crate::api::{self, Invocation, Reach, Run, Scope, Spec};
 use crate::settings::Settings;
 
 /// Where `key` works, given to a command whose keys reach `reach`: a
@@ -31,6 +31,10 @@ fn context(reach: Reach, key: &Keystroke) -> &'static str {
         (Reach::Anywhere, false) => "!Recording",
     }
 }
+
+/// Where a block's keys work too: in its playlist window, but while typing
+/// there, in the sheet asking for URLs. Its list's keys win there.
+const PLAYLIST_WINDOW: &str = "PlaylistWindow && !TextInput && !Recording";
 
 /// Whether a command's keys work only in a player window with files open.
 /// A key goes to one such command, and one other: the player window's
@@ -113,7 +117,9 @@ impl Hotkeys {
 
     /// Key bindings for gpui's keymap: each key to its command's `Run`.
     /// Those of commands that work in player windows come last, so where
-    /// a key is also another's that works anywhere, theirs wins there.
+    /// a key is also another's that works anywhere, theirs wins there. A
+    /// block's keys work in its playlist window too, and come first, so
+    /// there a key that works anywhere wins, as ⌘W closes that window.
     pub fn bindings(&self) -> Vec<KeyBinding> {
         let mut commands: Vec<(&Spec, &Vec<String>)> = self
             .0
@@ -121,12 +127,21 @@ impl Hotkeys {
             .filter_map(|(command, keys)| Some((api::find(command)?, keys)))
             .collect();
         commands.sort_by_key(|(spec, _)| in_players(spec.reach));
-        commands
-            .into_iter()
-            .flat_map(|(spec, keys)| keys.iter().map(move |key| (spec, key)))
-            .filter_map(|(spec, key)| {
-                let keystroke = Keystroke::parse(key).ok()?;
-                let context = KeyBindingContextPredicate::parse(context(spec.reach, &keystroke))
+        let keys = || {
+            (commands.iter())
+                .flat_map(|(spec, keys)| keys.iter().map(move |key| (*spec, key.as_str())))
+        };
+        let in_playlist_window = keys()
+            .filter(|(spec, _)| spec.scope == Scope::Block)
+            .map(|(spec, key)| (spec, key, PLAYLIST_WINDOW));
+        let where_they_work = keys().filter_map(|(spec, key)| {
+            let keystroke = Keystroke::parse(key).ok()?;
+            Some((spec, key, context(spec.reach, &keystroke)))
+        });
+        in_playlist_window
+            .chain(where_they_work)
+            .filter_map(|(spec, key, context)| {
+                let context = KeyBindingContextPredicate::parse(context)
                     .ok()
                     .map(Into::into);
                 KeyBinding::load(

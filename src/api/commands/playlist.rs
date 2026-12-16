@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use gpui::App;
+use gpui::{App, ClipboardItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -16,6 +16,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
 use crate::block::{Block, PlaylistRow};
+use crate::media::Source;
 
 /// What the playlist window is looked for by.
 const WINDOW: &[&str] = &["playlist", "queue", "files", "list", "window"];
@@ -93,23 +94,25 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playlist.move",
         "Move in Playlist",
-        "Move a file in the block's playlist to another place.",
+        "Move files in the block's playlist to another place. They go together and keep their \
+         order.",
         &[
             Arg::required(
                 "from",
-                Kind::Integer { min: 1 },
-                "The place of the file, from 1.",
+                Kind::Integers { min: 1 },
+                "The places of the files, from 1.",
             ),
             Arg::required(
                 "to",
                 Kind::Integer { min: 1 },
-                "The place of the file after the move, from 1.",
+                "The place of the first of them after the move, from 1.",
             ),
         ],
         |args, block, _, cx| {
             let Move { from, to } = args.read()?;
-            if !block.move_in_playlist(from, to, cx) {
-                return Err(not_in_it(from.max(to)));
+            if !block.move_in_playlist(&from, to, cx) {
+                let last = to + distinct(&from) - 1;
+                return Err(not_in_it(from.into_iter().fold(last, usize::max)));
             }
             done()
         },
@@ -140,7 +143,7 @@ pub const COMMANDS: &[Spec] = &[
         |args, block, _, cx| {
             let Add { paths, at } = args.read()?;
             let Some(paths) = paths else {
-                block.ask_to_add_to_playlist(cx);
+                block.ask_to_add_to_playlist(at, cx);
                 return done();
             };
             let sources = (paths.iter())
@@ -170,19 +173,75 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playlist.remove",
         "Take Out of Playlist",
-        "Take a file out of the block's playlist. If it is the file that plays, it plays on \
+        "Take files out of the block's playlist. If one is the file that plays, it plays on \
          outside the playlist. Once it ends, the playlist goes on from where that file was.",
-        NUMBER,
+        NUMBERS,
         |args, block, _, cx| {
-            let Number { number } = args.read()?;
-            if !block.remove_from_playlist(number, cx) {
-                return Err(not_in_it(number));
+            let Numbers { numbers } = args.read()?;
+            if !block.remove_from_playlist(&numbers, cx) {
+                return Err(first_not_in_it(block, &numbers));
             }
             done()
         },
     )
     .tells(&["block.playlist.changed"])
     .keywords(&["delete", "remove", "drop", "queue"]),
+    Spec::block_with(
+        "block.playlist.reveal",
+        "Show Playlist Files",
+        "Show files of the block's playlist in the file manager of the system. Streams have no \
+         file to show.",
+        NUMBERS,
+        |args, block, _, cx| {
+            let Numbers { numbers } = args.read()?;
+            let Some(sources) = block.playlist_files(&numbers) else {
+                return Err(first_not_in_it(block, &numbers));
+            };
+            let paths: Vec<_> = (sources.into_iter())
+                .filter_map(|source| match source {
+                    Source::File(path) => Some(path),
+                    Source::Url(_) => None,
+                })
+                .collect();
+            if paths.is_empty() {
+                return Err(Error::failed("streams have no file to show"));
+            }
+            // gpui's test platform can't.
+            #[cfg(not(test))]
+            for path in &paths {
+                cx.reveal_path(path);
+            }
+            #[cfg(test)]
+            let _ = cx;
+            Ok(json!(paths))
+        },
+    )
+    .keywords(&["finder", "folder", "reveal", "file", "queue"])
+    .returns("The paths of the files that it showed."),
+    Spec::block_with(
+        "block.playlist.copy",
+        "Copy Playlist Paths and URLs",
+        "Copy the path of each file and the URL of each stream in the block's playlist, one a \
+         line.",
+        &[Arg::optional(
+            "numbers",
+            Kind::Integers { min: 1 },
+            "The places of the files, from 1. If it is not given, all of them are copied.",
+        )],
+        |args, block, _, cx| {
+            let Picked { numbers } = args.read()?;
+            let numbers = numbers.unwrap_or_else(|| (1..=block.playlist_len()).collect());
+            let Some(sources) = block.playlist_files(&numbers) else {
+                return Err(first_not_in_it(block, &numbers));
+            };
+            let lines: Vec<String> = sources.iter().map(Source::address).collect();
+            let text = lines.join("\n");
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            Ok(json!(text))
+        },
+    )
+    .keywords(&["clipboard", "path", "url", "link", "queue"])
+    .returns("The text that it copied."),
     Spec::block_with(
         "block.playlist.save",
         "Save Playlist…",
@@ -263,9 +322,26 @@ struct Number {
     number: usize,
 }
 
+/// Places in a playlist.
+const NUMBERS: &[Arg] = &[Arg::required(
+    "numbers",
+    Kind::Integers { min: 1 },
+    "The places of the files, from 1.",
+)];
+
+#[derive(Deserialize)]
+struct Numbers {
+    numbers: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct Picked {
+    numbers: Option<Vec<usize>>,
+}
+
 #[derive(Deserialize)]
 struct Move {
-    from: usize,
+    from: Vec<usize>,
     to: usize,
 }
 
@@ -282,6 +358,21 @@ struct Save {
 
 fn not_in_it(number: usize) -> Error {
     Error::not_found("file in its playlist", number.to_string())
+}
+
+/// The first of `numbers` not in `block`'s playlist as not found.
+fn first_not_in_it(block: &Block, numbers: &[usize]) -> Error {
+    let len = block.playlist_len();
+    let outside = numbers.iter().find(|&&number| number == 0 || number > len);
+    not_in_it(outside.copied().unwrap_or(len + 1))
+}
+
+/// How many of `numbers` are different.
+fn distinct(numbers: &[usize]) -> usize {
+    let mut numbers = numbers.to_vec();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers.len()
 }
 
 /// Open the playlist window of the block named, or the one keys go to, or

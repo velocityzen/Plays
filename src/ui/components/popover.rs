@@ -82,6 +82,9 @@ pub struct Popover {
     menu: Option<(AnyElement, MenuFade)>,
     anchor: Corner,
     position: Point<Pixels>,
+    /// Whether `position` is from the window's top left, not the
+    /// trigger's.
+    in_window: bool,
     on_dismiss: Option<DismissHandler>,
 }
 
@@ -94,6 +97,7 @@ impl Popover {
             menu: None,
             anchor: Corner::TopLeft,
             position: point(px(0.), px(0.)),
+            in_window: false,
             on_dismiss: None,
         }
     }
@@ -109,6 +113,15 @@ impl Popover {
     pub fn anchor(mut self, anchor: Corner, position: Point<Pixels>) -> Self {
         self.anchor = anchor;
         self.position = position;
+        self
+    }
+
+    /// Which of the menu's corners goes at `position`, from the window's
+    /// top left, as where a right click was.
+    pub fn anchor_in_window(mut self, anchor: Corner, position: Point<Pixels>) -> Self {
+        self.anchor = anchor;
+        self.position = position;
+        self.in_window = true;
         self
     }
 
@@ -186,7 +199,11 @@ impl RenderOnce for Popover {
                     div().absolute().top_0().left_0().child(
                         deferred(
                             anchored()
-                                .position_mode(AnchoredPositionMode::Local)
+                                .position_mode(if self.in_window {
+                                    AnchoredPositionMode::Window
+                                } else {
+                                    AnchoredPositionMode::Local
+                                })
                                 .anchor(self.anchor)
                                 .position(self.position)
                                 .snap_to_window_with_margin(menu::WINDOW_MARGIN)

@@ -58,6 +58,27 @@ impl Block {
         rows
     }
 
+    /// How many files its playlist has: 1, the one it plays, without one.
+    pub fn playlist_len(&self) -> usize {
+        self.playlist
+            .as_ref()
+            .map_or(1, |playlist| playlist.sources().len())
+    }
+
+    /// The files at `numbers`, from 1, in its playlist, or the one it plays
+    /// at 1 without one: none if one of them is not in it.
+    pub fn playlist_files(&self, numbers: &[usize]) -> Option<Vec<Source>> {
+        let sources = self.playlist_sources();
+        (numbers.iter())
+            .map(|number| {
+                number
+                    .checked_sub(1)
+                    .and_then(|at| sources.get(at))
+                    .cloned()
+            })
+            .collect()
+    }
+
     /// Whether it has a playlist, not just the one it plays.
     pub fn has_playlist(&self) -> bool {
         self.playlist.is_some()
@@ -122,23 +143,24 @@ impl Block {
         picked.is_some()
     }
 
-    /// Move the one at `from`, from 1, in its playlist to `to`, where it
-    /// is once moved. Whether both are in it.
-    pub fn move_in_playlist(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
-        let (Some(from), Some(to)) = (from.checked_sub(1), to.checked_sub(1)) else {
+    /// Move the ones at `from`, from 1, in its playlist, in their order,
+    /// together to `to`, where the first of them is once moved. Whether
+    /// there are some, all in it, with room for them all from `to`.
+    pub fn move_in_playlist(&mut self, from: &[usize], to: usize, cx: &mut Context<Self>) -> bool {
+        let (Some(from), Some(to)) = (places(from), to.checked_sub(1)) else {
             return false;
         };
-        self.edit_playlist(|playlist| playlist.move_to(from, to), cx)
+        self.edit_playlist(|playlist| playlist.move_to(&from, to), cx)
     }
 
-    /// Take the one at `number`, from 1, out of its playlist: the one
+    /// Take the ones at `numbers`, from 1, out of its playlist: the one
     /// playing plays on, out of it, and the playlist goes on from where it
-    /// was once it ends. Whether there was one there.
-    pub fn remove_from_playlist(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
-        let Some(at) = number.checked_sub(1) else {
+    /// was once it ends. Whether there are some, all in it.
+    pub fn remove_from_playlist(&mut self, numbers: &[usize], cx: &mut Context<Self>) -> bool {
+        let Some(at) = places(numbers) else {
             return false;
         };
-        self.edit_playlist(|playlist| playlist.remove(at), cx)
+        self.edit_playlist(|playlist| playlist.remove(&at), cx)
     }
 
     /// Add `sources` to its playlist at `at`, from 1, or after the rest:
@@ -173,8 +195,9 @@ impl Block {
         self.edit_playlist(|playlist| playlist.insert(at, sources), cx);
     }
 
-    /// Ask for files and folders to add to its playlist, after the rest.
-    pub fn ask_to_add_to_playlist(&mut self, cx: &mut Context<Self>) {
+    /// Ask for files and folders to add to its playlist at `at`, from 1,
+    /// or after the rest.
+    pub fn ask_to_add_to_playlist(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: true,
@@ -184,7 +207,7 @@ impl Block {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
                 let sources = paths.into_iter().map(Source::File).collect();
-                this.update(cx, |block, cx| block.add_to_playlist(sources, None, cx))?
+                this.update(cx, |block, cx| block.add_to_playlist(sources, at, cx))?
                     .await;
             }
             anyhow::Ok(())
@@ -237,6 +260,11 @@ impl Block {
         })
         .detach();
     }
+}
+
+/// `numbers`, places from 1, as places from 0: none if one is 0.
+fn places(numbers: &[usize]) -> Option<Vec<usize>> {
+    numbers.iter().map(|number| number.checked_sub(1)).collect()
 }
 
 #[cfg(test)]

@@ -28,6 +28,8 @@ pub enum Kind {
     Text,
     /// A list of text, at least one.
     Texts,
+    /// A list of whole numbers, at least one, each at least `min`.
+    Integers { min: i64 },
     /// true or false.
     Toggle,
     /// One of these words.
@@ -91,6 +93,10 @@ impl Arg {
             Kind::Texts => {
                 fields.insert("type".into(), "texts".into());
             }
+            Kind::Integers { min } => {
+                fields.insert("type".into(), "integers".into());
+                fields.insert("min".into(), (*min).into());
+            }
             Kind::Toggle => {
                 fields.insert("type".into(), "toggle".into());
             }
@@ -138,6 +144,16 @@ impl Arg {
                 Ok(())
             }
             (Kind::Texts, _) => Err(format!("{name} is a list of text, at least one")),
+            (Kind::Integers { min }, Value::Array(items)) if !items.is_empty() => {
+                match items.iter().map(Value::as_i64).collect::<Option<Vec<_>>>() {
+                    Some(numbers) if numbers.iter().all(|n| n >= min) => Ok(()),
+                    Some(_) => Err(format!("{name} has each at least {min}")),
+                    None => Err(format!("{name} is a list of whole numbers")),
+                }
+            }
+            (Kind::Integers { .. }, _) => {
+                Err(format!("{name} is a list of whole numbers, at least one"))
+            }
             (Kind::Toggle, Value::Bool(_)) => Ok(()),
             (Kind::Toggle, _) => Err(format!("{name} is true or false")),
             (Kind::Any, _) => Ok(()),

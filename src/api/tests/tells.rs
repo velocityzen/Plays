@@ -497,9 +497,12 @@ fn playlist_ways(plan: &Plan) -> Option<Vec<Way>> {
         )],
         "block.playlist.move" => vec![way(
             vec![added()],
-            vec![plan.with(json!({"from": 3, "to": 1}))],
+            vec![plan.with(json!({"from": [3], "to": 1}))],
         )],
-        "block.playlist.remove" => vec![way(vec![added()], vec![plan.with(json!({"number": 2}))])],
+        "block.playlist.remove" => {
+            vec![way(vec![added()], vec![plan.with(json!({"numbers": [2]}))])]
+        }
+        "block.playlist.reveal" => Plan::twice(plan.with(json!({"numbers": [1]}))),
         "block.playlist.add" => Plan::twice(plan.with(json!({"paths": [path("clip.mp4")]}))),
         "block.playlist.save" => {
             let saved = files::test_folder("tells-playlist").join("saved.m3u8");

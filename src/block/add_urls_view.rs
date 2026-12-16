@@ -145,11 +145,10 @@ impl Render for AddUrlsSheet {
                     .child(Icon::new("link").color(theme.accent))
                     .child(div().text_title().child("Add URLs")),
             )
-            .child(
-                div().text_xs().text_color(theme.text_muted).child(
-                    "Streams to play after the other files, one a line or separated by spaces.",
-                ),
-            )
+            .child(div().text_xs().text_color(theme.text_muted).child(
+                "Streams to add after the files picked, or after them all, one a line or \
+                     separated by spaces.",
+            ))
             .child(
                 div()
                     .flex()

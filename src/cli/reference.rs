@@ -455,6 +455,7 @@ fn kind(arg: &Arg) -> String {
         Kind::Number { min, max: None } => format!("a number, at least {min}"),
         Kind::Text => "text".to_owned(),
         Kind::Texts => "a list of text".to_owned(),
+        Kind::Integers { min } => format!("a list of whole numbers, each at least {min}"),
         Kind::Toggle => "true or false".to_owned(),
         Kind::Choice(choices) => format!("one of {}", choices().join(", ")),
         Kind::Choices(choices) => format!(

@@ -62,6 +62,16 @@ fn what_is_typed_is_read_as_its_kind_says_and_checked() {
         read_typed(arg(Kind::Texts, true), "/a b"),
         Ok(json!(["/a b"]))
     );
+    let places = arg(Kind::Integers { min: 1 }, true);
+    assert_eq!(read_typed(places, "2, 5 7"), Ok(json!([2, 5, 7])));
+    assert_eq!(
+        read_typed(places, "2, five"),
+        Err("Type whole numbers, such as 2, 5".to_owned())
+    );
+    assert_eq!(
+        read_typed(places, "0"),
+        Err("Level has each at least 1".to_owned())
+    );
     let panels = arg(Kind::Choices(|| vec!["bars", "notes"]), true);
     assert_eq!(
         read_typed(panels, "notes, bars"),
@@ -294,18 +304,22 @@ fn a_file_in_its_playlist_is_picked_by_name_and_a_place_by_number() {
         "next": null
     });
     let mut told = Told::default().query("block.playlist.ls", Some("w1"), playlist);
-    for command in ["block.playlist.play", "block.playlist.remove"] {
+    for (command, arg, place) in [
+        ("block.playlist.play", "number", json!(2)),
+        ("block.playlist.remove", "numbers", json!([2])),
+        ("block.playlist.reveal", "numbers", json!([2])),
+    ] {
         let question = first(command, Value::Null, &mut told).unwrap();
         assert_eq!(question.prompt, "File");
         let files = chosen(question);
         assert_eq!(labels(&files), ["one.mkv", "File 2", "three.mkv"]);
         assert_eq!(current(&files), ["three.mkv"]);
-        assert_eq!(files[1].args["number"], json!(2));
+        assert_eq!(files[1].args[arg], place, "{command}");
     }
     let question = first("block.playlist.move", Value::Null, &mut told).unwrap();
     assert_eq!(question.prompt, "Move");
-    assert_eq!(chosen(question)[0].args["from"], json!(1));
-    let to = first("block.playlist.move", json!({"from": 1}), &mut told).unwrap();
+    assert_eq!(chosen(question)[0].args["from"], json!([1]));
+    let to = first("block.playlist.move", json!({"from": [1]}), &mut told).unwrap();
     let places = chosen(to);
     assert_eq!(labels(&places), ["1", "2", "3"]);
     assert_eq!(places[2].detail.as_deref(), Some("three.mkv"));

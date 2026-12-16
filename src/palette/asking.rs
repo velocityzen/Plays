@@ -201,10 +201,11 @@ fn choices(
         ("block.playback.go_to_chapter", "number") => ("Chapter", chapters(on)),
         ("block.playback.set_speed", "speed") => ("Speed", speeds(spec, on)),
         ("block.playback.play_file", "path") => ("File", folder_files(on)),
-        ("block.playlist.play" | "block.playlist.remove", "number") => {
-            ("File", playlist_files("number", on))
+        ("block.playlist.play", "number") => ("File", playlist_files("number", false, on)),
+        ("block.playlist.remove" | "block.playlist.reveal", "numbers") => {
+            ("File", playlist_files("numbers", true, on))
         }
-        ("block.playlist.move", "from") => ("Move", playlist_files("from", on)),
+        ("block.playlist.move", "from") => ("Move", playlist_files("from", true, on)),
         ("block.playlist.move", "to") => ("To", playlist_places(on)),
         ("window.move", "position") => ("Where", window_places(on)),
         ("window.show_on_screen", "screen") => ("Screen", screens(on)),
@@ -272,12 +273,17 @@ fn folder_files(on: &mut On) -> Vec<Choice> {
 }
 
 /// The files in the front block's playlist, by name, each as `arg`, its
-/// place, the one it plays picked.
-fn playlist_files(arg: &str, on: &mut On) -> Vec<Choice> {
+/// place, or a list of it if `listed`, the one it plays picked.
+fn playlist_files(arg: &str, listed: bool, on: &mut On) -> Vec<Choice> {
     playlist_items(on)
         .into_iter()
         .map(|(number, name, playing)| {
-            Choice::new(name, json!({ arg: number }))
+            let place = if listed {
+                json!([number])
+            } else {
+                json!(number)
+            };
+            Choice::new(name, json!({ arg: place }))
                 .detail(Some(number.to_string()))
                 .current(playing)
         })
@@ -719,6 +725,11 @@ fn read_typed(arg: &Arg, typed: &str) -> Result<Value, String> {
             _ => return Err("Type a number".to_owned()),
         },
         Kind::Texts => json!([typed]),
+        Kind::Integers { .. } => {
+            let numbers = typed.split([',', ' ']).filter(|number| !number.is_empty());
+            let numbers: Result<Vec<i64>, _> = numbers.map(str::parse::<i64>).collect();
+            json!(numbers.map_err(|_| "Type whole numbers, such as 2, 5".to_owned())?)
+        }
         Kind::Toggle => match typed.to_lowercase().as_str() {
             "true" | "on" | "yes" => json!(true),
             "false" | "off" | "no" => json!(false),

@@ -204,3 +204,29 @@ fn keys_open_its_menu_go_through_its_rows_pick_and_go_back_to_its_button(cx: &mu
     press(cx, "enter");
     assert!(shows(cx, "item"), "Return opens it too");
 }
+
+/// A menu opened at a point in the window, its trigger elsewhere.
+struct AtPoint;
+
+impl Render for AtPoint {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut shown = MenuFade::default();
+        shown.set_open(true, cx);
+        div().size_full().relative().child(
+            div().absolute().top(px(100.)).left(px(100.)).child(
+                Popover::new("backdrop", div().size(px(10.)))
+                    .anchor_in_window(Corner::TopLeft, point(px(20.), px(30.)))
+                    .menu(div().debug_selector(|| "spot".into()).size(px(40.)), shown),
+            ),
+        )
+    }
+}
+
+#[gpui::test]
+fn its_menu_opens_at_a_point_in_the_window_where_asked(cx: &mut TestAppContext) {
+    cx.update(app::set_up_for_tests);
+    let (_, cx) = cx.add_window_view(|_, _| AtPoint);
+    fade_over(cx, Duration::ZERO);
+    let spot = find(cx, "spot");
+    assert_eq!(spot.origin, point(px(20.), px(30.)), "not from its trigger");
+}
