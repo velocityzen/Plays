@@ -154,7 +154,8 @@ in code. If a sample is missing, the tests skip it.
   layer goes alone
 - Dolby Vision 5, 8.1 and 8.4 repackaged as they are
   in fragmented MP4, as `dvh1`, or as `hvc1` and `SUPPLEMENTAL-CODECS`.
-  Parameter sets that only the samples carry go into the record
+  Parameter sets that only the samples carry go into the record. The
+  receiver applies their curves and trims with its own mapping
 - The `VIDEO-RANGE` of HDR in the master playlist: PQ, HLG
 - Sound only: ADTS AAC, FLAC, HLS
 - AirPlay sound: 16-bit stereo at 44.1 kHz
@@ -169,7 +170,10 @@ These samples are too big to commit. They are in `ignore/`:
   the middle, to an Apple TV 4K as HDR10, made 3.5 times as fast as it
   plays, and to an Apple TV 3 fitted to SDR. Both play it
 - HEVC Dolby Vision 8.1, 3840×2014, no sound: repackaged as it is for an
-  Apple TV 4K, and as HDR10 only. AVPlayer plays both
+  Apple TV 4K, and as HDR10 only. AVPlayer plays both. On an Apple TV 4K
+  on tvOS 27.3, its level 1, `trim_slope`, `trim_power` and
+  `trim_saturation_gain` change the picture, and `trim_offset`,
+  `trim_chroma_weight` and `ms_weight` do not
 - HEVC Dolby Vision 20 (MV-HEVC), 24 fps: its first view on VideoToolbox,
   which gets only the base layer. Cast in the form that an Apple TV 4K
   gets: HDR10 at 4K, made twice as fast as it plays, and AVPlayer plays it.
