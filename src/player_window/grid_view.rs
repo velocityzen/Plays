@@ -136,7 +136,7 @@ impl PlayerWindowView {
                     .update(cx, |player_window, _| player_window.note_front_block(id));
             }
             BlockViewEvent::PictureClicked { to_front: true } => this.mouse_moved(cx),
-            BlockViewEvent::PictureClicked { to_front: false } => this.mouse_rests(cx),
+            BlockViewEvent::PictureClicked { to_front: false } => this.picture_clicked(cx),
             // Whether the window lets what's behind it show changes.
             BlockViewEvent::SeeThrough => cx.notify(),
         });

@@ -8,7 +8,7 @@ use std::time::Instant;
 use gpui::prelude::*;
 use gpui::{
     Context, DispatchPhase, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
-    ScrollWheelEvent, Size, WeakEntity, Window, canvas,
+    ScrollWheelEvent, Size, Task, WeakEntity, Window, canvas,
 };
 
 use super::focus::mouse_brings_blocks;
@@ -34,6 +34,10 @@ pub(super) struct Mouse {
     viewport: Size<Pixels>,
     /// A timer is waiting to see whether the mouse rests.
     watching_idle: bool,
+    /// A click on the picture waits out the double-click time before the
+    /// mouse counts as resting (`picture_clicked`). A move or another
+    /// press first drops it.
+    rest_after_click: Option<Task<()>>,
 }
 
 impl Mouse {
@@ -46,6 +50,7 @@ impl Mouse {
             resizing: false,
             viewport,
             watching_idle: false,
+            rest_after_click: None,
         }
     }
 }
@@ -55,6 +60,7 @@ impl PlayerWindowView {
     /// window in front: the controls show till it rests `MOUSE_IDLE`.
     pub(super) fn mouse_moved(&mut self, cx: &mut Context<Self>) {
         self.used(cx);
+        self.mouse.rest_after_click = None;
         self.mouse.moved_at = ui::now(cx);
         // A ring the mouse takes away, where it brings blocks in front.
         let ring = self.player_window.read(cx).keyboard_focus() && mouse_brings_blocks(cx);
@@ -73,9 +79,29 @@ impl PlayerWindowView {
         }
     }
 
-    /// The picture was clicked: the mouse counts as resting from now on,
-    /// as if it had rested `MOUSE_IDLE`, until it moves.
-    pub(super) fn mouse_rests(&mut self, cx: &mut Context<Self>) {
+    /// The picture was clicked once: the mouse rests (`mouse_rests`) once
+    /// the double-click time passes, unless it moves or is pressed again
+    /// first. So the first click of a double click hides neither the bars
+    /// nor the pointer, which would show again as the second one goes to
+    /// full screen.
+    pub(super) fn picture_clicked(&mut self, cx: &mut Context<Self>) {
+        let wait = ui::double_click::interval();
+        self.mouse.rest_after_click = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| this.mouse_rests(cx)).ok();
+        }));
+    }
+
+    /// A press anywhere in the window: a click on the picture just before
+    /// it no longer puts the mouse to rest.
+    fn pressed(&mut self, cx: &mut Context<Self>) {
+        self.used(cx);
+        self.mouse.rest_after_click = None;
+    }
+
+    /// The mouse counts as resting from now on, as if it had rested
+    /// `MOUSE_IDLE`, until it moves.
+    fn mouse_rests(&mut self, cx: &mut Context<Self>) {
         if self.mouse.inside && !self.mouse.idle {
             self.mouse.idle = true;
             self.mouse.resizing = false;
@@ -190,7 +216,7 @@ pub(super) fn track_mouse(player_window: WeakEntity<PlayerWindowView>) -> impl I
                 let player_window = player_window.clone();
                 move |_: &MouseDownEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        player_window.update(cx, |this, cx| this.used(cx)).ok();
+                        player_window.update(cx, |this, cx| this.pressed(cx)).ok();
                     }
                 }
             });

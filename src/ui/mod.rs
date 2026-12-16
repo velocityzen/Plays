@@ -7,6 +7,7 @@ pub mod components;
 #[cfg(test)]
 #[path = "tests/desktop_file.rs"]
 mod desktop_file;
+pub mod double_click;
 pub mod fade;
 pub mod focus;
 pub mod frame;

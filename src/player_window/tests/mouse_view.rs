@@ -1,9 +1,15 @@
-use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, px, size};
+use std::time::Duration;
+
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point,
+    TestAppContext, VisualTestContext, point, px, size,
+};
 
 use super::open;
 use crate::api::{self, Invocation};
 use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, find};
+use crate::ui::double_click;
 use crate::ui::theme::motion::MOUSE_IDLE;
 
 /// How much the controls show: the opacity of the panel under the seek
@@ -148,4 +154,107 @@ fn the_traffic_lights_follow_the_mouse_playing_or_paused_but_stay_in_an_empty_wi
         .unwrap();
         cx.run_until_parked();
     }
+}
+
+/// A press and its release at `at`, the `count`th click in a row as the
+/// system counts them.
+fn click(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: count,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: count,
+    });
+    cx.run_until_parked();
+}
+
+/// A window with clip.mp4 open, paused, its panels Glass, the mouse in
+/// the middle of its block; and whether the pointer hides over it.
+fn mouse_on_a_block(
+    cx: &mut TestAppContext,
+) -> (
+    VisualTestContext,
+    Point<Pixels>,
+    impl Fn(&mut VisualTestContext) -> bool,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
+    let view = (window.view())
+        .read_with(&cx, |view, _| view.views()[0].clone())
+        .unwrap();
+    let middle = find(&mut cx, "block-0").center();
+    cx.simulate_mouse_move(middle, None, Modifiers::none());
+    cx.run_until_parked();
+    let pointer_hidden =
+        move |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.pointer_hidden(cx));
+    (cx, middle, pointer_hidden)
+}
+
+fn wait(cx: &mut VisualTestContext, time: Duration) {
+    cx.executor().advance_clock(time);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_double_click_on_the_picture_goes_full_screen_and_back_with_the_pointer_showing(
+    cx: &mut TestAppContext,
+) {
+    let (mut cx, middle, pointer_hidden) = mouse_on_a_block(cx);
+    let full_screen = |cx: &mut VisualTestContext| cx.update(|window, _| window.is_fullscreen());
+    for (way, goes_full_screen) in [("in", true), ("out", false)] {
+        assert!(!pointer_hidden(&mut cx), "{way}: the pointer shows");
+        click(&mut cx, middle, 1);
+        assert!(
+            !pointer_hidden(&mut cx),
+            "{way}: shown after the first click"
+        );
+        assert_eq!(controls_shown(&mut cx), 1., "{way}: and so are the bars");
+        click(&mut cx, middle, 2);
+        assert_eq!(full_screen(&mut cx), goes_full_screen, "{way}: the second");
+        wait(&mut cx, double_click::interval() * 2);
+        assert!(
+            !pointer_hidden(&mut cx),
+            "{way}: shown past the double-click time"
+        );
+        assert_eq!(controls_shown(&mut cx), 1., "{way}: with the bars");
+    }
+
+    wait(&mut cx, MOUSE_IDLE * 2);
+    assert!(pointer_hidden(&mut cx), "hidden once the mouse rests");
+    assert_eq!(controls_shown(&mut cx), 0., "with the bars");
+}
+
+#[gpui::test]
+fn a_click_on_the_picture_hides_the_pointer_once_no_second_click_follows(cx: &mut TestAppContext) {
+    let (mut cx, middle, pointer_hidden) = mouse_on_a_block(cx);
+    let soon = double_click::interval() - Duration::from_millis(1);
+    click(&mut cx, middle, 1);
+    wait(&mut cx, soon);
+    assert!(!pointer_hidden(&mut cx), "shown in the double-click time");
+    assert_eq!(controls_shown(&mut cx), 1., "and so are the bars");
+    wait(&mut cx, Duration::from_millis(1));
+    assert!(pointer_hidden(&mut cx), "hidden once it passes");
+    assert_eq!(controls_shown(&mut cx), 0., "with the bars");
+
+    // Moved before the double-click time passes, the mouse isn't resting.
+    let moved = middle + point(px(5.), px(5.));
+    cx.simulate_mouse_move(moved, None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!pointer_hidden(&mut cx), "shown as the mouse moves");
+    click(&mut cx, moved, 1);
+    cx.simulate_mouse_move(middle, None, Modifiers::none());
+    wait(&mut cx, double_click::interval() * 2);
+    assert!(
+        !pointer_hidden(&mut cx),
+        "moved after the click, still shown"
+    );
+    assert_eq!(controls_shown(&mut cx), 1., "with the bars");
 }

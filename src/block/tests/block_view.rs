@@ -20,6 +20,7 @@ use crate::settings::{
 use crate::testing::{
     self, A_MOMENT, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
+use crate::ui::double_click;
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::MOUSE_IDLE;
 
@@ -564,6 +565,7 @@ fn a_click_on_the_picture_hides_the_bars_and_the_pointer_till_the_mouse_moves(
     let middle = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
     let click = |cx: &mut VisualTestContext| {
         cx.simulate_click(middle, Modifiers::none());
+        cx.executor().advance_clock(double_click::interval());
         cx.run_until_parked();
     };
     for state in ["playing", "paused"] {
@@ -591,7 +593,8 @@ fn a_click_on_the_picture_hides_the_bars_and_the_pointer_till_the_mouse_moves(
 }
 
 /// A click at `at`, the one that activates the window where `first` is
-/// (as macOS says of it).
+/// (as macOS says of it), and the double-click time passing with no
+/// second one.
 fn click(cx: &mut VisualTestContext, at: Point<Pixels>, first: bool) {
     cx.simulate_event(MouseDownEvent {
         position: at,
@@ -606,6 +609,7 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>, first: bool) {
         button: MouseButton::Left,
         click_count: 1,
     });
+    cx.executor().advance_clock(double_click::interval());
     cx.run_until_parked();
 }
 

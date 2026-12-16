@@ -44,10 +44,11 @@ pub enum BlockViewEvent {
     Activate,
     /// It was clicked: it's the block Go Back One Block comes back to.
     Pressed,
-    /// Its picture was clicked once: the mouse counts as resting, so the
-    /// bars and the pointer go until it moves; but where the click brought
-    /// the block or its window in front (`to_front`), as moved, so they
-    /// show till it rests.
+    /// Its picture was clicked once: once the double-click time passes
+    /// with no move or press, the mouse counts as resting, so the bars and
+    /// the pointer go until it moves; but where the click brought the
+    /// block or its window in front (`to_front`), as moved, so they show
+    /// till it rests.
     PictureClicked { to_front: bool },
     /// It started or stopped showing what's behind the window where its
     /// video is see-through (`BlockView::see_through`).
@@ -380,8 +381,9 @@ impl BlockView {
 
     fn on_surface_click(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         // A single click makes the block the one shortcuts go to (on mouse
-        // down) and puts the mouse to rest, unless that brought it or its
-        // window in front; a double click expands it.
+        // down) and puts the mouse to rest once no second click follows,
+        // unless that brought it or its window in front; a double click
+        // expands it.
         match event.click_count() {
             1 => cx.emit(BlockViewEvent::PictureClicked {
                 to_front: self.pressed_to_front,
