@@ -135,14 +135,14 @@ fn paired(cx: &mut VisualTestContext) -> Paired {
 }
 
 /// Connected to the receiver, paired with it.
-fn connected(cx: &mut VisualTestContext) -> (Sender, Heard<Event>) {
+pub(super) fn connected(cx: &mut VisualTestContext) -> (Sender, Heard<Event>) {
     let paired = paired(cx);
     let at = at(cx);
     meanwhile(cx, move || Sender::connect(&[at], &paired, "Den", "1.0")).expect("connected")
 }
 
 /// A load of the fixture `name`, served over HTTP.
-fn load_of(name: &str) -> Load {
+pub(super) fn load_of(name: &str) -> Load {
     let at = http::serve(fixture(name).parent().unwrap().to_owned(), None);
     Load {
         url: format!("http://{at}/{name}"),
@@ -159,7 +159,7 @@ fn load_of(name: &str) -> Load {
 }
 
 /// The player windows open.
-fn windows(cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
+pub(super) fn windows(cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
     cx.update(|cx| {
         cx.windows()
             .into_iter()
@@ -396,6 +396,40 @@ fn a_sender_pairs_with_the_pin_shown_and_is_kept(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert!(cx.update(|_, cx| Receiving::pin_window(cx).is_none()));
+}
+
+#[gpui::test]
+fn a_sender_forgotten_is_let_go_of_and_pairs_again_with_a_pin(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let at = at(&mut cx);
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pin = pin_shown(&mut cx);
+    let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
+    let kept = paired.clone();
+    let (sender, _events) =
+        meanwhile(&mut cx, move || Sender::connect(&[at], &kept, "Den", "1.0")).unwrap();
+    let den = vec![(paired.id.clone(), "Den".to_owned())];
+    wait_until(&mut cx, |cx| cx.update(|cx| Receiving::senders(cx)) == den);
+
+    let id = paired.id.clone();
+    cx.update(|_, cx| Receiving::forget_sender(&id, cx));
+    assert!(cx.update(|_, cx| Receiving::senders(cx)).is_empty());
+    assert!(cx.update(|_, cx| Receiving::paired(cx)).is_empty());
+    assert!(
+        meanwhile(&mut cx, move || sender.status()).is_err(),
+        "let go of"
+    );
+    let kept = paired.clone();
+    let again = meanwhile(&mut cx, move || Sender::connect(&[at], &kept, "Den", "1.0"));
+    assert!(again.is_err(), "not as it was paired");
+
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at])).unwrap();
+    let pin = pin_shown(&mut cx);
+    let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
+    meanwhile(&mut cx, move || {
+        Sender::connect(&[at], &paired, "Den", "1.0")
+    })
+    .unwrap();
 }
 
 #[gpui::test]

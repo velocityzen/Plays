@@ -35,7 +35,8 @@ pub(crate) use windows::{
 use crate::api::{self, Invocation};
 use crate::audio::AudioEngine;
 use crate::cast::{
-    self, AppPairings, Casting, Certificates, Known, Looker, Pairings, PlaysPairings,
+    self, AppPairings, AppPlaysPairings, Casting, Certificates, Known, Looker, Pairings,
+    PlaysPairings,
 };
 use crate::files::{self, Folder};
 use crate::media::nudge::Nudge;
@@ -162,6 +163,7 @@ fn set_up(
     let keys = cast::pairings::system_keys(cast::plays_pairings::SERVICE);
     let plays = PlaysPairings::load(&folder, keys);
     let plays = Arc::new(plays.saved_by(files::Saver::of(cx)));
+    cx.set_global(AppPlaysPairings(Arc::clone(&plays)));
     audio(cx);
     let certificates = Certificates::load(&folder).saved_by(files::Saver::of(cx));
     let known = Known {

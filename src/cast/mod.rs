@@ -34,7 +34,7 @@ use stream_server::Server;
 pub use certificates::Certificates;
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
-pub use plays_pairings::PlaysPairings;
+pub use plays_pairings::{AppPlaysPairings, PlaysPairings};
 pub use spawner::Spawner;
 pub use target::{Device, Error, Protocol, Shows, Target};
 

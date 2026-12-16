@@ -116,7 +116,7 @@ pub const COMMANDS: &[Spec] = &[
         "cast.receiving.toggle",
         "Let Other Plays Cast Here/Stop",
         "Let other Plays on the network cast here, or stop. Each cast opens in a window of its \
-         own. Settings → Casting does the same.",
+         own. Settings → Plays on Plays does the same.",
         |cx| switch_receiving(Switch::Toggle, cx),
     )
     .tells(RECEIVING_TELLS)
@@ -127,7 +127,7 @@ pub const COMMANDS: &[Spec] = &[
         "Let Other Plays Cast Here",
         "Let other Plays on the network find this one and cast to it. The first cast from each \
          asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → \
-         Casting does the same.",
+         Plays on Plays does the same.",
         |cx| switch_receiving(Switch::On, cx),
     )
     .tells(&["app.settings.changed", "cast.receiving.on"])
@@ -136,7 +136,8 @@ pub const COMMANDS: &[Spec] = &[
         "cast.receiving.off",
         "Stop Letting Other Plays Cast Here",
         "Stop other Plays on the network from finding this one and casting to it. What they cast \
-         stops being driven by them, and its windows stay open. Settings → Casting does the same.",
+         stops being driven by them, and its windows stay open. Settings → Plays on Plays does \
+         the same.",
         |cx| switch_receiving(Switch::Off, cx),
     )
     .tells(&["app.settings.changed", "cast.receiving.off"])
@@ -152,8 +153,8 @@ const RECEIVING_TELLS: &[&str] = &[
 const RECEIVING_KEYWORDS: &[&str] = &["plays", "receive", "receiver", "network", "share"];
 
 /// What turns receiving on or off besides its commands.
-const RECEIVING_SET: &str = "a change to letting other Plays cast here in Settings → Casting, \
-                             importing a settings file, or resetting every setting";
+const RECEIVING_SET: &str = "a change to letting other Plays cast here in Settings → Plays on \
+                             Plays, importing a settings file, or resetting every setting";
 
 fn switch_receiving(switch: Switch, cx: &mut App) {
     Settings::update(cx, Save::Now, |settings| {

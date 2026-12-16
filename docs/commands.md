@@ -4347,7 +4347,7 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 
 #### Let Other Plays Cast Here/Stop
 
-`cast.receiving.toggle`: Let other Plays on the network cast here, or stop. Each cast opens in a window of its own. Settings → Casting does the same.
+`cast.receiving.toggle`: Let other Plays on the network cast here, or stop. Each cast opens in a window of its own. Settings → Plays on Plays does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -4356,7 +4356,7 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 
 #### Let Other Plays Cast Here
 
-`cast.receiving.on`: Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → Casting does the same.
+`cast.receiving.on`: Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → Plays on Plays does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -4365,7 +4365,7 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 
 #### Stop Letting Other Plays Cast Here
 
-`cast.receiving.off`: Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Casting does the same.
+`cast.receiving.off`: Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Plays on Plays does the same.
 
 - Acts on the app.
 - Arguments: none.
@@ -4409,7 +4409,7 @@ Other Plays on the network began to be let cast here.
 
 - Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Casting, importing a settings file, or resetting every setting.
+- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Plays on Plays, importing a settings file, or resetting every setting.
 
 #### cast.receiving.off
 
@@ -4417,7 +4417,7 @@ Other Plays on the network stopped being let cast here.
 
 - Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Casting, importing a settings file, or resetting every setting.
+- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Plays on Plays, importing a settings file, or resetting every setting.
 
 ## Audio output
 

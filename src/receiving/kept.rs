@@ -32,8 +32,19 @@ struct Saved {
     /// Whether the keychain keeps it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     in_keychain: bool,
-    /// Each sender's public key, in hex, by its pairing id.
-    senders: BTreeMap<String, String>,
+    /// Each sender paired with, by its pairing id.
+    senders: BTreeMap<String, Sender>,
+}
+
+/// A sender paired with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Sender {
+    /// Its public key, in hex.
+    key: String,
+    /// What it called itself as it last connected.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    name: String,
 }
 
 /// What receiving keeps. Without a folder, as in tests, it's kept while
@@ -133,20 +144,70 @@ impl Kept {
         saved
             .senders
             .iter()
-            .filter_map(|(id, key)| {
+            .filter_map(|(id, sender)| {
                 Some(Controller {
                     id: id.clone(),
-                    key: seed(key)?,
+                    key: seed(&sender.key)?,
                 })
             })
             .collect()
     }
 
+    /// The senders paired with, by name: each one's id and name, or the
+    /// start of its id where it hasn't connected yet.
+    pub fn named(&self) -> Vec<(String, String)> {
+        let saved = self.saved.lock();
+        let mut named: Vec<(String, String)> = saved
+            .senders
+            .iter()
+            .filter(|(_, sender)| seed(&sender.key).is_some())
+            .map(|(id, sender)| {
+                let name = match sender.name.as_str() {
+                    "" => format!("Plays {}", id.get(..8).unwrap_or(id)),
+                    name => name.to_owned(),
+                };
+                (id.clone(), name)
+            })
+            .collect();
+        named.sort_by_cached_key(|(id, name)| (name.to_lowercase(), id.clone()));
+        named
+    }
+
     /// Keep `sender`, paired with just now.
     pub fn keep(&self, sender: &Controller) {
         let mut saved = self.saved.lock();
-        saved.senders.insert(sender.id.clone(), hex(&sender.key));
+        let key = hex(&sender.key);
+        saved.senders.insert(
+            sender.id.clone(),
+            Sender {
+                key,
+                name: String::new(),
+            },
+        );
         self.save(&saved);
+    }
+
+    /// Note that sender `id` connected as `name`.
+    pub fn connected(&self, id: &str, name: &str) {
+        let mut saved = self.saved.lock();
+        let Some(sender) = saved.senders.get_mut(id) else {
+            return;
+        };
+        if sender.name != name {
+            sender.name = name.to_owned();
+            self.save(&saved);
+        }
+    }
+
+    /// Forget sender `id`, which pairs again with a PIN: whether it was
+    /// paired.
+    pub fn forget(&self, id: &str) -> bool {
+        let mut saved = self.saved.lock();
+        let forgot = saved.senders.remove(id).is_some();
+        if forgot {
+            self.save(&saved);
+        }
+        forgot
     }
 
     fn save(&self, saved: &Saved) {

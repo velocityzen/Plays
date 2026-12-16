@@ -213,8 +213,38 @@ impl Receiving {
                 cx.global_mut::<Self>().pin = PinView::open_window(pin, cx);
             }
             Incoming::PinDone => Self::close_pin(cx),
-            Incoming::Paired(sender) => cx.global::<Self>().kept.keep(&sender),
-            Incoming::Connected(connection) => ReceivedCast::start(connection, cx),
+            // Through `global_mut`, so what shows the senders shows them
+            // again.
+            Incoming::Paired(sender) => cx.global_mut::<Self>().kept.keep(&sender),
+            Incoming::Connected(connection) => {
+                let kept = &cx.global_mut::<Self>().kept;
+                kept.connected(&connection.sender, &connection.name);
+                ReceivedCast::start(connection, cx);
+            }
+        }
+    }
+
+    /// The senders paired with, by name: each one's id and name.
+    pub fn senders(cx: &App) -> Vec<(String, String)> {
+        cx.try_global::<Self>()
+            .map_or_else(Vec::new, |receiving| receiving.kept.named())
+    }
+
+    /// Forget sender `id`, which pairs again with a PIN, and end its
+    /// connection.
+    pub fn forget_sender(id: &str, cx: &mut App) {
+        let receiving = cx.global_mut::<Self>();
+        receiving.kept.forget(id);
+        if let State::On(on) = &receiving.state {
+            on.receiver.forget(id);
+        }
+    }
+
+    /// What its advert says it can do, while it receives.
+    pub fn told(cx: &App) -> Option<Capabilities> {
+        match &cx.try_global::<Self>()?.state {
+            State::On(on) => Some(on.told.clone()),
+            _ => None,
         }
     }
 
@@ -253,6 +283,12 @@ impl Receiving {
     #[cfg(test)]
     pub fn advertise_with(advertise: Advertise, cx: &mut App) {
         cx.global_mut::<Self>().advertise = advertise;
+    }
+
+    /// What pairing left.
+    #[cfg(test)]
+    pub fn kept(cx: &App) -> Arc<Kept> {
+        Arc::clone(&cx.global::<Self>().kept)
     }
 
     /// The ids of the senders kept.

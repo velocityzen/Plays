@@ -57,6 +57,12 @@ pub struct PlaysPairings {
     spawner: Spawner,
 }
 
+/// The app's pairings with other Plays, for Settings.
+#[derive(Clone)]
+pub struct AppPlaysPairings(pub Arc<PlaysPairings>);
+
+impl gpui::Global for AppPlaysPairings {}
+
 impl PlaysPairings {
     /// Those kept in `folder`, what proves this computer kept in `keys`,
     /// where there are any: none if there's no file, or it can't be read,
@@ -176,7 +182,6 @@ impl PlaysPairings {
     }
 
     /// The Plays paired with, by name: id and name.
-    #[cfg(test)]
     pub fn receivers(&self) -> Vec<(String, String)> {
         let kept = self.kept.lock();
         let mut receivers: Vec<(String, String)> = kept

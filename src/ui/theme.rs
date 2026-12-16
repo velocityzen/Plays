@@ -527,7 +527,8 @@ pub mod layout {
     /// Room a window sized for its videos leaves on its screen, for the
     /// panels and docks of desktops gpui can't ask (macOS tells).
     pub const SCREEN_MARGIN: Size<Pixels> = size(px(48.), px(96.));
-    pub const SETTINGS_WINDOW_SIZE: Size<Pixels> = size(px(720.), px(520.));
+    /// Tall enough for every pane in the sidebar.
+    pub const SETTINGS_WINDOW_SIZE: Size<Pixels> = size(px(720.), px(560.));
     pub const SETTINGS_WINDOW_MIN_SIZE: Size<Pixels> = size(px(680.), px(420.));
     /// Where the macOS traffic lights go in the other windows without a
     /// title bar: Settings, About and the gallery.
@@ -914,6 +915,7 @@ pub mod settings {
     pub const VIDEO_COLOR: u32 = light::BLUE;
     pub const SUBTITLES_COLOR: u32 = light::ORANGE;
     pub const CASTING_COLOR: u32 = light::MINT;
+    pub const PLAYS_ON_PLAYS_COLOR: u32 = light::RED;
     pub const SCREENSHOTS_COLOR: u32 = light::PURPLE;
     pub const HOTKEYS_COLOR: u32 = light::INDIGO;
     pub const APPEARANCE_COLOR: u32 = light::GRAY;

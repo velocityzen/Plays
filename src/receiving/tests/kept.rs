@@ -81,7 +81,7 @@ fn keys_that_arent_32_bytes_of_hex_are_none() {
     let folder = Folder::for_test("receiving-kept-bad-keys");
     let path = folder.file(FILE).unwrap();
     let text = format!(
-        r#"{{"secret": "{}", "senders": {{"a": "zz", "b": "{}", "c": "{}"}}}}"#,
+        r#"{{"secret": "{}", "senders": {{"a": {{"key": "zz"}}, "b": {{"key": "{}"}}, "c": {{"key": "{}"}}}}}}"#,
         hex(&[1; 31]),
         hex(&[2; 33]),
         hex(&[3; 32])
@@ -106,4 +106,47 @@ fn without_a_folder_nothing_is_written() {
     kept.keep(&sender(5));
     assert_eq!(kept.senders(), [sender(5)]);
     assert_eq!(kept.identity().secret(), identity.secret());
+}
+
+#[test]
+fn a_sender_is_listed_by_the_name_it_connected_as_and_forgotten() {
+    let folder = Folder::for_test("receiving-kept-named");
+    let kept = Kept::load(&folder, None);
+    let long = Controller {
+        id: "0123456789abcdef".into(),
+        key: [3; 32],
+    };
+    kept.keep(&sender(1));
+    kept.keep(&sender(2));
+    kept.keep(&long);
+    kept.connected("SENDER-2", "Den");
+    kept.connected("SENDER-9", "Never paired");
+    assert_eq!(
+        kept.named(),
+        [
+            ("SENDER-2".to_owned(), "Den".to_owned()),
+            ("0123456789abcdef".to_owned(), "Plays 01234567".to_owned()),
+            ("SENDER-1".to_owned(), "Plays SENDER-1".to_owned()),
+        ],
+        "by name, one not connected yet by the start of its id"
+    );
+    assert_eq!(
+        Kept::load(&folder, None).named(),
+        kept.named(),
+        "its name kept as it connects"
+    );
+    assert!(kept.forget(&long.id));
+    let again = Kept::load(&folder, None);
+    assert_eq!(again.named(), kept.named(), "kept by name");
+
+    assert!(again.forget("SENDER-2"));
+    assert!(!again.forget("SENDER-2"), "once");
+    assert_eq!(again.senders(), [sender(1)]);
+    assert_eq!(Kept::load(&folder, None).senders(), [sender(1)]);
+    // Paired again, it's named again as it connects.
+    again.keep(&sender(2));
+    assert_eq!(
+        again.named()[1],
+        ("SENDER-2".to_owned(), "Plays SENDER-2".to_owned())
+    );
 }

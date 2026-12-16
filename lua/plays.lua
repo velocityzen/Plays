@@ -3179,21 +3179,21 @@ do
 
   ---**Let Other Plays Cast Here/Stop**
   ---
-  ---Let other Plays on the network cast here, or stop. Each cast opens in a window of its own. Settings → Casting does the same.
+  ---Let other Plays on the network cast here, or stop. Each cast opens in a window of its own. Settings → Plays on Plays does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Let Other Plays Cast Here**
   ---
-  ---Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → Casting does the same.
+  ---Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. Each cast opens in a window of its own. Settings → Plays on Plays does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Stop Letting Other Plays Cast Here**
   ---
-  ---Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Casting does the same.
+  ---Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Plays on Plays does the same.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end

@@ -38,8 +38,8 @@ fn every_setting_the_file_keeps_has_a_key() {
     keys.sort();
     assert_eq!(keys, kept);
 
-    let protocols = all(&[Protocol::Chromecast, Protocol::Dlna]);
-    let looking: Vec<(&str, &str, &str)> = protocols[protocols.len() - 2..]
+    let protocols = all(&[Protocol::Chromecast, Protocol::Dlna, Protocol::Plays]);
+    let looking: Vec<(&str, &str, &str)> = protocols[protocols.len() - 3..]
         .iter()
         .map(|field| (field.key.as_ref(), field.title.as_ref(), field.pane))
         .collect();
@@ -48,6 +48,7 @@ fn every_setting_the_file_keeps_has_a_key() {
         [
             ("casting.look_with.Chromecast", "Chromecast", "Casting"),
             ("casting.look_with.DLNA", "DLNA", "Casting"),
+            ("casting.look_with.Plays", "Plays", "Plays on Plays"),
         ]
     );
 }

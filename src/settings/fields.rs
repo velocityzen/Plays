@@ -595,10 +595,15 @@ settings! {
     CASTING_RECEIVE = (
         "casting.receive",
         "Let other Plays cast here",
-        "Casting",
+        "Plays on Plays",
         Kind::Toggle,
     ),
-    CASTING_RECEIVE_NAME = ("casting.receive_name", "Name", "Casting", Kind::Name),
+    CASTING_RECEIVE_NAME = (
+        "casting.receive_name",
+        "Name",
+        "Plays on Plays",
+        Kind::Name,
+    ),
     COMMAND_LINE_CONTROL = (
         "command_line_control",
         "Allow control from the command line",
@@ -626,7 +631,10 @@ pub fn looking_with(protocol: Protocol) -> Field {
     Field {
         key: look_with(protocol).into(),
         title: protocol.name().into(),
-        pane: "Casting",
+        pane: match protocol {
+            Protocol::Plays => "Plays on Plays",
+            _ => "Casting",
+        },
         kind: Kind::Toggle,
     }
 }

@@ -261,6 +261,12 @@ impl TextInput {
         self
     }
 
+    /// What it shows while nothing's typed.
+    #[cfg(test)]
+    pub fn placeholder(&self) -> &str {
+        &self.placeholder
+    }
+
     pub fn text(&self) -> &str {
         &self.content
     }
