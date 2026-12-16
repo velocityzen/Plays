@@ -1,5 +1,6 @@
 //! Finding devices over mDNS: browsing for one or more service types, and
-//! the devices their records make. A device may have a record of each
+//! the devices their records make; and advertising a service of this
+//! computer's own (`Advert`). A device may have a record of each
 //! type, which its id puts together; the newest of each is the one that
 //! counts. Anyone on the network can claim any id, so records of an id at
 //! addresses the first heard of doesn't have make a device of their own,
@@ -13,7 +14,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, instance_name_unescaped};
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo, instance_name_unescaped};
 
 use crate::events::{Events, Receiver, events};
 use crate::{Found, claimed, lock};
@@ -323,6 +324,28 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Why advertising didn't start, or an advert didn't change.
+#[derive(Debug)]
+pub enum AdvertError {
+    /// mDNS itself.
+    Mdns(mdns_sd::Error),
+    /// What an advert can't carry, as this says: a TXT entry that's too
+    /// long, or a key that's empty, not printable ASCII, has `=` or is
+    /// given twice.
+    Txt(String),
+}
+
+impl fmt::Display for AdvertError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Mdns(err) => write!(f, "{err}"),
+            Self::Txt(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for AdvertError {}
+
 /// A browser, and the channel what it finds comes over.
 type Started<P> = (Browser<P>, Receiver<Found<<P as Protocol>::Device>>);
 
@@ -380,6 +403,180 @@ impl<P: Protocol> Drop for Browser<P> {
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
+    }
+}
+
+/// The longest TXT entry, `key=value`: its length goes in a byte.
+const MOST_IN_A_TXT_ENTRY: usize = 255;
+
+/// A service of this computer's, as an `Advert` has it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Service {
+    /// Its type, as `_plays._tcp.local.`.
+    pub kind: String,
+    /// The name it's shown by.
+    pub instance: String,
+    /// The label its addresses go by, as `plays-3f2a`, under `.local.`:
+    /// its own, as an advert withdrawn withdraws its host's addresses.
+    pub host: String,
+    pub port: u16,
+}
+
+/// A service of this computer's, advertised over mDNS with its TXT record
+/// at each of its addresses on the network, so those browsing find it:
+/// till it's let go of, which withdraws it.
+pub struct Advert {
+    daemon: ServiceDaemon,
+    service: Service,
+    txt: Vec<(String, String)>,
+    /// What it's advertised as, to withdraw.
+    fullname: String,
+}
+
+impl Advert {
+    /// Advertise `service`, with `txt`.
+    pub fn start(service: Service, txt: &[(&str, &str)]) -> Result<Self, AdvertError> {
+        let txt = checked(txt)?;
+        let daemon = ServiceDaemon::new().map_err(AdvertError::Mdns)?;
+        let fullname = register(&daemon, &service, &txt, Probe::First)?;
+        Ok(Self {
+            daemon,
+            service,
+            txt,
+            fullname,
+        })
+    }
+
+    pub fn service(&self) -> &Service {
+        &self.service
+    }
+
+    /// Its TXT record from now on, which those browsing are told of. One
+    /// it can't carry is refused, and the one before stays.
+    pub fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
+        let txt = checked(txt)?;
+        if txt != self.txt {
+            register(&self.daemon, &self.service, &txt, Probe::Held)?;
+            self.txt = txt;
+        }
+        Ok(())
+    }
+
+    /// Shown as `instance` from now on: those browsing are told the one
+    /// before is gone, and of this.
+    pub fn rename(&mut self, instance: &str) -> Result<(), AdvertError> {
+        if instance == self.service.instance {
+            return Ok(());
+        }
+        let service = Service {
+            instance: instance.to_owned(),
+            ..self.service.clone()
+        };
+        let fullname = register(&self.daemon, &service, &self.txt, Probe::First)?;
+        withdraw(&self.daemon, &self.fullname);
+        self.service = service;
+        self.fullname = fullname;
+        Ok(())
+    }
+}
+
+impl Drop for Advert {
+    fn drop(&mut self) {
+        // Shut down, mDNS withdraws what it advertises: waited for, so
+        // it's withdrawn once the advert is let go of.
+        if let Ok(done) = self.daemon.shutdown() {
+            let _ = done.recv();
+        }
+    }
+}
+
+/// `txt`, if mDNS carries it as it is: not cut short, nor one of two
+/// entries of a key left out.
+fn checked(txt: &[(&str, &str)]) -> Result<Vec<(String, String)>, AdvertError> {
+    let mut keys = Vec::new();
+    for (key, value) in txt {
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|byte| (0x20..0x7f).contains(&byte) && byte != b'=')
+        {
+            return Err(AdvertError::Txt(format!(
+                "the TXT key {key:?} isn't printable ASCII without ="
+            )));
+        }
+        let length = key.len() + 1 + value.len();
+        if length > MOST_IN_A_TXT_ENTRY {
+            return Err(AdvertError::Txt(format!(
+                "the TXT entry {key} is {length} bytes, past the {MOST_IN_A_TXT_ENTRY} it can be"
+            )));
+        }
+        // Keys are the same whatever their case, and only the first of a
+        // key counts.
+        let key = key.to_ascii_lowercase();
+        if keys.contains(&key) {
+            return Err(AdvertError::Txt(format!(
+                "the TXT key {key} is given twice"
+            )));
+        }
+        keys.push(key);
+    }
+    Ok(txt
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect())
+}
+
+/// Whether a name is asked for on the network before it's advertised.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Probe {
+    /// A name not held yet is: one another has is advertised as another,
+    /// as `Name (2)`.
+    First,
+    /// One held, its records changed, isn't. Asked for, it would be heard
+    /// as its own records from before, which differ, and taken for
+    /// another's.
+    Held,
+}
+
+/// Advertise `service` on `daemon`, or again with another TXT record: what
+/// it's advertised as.
+fn register(
+    daemon: &ServiceDaemon,
+    service: &Service,
+    txt: &[(String, String)],
+    probe: Probe,
+) -> Result<String, AdvertError> {
+    let info = service_info(service, txt, probe)?;
+    let fullname = info.get_fullname().to_owned();
+    daemon.register(info).map_err(AdvertError::Mdns)?;
+    Ok(fullname)
+}
+
+/// What mDNS advertises `service` as, at each of this computer's
+/// addresses, with `txt`.
+fn service_info(
+    service: &Service,
+    txt: &[(String, String)],
+    probe: Probe,
+) -> Result<ServiceInfo, AdvertError> {
+    let mut info = ServiceInfo::new(
+        &service.kind,
+        &service.instance,
+        &format!("{}.local.", service.host),
+        "",
+        service.port,
+        txt,
+    )
+    .map_err(AdvertError::Mdns)?
+    .enable_addr_auto();
+    info.set_requires_probe(probe == Probe::First);
+    Ok(info)
+}
+
+/// Tell those browsing that `fullname` is gone, and wait till it's said.
+fn withdraw(daemon: &ServiceDaemon, fullname: &str) {
+    if let Ok(said) = daemon.unregister(fullname) {
+        let _ = said.recv();
     }
 }
 

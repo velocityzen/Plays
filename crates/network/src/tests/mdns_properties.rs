@@ -133,3 +133,45 @@ fn a_record_just_resolved_is_kept_however_many_others_are_sent(tc: TestCase) {
     };
     hegel::stateful::machine(browsing).run(tc);
 }
+
+/// A TXT key: often one mDNS carries, else any text.
+#[hegel::composite]
+fn txt_key(tc: &TestCase) -> String {
+    tc.draw(hegel::one_of!(
+        gs::from_regex("[ -<>-~]{1,12}").fullmatch(true),
+        gs::text().max_size(6),
+    ))
+}
+
+/// A value, often about as long as a TXT entry can be.
+#[hegel::composite]
+fn txt_value(tc: &TestCase) -> String {
+    let length = tc.draw(hegel::one_of!(
+        gs::sampled_from(vec![0usize, 240, 250, 253, 254, 255]),
+        gs::integers::<usize>().max_value(300),
+    ));
+    "v".repeat(length)
+}
+
+/// A TXT record is taken whole, as it was given, or refused: never cut
+/// short, nor one of two entries of a key left out.
+#[hegel::test]
+fn a_txt_record_is_taken_whole_or_refused(tc: TestCase) {
+    let txt = tc.draw(gs::vecs(hegel::tuples!(txt_key(), txt_value())).max_size(4));
+    let given: Vec<(&str, &str)> = txt.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let carried = |key: &str, value: &str| {
+        !key.is_empty()
+            && key.bytes().all(|b| (0x20..0x7f).contains(&b) && b != b'=')
+            && key.len() + 1 + value.len() <= 255
+    };
+    let keys: HashSet<String> = txt.iter().map(|(k, _)| k.to_ascii_lowercase()).collect();
+    let takes = txt.iter().all(|(k, v)| carried(k, v)) && keys.len() == txt.len();
+    match checked(&given) {
+        Ok(taken) => {
+            assert!(takes, "{txt:?}");
+            assert_eq!(taken, txt);
+        }
+        Err(AdvertError::Txt(_)) => assert!(!takes, "{txt:?}"),
+        Err(err) => panic!("{err}"),
+    }
+}

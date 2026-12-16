@@ -4364,8 +4364,10 @@ version = "0.1.0"
 dependencies = [
  "futures-channel",
  "hegeltest",
+ "if-addrs",
  "log",
  "mdns-sd",
+ "skipped",
 ]
 
 [[package]]
