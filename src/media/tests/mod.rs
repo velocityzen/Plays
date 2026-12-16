@@ -24,7 +24,7 @@ mod playlists;
 use made::{in_own_folder, kept, made_from, made_in, media};
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]
-mod macos;
+pub(in crate::media) mod macos;
 #[cfg(target_os = "macos")]
 pub(super) use macos::{
     MASTERED_AT_1000_NITS, attached_peak, block_differences, converted_first_frame,

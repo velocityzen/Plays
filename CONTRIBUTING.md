@@ -92,8 +92,7 @@ cargo test --workspace -- --skip hardware:: --skip samples::  # as CI runs them
 script/check                        # all a change passes before a commit
 script/coverage [--html]            # how much of each file the tests run
 
-# ignored: Dolby Vision files of your own, and this machine's own outputs
-PLAYS_DOLBY_VISION_SAMPLES=path/to/folder cargo test dolby_vision -- --ignored --nocapture
+# ignored: this machine's own outputs
 cargo test plays_through_the_devices_here -- --ignored --nocapture
 
 # real devices

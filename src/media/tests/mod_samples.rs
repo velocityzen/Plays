@@ -13,6 +13,10 @@ use super::audio::Mixer;
 use super::player::Player;
 use super::source::Source;
 
+#[cfg(target_os = "macos")]
+#[path = "mod_samples+macos.rs"]
+mod macos;
+
 #[test]
 fn sound_shows_a_cover_ffmpeg_passes_over_in_its_tags_before_the_one_beside_it() {
     // Its JPEG, 500 by 500, tagged as of type 0, which FFmpeg passes over.
