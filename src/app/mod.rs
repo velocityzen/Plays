@@ -153,7 +153,8 @@ fn set_up(
     cx.set_global(Casting::new(protocols(known)));
     Casting::watch(cx);
     let font = pick_ui_font(cx);
-    cx.set_global(UiFont(font));
+    cx.set_global(UiFont(font.clone()));
+    crate::block::CastTypesetter::set(font, cx);
     refresh_system_colors(cx);
     follow_look(cx);
 

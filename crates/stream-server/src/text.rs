@@ -1,10 +1,9 @@
 //! Text subtitles drawn into video as it's re-encoded, as the player draws
 //! them: every cue read as its script has it, with its file's fonts
-//! (`subtitles::Reading`), those showing at a frame's time laid out with
-//! the app's text system, in its style and font, on a picture the frame's
-//! size, and drawn again only when what shows changes: into the frames'
-//! layer (`layer`), in their colors, blended into each frame while it
-//! shows.
+//! (`subtitles::Reading`), those showing at a frame's time laid out by the
+//! app's typesetter, in its style and font, on a picture the frame's size,
+//! and drawn again only when what shows changes: into the frames' layer
+//! (`layer`), in their colors, blended into each frame while it shows.
 
 use std::fmt;
 use std::sync::Arc;
@@ -12,8 +11,7 @@ use std::time::Duration;
 
 use ffmpeg::ffi;
 use ffmpeg_next as ffmpeg;
-use gpui::{Bounds, ContentTransform, Pixels, SharedString, TextSystem, WindowTextSystem};
-use subtitles::render::{Framing, Places};
+use subtitles::typeset::{Picture, Typeset, Typesetter};
 use subtitles::{CueContent, CueQueue, Matrix, SubtitleStyle, YCbCr};
 
 use crate::layer::{Drawn, Layer, Text};
@@ -24,11 +22,10 @@ use crate::subtitles::{Cue, Reading, SoFar};
 /// them.
 #[derive(Clone)]
 pub struct TextDrawing {
-    /// The app's, which has the fonts it shows and those files bring.
-    pub text_system: Arc<TextSystem>,
+    /// The app's, which has the fonts it shows and those files bring, and
+    /// the font the style's text is in where it names none.
+    pub typesetter: Arc<dyn Typesetter>,
     pub style: SubtitleStyle,
-    /// The font the style's text is in.
-    pub font: SharedString,
     /// Drawn in even where the video would be sent as it is, re-encoded for
     /// them; else only where it's re-encoded anyway, or the device can't
     /// show them as here.
@@ -37,9 +34,8 @@ pub struct TextDrawing {
 
 impl PartialEq for TextDrawing {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.text_system, &other.text_system)
+        Arc::ptr_eq(&self.typesetter, &other.typesetter)
             && self.style == other.style
-            && self.font == other.font
             && self.always == other.always
     }
 }
@@ -48,7 +44,6 @@ impl fmt::Debug for TextDrawing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TextDrawing")
             .field("style", &self.style)
-            .field("font", &self.font)
             .field("always", &self.always)
             .finish_non_exhaustive()
     }
@@ -59,45 +54,6 @@ impl fmt::Debug for TextDrawing {
 pub(crate) struct DrawnText {
     pub reading: Arc<Reading>,
     pub drawing: TextDrawing,
-}
-
-/// The picture a cast's subtitles go on: upright, the frame, of the
-/// source's pixels, encoded as the source is.
-pub(crate) struct Picture {
-    pixels: (f32, f32),
-    ycbcr: YCbCr,
-}
-
-impl Picture {
-    /// Of the source's `pixels`, encoded as `ycbcr` says.
-    pub fn new(pixels: (u32, u32), ycbcr: YCbCr) -> Self {
-        Self {
-            pixels: (pixels.0 as f32, pixels.1 as f32),
-            ycbcr,
-        }
-    }
-}
-
-impl Framing for Picture {
-    fn fit(&self, bounds: Bounds<Pixels>, _: bool) -> Bounds<Pixels> {
-        bounds
-    }
-
-    fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
-        (f32::from(shown.size.width), f32::from(shown.size.height))
-    }
-
-    fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
-        (rect, ContentTransform::IDENTITY)
-    }
-
-    fn pixels(&self) -> Option<(f32, f32)> {
-        Some(self.pixels)
-    }
-
-    fn ycbcr(&self) -> Option<YCbCr> {
-        Some(self.ycbcr)
-    }
 }
 
 /// How the source's pictures, `height` tall, are encoded, as its tags say:
@@ -140,14 +96,8 @@ pub(crate) struct TextOverlay {
     /// How much longer frames may wait for their cues, in all.
     patience: Duration,
     queue: CueQueue,
-    text_system: WindowTextSystem,
-    /// What rasterizes its glyphs.
-    fonts: Arc<TextSystem>,
-    style: SubtitleStyle,
-    font: SharedString,
-    picture: Picture,
-    /// Where ASS lines that collide went.
-    places: Places,
+    /// Lays the text out and draws it, on the picture the frames show.
+    typeset: Box<dyn Typeset>,
     coding: Coding,
 }
 
@@ -175,12 +125,7 @@ impl TextOverlay {
             open: None,
             patience: FIRST_CUES.saturating_sub(text.reading.now() - asked),
             queue: CueQueue::default(),
-            text_system: WindowTextSystem::new(Arc::clone(&drawing.text_system)),
-            fonts: Arc::clone(&drawing.text_system),
-            style: drawing.style.clone(),
-            font: drawing.font.clone(),
-            picture: Picture::new(pixels, ycbcr),
-            places: Places::default(),
+            typeset: (drawing.typesetter).typeset(&drawing.style, Picture { pixels, ycbcr }),
             coding,
         })
     }
@@ -201,16 +146,9 @@ impl TextOverlay {
         }
         let text = Text {
             showing,
-            style: &self.style,
-            font: &self.font,
-            picture: &self.picture,
-            places: &mut self.places,
-            text_system: &self.text_system,
-            fonts: &self.fonts,
+            typeset: &mut *self.typeset,
         };
         layer.draw_text(text, &self.coding);
-        // Lines laid out before last time aren't kept.
-        self.text_system.finish_frame();
     }
 
     /// Have the cues read as far as `time`, waiting while there's
@@ -278,4 +216,4 @@ fn queued(cue: &Cue, end: Option<f64>) -> subtitles::Cue {
 
 #[cfg(test)]
 #[path = "tests/text.rs"]
-mod tests;
+pub(crate) mod tests;

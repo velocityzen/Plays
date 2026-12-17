@@ -9,17 +9,16 @@ use ffmpeg::ffi::AVColorTransferCharacteristic::{AVCOL_TRC_ARIB_STD_B67, AVCOL_T
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
-use gpui::{SharedString, WindowTextSystem};
+use gpui::TestAppContext;
 use hegel::TestCase;
 use hegel::generators::{self as gs, Generator};
-use subtitles::render::{CueLayout, Places, raster};
 use subtitles::text::parse_plain;
+use subtitles::typeset::{Picture, Typeset, Typesetter};
 use subtitles::{CueContent, Matrix, Rgb, Showing, SubtitleEdge, SubtitleStyle, YCbCr};
 
 use crate::blend::{self, Tiles};
 use crate::encode::Colors;
 use crate::overlay::{Coding, Image};
-use crate::text::Picture;
 
 /// The frames drawn into, odd sizes too, whose last chroma samples cover
 /// fewer pixels.
@@ -249,68 +248,70 @@ pub fn clear() -> Image {
     }
 }
 
-/// Text to draw, and how, on a picture coded in BT.709.
+/// The app's typesetter: `cx`'s text system, in `font` where a style
+/// names none.
+pub fn typesetter(cx: &TestAppContext, font: &str) -> Arc<dyn Typesetter> {
+    let fonts = cx.update(|cx| cx.text_system().clone());
+    Arc::new(subtitles::render::Typesetter::new(
+        fonts,
+        font.to_owned().into(),
+    ))
+}
+
+/// Text to draw, on a picture coded in BT.709.
 pub struct Words {
     pub showing: Showing,
     pub picture: Picture,
-    pub font: SharedString,
 }
 
 impl Words {
-    /// "Hello there" in `font`, on a picture of `size`.
-    pub fn new(size: (u32, u32), font: &str) -> Self {
+    /// "Hello there", on a picture of `size`.
+    pub fn new(size: (u32, u32)) -> Self {
         Self {
             showing: Arc::from(vec![Arc::new(CueContent {
                 texts: vec![parse_plain("Hello there").unwrap()],
                 bitmaps: Vec::new(),
             })]),
-            picture: Picture::new(
-                size,
-                YCbCr {
+            picture: Picture {
+                pixels: size,
+                ycbcr: YCbCr {
                     matrix: Matrix::Bt709,
                     full_range: false,
                 },
-            ),
-            font: SharedString::from(font.to_owned()),
+            },
         }
     }
 
-    /// The words drawn in `style` by the CPU's raster, and blended into
-    /// `frame`.
+    /// What draws the words on their picture in `style`, as `typesetter`
+    /// does.
+    pub fn typeset(&self, typesetter: &dyn Typesetter, style: &SubtitleStyle) -> Box<dyn Typeset> {
+        typesetter.typeset(style, self.picture)
+    }
+
+    /// The words drawn by `typeset` on the CPU, and blended into `frame`.
     pub fn blended_on_cpu(
         &self,
         frame: &frame::Video,
-        style: &SubtitleStyle,
-        text_system: &WindowTextSystem,
+        typeset: &mut dyn Typeset,
         coding: Coding,
     ) -> frame::Video {
-        let size = (frame.width(), frame.height());
+        let size = (frame.width() as usize, frame.height() as usize);
         let mut cpu = frame.clone();
-        let paints = raster::text_overlay(
-            CueLayout {
-                cues: &self.showing,
-                style,
-                font: &self.font,
-                framing: Some(&self.picture),
-                places: &mut Places::default(),
-                text_system,
-            },
-            (size.0 as f32, size.1 as f32),
-        );
-        let mut tiles = Tiles::new((size.0 as usize, size.1 as usize), coding);
-        raster::draw_text(&mut tiles, &paints, text_system);
+        let mut tiles = Tiles::new(size, coding);
+        typeset.draw(&self.showing, &mut tiles);
         blend::blend(&mut cpu, &tiles.patches());
         cpu
     }
 }
 
 /// How text is drawn, and in which frames' colors, and within how many
-/// codes the GPU blends it of the CPU: in SDR, and in HDR where nothing's
-/// drawn under a glyph's fill but its color, but for an outline's edge,
-/// which they sample apart by two codes of HLG's white. Where a fill meets
-/// an outline of another color, gpui blends them in sRGB before they're
-/// taken to PQ or HLG, as the player and screenshots do, where the CPU
-/// blended them after.
+/// codes the GPU blends what the typesetter renders of what the CPU
+/// blends of what it draws: in SDR, and in HDR where nothing's drawn under
+/// a glyph's fill but its color, but for an outline's edge, which they
+/// sample apart by two codes of HLG's white. Where a fill meets an outline
+/// of another color, gpui blends them in sRGB before they're taken to PQ
+/// or HLG, as the player and screenshots do, where the CPU blended them
+/// after.
 pub fn text_cases() -> Vec<(Coding, SubtitleStyle, u16)> {
     let outlined = SubtitleStyle::default();
     let plain = SubtitleStyle {
@@ -382,33 +383,28 @@ fn a_layer_over_a_fitted_picture_blends_into_the_picture_alone() {
     }
 }
 
-/// The layer's shaders take HDR's light from hdr's prelude, which they're
-/// compiled after, and write none of it again.
+/// The layer's Metal takes HDR's light from hdr's prelude, which it's
+/// compiled after, and writes none of it again.
 #[test]
-fn the_layers_shaders_take_hdrs_light_from_the_prelude_alone() {
-    use ::hdr::shaders::{METAL, WGSL, repeated};
+fn the_layers_metal_takes_hdrs_light_from_the_prelude_alone() {
+    use ::hdr::shaders::{METAL, repeated};
     let metal = include_str!("../layer.metal");
-    let wgsl = include_str!("../layer.wgsl");
-    assert_eq!(repeated(metal, METAL), Vec::<&str>::new(), "Metal's");
-    assert_eq!(repeated(wgsl, WGSL), Vec::<&str>::new(), "WGSL's");
-    for shader in [metal, wgsl] {
-        assert!(shader.contains("nits_to_pq(") && shader.contains("scene_to_hlg("));
-    }
+    assert_eq!(repeated(metal, METAL), Vec::<&str>::new());
+    assert!(metal.contains("nits_to_pq(") && metal.contains("scene_to_hlg("));
 }
 
-/// The layer's WGSL after hdr's prelude, as Vulkan's renderer compiles it,
-/// is valid as Blade takes it: its bindings are set as its pipelines are
-/// made.
+/// The layer's WGSL, as Vulkan's renderer compiles it, is valid as Blade
+/// takes it: its bindings are set as its pipelines are made.
 #[test]
-fn the_layers_wgsl_is_valid_after_the_prelude() {
+fn the_layers_wgsl_is_valid() {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
-    let source = ::hdr::shaders::wgsl(include_str!("../layer.wgsl"));
-    let module = naga::front::wgsl::parse_str(&source)
-        .unwrap_or_else(|err| panic!("{}", err.emit_to_string(&source)));
+    let source = include_str!("../layer.wgsl");
+    let module = naga::front::wgsl::parse_str(source)
+        .unwrap_or_else(|err| panic!("{}", err.emit_to_string(source)));
     Validator::new(
         ValidationFlags::all() ^ ValidationFlags::BINDINGS,
         Capabilities::empty(),
     )
     .validate(&module)
-    .unwrap_or_else(|err| panic!("{}", err.emit_to_string(&source)));
+    .unwrap_or_else(|err| panic!("{}", err.emit_to_string(source)));
 }

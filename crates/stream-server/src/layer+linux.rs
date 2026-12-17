@@ -4,7 +4,6 @@
 
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
-use subtitles::render::raster;
 
 use super::{Drawn, Text};
 use crate::blend::{self, Patch, Tiles};
@@ -87,11 +86,9 @@ impl Layer {
 
     /// Draw `text` in the frames' colors, `coding`; it shows over the next
     /// frame.
-    pub fn draw_text(&mut self, mut text: Text, coding: &Coding) {
-        let (width, height) = self.size;
-        let paints = raster::text_overlay(text.layout(), (width as f32, height as f32));
+    pub fn draw_text(&mut self, text: Text, coding: &Coding) {
         let mut tiles = Tiles::new(self.size, *coding);
-        raster::draw_text(&mut tiles, &paints, text.text_system);
+        text.typeset.draw(&text.showing, &mut tiles);
         self.drew(Drawn::Text(text.showing), tiles.patches());
     }
 

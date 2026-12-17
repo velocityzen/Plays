@@ -38,6 +38,7 @@ use block::{cast, console, console_window, osd, playlist_editing, playlist_windo
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 #[cfg(test)]
 pub(crate) use cast::CAST_POLL;
+pub(crate) use cast::CastTypesetter;
 pub use cast::cast_to;
 #[cfg(test)]
 pub(crate) use cast::{pair_and_cast, trust_and_cast};

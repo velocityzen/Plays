@@ -110,6 +110,31 @@ fn pictures(index: usize, file: Option<FileStream>) -> Track {
     }
 }
 
+/// Text subtitles are drawn into a cast's video by the one typesetter the
+/// app made, so the same ones chosen again are the same choice; with none
+/// made, they aren't drawn in.
+#[gpui::test]
+fn text_subtitles_chosen_again_are_drawn_in_the_same(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(Settings::default()));
+    let words = Track {
+        codec: "subrip".to_owned(),
+        ..pictures(2, None)
+    };
+    let info = MediaInfo {
+        tracks: vec![words],
+        subtitle_track: Some(2),
+        ..MediaInfo::default()
+    };
+    cx.update(|cx| {
+        let none = subtitle_choice(&info, cx).expect("chosen");
+        assert_eq!(none.text, None, "no typesetter");
+        CastTypesetter::set("Helvetica".into(), cx);
+        let chosen = subtitle_choice(&info, cx).expect("chosen");
+        assert!(chosen.text.is_some(), "drawn in");
+        assert_eq!(subtitle_choice(&info, cx), Some(chosen));
+    });
+}
+
 #[gpui::test]
 fn sends_bitmap_subtitles_forced_events_alone_as_they_show_here(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| cx.set_global(Settings::default()));

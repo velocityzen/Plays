@@ -1,9 +1,8 @@
 //! A cast's subtitles drawn on the GPU into a layer of its frames, and
 //! blended into each frame's planes, with Vulkan through Blade
-//! (`layer.wgsl`), on the context gpui's renderer draws with, as
-//! `layer+macos.rs` does with Metal: text drawn by that renderer as the
-//! player paints it, its glyphs as the CPU rasterizes them, then taken to
-//! the frames' colors; a display set's
+//! (`layer.wgsl`), as `layer+macos.rs` does with Metal: text drawn into
+//! tiles of it on the CPU, as Linux's casts draw it (`blend`), and the
+//! tiles copied in; a display set's
 //! images scaled from their palette indices where `overlay::placed` puts
 //! them, as the CPU scales them; and the layer blended into a frame's
 //! planes in place, only where something's drawn, each plane imported from
@@ -20,11 +19,10 @@ use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 
 use blade_graphics::{self as gpu, ShaderData as _};
-use gpui::OffscreenRenderer;
-use subtitles::render::{paint_cues, picture_painter};
 
+use crate::blend::{Patch, Tiles};
 use crate::layer::Text;
-use crate::overlay::{Coding, Image, Placed, Taps, Transfer, placed};
+use crate::overlay::{Coding, Image, Placed, Taps, placed};
 
 /// Threads a workgroup, each way, as `layer.wgsl` has them.
 const GROUP: u32 = 16;
@@ -47,29 +45,6 @@ pub(crate) struct Planes<'a> {
     pub size: (u32, u32),
     pub ten_bit: bool,
     pub planes: [Plane<'a>; 2],
-}
-
-/// How the frames code color, as `layer.wgsl`'s `Coding` takes it.
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-#[repr(C)]
-struct Colors {
-    kr: f32,
-    kb: f32,
-    transfer: u32,
-}
-
-impl Colors {
-    fn of(coding: &Coding) -> Self {
-        Self {
-            kr: coding.kr,
-            kb: coding.kb,
-            transfer: match coding.transfer {
-                Transfer::Sdr => 0,
-                Transfer::Pq => 1,
-                Transfer::Hlg => 2,
-            },
-        }
-    }
 }
 
 /// One of an image's pixels a frame's pixel takes, and its weight.
@@ -135,14 +110,6 @@ struct ClearData {
 }
 
 #[derive(blade_macros::ShaderData)]
-struct TextData {
-    drawn: gpu::TextureView,
-    coding: Colors,
-    layer: gpu::TextureView,
-    bounds: gpu::BufferPiece,
-}
-
-#[derive(blade_macros::ShaderData)]
 struct ImageData {
     indices: gpu::BufferPiece,
     colors: gpu::BufferPiece,
@@ -173,7 +140,6 @@ struct Blend16Data {
 /// where a pass finds the bounds of what it draws.
 struct Kept {
     clear: gpu::ComputePipeline,
-    text: gpu::ComputePipeline,
     image: gpu::ComputePipeline,
     blend8: gpu::ComputePipeline,
     blend16: gpu::ComputePipeline,
@@ -185,10 +151,9 @@ struct Kept {
     size: (u32, u32),
 }
 
-/// The GPU: gpui's renderer, the context it draws with, the passes'
-/// pipelines, made once, and the layer.
+/// The GPU: the context it draws with, the passes' pipelines, made once,
+/// and the layer.
 pub(crate) struct Gpu {
-    renderer: OffscreenRenderer,
     context: Arc<gpu::Context>,
     /// Two command buffers, one encoded while the other may run.
     encoder: gpu::CommandEncoder,
@@ -202,9 +167,16 @@ pub(crate) struct Gpu {
 impl Gpu {
     /// For frames `size` big.
     pub fn new(size: (u32, u32)) -> Result<Self, String> {
-        let renderer =
-            OffscreenRenderer::new().map_err(|err| format!("there's no GPU: {err:#}"))?;
-        let context = Arc::clone(renderer.blade_context());
+        // SAFETY: a context of its own, presenting nothing.
+        let context = unsafe {
+            gpu::Context::init(gpu::ContextDesc {
+                presentation: false,
+                validation: false,
+                ..Default::default()
+            })
+        }
+        .map_err(|err| format!("there's no GPU: {err:?}"))?;
+        let context = Arc::new(context);
         let kept = Kept::new(&context, size)?;
         let mut encoder = context.create_command_encoder(gpu::CommandEncoderDesc {
             name: "subtitles layer",
@@ -214,7 +186,6 @@ impl Gpu {
         encoder.init_texture(kept.layer);
         let ready = context.submit(&mut encoder);
         let mut gpu = Self {
-            renderer,
             context,
             encoder,
             submitted: [None, Some(ready)],
@@ -388,33 +359,45 @@ impl Gpu {
         buffer
     }
 
-    /// Draw `text` into the layer, with gpui's renderer.
-    pub fn text(&mut self, mut text: Text, coding: &Coding) -> Result<(), String> {
+    /// Draw `text` into the layer, cleared first: into tiles of it on the
+    /// CPU, in the frames' colors, `coding`, each copied in.
+    pub fn text(&mut self, text: Text, coding: &Coding) -> Result<(), String> {
         self.drawn = None;
-        let mut painter = picture_painter(&self.renderer, Arc::clone(text.fonts), self.kept.size);
-        paint_cues(text.layout(), &mut painter);
-        self.renderer
-            .render(painter)
-            .map_err(|err| format!("the text wasn't rendered: {err:#}"))?;
-        let drawn = self
-            .renderer
-            .blade_texture()
-            .ok_or("nothing was rendered")?;
-        let colors = Colors::of(coding);
-        self.drawn = self.run("text", |encoder, kept| {
-            let mut pass = encoder.compute("text");
-            let mut pipeline = pass.with(&kept.text);
-            pipeline.bind(
-                0,
-                &TextData {
-                    drawn,
-                    coding: colors,
-                    layer: kept.layer_view,
-                    bounds: kept.bounds.into(),
-                },
-            );
-            pipeline.dispatch(groups(kept.size));
-        })?;
+        let (width, height) = self.kept.size;
+        let mut tiles = Tiles::new((width as usize, height as usize), *coding);
+        text.typeset.draw(&text.showing, &mut tiles);
+        let patches = tiles.patches();
+        let pixels: Vec<[f32; 4]> = (patches.iter())
+            .flat_map(|patch| patch.pixels.iter().copied())
+            .collect();
+        let buffer = self.buffer("text", bytemuck::cast_slice(&pixels));
+        let ran = self.run("text", |encoder, kept| {
+            kept.clear_layer(encoder);
+            let mut transfer = encoder.transfer("text");
+            let mut offset = 0;
+            for patch in &patches {
+                let row = (patch.width * size_of::<[f32; 4]>()) as u32;
+                transfer.copy_buffer_to_texture(
+                    buffer.at(offset),
+                    row,
+                    gpu::TexturePiece {
+                        texture: kept.layer,
+                        mip_level: 0,
+                        array_layer: 0,
+                        origin: [patch.x as u32, patch.y as u32, 0],
+                    },
+                    gpu::Extent {
+                        width: patch.width as u32,
+                        height: patch.height as u32,
+                        depth: 1,
+                    },
+                );
+                offset += u64::from(row) * patch.height as u64;
+            }
+        });
+        self.context.destroy_buffer(buffer);
+        ran?;
+        self.drawn = drawn(&patches);
         Ok(())
     }
 
@@ -543,9 +526,10 @@ impl Drop for Gpu {
 
 impl Kept {
     fn new(context: &gpu::Context, (width, height): (u32, u32)) -> Result<Self, String> {
-        let source = ::hdr::shaders::wgsl(include_str!("layer.wgsl"));
         let shader = context
-            .try_create_shader(gpu::ShaderDesc { source: &source })
+            .try_create_shader(gpu::ShaderDesc {
+                source: include_str!("layer.wgsl"),
+            })
             .map_err(|err| format!("the layer's shader didn't compile: {err}"))?;
         let pipeline = |name, layout| {
             context.create_compute_pipeline(gpu::ComputePipelineDesc {
@@ -566,7 +550,7 @@ impl Kept {
             mip_level_count: 1,
             sample_count: 1,
             dimension: gpu::TextureDimension::D2,
-            usage: gpu::TextureUsage::STORAGE,
+            usage: gpu::TextureUsage::STORAGE | gpu::TextureUsage::COPY,
             external: None,
         });
         let layer_view = context.create_texture_view(
@@ -585,7 +569,6 @@ impl Kept {
         });
         Ok(Self {
             clear: pipeline("clear", &ClearData::layout()),
-            text: pipeline("text", &TextData::layout()),
             image: pipeline("image", &ImageData::layout()),
             blend8: pipeline("blend8", &Blend8Data::layout()),
             blend16: pipeline("blend16", &Blend16Data::layout()),
@@ -612,7 +595,6 @@ impl Kept {
     fn destroy(&mut self, context: &gpu::Context) {
         for pipeline in [
             &mut self.clear,
-            &mut self.text,
             &mut self.image,
             &mut self.blend8,
             &mut self.blend16,
@@ -692,6 +674,27 @@ fn chroma_size((width, height): (u32, u32)) -> (u32, u32) {
 /// The workgroups to run `threads` across and down, as many as cover them.
 fn groups((across, down): (u32, u32)) -> [u32; 3] {
     [across.div_ceil(GROUP), down.div_ceil(GROUP), 1]
+}
+
+/// The bounds of what `patches` draw, if anything: the least x and y of
+/// a pixel that isn't clear, and one past the most.
+fn drawn(patches: &[Patch]) -> Option<[u32; 4]> {
+    let mut bounds = NOTHING;
+    for patch in patches {
+        for (at, pixel) in patch.pixels.iter().enumerate() {
+            if pixel[3] > 0.0 {
+                let x = (patch.x + at % patch.width) as u32;
+                let y = (patch.y + at / patch.width) as u32;
+                bounds = [
+                    bounds[0].min(x),
+                    bounds[1].min(y),
+                    bounds[2].max(x + 1),
+                    bounds[3].max(y + 1),
+                ];
+            }
+        }
+    }
+    (bounds[2] > 0).then_some(bounds)
 }
 
 #[cfg(test)]

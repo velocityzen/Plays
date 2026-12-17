@@ -6,15 +6,15 @@ use std::sync::OnceLock;
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
-use gpui::{TestAppContext, WindowTextSystem};
+use gpui::TestAppContext;
 use hegel::TestCase;
-use subtitles::render::Places;
 
 use super::*;
 use crate::layer::tests::{
     Case, Words, any_case, blended_on_cpu, bordered, clear, codings, filled, line, odd_whole,
-    samples, text_cases, within,
+    samples, text_cases, typesetter, within,
 };
+use crate::overlay::Transfer;
 
 thread_local! {
     /// A GPU for each size of frame, made once for every test on the
@@ -406,37 +406,32 @@ fn planes_that_dont_fit_are_an_error() {
     });
 }
 
-/// Text drawn by gpui's renderer is blended into a frame's planes within a
-/// code or two of the CPU's raster (`text_cases`).
+/// Text drawn on the CPU and copied into the layer is blended into a
+/// frame's planes within a code of what the CPU blends (`text_cases`).
 #[test]
 fn text_is_blended_within_a_code_of_the_cpus() {
     if !imports_here() {
         return;
     }
     let cx = TestAppContext::with_native_text();
-    let fonts = cx.update(|cx| cx.text_system().clone());
-    let text_system = WindowTextSystem::new(Arc::clone(&fonts));
+    let typesetter = typesetter(&cx, "DejaVu Sans");
     let size = (320, 180);
-    let words = Words::new(size, "DejaVu Sans");
-    for (coding, style, codes) in text_cases() {
+    let words = Words::new(size);
+    for (coding, style, _) in text_cases() {
         let ten_bit = coding.transfer != Transfer::Sdr;
         let frame = filled(size, ten_bit, || if ten_bit { 300 } else { 60 });
-        let cpu = words.blended_on_cpu(&frame, &style, &text_system, coding);
+        let mut typeset = words.typeset(&*typesetter, &style);
+        let cpu = words.blended_on_cpu(&frame, &mut *typeset, coding);
         let gpu = with_gpu(size, |gpu| {
             let text = Text {
                 showing: Arc::clone(&words.showing),
-                style: &style,
-                font: &words.font,
-                picture: &words.picture,
-                places: &mut Places::default(),
-                text_system: &text_system,
-                fonts: &fonts,
+                typeset: &mut *typeset,
             };
             gpu.text(text, &coding).unwrap();
             blended(gpu, &frame)
         });
         let case = format!("{:?}, {:?}", coding.transfer, style.edge);
-        within(&gpu, &cpu, codes).expect(&case);
+        within(&gpu, &cpu, 1).expect(&case);
         let drawn = samples(&cpu)
             .iter()
             .zip(samples(&frame))

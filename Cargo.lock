@@ -6720,6 +6720,7 @@ dependencies = [
  "hegeltest",
  "image",
  "log",
+ "metal",
  "serde",
  "serde_json",
  "skipped",

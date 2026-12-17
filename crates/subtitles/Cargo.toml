@@ -25,6 +25,11 @@ log = { workspace = true, optional = true }
 # The style, as Plays' settings file has it.
 serde = { workspace = true }
 
+# The texture text is rendered into on the GPU, for passes of one's own
+# over it (`typeset`).
+[target.'cfg(target_os = "macos")'.dependencies]
+metal = { workspace = true }
+
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
 skipped = { workspace = true }

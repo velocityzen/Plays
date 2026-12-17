@@ -7,7 +7,7 @@
 //!
 //! A display set shows until the next one, or its own end where it has
 //! one; a set with no images clears what showed. Its images at the
-//! bottom rise as they do on screen (`subtitles::render::risen_alone`),
+//! bottom rise as they do on screen (`subtitles::placing::risen_alone`),
 //! to where the style has text at the bottom go.
 //!
 //! A file's (a `.sup`, a VobSub index) is read as the video plays, a
@@ -23,7 +23,7 @@ use ffmpeg::{Packet, codec, ffi};
 use ffmpeg_next as ffmpeg;
 use subtitles::SubtitleStyle;
 use subtitles::bitmap::{fit, pgs, vobsub};
-use subtitles::render::risen_alone;
+use subtitles::placing::risen_alone;
 
 use crate::Error;
 use crate::encode::Colors;

@@ -137,24 +137,21 @@ fn text_into_p010(bencher: Bencher) {
 }
 
 /// On the GPU, as macOS re-encodes: what shows drawn into the frames'
-/// layer, and each frame copied into a pixel buffer, the layer blended into
-/// another while anything shows. Each pass is waited for.
+/// layer, text rendered by gpui's typesetter, and each frame copied into
+/// a pixel buffer, the layer blended into another while anything shows.
+/// Each pass is waited for.
 #[cfg(target_os = "macos")]
 mod gpu {
-    use gpui::WindowTextSystem;
     use stream_server::testing::Gpu;
-    use subtitles::Showing;
+    use subtitles::render::Typesetter;
+    use subtitles::typeset::{Picture, Typeset, Typesetter as _};
+    use subtitles::{Matrix, Showing, YCbCr};
 
     use super::*;
 
-    /// The text line's cues, and the text systems that lay them out and
-    /// rasterize their glyphs, with their app.
-    fn text_cues() -> (
-        Showing,
-        WindowTextSystem,
-        Arc<gpui::TextSystem>,
-        TestAppContext,
-    ) {
+    /// The text line's cues, and what lays them out and draws them on a
+    /// frame, with its app.
+    fn text_cues() -> (Showing, Box<dyn Typeset>, TestAppContext) {
         let text = parse_plain("Where are you going,\nso late at night?").expect("words");
         let cues: Showing = Arc::from(vec![Arc::new(CueContent {
             texts: vec![text],
@@ -162,7 +159,16 @@ mod gpu {
         })]);
         let cx = TestAppContext::with_native_text();
         let fonts = cx.update(|cx| cx.text_system().clone());
-        (cues, WindowTextSystem::new(Arc::clone(&fonts)), fonts, cx)
+        let picture = Picture {
+            pixels: SIZE,
+            ycbcr: YCbCr {
+                matrix: Matrix::Bt709,
+                full_range: false,
+            },
+        };
+        let typeset = Typesetter::new(fonts, SharedString::from(FONT))
+            .typeset(&SubtitleStyle::default(), picture);
+        (cues, typeset, cx)
     }
 
     /// The PGS line drawn into a layer, P010's if `ten_bit`, over and
@@ -178,13 +184,11 @@ mod gpu {
     /// The text line drawn into a layer, P010's if `ten_bit`, over and
     /// over.
     fn text_drawn_into(bencher: Bencher, ten_bit: bool) {
-        let (cues, text_system, fonts, _cx) = text_cues();
-        let (style, font) = (SubtitleStyle::default(), SharedString::from(FONT));
+        let (cues, mut typeset, _cx) = text_cues();
         let mut gpu = Gpu::new(SIZE, ten_bit);
         // The GPU's made when first drawn with.
-        gpu.draw_text(&cues, (&style, &font), &text_system, &fonts);
-        bencher
-            .bench_local(|| gpu.draw_text(black_box(&cues), (&style, &font), &text_system, &fonts));
+        gpu.draw_text(&cues, &mut *typeset);
+        bencher.bench_local(|| gpu.draw_text(black_box(&cues), &mut *typeset));
     }
 
     /// Frames sent through `gpu`, P010 if `ten_bit`, else NV12, over and
@@ -243,29 +247,17 @@ mod gpu {
 
     #[divan::bench]
     fn text_into_nv12(bencher: Bencher) {
-        let (cues, text_system, fonts, _cx) = text_cues();
+        let (cues, mut typeset, _cx) = text_cues();
         let mut gpu = Gpu::new(SIZE, false);
-        let font = SharedString::from(FONT);
-        gpu.draw_text(
-            &cues,
-            (&SubtitleStyle::default(), &font),
-            &text_system,
-            &fonts,
-        );
+        gpu.draw_text(&cues, &mut *typeset);
         sent(bencher, &mut gpu, false);
     }
 
     #[divan::bench]
     fn text_into_p010(bencher: Bencher) {
-        let (cues, text_system, fonts, _cx) = text_cues();
+        let (cues, mut typeset, _cx) = text_cues();
         let mut gpu = Gpu::new(SIZE, true);
-        let font = SharedString::from(FONT);
-        gpu.draw_text(
-            &cues,
-            (&SubtitleStyle::default(), &font),
-            &text_system,
-            &fonts,
-        );
+        gpu.draw_text(&cues, &mut *typeset);
         sent(bencher, &mut gpu, true);
     }
 }

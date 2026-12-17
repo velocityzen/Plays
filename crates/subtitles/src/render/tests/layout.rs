@@ -6,6 +6,7 @@ use crate::webvtt::{Anchor, CueBox, Header};
 
 use super::*;
 use crate::cue::Span;
+use crate::placing::MIN_BOTTOM;
 use crate::render::testing::{Canvas, GREY, canvas, extent, installed};
 use crate::render::{CueLayout, raster};
 #[cfg(target_os = "macos")]

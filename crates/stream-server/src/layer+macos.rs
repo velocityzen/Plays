@@ -1,13 +1,13 @@
 //! The layer drawn and blended on the GPU, with Metal (`layer.metal`), on
-//! the device gpui's renderer draws with: text drawn by that renderer as
-//! the player paints it, then taken to the frames' colors; a display set's
-//! images scaled from their palette indices where `overlay::placed` puts
-//! them, as the CPU scales them; and the layer blended into each frame in
-//! the IOSurface pixel buffer it goes to VideoToolbox in (`Frames`), which
-//! the CPU copied it into, in place and only where something's drawn. A
-//! draw is waited for; a blend is handed back running (`Blend`), to be
-//! waited for as late as can be. A pass of its own may blend it in
-//! instead (`Over`).
+//! the device windows draw with: text rendered there by the app's
+//! typesetter as the player paints it (`subtitles::typeset`), then taken
+//! to the frames' colors; a display set's images scaled from their palette
+//! indices where `overlay::placed` puts them, as the CPU scales them; and
+//! the layer blended into each frame in the IOSurface pixel buffer it goes
+//! to VideoToolbox in (`Frames`), which the CPU copied it into, in place
+//! and only where something's drawn. A draw is waited for; a blend is
+//! handed back running (`Blend`), to be waited for as late as can be. A
+//! pass of its own may blend it in instead (`Over`).
 
 use std::sync::Arc;
 
@@ -25,7 +25,6 @@ use core_video::pixel_buffer_pool::CVPixelBufferPool;
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
-use gpui::OffscreenRenderer;
 use metal::foreign_types::ForeignTypeRef;
 use metal::{
     Buffer, CommandBuffer, CommandBufferRef, CommandQueue, CommandQueueRef, CompileOptions,
@@ -33,7 +32,6 @@ use metal::{
     MTLPixelFormat, MTLRegion, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTextureUsage,
     Texture, TextureDescriptor, TextureRef,
 };
-use subtitles::render::{paint_cues, picture_painter};
 
 use super::{Drawn, Text};
 use crate::overlay::{Coding, Image, Placed, Taps, Transfer, placed};
@@ -450,10 +448,8 @@ struct Uploaded {
     place: Place,
 }
 
-/// The GPU: gpui's renderer, the passes' pipelines, made once, and the
-/// layer.
+/// The GPU: the passes' pipelines, made once, and the layer.
 struct Gpu {
-    renderer: OffscreenRenderer,
     device: Device,
     queue: CommandQueue,
     clear: ComputePipelineState,
@@ -473,9 +469,7 @@ struct Gpu {
 impl Gpu {
     /// For frames `size` big.
     fn new((width, height): (u32, u32)) -> Result<Self, String> {
-        let renderer =
-            OffscreenRenderer::new().map_err(|err| format!("there's no GPU: {err:#}"))?;
-        let device = renderer.metal_device().to_owned();
+        let device = default_device().ok_or("there's no GPU")?;
         let options = CompileOptions::new();
         // As the CPU's math does it.
         options.set_fast_math_enabled(false);
@@ -518,7 +512,6 @@ impl Gpu {
             bounds,
             drawn: None,
             device,
-            renderer,
         })
     }
 
@@ -618,19 +611,14 @@ impl Gpu {
         }
     }
 
-    /// Draw `text` into the layer, with gpui's renderer, in frames of
-    /// `size`.
-    fn text(&mut self, mut text: Text, size: (u32, u32), coding: &Coding) -> Result<(), String> {
+    /// Draw `text` into the layer, rendered by its typesetter, in frames
+    /// of `size`.
+    fn text(&mut self, text: Text, size: (u32, u32), coding: &Coding) -> Result<(), String> {
         self.drawn = None;
-        let mut painter = picture_painter(&self.renderer, Arc::clone(text.fonts), size);
-        paint_cues(text.layout(), &mut painter);
-        self.renderer
-            .render(painter)
-            .map_err(|err| format!("the text wasn't rendered: {err:#}"))?;
-        let drawn = self
-            .renderer
-            .metal_texture()
-            .ok_or("nothing was rendered")?;
+        let drawn = text.typeset.render(&text.showing, size)?;
+        if drawn.device().registry_id() != self.device.registry_id() {
+            return Err("the text was rendered on another GPU".to_owned());
+        }
         let colors = Colors::of(coding);
         let bounds = self.draw(|encoder| {
             encoder.set_texture(0, Some(drawn));
@@ -726,6 +714,15 @@ impl Gpu {
         commands.commit();
         commands
     }
+}
+
+/// The GPU windows draw with, which the app's typesetter renders text
+/// with: on an Intel Mac, a low-power integrated one, and on Apple
+/// silicon the one there is.
+fn default_device() -> Option<Device> {
+    let mut devices = Device::all();
+    devices.sort_by_key(|device| (device.is_removable(), device.is_low_power()));
+    devices.pop()
 }
 
 /// Wait for `commands`' pass, and whether it went through.

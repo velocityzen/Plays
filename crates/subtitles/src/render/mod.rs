@@ -10,10 +10,12 @@ mod paint;
 pub mod raster;
 mod styled;
 pub mod theme;
+mod typesetter;
 
 #[cfg(test)]
 mod testing;
 
 pub use layout::Framing;
-pub use paint::{CueLayout, Layout, overlay, paint_cues, picture_painter, risen_alone};
+pub use paint::{CueLayout, Layout, overlay, paint_cues, picture_painter};
 pub use styled::Places;
+pub use typesetter::Typesetter;

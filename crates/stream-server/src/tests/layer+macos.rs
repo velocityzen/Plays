@@ -1,15 +1,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{TestAppContext, WindowTextSystem};
+use gpui::TestAppContext;
 use hegel::TestCase;
-use subtitles::render::Places;
+use subtitles::Showing;
+use subtitles::typeset::{Target, Typeset};
 
 use super::*;
 use crate::layer::tests::{
     Case, Words, any_case, blended_on_cpu, bordered, clear, codings, filled, line, odd_whole,
-    samples, text_cases, within,
+    samples, text_cases, typesetter, within,
 };
+use crate::overlay::Transfer;
 
 thread_local! {
     /// A layer of each size, its GPU made once for every test on the
@@ -176,29 +178,55 @@ fn a_layer_drawn_clear_blends_nothing() {
     assert!(layer.blend(&buffer, false).unwrap().is_none());
 }
 
-/// Text drawn by gpui's renderer is blended in within a code or two of
-/// the CPU's raster (`text_cases`).
+/// A typeset that can't render on the GPU.
+struct Unrendered;
+
+impl Typeset for Unrendered {
+    fn draw(&mut self, _: &Showing, _: &mut dyn Target) {}
+
+    fn render(&mut self, _: &Showing, _: (u32, u32)) -> Result<&metal::TextureRef, String> {
+        Err("there's no GPU".to_owned())
+    }
+}
+
+/// Text that can't be rendered isn't drawn: what showed before shows no
+/// more, and nothing's blended into frames.
+#[test]
+fn text_that_cant_be_rendered_shows_nothing() {
+    let mut layer = Layer::new((16, 10));
+    let coding = Coding::of(None, 10);
+    let placement = ((16, 10), [0.0, 1.0]);
+    layer.draw_images(Drawn::Set(1), &[line(0, 2)], placement, &coding);
+    let frames = Frames::new(Pixel::NV12, (16, 10)).unwrap();
+    let buffer = frames.copied(&filled((16, 10), false, || 77)).unwrap();
+    assert!(layer.blend(&buffer, false).unwrap().is_some(), "drawn");
+    let text = Text {
+        showing: Words::new((16, 10)).showing,
+        typeset: &mut Unrendered,
+    };
+    layer.draw_text(text, &coding);
+    assert!(!layer.shows());
+    assert!(layer.blend(&buffer, false).unwrap().is_none());
+}
+
+/// Text rendered on the GPU by the typesetter is blended in within a code
+/// or two of what it draws on the CPU (`text_cases`).
 #[test]
 fn text_is_blended_within_a_code_of_the_cpus() {
     let cx = TestAppContext::with_native_text();
-    let fonts = cx.update(|cx| cx.text_system().clone());
-    let text_system = WindowTextSystem::new(Arc::clone(&fonts));
+    let typesetter = typesetter(&cx, "Helvetica");
     let size = (320, 180);
-    let words = Words::new(size, "Helvetica");
+    let words = Words::new(size);
     for (coding, style, codes) in text_cases() {
         let ten_bit = coding.transfer != Transfer::Sdr;
         let frame = filled(size, ten_bit, || if ten_bit { 300 } else { 60 });
-        let cpu = words.blended_on_cpu(&frame, &style, &text_system, coding);
+        let mut typeset = words.typeset(&*typesetter, &style);
+        let cpu = words.blended_on_cpu(&frame, &mut *typeset, coding);
         let mut gpu = frame.clone();
         let mut layer = Layer::new(size);
         let text = Text {
             showing: Arc::clone(&words.showing),
-            style: &style,
-            font: &words.font,
-            picture: &words.picture,
-            places: &mut Places::default(),
-            text_system: &text_system,
-            fonts: &fonts,
+            typeset: &mut *typeset,
         };
         layer.draw_text(text, &coding);
         layer.blend_into(&mut gpu).unwrap();

@@ -895,9 +895,8 @@ fn bends_dolby_vision_re_encoded_anyway() {
 fn text_drawing(always: bool) -> crate::TextDrawing {
     let cx = gpui::TestAppContext::with_native_text();
     crate::TextDrawing {
-        text_system: cx.update(|cx| cx.text_system().clone()),
+        typesetter: crate::layer::tests::typesetter(&cx, "Helvetica"),
         style: subtitles::SubtitleStyle::default(),
-        font: "Helvetica".into(),
         always,
     }
 }

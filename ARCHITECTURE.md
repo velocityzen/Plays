@@ -232,7 +232,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   (`block.playback.ended`).
 - Commands, events and their help name only windows and blocks.
 - No crate knows Plays. The protocol crates use neither gpui nor FFmpeg;
-  `stream-server` uses gpui to draw text into video, and `subtitles` only
-  with its `gpui` feature.
+  `subtitles` uses gpui only with its `gpui` feature. `stream-server`
+  draws text into video through `subtitles::typeset`, and the app gives
+  it gpui's typesetter.
 - What Plays changes in `vendor/` is marked "Plays" in the code and listed
   in that crate's `PLAYS.md`.

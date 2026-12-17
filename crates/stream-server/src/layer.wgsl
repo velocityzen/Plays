@@ -3,22 +3,9 @@
 // `layer.metal` does on macOS. The layer holds each pixel's luma, blue and
 // red differences, premultiplied by its opacity, and the opacity, as
 // `Coding::ycbcr` gives them; the math is the CPU's (`overlay.rs`,
-// `blend.rs`), in f32, HDR's light by the prelude of Plays' crates/hdr,
-// which this file is compiled after (`vulkan.rs`). Drawing finds the
-// bounds of what's drawn, which alone is blended in.
-
-// How the frames code color: luma's weights of red and blue, and the
-// transfer (`Transfer`): 0 SDR, 1 PQ, 2 HLG.
-struct Coding {
-  kr: f32,
-  kb: f32,
-  transfer: u32,
-}
-
-const PQ: u32 = 1u;
-const HLG: u32 = 2u;
-// The scene light giving 75% of HLG's signal, BT.2408's graphics white.
-const HLG_WHITE: f32 = 0.2647;
+// `blend.rs`), in f32. Text is drawn on the CPU and copied in
+// (`tiles.rs`). Drawing images finds the bounds of what's drawn, which
+// alone is blended in.
 
 // What's drawn: each pixel's luma, blue and red differences,
 // premultiplied, and opacity.
@@ -28,28 +15,6 @@ var layer: texture_storage_2d<rgba32float, read_write>;
 var<storage, read_write> bounds: array<atomic<u32>, 4>;
 // Those a workgroup finds, widened into `bounds` once.
 var<workgroup> found: array<atomic<u32>, 4>;
-
-// An sRGB color, made for SDR in BT.709, in the frames' transfer
-// (`Transfer::encode`).
-fn encode(rgb: vec3<f32>, c: Coding) -> vec3<f32> {
-  if c.transfer != PQ && c.transfer != HLG {
-    return rgb;
-  }
-  let light = BT709_TO_BT2020 * pow(rgb, vec3<f32>(TV_GAMMA));
-  if c.transfer == PQ {
-    // Subtitles' white at BT.2408's graphics white, reference white.
-    let nits = light * REFERENCE_WHITE_NITS;
-    return vec3<f32>(nits_to_pq(nits.r), nits_to_pq(nits.g), nits_to_pq(nits.b));
-  }
-  let scene = light * HLG_WHITE;
-  return vec3<f32>(scene_to_hlg(scene.r), scene_to_hlg(scene.g), scene_to_hlg(scene.b));
-}
-
-// R'G'B' as luma and blue and red differences.
-fn ycbcr(rgb: vec3<f32>, c: Coding) -> vec3<f32> {
-  let y = c.kr * rgb.r + (1.0 - c.kr - c.kb) * rgb.g + c.kb * rgb.b;
-  return vec3<f32>(y, (rgb.b - y) / (2.0 * (1.0 - c.kb)), (rgb.r - y) / (2.0 * (1.0 - c.kr)));
-}
 
 // Before a workgroup finds what it draws: nothing found.
 fn start_finding(local: u32) {
@@ -89,33 +54,6 @@ fn clear(@builtin(global_invocation_id) id: vec3<u32>) {
   if all(id.xy < textureDimensions(layer)) {
     textureStore(layer, id.xy, vec4<f32>(0.0));
   }
-}
-
-// What gpui's renderer drew, each pixel's color in extended sRGB
-// premultiplied by its opacity.
-var drawn: texture_2d<f32>;
-var<uniform> coding: Coding;
-
-// What gpui's renderer drew, as the layer holds it.
-@compute @workgroup_size(16, 16)
-fn text(@builtin(global_invocation_id) id: vec3<u32>,
-        @builtin(local_invocation_index) local: u32) {
-  start_finding(local);
-  let at = id.xy;
-  var shows = false;
-  if all(at < textureDimensions(layer)) {
-    let pixel = textureLoad(drawn, at, 0);
-    let alpha = min(pixel.a, 1.0);
-    shows = alpha > 0.0;
-    if shows {
-      let color = saturate(pixel.rgb / pixel.a);
-      textureStore(layer, at, vec4<f32>(ycbcr(encode(color, coding), coding) * alpha, alpha));
-    } else {
-      textureStore(layer, at, vec4<f32>(0.0));
-    }
-  }
-  widen(at, shows);
-  finish_finding(local);
 }
 
 // One of an image's pixels a frame's pixel takes, and its weight.

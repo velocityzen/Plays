@@ -8,11 +8,13 @@
 //! The cast button's menu, which says where the block plays, is its
 //! view's (`cast_view`).
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Context, Task};
+use gpui::{App, Context, Global, SharedString, Task};
 use serde_json::json;
 use stream_server::{Pick, SubtitleSource, TextDrawing};
+use subtitles::typeset::Typesetter;
 
 use super::{Block, BlockEvent};
 use crate::api::Run;
@@ -27,7 +29,6 @@ use crate::media::details::VideoDetails;
 use crate::media::framing::Adjustments;
 use crate::media::tracks::TrackKind;
 use crate::settings::{Deblocking, Settings};
-use crate::ui::theme::UiFont;
 
 /// How often a casting block looks at what its device last said, which
 /// moves its bar.
@@ -388,6 +389,22 @@ pub(in crate::block) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick 
     .map_or(Pick::Best, Pick::Stream)
 }
 
+/// What draws text subtitles into a cast's video, as screenshots draw
+/// them: the app's text system, in the UI font. Made once, so subtitles
+/// drawn the same are sent along the same, and the video isn't served
+/// again for them.
+pub(crate) struct CastTypesetter(Arc<dyn Typesetter>);
+
+impl Global for CastTypesetter {}
+
+impl CastTypesetter {
+    /// With the app's text system, in `font`.
+    pub fn set(font: SharedString, cx: &mut App) {
+        let typesetter = subtitles::render::Typesetter::new(cx.text_system().clone(), font);
+        cx.set_global(Self(Arc::new(typesetter)));
+    }
+}
+
 /// The subtitles showing, to send along: text ones, the captions the
 /// video's packets carry, and bitmap ones, the media's or a file's, which
 /// the stream server draws into video it re-encodes, as it draws text
@@ -423,12 +440,13 @@ pub(in crate::block) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<Su
         name: track.label(number + 1),
         style: settings.subtitles.clone(),
         // Drawn as screenshots draw them.
-        text: cx.try_global::<UiFont>().map(|font| TextDrawing {
-            text_system: cx.text_system().clone(),
-            style: settings.subtitles.clone(),
-            font: font.0.clone(),
-            always: settings.casting.draw_text_subtitles,
-        }),
+        text: cx
+            .try_global::<CastTypesetter>()
+            .map(|typesetter| TextDrawing {
+                typesetter: Arc::clone(&typesetter.0),
+                style: settings.subtitles.clone(),
+                always: settings.casting.draw_text_subtitles,
+            }),
     })
 }
 

@@ -1,5 +1,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
@@ -9,14 +10,128 @@ use ffmpeg::util::color;
 use ffmpeg_safe::Tags;
 use gpui::TestAppContext;
 use network::clock::Clock;
+use subtitles::Showing;
+use subtitles::typeset::Target;
 
 use super::*;
 use crate::layer::Layer;
+use crate::layer::tests::typesetter;
 use crate::media::Source;
 use crate::subtitles::SubtitleSource;
 
 /// The frames drawn into: 16:9.
 const SIZE: (u32, u32) = (320, 180);
+
+/// How a source of HD video is encoded.
+const BT709: YCbCr = YCbCr {
+    matrix: Matrix::Bt709,
+    full_range: false,
+};
+
+/// Draws a white bar for each text showing, across the middle half of the
+/// pixels and a tenth of their height, stacked up from a tenth above
+/// their bottom, in place of the text: for what's drawn when, with no
+/// fonts, on the CPU or into a texture. It keeps each picture it typesets
+/// on.
+#[derive(Default)]
+pub(crate) struct Bars {
+    pub pictures: Mutex<Vec<Picture>>,
+}
+
+impl Typesetter for Bars {
+    fn typeset(&self, _: &SubtitleStyle, picture: Picture) -> Box<dyn Typeset> {
+        self.pictures.lock().unwrap().push(picture);
+        Box::new(Barred::default())
+    }
+}
+
+/// Bars' drawing, and the texture it last rendered into.
+#[derive(Default)]
+struct Barred {
+    #[cfg(target_os = "macos")]
+    rendered: Option<metal::Texture>,
+}
+
+impl Typeset for Barred {
+    fn draw(&mut self, showing: &Showing, target: &mut dyn Target) {
+        let (width, height) = target.size();
+        let tall = height / 10;
+        let white = target.signal([1.0; 3]);
+        let alphas = vec![1.0; width / 2];
+        let texts = showing.iter().flat_map(|cue| &cue.texts);
+        for (at, _) in texts.enumerate() {
+            let bottom = height.saturating_sub((at + 1) * tall);
+            for y in bottom.saturating_sub(tall)..bottom {
+                target.blend_span(width / 4, y, white, &alphas);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn render(
+        &mut self,
+        showing: &Showing,
+        (width, height): (u32, u32),
+    ) -> Result<&metal::TextureRef, String> {
+        let mut pixels = Pixels {
+            size: (width as usize, height as usize),
+            pixels: vec![[0.0; 4]; width as usize * height as usize],
+        };
+        self.draw(showing, &mut pixels);
+        let device = metal::Device::system_default().ok_or("there's no GPU")?;
+        let made = metal::TextureDescriptor::new();
+        made.set_pixel_format(metal::MTLPixelFormat::RGBA32Float);
+        made.set_width(width.into());
+        made.set_height(height.into());
+        made.set_storage_mode(metal::MTLStorageMode::Shared);
+        made.set_usage(metal::MTLTextureUsage::ShaderRead);
+        let texture = device.new_texture(&made);
+        let row = width as usize * size_of::<[f32; 4]>();
+        texture.replace_region(
+            metal::MTLRegion::new_2d(0, 0, width.into(), height.into()),
+            0,
+            pixels.pixels.as_ptr().cast(),
+            row as u64,
+        );
+        Ok(self.rendered.insert(texture))
+    }
+}
+
+/// Pixels in extended sRGB, premultiplied by their alpha, as a texture is
+/// rendered.
+#[cfg(target_os = "macos")]
+struct Pixels {
+    size: (usize, usize),
+    pixels: Vec<[f32; 4]>,
+}
+
+#[cfg(target_os = "macos")]
+impl Target for Pixels {
+    fn size(&self) -> (usize, usize) {
+        self.size
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        srgb
+    }
+
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        let (width, height) = self.size;
+        if x < width && y < height && alpha > 0.0 {
+            let pixel = &mut self.pixels[y * width + x];
+            let alpha = alpha.min(1.0);
+            for (value, signal) in pixel.iter_mut().zip(signal) {
+                *value = signal * alpha + *value * (1.0 - alpha);
+            }
+            pixel[3] = alpha + pixel[3] * (1.0 - alpha);
+        }
+    }
+}
+
+/// Bars, as a cast's typesetter.
+fn bars() -> Arc<dyn Typesetter> {
+    Arc::new(Bars::default())
+}
 
 fn fixture(name: &str) -> PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -34,8 +149,8 @@ fn written(name: &str, text: &str) -> PathBuf {
 }
 
 /// The subtitles of the file at `path`, read as they're drawn, and drawn
-/// as the app draws them in its default style.
-fn drawn(path: PathBuf, cx: &TestAppContext) -> DrawnText {
+/// by `typesetter` in the default style.
+fn drawn(path: PathBuf, typesetter: Arc<dyn Typesetter>) -> DrawnText {
     let subtitles = SubtitleSource::File {
         path,
         stream: 0,
@@ -44,17 +159,16 @@ fn drawn(path: PathBuf, cx: &TestAppContext) -> DrawnText {
     };
     let media = Source::File(fixture("clip.mp4"));
     let reading = Reading::start(subtitles, media, Arc::new(AtomicBool::new(false)), true);
-    drawn_from(reading, cx)
+    drawn_from(reading, typesetter)
 }
 
-/// What `reading` reads, drawn as the app draws them in its default style.
-fn drawn_from(reading: Arc<Reading>, cx: &TestAppContext) -> DrawnText {
+/// What `reading` reads, drawn by `typesetter` in the default style.
+fn drawn_from(reading: Arc<Reading>, typesetter: Arc<dyn Typesetter>) -> DrawnText {
     DrawnText {
         reading,
         drawing: TextDrawing {
-            text_system: cx.update(|cx| cx.text_system().clone()),
+            typesetter,
             style: SubtitleStyle::default(),
-            font: "Helvetica".into(),
             always: false,
         },
     }
@@ -62,11 +176,7 @@ fn drawn_from(reading: Arc<Reading>, cx: &TestAppContext) -> DrawnText {
 
 /// Over SDR video of `SIZE`, from the media's `start`.
 fn overlay(text: &DrawnText, start: f64) -> TextOverlay {
-    let ycbcr = YCbCr {
-        matrix: Matrix::Bt709,
-        full_range: false,
-    };
-    TextOverlay::new(text, start, (SIZE, ycbcr), Coding::of(None, SIZE.1)).unwrap()
+    TextOverlay::new(text, start, (SIZE, BT709), Coding::of(None, SIZE.1)).unwrap()
 }
 
 /// A black NV12 frame of `SIZE`.
@@ -107,7 +217,7 @@ fn lit(frame: &frame::Video, rows: Range<usize>) -> usize {
 fn draws_a_cue_into_frames_while_it_shows_low_in_the_picture() {
     let cx = TestAppContext::with_native_text();
     let srt = written("low.srt", "1\n00:00:01,000 --> 00:00:02,000\nHello there\n");
-    let text = drawn(srt, &cx);
+    let text = drawn(srt, typesetter(&cx, "Helvetica"));
     // Timed from the media's start.
     let mut overlay = overlay(&text, 5.0);
     let height = SIZE.1 as usize;
@@ -122,8 +232,7 @@ fn draws_a_cue_into_frames_while_it_shows_low_in_the_picture() {
     assert!(lit(&shown, height * 2 / 3..height) > 50);
     assert_eq!(lit(&shown, 0..height / 2), 0);
     // From the moment it starts.
-    let mut overlay =
-        TextOverlay::new(&text, 5.0, (SIZE, overlay.picture.ycbcr), overlay.coding).unwrap();
+    let mut overlay = TextOverlay::new(&text, 5.0, (SIZE, BT709), overlay.coding).unwrap();
     assert!(
         lit(&drawn_at(&mut overlay, 6.0), 0..height) > 50,
         "at its start"
@@ -140,7 +249,7 @@ fn draws_a_scripts_line_where_it_places_it_as_it_styles_it() {
                   Style: Default,Helvetica,30,&H00FFFFFF,2\n\n\
                   [Events]\nFormat: Layer, Start, End, Style, Text\n\
                   Dialogue: 0,0:00:00.00,0:00:01.00,Default,{\\an7\\pos(10,10)\\c&H0000FF&}Top\n";
-    let text = drawn(written("top.ass", script), &cx);
+    let text = drawn(written("top.ass", script), typesetter(&cx, "Helvetica"));
     let mut overlay = overlay(&text, 0.0);
     let frame = drawn_at(&mut overlay, 0.5);
     let height = SIZE.1 as usize;
@@ -179,7 +288,10 @@ fn draws_a_scripts_outlines_in_the_sources_pixels() {
                   Style: Default,Helvetica,30,&H00FFFFFF,&H00FFFFFF,1,6,0,5\n\n\
                   [Events]\nFormat: Layer, Start, End, Style, Text\n\
                   Dialogue: 0,0:00:00.00,0:00:01.00,Default,Wide\n";
-    let text = drawn(written("outlined.ass", script), &cx);
+    let text = drawn(
+        written("outlined.ass", script),
+        typesetter(&cx, "Helvetica"),
+    );
     let height = SIZE.1 as usize;
     let lit_over = |pixels| {
         lit(
@@ -202,7 +314,7 @@ fn carries_a_scripts_colors_into_the_sources_matrix() {
                   Style: Default,Helvetica,40,&H000000FF,5\n\n\
                   [Events]\nFormat: Layer, Start, End, Style, Text\n\
                   Dialogue: 0,0:00:00.00,0:00:01.00,Default,Red\n";
-    let text = drawn(written("matrix.ass", script), &cx);
+    let text = drawn(written("matrix.ass", script), typesetter(&cx, "Helvetica"));
     let chroma = |matrix| {
         let frame = drawn_at(&mut over(&text, SIZE, matrix), 0.5);
         ffmpeg_safe::plane(&frame, 1).unwrap().0.to_vec()
@@ -212,11 +324,34 @@ fn carries_a_scripts_colors_into_the_sources_matrix() {
     cx.quit();
 }
 
+/// Text is typeset on the source's picture, of its pixels and encoded as
+/// it is, whatever size the frames are, in the cast's style; and none is
+/// typeset of subtitles that can't be read.
+#[test]
+fn typesets_on_the_sources_picture_and_not_for_what_cant_be_read() {
+    let bars = Arc::new(Bars::default());
+    let srt = written("picture.srt", "1\n00:00:00,000 --> 00:00:01,000\nHello\n");
+    let text = drawn(srt, bars.clone());
+    let fcc = YCbCr {
+        matrix: Matrix::Fcc,
+        full_range: true,
+    };
+    let coding = Coding::of(None, SIZE.1);
+    let mut overlay = TextOverlay::new(&text, 0.0, ((1920, 1080), fcc), coding).unwrap();
+    assert!(lit(&drawn_at(&mut overlay, 0.5), 0..SIZE.1 as usize) > 50);
+    let missing = drawn(fixture("missing.srt"), bars.clone());
+    assert!(TextOverlay::new(&missing, 0.0, (SIZE, BT709), coding).is_err());
+    let picture = Picture {
+        pixels: (1920, 1080),
+        ycbcr: fcc,
+    };
+    assert_eq!(*bars.pictures.lock().unwrap(), [picture]);
+}
+
 #[test]
 fn draws_what_shows_again_only_when_it_changes() {
-    let cx = TestAppContext::with_native_text();
     let srt = "1\n00:00:01,000 --> 00:00:02,000\nOne\n\n2\n00:00:01,500 --> 00:00:03,000\nTwo\n";
-    let text = drawn(written("changes.srt", srt), &cx);
+    let text = drawn(written("changes.srt", srt), bars());
     let mut overlay = overlay(&text, 0.0);
     let mut layer = Layer::new(SIZE);
     let one = shown_at(&mut overlay, &mut layer, 1.1);
@@ -234,14 +369,12 @@ fn draws_what_shows_again_only_when_it_changes() {
     // Nothing, then the same again: shown as drawn.
     assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 3.5), 0..height), 0);
     assert_eq!(layer.draws, 3);
-    cx.quit();
 }
 
 #[test]
 fn leaves_frames_it_cant_draw_into_as_they_are() {
-    let cx = TestAppContext::with_native_text();
     let srt = written("formats.srt", "1\n00:00:00,000 --> 00:00:01,000\nHello\n");
-    let text = drawn(srt, &cx);
+    let text = drawn(srt, bars());
     let mut overlay = overlay(&text, 0.0);
     let mut layer = Layer::new(SIZE);
     let mut frame = frame::Video::new(Pixel::YUV420P, SIZE.0, SIZE.1);
@@ -251,13 +384,11 @@ fn leaves_frames_it_cant_draw_into_as_they_are() {
     let _ = layer.blend_into(&mut frame);
     let (luma, _) = ffmpeg_safe::plane(&frame, 0).unwrap();
     assert!(luma.iter().all(|&sample| sample == 16));
-    cx.quit();
 }
 
 #[test]
 fn takes_subtitles_that_cant_be_read_to_be_none() {
-    let cx = TestAppContext::with_native_text();
-    let text = drawn(fixture("missing.srt"), &cx);
+    let text = drawn(fixture("missing.srt"), bars());
     let made = TextOverlay::new(
         &text,
         0.0,
@@ -265,7 +396,6 @@ fn takes_subtitles_that_cant_be_read_to_be_none() {
         Coding::of(None, 180),
     );
     assert!(made.is_err());
-    cx.quit();
 }
 
 /// Tags of a matrix and range, as FFmpeg numbers them.
@@ -323,7 +453,6 @@ fn takes_the_sources_matrix_as_the_player_does() {
 
 #[test]
 fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
-    let cx = TestAppContext::with_native_text();
     let srt = written(
         "late.srt",
         "1\n00:00:01,000 --> 00:00:09,000\nHello there\n",
@@ -350,7 +479,7 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
         },
         Clock::stepped(Instant::now()),
     );
-    let text = drawn_from(Arc::clone(&reading), &cx);
+    let text = drawn_from(Arc::clone(&reading), bars());
     // Its first wait over as it waits.
     let waiting = std::thread::spawn({
         let reading = Arc::clone(&reading);
@@ -374,15 +503,10 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
 
 #[test]
 fn subtitles_that_couldnt_be_read_arent_drawn_in() {
-    let cx = TestAppContext::with_native_text();
     let reading = Reading::read_by(|_| Err(crate::Error::Source("no such file".into())));
-    let text = drawn_from(reading, &cx);
+    let text = drawn_from(reading, bars());
     assert!(text.reading.cues().is_err());
-    let ycbcr = YCbCr {
-        matrix: Matrix::Bt709,
-        full_range: false,
-    };
-    let made = TextOverlay::new(&text, 0.0, (SIZE, ycbcr), Coding::of(None, SIZE.1));
+    let made = TextOverlay::new(&text, 0.0, (SIZE, BT709), Coding::of(None, SIZE.1));
     assert_eq!(made.err().as_deref(), Some("no such file"));
 }
 
@@ -391,7 +515,6 @@ fn subtitles_that_couldnt_be_read_arent_drawn_in() {
 /// till it's read to have ended.
 #[test]
 fn cues_are_drawn_as_far_as_theyre_read() {
-    let cx = TestAppContext::with_native_text();
     let (go, held) = std::sync::mpsc::channel::<()>();
     let read = move |reading: &Reading| {
         let mut gathered = crate::subtitles::Gathered::handing_on(Some(reading));
@@ -409,7 +532,7 @@ fn cues_are_drawn_as_far_as_theyre_read() {
     // Its time never passing: none waits out its patience, or this would
     // wait on.
     let reading = Reading::timed_by(read, Clock::stepped(Instant::now()));
-    let text = drawn_from(reading, &cx);
+    let text = drawn_from(reading, bars());
     let mut overlay = overlay(&text, 0.0);
     let height = SIZE.1 as usize;
     let mut layer = Layer::new(SIZE);
@@ -433,7 +556,6 @@ fn cues_are_drawn_as_far_as_theyre_read() {
 /// waits its patience out, and those after not at all.
 #[test]
 fn a_frame_past_whats_read_waits_a_while_in_all() {
-    let cx = TestAppContext::with_native_text();
     let (go, held) = std::sync::mpsc::channel::<()>();
     let reading = Reading::timed_by(
         move |reading| {
@@ -444,7 +566,7 @@ fn a_frame_past_whats_read_waits_a_while_in_all() {
         },
         Clock::stepped(Instant::now()),
     );
-    let text = drawn_from(Arc::clone(&reading), &cx);
+    let text = drawn_from(Arc::clone(&reading), bars());
     let mut overlay = overlay(&text, 0.0);
     let patience = Duration::from_millis(300);
     overlay.patience = patience;

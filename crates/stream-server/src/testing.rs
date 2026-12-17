@@ -22,10 +22,10 @@ use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 #[cfg(target_os = "macos")]
-use gpui::{SharedString, TextSystem, WindowTextSystem};
-use subtitles::render::raster::Target;
+use subtitles::Showing;
+use subtitles::typeset::Target;
 #[cfg(target_os = "macos")]
-use subtitles::{Matrix, Showing, SubtitleStyle, YCbCr, render::Places};
+use subtitles::typeset::Typeset;
 
 use crate::VideoCodec;
 use crate::blend::{self, Patch, Tiles};
@@ -34,8 +34,6 @@ use crate::hdr::{Conversion, Converter};
 #[cfg(target_os = "macos")]
 use crate::layer::{self, Blend, Frames, Layer, Text};
 use crate::overlay::{Coding, Image};
-#[cfg(target_os = "macos")]
-use crate::text::Picture;
 
 /// Whether this computer has a hardware encoder for `codec`, 10-bit if
 /// `ten_bit`, as a plan for 720p would find it; said where it hasn't, for
@@ -206,8 +204,6 @@ pub struct Gpu {
     /// The last frame's blend, waited for as the next frame's sent.
     blending: Option<Blend>,
     coding: Coding,
-    picture: Picture,
-    places: Places,
     /// How many sets have been drawn.
     sets: u64,
 }
@@ -217,17 +213,11 @@ impl Gpu {
     /// For frames of `size`: P010 in HDR10 if `ten_bit`, else NV12 in SDR.
     pub fn new(size: (u32, u32), ten_bit: bool) -> Self {
         let format = if ten_bit { Pixel::P010LE } else { Pixel::NV12 };
-        let ycbcr = YCbCr {
-            matrix: Matrix::Bt709,
-            full_range: false,
-        };
         Self {
             layer: Layer::new(size),
             frames: Frames::new(format, size).expect("pixel buffers"),
             blending: None,
             coding: coding(size.1, ten_bit),
-            picture: Picture::new(size, ycbcr),
-            places: Places::default(),
             sets: 0,
         }
     }
@@ -244,27 +234,14 @@ impl Gpu {
         assert!(self.layer.shows(), "drawn");
     }
 
-    /// `cues` drawn into the layer by gpui's renderer, in `style` and
-    /// `font`, laid out by `text_system`, their glyphs rasterized by
-    /// `fonts`, as when they start showing.
-    pub fn draw_text(
-        &mut self,
-        cues: &Showing,
-        (style, font): (&SubtitleStyle, &SharedString),
-        text_system: &WindowTextSystem,
-        fonts: &Arc<TextSystem>,
-    ) {
+    /// `cues` drawn into the layer by `typeset`, as when they start
+    /// showing.
+    pub fn draw_text(&mut self, cues: &Showing, typeset: &mut dyn Typeset) {
         let text = Text {
             showing: Arc::clone(cues),
-            style,
-            font,
-            picture: &self.picture,
-            places: &mut self.places,
-            text_system,
-            fonts,
+            typeset,
         };
         self.layer.draw_text(text, &self.coding);
-        text_system.finish_frame();
         assert!(self.layer.shows(), "drawn");
     }
 

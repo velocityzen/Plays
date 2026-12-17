@@ -946,15 +946,13 @@ fn names_segments() {
 fn subtitles_drawn_in_go_as_the_apps_text_does_else_as_by_default() {
     let mut request = CastRequest::new(Source::File(fixture()), Profile::default());
     assert_eq!(subtitle_style(&request), SubtitleStyle::default());
-    let cx = gpui::TestAppContext::with_native_text();
     let high = SubtitleStyle {
         position: 0.3,
         ..SubtitleStyle::default()
     };
     request.text = Some(TextDrawing {
-        text_system: cx.update(|cx| cx.text_system().clone()),
+        typesetter: Arc::new(crate::text::tests::Bars::default()),
         style: high.clone(),
-        font: "Helvetica".into(),
         always: false,
     });
     assert_eq!(subtitle_style(&request), high);

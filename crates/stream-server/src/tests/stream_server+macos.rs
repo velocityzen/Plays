@@ -549,9 +549,8 @@ fn draws_a_files_bitmap_subtitles_into_video_it_re_encodes() {
 /// video copied otherwise too, if `always`.
 fn text_drawing(cx: &gpui::TestAppContext, always: bool) -> crate::TextDrawing {
     crate::TextDrawing {
-        text_system: cx.update(|cx| cx.text_system().clone()),
+        typesetter: crate::layer::tests::typesetter(cx, "Helvetica"),
         style: subtitles::SubtitleStyle::default(),
-        font: "Helvetica".into(),
         always,
     }
 }

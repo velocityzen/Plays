@@ -23,9 +23,8 @@ use gpui::{
 };
 
 use crate::cue::{Bitmap, CueContent, Showing};
-use crate::render::layout::{
-    Framing, TextMark, TextPlace, family, font_size, lift, lowest, text_marks,
-};
+use crate::placing::lift;
+use crate::render::layout::{Framing, TextMark, TextPlace, family, font_size, lowest, text_marks};
 use crate::render::styled::Places;
 use crate::render::theme::TEXT_HEIGHT;
 use crate::style::{SubtitleArea, SubtitleStyle};
@@ -504,37 +503,6 @@ pub(crate) fn bitmaps_placed<'a>(
     );
     (bitmaps.into_iter().zip(rects).zip(placed))
         .map(|((bitmap, rect), (_, content))| (bitmap, rect, content))
-        .collect()
-}
-
-/// Bitmaps at `rects` (each one's left, top, width and height, as shares
-/// of a picture) drawn into the picture alone, as casts draw them: those
-/// at the bottom risen as they are on a block (`risen`), with no controls,
-/// to where `style` has text at the bottom go.
-pub fn risen_alone(rects: &[[f32; 4]], style: &SubtitleStyle) -> Vec<[f32; 4]> {
-    let tall = TEXT_HEIGHT;
-    let picture = Bounds {
-        origin: point(px(0.), px(0.)),
-        size: size(px(tall), px(tall)),
-    };
-    let place = TextPlace {
-        picture,
-        framing: None,
-        visible: picture,
-        area: picture,
-        controls_top: None,
-        as_shapes: false,
-    };
-    let style = style.clamped();
-    let lowest = lowest(&place, &style, font_size(&place, &style));
-    let shown = (rects.iter())
-        .map(|&[x, y, width, height]| Bounds {
-            origin: point(px(x * tall), px(y * tall)),
-            size: size(px(width * tall), px(height * tall)),
-        })
-        .collect();
-    (risen(shown, picture, lowest).into_iter().zip(rects))
-        .map(|(rect, &[x, _, width, height])| [x, f32::from(rect.top()) / tall, width, height])
         .collect()
 }
 

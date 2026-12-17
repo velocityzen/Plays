@@ -14,10 +14,11 @@ use gpui::{
 
 use crate::ass::Edge;
 use crate::cue::{Align, CueContent, Marquee, Placement, ScrollDirection, Span, Text, TextBox};
+use crate::placing::{above_bottom, lift};
 use crate::render::styled::{self, Places, Rules};
 use crate::render::theme::{
     ABOVE_CONTROLS, BACKGROUND_PADDING, BACKGROUND_RADIUS, EDGE_OPACITY, EDGE_WIDTH, FONT_SIZE,
-    LINE_HEIGHT, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
+    LINE_HEIGHT, MAX_FONT_SIZE, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
 };
 use crate::style::{SubtitleEdge, SubtitleStyle};
 use crate::webvtt::{CueBox, Line, Region};
@@ -268,7 +269,7 @@ fn plain_marks(
     }
     let drawn = (style, place.as_shapes);
 
-    let offset = (height * style.position).max(MIN_BOTTOM);
+    let offset = above_bottom(height, style);
     let bottom = lowest(place, style, font_size);
 
     let mut taken = stack(&blocks, (top, height), (offset, bottom), drawn, &mut marks);
@@ -313,17 +314,10 @@ pub(crate) fn font_size(place: &TextPlace, style: &SubtitleStyle) -> f32 {
 /// files put them, rising to it (`lift`).
 pub(crate) fn lowest(place: &TextPlace, style: &SubtitleStyle, font_size: f32) -> f32 {
     let area = place.area;
-    let above =
-        f32::from(area.bottom()) - (f32::from(area.size.height) * style.position).max(MIN_BOTTOM);
+    let above = f32::from(area.bottom()) - above_bottom(f32::from(area.size.height), style);
     place.controls_top.map_or(above, |controls| {
         above.min(f32::from(controls) - font_size * ABOVE_CONTROLS)
     })
-}
-
-/// How far what reaches down to `bottom` rises to come down no lower
-/// than `lowest`.
-pub(crate) fn lift(bottom: f32, lowest: f32) -> f32 {
-    (bottom - lowest).max(0.0)
 }
 
 /// `blocks` placed at the top, middle or bottom of the area from `top`,

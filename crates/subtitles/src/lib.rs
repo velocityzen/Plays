@@ -14,8 +14,11 @@
 //! - cues written as WebVTT and SubRip, as casts take them (`webvtt`,
 //!   `srt`)
 //! - CEA-608 captions read from a video's own packets (`captions`)
-//! - how subtitles look, as the settings have it (`style`)
+//! - how subtitles look, as the settings have it (`style`), and where
+//!   those at the bottom go (`placing`)
 //! - Y'CbCr encodings, which ASS colors are carried between (`ycbcr`)
+//! - what draws text as the player does, into pixels or on the GPU, for
+//!   casts (`typeset`)
 //! - with the `gpui` feature, their layout and drawing (`render`)
 //! - with the `testing` feature, tracks made for other crates' tests
 //!   (`testing`)
@@ -38,6 +41,7 @@ pub mod file;
 pub mod moov;
 pub mod mov_text;
 pub mod mp4;
+pub mod placing;
 #[cfg(feature = "gpui")]
 pub mod render;
 pub mod sami;
@@ -48,6 +52,7 @@ mod style;
 pub mod testing;
 pub mod text;
 pub mod ttml;
+pub mod typeset;
 mod utf16;
 pub mod webvtt;
 mod ycbcr;

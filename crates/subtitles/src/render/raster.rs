@@ -20,6 +20,7 @@ use crate::bitmap::Image;
 use crate::render::layout::TextMark;
 use crate::render::paint::{CueLayout, picture_marks};
 use crate::render::theme::TEXT_HEIGHT;
+pub use crate::typeset::Target;
 
 /// Something text subtitles draw.
 pub enum Paint {
@@ -201,27 +202,6 @@ fn cuts(paint: &Paint) -> bool {
     color.a > 0.0
 }
 
-/// Pixels subtitles can be drawn into.
-pub trait Target {
-    /// Width and height, in pixels.
-    fn size(&self) -> (usize, usize);
-
-    /// An sRGB color in these pixels' signal.
-    fn signal(&self, srgb: [f32; 3]) -> [f32; 3];
-
-    /// Lay `signal` over the pixel at `x`, `y` with `alpha`.
-    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32);
-
-    /// Lay `signal` over the pixels of row `y` from `x` on, each with its
-    /// alpha in `alphas`, as `blend` does each: a span of one color, on
-    /// the target.
-    fn blend_span(&mut self, x: usize, y: usize, signal: [f32; 3], alphas: &[f32]) {
-        for (x, &alpha) in (x..).zip(alphas) {
-            self.blend(x, y, signal, alpha);
-        }
-    }
-}
-
 /// How many pixels a span is laid over a target at most.
 const SPAN: usize = 128;
 
@@ -326,7 +306,7 @@ pub fn draw_image(
 }
 
 /// Draw text subtitles laid out `TEXT_HEIGHT` tall, scaled to the target.
-pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextSystem) {
+pub fn draw_text(target: &mut dyn Target, paints: &[Paint], text_system: &TextSystem) {
     let mut drawing = Drawing {
         scale: target.size().1 as f32 / TEXT_HEIGHT,
         shift: [0; 2],

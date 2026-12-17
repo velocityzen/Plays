@@ -4,6 +4,7 @@ use super::tests::{cast_bent, changes, gamma_alone, loaded_from, worker};
 
 use super::*;
 use stream_server::{Hdr, Profile, VideoCodec, VideoPlan};
+use subtitles::typeset::Typesetter;
 
 use crate::cast::fake::FakeTarget;
 use crate::cast::target::Shows;
@@ -19,6 +20,8 @@ fn serves_the_media_again_to_draw_text_subtitles_into_it() {
         return;
     }
     let cx = gpui::TestAppContext::with_native_text();
+    // One of each font, as the app makes one.
+    let (helvetica, courier) = (typesetter(&cx, "Helvetica"), typesetter(&cx, "Courier"));
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     fake.screen(&device).lock().profile = Profile {
@@ -26,18 +29,12 @@ fn serves_the_media_again_to_draw_text_subtitles_into_it() {
         ..Profile::default()
     };
     let (mut drawing, _) = worker(&fake, &device);
-    drawing
-        .apply(subtitles_drawn(&cx, "Helvetica", false))
-        .unwrap();
+    drawing.apply(subtitles_drawn(&helvetica, false)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0], "drawn in");
     assert!(drawing.cast.plan().subtitles.is_some());
-    drawing
-        .apply(subtitles_drawn(&cx, "Helvetica", false))
-        .unwrap();
+    drawing.apply(subtitles_drawn(&helvetica, false)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0], "drawn so already");
-    drawing
-        .apply(subtitles_drawn(&cx, "Courier", false))
-        .unwrap();
+    drawing.apply(subtitles_drawn(&courier, false)).unwrap();
     assert_eq!(
         loaded_from(&fake, &device),
         [0.0, 1.0, 1.0],
@@ -46,18 +43,12 @@ fn serves_the_media_again_to_draw_text_subtitles_into_it() {
 
     let beside = fake.add("TV2", Shows::Video);
     let (mut copying, _) = worker(&fake, &beside);
-    copying
-        .apply(subtitles_drawn(&cx, "Helvetica", false))
-        .unwrap();
+    copying.apply(subtitles_drawn(&helvetica, false)).unwrap();
     assert_eq!(loaded_from(&fake, &beside), [0.0], "beside it");
     assert_eq!(copying.cast.plan().subtitles, None);
-    copying
-        .apply(subtitles_drawn(&cx, "Courier", false))
-        .unwrap();
+    copying.apply(subtitles_drawn(&courier, false)).unwrap();
     assert_eq!(loaded_from(&fake, &beside), [0.0], "not drawn");
-    copying
-        .apply(subtitles_drawn(&cx, "Helvetica", true))
-        .unwrap();
+    copying.apply(subtitles_drawn(&helvetica, true)).unwrap();
     assert_eq!(loaded_from(&fake, &beside), [0.0, 1.0], "always drawn in");
     assert!(copying.cast.plan().subtitles.is_some());
     cx.quit();
@@ -125,8 +116,17 @@ fn bends_dolby_vision_cropped_too() {
     ));
 }
 
-/// The clip's subtitle file picked, drawn in as `font` says, from 1s.
-fn subtitles_drawn(cx: &gpui::TestAppContext, font: &str, always: bool) -> Command {
+/// What draws text in `font`, with `cx`'s text system.
+fn typesetter(cx: &gpui::TestAppContext, font: &str) -> Arc<dyn Typesetter> {
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    Arc::new(subtitles::render::Typesetter::new(
+        text_system,
+        font.to_owned().into(),
+    ))
+}
+
+/// The clip's subtitle file picked, drawn in by `typesetter`, from 1s.
+fn subtitles_drawn(typesetter: &Arc<dyn Typesetter>, always: bool) -> Command {
     let style = crate::settings::SubtitleStyle::default();
     Command::Subtitles {
         subtitles: Some(Box::new(SubtitleChoice {
@@ -140,9 +140,8 @@ fn subtitles_drawn(cx: &gpui::TestAppContext, font: &str, always: bool) -> Comma
             name: "clip".into(),
             style: style.clone(),
             text: Some(stream_server::TextDrawing {
-                text_system: cx.update(|cx| cx.text_system().clone()),
+                typesetter: Arc::clone(typesetter),
                 style,
-                font: font.to_owned().into(),
                 always,
             }),
         })),

@@ -8,7 +8,7 @@
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
-use subtitles::render::raster::Target;
+use subtitles::typeset::Target;
 
 use crate::overlay::{Coding, Image, Placed, Taps, placed};
 
