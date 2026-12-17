@@ -1,0 +1,38 @@
+# The crates' fuzz tests (`*_fuzz.rs`), as hegel.toml's fuzz profile runs
+# them: a million cases each, new ones each run, where Tests tries the
+# same hundred every time. Once a week, or run it by hand (Actions → Fuzz).
+# When one fails, Hegel prints the smallest case it found and a
+# `#[hegel::reproduce_failure]` line to replay it: keep the case as a unit
+# test or with `#[hegel::explicit_test_case]`, and fix what it shows.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  fuzz:
+    name: Fuzz tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      HEGEL_DEFAULT_PROFILE: fuzz
+      HEGEL_PRINT_BLOB: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      - name: Fuzz
+        run: |
+          packages=()
+          for file in crates/*/src/tests/*_fuzz.rs; do
+              packages+=(-p "$(cut -d/ -f2 <<<"$file")")
+          done
+          cargo test --release --locked "${packages[@]}" fuzz

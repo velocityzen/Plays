@@ -215,12 +215,61 @@ fn a_head_that_never_ends_is_refused_having_read_little_past_the_most(tc: TestCa
     assert!(read < 2 * MAX_HEAD, "{} bytes read", read);
 }
 
+/// Requests' heads, with a body or not, and any bytes between them.
+#[hegel::composite]
+fn heads_among_bytes(tc: &TestCase) -> Vec<u8> {
+    let head = || {
+        gs::from_regex(
+            r"(\r?\n)?[A-Z]{1,7} [!-~]{1,24} HTTP/1\.[01]\r?\n([!-9;-~]{1,10}:[ -~]{0,12}\r?\n){0,4}(Content-Length: [0-9]{1,2}\r?\n)?\r?\n",
+        )
+        .fullmatch(true)
+        .map(String::into_bytes)
+    };
+    let piece = hegel::one_of!(head(), head(), gs::binary().max_size(8));
+    tc.draw(gs::vecs(piece).max_size(6)).concat()
+}
+
+/// Whatever bytes it's given, it reads requests from them, or refuses
+/// them, never panicking. Each request is read past bytes of its own, and
+/// is what the first line among them that isn't blank says, and the lines
+/// after it, to a blank one: its method, its path and query, and each
+/// header.
 #[hegel::test]
-fn any_bytes_are_read_as_requests_or_refused_without_panicking(tc: TestCase) {
-    let mut reader = io::Cursor::new(tc.draw(gs::binary().max_size(1023)));
+fn any_bytes_are_read_as_the_requests_they_hold_or_refused(tc: TestCase) {
+    let bytes = tc.draw(hegel::one_of!(
+        gs::binary().max_size(1023),
+        heads_among_bytes()
+    ));
+    let mut reader = io::Cursor::new(bytes.as_slice());
     for _ in 0..64 {
-        if !matches!(read_request(&mut reader), Ok(Some(_))) {
+        let from = reader.position() as usize;
+        let Ok(Some((request, _))) = read_request(&mut reader) else {
             break;
+        };
+        let to = reader.position() as usize;
+        assert!(to > from, "a request read from nothing, at {from}");
+        tc.event("a request");
+        let read = String::from_utf8_lossy(&bytes[from..to]);
+        let mut lines = read.lines().skip_while(|line| line.trim().is_empty());
+        let mut words = lines.next().unwrap().split_whitespace();
+        let method = match words.next().unwrap() {
+            "GET" => Method::Get,
+            "HEAD" => Method::Head,
+            "OPTIONS" => Method::Options,
+            _ => Method::Other,
+        };
+        assert_eq!(request.method, method);
+        let target = words.next().unwrap();
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        assert_eq!(
+            (request.path.as_str(), request.query.as_str()),
+            (path, query)
+        );
+        for line in lines.take_while(|line| !line.trim().is_empty()) {
+            if let Some((name, _)) = line.split_once(':') {
+                let header = request.header(name.trim());
+                assert!(header.is_some(), "{line:?} isn't in {:?}", request.headers);
+            }
         }
     }
 }

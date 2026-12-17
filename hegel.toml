@@ -1,4 +1,8 @@
 # Hegel's settings, for the protocol crates' fuzz tests (`*_fuzz.rs`).
-# `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` runs them long.
+# `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` runs them long,
+# as the Fuzz workflow does each week.
 [profiles.fuzz]
 test_cases = 1000000
+# New cases each run, on CI too, where Hegel's own profile tries the same
+# ones every time.
+derandomize = false

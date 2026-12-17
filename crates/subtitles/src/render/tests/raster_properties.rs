@@ -966,34 +966,46 @@ fn a_line_bordered_shadowed_and_blurred_however_far_is_drawn(tc: TestCase) {
         tc.draw(far()),
         tc.draw(gs::integers::<u32>().max_value(300)),
     );
-    let source = format!("0,0,Default,,0,0,0,,{tags}");
-    let line = Dialogue::parse(&source);
-    let texts: Vec<_> = parse(line.text, Some((&script, &line)))
-        .into_iter()
-        .collect();
-    let cue = Arc::new(CueContent {
-        texts,
-        bitmaps: Vec::new(),
-    });
     let (width, height) = (
         tc.draw(gs::integers::<usize>().min_value(1).max_value(48)),
         tc.draw(gs::integers::<usize>().min_value(1).max_value(36)),
     );
-    let mut target = Recorder::new(width, height);
     let mut cx = gpui::TestAppContext::with_native_text();
-    cx.add_empty_window().update(|window, cx| {
-        let paints = text_overlay(
-            CueLayout {
-                cues: &[cue],
-                style: &SubtitleStyle::default(),
-                font: &"Helvetica".into(),
-                framing: None,
-                places: &mut crate::render::Places::default(),
-                text_system: window.text_system(),
-            },
-            (width as f32, height as f32),
-        );
-        draw_text(&mut target, &paints, cx.text_system());
-    });
+    let window = cx.add_empty_window();
+    // What a line of `text` blends into a target of that size.
+    let mut drawn = |text: &str| {
+        let source = format!("0,0,Default,,0,0,0,,{text}");
+        let line = Dialogue::parse(&source);
+        let texts: Vec<_> = parse(line.text, Some((&script, &line)))
+            .into_iter()
+            .collect();
+        let cue = Arc::new(CueContent {
+            texts,
+            bitmaps: Vec::new(),
+        });
+        let mut target = Recorder::new(width, height);
+        window.update(|window, cx| {
+            let paints = text_overlay(
+                CueLayout {
+                    cues: &[cue],
+                    style: &SubtitleStyle::default(),
+                    font: &"Helvetica".into(),
+                    framing: None,
+                    places: &mut crate::render::Places::default(),
+                    text_system: window.text_system(),
+                },
+                (width as f32, height as f32),
+            );
+            draw_text(&mut target, &paints, cx.text_system());
+        });
+        target.blends
+    };
+    let shows = |blends: &[(usize, usize, f32)]| blends.iter().any(|&(.., alpha)| alpha > 0.0);
+    // Bordered, shadowed and blurred, a line still shows where it does
+    // without them.
+    if shows(&drawn("Hi")) {
+        tc.event("shown plain");
+        assert!(shows(&drawn(&tags)), "{tags} shows nothing");
+    }
     cx.quit();
 }

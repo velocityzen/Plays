@@ -5,6 +5,7 @@ use super::tests::avc;
 use super::*;
 use crate::base_layer::properties::{body, framed_by};
 use crate::base_layer::tests::{escaped, unit};
+use crate::base_layer::{layer, units};
 
 /// A NAL unit of `codec` with its kind, its layer (HEVC's), and any body,
 /// escaped as a unit's is, so that start codes frame it too.
@@ -51,22 +52,71 @@ fn a_packet_starts_afresh_just_when_its_first_slice_is_an_idrs_or_iraps(tc: Test
     assert_eq!(Keyframes { codec, framing }.starts_afresh(&packet), want);
 }
 
-/// Whatever it's given, it says, never failing.
+/// Whatever it's given, framed any way, it says what the first slice of
+/// the base layer among the units it reads is, as the specs number them:
+/// whether it starts afresh, closes off those before it, and is referred
+/// to. Of bytes it can't read as units, or units with no such slice, it
+/// says that the picture neither starts afresh nor closes, and may be
+/// referred to.
 #[hegel::test]
-fn whatever_it_reads_it_says(tc: TestCase) {
-    let data = tc.draw(gs::binary().max_size(200));
-    for codec in [Codec::H264, Codec::Hevc] {
-        for framing in [1, 2, 3, 4]
-            .map(Framing::Sized)
-            .into_iter()
-            .chain([Framing::StartCodes])
-        {
-            let keyframes = Keyframes { codec, framing };
-            keyframes.starts_afresh(&data);
-            keyframes.closes(&data);
-            keyframes.referred_to(&data);
+fn whatever_it_reads_it_says_what_its_first_slice_is(tc: TestCase) {
+    let codec = if tc.draw(gs::booleans()) {
+        Codec::H264
+    } else {
+        Codec::Hevc
+    };
+    let (framing, data) = if tc.draw(gs::booleans()) {
+        let units = tc.draw(gs::vecs(nal_unit(codec)).max_size(8));
+        let units = (units.iter())
+            .map(|(kind, layer, body)| match codec {
+                Codec::H264 => avc(*kind, body),
+                Codec::Hevc => unit(*kind, *layer, body),
+            })
+            .collect();
+        tc.draw(framed(units))
+    } else {
+        let data = tc.draw(gs::binary().max_size(200));
+        let framing = match tc.draw(gs::integers::<usize>().max_value(4)) {
+            0 => Framing::StartCodes,
+            bytes => Framing::Sized(bytes),
+        };
+        (framing, data)
+    };
+    let first = units(&data, framing).and_then(|units| {
+        units.into_iter().find(|unit| match (codec, unit) {
+            (Codec::H264, [header, ..]) => (1..=5).contains(&(header & 0x1f)),
+            (Codec::Hevc, [header, ..]) => header >> 1 & 0x3f < 32 && layer(unit) == 0,
+            (_, []) => false,
+        })
+    });
+    let want = match (codec, first) {
+        (_, None) => (false, false, true),
+        (Codec::H264, Some(unit)) => {
+            let idr = unit[0] & 0x1f == 5;
+            (idr, idr, unit[0] >> 5 != 0)
         }
-    }
+        (Codec::Hevc, Some(unit)) => {
+            let kind = unit[0] >> 1 & 0x3f;
+            let referred = kind >= 16 || kind % 2 == 1;
+            (
+                (16..=21).contains(&kind),
+                (16..=20).contains(&kind),
+                referred,
+            )
+        }
+    };
+    tc.event(if first.is_some() {
+        "a slice"
+    } else {
+        "no slice"
+    });
+    let keyframes = Keyframes { codec, framing };
+    let said = (
+        keyframes.starts_afresh(&data),
+        keyframes.closes(&data),
+        keyframes.referred_to(&data),
+    );
+    assert_eq!(said, want, "{codec:?}, {framing:?}");
 }
 
 /// An H.264 NAL unit: its header, of any `nal_ref_idc` and kind but 0,
