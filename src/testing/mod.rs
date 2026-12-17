@@ -14,7 +14,8 @@ mod tests;
 mod values;
 
 pub use changes::{
-    Count, Ending, Gate, HoldingBack, changed, changed_since, changes, holds_back, until,
+    Count, Ending, Gate, HoldingBack, changed, changed_since, changes, changes_here, holds_back,
+    until,
 };
 
 pub use keys::{lit, open_tabbed, ringed, tab_to};

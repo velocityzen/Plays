@@ -2526,7 +2526,7 @@ fn joined(player: &mut Player) -> Arc<frame_cache::FrameCache> {
 fn a_file_is_told_apart_on_its_decode_thread_not_where_it_opens() {
     let clip = crate::testing::fixture("clip.mp4");
     let path = made::in_own_folder(&clip, "told-apart", &[] as &[(&str, &[u8])]);
-    let held = frame_cache::held::hold(&path);
+    let held = frame_cache::hooks::hold(&path);
     let clip = Source::File(path);
     let paused = Player::open(clip.clone(), None, stepped(false, false));
     let playing = Player::open(clip, None, stepped(true, false));
@@ -4015,11 +4015,11 @@ fn a_tick_that_changes_nothing_it_tells_its_cache_doesnt_lock_it() {
         assert_eq!(keeps(&cache), !autoplay, "playing: {autoplay}");
         player.tick();
         assert_eq!(player.prefetch.is_some(), !autoplay, "playing: {autoplay}");
-        let locks = (frame_cache::locks_here(), Prefetch::wants_here());
+        let locks = (frame_cache::hooks::locks_here(), Prefetch::wants_here());
         for _ in 0..3 {
             player.tick();
         }
-        let now = (frame_cache::locks_here(), Prefetch::wants_here());
+        let now = (frame_cache::hooks::locks_here(), Prefetch::wants_here());
         assert_eq!(now, locks, "playing: {autoplay}");
         if autoplay {
             player.pause();
@@ -4028,7 +4028,7 @@ fn a_tick_that_changes_nothing_it_tells_its_cache_doesnt_lock_it() {
         }
         player.tick();
         assert_eq!(keeps(&cache), autoplay, "then playing: {}", !autoplay);
-        let then = (frame_cache::locks_here(), Prefetch::wants_here());
+        let then = (frame_cache::hooks::locks_here(), Prefetch::wants_here());
         assert!(then.0 > now.0, "then playing: {}", !autoplay);
         assert!(then.1 > now.1, "then playing: {}", !autoplay);
     }
@@ -4069,7 +4069,7 @@ fn kept_awake_its_frames_kept_go_once_paused_as_long_as_resting_would_take() {
 /// go. That one keeps them again once it seeks, drawn latest then.
 #[test]
 fn over_the_budget_the_cache_of_the_player_drawn_latest_keeps_its_frames() {
-    frame_cache::set_budget(frame_cache::CACHE_BYTES);
+    frame_cache::hooks::set_budget(frame_cache::CACHE_BYTES);
     let clip = crate::testing::fixture("clip.mp4");
     let other = made::in_own_folder(&clip, "drawn-later", &[] as &[(&str, &[u8])]);
     let mut early = Player::open(Source::File(clip), None, stepped(false, false));

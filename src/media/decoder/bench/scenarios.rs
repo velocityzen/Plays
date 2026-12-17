@@ -158,7 +158,7 @@ fn scenario_blocks_on_one_file() {
     ];
     let half = Sharing {
         shared: true,
-        growth: Growth::Half,
+        growth: Growth::HALF,
     };
     let setups = [
         ("apart/none", Sharing::APART, Policy::NONE),

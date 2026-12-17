@@ -4,6 +4,7 @@
 //! something (`changed`), and a test waiting for a state (`until`) looks
 //! again then, however long the machine takes, with no deadline.
 
+use std::cell::Cell;
 use std::io;
 use std::process::{Child, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,21 +13,33 @@ use std::thread;
 
 use parking_lot::{Condvar, Mutex};
 
-use crate::media::decoder::hooks::Counting;
+use crate::media::hooks::Counting;
 
 /// How many changes there have been, in all the tests running.
 static CHANGES: Mutex<u64> = Mutex::new(0);
 static CHANGED: Condvar = Condvar::new();
 
+thread_local! {
+    /// How many changes this thread has said.
+    static SAID_HERE: Cell<u64> = const { Cell::new(0) };
+}
+
 /// Say that something a test may wait for changed.
 pub fn changed() {
     *CHANGES.lock() += 1;
+    SAID_HERE.with(|said| said.set(said.get() + 1));
     CHANGED.notify_all();
 }
 
 /// How many changes there have been so far.
 pub fn changes() -> u64 {
     *CHANGES.lock()
+}
+
+/// How many changes this thread has said so far: what it did, whatever
+/// the tests running beside it do.
+pub fn changes_here() -> u64 {
+    SAID_HERE.with(Cell::get)
 }
 
 /// Once there has been a change since there were `seen`.

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gpui::RenderImage;
 
+use super::hooks::join;
 use super::*;
 use crate::media::picture::Look;
 
@@ -320,12 +321,50 @@ fn apart_or_for_a_stream_each_player_has_a_cache_of_its_own() {
     assert_eq!(apart.len(), 0);
 }
 
+/// Without a test's hooks, caches are joined from the app's files within
+/// what the machine has room for, and locking one or reading a file's key
+/// counts, holds and waits for nothing.
+#[test]
+fn without_a_tests_hooks_caches_join_the_apps_files_and_nothing_is_counted_or_held() {
+    assert_eq!(size_of::<Unhooked>(), 0);
+    assert!(std::ptr::eq(<Unhooked as Hooks>::files(), &*FILES));
+    assert_eq!(<Unhooked as Hooks>::budget(), budget_of(machine_memory()));
+    let locks = hooks::locks_here();
+    <Unhooked as Hooks>::locking();
+    assert_eq!(hooks::locks_here(), locks, "not counted");
+
+    // Held by another thread, read here it would wait for the gate.
+    let path = std::env::temp_dir().join("unhooked-key.mkv");
+    let held = std::thread::spawn({
+        let path = path.clone();
+        move || hooks::hold(&path)
+    })
+    .join()
+    .unwrap();
+    <Unhooked as Hooks>::reading_key(&path);
+    assert_eq!(held.gate.reached(), 0, "never came to the gate");
+    assert!(!held.read_where_held());
+}
+
+/// In a test, the players of each thread join files of their own, with
+/// the test's budget, so tests running at once don't share a cache.
+#[test]
+fn a_tests_players_join_its_threads_own_files() {
+    let here = join(Some("a".into()));
+    let there = std::thread::spawn(|| join(Some("a".into())).cache.clone())
+        .join()
+        .unwrap();
+    assert!(!Arc::ptr_eq(&here.cache, &there), "another thread's");
+    assert_eq!(super::files().state.lock().budget, hooks::TEST_BUDGET);
+    assert!(!std::ptr::eq(super::files(), &*FILES), "not the app's");
+}
+
 #[test]
 fn each_player_after_the_first_adds_as_its_growth_says() {
-    assert_eq!(Growth::Each.bound(3), 3 * CACHE_BYTES);
-    assert_eq!(Growth::Half.bound(3), 2 * CACHE_BYTES);
-    assert_eq!(Growth::Fixed.bound(3), CACHE_BYTES);
-    assert_eq!(Growth::Each.bound(0), CACHE_BYTES, "never less than one's");
+    assert_eq!(Growth::EACH.bound(3), 3 * CACHE_BYTES);
+    assert_eq!(Growth::HALF.bound(3), 2 * CACHE_BYTES);
+    assert_eq!(Growth::FIXED.bound(3), CACHE_BYTES);
+    assert_eq!(Growth::EACH.bound(0), CACHE_BYTES, "never less than one's");
 }
 
 #[test]
@@ -740,10 +779,21 @@ fn a_follower_is_rung_as_another_playing_keeps_a_frame_plays_or_not_or_goes() {
 fn a_cache_going_is_a_change() {
     let cache = Arc::new(opened(8));
     let gone = Arc::downgrade(&cache);
-    let seen = crate::testing::changes();
+    let seen = crate::testing::changes_here();
     drop(cache);
-    assert!(crate::testing::changes() > seen, "no change said");
+    assert!(crate::testing::changes_here() > seen, "no change said");
     assert_eq!(gone.strong_count(), 0);
+}
+
+/// A place joining its file's cache is a change: a test waiting for a
+/// player to join one looks again then.
+#[test]
+fn a_place_joining_its_cache_is_a_change() {
+    let place = Place::waiting();
+    let seen = crate::testing::changes_here();
+    place.join(|| Some("joining".into()));
+    assert!(place.cache().is_some());
+    assert!(crate::testing::changes_here() > seen, "no change said");
 }
 
 /// A hold let go of while another is kept leaves the cache, which a test

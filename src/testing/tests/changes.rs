@@ -5,7 +5,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use crate::testing::{Ending, Gate, HoldingBack, changed, holds_back, until};
+use crate::testing::{
+    Ending, Gate, HoldingBack, changed, changes, changes_here, holds_back, until,
+};
+
+/// The changes a thread says count for it, and those of another thread,
+/// as a test running beside it, don't, though they count in all.
+#[test]
+fn a_thread_counts_the_changes_it_says_and_no_others() {
+    let (here, all) = (changes_here(), changes());
+    thread::spawn(changed).join().unwrap();
+    assert_eq!(changes_here(), here, "another thread's");
+    assert!(changes() > all);
+    changed();
+    assert_eq!(changes_here(), here + 1);
+}
 
 #[test]
 fn a_test_waiting_for_a_state_is_woken_as_another_thread_changes_it() {

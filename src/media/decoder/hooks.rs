@@ -6,25 +6,13 @@
 
 use std::time::Duration;
 
+pub(super) use crate::media::hooks::{Count, Counting, Unhooked, changed};
+
 use super::demux::Feed;
 use super::prefetch::Around;
 use super::preview::Previewed;
 use crate::media::clock::Time;
 use crate::media::source::Source;
-
-/// Tell a test waiting for something to change that it may have: nothing,
-/// but in a test.
-pub(super) fn changed() {
-    #[cfg(test)]
-    crate::testing::changed();
-}
-
-/// A count a test reads, such as of a thread waiting: none, but in a
-/// test.
-#[cfg(not(test))]
-pub(super) type Count = Unhooked;
-#[cfg(test)]
-pub(super) use crate::testing::Count;
 
 /// The hooks a player's decoding calls: none, but in a test.
 #[cfg(not(test))]
@@ -44,26 +32,11 @@ pub(super) type PrefetchHooked = Unhooked;
 #[cfg(test)]
 pub(super) use super::prefetch::hooks::PrefetchHooked;
 
-/// No hooks: each does nothing.
-#[derive(Default)]
-pub(super) struct Unhooked;
-
-impl Counting for Unhooked {}
-
 impl Hooks for Unhooked {}
 
 impl PreviewHooks for Unhooked {}
 
 impl PrefetchHooks for Unhooked {}
-
-/// What a count a test reads is told.
-pub(crate) trait Counting {
-    /// It's one more.
-    fn up(&self) {}
-
-    /// It's one less.
-    fn down(&self) {}
-}
 
 /// What a player's decoding tells a test as it goes, and asks of it.
 pub(super) trait Hooks {

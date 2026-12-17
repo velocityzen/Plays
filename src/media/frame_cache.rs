@@ -27,20 +27,18 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::ops::Bound;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as Atomic};
 use std::sync::{Arc, Weak};
 
 use super::decoder::{EXACT_SKIP, VideoFrame};
+use super::hooks::{Count, Counting as _, Unhooked, changed};
 use super::picture::{Look, Picture};
 use super::source::Source;
 
 /// How many bytes of frames a player keeps: some 170 frames of 1080p, 40
 /// of 4K, 20 of 4K HDR.
 pub const CACHE_BYTES: usize = 512 << 20;
-/// How many bytes of frames all caches keep together in a test: as much as
-/// its caches would keep alone, whatever the machine it runs on has.
-#[cfg(test)]
-const TEST_BUDGET: usize = 64 * CACHE_BYTES;
 /// The longest a frame shows, in seconds, as far back as one is looked
 /// for from a time it may show at.
 const LONGEST_FRAME: f64 = 1.0;
@@ -189,8 +187,7 @@ pub struct FrameCache {
     players: AtomicUsize,
     /// How many frames it has taken in all, for tests to tell it's being
     /// filled.
-    #[cfg(test)]
-    taken: AtomicU64,
+    taken: Count,
     /// Whether it's open, taking frames, to tell without waiting.
     takes: AtomicBool,
     /// When its players were drawn last, by the count of draws (`DRAWS`).
@@ -310,23 +307,10 @@ impl Drop for Locked<'_> {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread took a cache's lock, for tests.
-    static LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// How many times this thread took a cache's lock so far, for tests.
-#[cfg(test)]
-pub fn locks_here() -> usize {
-    LOCKS.with(std::cell::Cell::get)
-}
-
 impl FrameCache {
     /// Hold its lock.
     fn lock(&self) -> Locked<'_> {
-        #[cfg(test)]
-        LOCKS.with(|locks| locks.set(locks.get() + 1));
+        Hooked::locking();
         Locked(Some(self.kept.lock()))
     }
 
@@ -346,8 +330,7 @@ impl FrameCache {
                 bells: HashMap::new(),
             }),
             players: AtomicUsize::new(1),
-            #[cfg(test)]
-            taken: AtomicU64::new(0),
+            taken: Count::default(),
             takes: AtomicBool::new(false),
             drawn: AtomicU64::new(0),
             short: AtomicBool::new(false),
@@ -386,23 +369,6 @@ impl FrameCache {
             playing: kept.takers.values().any(|t| t.playing.is_some()),
             drawn: self.drawn.load(Atomic::Relaxed),
         }
-    }
-
-    /// Take frames made as `made` from now on, for the one taker of a
-    /// cache of its own.
-    #[cfg(test)]
-    pub fn open(&self, made: Made) {
-        self.open_for(0, made);
-    }
-
-    /// Let go of every frame, whichever taker's, and take none till a
-    /// taker opens it again.
-    #[cfg(test)]
-    pub fn close(&self) {
-        let mut kept = self.lock();
-        kept.takers.clear();
-        kept.clear();
-        self.takes.store(false, Atomic::Relaxed);
     }
 
     /// Take frames made as `made` for `taker` from now on: those it kept
@@ -502,9 +468,8 @@ impl FrameCache {
             kept.played(keeper.taker, keeper.around, Some(decoded.pts));
         }
         let keeps = kept.keep(slot, decoded, keeper);
-        #[cfg(test)]
         if keeps {
-            self.taken.fetch_add(1, Atomic::Relaxed);
+            self.taken.up();
         }
         // Those following it find it, or that it's gone.
         let bells = if keeper.playing {
@@ -533,14 +498,6 @@ impl FrameCache {
         if let Some(next) = next.filter(|next| next.is_finite()) {
             keys.entry(Time(next)).or_insert(None);
         }
-    }
-
-    /// The frame an exact seek to `time` shows, if it's kept, made as
-    /// `made`: wanted now as the playhead of the seek numbered `seek`, of
-    /// the one taker.
-    #[cfg(test)]
-    pub fn find(&self, made: Made, time: f64, seek: u64) -> Option<Found> {
-        self.find_for(0, made, time, seek)
     }
 
     /// As `find`, for `taker`.
@@ -606,14 +563,6 @@ impl FrameCache {
         }
     }
 
-    /// Whether `taker` takes frames now, and at what speed it plays, if
-    /// it does: for tests.
-    #[cfg(test)]
-    pub fn taker(&self, taker: u64) -> Option<Option<f64>> {
-        let kept = self.lock();
-        (kept.takers.get(&taker)).map(|t| t.playing.map(|playing| playing.rate))
-    }
-
     /// Ring `taker`'s `bell` as another taker playing keeps a frame, plays
     /// or not, or goes: while it follows, or no more, `None`.
     pub fn follow_for(&self, taker: u64, bell: Option<Weak<dyn Bell>>) {
@@ -625,16 +574,6 @@ impl FrameCache {
             Some(bell) => kept.bells.insert(taker, bell),
             None => kept.bells.remove(&taker),
         };
-    }
-
-    /// Where a skip to `time`, `forward` or back, lands and the frame it
-    /// shows there, if the keyframes around it are known and that frame
-    /// is kept, as `find` has it: on `time` within `EXACT_SKIP` of the
-    /// keyframe before it, else on that keyframe going back, the one after
-    /// it going forward, or on `time` where there's none after it.
-    #[cfg(test)]
-    pub fn land(&self, made: Made, time: f64, forward: bool, seek: u64) -> Option<(f64, Found)> {
-        self.land_for(0, made, time, forward, seek)
     }
 
     /// As `land`, for `taker`.
@@ -732,24 +671,6 @@ impl FrameCache {
         (kept.used, kept.bound)
     }
 
-    /// The keyframes known, as a seek lands on them, with the next after
-    /// each where it's known, of every pick.
-    #[cfg(test)]
-    pub fn keyframes(&self) -> Vec<(f64, Option<f64>)> {
-        let kept = self.lock();
-        let mut keys: Vec<_> = (kept.keys.values())
-            .flat_map(|keys| keys.iter().map(|(&Time(key), &next)| (key, next)))
-            .collect();
-        keys.sort_by(|a, b| a.0.total_cmp(&b.0));
-        keys
-    }
-
-    /// How many bytes of frames it keeps.
-    #[cfg(test)]
-    pub fn used(&self) -> usize {
-        self.lock().used
-    }
-
     /// How many frames it keeps.
     #[cfg(any(test, debug_assertions))]
     pub fn len(&self) -> usize {
@@ -761,27 +682,14 @@ impl FrameCache {
     pub fn players(&self) -> usize {
         self.players.load(Atomic::Relaxed)
     }
-
-    /// Whether it keeps no frame.
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// How many frames it has taken in all.
-    #[cfg(test)]
-    pub fn taken(&self) -> u64 {
-        self.taken.load(Atomic::Relaxed)
-    }
 }
 
 /// A test waiting for a cache to go (`testing::until`) looks again as it
 /// goes, the last hold on it let go of on a thread whose last change was
 /// said before.
-#[cfg(test)]
 impl Drop for FrameCache {
     fn drop(&mut self) {
-        crate::testing::changed();
+        changed();
     }
 }
 
@@ -1144,29 +1052,20 @@ fn keeper_at(taker: u64, seek: u64, at: f64) -> Keeper {
     }
 }
 
-/// How a cache's bound grows with the players joined to it.
+/// How a cache's bound grows with the players joined to it: from
+/// `CACHE_BYTES`, by `more` bytes for each after the first.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Growth {
-    /// `CACHE_BYTES` for each: what they'd keep apart.
-    Each,
-    /// `CACHE_BYTES`, and half as much again for each after the first.
-    #[cfg(test)]
-    Half,
-    /// `CACHE_BYTES` however many.
-    #[cfg(test)]
-    Fixed,
+pub struct Growth {
+    more: usize,
 }
 
 impl Growth {
-    /// The bound of a cache `players` are joined to.
+    /// `CACHE_BYTES` for each: what they'd keep apart.
+    pub const EACH: Self = Self { more: CACHE_BYTES };
+
+    /// The bound of a cache `players` are joined to: one's, with none.
     pub fn bound(self, players: usize) -> usize {
-        match self {
-            Growth::Each => CACHE_BYTES * players.max(1),
-            #[cfg(test)]
-            Growth::Half => CACHE_BYTES + CACHE_BYTES / 2 * players.saturating_sub(1),
-            #[cfg(test)]
-            Growth::Fixed => CACHE_BYTES,
-        }
+        CACHE_BYTES + self.more * players.saturating_sub(1)
     }
 }
 
@@ -1178,17 +1077,11 @@ pub struct Sharing {
 }
 
 impl Sharing {
-    /// Each player a cache of its own.
-    #[cfg(test)]
-    pub const APART: Self = Self {
-        shared: false,
-        growth: Growth::Fixed,
-    };
     /// One cache for the players of a file, `CACHE_BYTES` for each: the
     /// app's.
     pub const SHARED: Self = Self {
         shared: true,
-        growth: Growth::Each,
+        growth: Growth::EACH,
     };
 }
 
@@ -1209,21 +1102,39 @@ struct FilesState {
 }
 
 /// The app's.
-#[cfg(not(test))]
 static FILES: std::sync::LazyLock<Files> = std::sync::LazyLock::new(|| Files::new(Sharing::SHARED));
 
-/// The app's files: in a test, its thread's, so that tests running at
-/// once don't share a cache.
+/// The app's files: in a test, its thread's (`Hooks::files`).
 fn files() -> &'static Files {
-    #[cfg(not(test))]
-    return &FILES;
-    #[cfg(test)]
-    {
-        thread_local! {
-            static FILES: &'static Files = Box::leak(Box::new(Files::new(Sharing::SHARED)));
-        }
-        FILES.with(|files| *files)
+    Hooked::files()
+}
+
+/// The hooks the frame caches call: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What the frame caches tell a test, and ask of it.
+trait Hooks {
+    /// The files caches are joined from: the app's.
+    fn files() -> &'static Files {
+        &FILES
     }
+
+    /// How many bytes of frames all caches keep together: what the
+    /// machine has room for (`budget_of`).
+    fn budget() -> usize {
+        budget_of(machine_memory())
+    }
+
+    /// A cache's lock is taken on this thread.
+    fn locking() {}
+
+    /// The key of the file at `path` is to be read on this thread.
+    fn reading_key(_path: &Path) {}
 }
 
 /// Tells takers apart; 0 is a cache's own one taker.
@@ -1276,14 +1187,6 @@ impl Pressure {
 /// them.
 pub fn pressure(pressure: Pressure) {
     files().set_pressure(pressure);
-}
-
-/// Have the caches this thread's players join keep `budget` bytes of
-/// frames in all, for tests.
-#[cfg(test)]
-pub fn set_budget(budget: usize) {
-    files().state.lock().budget = budget;
-    files().balance();
 }
 
 /// What a cache wants of the budget: the bound its players would have it
@@ -1343,12 +1246,6 @@ pub struct Joined {
     file: Option<String>,
 }
 
-/// Join the cache of the file `file` names, of the app's files.
-#[cfg(test)]
-pub fn join(file: Option<String>) -> Joined {
-    files().join(file)
-}
-
 /// What tells the file `source` is apart from others, to share its frame
 /// cache by: its whole path, size and time of change, and the resolution
 /// limit its frames are decoded at; none for a stream. Read from its disk,
@@ -1357,8 +1254,7 @@ pub fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
     let Source::File(path) = source else {
         return None;
     };
-    #[cfg(test)]
-    held::reading(path);
+    Hooked::reading_key(path);
     let path = std::fs::canonicalize(path).ok()?;
     let meta = std::fs::metadata(&path).ok()?;
     let changed = meta
@@ -1430,12 +1326,6 @@ impl Place {
         }
     }
 
-    /// One in `cache` as `taker`, for tests.
-    #[cfg(test)]
-    pub fn taking(cache: Arc<FrameCache>, taker: u64) -> Self {
-        Self::in_cache(cache, taker)
-    }
-
     /// Join the cache of the file `file` tells apart, unless one's joined
     /// or it's been let go of: `file` asked only then, and not with the
     /// cache held from the player, which asks for it.
@@ -1454,8 +1344,7 @@ impl Place {
             if takes.is_some() {
                 self.files.balance();
             }
-            #[cfg(test)]
-            crate::testing::changed();
+            changed();
             return;
         }
         // Let go of meanwhile: left again at once.
@@ -1513,95 +1402,10 @@ impl Place {
     }
 }
 
-/// Files whose keys a test holds being read (`hold`), as on a disk that
-/// doesn't answer.
-#[cfg(test)]
-pub(crate) mod held {
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Weak};
-    use std::thread::{self, ThreadId};
-
-    use parking_lot::Mutex;
-
-    use crate::testing::Gate;
-
-    static HELD: Mutex<Vec<Weak<Held>>> = Mutex::new(Vec::new());
-
-    /// A file whose key is held being read, while the test has it.
-    pub struct Held {
-        path: PathBuf,
-        by: ThreadId,
-        /// Where its key's read on another thread than the one that held
-        /// it, till it's open.
-        pub gate: Gate,
-        read_where_held: AtomicBool,
-    }
-
-    /// A hold on a file's key: let go of, its gate opens.
-    pub struct Hold(Arc<Held>);
-
-    impl std::ops::Deref for Hold {
-        type Target = Held;
-
-        fn deref(&self) -> &Held {
-            &self.0
-        }
-    }
-
-    impl Drop for Hold {
-        fn drop(&mut self) {
-            self.0.gate.open();
-        }
-    }
-
-    /// Hold the key of the file at `path` being read on any thread but
-    /// this one till the gate's open. Read on this thread, it isn't held,
-    /// as this thread would wait on itself, but noted.
-    pub fn hold(path: &Path) -> Hold {
-        let held = Arc::new(Held {
-            path: path.to_owned(),
-            by: thread::current().id(),
-            gate: Gate::default(),
-            read_where_held: AtomicBool::new(false),
-        });
-        let mut all = HELD.lock();
-        all.retain(|held| held.strong_count() > 0);
-        all.push(Arc::downgrade(&held));
-        Hold(held)
-    }
-
-    impl Held {
-        /// Whether its key was read on the thread that held it.
-        pub fn read_where_held(&self) -> bool {
-            self.read_where_held.load(Ordering::Relaxed)
-        }
-    }
-
-    /// The key of the file at `path` is read here.
-    pub(super) fn reading(path: &Path) {
-        let held = (HELD.lock().iter())
-            .filter_map(Weak::upgrade)
-            .find(|held| held.path == path);
-        let Some(held) = held else {
-            return;
-        };
-        if held.by == thread::current().id() {
-            held.read_where_held.store(true, Ordering::Relaxed);
-        } else {
-            held.gate.pass();
-        }
-    }
-}
-
 impl Files {
     /// None yet, shared as `sharing` says, within the machine's budget.
     pub fn new(sharing: Sharing) -> Self {
-        #[cfg(not(test))]
-        let budget = budget_of(machine_memory());
-        #[cfg(test)]
-        let budget = TEST_BUDGET;
-        Self::with_budget(sharing, budget)
+        Self::with_budget(sharing, Hooked::budget())
     }
 
     /// None yet, shared as `sharing` says, keeping `budget` bytes of
@@ -1649,14 +1453,6 @@ impl Files {
         self.balance();
     }
 
-    /// Join the cache of the file `file` names, made for the first to
-    /// join: one of its own where none's named, or caches aren't shared.
-    /// Its bound grows with the players joined, as its sharing says.
-    #[cfg(test)]
-    pub fn join(&'static self, file: Option<String>) -> Joined {
-        self.join_as(file, TAKERS.fetch_add(1, Atomic::Relaxed))
-    }
-
     /// As `join`, as `taker`.
     fn join_as(&'static self, file: Option<String>, taker: u64) -> Joined {
         let joined = self.seat(file, taker);
@@ -1696,12 +1492,6 @@ impl Files {
             file: Some(file),
         }
     }
-
-    /// How many files have a cache players are joined to.
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.state.lock().caches.len()
-    }
 }
 
 impl Drop for Joined {
@@ -1723,6 +1513,10 @@ impl Drop for Joined {
         files.balance();
     }
 }
+
+#[cfg(test)]
+#[path = "tests/frame_cache_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/frame_cache.rs"]

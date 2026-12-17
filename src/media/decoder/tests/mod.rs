@@ -736,7 +736,10 @@ impl Beside {
 /// frames after those.
 fn beside(ahead: usize) -> (Decoders, Demuxer, Arc<Shared>, Beside) {
     let file = Some("clip.mp4".to_owned());
-    let joined = [frame_cache::join(file.clone()), frame_cache::join(file)];
+    let joined = [
+        frame_cache::hooks::join(file.clone()),
+        frame_cache::hooks::join(file),
+    ];
     let cache = joined[0].cache.clone();
     let time = Time::stepped(Instant::now());
     let place = Arc::new(Place::taking(cache.clone(), 2));
