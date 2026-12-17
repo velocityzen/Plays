@@ -390,7 +390,7 @@ pub const COMMANDS: &[Spec] = &[
         "Copy File Path",
         "Copy the path of the block's file, or the URL of its stream, and return it.",
         &[],
-        |_, player, _, cx| Ok(json!(player.copy_path(cx))),
+        |_, block, _, cx| Ok(json!(block.copy_path(cx))),
     )
     .keywords(&["clipboard", "url", "location", "address"])
     .returns("The copied path or URL.")
@@ -400,7 +400,7 @@ pub const COMMANDS: &[Spec] = &[
         "Copy Current Time",
         "Copy the time of the block's file as its bar shows it, such as 1:23:45, and return it.",
         &[],
-        |_, player, _, cx| Ok(json!(player.copy_time(cx))),
+        |_, block, _, cx| Ok(json!(block.copy_time(cx))),
     )
     .keywords(&["clipboard", "position", "timestamp"])
     .returns("The copied time, such as 1:23:45."),
@@ -409,8 +409,8 @@ pub const COMMANDS: &[Spec] = &[
         "Picture in Picture",
         "Play the block in a small window that floats above the windows of every app, or in its \
          block again.",
-        |player, _, cx| {
-            player.turn_picture_in_picture(|on| Switch::Toggle.turn(on), cx);
+        |block, _, cx| {
+            block.turn_picture_in_picture(|on| Switch::Toggle.turn(on), cx);
         },
     )
     .tells(&[
@@ -425,7 +425,7 @@ pub const COMMANDS: &[Spec] = &[
         "Enter Picture in Picture",
         "Play the block in a small window that floats above the windows of every app, unless it \
          plays there already.",
-        |player, _, cx| player.turn_picture_in_picture(|on| Switch::On.turn(on), cx),
+        |block, _, cx| block.turn_picture_in_picture(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.picture_in_picture.on"])
     .keywords(&["pip", "float", "mini player"])
@@ -434,8 +434,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.picture_in_picture.off",
         "Exit Picture in Picture",
         "Play the block in its block again, unless it plays there already.",
-        |player, _, cx| {
-            player.turn_picture_in_picture(|on| Switch::Off.turn(on), cx);
+        |block, _, cx| {
+            block.turn_picture_in_picture(|on| Switch::Off.turn(on), cx);
         },
     )
     .tells(&["block.picture_in_picture.off"])
@@ -445,7 +445,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.ui.toggle",
         "Show/Hide All",
         "If any panel shows over the block's video, hide every panel. If not, show every panel.",
-        |player, _, cx| switch_panel(Switch::Toggle, None, player, cx),
+        |block, _, cx| switch_panel(Switch::Toggle, None, block, cx),
     )
     .tells(&TELLS_ALL)
     .keywords(&["hide", "interface", "ui", "panels", "clean"]),
@@ -453,7 +453,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.ui.on",
         "Show All",
         "Show every panel over the block's video.",
-        |player, _, cx| switch_panel(Switch::On, None, player, cx),
+        |block, _, cx| switch_panel(Switch::On, None, block, cx),
     )
     .tells(&TELLS_ALL_ON)
     .keywords(&["interface", "ui", "panels"]),
@@ -461,7 +461,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.ui.off",
         "Hide All",
         "Hide every panel over the block's video.",
-        |player, _, cx| switch_panel(Switch::Off, None, player, cx),
+        |block, _, cx| switch_panel(Switch::Off, None, block, cx),
     )
     .tells(&TELLS_ALL_OFF)
     .keywords(&["interface", "ui", "panels", "clean"]),
@@ -470,9 +470,9 @@ pub const COMMANDS: &[Spec] = &[
         "Show Panels",
         "Show the named panels over the block's video, and hide the other panels.",
         &[PANELS_SHOWN],
-        |args, player, _, cx| {
+        |args, block, _, cx| {
             let ShowPanels { visible } = args.read()?;
-            player.set_over_video(OverVideo::showing(&visible), cx);
+            block.set_over_video(OverVideo::showing(&visible), cx);
             done()
         },
     )
@@ -483,13 +483,13 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["hide", "interface", "ui", "panels", "clean", "show"])
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.over_video().visible()))
+        target::read_block(target, cx, |block, _| json!(block.over_video().visible()))
     }),
     Spec::block(
         "block.controls.toggle",
         "Show/Hide Controls",
         "Show the seek bar and buttons at the bottom of the block, or hide them.",
-        |player, _, cx| switch_panel(Switch::Toggle, Some(Panel::Controls), player, cx),
+        |block, _, cx| switch_panel(Switch::Toggle, Some(Panel::Controls), block, cx),
     )
     .tells(&["block.controls.on", "block.controls.off"])
     .keywords(&["hide", "player controls", "seek bar", "bottom bar"])
@@ -498,7 +498,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.controls.on",
         "Show Controls",
         "Show the seek bar and buttons at the bottom of the block, unless they show already.",
-        |player, _, cx| switch_panel(Switch::On, Some(Panel::Controls), player, cx),
+        |block, _, cx| switch_panel(Switch::On, Some(Panel::Controls), block, cx),
     )
     .tells(&["block.controls.on"])
     .keywords(&["player controls", "seek bar", "bottom bar"]),
@@ -506,7 +506,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.controls.off",
         "Hide Controls",
         "Hide the seek bar and buttons at the bottom of the block, unless they are hidden already.",
-        |player, _, cx| switch_panel(Switch::Off, Some(Panel::Controls), player, cx),
+        |block, _, cx| switch_panel(Switch::Off, Some(Panel::Controls), block, cx),
     )
     .tells(&["block.controls.off"])
     .keywords(&["player controls", "seek bar", "bottom bar"]),
@@ -514,7 +514,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.top_bar.toggle",
         "Show/Hide Top Bar",
         "Show the file's name and buttons at the top of the block, or hide them.",
-        |player, _, cx| switch_panel(Switch::Toggle, Some(Panel::TopBar), player, cx),
+        |block, _, cx| switch_panel(Switch::Toggle, Some(Panel::TopBar), block, cx),
     )
     .tells(&["block.top_bar.on", "block.top_bar.off"])
     .keywords(&["hide", "header", "title", "buttons"])
@@ -523,7 +523,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.top_bar.on",
         "Show Top Bar",
         "Show the file's name and buttons at the top of the block, unless they show already.",
-        |player, _, cx| switch_panel(Switch::On, Some(Panel::TopBar), player, cx),
+        |block, _, cx| switch_panel(Switch::On, Some(Panel::TopBar), block, cx),
     )
     .tells(&["block.top_bar.on"])
     .keywords(&["header", "title", "buttons"]),
@@ -531,7 +531,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.top_bar.off",
         "Hide Top Bar",
         "Hide the file's name and buttons at the top of the block, unless they are hidden already.",
-        |player, _, cx| switch_panel(Switch::Off, Some(Panel::TopBar), player, cx),
+        |block, _, cx| switch_panel(Switch::Off, Some(Panel::TopBar), block, cx),
     )
     .tells(&["block.top_bar.off"])
     .keywords(&["header", "title", "buttons"]),
@@ -540,7 +540,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show/Hide Switcher",
         "Show the reel over the block, or pick without it. The reel rolls to the track, speed, \
          aspect ratio, crop or tone mapping that a shortcut picks.",
-        |player, _, cx| switch_panel(Switch::Toggle, Some(Panel::TrackSwitcher), player, cx),
+        |block, _, cx| switch_panel(Switch::Toggle, Some(Panel::TrackSwitcher), block, cx),
     )
     .tells(&["block.track_switcher.on", "block.track_switcher.off"])
     .keywords(&["hide", "reel", "track switcher", "tracks", "speed", "crop"])
@@ -550,7 +550,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show Switcher",
         "Show the reel over the block, unless it shows already. The reel rolls to the track, \
          speed, aspect ratio, crop or tone mapping that a shortcut picks.",
-        |player, _, cx| switch_panel(Switch::On, Some(Panel::TrackSwitcher), player, cx),
+        |block, _, cx| switch_panel(Switch::On, Some(Panel::TrackSwitcher), block, cx),
     )
     .tells(&["block.track_switcher.on"])
     .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
@@ -558,7 +558,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.track_switcher.off",
         "Hide Switcher",
         "Pick without the reel over the block, unless it is hidden already.",
-        |player, _, cx| switch_panel(Switch::Off, Some(Panel::TrackSwitcher), player, cx),
+        |block, _, cx| switch_panel(Switch::Off, Some(Panel::TrackSwitcher), block, cx),
     )
     .tells(&["block.track_switcher.off"])
     .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
@@ -567,7 +567,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show/Hide Notes",
         "Show notes on what a shortcut changed, such as the volume, over the block, or hide them. \
          Notes on what is wrong still show.",
-        |player, _, cx| switch_panel(Switch::Toggle, Some(Panel::Notes), player, cx),
+        |block, _, cx| switch_panel(Switch::Toggle, Some(Panel::Notes), block, cx),
     )
     .tells(&["block.notes.on", "block.notes.off"])
     .keywords(&["hide", "osd", "on-screen display", "volume", "messages"])
@@ -577,7 +577,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show Notes",
         "Show notes on what a shortcut changed, such as the volume, over the block, unless they \
          show already.",
-        |player, _, cx| switch_panel(Switch::On, Some(Panel::Notes), player, cx),
+        |block, _, cx| switch_panel(Switch::On, Some(Panel::Notes), block, cx),
     )
     .tells(&["block.notes.on"])
     .keywords(&["osd", "on-screen display", "volume", "messages"]),
@@ -586,7 +586,7 @@ pub const COMMANDS: &[Spec] = &[
         "Hide Notes",
         "Hide notes on what a shortcut changed over the block, unless they are hidden already. \
          Notes on what is wrong still show.",
-        |player, _, cx| switch_panel(Switch::Off, Some(Panel::Notes), player, cx),
+        |block, _, cx| switch_panel(Switch::Off, Some(Panel::Notes), block, cx),
     )
     .tells(&["block.notes.off"])
     .keywords(&["osd", "on-screen display", "volume", "messages"]),
@@ -595,18 +595,18 @@ pub const COMMANDS: &[Spec] = &[
         "Show/Hide Console",
         "Show the console over the block's picture, or hide it. The console tells what the file is \
          and how it plays.",
-        |player, _, cx| player.turn_console(|on| Switch::Toggle.turn(on), cx),
+        |block, _, cx| block.turn_console(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.console.on", "block.console.off"])
     .keywords(&["info", "stats", "codec", "debug"])
     .keys(&["~", "`"])
-    .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.shows_console()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.shows_console()))),
     Spec::block(
         "block.console.on",
         "Show Console",
         "Show the console over the block's picture, unless it shows already. The console tells \
          what the file is and how it plays.",
-        |player, _, cx| player.turn_console(|on| Switch::On.turn(on), cx),
+        |block, _, cx| block.turn_console(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.console.on"])
     .keywords(&["info", "stats", "codec", "debug"]),
@@ -615,7 +615,7 @@ pub const COMMANDS: &[Spec] = &[
         "Hide Console",
         "Hide the console, which tells what the block's file is and how it plays, unless it is \
          hidden already.",
-        |player, _, cx| player.turn_console(|on| Switch::Off.turn(on), cx),
+        |block, _, cx| block.turn_console(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.console.off"])
     .keywords(&["info", "stats", "codec", "debug"]),
@@ -632,7 +632,7 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(CONSOLE_WINDOW)
     .keys(&["alt-~", "alt-`"])
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.shows_console_window()))
+        target::read_block(target, cx, |block, _| json!(block.shows_console_window()))
     }),
     Spec::custom(
         "block.console.window.on",
@@ -867,7 +867,7 @@ fn rename(args: Args, target: &Target, cx: &mut App) -> Outcome {
         return Err(Error::bad_args(args.command, message));
     }
     let label = (!label.is_empty()).then(|| label.to_owned());
-    block.update(cx, |player, cx| player.set_label(label, cx));
+    block.update(cx, |block, cx| block.set_label(label, cx));
     done()
 }
 
@@ -1103,15 +1103,15 @@ pub const TELLS_ALL_ON: [&str; 5] = panels_told(&[], &[&BLOCK_PANELS], Switch::O
 /// What every panel over a block's video hiding tells.
 pub const TELLS_ALL_OFF: [&str; 5] = panels_told(&[], &[&BLOCK_PANELS], Switch::Off);
 
-/// Show the panel `panel` picks over `player`'s video, or hide it, as
+/// Show the panel `panel` picks over `block`'s video, or hide it, as
 /// `switch` says; with none, every panel.
-fn switch_panel(switch: Switch, panel: Option<Panel>, player: &mut Block, cx: &mut Context<Block>) {
-    let shown = player.over_video().switched(panel, |on| switch.turn(on));
-    player.set_over_video(shown, cx);
+fn switch_panel(switch: Switch, panel: Option<Panel>, block: &mut Block, cx: &mut Context<Block>) {
+    let shown = block.over_video().switched(panel, |on| switch.turn(on));
+    block.set_over_video(shown, cx);
 }
 
 /// Whether the block `target` names, or the one keys go to, shows the panel
 /// `panel` reads.
 fn shown_in_block(target: &Target, cx: &mut App, panel: fn(OverVideo) -> bool) -> Outcome {
-    target::read_block(target, cx, |player, _| json!(panel(player.over_video())))
+    target::read_block(target, cx, |block, _| json!(panel(block.over_video())))
 }

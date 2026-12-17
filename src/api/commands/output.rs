@@ -101,7 +101,7 @@ pub const COMMANDS: &[Spec] = &[
         "airplay",
     ])
     // Its own output, or null for the app's.
-    .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.sound_device()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.sound_device()))),
 ];
 
 /// Play the block named, or the one keys go to, through the output `args`

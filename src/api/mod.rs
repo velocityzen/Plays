@@ -311,20 +311,18 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
                 run(args, player_window, window, cx)
             })
         }
-        registry::Run::Block(run) => target::on_block(&target, cx, |player, window, cx| {
-            run(player, window, cx);
+        registry::Run::Block(run) => target::on_block(&target, cx, |block, window, cx| {
+            run(block, window, cx);
             Ok(Value::Null)
         }),
-        registry::Run::BlockWith(run) => target::on_block(&target, cx, |player, window, cx| {
-            run(args, player, window, cx)
+        registry::Run::BlockWith(run) => target::on_block(&target, cx, |block, window, cx| {
+            run(args, block, window, cx)
         }),
-        registry::Run::Players(run) => {
-            run(&target::players(&target, spec.scope, cx)?, cx);
+        registry::Run::Blocks(run) => {
+            run(&target::blocks(&target, spec.scope, cx)?, cx);
             Ok(Value::Null)
         }
-        registry::Run::PlayersWith(run) => {
-            run(args, &target::players(&target, spec.scope, cx)?, cx)
-        }
+        registry::Run::BlocksWith(run) => run(args, &target::blocks(&target, spec.scope, cx)?, cx),
         registry::Run::Custom(run) => run(args, &target, cx),
     };
     #[cfg(test)]

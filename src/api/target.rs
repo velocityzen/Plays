@@ -17,7 +17,7 @@ use crate::block::Block;
 use crate::id::Id;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::player_window::all::Players;
+use crate::player_window::all::Blocks;
 
 /// The window and the block a command is aimed at, by name; either may be
 /// left out.
@@ -209,15 +209,15 @@ pub fn in_window<R>(
     window.update(cx, f).map_err(|_| closed())?
 }
 
-/// The players a command of `scope` acts on: of every block in every
-/// window, or in the window `target` names, or the one in front.
-pub fn players(target: &Target, scope: Scope, cx: &App) -> Result<Players, Error> {
+/// The blocks a command of `scope` acts on: every block in every window,
+/// or those in the window `target` names, or the one in front.
+pub fn blocks(target: &Target, scope: Scope, cx: &App) -> Result<Blocks, Error> {
     if scope == Scope::EveryBlock {
-        return Ok(Players::everywhere(cx));
+        return Ok(Blocks::everywhere(cx));
     }
     let window = window(target, cx)?;
     read(window, cx)?;
-    Ok(Players::of(window, cx))
+    Ok(Blocks::of(window, cx))
 }
 
 /// Run `f` on the block `target` names, or the one keys go to, with its
@@ -230,7 +230,7 @@ pub fn on_block<R>(
     let (window, block) = block(target, cx)?;
     window
         .update(cx, |_, window, cx| {
-            block.update(cx, |player, cx| f(player, window, cx))
+            block.update(cx, |block, cx| f(block, window, cx))
         })
         .map_err(|_| closed())?
 }

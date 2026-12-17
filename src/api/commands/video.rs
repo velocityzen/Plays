@@ -17,7 +17,7 @@ use crate::block::Block;
 use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::picture::Tone;
 use crate::media::tracks::TrackKind;
-use crate::player_window::all::Players;
+use crate::player_window::all::Blocks;
 use crate::settings::{Deblocking, Upscaling, VideoFit};
 
 pub const COMMANDS: &[Spec] = &[
@@ -25,7 +25,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.next_track",
         "Next Video Track",
         "Show the next video track of the file. From the last track, go to the first track.",
-        |player, _, cx| player.next_track(TrackKind::Video, cx),
+        |block, _, cx| block.next_track(TrackKind::Video, cx),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["angle", "stream"])
@@ -34,7 +34,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.previous_track",
         "Previous Video Track",
         "Show the previous video track of the file. From the first track, go to the last track.",
-        |player, _, cx| player.previous_track(TrackKind::Video, cx),
+        |block, _, cx| block.previous_track(TrackKind::Video, cx),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["angle", "stream"])
@@ -44,18 +44,18 @@ pub const COMMANDS: &[Spec] = &[
         "Pick Video Track",
         "Show one of the video tracks of the file.",
         TRACK,
-        |args, player, _, cx| select_track(args, TrackKind::Video, player, cx),
+        |args, block, _, cx| select_track(args, TrackKind::Video, block, cx),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["angle", "stream"])
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.picked(TrackKind::Video)))
+        target::read_block(target, cx, |block, _| json!(block.picked(TrackKind::Video)))
     }),
     Spec::block(
         "block.video.rotate_right",
         "Rotate Right",
         "Turn the picture a quarter turn clockwise.",
-        |player, _, cx| player.rotate(1, cx),
+        |block, _, cx| block.rotate(1, cx),
     )
     .keywords(&["turn", "clockwise", "orientation"])
     .keys(&["secondary-r"]),
@@ -63,7 +63,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.rotate_left",
         "Rotate Left",
         "Turn the picture a quarter turn counterclockwise.",
-        |player, _, cx| player.rotate(-1, cx),
+        |block, _, cx| block.rotate(-1, cx),
     )
     .keywords(&["turn", "counterclockwise", "orientation"])
     .keys(&["secondary-l"]),
@@ -71,7 +71,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.flip_horizontally",
         "Flip Horizontally",
         "Mirror the picture left to right.",
-        |player, _, cx| player.flip_horizontally(cx),
+        |block, _, cx| block.flip_horizontally(cx),
     )
     .keywords(&["mirror"])
     .keys(&["secondary-shift-h"]),
@@ -79,7 +79,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.flip_vertically",
         "Flip Vertically",
         "Turn the picture upside down as a mirror image.",
-        |player, _, cx| player.flip_vertically(cx),
+        |block, _, cx| block.flip_vertically(cx),
     )
     .keywords(&["mirror", "upside down"])
     .keys(&["secondary-shift-v"]),
@@ -87,7 +87,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.next_aspect_ratio",
         "Next Aspect Ratio",
         "Show the picture at the next aspect ratio. From the last one, go to the aspect ratio of the file.",
-        |player, _, cx| player.next_aspect_ratio(cx),
+        |block, _, cx| block.next_aspect_ratio(cx),
     )
     .keywords(&["shape", "stretch"])
     .keys(&["x"]),
@@ -95,7 +95,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.previous_aspect_ratio",
         "Previous Aspect Ratio",
         "Show the picture at the previous aspect ratio. From the first one, go to the aspect ratio of the file.",
-        |player, _, cx| player.previous_aspect_ratio(cx),
+        |block, _, cx| block.previous_aspect_ratio(cx),
     )
     .keywords(&["shape", "stretch"])
     .keys(&["shift-x"]),
@@ -104,22 +104,22 @@ pub const COMMANDS: &[Spec] = &[
         "Aspect Ratio",
         "Show the picture at an aspect ratio, or at the aspect ratio of the file.",
         ASPECT,
-        |args, player, _, cx| {
-            player.set_aspect_ratio(aspect(args)?, cx);
+        |args, block, _, cx| {
+            block.set_aspect_ratio(aspect(args)?, cx);
             done()
         },
     )
     .keywords(&["shape", "stretch"])
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| {
-            json!(player.adjustments().aspect.map(|ratio| ratio.name))
+        target::read_block(target, cx, |block, _| {
+            json!(block.adjustments().aspect.map(|ratio| ratio.name))
         })
     }),
     Spec::block(
         "block.video.next_crop",
         "Next Crop",
         "Crop the picture to the next shape. From the last shape, remove the crop.",
-        |player, _, cx| player.next_crop(cx),
+        |block, _, cx| block.next_crop(cx),
     )
     .keywords(&["cut", "black bars", "zoom"])
     .keys(&["c"]),
@@ -127,7 +127,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.previous_crop",
         "Previous Crop",
         "Crop the picture to the previous shape. From the first shape, remove the crop.",
-        |player, _, cx| player.previous_crop(cx),
+        |block, _, cx| block.previous_crop(cx),
     )
     .keywords(&["cut", "black bars", "zoom"])
     .keys(&["shift-c"]),
@@ -136,22 +136,22 @@ pub const COMMANDS: &[Spec] = &[
         "Crop",
         "Crop the picture to a shape, or remove the crop.",
         CROP,
-        |args, player, _, cx| {
-            player.set_crop(crop(args)?, cx);
+        |args, block, _, cx| {
+            block.set_crop(crop(args)?, cx);
             done()
         },
     )
     .keywords(&["cut", "black bars", "zoom"])
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| {
-            json!(player.adjustments().crop.map(|ratio| ratio.name))
+        target::read_block(target, cx, |block, _| {
+            json!(block.adjustments().crop.map(|ratio| ratio.name))
         })
     }),
     Spec::block(
         "block.video.reset_picture",
         "Reset Picture",
         "Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.",
-        |player, _, cx| player.reset_picture(cx),
+        |block, _, cx| block.reset_picture(cx),
     )
     .keywords(&["undo", "original"])
     .keys(&["secondary-0"]),
@@ -159,7 +159,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.take_screenshot",
         "Take Screenshot",
         "Save the frame that shows now as a file, and tell where the file is.",
-        |player, window, cx| player.take_screenshot(window, cx),
+        |block, window, cx| block.take_screenshot(window, cx),
     )
     .keywords(&["capture", "image", "frame", "snapshot"])
     .keys(&["z"]),
@@ -167,7 +167,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.next_tone_mapping",
         "Next Tone Mapping",
         "Fit HDR to the screen with the next curve: Auto, then each curve in Plays in turn.",
-        |player, _, cx| player.next_tone_mapping(cx),
+        |block, _, cx| block.next_tone_mapping(cx),
     )
     .keywords(TONE_MAPPING)
     .keys(&["b"]),
@@ -175,7 +175,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.previous_tone_mapping",
         "Previous Tone Mapping",
         "Fit HDR to the screen with the previous curve: each curve in Plays in reverse order, then Auto.",
-        |player, _, cx| player.previous_tone_mapping(cx),
+        |block, _, cx| block.previous_tone_mapping(cx),
     )
     .keywords(TONE_MAPPING)
     .keys(&["shift-b"]),
@@ -184,27 +184,27 @@ pub const COMMANDS: &[Spec] = &[
         "Tone Mapping",
         "Fit HDR to the screen with the curves that the video has, or with one of the curves in Plays.",
         TONE,
-        |args, player, _, cx| {
-            player.set_tone(tone(args)?, cx);
+        |args, block, _, cx| {
+            block.set_tone(tone(args)?, cx);
             done()
         },
     )
     .keywords(TONE_MAPPING)
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.tone().key()))
+        target::read_block(target, cx, |block, _| json!(block.tone().key()))
     }),
     Spec::block(
         "block.video.next_upscaling",
         "Next Upscaling",
         "When the picture shows larger than the video, scale it up the next way: smooth, sharp, then nearest, then smooth again.",
-        |player, _, cx| player.next_upscaling(cx),
+        |block, _, cx| block.next_upscaling(cx),
     )
     .keywords(UPSCALING),
     Spec::block(
         "block.video.previous_upscaling",
         "Previous Upscaling",
         "When the picture shows larger than the video, scale it up the previous way: nearest, sharp, then smooth, then nearest again.",
-        |player, _, cx| player.previous_upscaling(cx),
+        |block, _, cx| block.previous_upscaling(cx),
     )
     .keywords(UPSCALING),
     Spec::block_with(
@@ -212,31 +212,31 @@ pub const COMMANDS: &[Spec] = &[
         "Upscaling",
         "When the picture shows larger than the video, scale it up smoothly, or show each video pixel as a block for pixel art.",
         UPSCALE,
-        |args, player, _, cx| {
-            player.set_upscaling(upscaling(args)?, cx);
+        |args, block, _, cx| {
+            block.set_upscaling(upscaling(args)?, cx);
             done()
         },
     )
     .keywords(UPSCALING)
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.upscaling().key()))
+        target::read_block(target, cx, |block, _| json!(block.upscaling().key()))
     }),
     Spec::block(
         "block.video.deinterlace.toggle",
         "Deinterlace",
         "Show video made for TV as one frame for each field, so that it moves without combed lines. Or show each frame as it is.",
-        |player, _, cx| player.turn_deinterlace(|on| Switch::Toggle.turn(on), cx),
+        |block, _, cx| block.turn_deinterlace(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.video.deinterlace.on", "block.video.deinterlace.off"])
     .keywords(DEINTERLACING)
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.deinterlaces()))
+        target::read_block(target, cx, |block, _| json!(block.deinterlaces()))
     }),
     Spec::block(
         "block.video.deinterlace.on",
         "Start Deinterlacing",
         "Show video made for TV as one frame for each field, unless it shows that way already.",
-        |player, _, cx| player.turn_deinterlace(|on| Switch::On.turn(on), cx),
+        |block, _, cx| block.turn_deinterlace(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.video.deinterlace.on"])
     .keywords(DEINTERLACING),
@@ -244,7 +244,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.deinterlace.off",
         "Stop Deinterlacing",
         "Show each frame of the video as it is, unless it shows that way already.",
-        |player, _, cx| player.turn_deinterlace(|on| Switch::Off.turn(on), cx),
+        |block, _, cx| block.turn_deinterlace(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.video.deinterlace.off"])
     .keywords(DEINTERLACING),
@@ -252,14 +252,14 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.next_deblocking",
         "Next Deblocking",
         "Smooth the edges of the blocks in the video the next way: off, light, then strong, then off again.",
-        |player, _, cx| player.next_deblocking(cx),
+        |block, _, cx| block.next_deblocking(cx),
     )
     .keywords(DEBLOCKING),
     Spec::block(
         "block.video.previous_deblocking",
         "Previous Deblocking",
         "Smooth the edges of the blocks in the video the previous way: strong, light, then off, then strong again.",
-        |player, _, cx| player.previous_deblocking(cx),
+        |block, _, cx| block.previous_deblocking(cx),
     )
     .keywords(DEBLOCKING),
     Spec::block_with(
@@ -267,20 +267,20 @@ pub const COMMANDS: &[Spec] = &[
         "Deblocking",
         "Smooth the edges of the blocks that older video shows at low bitrates: lightly, strongly, or not at all.",
         DEBLOCK,
-        |args, player, _, cx| {
-            player.set_deblocking(deblocking(args)?, cx);
+        |args, block, _, cx| {
+            block.set_deblocking(deblocking(args)?, cx);
             done()
         },
     )
     .keywords(DEBLOCKING)
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| json!(player.deblocking().key()))
+        target::read_block(target, cx, |block, _| json!(block.deblocking().key()))
     }),
     Spec::blocks(
         "window.video.next_track",
         "Next Video Track in Window",
         "Show the next video track of every file in the window. From the last track, go to the first track.",
-        |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Video, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.next_track(TrackKind::Video, cx)),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["every", "all", "angle", "stream"]),
@@ -288,7 +288,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.previous_track",
         "Previous Video Track in Window",
         "Show the previous video track of every file in the window. From the first track, go to the last track.",
-        |players, cx| players.each(cx, |player, cx| player.previous_track(TrackKind::Video, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.previous_track(TrackKind::Video, cx)),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["every", "all", "angle", "stream"]),
@@ -297,7 +297,7 @@ pub const COMMANDS: &[Spec] = &[
         "Pick Video Track in Window",
         "Show a video track in every file in the window that has that track.",
         TRACK,
-        |args, players, cx| select_tracks(args, TrackKind::Video, players, cx),
+        |args, blocks, cx| select_tracks(args, TrackKind::Video, blocks, cx),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["every", "all", "angle", "stream"]),
@@ -305,42 +305,42 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.rotate_right",
         "Rotate Right in Window",
         "Turn the picture of every file in the window a quarter turn clockwise.",
-        |players, cx| players.each(cx, |player, cx| player.rotate(1, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.rotate(1, cx)),
     )
     .keywords(&["every", "all", "turn", "clockwise", "orientation"]),
     Spec::blocks(
         "window.video.rotate_left",
         "Rotate Left in Window",
         "Turn the picture of every file in the window a quarter turn counterclockwise.",
-        |players, cx| players.each(cx, |player, cx| player.rotate(-1, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.rotate(-1, cx)),
     )
     .keywords(&["every", "all", "turn", "counterclockwise", "orientation"]),
     Spec::blocks(
         "window.video.flip_horizontally",
         "Flip Horizontally in Window",
         "Mirror the picture of every file in the window left to right.",
-        |players, cx| players.each(cx, |player, cx| player.flip_horizontally(cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.flip_horizontally(cx)),
     )
     .keywords(&["every", "all", "mirror"]),
     Spec::blocks(
         "window.video.flip_vertically",
         "Flip Vertically in Window",
         "Turn the picture of every file in the window upside down as a mirror image.",
-        |players, cx| players.each(cx, |player, cx| player.flip_vertically(cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.flip_vertically(cx)),
     )
     .keywords(&["every", "all", "mirror", "upside down"]),
     Spec::blocks(
         "window.video.next_aspect_ratio",
         "Next Aspect Ratio in Window",
         "Show the picture of every file in the window at its next aspect ratio. From the last one, go to the aspect ratio of the file.",
-        |players, cx| players.each(cx, Block::next_aspect_ratio),
+        |blocks, cx| blocks.each(cx, Block::next_aspect_ratio),
     )
     .keywords(&["every", "all", "shape", "stretch"]),
     Spec::blocks(
         "window.video.previous_aspect_ratio",
         "Previous Aspect Ratio in Window",
         "Show the picture of every file in the window at its previous aspect ratio. From the first one, go to the aspect ratio of the file.",
-        |players, cx| players.each(cx, Block::previous_aspect_ratio),
+        |blocks, cx| blocks.each(cx, Block::previous_aspect_ratio),
     )
     .keywords(&["every", "all", "shape", "stretch"]),
     Spec::blocks_with(
@@ -355,14 +355,14 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.next_crop",
         "Next Crop in Window",
         "Crop the picture of every file in the window to its next shape. From the last shape, remove the crop.",
-        |players, cx| players.each(cx, Block::next_crop),
+        |blocks, cx| blocks.each(cx, Block::next_crop),
     )
     .keywords(&["every", "all", "cut", "black bars", "zoom"]),
     Spec::blocks(
         "window.video.previous_crop",
         "Previous Crop in Window",
         "Crop the picture of every file in the window to its previous shape. From the first shape, remove the crop.",
-        |players, cx| players.each(cx, Block::previous_crop),
+        |blocks, cx| blocks.each(cx, Block::previous_crop),
     )
     .keywords(&["every", "all", "cut", "black bars", "zoom"]),
     Spec::blocks_with(
@@ -377,28 +377,28 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.reset_picture",
         "Reset Picture in Window",
         "Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.",
-        |players, cx| players.each(cx, Block::reset_picture),
+        |blocks, cx| blocks.each(cx, Block::reset_picture),
     )
     .keywords(&["every", "all", "undo", "original"]),
     Spec::blocks(
         "window.video.take_screenshot",
         "Take Screenshot in Window",
         "Save the frame that shows now in every file in the window as a file, and tell where each file is.",
-        |players, cx| players.each_in_window(cx, Block::take_screenshot),
+        |blocks, cx| blocks.each_in_window(cx, Block::take_screenshot),
     )
     .keywords(&["every", "all", "capture", "image", "frame", "snapshot"]),
     Spec::blocks(
         "window.video.next_tone_mapping",
         "Next Tone Mapping in Window",
         "Fit the HDR of every file in the window to the screen with its next curve.",
-        |players, cx| players.each(cx, Block::next_tone_mapping),
+        |blocks, cx| blocks.each(cx, Block::next_tone_mapping),
     )
     .keywords(EVERY_TONE_MAPPING),
     Spec::blocks(
         "window.video.previous_tone_mapping",
         "Previous Tone Mapping in Window",
         "Fit the HDR of every file in the window to the screen with its previous curve.",
-        |players, cx| players.each(cx, Block::previous_tone_mapping),
+        |blocks, cx| blocks.each(cx, Block::previous_tone_mapping),
     )
     .keywords(EVERY_TONE_MAPPING),
     Spec::blocks_with(
@@ -413,14 +413,14 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.next_upscaling",
         "Next Upscaling in Window",
         "Scale up the picture of every file in the window the next way.",
-        |players, cx| players.each(cx, Block::next_upscaling),
+        |blocks, cx| blocks.each(cx, Block::next_upscaling),
     )
     .keywords(EVERY_UPSCALING),
     Spec::blocks(
         "window.video.previous_upscaling",
         "Previous Upscaling in Window",
         "Scale up the picture of every file in the window the previous way.",
-        |players, cx| players.each(cx, Block::previous_upscaling),
+        |blocks, cx| blocks.each(cx, Block::previous_upscaling),
     )
     .keywords(EVERY_UPSCALING),
     Spec::blocks_with(
@@ -435,7 +435,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.deinterlace.toggle",
         "Deinterlace in Window",
         "Show the video of every file in the window as one frame for each field, unless all files show it that way already. If they do, show each frame as it is.",
-        |players, cx| players.turn_deinterlace(|on| Switch::Toggle.turn(on), cx),
+        |blocks, cx| blocks.turn_deinterlace(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.video.deinterlace.on", "block.video.deinterlace.off"])
     .keywords(EVERY_DEINTERLACING),
@@ -443,7 +443,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.deinterlace.on",
         "Start Deinterlacing in Window",
         "Show the video of every file in the window as one frame for each field.",
-        |players, cx| players.turn_deinterlace(|on| Switch::On.turn(on), cx),
+        |blocks, cx| blocks.turn_deinterlace(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.video.deinterlace.on"])
     .keywords(EVERY_DEINTERLACING),
@@ -451,7 +451,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.deinterlace.off",
         "Stop Deinterlacing in Window",
         "Show each frame of the video of every file in the window as it is.",
-        |players, cx| players.turn_deinterlace(|on| Switch::Off.turn(on), cx),
+        |blocks, cx| blocks.turn_deinterlace(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.video.deinterlace.off"])
     .keywords(EVERY_DEINTERLACING),
@@ -459,14 +459,14 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.next_deblocking",
         "Next Deblocking in Window",
         "Smooth the edges of the blocks in the video of every file in the window the next way.",
-        |players, cx| players.each(cx, Block::next_deblocking),
+        |blocks, cx| blocks.each(cx, Block::next_deblocking),
     )
     .keywords(EVERY_DEBLOCKING),
     Spec::blocks(
         "window.video.previous_deblocking",
         "Previous Deblocking in Window",
         "Smooth the edges of the blocks in the video of every file in the window the previous way.",
-        |players, cx| players.each(cx, Block::previous_deblocking),
+        |blocks, cx| blocks.each(cx, Block::previous_deblocking),
     )
     .keywords(EVERY_DEBLOCKING),
     Spec::blocks_with(
@@ -597,20 +597,20 @@ pub const BLOCK_FIT: Spec = Spec::block_with(
     "Fit or Fill",
     "Fit the whole picture in the block, or fill the block with the picture and crop its edges.",
     FIT,
-    |args, player, _, cx| {
-        player.set_fit(fit(args)?, cx);
+    |args, block, _, cx| {
+        block.set_fit(fit(args)?, cx);
         done()
     },
 )
 .keywords(FILL)
-.state(|target, cx| target::read_block(target, cx, |player, _| json!(player.fit().key())));
+.state(|target, cx| target::read_block(target, cx, |block, _| json!(block.fit().key())));
 
 /// `block.fit.toggle`, listed with the block's commands.
 pub const BLOCK_FIT_TOGGLE: Spec = Spec::block(
     "block.fit.toggle",
     "Fit/Fill",
     "If the block shows the whole picture, fill the block with it and crop its edges. If not, show the whole picture.",
-    |player, _, cx| player.set_fit(player.fit().other(), cx),
+    |block, _, cx| block.set_fit(block.fit().other(), cx),
 )
 .keywords(FILL)
 .keys(&["ctrl-\\"]);
@@ -630,7 +630,7 @@ pub const WINDOW_FIT_TOGGLE: Spec = Spec::blocks(
     "window.fit.toggle",
     "Fit/Fill in Window",
     "Fill every block in the window with its picture and crop the edges, unless all blocks do so already. If they do, show each picture whole.",
-    Players::toggle_fit,
+    Blocks::toggle_fit,
 )
 .keywords(EVERY_FILL)
 .keys(&["ctrl-|"]);
@@ -747,16 +747,16 @@ fn crop(args: Args) -> Result<Option<Ratio>, Error> {
 }
 
 /// Show each at the aspect ratio `args` name.
-fn set_aspect_ratio_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn set_aspect_ratio_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let ratio = aspect(args)?;
-    players.each(cx, |player, cx| player.set_aspect_ratio(ratio, cx));
+    blocks.each(cx, |block, cx| block.set_aspect_ratio(ratio, cx));
     done()
 }
 
 /// Crop each as `args` say.
-fn set_crop_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn set_crop_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let crop = crop(args)?;
-    players.each(cx, |player, cx| player.set_crop(crop, cx));
+    blocks.each(cx, |block, cx| block.set_crop(crop, cx));
     done()
 }
 
@@ -767,9 +767,9 @@ fn fit(args: Args) -> Result<VideoFit, Error> {
 }
 
 /// Fit each's picture as `args` say.
-fn set_fit_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn set_fit_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let fit = fit(args)?;
-    players.each(cx, |player, cx| player.set_fit(fit, cx));
+    blocks.each(cx, |block, cx| block.set_fit(fit, cx));
     done()
 }
 
@@ -780,9 +780,9 @@ fn upscaling(args: Args) -> Result<Upscaling, Error> {
 }
 
 /// Scale each up as `args` say.
-fn set_upscaling_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn set_upscaling_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let upscaling = upscaling(args)?;
-    players.each(cx, |player, cx| player.set_upscaling(upscaling, cx));
+    blocks.each(cx, |block, cx| block.set_upscaling(upscaling, cx));
     done()
 }
 
@@ -793,9 +793,9 @@ fn deblocking(args: Args) -> Result<Deblocking, Error> {
 }
 
 /// Deblock each as `args` say.
-fn set_deblocking_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn set_deblocking_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let deblocking = deblocking(args)?;
-    players.each(cx, |player, cx| player.set_deblocking(deblocking, cx));
+    blocks.each(cx, |block, cx| block.set_deblocking(deblocking, cx));
     done()
 }
 
@@ -806,9 +806,9 @@ fn tone(args: Args) -> Result<Tone, Error> {
 }
 
 /// Tone map each as `args` say.
-fn set_tone_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn set_tone_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let tone = tone(args)?;
-    players.each(cx, |player, cx| player.set_tone(tone, cx));
+    blocks.each(cx, |block, cx| block.set_tone(tone, cx));
     done()
 }
 

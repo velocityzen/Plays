@@ -53,11 +53,11 @@ pub fn playing_elsewhere(window: WindowId, cx: &App) -> bool {
         .any(|view| view.read(cx).is_playing())
 }
 
-/// The players of some blocks, each with its window, to do the same to
-/// them all: those in a window, or in every player window.
-pub struct Players(Vec<(PlayerWindowHandle, Entity<Block>)>);
+/// Some blocks, each with its window, to do the same to them all: those in
+/// a window, or in every player window.
+pub struct Blocks(Vec<(PlayerWindowHandle, Entity<Block>)>);
 
-impl Players {
+impl Blocks {
     /// Those in every player window, window by window as ⌥⌘1 to ⌥⌘9 count
     /// them.
     pub fn everywhere(cx: &App) -> Self {
@@ -72,11 +72,11 @@ impl Players {
 
     /// Those in `window`, in its grid's order.
     pub fn of(window: PlayerWindowHandle, cx: &App) -> Self {
-        let players = window
+        let blocks = window
             .read(cx)
             .map(PlayerWindow::players)
             .unwrap_or_default();
-        Self(players.into_iter().map(|player| (window, player)).collect())
+        Self(blocks.into_iter().map(|block| (window, block)).collect())
     }
 
     /// Do `f` to each.
@@ -220,7 +220,7 @@ pub fn sync_to(to: &Entity<Block>, cx: &mut App) {
         let to = to.read(cx);
         (to.position(), to.is_playing())
     };
-    Players::everywhere(cx).each(cx, |view, cx| {
+    Blocks::everywhere(cx).each(cx, |view, cx| {
         view.seek(time);
         if playing {
             view.play();

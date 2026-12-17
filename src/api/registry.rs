@@ -15,7 +15,7 @@ use super::target::Target;
 use super::{Error, Source};
 use crate::block::Block;
 use crate::player_window::PlayerWindow;
-use crate::player_window::all::Players;
+use crate::player_window::all::Blocks;
 
 /// What a command hands back, or why it didn't run.
 pub type Outcome = Result<Value, Error>;
@@ -88,8 +88,8 @@ type WindowFn = fn(&mut PlayerWindow, &mut Window, &mut Context<PlayerWindow>);
 type WindowWithFn = fn(Args, &mut PlayerWindow, &mut Window, &mut Context<PlayerWindow>) -> Outcome;
 type BlockFn = fn(&mut Block, &mut Window, &mut Context<Block>);
 type BlockWithFn = fn(Args, &mut Block, &mut Window, &mut Context<Block>) -> Outcome;
-type PlayersFn = fn(&Players, &mut App);
-type PlayersWithFn = fn(Args, &Players, &mut App) -> Outcome;
+type BlocksFn = fn(&Blocks, &mut App);
+type BlocksWithFn = fn(Args, &Blocks, &mut App) -> Outcome;
 type CustomFn = fn(Args, &Target, &mut App) -> Outcome;
 /// Reads the state of what a command changes, for its target.
 pub type StateFn = fn(&Target, &mut App) -> Outcome;
@@ -104,10 +104,10 @@ pub enum Run {
     WindowWith(WindowWithFn),
     Block(BlockFn),
     BlockWith(BlockWithFn),
-    /// To the players of every block in a window, or in every window, as
+    /// To every block in a window, or in every window, as
     /// its scope says.
-    Players(PlayersFn),
-    PlayersWith(PlayersWithFn),
+    Blocks(BlocksFn),
+    BlocksWith(BlocksWithFn),
     /// Finds what it acts on itself.
     Custom(CustomFn),
 }
@@ -234,16 +234,16 @@ impl Spec {
         Self::new(id, title, description, Scope::Window, Run::WindowWith(run)).args(args)
     }
 
-    /// One for every block in a window: `run` has their players. A
+    /// One for every block in a window: `run` has them. A
     /// window's has its twin for every block in every window made from it,
     /// as `twin` says.
     pub const fn blocks(
         id: &'static str,
         title: &'static str,
         description: &'static str,
-        run: PlayersFn,
+        run: BlocksFn,
     ) -> Self {
-        Self::new(id, title, description, Scope::Blocks, Run::Players(run))
+        Self::new(id, title, description, Scope::Blocks, Run::Blocks(run))
     }
 
     pub const fn blocks_with(
@@ -251,9 +251,9 @@ impl Spec {
         title: &'static str,
         description: &'static str,
         args: &'static [Arg],
-        run: PlayersWithFn,
+        run: BlocksWithFn,
     ) -> Self {
-        Self::new(id, title, description, Scope::Blocks, Run::PlayersWith(run)).args(args)
+        Self::new(id, title, description, Scope::Blocks, Run::BlocksWith(run)).args(args)
     }
 
     pub const fn block(

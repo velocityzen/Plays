@@ -53,9 +53,9 @@ pub const COMMANDS: &[Spec] = &[
         "Play the block on a TV or speaker that Plays found on the network, from its current \
          position.",
         DEVICE,
-        |args, player, _, cx| {
-            let device = find(args, player.casting(), cx)?;
-            player.cast_to(Some(device), cx);
+        |args, block, _, cx| {
+            let device = find(args, block.casting(), cx)?;
+            block.cast_to(Some(device), cx);
             done()
         },
     )
@@ -71,8 +71,8 @@ pub const COMMANDS: &[Spec] = &[
     ])
     // The device it casts to, if any.
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| {
-            json!(player.casting().map(|device| json!({
+        target::read_block(target, cx, |block, _| {
+            json!(block.casting().map(|device| json!({
                 "id": device.id,
                 "kind": device.kind,
                 "name": device.name,
@@ -83,7 +83,7 @@ pub const COMMANDS: &[Spec] = &[
         "cast.stop",
         "Play Here",
         "Stop casting the block, and play it here from the position that the device reached.",
-        |player, _, cx| player.cast_to(None, cx),
+        |block, _, cx| block.cast_to(None, cx),
     )
     .tells(&["cast.ended"])
     .keywords(&["cast", "stop casting", "disconnect", "this computer"]),

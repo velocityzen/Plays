@@ -17,7 +17,7 @@ use crate::api::{Error, Run};
 use crate::block::Block;
 use crate::files;
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
-use crate::player_window::all::{self, Players};
+use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
 
 pub const COMMANDS: &[Spec] = &[
@@ -25,7 +25,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.play_pause",
         "Play/Pause",
         "If the block plays, pause it. If not, play it.",
-        |player, _, cx| player.play_pause(cx),
+        |block, _, cx| block.play_pause(cx),
     )
     .tells(&["block.playback.playing", "block.playback.paused"])
     .keywords(&["play", "pause", "resume", "stop"])
@@ -34,8 +34,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.play",
         "Play",
         "Play the block, unless it plays already. If it played to its end, play it from the start.",
-        |player, _, cx| {
-            player.play();
+        |block, _, cx| {
+            block.play();
             cx.notify();
         },
     )
@@ -45,8 +45,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.pause",
         "Pause",
         "Pause the block, unless it is paused already.",
-        |player, _, cx| {
-            player.pause();
+        |block, _, cx| {
+            block.pause();
             cx.notify();
         },
     )
@@ -57,9 +57,9 @@ pub const COMMANDS: &[Spec] = &[
         "Seek To",
         "Play from a time in the file, here or on the device that it is cast to.",
         TIME,
-        |args, player, _, cx| {
+        |args, block, _, cx| {
             let Seek { time } = args.read()?;
-            player.seek_to(time, cx);
+            block.seek_to(time, cx);
             done()
         },
     )
@@ -76,9 +76,9 @@ pub const COMMANDS: &[Spec] = &[
          the device that it is cast to. The keys 1 to 9 seek to 10% to 90%. A stream of no known \
          length shows a note and does not seek.",
         PERCENT,
-        |args, player, _, cx| {
+        |args, block, _, cx| {
             let SeekPercent { percent } = args.read()?;
-            player.seek_to_percent(percent, cx);
+            block.seek_to_percent(percent, cx);
             done()
         },
     )
@@ -92,9 +92,9 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.seek_forward",
         "Seek Forward",
         "Skip ahead by the seek step set in Settings.",
-        |player, _, cx| {
+        |block, _, cx| {
             let step = seek_step(cx);
-            player.seek_by(step, cx);
+            block.seek_by(step, cx);
         },
     )
     .tells(&[
@@ -108,9 +108,9 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.seek_backward",
         "Seek Backward",
         "Skip back by the seek step set in Settings.",
-        |player, _, cx| {
+        |block, _, cx| {
             let step = seek_step(cx);
-            player.seek_by(-step, cx);
+            block.seek_by(-step, cx);
         },
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
@@ -120,7 +120,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.next_frame",
         "Next Frame",
         "Pause and show the next frame.",
-        |player, _, cx| player.step_frame(1.0, cx),
+        |block, _, cx| block.step_frame(1.0, cx),
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step"])
@@ -129,7 +129,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.previous_frame",
         "Previous Frame",
         "Pause and show the frame before.",
-        |player, _, cx| player.step_frame(-1.0, cx),
+        |block, _, cx| block.step_frame(-1.0, cx),
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step", "back"])
@@ -138,7 +138,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.next_chapter",
         "Next Chapter",
         "Play from the start of the next chapter.",
-        |player, _, cx| player.next_chapter(cx),
+        |block, _, cx| block.next_chapter(cx),
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["skip"])
@@ -148,7 +148,7 @@ pub const COMMANDS: &[Spec] = &[
         "Previous Chapter",
         "Play from the start of this chapter. If the file is near the start of this chapter, play \
          from the start of the chapter before.",
-        |player, _, cx| player.previous_chapter(cx),
+        |block, _, cx| block.previous_chapter(cx),
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["back"])
@@ -160,7 +160,7 @@ pub const COMMANDS: &[Spec] = &[
          that end a video, or in its last seconds while the countdown to it shows, play its next \
          episode instead. That is the file after it in its playlist, or else the file in its \
          folder with a number one higher.",
-        |player, _, cx| player.skip(cx),
+        |block, _, cx| block.skip(cx),
     )
     .tells(&[
         "block.playback.seeked",
@@ -175,7 +175,7 @@ pub const COMMANDS: &[Spec] = &[
         "Stop at the end of the file instead of going on to the next file in its playlist or its \
          next episode. The cross on the countdown does the same. In the last seconds, Next Episode \
          shows instead, so that you can play it by hand. This applies to this file only.",
-        |player, _, cx| player.stay(cx),
+        |block, _, cx| block.stay(cx),
     )
     .keywords(&[
         "cancel",
@@ -187,7 +187,7 @@ pub const COMMANDS: &[Spec] = &[
         "stop",
     ])
     // Whether going on to the next file at its end is called off.
-    .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.stays()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.stays()))),
     Spec::app(
         "app.next_episode_countdown.toggle",
         "Show/Hide Next Episode Countdown",
@@ -222,12 +222,12 @@ pub const COMMANDS: &[Spec] = &[
         "Go to Chapter",
         "Play from the start of a chapter.",
         CHAPTER,
-        |args, player, _, cx| {
+        |args, block, _, cx| {
             let Chapter { number } = args.read()?;
-            if number > player.chapters().len() {
+            if number > block.chapters().len() {
                 return Err(Error::not_found("chapter", number.to_string()));
             }
-            player.go_to_chapter(number - 1, cx);
+            block.go_to_chapter(number - 1, cx);
             done()
         },
     )
@@ -235,8 +235,8 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["chapters", "jump", "skip"])
     // The chapter it's in, from 1.
     .state(|target, cx| {
-        target::read_block(target, cx, |player, _| {
-            player
+        target::read_block(target, cx, |block, _| {
+            block
                 .chapter()
                 .map_or(Value::Null, |index| json!(index + 1))
         })
@@ -245,7 +245,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.restart",
         "Restart",
         "Play from the start.",
-        |player, _, cx| player.restart(cx),
+        |block, _, cx| block.restart(cx),
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["beginning", "rewind"])
@@ -254,7 +254,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.go_live",
         "Go Live",
         "If a live stream plays behind, play it from where the stream is now.",
-        |player, _, cx| player.go_live(cx),
+        |block, _, cx| block.go_live(cx),
     )
     .keywords(&["live", "edge", "now", "stream", "catch up"])
     .keys(&["end"]),
@@ -264,7 +264,7 @@ pub const COMMANDS: &[Spec] = &[
         "Play the file before this one in its playlist, or else in its folder, instead. It plays \
          in the languages picked in this file, and with the delays of this file, unless it has \
          delays of its own.",
-        |player, _, cx| player.open_neighbor(-1, cx),
+        |block, _, cx| block.open_neighbor(-1, cx),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["folder", "episode", "back"])
@@ -275,7 +275,7 @@ pub const COMMANDS: &[Spec] = &[
         "Play the file after this one in its playlist, or else in its folder, instead. It plays in \
          the languages picked in this file, and with the delays of this file, unless it has delays \
          of its own.",
-        |player, _, cx| player.open_neighbor(1, cx),
+        |block, _, cx| block.open_neighbor(1, cx),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["folder", "episode", "skip"])
@@ -288,8 +288,8 @@ pub const COMMANDS: &[Spec] = &[
          picked in this file, and with the delays of this file, unless it has delays of its own. \
          If this file plays, the new file plays too.",
         FILE,
-        |args, player, _, cx| {
-            player.play_instead(file(args)?, cx);
+        |args, block, _, cx| {
+            block.play_instead(file(args)?, cx);
             done()
         },
     )
@@ -299,17 +299,17 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.loop.toggle",
         "Loop",
         "Play the file again from the start at its end, or stop at its end.",
-        |player, _, cx| player.turn_loop(|on| Switch::Toggle.turn(on), cx),
+        |block, _, cx| block.turn_loop(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.playback.loop.on", "block.playback.loop.off"])
     .keywords(&["repeat"])
     .keys(&["l"])
-    .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.is_looping()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.is_looping()))),
     Spec::block(
         "block.playback.loop.on",
         "Start Looping",
         "Play the file again from the start at its end, unless it loops already.",
-        |player, _, cx| player.turn_loop(|on| Switch::On.turn(on), cx),
+        |block, _, cx| block.turn_loop(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.playback.loop.on"])
     .keywords(&["repeat", "loop"]),
@@ -317,7 +317,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.loop.off",
         "Stop Looping",
         "Stop the file at its end, unless it stops there already.",
-        |player, _, cx| player.turn_loop(|on| Switch::Off.turn(on), cx),
+        |block, _, cx| block.turn_loop(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.playback.loop.off"])
     .keywords(&["repeat", "loop", "once"]),
@@ -325,7 +325,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.faster",
         "Faster",
         "Play the block at the next higher speed, with its sound at the same pitch.",
-        |player, _, cx| player.change_speed(true, cx),
+        |block, _, cx| block.change_speed(true, cx),
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "fast", "rate", "tempo"])
@@ -334,7 +334,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.slower",
         "Slower",
         "Play the block at the next lower speed, with its sound at the same pitch.",
-        |player, _, cx| player.change_speed(false, cx),
+        |block, _, cx| block.change_speed(false, cx),
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "slow", "rate", "tempo"])
@@ -343,7 +343,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.normal_speed",
         "Normal Speed",
         "Play the block at its own speed again.",
-        |player, _, cx| player.set_speed(1.0, cx),
+        |block, _, cx| block.set_speed(1.0, cx),
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "reset", "rate", "tempo"])
@@ -353,15 +353,15 @@ pub const COMMANDS: &[Spec] = &[
         "Speed",
         "Play the block faster or slower, with its sound at the same pitch.",
         SPEED,
-        |args, player, _, cx| {
-            player.set_speed(speed(args)?, cx);
+        |args, block, _, cx| {
+            block.set_speed(speed(args)?, cx);
             done()
         },
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["fast", "slow", "rate", "tempo"])
     // How fast it plays: 1 at its own speed.
-    .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.speed()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.speed()))),
     Spec::custom(
         "block.playback.sync_all",
         "Sync All to This Block",
@@ -385,7 +385,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.play_pause",
         "Play/Pause in Window",
         "If any of the files in the window plays, pause them all. If not, play them all.",
-        |players, cx| players.play_pause(cx),
+        |blocks, cx| blocks.play_pause(cx),
     )
     .tells(&["block.playback.playing", "block.playback.paused"])
     .keywords(&["every", "all", "play", "pause"])
@@ -394,7 +394,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.play",
         "Play in Window",
         "Play every file in the window.",
-        |players, cx| players.set_playing(true, cx),
+        |blocks, cx| blocks.set_playing(true, cx),
     )
     .tells(&["block.playback.playing"])
     .keywords(&["every", "all", "resume"]),
@@ -402,7 +402,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.pause",
         "Pause in Window",
         "Pause every file in the window.",
-        |players, cx| players.set_playing(false, cx),
+        |blocks, cx| blocks.set_playing(false, cx),
     )
     .tells(&["block.playback.paused"])
     .keywords(&["every", "all", "stop"]),
@@ -437,9 +437,9 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.seek_forward",
         "Seek Forward in Window",
         "Skip every file in the window ahead by the seek step.",
-        |players, cx| {
+        |blocks, cx| {
             let step = seek_step(cx);
-            players.each(cx, |player, cx| player.seek_by(step, cx));
+            blocks.each(cx, |block, cx| block.seek_by(step, cx));
         },
     )
     .tells(&[
@@ -453,9 +453,9 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.seek_backward",
         "Seek Backward in Window",
         "Skip every file in the window back by the seek step.",
-        |players, cx| {
+        |blocks, cx| {
             let step = seek_step(cx);
-            players.each(cx, |player, cx| player.seek_by(-step, cx));
+            blocks.each(cx, |block, cx| block.seek_by(-step, cx));
         },
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
@@ -465,7 +465,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.next_frame",
         "Next Frame in Window",
         "Pause every file in the window and show its next frame.",
-        |players, cx| players.each(cx, |player, cx| player.step_frame(1.0, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.step_frame(1.0, cx)),
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["every", "all", "step"])
@@ -474,7 +474,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.previous_frame",
         "Previous Frame in Window",
         "Pause every file in the window and show the frame before.",
-        |players, cx| players.each(cx, |player, cx| player.step_frame(-1.0, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.step_frame(-1.0, cx)),
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["every", "all", "step", "back"])
@@ -483,7 +483,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.next_chapter",
         "Next Chapter in Window",
         "Play every file in the window from the start of its next chapter.",
-        |players, cx| players.each(cx, Block::next_chapter),
+        |blocks, cx| blocks.each(cx, Block::next_chapter),
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "skip"]),
@@ -492,7 +492,7 @@ pub const COMMANDS: &[Spec] = &[
         "Previous Chapter in Window",
         "Play every file in the window from the start of its chapter. If a file is near the start \
          of its chapter, play it from the start of the chapter before.",
-        |players, cx| players.each(cx, Block::previous_chapter),
+        |blocks, cx| blocks.each(cx, Block::previous_chapter),
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "back"]),
@@ -509,7 +509,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.restart",
         "Restart in Window",
         "Play every file in the window from the start.",
-        |players, cx| players.each(cx, Block::restart),
+        |blocks, cx| blocks.each(cx, Block::restart),
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["every", "all", "beginning", "rewind"])
@@ -518,7 +518,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.go_live",
         "Go Live in Window",
         "Play every live stream in the window from where it is now.",
-        |players, cx| players.each(cx, Block::go_live),
+        |blocks, cx| blocks.each(cx, Block::go_live),
     )
     .keywords(&["every", "all", "live", "edge", "now", "stream"])
     .every_window_keys(&["shift-end"]),
@@ -528,7 +528,7 @@ pub const COMMANDS: &[Spec] = &[
         "For every file in the window, play the file before it in its playlist, or else in its \
          folder, instead. Each new file plays in the languages picked in the old file. It also \
          takes the delays of the old file, unless it has delays of its own.",
-        |players, cx| players.each(cx, |player, cx| player.open_neighbor(-1, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.open_neighbor(-1, cx)),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["every", "all", "folder", "episode", "back"]),
@@ -538,7 +538,7 @@ pub const COMMANDS: &[Spec] = &[
         "For every file in the window, play the file after it in its playlist, or else in its \
          folder, instead. Each new file plays in the languages picked in the old file. It also \
          takes the delays of the old file, unless it has delays of its own.",
-        |players, cx| players.each(cx, |player, cx| player.open_neighbor(1, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.open_neighbor(1, cx)),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["every", "all", "folder", "episode", "skip"]),
@@ -559,7 +559,7 @@ pub const COMMANDS: &[Spec] = &[
         "Loop in Window",
         "Play every file in the window again from the start at its end, unless all of them loop \
          already. If they do, stop them all at their end.",
-        |players, cx| players.turn_loop(|on| Switch::Toggle.turn(on), cx),
+        |blocks, cx| blocks.turn_loop(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.playback.loop.on", "block.playback.loop.off"])
     .keywords(&["every", "all", "repeat"]),
@@ -567,7 +567,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.loop.on",
         "Start Looping in Window",
         "Play every file in the window again from the start at its end.",
-        |players, cx| players.turn_loop(|on| Switch::On.turn(on), cx),
+        |blocks, cx| blocks.turn_loop(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.playback.loop.on"])
     .keywords(&["every", "all", "repeat", "loop"]),
@@ -575,7 +575,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.loop.off",
         "Stop Looping in Window",
         "Stop every file in the window at its end.",
-        |players, cx| players.turn_loop(|on| Switch::Off.turn(on), cx),
+        |blocks, cx| blocks.turn_loop(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.playback.loop.off"])
     .keywords(&["every", "all", "repeat", "loop", "once"]),
@@ -584,7 +584,7 @@ pub const COMMANDS: &[Spec] = &[
         "Faster in Window",
         "Play every file in the window at the next higher speed from its current one, with its \
          sound at the same pitch.",
-        |players, cx| players.each(cx, |player, cx| player.change_speed(true, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.change_speed(true, cx)),
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["every", "all", "speed", "fast", "rate"]),
@@ -593,7 +593,7 @@ pub const COMMANDS: &[Spec] = &[
         "Slower in Window",
         "Play every file in the window at the next lower speed from its current one, with its \
          sound at the same pitch.",
-        |players, cx| players.each(cx, |player, cx| player.change_speed(false, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.change_speed(false, cx)),
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["every", "all", "speed", "slow", "rate"]),
@@ -601,7 +601,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.normal_speed",
         "Normal Speed in Window",
         "Play every file in the window at its own speed again.",
-        |players, cx| players.each(cx, |player, cx| player.set_speed(1.0, cx)),
+        |blocks, cx| blocks.each(cx, |block, cx| block.set_speed(1.0, cx)),
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["every", "all", "speed", "reset", "rate"]),
@@ -807,9 +807,9 @@ fn speed(args: Args) -> Result<f64, Error> {
 }
 
 /// Play each as fast as `args` say.
-fn set_speed_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn set_speed_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let speed = speed(args)?;
-    players.each(cx, |player, cx| player.set_speed(speed, cx));
+    blocks.each(cx, |block, cx| block.set_speed(speed, cx));
     done()
 }
 
@@ -846,23 +846,23 @@ fn file(args: Args) -> Result<PathBuf, Error> {
 }
 
 /// Play each from the time `args` say.
-fn seek_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn seek_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let Seek { time } = args.read()?;
-    players.each(cx, |player, cx| player.seek_to(time, cx));
+    blocks.each(cx, |block, cx| block.seek_to(time, cx));
     done()
 }
 
 /// Play each from as far through its file as `args` say.
-fn seek_each_to_percent(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn seek_each_to_percent(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let SeekPercent { percent } = args.read()?;
-    players.each(cx, |player, cx| player.seek_to_percent(percent, cx));
+    blocks.each(cx, |block, cx| block.seek_to_percent(percent, cx));
     done()
 }
 
 /// Play each that has the chapter `args` number from its start.
-fn go_to_chapter_in_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn go_to_chapter_in_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let Chapter { number } = args.read()?;
-    if players.go_to_chapter(number - 1, cx) {
+    if blocks.go_to_chapter(number - 1, cx) {
         done()
     } else {
         Err(Error::not_found("chapter", number.to_string()))
@@ -870,9 +870,9 @@ fn go_to_chapter_in_each(args: Args, players: &Players, cx: &mut App) -> Outcome
 }
 
 /// Play the file `args` name instead of each.
-fn play_file_in_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+fn play_file_in_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let path = file(args)?;
-    players.each(cx, |player, cx| player.play_instead(path.clone(), cx));
+    blocks.each(cx, |block, cx| block.play_instead(path.clone(), cx));
     done()
 }
 

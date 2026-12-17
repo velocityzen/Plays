@@ -26,7 +26,7 @@ use super::registry::{Args, Outcome, Spec};
 use super::{Error, Run};
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
-use crate::player_window::all::Players;
+use crate::player_window::all::Blocks;
 
 /// Every namespace's commands.
 pub const ALL: [&[Spec]; 13] = [
@@ -191,11 +191,11 @@ fn no_track(number: Option<usize>) -> Error {
 fn select_track(
     args: Args,
     kind: TrackKind,
-    player: &mut Block,
+    block: &mut Block,
     cx: &mut Context<Block>,
 ) -> Outcome {
     let Track { number } = args.read()?;
-    if player.select_track_number(kind, number, cx) {
+    if block.select_track_number(kind, number, cx) {
         done()
     } else {
         Err(no_track(number))
@@ -218,7 +218,7 @@ const ADD_FILE: &[Arg] = &[Arg::optional(
 
 /// Add the `kind` of tracks of the file `args` name, or of one asked for,
 /// and play the first, as `Block::add_file` does.
-fn add_file(args: Args, kind: TrackKind, player: &mut Block, cx: &mut Context<Block>) -> Outcome {
+fn add_file(args: Args, kind: TrackKind, block: &mut Block, cx: &mut Context<Block>) -> Outcome {
     let AddFile { path } = args.read()?;
     match path {
         Some(path) if !path.is_absolute() => {
@@ -226,20 +226,20 @@ fn add_file(args: Args, kind: TrackKind, player: &mut Block, cx: &mut Context<Bl
             Err(Error::bad_args(args.command, why))
         }
         Some(path) => {
-            player.add_file(path, kind, cx);
+            block.add_file(path, kind, cx);
             done()
         }
         None => {
-            player.ask_to_add_file(kind, cx);
+            block.ask_to_add_file(kind, cx);
             done()
         }
     }
 }
 
 /// `select_track` in each block that has the track.
-fn select_tracks(args: Args, kind: TrackKind, players: &Players, cx: &mut App) -> Outcome {
+fn select_tracks(args: Args, kind: TrackKind, blocks: &Blocks, cx: &mut App) -> Outcome {
     let Track { number } = args.read()?;
-    if players.select_track_number(kind, number, cx) {
+    if blocks.select_track_number(kind, number, cx) {
         done()
     } else {
         Err(no_track(number))
