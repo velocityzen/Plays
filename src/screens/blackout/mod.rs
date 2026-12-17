@@ -17,7 +17,7 @@
 mod macos;
 #[cfg(target_os = "linux")]
 mod wayland;
-#[cfg(all(target_os = "linux", not(test)))]
+#[cfg(target_os = "linux")]
 mod x11;
 
 use std::time::{Duration, Instant};

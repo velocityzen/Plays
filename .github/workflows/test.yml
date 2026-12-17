@@ -2,12 +2,13 @@
 # in debug and release builds, the workspace's tests and the updater's
 # release tool's, the gpui fork's own tests, no crate a future Rust
 # rejects, and cargo-deny's checks, on macOS and Linux, on x86-64 and ARM
-# as Linux is released, of the commit run on. The Release workflow runs it
-# before it builds anything, so a commit that fails any isn't released; or
-# run it by hand (Actions → Tests). Tests needing hardware or files put in
-# ignore/, in their code files' `hardware` and `samples` modules, are left
-# out, said how many; the rest whose needs a runner lacks (a font, a shell)
-# skip, summed up.
+# as Linux is released, of the commit run on; and the smoke runs on Linux
+# (script/smoke), the real app driven under Xvfb. The Release workflow
+# runs it before it builds anything, so a commit that fails any isn't
+# released; or run it by hand (Actions → Tests). Tests needing hardware or
+# files put in ignore/, in their code files' `hardware` and `samples`
+# modules, are left out, said how many; the rest whose needs a runner
+# lacks (a font, a shell) skip, summed up.
 name: Tests
 
 on:
@@ -34,8 +35,8 @@ jobs:
           # What a test may not skip for lacking (crates/skipped), as each
           # runner has it.
           - { os: macos, runner: macos-26, require: "fonts,unprivileged,network" }
-          - { os: linux, runner: ubuntu-24.04, require: "unprivileged,network" }
-          - { os: linux, name: linux-arm, runner: ubuntu-24.04-arm, require: "unprivileged,network" }
+          - { os: linux, runner: ubuntu-24.04, require: "unprivileged,network,x11" }
+          - { os: linux, name: linux-arm, runner: ubuntu-24.04-arm, require: "unprivileged,network,x11" }
     env:
       # Debug info would take more of the disk than a runner has.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -61,7 +62,7 @@ jobs:
           sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
             libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
             libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg xvfb
       - name: FFmpeg
         run: script/build-ffmpeg
       - name: cargo-deny
@@ -71,3 +72,33 @@ jobs:
         env:
           PLAYS_REQUIRE: ${{ matrix.require }}
         run: script/check --ci
+
+  smoke:
+    name: smoke (linux)
+    runs-on: ubuntu-24.04
+    # The smoke build, as a release's, then each scenario for a few seconds.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      # Xvfb, openbox, which gpui draws only under, and PulseAudio, whose
+      # null sink plays in real time, as script/smoke starts them.
+      - name: What Plays is built and run with, and a display and sound
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
+            libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg \
+            xvfb x11-utils openbox pulseaudio
+      - name: FFmpeg
+        run: script/build-ffmpeg
+      - name: script/smoke
+        run: script/smoke

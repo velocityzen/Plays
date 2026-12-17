@@ -1,8 +1,9 @@
 //! The covers on X11: a black window over each monitor, which the window
 //! manager leaves alone (override-redirect), so it is never framed or
 //! focused. On a connection of its own, made the first time there is
-//! something to cover; none on Wayland, where gpui runs then and
-//! `wayland.rs` covers.
+//! something to cover. Where none can be made, it says why once and
+//! covers nothing. Not on Wayland, where gpui runs then and `wayland.rs`
+//! covers.
 
 use gpui::{point, px};
 use x11rb::connection::Connection;
@@ -12,13 +13,14 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 
 use super::{Area, Mouse, Spot};
-use crate::screens;
 
 /// Buttons 1 to 5 down, in a pointer's state.
 const BUTTONS: u16 = 0x1f00;
 
 #[derive(Default)]
 pub struct Covers {
+    /// The X display to cover, or the one `DISPLAY` names.
+    display: Option<String>,
     x: Option<X>,
     tried: bool,
     windows: Vec<Window>,
@@ -34,7 +36,9 @@ impl Covers {
     fn x(&mut self) -> Option<&X> {
         if !self.tried {
             self.tried = true;
-            self.x = connect();
+            self.x = connect(self.display.as_deref())
+                .inspect_err(|err| log::warn!("Black out other screens: can't connect: {err}"))
+                .ok();
         }
         self.x.as_ref()
     }
@@ -106,16 +110,22 @@ impl Covers {
     }
 }
 
-fn connect() -> Option<X> {
-    if screens::placed_by_compositor() {
-        return None;
-    }
-    let (connection, screen) = x11rb::connect(None).ok()?;
-    let root = connection.setup().roots.get(screen)?;
+/// A connection to `display`, or the one `DISPLAY` names, with its
+/// screen's root window and black.
+fn connect(display: Option<&str>) -> Result<X, String> {
+    let which = display.unwrap_or("the display DISPLAY names");
+    let (connection, screen) =
+        x11rb::connect(display).map_err(|err| format!("no X server at {which}: {err}"))?;
+    let root = (connection.setup().roots.get(screen))
+        .ok_or_else(|| format!("{which} has no screen {screen}"))?;
     let (root, black) = (root.root, root.black_pixel);
-    Some(X {
+    Ok(X {
         connection,
         root,
         black,
     })
 }
+
+#[cfg(test)]
+#[path = "tests/x11.rs"]
+mod tests;

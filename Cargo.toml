@@ -304,6 +304,10 @@ socket2 = { workspace = true }
 # Whether a thread waits on a lock a test holds.
 parking_lot_core = "0.9"
 
+# A mouse button pressed on a test's own X server (XTEST).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
 [profile.dev]
 # Video decoding and pixel conversion are painfully slow without optimizations.
 opt-level = 1

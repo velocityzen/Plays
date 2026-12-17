@@ -121,8 +121,8 @@ cargo run -p airplay --example airplay -- list
 - A test that can't run for what the machine lacks says so and passes;
   `script/check` sums them up. `PLAYS_REQUIRE`, needs split by commas or
   `all`, fails them instead: `assets`, `encoder`, `fonts`, `gpu`,
-  `fallback`, `wayland`, `shell`, `unprivileged`, `network`, `keychain`,
-  `energy`. Unset, `script/check` on macOS requires
+  `fallback`, `wayland`, `x11`, `shell`, `unprivileged`, `network`,
+  `keychain`, `energy`. Unset, `script/check` on macOS requires
   `encoder,gpu,fallback,fonts,unprivileged,energy`, and `assets` where
   `ignore/` exists; CI requires what each runner has.
 - GPU tests run on lavapipe (`mesa-vulkan-drivers`); where a driver can't
@@ -207,7 +207,8 @@ script/smoke close subtitles    # just these
 - Each run checks the window's layout, that video plays, that sound
   reaches a device, and that nothing logs an error. Keep the window
   uncovered.
-- On Linux with no display it starts Xvfb, openbox and PulseAudio.
+- On Linux with no display it starts Xvfb, openbox and PulseAudio. The
+  Tests workflow runs them so on Linux.
 
 ### Benchmarks
 

@@ -63,6 +63,7 @@ fn what_is_required_is_named_by_commas_or_all() {
             "gpu",
             "fallback",
             "wayland",
+            "x11",
             "shell",
             "unprivileged",
             "network",

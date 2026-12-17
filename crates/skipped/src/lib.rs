@@ -26,6 +26,8 @@ pub enum Need {
     Fallback,
     /// A Wayland compositor, with what a test drives it by.
     Wayland,
+    /// An X server a test starts of its own: Xvfb.
+    X11,
     /// A shell to ask, as fish, Nushell or zsh.
     Shell,
     /// A user permissions hold back, which root isn't.
@@ -42,13 +44,14 @@ pub enum Need {
 
 impl Need {
     /// Every need, in order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Assets,
         Self::Encoder,
         Self::Fonts,
         Self::Gpu,
         Self::Fallback,
         Self::Wayland,
+        Self::X11,
         Self::Shell,
         Self::Unprivileged,
         Self::Network,
@@ -65,6 +68,7 @@ impl Need {
             Self::Gpu => "gpu",
             Self::Fallback => "fallback",
             Self::Wayland => "wayland",
+            Self::X11 => "x11",
             Self::Shell => "shell",
             Self::Unprivileged => "unprivileged",
             Self::Network => "network",
