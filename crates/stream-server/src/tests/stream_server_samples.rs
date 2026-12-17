@@ -401,7 +401,7 @@ fn casts_a_ladder_of_versions_each_made_as_the_device_asks_for_it() {
     assert_eq!(server.load().jobs, 1);
     let (video, _) = fetch(&cast.url(), Segments::Fmp4, 1);
     assert_eq!((video.width, video.height), (3840, 2160));
-    assert_eq!(server.load().jobs, 1, "the lighter one's stopped");
+    assert!(server.load().jobs <= 2, "the lighter one's made on with it");
     server.remove(&cast);
 
     let roku = hls(Segments::Ts);
@@ -443,7 +443,8 @@ fn step(times: &[f64]) -> f64 {
 /// rate, to 540p and back, each segment's video and sound go on from
 /// where the one before ends, in whichever version, none missed or shown
 /// twice. A segment of two versions at one rate shows the same frames.
-/// Only the version played has a job making segments.
+/// Only the version played and the one it moved from last have jobs
+/// making segments.
 #[test]
 fn a_device_moving_between_versions_at_each_segment_sees_each_frame_once() {
     let Some(path) = ignored("4K60p.mov") else {
@@ -473,7 +474,7 @@ fn a_device_moving_between_versions_at_each_segment_sees_each_frame_once() {
         }
         let (video, sound) = fetch(url, Segments::Fmp4, segment);
         let sound = sound.expect("sound in the segment");
-        assert!(server.load().jobs <= 1, "{segment} of {version}");
+        assert!(server.load().jobs <= 2, "{segment} of {version}");
         played.push((version, sorted(video.times), sorted(sound.times)));
     }
     for (n, pair) in played.windows(2).enumerate() {
@@ -492,6 +493,6 @@ fn a_device_moving_between_versions_at_each_segment_sees_each_frame_once() {
     }
     let (again, _) = fetch(&versions[2][4], Segments::Fmp4, 6);
     assert_eq!(sorted(again.times), played[6].1, "1080p and the top");
-    assert!(server.load().jobs <= 1);
+    assert!(server.load().jobs <= 2);
     server.remove(&cast);
 }

@@ -1,9 +1,14 @@
 //! A file's HLS segments, made as they are asked for by a job a little
 //! ahead of the device, each cut once where it ends is known.
+//!
+//! A cast's versions of the video are made by one job at a time where the
+//! device moves between them: a job made for the version the device moved
+//! to makes the one it moved from too, past where it moved, from the same
+//! decode, should it come back.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
 use std::time::Instant;
 
@@ -11,10 +16,12 @@ use network::clock::Clock;
 use network::lock;
 
 use super::pipeline::{Pipeline, read_through};
-use super::{AHEAD, Broken, EPSILON, Keys, Media, Out, REACH, Start, WAIT, hand_over, wait_until};
+use super::{
+    AHEAD, Broken, EPSILON, Keys, Media, OVERLAP, Out, REACH, Start, WAIT, hand_over, wait_until,
+};
 use crate::Error;
 use crate::playlist;
-use crate::segments::{Cuts, Domain, Timeline};
+use crate::segments::{Cuts, Domain, Known, Timeline};
 use crate::sync;
 
 /// Segments kept behind the last one asked for, for players that ask twice.
@@ -42,28 +49,22 @@ fn past(timeline: &Timeline, segment: usize, out: &Out, leader: bool) -> bool {
 pub(crate) enum Product {
     Init(Vec<u8>),
     Segment(usize, Vec<u8>),
+    /// The version can't be made with the others a job makes, and why.
+    Failed(Error),
 }
 
-/// Make a file's segments from `from` on, handing each to `deliver`
-/// until it says to stop. Each is cut once where it ends is known, waiting
-/// for a scan to find it.
-fn make_segments(
-    media: &Media,
-    cuts: &Cuts,
-    from: usize,
-    stop: &Arc<AtomicBool>,
-    deliver: &mut dyn FnMut(Product) -> bool,
-) -> Result<(), Error> {
-    let mut known = cuts.known();
-    if !known.reach(from, stop) {
-        return Ok(());
-    }
-    let timeline = &known.timeline;
-    let domain = timeline
-        .keyframes
-        .as_ref()
-        .map_or(Domain::Pts, |(_, domain)| *domain);
-    let start = match (&timeline.keyframes, from) {
+/// A version of the video a job makes: of `media`, from segment `from` on,
+/// each segment handed to `deliver` till it says to stop, or `stop` is set.
+pub(crate) struct Making<'a> {
+    pub media: &'a Media,
+    pub from: usize,
+    pub stop: &'a AtomicBool,
+    pub deliver: &'a mut dyn FnMut(Product) -> bool,
+}
+
+/// Where a job making segments from `from` of `timeline` starts reading.
+fn start_of(timeline: &Timeline, from: usize) -> Start {
+    match (&timeline.keyframes, from) {
         (_, 0) => Start::Beginning,
         (Some((keys, _)), _) if timeline.forced(from) => Start::Cut {
             key: keys[from],
@@ -74,41 +75,117 @@ fn make_segments(
             time: timeline.start(from),
         },
         (None, _) => Start::Time(timeline.start(from)),
+    }
+}
+
+/// Where re-encoded video made from segment `from` of `timeline` gets
+/// keyframes: where each segment after it starts.
+fn keys_from(timeline: &Timeline, from: usize) -> Keys {
+    Keys::At(timeline.starts[from + 1..].to_vec(), 0)
+}
+
+/// What a job has cut of a version: the segment it makes, and the sound
+/// held for the next.
+struct Cutting {
+    segment: usize,
+    held: Vec<Out>,
+}
+
+/// Make a file's segments from `from` on, handing each to `deliver`
+/// until it says to stop: `make_versions` of one version.
+#[cfg(test)]
+fn make_segments(
+    media: &Media,
+    cuts: &Cuts,
+    from: usize,
+    stop: &Arc<AtomicBool>,
+    deliver: &mut dyn FnMut(Product) -> bool,
+) -> Result<(), Error> {
+    let mut making = [Making {
+        media,
+        from,
+        stop,
+        deliver,
+    }];
+    make_versions(cuts, stop, &mut making)
+}
+
+/// Make the segments of each version of `makings` from where it says on,
+/// with one read of the source, each version's video re-encoded from one
+/// decode: the first's from where it starts; one after it from where it
+/// starts, if where that is is known and it can be made with the first,
+/// else not at all, which it's told. Each is cut once where it ends is
+/// known, waiting for a scan to find it. It stops once no version is made,
+/// or `stop` is set.
+fn make_versions(
+    cuts: &Cuts,
+    stop: &Arc<AtomicBool>,
+    makings: &mut [Making<'_>],
+) -> Result<(), Error> {
+    let Some(first) = makings.first() else {
+        return Ok(());
     };
-    let keys = Keys::At(timeline.starts[from + 1..].to_vec(), 0);
-    let mut pipeline = Pipeline::open(media, start, keys, domain, Arc::clone(stop))?;
-    let mut segment = from;
-    let mut held: Vec<Out> = Vec::new();
-    // Where `segment` ends is known: `from`'s above, each after it as
-    // it's cut.
+    let mut known = cuts.known();
+    if !known.reach(first.from, stop) {
+        return Ok(());
+    }
+    let timeline = &known.timeline;
+    let domain = timeline
+        .keyframes
+        .as_ref()
+        .map_or(Domain::Pts, |(_, domain)| *domain);
+    let start = start_of(timeline, first.from);
+    let keys = keys_from(timeline, first.from);
+    let mut pipeline = Pipeline::open(first.media, start, keys, domain, Arc::clone(stop))?;
+    add_others(&mut pipeline, &known, domain, &mut makings[1..]);
+    let mut cutting: Vec<Cutting> = (makings.iter())
+        .map(|making| Cutting {
+            segment: making.from,
+            held: Vec::new(),
+        })
+        .collect();
+    // Where each version's `segment` ends is known: its first's above,
+    // each after it as it's cut.
     let read = read_through(&mut pipeline, stop, Broken::Fails, &mut |pipeline, out| {
+        let version = out.version;
+        if !pipeline.making(version) {
+            return Ok(true);
+        }
+        let making = &mut makings[version];
+        if making.stop.load(Ordering::Relaxed) {
+            pipeline.end(version);
+            return Ok(pipeline.makes());
+        }
+        let Cutting { segment, held } = &mut cutting[version];
         let leader = out.output == 0;
         // At a keyframe, or the frame a segment is cut at between them.
-        let cuts = out.key || known.timeline.forced(segment + 1);
-        if leader && cuts && past(&known.timeline, segment, &out, true) {
-            let bytes = pipeline.muxer.cut()?;
-            let cut = Product::Segment(segment, bytes);
-            if !hand_over(&mut pipeline.muxer, cut, Product::Init, deliver) {
-                return Ok(false);
+        let cuts = out.key || known.timeline.forced(*segment + 1);
+        if leader && cuts && past(&known.timeline, *segment, &out, true) {
+            let bytes = pipeline.muxer(version)?.cut()?;
+            let cut = Product::Segment(*segment, bytes);
+            if !hand_over(pipeline.muxer(version)?, cut, Product::Init, making.deliver) {
+                pipeline.end(version);
+                return Ok(pipeline.makes());
             }
-            segment += 1;
+            *segment += 1;
             // A gap in the media leaves segments with nothing in them.
             loop {
-                if !known.reach(segment, stop) {
+                if !known.reach(*segment, stop) {
                     return Ok(false);
                 }
-                if !past(&known.timeline, segment, &out, true) {
+                if !past(&known.timeline, *segment, &out, true) {
                     break;
                 }
-                if !deliver(Product::Segment(segment, Vec::new())) {
-                    return Ok(false);
+                if !(making.deliver)(Product::Segment(*segment, Vec::new())) {
+                    pipeline.end(version);
+                    return Ok(pipeline.makes());
                 }
-                segment += 1;
+                *segment += 1;
             }
             for follower in held.drain(..) {
                 pipeline.write(follower)?;
             }
-        } else if !leader && past(&known.timeline, segment, &out, false) {
+        } else if !leader && past(&known.timeline, *segment, &out, false) {
             // It starts after this segment; it waits for the leading
             // stream's keyframe to cut it.
             held.push(out);
@@ -120,36 +197,164 @@ fn make_segments(
     if !read {
         return Ok(());
     }
-    for follower in held {
-        pipeline.write(follower)?;
-    }
-    let last = Product::Segment(segment, pipeline.muxer.finish()?);
-    if !hand_over(&mut pipeline.muxer, last, Product::Init, deliver) || !known.all(stop) {
+    finish(&mut pipeline, makings, &mut cutting)?;
+    if !pipeline.makes() || !known.all(stop) {
         return Ok(());
     }
     // The media ended before the segments the timeline has after this.
-    for rest in segment + 1..known.timeline.len() {
-        if !deliver(Product::Segment(rest, Vec::new())) {
-            break;
+    for (version, making) in makings.iter_mut().enumerate() {
+        if !pipeline.making(version) {
+            continue;
+        }
+        for rest in cutting[version].segment + 1..known.timeline.len() {
+            if !(making.deliver)(Product::Segment(rest, Vec::new())) {
+                break;
+            }
         }
     }
     Ok(())
 }
 
-/// What makes a file's segments from one on: `make_segments`.
-type MakeSegments = fn(
-    &Media,
-    &Cuts,
-    usize,
-    &Arc<AtomicBool>,
-    &mut dyn FnMut(Product) -> bool,
-) -> Result<(), Error>;
+/// Add the versions of `makings` after the first to `pipeline`, each from
+/// where it says, if where that is is known: one that can't be made with
+/// the first is told so.
+fn add_others(
+    pipeline: &mut Pipeline,
+    known: &Known<'_>,
+    domain: Domain,
+    makings: &mut [Making<'_>],
+) {
+    for making in makings {
+        let from = making.from;
+        // Not waited for, as the first is made meanwhile.
+        let added = if known.reached(from) {
+            let (start, keys) = (
+                start_of(&known.timeline, from),
+                keys_from(&known.timeline, from),
+            );
+            pipeline.add(making.media, start, keys, domain).map(drop)
+        } else {
+            pipeline.skip();
+            Err(Error::Mux(format!(
+                "where segment {from} ends isn't known yet"
+            )))
+        };
+        if let Err(err) = added {
+            (making.deliver)(Product::Failed(err));
+        }
+    }
+}
+
+/// End the segment each version still made is cut to, with the media, and
+/// hand it over with what's held for it.
+fn finish(
+    pipeline: &mut Pipeline,
+    makings: &mut [Making<'_>],
+    cutting: &mut [Cutting],
+) -> Result<(), Error> {
+    for (version, making) in makings.iter_mut().enumerate() {
+        if !pipeline.making(version) {
+            continue;
+        }
+        let Cutting { segment, held } = &mut cutting[version];
+        for follower in held.drain(..) {
+            pipeline.write(follower)?;
+        }
+        let last = Product::Segment(*segment, pipeline.muxer(version)?.finish()?);
+        if !hand_over(
+            pipeline.muxer(version)?,
+            last,
+            Product::Init,
+            making.deliver,
+        ) {
+            pipeline.end(version);
+        }
+    }
+    Ok(())
+}
+
+/// What makes the versions of a file a job makes: `make_versions`.
+type MakeVersions = fn(&Cuts, &Arc<AtomicBool>, &mut [Making<'_>]) -> Result<(), Error>;
+
+/// What a job makes of one version: how far, and whether it's still
+/// wanted.
+pub(crate) struct Branch {
+    /// Its version no longer wants it, or it's ended.
+    stop: AtomicBool,
+    /// The segment it ends before, where it's made past where the device
+    /// moved from its version to another; `usize::MAX`, none, where the
+    /// device plays it, which the job is kept a few segments ahead of.
+    until: AtomicUsize,
+}
+
+impl Branch {
+    fn played() -> Self {
+        Self::until(usize::MAX)
+    }
+
+    fn until(until: usize) -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            until: AtomicUsize::new(until),
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// The segment it ends before, if it ends before the media does.
+    fn ends_at(&self) -> Option<usize> {
+        Some(self.until.load(Ordering::Relaxed)).filter(|until| *until != usize::MAX)
+    }
+
+    /// End it before segment `until`, if it ends later.
+    fn end_before(&self, until: usize) {
+        self.until.fetch_min(until, Ordering::Relaxed);
+    }
+}
+
+/// A job, and what it makes of each version.
+struct Job {
+    /// Set once it makes no version, which stops it.
+    stop: Arc<AtomicBool>,
+    branches: Mutex<Vec<Arc<Branch>>>,
+}
+
+impl Job {
+    fn new(branch: &Arc<Branch>) -> Arc<Self> {
+        Arc::new(Self {
+            stop: Arc::default(),
+            branches: Mutex::new(vec![Arc::clone(branch)]),
+        })
+    }
+
+    /// Stop making `branch`; and the job, once it makes no other, waking
+    /// it where it waits for `cuts`' scan.
+    fn let_go(&self, branch: &Branch, cuts: &Cuts) {
+        branch.stop.store(true, Ordering::Relaxed);
+        if lock(&self.branches).iter().all(|branch| branch.stopped()) {
+            cuts.stop(&self.stop);
+        }
+    }
+}
+
+/// A version a job of another makes, where the device moved from it.
+struct Rider {
+    vod: Arc<Vod>,
+    id: u64,
+    from: usize,
+    branch: Arc<Branch>,
+}
 
 /// A file's HLS segments, made as they are asked for.
 pub(crate) struct Vod {
     media: Arc<Media>,
     cuts: Arc<Cuts>,
-    make: MakeSegments,
+    make: MakeVersions,
+    /// The cast's other versions, which a job of this one makes too where
+    /// the device moved from them.
+    others: OnceLock<Vec<Weak<Vod>>>,
     /// `BUDGET`, but in tests.
     budget: usize,
     /// The media playlist and the subtitles', made once they list every
@@ -182,6 +387,9 @@ struct VodState {
     /// Whether the device plays another version, the job kept till no
     /// request waits on it.
     resting: bool,
+    /// Where the device moved from it to another version, and the segment
+    /// it's made till for it, by the next job of another version.
+    overlap: Option<(usize, usize)>,
     /// How many times a request has waited, for the tests to see.
     #[cfg(test)]
     waits: usize,
@@ -193,15 +401,49 @@ struct Running {
     #[cfg(test)]
     from: usize,
     next: usize,
-    stop: Arc<AtomicBool>,
+    branch: Arc<Branch>,
+    job: Arc<Job>,
+}
+
+impl Running {
+    /// Whether it makes `segment` next or a little after.
+    fn makes(&self, segment: usize) -> bool {
+        self.next <= segment && segment <= self.next + REACH
+    }
 }
 
 impl Vod {
     pub fn new(media: Arc<Media>, cuts: Arc<Cuts>) -> Arc<Self> {
-        Self::made_by(media, cuts, make_segments)
+        Self::made_by(media, cuts, make_versions)
     }
 
-    fn made_by(media: Arc<Media>, cuts: Arc<Cuts>, make: MakeSegments) -> Arc<Self> {
+    /// A cast's versions of the video, of each of `media`, cut as `cuts`
+    /// says: each made with the others where the device moves between
+    /// them.
+    pub fn versions(
+        media: impl IntoIterator<Item = Arc<Media>>,
+        cuts: &Arc<Cuts>,
+    ) -> Vec<Arc<Self>> {
+        let versions: Vec<Arc<Self>> = (media.into_iter())
+            .map(|media| Self::new(media, Arc::clone(cuts)))
+            .collect();
+        Self::group(&versions);
+        versions
+    }
+
+    /// Have each of `versions`, a cast's, made with the others where the
+    /// device moves between them.
+    fn group(versions: &[Arc<Self>]) {
+        for (number, vod) in versions.iter().enumerate() {
+            let others = (versions.iter().enumerate())
+                .filter(|(other, _)| *other != number)
+                .map(|(_, other)| Arc::downgrade(other))
+                .collect();
+            vod.others.set(others).ok();
+        }
+    }
+
+    fn made_by(media: Arc<Media>, cuts: Arc<Cuts>, make: MakeVersions) -> Arc<Self> {
         Self::made_within(media, cuts, make, BUDGET)
     }
 
@@ -209,7 +451,7 @@ impl Vod {
     fn made_within(
         media: Arc<Media>,
         cuts: Arc<Cuts>,
-        make: MakeSegments,
+        make: MakeVersions,
         budget: usize,
     ) -> Arc<Self> {
         Self::timed_within(media, cuts, make, budget, Clock::system())
@@ -219,7 +461,7 @@ impl Vod {
     fn timed_within(
         media: Arc<Media>,
         cuts: Arc<Cuts>,
-        make: MakeSegments,
+        make: MakeVersions,
         budget: usize,
         clock: Clock,
     ) -> Arc<Self> {
@@ -227,6 +469,7 @@ impl Vod {
             media,
             cuts,
             make,
+            others: OnceLock::new(),
             budget,
             playlist: OnceLock::new(),
             subtitles: OnceLock::new(),
@@ -329,13 +572,21 @@ impl Vod {
     }
 
     /// What `ask` answers, a request waiting on this version as it does:
-    /// a device asking for it plays it. Once none waits, a version the
-    /// device moved from while one did has its job stopped.
+    /// a device asking for it plays it, its job kept ahead of it, however
+    /// far it was to make it. Once none waits, a version the device moved
+    /// from while one did has its job stopped.
     fn asked<T>(&self, ask: impl FnOnce() -> T) -> T {
         {
             let mut state = lock(&self.state);
             state.asking += 1;
             state.resting = false;
+            state.overlap = None;
+            if let Some(job) = &state.job
+                && job.branch.ends_at().is_some()
+            {
+                job.branch.until.store(usize::MAX, Ordering::Relaxed);
+                self.changed.notify_all();
+            }
         }
         let answer = ask();
         let mut state = lock(&self.state);
@@ -363,10 +614,7 @@ impl Vod {
             }
             // Not one the job made already, which isn't kept or it'd be
             // had: the job doesn't make it again.
-            let coming = state
-                .job
-                .as_ref()
-                .is_some_and(|job| job.next <= segment && segment <= job.next + REACH);
+            let coming = state.job.as_ref().is_some_and(|job| job.makes(segment));
             if !coming {
                 if let Some(err) = failed(&state, mine) {
                     return Err(err);
@@ -402,13 +650,22 @@ impl Vod {
         }
     }
 
-    /// Stop making segments, as the device plays another version: a
-    /// request makes them again. A request still waiting is answered
-    /// first, by the job it waits on: a device moving between versions as
-    /// fast as its network changes may still want it, and takes a failed
-    /// one as a version it can't play.
+    /// Whether `segment` is made, or its job makes it next or a little
+    /// after: asking for it starts no job.
+    pub fn carries(&self, segment: usize) -> bool {
+        let state = lock(&self.state);
+        state.segments.contains_key(&segment)
+            || state.job.as_ref().is_some_and(|job| job.makes(segment))
+    }
+
+    /// Stop making segments, as the device plays another version, and
+    /// isn't the one it moved from last: a request makes them again. A
+    /// request still waiting is answered first, by the job it waits on: a
+    /// device moving between versions as fast as its network changes may
+    /// still want it, and takes a failed one as a version it can't play.
     pub fn rest(&self) {
         let mut state = lock(&self.state);
+        state.overlap = None;
         if state.asking > 0 {
             state.resting = true;
         } else {
@@ -416,12 +673,76 @@ impl Vod {
         }
     }
 
+    /// The device moved from this version to another, which it plays from
+    /// `segment`: this one is made till `OVERLAP` segments past it, should
+    /// it come back. Its job makes them, where it goes on, as `keep` says
+    /// the other's does, or a request waits on it; else the next job of
+    /// the other does, from the same decode, and its own stops.
+    pub fn moved_from(&self, segment: usize, keep: bool) {
+        let mut state = lock(&self.state);
+        let until = segment + OVERLAP;
+        match &state.job {
+            Some(job) if keep || state.asking > 0 => {
+                job.branch.end_before(until);
+                state.resting = false;
+                self.changed.notify_all();
+            }
+            _ => {
+                self.stop(&mut state);
+                state.overlap = Some((segment, until));
+            }
+        }
+    }
+
     /// Stop its job, if one runs.
     fn stop(&self, state: &mut VodState) {
         if let Some(job) = state.job.take() {
-            self.cuts.stop(&job.stop);
+            job.job.let_go(&job.branch, &self.cuts);
             self.changed.notify_all();
         }
+    }
+
+    /// Have `job`, which makes another version from segment `from`, make
+    /// this one too, where the device moved from it to that one: from the
+    /// first segment past where it moved, and from `from`, that isn't
+    /// made, till its overlap ends. Its job, should it have one, makes
+    /// it; else, none does once the overlap's over.
+    fn board(self: &Arc<Self>, from: usize, job: &Arc<Job>) -> Option<Rider> {
+        let mut state = lock(&self.state);
+        let (moved, until) = state.overlap.take()?;
+        if state.closed || state.job.is_some() {
+            return None;
+        }
+        // Not where it moved, which the version moved to has first.
+        let mut first = from.max(moved + 1);
+        while first < until && state.segments.contains_key(&first) {
+            first += 1;
+        }
+        if first >= until {
+            return None;
+        }
+        state.jobs += 1;
+        let id = state.jobs;
+        let branch = Arc::new(Branch::until(until));
+        lock(&job.branches).push(Arc::clone(&branch));
+        state.job = Some(Running {
+            id,
+            #[cfg(test)]
+            from: first,
+            next: first,
+            branch: Arc::clone(&branch),
+            job: Arc::clone(job),
+        });
+        self.changed.notify_all();
+        log::debug!(
+            "segments {first} to {until} of a version the device moved from are made with the one it plays"
+        );
+        Some(Rider {
+            vod: Arc::clone(self),
+            id,
+            from: first,
+            branch,
+        })
     }
 
     /// Stop making segments, for good.
@@ -438,6 +759,23 @@ impl Vod {
     #[cfg(test)]
     pub(crate) fn waits(&self) -> usize {
         lock(&self.state).waits
+    }
+
+    /// Whether a job makes any of its segments from `segment` on.
+    #[cfg(test)]
+    pub(crate) fn makes_past(&self, segment: usize) -> bool {
+        let state = lock(&self.state);
+        (state.job.as_ref())
+            .is_some_and(|job| job.branch.ends_at().is_none_or(|until| until > segment))
+    }
+
+    /// Once no job makes its segments.
+    #[cfg(test)]
+    pub(crate) fn idle(&self) {
+        let mut state = lock(&self.state);
+        while state.job.is_some() {
+            state = sync::wait(&self.changed, state);
+        }
     }
 
     #[cfg_attr(not(test), expect(unused_mut))]
@@ -459,25 +797,29 @@ impl Vod {
         )
     }
 
-    /// Start a job making segments from `from`, stopping the one before.
+    /// Start a job making segments from `from`, stopping the one before;
+    /// with it, the versions the device moved from.
     fn start(self: &Arc<Self>, state: &mut VodState, from: usize) -> u64 {
         if let Some(job) = state.job.take() {
-            self.cuts.stop(&job.stop);
+            job.job.let_go(&job.branch, &self.cuts);
         }
+        state.overlap = None;
         state.jobs += 1;
         let id = state.jobs;
-        let stop = Arc::new(AtomicBool::new(false));
+        let branch = Arc::new(Branch::played());
+        let job = Job::new(&branch);
         state.job = Some(Running {
             id,
             #[cfg(test)]
             from,
             next: from,
-            stop: Arc::clone(&stop),
+            branch: Arc::clone(&branch),
+            job: Arc::clone(&job),
         });
         let vod = Arc::clone(self);
         let spawned = thread::Builder::new()
             .name("stream-server segments".into())
-            .spawn(move || vod.run(id, from, &stop));
+            .spawn(move || vod.run(id, from, &branch, &job));
         if let Err(err) = spawned {
             state.job = None;
             state.failure = Some((id, format!("can't start making segments: {err}")));
@@ -486,35 +828,79 @@ impl Vod {
         id
     }
 
-    fn run(&self, id: u64, from: usize, stop: &Arc<AtomicBool>) {
+    /// Make segments from `from` with job `id`, and those of the versions
+    /// the device moved from that board it.
+    fn run(self: &Arc<Self>, id: u64, from: usize, branch: &Arc<Branch>, job: &Arc<Job>) {
+        let others = self.others.get().into_iter().flatten();
+        let riders: Vec<Rider> = (others.filter_map(Weak::upgrade))
+            .filter_map(|other| other.board(from, job))
+            .collect();
         let result = sync::unwound("making segments", || {
-            (self.make)(&self.media, &self.cuts, from, stop, &mut |product| {
-                self.store(id, stop, product)
-            })
+            let mut first = |product: Product| self.store(id, branch, product);
+            let mut delivers: Vec<_> = (riders.iter())
+                .map(|rider| {
+                    move |product: Product| rider.vod.store(rider.id, &rider.branch, product)
+                })
+                .collect();
+            let mut makings = vec![Making {
+                media: &self.media,
+                from,
+                stop: &branch.stop,
+                deliver: &mut first,
+            }];
+            for (rider, deliver) in riders.iter().zip(&mut delivers) {
+                makings.push(Making {
+                    media: &rider.vod.media,
+                    from: rider.from,
+                    stop: &rider.branch.stop,
+                    deliver,
+                });
+            }
+            (self.make)(&self.cuts, &job.stop, &mut makings)
         });
-        let mut state = lock(&self.state);
-        if let Err(err) = result
-            && !stop.load(Ordering::Relaxed)
-        {
-            log::warn!("making segments from {from} failed: {err}");
-            state.failure = Some((id, err.to_string()));
+        let failed = result.err().map(|err| err.to_string());
+        self.ended(id, from, branch, failed.clone());
+        for rider in &riders {
+            (rider.vod).ended(rider.id, rider.from, &rider.branch, failed.clone());
         }
+    }
+
+    /// Job `id`'s `branch`, from `from`, no longer makes segments; where
+    /// it failed, why, unless it was told to stop.
+    fn ended(&self, id: u64, from: usize, branch: &Branch, failed: Option<String>) {
+        let mut state = lock(&self.state);
+        if let Some(why) = failed
+            && !branch.stopped()
+        {
+            log::warn!("making segments from {from} failed: {why}");
+            state.failure = Some((id, why));
+        }
+        branch.stop.store(true, Ordering::Relaxed);
         if state.job.as_ref().is_some_and(|job| job.id == id) {
             state.job = None;
         }
         self.changed.notify_all();
     }
 
-    /// Keep what a job made; then, with a segment, wait while the job is
-    /// far enough ahead. False when the job is to stop.
-    fn store(&self, id: u64, stop: &AtomicBool, product: Product) -> bool {
+    /// Keep what job `id`'s `branch` made; then, with a segment, wait while
+    /// the job is far enough ahead, where the device plays it, or end it
+    /// at its last. False when the branch is to stop.
+    fn store(&self, id: u64, branch: &Branch, product: Product) -> bool {
         let mut state = lock(&self.state);
-        if stop.load(Ordering::Relaxed) || state.closed {
+        if branch.stopped() || state.closed {
             return false;
         }
         match product {
             Product::Init(bytes) => {
                 state.init.get_or_insert_with(|| Arc::new(bytes));
+            }
+            Product::Failed(err) => {
+                log::debug!("a version isn't made with the one the device plays: {err}");
+                state.failure = Some((id, err.to_string()));
+                branch.stop.store(true, Ordering::Relaxed);
+                if state.job.as_ref().is_some_and(|job| job.id == id) {
+                    state.job = None;
+                }
             }
             Product::Segment(segment, bytes) => {
                 state.segments.insert(segment, Arc::new(bytes));
@@ -522,22 +908,34 @@ impl Vod {
                     job.next = segment + 1;
                 }
                 let low = state.wanted.saturating_sub(BEHIND);
-                let high = state.wanted + AHEAD + REACH + 1;
+                let ahead = state.wanted + AHEAD + REACH + 1;
+                let high = branch.ends_at().map_or(ahead, |until| ahead.max(until - 1));
                 state
                     .segments
                     .retain(|kept, _| (low..=high).contains(kept) || *kept == segment);
                 self.within_budget(&mut state, segment);
                 self.changed.notify_all();
-                while !stop.load(Ordering::Relaxed)
-                    && !state.closed
-                    && segment + 1 > state.wanted + AHEAD
-                {
-                    state = sync::wait(&self.changed, state);
+                loop {
+                    if branch.stopped() || state.closed {
+                        break;
+                    }
+                    match branch.ends_at() {
+                        Some(until) if segment + 1 >= until => {
+                            branch.stop.store(true, Ordering::Relaxed);
+                            if state.job.as_ref().is_some_and(|job| job.id == id) {
+                                state.job = None;
+                            }
+                            break;
+                        }
+                        Some(_) => break,
+                        None if segment < state.wanted + AHEAD => break,
+                        None => state = sync::wait(&self.changed, state),
+                    }
                 }
             }
         }
         self.changed.notify_all();
-        !stop.load(Ordering::Relaxed) && !state.closed
+        !branch.stopped() && !state.closed
     }
 }
 

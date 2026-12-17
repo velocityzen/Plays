@@ -11,6 +11,7 @@ fn packet(output: usize, dts: i64, duration: i64) -> Out {
         time: 0.0,
         key: false,
         mark: None,
+        version: 0,
     }
 }
 

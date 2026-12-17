@@ -356,9 +356,9 @@ fn cut_live(
             }
             let segment = LiveProduct::Segment {
                 duration: long.max(0.0),
-                bytes: pipeline.muxer.cut()?,
+                bytes: pipeline.muxer(0)?.cut()?,
             };
-            if !hand_over(&mut pipeline.muxer, segment, LiveProduct::Init, deliver) {
+            if !hand_over(pipeline.muxer(0)?, segment, LiveProduct::Init, deliver) {
                 return Ok(false);
             }
             start = Some(out.time);
@@ -381,10 +381,10 @@ fn cut_live(
     for follower in held {
         pipeline.write(follower)?;
     }
-    let bytes = pipeline.muxer.finish()?;
+    let bytes = pipeline.muxer(0)?.finish()?;
     let duration = start.map_or(0.0, |begun| (latest - begun).max(0.0));
     let last = LiveProduct::Segment { duration, bytes };
-    hand_over(&mut pipeline.muxer, last, LiveProduct::Init, deliver);
+    hand_over(pipeline.muxer(0)?, last, LiveProduct::Init, deliver);
     Ok(())
 }
 

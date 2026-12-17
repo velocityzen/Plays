@@ -1,5 +1,6 @@
 //! What's done to each track's packets, set up as the plan says: copying
 //! them, or decoding them and encoding them again with subtitles drawn in.
+//! A job's video is decoded once for each version it re-encodes.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -11,7 +12,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg::{Rational, codec, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::Tags;
-use filters::Filter;
+use filters::{Filter, Filters};
 use network::lock;
 use subtitles::YCbCr;
 
@@ -48,8 +49,11 @@ pub(super) enum Work {
     },
 }
 
-/// Video decoded and encoded again, with what's drawn into it.
-pub(super) struct VideoWork {
+/// The video decoded, once for each version a job re-encodes it in.
+pub(super) struct Decode {
+    /// Its stream's index.
+    pub(super) input: usize,
+    pub(super) time_base: f64,
     /// Its decoder, decoding on a thread of its own while the frames it
     /// decoded are encoded.
     pub(super) decoding: Decoding,
@@ -58,30 +62,17 @@ pub(super) struct VideoWork {
     /// What's done to its frames first, where anything is: their times
     /// given in the stream's time base.
     pub(super) filter: Option<Box<Filter>>,
-    /// Whether it's encoded a frame each field, its encoder's time base
+    /// Whether it's encoded a frame each field, its encoders' time base
     /// half the stream's for the fields between its frames.
     pub(super) by_field: bool,
-    pub(super) encoder: Box<VideoEncoder>,
-    pub(super) keys: Keys,
-    pub(super) from: f64,
-    pub(super) first: bool,
-    pub(super) last: Option<i64>,
-    /// Bitmap subtitles drawn in.
-    pub(super) overlay: Option<Box<Overlay>>,
-    /// Frames decoded, with when they show, that wait for the source to be
-    /// read past them, where the bitmap subtitles drawn in are its own.
-    pub(super) held: VecDeque<(frame::Video, f64)>,
-    /// Text subtitles drawn in.
-    pub(super) text: Option<Box<TextOverlay>>,
-    /// What's done to the picture.
-    pub(super) adjustments: Option<Adjustments>,
-    /// Where the picture goes in each frame, black around it.
-    pub(super) fitted: Option<[u32; 4]>,
     /// Dolby Vision's enhancement layer, decoded beside it and composed
     /// with it.
     pub(super) composed: Option<Box<Composed>>,
-    /// Which frames are encoded, where its frame rate is halved.
-    pub(super) kept: Option<Box<Kept>>,
+    /// The earliest any version is re-encoded from, in seconds.
+    pub(super) from: f64,
+    /// Frames decoded, with when they show, that wait for the source to be
+    /// read past them, where the bitmap subtitles drawn in are its own.
+    pub(super) held: VecDeque<(frame::Video, f64)>,
     /// Where it's cut where a copy of it is, at when MP4's keyframes are
     /// decoded: each packet sent to be decoded whose frame hasn't come
     /// out, by when it shows, and when it's decoded, in the stream's
@@ -89,6 +80,38 @@ pub(super) struct VideoWork {
     /// in the copy, which has the frames decoded after a keyframe that
     /// show before it in that keyframe's segment.
     pub(super) sent: Option<BTreeMap<i64, i64>>,
+    /// What's done to its frames, and whether its layers are composed,
+    /// which a version decoded with it asks too.
+    filters: Filters,
+    composes: bool,
+}
+
+impl Decode {
+    /// Whether it decodes the video of `media` as it asks: done to as it
+    /// is, its layers composed as they are.
+    fn serves(&self, media: &Media, stream: usize, composed: bool) -> bool {
+        self.input == stream && self.filters == media.plan.filters && self.composes == composed
+    }
+}
+
+/// Video encoded again, of one version, from frames decoded for each:
+/// what's drawn into it.
+pub(super) struct VideoWork {
+    pub(super) encoder: Box<VideoEncoder>,
+    pub(super) keys: Keys,
+    pub(super) from: f64,
+    pub(super) first: bool,
+    pub(super) last: Option<i64>,
+    /// Bitmap subtitles drawn in.
+    pub(super) overlay: Option<Box<Overlay>>,
+    /// Text subtitles drawn in.
+    pub(super) text: Option<Box<TextOverlay>>,
+    /// What's done to the picture.
+    pub(super) adjustments: Option<Adjustments>,
+    /// Where the picture goes in each frame, black around it.
+    pub(super) fitted: Option<[u32; 4]>,
+    /// Which frames are encoded, where its frame rate is halved.
+    pub(super) kept: Option<Box<Kept>>,
 }
 
 /// The frames kept of video whose frame rate is halved: of each time a
@@ -126,15 +149,16 @@ impl Kept {
 }
 
 /// The video track's work and output stream, and its stream's index and
-/// time base: copied from `from_key`, or re-encoded from `from_time`.
+/// time base: copied from `from_key`, or re-encoded from `from_time`, its
+/// frames from `decode`, opened for it if it isn't. A version whose video
+/// is decoded otherwise than `decode` does can't be made with it.
 pub(super) fn video_work(
     media: &Media,
     input: &Input,
     plan: &VideoPlan,
-    from_key: Option<Mark>,
-    from_time: f64,
-    keys: Keys,
-    domain: Domain,
+    (from_key, from_time): (Option<Mark>, f64),
+    (keys, domain): (Keys, Domain),
+    decode: &mut Option<Decode>,
 ) -> Result<(usize, Rational, Work, OutStream), Error> {
     let global_header = media.plan.format() == Format::Fmp4;
     let (stream_index, parameters, time_base, frame_rate) = stream_details(input, plan)?;
@@ -165,20 +189,21 @@ pub(super) fn video_work(
             halved,
             ..
         } => {
-            let composed = composed
-                .then(|| Composed::of(input, stream_index, frame_rate))
-                .flatten();
-            // Frames to compose are copied from the GPU as they're decoded.
-            let in_memory = composed.is_some();
-            let (decoding, stopped) =
-                open_video_decoder(media, &parameters, time_base, frame_rate, in_memory)?;
-            let filters = media.plan.filters;
-            let by_field = filters.deinterlace;
-            let filter = filters
-                .any()
-                .then(|| Box::new(Filter::new(filters, frame_ticks(frame_rate, time_base))));
-            let (time_base, frame_rate, kept) =
-                encoded_rate(time_base, frame_rate, by_field, *halved, media.info.start);
+            let decode = shared_decode(
+                decode,
+                media,
+                input,
+                (stream_index, &parameters, time_base, frame_rate),
+                (*composed, from_time),
+                domain,
+            )?;
+            let (time_base, frame_rate, kept) = encoded_rate(
+                time_base,
+                frame_rate,
+                decode.by_field,
+                *halved,
+                media.info.start,
+            );
             let info = media.info.video(*stream);
             let reshapes = info.is_some_and(|video| video.ipt);
             let colors = kept_colors(Colors::of(&parameters), *ten_bit, *hdr, reshapes);
@@ -211,29 +236,89 @@ pub(super) fn video_work(
             };
             (
                 Work::Video(Box::new(VideoWork {
-                    decoding,
-                    stopped,
-                    filter,
-                    by_field,
                     encoder: Box::new(encoder),
                     keys,
                     from: from_time,
                     first: true,
                     last: None,
                     overlay: overlay.map(Box::new),
-                    held: VecDeque::new(),
                     text: text.map(Box::new),
                     adjustments: media.plan.adjustments,
                     fitted: *fitted,
-                    composed: composed.map(Box::new),
                     kept,
-                    sent: (domain == Domain::Dts).then(BTreeMap::new),
                 })),
                 out,
             )
         }
     };
     Ok((stream_index, time_base, work, out))
+}
+
+/// The decoding of `input`'s video stream, of its `parameters`, `time_base`
+/// and `frame_rate`, done to as `media` says, its layers `composed` where
+/// it says so, from `from` seconds, for re-encoded video cut in `domain`.
+/// `decode`, where it decodes the video of `media` as it asks; opened, as
+/// `open_decode` does from `from`, where there's none. A version added to
+/// a job starts no earlier than its first, so the decode starts there.
+fn shared_decode<'a>(
+    decode: &'a mut Option<Decode>,
+    media: &Media,
+    input: &Input,
+    stream: (usize, &codec::Parameters, Rational, Option<Rational>),
+    (composed, from): (bool, f64),
+    domain: Domain,
+) -> Result<&'a mut Decode, Error> {
+    let shared = match decode.take() {
+        Some(open) if !open.serves(media, stream.0, composed) => {
+            *decode = Some(open);
+            return Err(Error::Source(
+                "its video is decoded otherwise than the job's".into(),
+            ));
+        }
+        Some(open) => open,
+        None => open_decode(media, input, stream, (composed, from), domain)?,
+    };
+    Ok(decode.insert(shared))
+}
+
+fn open_decode(
+    media: &Media,
+    input: &Input,
+    (stream, parameters, time_base, frame_rate): (
+        usize,
+        &codec::Parameters,
+        Rational,
+        Option<Rational>,
+    ),
+    (composed, from): (bool, f64),
+    domain: Domain,
+) -> Result<Decode, Error> {
+    let composes = composed;
+    let composed = composed
+        .then(|| Composed::of(input, stream, frame_rate))
+        .flatten();
+    // Frames to compose are copied from the GPU as they're decoded.
+    let in_memory = composed.is_some();
+    let (decoding, stopped) =
+        open_video_decoder(media, parameters, time_base, frame_rate, in_memory)?;
+    let filters = media.plan.filters;
+    let filter = filters
+        .any()
+        .then(|| Box::new(Filter::new(filters, frame_ticks(frame_rate, time_base))));
+    Ok(Decode {
+        input: stream,
+        time_base: f64::from(time_base),
+        decoding,
+        stopped,
+        filter,
+        by_field: filters.deinterlace,
+        composed: composed.map(Box::new),
+        from,
+        held: VecDeque::new(),
+        sent: (domain == Domain::Dts).then(BTreeMap::new),
+        filters,
+        composes,
+    })
 }
 
 /// The parameters of video copied, with the parameter sets `media` found

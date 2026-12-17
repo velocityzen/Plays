@@ -454,6 +454,14 @@ impl Cuts {
         }
     }
 
+    /// Once no job waits for more of them, however long that takes.
+    pub(crate) fn none_waiting(&self) {
+        let mut found = lock(&self.found);
+        while !found.waiting.is_empty() {
+            found = sync::wait(&self.changed, found);
+        }
+    }
+
     /// Wait till a job given `stop` is stopped, as a job waiting for the
     /// scan is woken by it.
     pub(crate) fn wait_stopped(&self, stop: &AtomicBool) {
@@ -484,6 +492,13 @@ impl Known<'_> {
     /// stopped first, by `Cuts::stop` with `stop`.
     pub fn reach(&mut self, segment: usize, stop: &AtomicBool) -> bool {
         self.until(stop, |known| known.timeline.len() > segment + 1)
+    }
+
+    /// Whether where segment `segment` ends is known now, as `reach` says,
+    /// and it's one of the media's.
+    pub fn reached(&self, segment: usize) -> bool {
+        let count = self.timeline.len();
+        count > segment + 1 || (self.done && count > segment)
     }
 
     /// Whether all are found, waiting for them: false if stopped first, by
@@ -527,6 +542,7 @@ impl Known<'_> {
             #[cfg(test)]
             if let Some(at) = found.waiting.iter().position(|&n| n == known) {
                 found.waiting.swap_remove(at);
+                cuts.changed.notify_all();
             }
         }
         let now = &found.timeline;

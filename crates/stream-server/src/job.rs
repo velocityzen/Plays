@@ -48,6 +48,10 @@ const AHEAD: usize = 3;
 const REACH: usize = 2;
 /// How long a request waits for what it asks for.
 const WAIT: Duration = Duration::from_secs(60);
+/// Segments past where the device moves from one version of the video to
+/// another that the one it moved from is still made for, should it come
+/// back: of 6 s segments, 30 s, about what a player keeps ahead.
+pub(crate) const OVERLAP: usize = 5;
 
 /// What a cast's jobs make.
 pub(crate) struct Media {
@@ -102,6 +106,8 @@ struct Out {
     /// For copied video's keyframes, its timestamp in the stream's time base
     /// and the timeline's domain, to match against segment starts exactly.
     mark: Option<i64>,
+    /// The version of the video it's of, as the pipeline numbers them.
+    version: usize,
 }
 
 /// Where a job starts reading.

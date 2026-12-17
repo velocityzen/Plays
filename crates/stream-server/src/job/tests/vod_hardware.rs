@@ -216,3 +216,140 @@ fn shows_as_copied(path: PathBuf, segment: f64, profile: &Profile) {
     assert_eq!(whole[&1], copy[&1], "{name}");
     assert_eq!(after[&1], copy[&1], "{name}");
 }
+
+/// `media` made as `plan` says: another version of it. Its subtitles are
+/// bitmaps, which have no text drawn in.
+fn as_planned(media: &Media, plan: Plan) -> Media {
+    assert!(media.text.is_none());
+    Media {
+        source: media.source.clone(),
+        info: media.info.clone(),
+        kind: plan.segments(),
+        plan,
+        segment: media.segment,
+        subtitle_delay: media.subtitle_delay,
+        subtitle_speed: media.subtitle_speed,
+        hvcc: media.hvcc.clone(),
+        text: None,
+        subtitle_style: SubtitleStyle::default(),
+        decoders: media.decoders,
+    }
+}
+
+/// When the frames each of `made`'s segments, MPEG-TS, show, in
+/// milliseconds: none, in one past where the media ends.
+fn frames_of(made: &BTreeMap<usize, Vec<u8>>) -> BTreeMap<usize, Vec<i64>> {
+    (made.iter())
+        .filter(|(_, bytes)| !bytes.is_empty())
+        .map(|(segment, bytes)| {
+            let mut times: Vec<i64> = (crate::job::tests::video_in(bytes).iter())
+                .map(|(time, _, _)| (time * 1000.0).round() as i64)
+                .collect();
+            times.sort_unstable();
+            (*segment, times)
+        })
+        .collect()
+}
+
+/// What a job made of a version: its segments, and why it wasn't made,
+/// where it wasn't.
+type Made = (BTreeMap<usize, Vec<u8>>, Option<Error>);
+
+/// What one job makes of the versions `media` has from where `from`
+/// says.
+fn made_by_one_job(media: &[&Media], from: &[usize], cuts: &Cuts) -> Vec<Made> {
+    let mut made: Vec<_> = media.iter().map(|_| (BTreeMap::new(), None)).collect();
+    let stops: Vec<AtomicBool> = media.iter().map(|_| AtomicBool::new(false)).collect();
+    let mut delivers: Vec<_> = (made.iter_mut())
+        .map(|(segments, failed)| {
+            move |product| match product {
+                Product::Segment(segment, bytes) => {
+                    segments.insert(segment, bytes);
+                    true
+                }
+                Product::Failed(err) => {
+                    *failed = Some(err);
+                    false
+                }
+                Product::Init(_) => true,
+            }
+        })
+        .collect();
+    let mut makings: Vec<Making<'_>> = (media.iter().zip(from).zip(&stops).zip(&mut delivers))
+        .map(|(((media, from), stop), deliver)| Making {
+            media,
+            from: *from,
+            stop,
+            deliver,
+        })
+        .collect();
+    make_versions(cuts, &Arc::default(), &mut makings).unwrap();
+    drop(makings);
+    drop(delivers);
+    made
+}
+
+/// Two versions of video re-encoded, its subtitles drawn into each, one
+/// smaller, made by one job, the smaller from a later segment as a version
+/// the device moved from is: the source is decoded once, with one decoder
+/// of the pool where the GPU decodes it, and each version shows in each
+/// segment the frames a job of its own does.
+#[test]
+fn versions_one_job_makes_share_its_decode_and_show_what_their_own_jobs_do() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let pool = pool(Policy::NONE);
+    let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), pool);
+    let count = cuts.known().timeline.len();
+    assert!(count >= 3, "{count}");
+    let mut plan = media.plan.clone();
+    if let Some(VideoPlan::Encode { width, height, .. }) = &mut plan.video {
+        (*width, *height) = ((*width / 2) & !1, (*height / 2) & !1);
+    }
+    let smaller = as_planned(&media, plan);
+    let both = made_by_one_job(&[&media, &smaller], &[0, 1], &cuts);
+    let opened = pool.stats().opened;
+    for (made, failed) in &both {
+        assert!(failed.is_none(), "{failed:?}");
+        assert!(!made.is_empty());
+    }
+    assert_eq!(
+        both[0].0.keys().copied().collect::<Vec<_>>(),
+        (0..count).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        both[1].0.keys().copied().collect::<Vec<_>>(),
+        (1..count).collect::<Vec<_>>()
+    );
+    let alone = |media: &Media, from: usize| made_by_one_job(&[media], &[from], &cuts).remove(0).0;
+    assert_eq!(frames_of(&both[0].0), frames_of(&alone(&media, 0)));
+    assert_eq!(frames_of(&both[1].0), frames_of(&alone(&smaller, 1)));
+    if opened == 0 {
+        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        return;
+    }
+    assert_eq!(opened, 1, "one decode for both");
+}
+
+/// A version whose video is decoded otherwise than the one a job makes
+/// first, as one deinterlaced, isn't made with it, and is told so; the
+/// first is made all the same.
+#[test]
+fn a_version_decoded_otherwise_is_not_made_with_another() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), decoders::pool::keeping_none());
+    let mut plan = media.plan.clone();
+    plan.filters.deinterlace = !plan.filters.deinterlace;
+    let deinterlaced = as_planned(&media, plan);
+    let both = made_by_one_job(&[&media, &deinterlaced], &[0, 1], &cuts);
+    let (made, failed) = &both[1];
+    assert!(made.is_empty());
+    let failed = failed.as_ref().expect("told it isn't made");
+    assert!(failed.to_string().contains("decoded otherwise"), "{failed}");
+    assert!(both[0].1.is_none());
+    let count = cuts.known().timeline.len();
+    assert_eq!(both[0].0.len(), count, "the first made all the same");
+}

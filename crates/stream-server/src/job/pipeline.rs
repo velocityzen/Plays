@@ -1,5 +1,7 @@
 //! Reading the source from where a job starts, turning each track's
-//! packets into output packets and writing them through a muxer.
+//! packets into output packets and writing them through a muxer: of each
+//! version of the video a job makes, the video decoded once for those
+//! that re-encode it.
 
 mod composed;
 mod work;
@@ -27,7 +29,7 @@ use crate::media::{self, StreamKind};
 use crate::mux::Muxer;
 use crate::segments::{Domain, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
-use work::{PACKETS_AHEAD, Stopped, VideoWork, Work, audio_work, video_work};
+use work::{Decode, PACKETS_AHEAD, Stopped, VideoWork, Work, audio_work, video_work};
 
 /// Reads that fail partway, for the tests: a source's location, and how
 /// many packets the next job reading it gets before its reads fail as a
@@ -44,15 +46,46 @@ struct Track {
     work: Work,
 }
 
-/// Reading a source and turning its packets into output packets, written
-/// through a muxer.
-pub(super) struct Pipeline {
-    input: Input,
-    pub(super) muxer: Muxer,
+/// What a job makes of one version of the video: its tracks, written
+/// through its muxer.
+struct Version {
+    muxer: Muxer,
     tracks: Vec<Track>,
     lengths: Lengths,
     /// Each output stream's latest time, for packets that have none.
     times: Vec<f64>,
+}
+
+impl Version {
+    /// Pass on what its tracks `made`, each with its output stream, as
+    /// version `version`'s.
+    fn pass(&mut self, version: usize, made: Vec<(usize, Made)>, outs: &mut Vec<Out>) {
+        for (output, (time, key, mark, packet)) in made {
+            let time = time.unwrap_or(self.times[output]);
+            self.times[output] = time;
+            let out = Out {
+                packet,
+                output,
+                time,
+                key,
+                mark,
+                version,
+            };
+            outs.extend(self.lengths.pass(out));
+        }
+    }
+}
+
+/// Reading a source and turning its packets into output packets of each
+/// version made, written through each one's muxer. The video is decoded
+/// once for every version that re-encodes it.
+pub(super) struct Pipeline {
+    input: Input,
+    /// The video decoded, where a version re-encodes it.
+    decode: Option<Decode>,
+    /// Each version made, in the order they were added; `None` once
+    /// ended.
+    versions: Vec<Option<Version>>,
     /// Seconds subtitles drawn in show after their times, and what their
     /// times are multiplied by first.
     subtitles: (f64, f64),
@@ -122,8 +155,8 @@ impl Lengths {
 }
 
 impl Pipeline {
-    /// Open the source, seek to `start`, set up each track and write the
-    /// output's header.
+    /// Open the source, seek to `start`, and add the version `media` is
+    /// of, from there, as `add` does.
     pub(super) fn open(
         media: &Media,
         start: Start,
@@ -133,7 +166,6 @@ impl Pipeline {
     ) -> Result<Self, Error> {
         let mut input = media::open(&media.source, stop)?;
         let video = media.plan.video_stream();
-        let audio = media.plan.audio_stream();
         // Dolby Vision's enhancement layer, where it's composed and has a
         // track of its own.
         let layer = media.plan.composes().then(|| {
@@ -149,7 +181,7 @@ impl Pipeline {
         let keep: Vec<usize> = video
             .into_iter()
             .chain(layer.flatten())
-            .chain(audio)
+            .chain(media.plan.audio_stream())
             .chain(
                 media
                     .plan
@@ -160,9 +192,67 @@ impl Pipeline {
             .collect();
         set_discard_all_but(&mut input, &keep, false);
         // Sound sent later is read from earlier on.
-        let delay = media.plan.audio_delay;
-        seek(&mut input, &start, video, delay.max(0.0))?;
+        seek(&mut input, &start, video, media.plan.audio_delay.max(0.0))?;
+        let mut pipeline = Self {
+            input,
+            decode: None,
+            versions: Vec::new(),
+            subtitles: (media.subtitle_delay, media.subtitle_speed),
+            read_to: f64::NEG_INFINITY,
+            #[cfg(test)]
+            reads_left: {
+                let location = media.source.location();
+                let mut breaks = lock(&BREAKS);
+                let at = breaks.iter().position(|(source, _)| *source == location);
+                at.map(|at| breaks.remove(at).1)
+            },
+        };
+        pipeline.add(media, start, keys, domain)?;
+        Ok(pipeline)
+    }
 
+    /// Add the version `media` is of, of the same source, its tracks and
+    /// subtitles as the first's, from `start`, at or past where that one
+    /// starts, with its video's keyframes where `keys` says; its output's
+    /// header written. Its number, as its packets have it. A version
+    /// whose video is decoded otherwise than the others' isn't added, nor
+    /// one that can't be made, but it has its number all the same.
+    pub(super) fn add(
+        &mut self,
+        media: &Media,
+        start: Start,
+        keys: Keys,
+        domain: Domain,
+    ) -> Result<usize, Error> {
+        let decoded = self.decode.is_some();
+        match self.version_of(media, start, keys, domain) {
+            Ok(version) => {
+                self.versions.push(Some(version));
+                Ok(self.versions.len() - 1)
+            }
+            Err(err) => {
+                if !decoded {
+                    // Opened for it alone.
+                    self.decode = None;
+                }
+                self.skip();
+                Err(err)
+            }
+        }
+    }
+
+    /// Number a version that isn't made.
+    pub(super) fn skip(&mut self) {
+        self.versions.push(None);
+    }
+
+    fn version_of(
+        &mut self,
+        media: &Media,
+        start: Start,
+        keys: Keys,
+        domain: Domain,
+    ) -> Result<Version, Error> {
         let (from_key, from_time) = match start {
             Start::Beginning => (None, f64::NEG_INFINITY),
             Start::Key { key, time } => (Some(Mark::Key(key)), time),
@@ -172,8 +262,14 @@ impl Pipeline {
         let mut tracks = Vec::new();
         let mut outputs = Vec::new();
         if let Some(plan) = &media.plan.video {
-            let (stream_index, time_base, work, out) =
-                video_work(media, &input, plan, from_key, from_time, keys, domain)?;
+            let (stream_index, time_base, work, out) = video_work(
+                media,
+                &self.input,
+                plan,
+                (from_key, from_time),
+                (keys, domain),
+                &mut self.decode,
+            )?;
             tracks.push(Track {
                 input: stream_index,
                 output: outputs.len(),
@@ -184,13 +280,14 @@ impl Pipeline {
             outputs.push(out);
         }
         if let Some(plan) = &media.plan.audio {
+            let delay = media.plan.audio_delay;
             // Sound sent earlier starts no sooner than the media.
             let from = if delay < 0.0 {
                 from_time.max(media.info.start)
             } else {
                 from_time
             };
-            let (stream_index, time_base, work, out) = audio_work(media, &input, plan, from)?;
+            let (stream_index, time_base, work, out) = audio_work(media, &self.input, plan, from)?;
             tracks.push(Track {
                 input: stream_index,
                 output: outputs.len(),
@@ -203,22 +300,45 @@ impl Pipeline {
         let mut muxer = Muxer::new(media.plan.format(), &outputs)?;
         muxer.write_header()?;
         let count = outputs.len();
-        Ok(Self {
-            input,
+        Ok(Version {
             muxer,
             tracks,
             lengths: Lengths::new(count),
             times: vec![0.0; count],
-            subtitles: (media.subtitle_delay, media.subtitle_speed),
-            read_to: f64::NEG_INFINITY,
-            #[cfg(test)]
-            reads_left: {
-                let location = media.source.location();
-                let mut breaks = lock(&BREAKS);
-                let at = breaks.iter().position(|(source, _)| *source == location);
-                at.map(|at| breaks.remove(at).1)
-            },
         })
+    }
+
+    /// Version `version`'s muxer.
+    pub(super) fn muxer(&mut self, version: usize) -> Result<&mut Muxer, Error> {
+        (self.versions.get_mut(version))
+            .and_then(Option::as_mut)
+            .map(|version| &mut version.muxer)
+            .ok_or_else(|| Error::Mux(format!("version {version} is no longer made")))
+    }
+
+    /// Stop making version `version`: no packet of it comes after. Its
+    /// video re-encoded, its frames are no longer decoded once no other
+    /// version is.
+    pub(super) fn end(&mut self, version: usize) {
+        if let Some(slot) = self.versions.get_mut(version) {
+            *slot = None;
+        }
+        let decoded = (self.versions.iter().flatten())
+            .flat_map(|version| &version.tracks)
+            .any(|track| matches!(track.work, Work::Video(_)));
+        if !decoded {
+            self.decode = None;
+        }
+    }
+
+    /// Whether any version is still made.
+    pub(super) fn makes(&self) -> bool {
+        self.versions.iter().any(Option::is_some)
+    }
+
+    /// Whether version `version` is still made.
+    pub(super) fn making(&self, version: usize) -> bool {
+        self.versions.get(version).is_some_and(Option::is_some)
     }
 
     /// Read the next packet and turn it into output packets; false at the
@@ -240,7 +360,7 @@ impl Pipeline {
         match read {
             Ok(()) => {}
             Err(ffmpeg::Error::Eof) => {
-                self.flush(outs)?;
+                self.process(None, outs)?;
                 return Ok(false);
             }
             Err(ffmpeg::Error::Exit) => return Err(Error::Source("stopped".into())),
@@ -252,7 +372,7 @@ impl Pipeline {
                 Broken::Ends => {
                     // As FFmpeg's own tools do: what was read plays, to here.
                     log::warn!("reading the media stopped: {err}");
-                    self.flush(outs)?;
+                    self.process(None, outs)?;
                     return Ok(false);
                 }
                 Broken::Fails => {
@@ -267,102 +387,102 @@ impl Pipeline {
             let time = time as f64 * f64::from(stream.time_base());
             self.read_to = self.read_to.max(time);
         }
-        for track in &mut self.tracks {
-            let Work::Video(video) = &mut track.work else {
-                continue;
-            };
-            if let Some(overlay) = &mut video.overlay
+        let tracks = (self.versions.iter_mut().flatten()).flat_map(|version| &mut version.tracks);
+        for track in tracks {
+            if let Work::Video(video) = &mut track.work
+                && let Some(overlay) = &mut video.overlay
                 && overlay.stream() == Some(index)
             {
                 overlay.take(&packet);
             }
-            if let Some(composed) = &mut video.composed {
-                composed.read(&packet, index, track.input);
-            }
         }
-        if let Some(track) = self.tracks.iter().position(|track| track.input == index) {
-            self.process(track, Some(packet), outs)?;
+        if let Some(decode) = &mut self.decode
+            && let Some(composed) = &mut decode.composed
+        {
+            composed.read(&packet, index, decode.input);
         }
+        self.process(Some((index, packet)), outs)?;
         Ok(true)
     }
 
-    /// Everything still in the decoders, encoders and held back.
-    fn flush(&mut self, outs: &mut Vec<Out>) -> Result<(), Error> {
-        for track in 0..self.tracks.len() {
-            self.process(track, None, outs)?;
-        }
-        outs.extend(self.lengths.rest());
-        Ok(())
-    }
-
-    /// Turn a packet of a track (or, with `None`, the end of it) into
-    /// output packets.
+    /// Turn a packet of stream `index` into each version's output
+    /// packets; with `None`, everything still in the decoders, encoders
+    /// and held back, at the end.
     fn process(
         &mut self,
-        track: usize,
-        packet: Option<Packet>,
+        packet: Option<(usize, Packet)>,
         outs: &mut Vec<Out>,
     ) -> Result<(), Error> {
-        let mut made = Vec::new();
-        let Track {
-            output,
-            time_base,
-            shift,
-            work,
-            ..
-        } = &mut self.tracks[track];
-        let (output, time_base, shift) = (*output, *time_base, *shift);
+        let end = packet.is_none();
         let subtitles = (self.subtitles, self.read_to);
-        match work {
-            Work::CopyVideo {
-                started,
-                from,
-                domain,
-            } => made.extend(copy_video(packet, started, *from, *domain, time_base)),
-            Work::CopyAudio { started, from } => {
-                made.extend(copy_audio(packet, started, *from, time_base, shift));
-            }
-            Work::Video(video) => {
-                reencode_video(video, packet, time_base, subtitles, &mut made)?;
-            }
-            Work::Audio {
-                decoder,
-                encoder,
-                from,
-            } => {
-                let end = packet.is_none();
-                send(decoder, packet.as_ref(), "sound");
-                let mut decoded = frame::Audio::empty();
-                while decoder.receive_frame(&mut decoded).is_ok() {
-                    let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
-                        continue;
-                    };
-                    encoder.send(&mut decoded, ts as f64 * time_base + shift, *from)?;
-                    drain_audio(encoder, &mut made);
+        // Frames bitmap subtitles of the source's own are drawn into wait
+        // for them to be read.
+        let holds = (self.versions.iter().flatten())
+            .flat_map(|version| &version.tracks)
+            .any(|track| match &track.work {
+                Work::Video(video) => {
+                    (video.overlay.as_ref()).is_some_and(|overlay| overlay.stream().is_some())
                 }
-                if end {
-                    encoder.send_eof()?;
-                    drain_audio(encoder, &mut made);
-                }
+                _ => false,
+            });
+        // The video, decoded once for each version re-encoding it.
+        let decoded = match (&mut self.decode, &packet) {
+            (Some(decode), Some((index, _))) if decode.input != *index => None,
+            (Some(decode), _) => {
+                let packet = packet.as_ref().map(|(_, packet)| packet.clone());
+                Some((decode.frames(packet, subtitles, holds)?, decode.ticks()))
             }
-        }
-        for (time, key, mark, packet) in made {
-            let time = time.unwrap_or(self.times[output]);
-            self.times[output] = time;
-            let out = Out {
-                packet,
-                output,
-                time,
-                key,
-                mark,
+            (None, _) => None,
+        };
+        let (delay_speed, _) = subtitles;
+        for (number, slot) in self.versions.iter_mut().enumerate() {
+            let Some(version) = slot else {
+                continue;
             };
-            outs.extend(self.lengths.pass(out));
+            let mut made = Vec::new();
+            for track in &mut version.tracks {
+                let Track {
+                    input,
+                    output,
+                    time_base,
+                    shift,
+                    work,
+                } = track;
+                let mut made_of = Vec::new();
+                match work {
+                    Work::Video(video) => {
+                        if let Some((frames, ticks)) = &decoded {
+                            for frame in frames {
+                                encode(video, frame, *ticks, delay_speed, &mut made_of)?;
+                            }
+                        }
+                        if end {
+                            video.encoder.send_eof()?;
+                            drain_video(&mut video.encoder, &mut made_of);
+                        }
+                    }
+                    work => {
+                        let packet = match &packet {
+                            Some((index, packet)) if index == input => Some(packet.clone()),
+                            Some(_) => continue,
+                            None => None,
+                        };
+                        other_track(work, packet, *time_base, *shift, &mut made_of)?;
+                    }
+                }
+                made.extend(made_of.into_iter().map(|made| (*output, made)));
+            }
+            version.pass(number, made, outs);
+            if end {
+                outs.extend(version.lengths.rest());
+            }
         }
         Ok(())
     }
 
     pub(super) fn write(&mut self, out: Out) -> Result<(), Error> {
-        self.muxer.write(out.packet, out.output)
+        let version = out.version;
+        self.muxer(version)?.write(out.packet, out.output)
     }
 }
 
@@ -370,118 +490,203 @@ impl Pipeline {
 /// is a keyframe, its mark (see `Out`) and the packet.
 type Made = (Option<f64>, bool, Option<i64>, Packet);
 
-/// Decode a packet of `video`'s track (or, with `None`, the end of it),
-/// its time in `time_base`, filter the frames as it asks, and encode each
-/// from where it's re-encoded from again into `made`: adjusted and fitted,
-/// its subtitles drawn in at their times multiplied by `speed`, then
-/// `delay` late, a keyframe where it's the first or one is due, each
-/// frame's pts after the last's.
-fn reencode_video(
-    video: &mut VideoWork,
+/// Turn a packet of a track that isn't video re-encoded (or, with `None`,
+/// the end of it) into output packets, `made`: its times in `time_base`,
+/// its sound `shift` seconds late.
+fn other_track(
+    work: &mut Work,
     packet: Option<Packet>,
     time_base: f64,
-    ((delay, speed), read_to): ((f64, f64), f64),
+    shift: f64,
+    made: &mut Vec<Made>,
+) -> Result<(), Error> {
+    match work {
+        Work::CopyVideo {
+            started,
+            from,
+            domain,
+        } => made.extend(copy_video(packet, started, *from, *domain, time_base)),
+        Work::CopyAudio { started, from } => {
+            made.extend(copy_audio(packet, started, *from, time_base, shift));
+        }
+        Work::Audio {
+            decoder,
+            encoder,
+            from,
+        } => {
+            let end = packet.is_none();
+            send(decoder, packet.as_ref(), "sound");
+            let mut decoded = frame::Audio::empty();
+            while decoder.receive_frame(&mut decoded).is_ok() {
+                let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
+                    continue;
+                };
+                encoder.send(&mut decoded, ts as f64 * time_base + shift, *from)?;
+                drain_audio(encoder, made);
+            }
+            if end {
+                encoder.send_eof()?;
+                drain_audio(encoder, made);
+            }
+        }
+        Work::Video(_) => {}
+    }
+    Ok(())
+}
+
+/// A frame decoded, to encode in each version.
+struct Frame {
+    frame: frame::Video,
+    /// When it shows, in ticks of its stream's time base.
+    at: f64,
+    /// When it shows, in seconds.
+    time: f64,
+    /// When it's cut by, in seconds: when its packet is decoded, where a
+    /// copy of it is cut so; else when it shows.
+    cut_by: f64,
+}
+
+impl Decode {
+    /// How many ticks of its encoders' time base a tick of its stream's
+    /// is: a field's time is half a tick of the stream's.
+    fn ticks(&self) -> f64 {
+        if self.by_field { 2.0 } else { 1.0 }
+    }
+
+    /// Decode a packet (or, with `None`, the end of the video) and filter
+    /// the frames as it asks: those ready to encode, those that `holds`
+    /// says wait for the source's own bitmap subtitles once the source is
+    /// read past them, at their times multiplied by `speed`, then `delay`
+    /// late.
+    fn frames(
+        &mut self,
+        packet: Option<Packet>,
+        ((delay, speed), read_to): ((f64, f64), f64),
+        holds: bool,
+    ) -> Result<Vec<Frame>, Error> {
+        let end = packet.is_none();
+        if let Some(sent) = &mut self.sent
+            && let Some(packet) = &packet
+            && let (Some(pts), Some(dts)) = (packet.pts(), packet.dts())
+        {
+            sent.insert(pts, dts);
+        }
+        // Each frame to encode, and when it shows in ticks of `time_base`.
+        let mut frames = Vec::new();
+        let mut decoded = decoded(&self.decoding, &self.stopped, packet)?;
+        if let Some(composed) = &mut self.composed {
+            decoded = composed.compose(decoded, end, self.from);
+        }
+        for decoded in decoded {
+            let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
+                continue;
+            };
+            match &mut self.filter {
+                // Frames before `from` too, a field made from those either side.
+                Some(filter) => frames.extend(filtered(filter.push(&decoded, ts as f64))),
+                None => frames.push((decoded, ts as f64)),
+            }
+        }
+        if end && let Some(filter) = &mut self.filter {
+            frames.extend(filtered(filter.finish()));
+        }
+        // The source's own bitmap subtitles are taken as it's read, after the
+        // frames they show on where those decoded at once.
+        if holds {
+            self.held.extend(frames);
+            let time_base = self.time_base;
+            let cues: Vec<f64> = (self.held.iter())
+                .map(|(_, at)| (at * time_base - delay) / speed)
+                .collect();
+            let ready = if end {
+                cues.len()
+            } else {
+                drawable(&cues, read_to)
+            };
+            frames = self.held.drain(..ready).collect();
+        }
+        let time_base = self.time_base;
+        Ok(frames
+            .into_iter()
+            .map(|(frame, at)| {
+                let time = at * time_base;
+                let cut_by = (self.sent.as_mut())
+                    .and_then(|sent| decoded_at(sent, at))
+                    .map_or(time, |dts| dts as f64 * time_base);
+                Frame {
+                    frame,
+                    at,
+                    time,
+                    cut_by,
+                }
+            })
+            .collect())
+    }
+}
+
+/// Encode `frame` in `video`'s version, into `made`, where it's encoded
+/// from there: adjusted and fitted, its subtitles drawn in at their times
+/// multiplied by `speed`, then `delay` late, a keyframe where it's the
+/// first or one is due, its pts after the last's, in ticks of the
+/// encoder's time base, `ticks` to a tick of its stream's.
+fn encode(
+    video: &mut VideoWork,
+    frame: &Frame,
+    ticks: f64,
+    (delay, speed): (f64, f64),
     made: &mut Vec<Made>,
 ) -> Result<(), Error> {
     let VideoWork {
-        decoding,
-        stopped,
-        filter,
-        by_field,
         encoder,
         keys,
         from,
         first,
         last,
         overlay,
-        held,
         text,
         adjustments,
         fitted,
-        composed,
         kept,
-        sent,
     } = video;
-    let end = packet.is_none();
-    if let Some(sent) = sent
-        && let Some(packet) = &packet
-        && let (Some(pts), Some(dts)) = (packet.pts(), packet.dts())
-    {
-        sent.insert(pts, dts);
+    if frame.cut_by < *from - EPSILON || kept.as_mut().is_some_and(|kept| !kept.keeps(frame.time)) {
+        return Ok(());
     }
-    // Each frame to encode, and when it shows in ticks of `time_base`.
-    let mut frames = Vec::new();
-    let mut decoded = decoded(decoding, stopped, packet)?;
-    if let Some(composed) = composed {
-        decoded = composed.compose(decoded, end, *from);
+    let due = keys.due(frame.cut_by);
+    let ts = (frame.at * ticks).round() as i64;
+    let pts = match *last {
+        Some(last) if ts <= last => last + 1,
+        _ => ts,
+    };
+    *last = Some(pts);
+    let prepared = encoder.prepare(reference(&frame.frame)?, adjustments.as_ref(), *fitted)?;
+    // Where the subtitles are on their own timeline.
+    let cue_time = (frame.time - delay) / speed;
+    if let Some(overlay) = overlay {
+        overlay.draw(encoder.layer(), cue_time);
     }
-    for decoded in decoded {
-        let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
-            continue;
-        };
-        match filter {
-            // Frames before `from` too, a field made from those either side.
-            Some(filter) => frames.extend(filtered(filter.push(&decoded, ts as f64))),
-            None => frames.push((decoded, ts as f64)),
-        }
+    if let Some(text) = text {
+        text.draw(encoder.layer(), cue_time);
     }
-    if end && let Some(filter) = filter {
-        frames.extend(filtered(filter.finish()));
-    }
-    // The source's own bitmap subtitles are taken as it's read, after the
-    // frames they show on where those decoded at once.
-    if overlay
-        .as_ref()
-        .is_some_and(|overlay| overlay.stream().is_some())
-    {
-        held.extend(frames);
-        let cues: Vec<f64> = (held.iter())
-            .map(|(_, at)| (at * time_base - delay) / speed)
-            .collect();
-        let ready = if end {
-            cues.len()
-        } else {
-            drawable(&cues, read_to)
-        };
-        frames = held.drain(..ready).collect();
-    }
-    // A field's time is half a tick of the stream's, a tick of the encoder's.
-    let ticks = if *by_field { 2.0 } else { 1.0 };
-    for (frame, at) in frames {
-        let time = at * time_base;
-        // Where it's cut by: when its packet is decoded, where a copy of
-        // it is cut so; else when it shows.
-        let cut_by = (sent.as_mut())
-            .and_then(|sent| decoded_at(sent, at))
-            .map_or(time, |dts| dts as f64 * time_base);
-        if cut_by < *from - EPSILON || kept.as_mut().is_some_and(|kept| !kept.keeps(time)) {
-            continue;
-        }
-        let due = keys.due(cut_by);
-        let ts = (at * ticks).round() as i64;
-        let pts = match *last {
-            Some(last) if ts <= last => last + 1,
-            _ => ts,
-        };
-        *last = Some(pts);
-        let frame = encoder.prepare(frame, adjustments.as_ref(), *fitted)?;
-        // Where the subtitles are on their own timeline.
-        let cue_time = (time - delay) / speed;
-        if let Some(overlay) = overlay {
-            overlay.draw(encoder.layer(), cue_time);
-        }
-        if let Some(text) = text {
-            text.draw(encoder.layer(), cue_time);
-        }
-        encoder.encode(frame, pts, *first || due)?;
-        *first = false;
-        drain_video(encoder, made);
-    }
-    if end {
-        encoder.send_eof()?;
-        drain_video(encoder, made);
-    }
+    encoder.encode(prepared, pts, *first || due)?;
+    *first = false;
+    drain_video(encoder, made);
     Ok(())
+}
+
+/// Another reference to `frame`'s pictures, for one version to encode as
+/// each other does.
+fn reference(frame: &frame::Video) -> Result<frame::Video, Error> {
+    let mut shared = frame::Video::empty();
+    // SAFETY: both frames are valid, and the new one empty; it refers to
+    // the same pictures, which FFmpeg counts references to.
+    let result = unsafe { ffi::av_frame_ref(shared.as_mut_ptr(), frame.as_ptr()) };
+    if result < 0 {
+        return Err(Error::Encode(format!(
+            "sharing a frame decoded: {}",
+            ffmpeg::Error::from(result)
+        )));
+    }
+    Ok(shared)
 }
 
 /// The frames `decoding` decoded by the time it's given `packet`, waiting

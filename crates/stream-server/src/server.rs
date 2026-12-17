@@ -270,12 +270,10 @@ impl Server {
                 Source::File(path) => Output::File(path.clone()),
                 Source::Stream { .. } => Output::Direct,
             },
-            (Delivery::Hls(_), Some(cuts)) => Output::Vod(
-                std::iter::once(Arc::clone(&media))
-                    .chain(versions)
-                    .map(|media| Vod::new(media, Arc::clone(&cuts)))
-                    .collect(),
-            ),
+            (Delivery::Hls(_), Some(cuts)) => Output::Vod(Vod::versions(
+                std::iter::once(Arc::clone(&media)).chain(versions),
+                &cuts,
+            )),
             (Delivery::Hls(_), None) => Output::Live(Live::new(Arc::clone(&media))),
             (Delivery::Stream, _) => Output::Stream,
             (Delivery::Sound(container), _) => Output::Sound(container),
@@ -307,6 +305,7 @@ impl Server {
             output,
             variants,
             playing: Mutex::default(),
+            left: Mutex::default(),
             hls_subtitles: request.profile.hls_subtitles,
             request,
             stop,
@@ -548,6 +547,9 @@ struct CastState {
     variants: Vec<Variant>,
     /// The version the device last asked for a segment of.
     playing: Mutex<Option<usize>>,
+    /// The version it played before, made on a little past where it moved
+    /// from it. Locked after `playing`.
+    left: Mutex<Option<usize>>,
     /// Whether the HLS playlist lists the subtitles.
     hls_subtitles: bool,
     /// What it was asked for, to plan the media again by.
@@ -805,7 +807,9 @@ impl CastState {
                 if let Some(played) = *lock(&self.playing)
                     && played != version
                 {
-                    vod.start_near(versions[played].wanted());
+                    let segment = versions[played].wanted();
+                    vod.start_near(segment);
+                    versions[played].moved_from(segment, vod.carries(segment));
                 }
                 answer(vod.init(), "video/mp4")
             }
@@ -814,7 +818,7 @@ impl CastState {
                     made(vod.made(segment), segment_mime(kind))
                 }
                 Some(segment) if segment < vod.cuts().listed() => {
-                    self.plays(versions, version);
+                    self.plays(versions, version, segment);
                     answer(vod.segment(segment), segment_mime(kind))
                 }
                 _ => Response::status(404),
@@ -822,16 +826,28 @@ impl CastState {
         }
     }
 
-    /// The device plays `version` of `versions`, as it asks for a segment
-    /// of it: the others' jobs stop, and a version it moves to is logged.
-    fn plays(&self, versions: &[Arc<Vod>], version: usize) {
+    /// The device plays `version` of `versions`, as it asks for its
+    /// `segment`: the others' jobs stop, but the one it moved from last
+    /// is made on a little past where it moved, and a version it moves
+    /// to is logged.
+    fn plays(&self, versions: &[Arc<Vod>], version: usize, segment: usize) {
         let mut playing = lock(&self.playing);
+        let mut left = lock(&self.left);
+        let before = playing.replace(version);
+        if before != Some(version) {
+            *left = before;
+        }
         for (other, vod) in versions.iter().enumerate() {
-            if other != version {
+            if other == version {
+                continue;
+            }
+            if before == Some(other) {
+                vod.moved_from(segment, versions[version].carries(segment));
+            } else if *left != Some(other) {
                 vod.rest();
             }
         }
-        if playing.replace(version) != Some(version)
+        if before != Some(version)
             && let Some(variant) = self.variants.get(version)
         {
             log::info!("{} plays the video {variant}", self.device);

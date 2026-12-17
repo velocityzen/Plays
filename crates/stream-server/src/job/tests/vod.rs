@@ -31,6 +31,7 @@ fn hands_over_mp4s_init_segment_before_its_first_segment() {
             made.push(match product {
                 Product::Init(_) => None,
                 Product::Segment(segment, _) => Some(segment),
+                Product::Failed(err) => panic!("{err}"),
             });
             true
         })
@@ -356,18 +357,12 @@ fn makes_a_few_segments_ahead_and_restarts_far_away() {
 }
 
 /// A job that panics as it starts.
-fn panics(
-    _: &Media,
-    _: &Cuts,
-    _: usize,
-    _: &Arc<AtomicBool>,
-    _: &mut dyn FnMut(Product) -> bool,
-) -> Result<(), Error> {
+fn panics(_: &Cuts, _: &Arc<AtomicBool>, _: &mut [Making<'_>]) -> Result<(), Error> {
     panic!("made to panic");
 }
 
 /// Made by `make`, timed by a clock the test steps, never stepped.
-fn timed(make: MakeSegments) -> (Arc<Vod>, Clock) {
+fn timed(make: MakeVersions) -> (Arc<Vod>, Clock) {
     let (media, timeline) = tone_in(None);
     let clock = Clock::stepped(Instant::now());
     let vod = Vod::timed_within(
@@ -392,13 +387,7 @@ fn a_job_that_panics_fails_its_request_at_once_and_another_starts() {
 }
 
 /// A job that makes nothing till it's stopped.
-fn idles(
-    _: &Media,
-    cuts: &Cuts,
-    _: usize,
-    stop: &Arc<AtomicBool>,
-    _: &mut dyn FnMut(Product) -> bool,
-) -> Result<(), Error> {
+fn idles(cuts: &Cuts, stop: &Arc<AtomicBool>, _: &mut [Making<'_>]) -> Result<(), Error> {
     cuts.wait_stopped(stop);
     Ok(())
 }
@@ -481,17 +470,23 @@ fn a_request_from_before_a_seek_starts_no_job_of_its_own_again() {
 /// Bytes in each segment `sized` makes.
 const SIZE: usize = 1000;
 
-/// A job that makes each segment `SIZE` bytes, from where it starts.
-fn sized(
-    _: &Media,
-    cuts: &Cuts,
-    from: usize,
-    _: &Arc<AtomicBool>,
-    deliver: &mut dyn FnMut(Product) -> bool,
-) -> Result<(), Error> {
+/// A job that makes each segment `SIZE` bytes, of each version from
+/// where it starts, a segment of each in turn, as a job's read of the
+/// source has them, till each says to stop, or it's stopped.
+fn sized(cuts: &Cuts, stop: &Arc<AtomicBool>, makings: &mut [Making<'_>]) -> Result<(), Error> {
     let count = cuts.known().timeline.len();
-    for segment in from..count {
-        if !deliver(Product::Segment(segment, vec![0; SIZE])) {
+    let mut made = vec![true; makings.len()];
+    let first = makings.iter().map(|making| making.from).min();
+    for segment in first.unwrap_or(count)..count {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        for (making, made) in makings.iter_mut().zip(&mut made) {
+            if *made && segment >= making.from {
+                *made = (making.deliver)(Product::Segment(segment, vec![0; SIZE]));
+            }
+        }
+        if !made.contains(&true) {
             break;
         }
     }
@@ -566,10 +561,10 @@ fn resting_stops_its_job_and_keeps_what_it_made() {
     vod.segment(0).unwrap();
     assert_eq!(settled(&vod), (vec![0, 1, 2, 3], Some(0)));
     assert!(vod.running());
-    let stop = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().stop);
+    let branch = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().branch);
     vod.rest();
     assert!(!vod.running());
-    assert!(stop.load(Ordering::Relaxed), "its job is told to stop");
+    assert!(branch.stopped(), "its job is told to stop");
     for segment in 0..4 {
         assert!(vod.made(segment).is_some(), "{segment}");
     }
@@ -601,8 +596,8 @@ fn a_request_waiting_as_its_version_rests_is_answered_and_then_its_job_stops() {
         vod.rest();
         vod.rest();
         assert!(vod.running(), "{kind:?}: kept for the request");
-        let stop = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().stop);
-        assert!(!stop.load(Ordering::Relaxed), "{kind:?}");
+        let branch = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().branch);
+        assert!(!branch.stopped(), "{kind:?}");
         cuts.found_as(whole, true);
         let answer = asking.join().unwrap();
         assert!(
@@ -610,7 +605,7 @@ fn a_request_waiting_as_its_version_rests_is_answered_and_then_its_job_stops() {
             "{kind:?}: {answer:?}"
         );
         assert!(!vod.running(), "{kind:?}: stopped once it's answered");
-        assert!(stop.load(Ordering::Relaxed), "{kind:?}");
+        assert!(branch.stopped(), "{kind:?}");
         assert_eq!(lock(&vod.state).jobs, 1, "{kind:?}: none other started");
         vod.close();
     }
@@ -684,4 +679,333 @@ fn a_version_moved_to_starts_where_the_device_plays() {
     vod.start_near(0);
     assert_eq!(vod.wanted(), 6);
     vod.close();
+}
+
+/// A cast's `N` versions of the tone's ten segments, `SIZE` bytes each,
+/// made as `sized` makes them.
+fn cast_of<const N: usize>() -> [Arc<Vod>; N] {
+    let (media, timeline) = tone_in(None);
+    let (media, cuts) = (Arc::new(media), Cuts::whole(timeline));
+    let versions: [Arc<Vod>; N] = std::array::from_fn(|_| {
+        Vod::made_within(Arc::clone(&media), Arc::clone(&cuts), sized, 100 * SIZE)
+    });
+    Vod::group(&versions);
+    versions
+}
+
+/// The segments `vod` keeps.
+fn kept(vod: &Vod) -> Vec<usize> {
+    lock(&vod.state).segments.keys().copied().collect()
+}
+
+/// Where the job making `vod`'s segments started, if one does, and how
+/// many have made them.
+fn jobs(vod: &Vod) -> (Option<usize>, u64) {
+    let state = lock(&vod.state);
+    (state.job.as_ref().map(|job| job.from), state.jobs)
+}
+
+/// The device plays the first of `versions` from the start, then moves
+/// to the second at segment 2: the first's job, which made 3 too, stops,
+/// and the second's job makes the first's segments from 4 with its own,
+/// as far as it goes.
+fn moved_at_2(versions: &[Arc<Vod>]) {
+    let [first, second, ..] = versions else {
+        unreachable!()
+    };
+    first.segment(0).unwrap();
+    assert_eq!(settled(first), (vec![0, 1, 2, 3], Some(0)));
+    first.moved_from(2, second.carries(2));
+    assert!(!first.running(), "its own job stops");
+    second.segment(2).unwrap();
+    assert_eq!(settled(second), (vec![2, 3, 4, 5], Some(2)));
+    assert_eq!(jobs(first), (Some(4), 2));
+    assert_eq!(kept(first), [0, 1, 2, 3, 4]);
+}
+
+/// The device moved from one version to another at a segment: the other's
+/// job makes the one it moved from too, from the first segment past where
+/// it moved that it hasn't, as far as the other's goes, and lets go of it
+/// at `OVERLAP` segments past where it moved. The other's job goes on.
+#[test]
+fn the_version_moved_from_is_made_with_the_one_moved_to_a_little_past_where_it_moved() {
+    let versions: [_; 2] = cast_of();
+    moved_at_2(&versions);
+    let [first, second] = &versions;
+    second.segment(4).unwrap();
+    settled(second);
+    first.idle();
+    assert_eq!(kept(first), (0..2 + OVERLAP).collect::<Vec<_>>());
+    assert_eq!(jobs(first), (None, 2));
+    assert_eq!(jobs(second), (Some(2), 1), "the other's goes on");
+    for vod in versions {
+        vod.close();
+    }
+}
+
+/// The device coming back to the version it moved from while the other's
+/// job makes it has what it asks for from that job, which keeps it ahead
+/// of the device as it plays it, and starts no job. The other's is made
+/// on as far, past where the device came back, till `OVERLAP` past it.
+#[test]
+fn coming_back_to_the_version_moved_from_while_its_made_starts_no_job() {
+    let versions: [_; 2] = cast_of();
+    moved_at_2(&versions);
+    let [first, second] = &versions;
+    // Back at 5, which the job makes next for it.
+    second.moved_from(5, first.carries(5));
+    assert!(!first.segment(5).unwrap().is_empty());
+    assert_eq!(settled(first), ((1..=8).collect::<Vec<_>>(), Some(4)));
+    assert_eq!(jobs(first), (Some(4), 2), "none started");
+    assert_eq!(kept(second), (2..=8).collect::<Vec<_>>(), "as far");
+    assert!(second.makes_past(4 + OVERLAP) && !second.makes_past(5 + OVERLAP));
+    first.segment(6).unwrap();
+    second.idle();
+    assert_eq!(kept(second), (2..5 + OVERLAP).collect::<Vec<_>>());
+    assert_eq!(jobs(second), (None, 1));
+    assert!(first.running(), "ahead of the device");
+    for vod in versions {
+        vod.close();
+    }
+}
+
+/// The device coming back to the version it moved from past what's made
+/// of it has a job of its own make it, which makes the other too, past
+/// where the device moved from that, to the media's last segment.
+#[test]
+fn coming_back_past_what_was_made_of_the_version_moved_from_starts_a_job() {
+    let versions: [_; 2] = cast_of();
+    moved_at_2(&versions);
+    let [first, second] = &versions;
+    second.segment(4).unwrap();
+    settled(second);
+    first.idle();
+    second.moved_from(8, first.carries(8));
+    assert!(!first.segment(8).unwrap().is_empty());
+    assert_eq!(jobs(first).1, 3, "one of its own");
+    second.idle();
+    assert_eq!(jobs(second), (None, 2));
+    assert!(second.made(9).is_some(), "past where it moved, to the end");
+    for vod in versions {
+        vod.close();
+    }
+}
+
+/// The version moved from is made from past where the device moved, not
+/// there, even where it isn't made: the one moved to has that first. What
+/// it makes is kept, however far past where the device last played it.
+#[test]
+fn the_version_moved_from_is_made_from_past_where_the_device_moved() {
+    let versions: [_; 2] = cast_of();
+    let [first, second] = &versions;
+    first.segment(0).unwrap();
+    settled(first);
+    // The device seeks there as it moves.
+    first.moved_from(5, second.carries(5));
+    second.segment(5).unwrap();
+    assert_eq!(settled(second).0, [5, 6, 7, 8]);
+    assert_eq!(jobs(first), (Some(6), 2));
+    assert_eq!(kept(first), [0, 1, 2, 3, 6, 7]);
+    // Kept, though further ahead of where the device last played it.
+    second.segment(7).unwrap();
+    first.idle();
+    assert_eq!(kept(first), [0, 1, 2, 3, 6, 7, 8, 9]);
+    for vod in versions {
+        vod.close();
+    }
+}
+
+/// A job let go of as it waits for the scan to find where its segment
+/// ends stops waiting.
+#[test]
+fn a_job_let_go_of_as_it_waits_for_the_scan_stops_waiting() {
+    let (media, whole) = unindexed();
+    let cuts = Cuts::scanned_as(first_of(&whole, 2), 2.0);
+    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    assert!(!vod.segment(0).unwrap().is_empty());
+    // It waits to know where the second segment ends.
+    cuts.waiting_knowing(2);
+    vod.moved_from(0, false);
+    cuts.none_waiting();
+    assert!(!vod.running());
+    vod.close();
+}
+
+/// The version moved from, let go of as the device moves on, is no longer
+/// made, and the job goes on making the one the device plays.
+#[test]
+fn letting_go_of_the_version_moved_from_leaves_the_job_of_the_one_played() {
+    let versions: [_; 2] = cast_of();
+    moved_at_2(&versions);
+    let [first, second] = &versions;
+    first.rest();
+    assert!(!first.running());
+    assert!(!second.segment(6).unwrap().is_empty());
+    assert_eq!(jobs(second), (Some(2), 1), "the same job");
+    assert_eq!(kept(first), [0, 1, 2, 3, 4], "no further");
+
+    // Let go of before a job makes it, none does.
+    second.moved_from(7, first.carries(7));
+    second.rest();
+    assert!(!first.segment(7).unwrap().is_empty());
+    assert_eq!(jobs(second).1, 1);
+    for vod in versions {
+        vod.close();
+    }
+}
+
+/// A version that can't be made with the one a job makes first, as where
+/// it's to start isn't known yet, is told so at once, and is free for a
+/// job of its own.
+#[test]
+fn a_version_not_made_with_another_is_free_for_a_job_of_its_own() {
+    let (media, whole) = unindexed();
+    let cuts = Cuts::scanned_as(first_of(&whole, 2), 2.0);
+    let media = Arc::new(media);
+    let versions = Vod::versions([Arc::clone(&media), media], &cuts);
+    let [first, second] = &versions[..] else {
+        unreachable!()
+    };
+    second.moved_from(0, false);
+    // Where segment 1 ends isn't known.
+    assert!(!first.segment(0).unwrap().is_empty());
+    assert_eq!(jobs(second), (None, 1), "told at once");
+    let asking = thread::spawn({
+        let second = Arc::clone(second);
+        move || second.segment(1)
+    });
+    started(second, 2);
+    cuts.found_as(whole, true);
+    assert!(asking.join().unwrap().is_ok_and(|bytes| !bytes.is_empty()));
+    for vod in versions {
+        vod.close();
+    }
+}
+
+/// A version is made with another the device plays only where the device
+/// moved from it to that one last: not one it never played, nor one it
+/// moved on from, nor one whose segments past where it moved are all made
+/// already.
+#[test]
+fn only_the_version_moved_from_with_segments_to_make_is_made_with_another() {
+    let versions: [_; 3] = cast_of();
+    let [first, second, third] = &versions;
+    first.segment(0).unwrap();
+    first.segment(1).unwrap();
+    assert_eq!(settled(first).0, [0, 1, 2, 3, 4]);
+    // Its segments past 0, till 0 + OVERLAP, are made.
+    first.moved_from(0, second.carries(0));
+    third.rest();
+    second.segment(0).unwrap();
+    assert_eq!(jobs(first), (None, 1));
+    assert_eq!(jobs(third), (None, 0), "never played");
+
+    second.moved_from(1, third.carries(1));
+    first.rest();
+    third.segment(1).unwrap();
+    assert_eq!(jobs(first), (None, 1));
+    assert_eq!(jobs(second).1, 2, "the one moved from last");
+    for vod in versions {
+        vod.close();
+    }
+}
+
+/// A request still waiting on the version the device moves from has its
+/// own job answer it, which goes on making that version till `OVERLAP`
+/// past where the device moved, no further, the device or not.
+#[test]
+fn a_request_waiting_as_its_version_is_moved_from_has_its_job_make_it_a_little_further() {
+    let (media, whole) = unindexed();
+    let count = whole.len();
+    let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
+    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let asking = thread::spawn({
+        let vod = Arc::clone(&vod);
+        move || vod.segment(0)
+    });
+    // Its job waits to know where the first segment ends.
+    cuts.waiting_knowing(1);
+    vod.moved_from(0, false);
+    assert!(vod.running(), "kept for the request");
+    cuts.found_as(whole, true);
+    assert!(asking.join().unwrap().is_ok_and(|bytes| !bytes.is_empty()));
+    vod.idle();
+    assert!(OVERLAP < count);
+    assert_eq!(kept(&vod), (0..OVERLAP).collect::<Vec<_>>());
+    assert_eq!(jobs(&vod), (None, 1));
+    vod.close();
+}
+
+/// One job makes two versions of the tone, the second from a later
+/// segment, each segment of the second with its sound where a job of its
+/// own has it. One from the last segment is made, as where it ends is
+/// known; one from past it isn't, and is told so, the first made all the
+/// same.
+#[test]
+fn a_job_makes_another_version_from_a_later_segment() {
+    let (media, timeline) = tone_in(None);
+    let count = timeline.len();
+    let cuts = Cuts::whole(timeline);
+    let alone = |from: usize| {
+        let made = Mutex::default();
+        made_from(&media, &cuts, from, &made);
+        made.into_inner().unwrap()
+    };
+    let starts = |made: &[(usize, Vec<u8>)]| -> Vec<(usize, i64)> {
+        (made.iter())
+            .map(|(segment, bytes)| {
+                let start = sound_starts(bytes).expect("sound in it");
+                (*segment, (start * 1000.0).round() as i64)
+            })
+            .collect()
+    };
+    for from in [5, count - 1, count] {
+        let (mut first, mut second, mut failed) = (Vec::new(), Vec::new(), None);
+        {
+            let mut to_first = |product| {
+                if let Product::Segment(segment, bytes) = product {
+                    first.push((segment, bytes));
+                }
+                true
+            };
+            let mut to_second = |product| match product {
+                Product::Segment(segment, bytes) => {
+                    second.push((segment, bytes));
+                    true
+                }
+                Product::Failed(err) => {
+                    failed = Some(err);
+                    false
+                }
+                Product::Init(_) => true,
+            };
+            let (stops, stop) = (
+                [AtomicBool::new(false), AtomicBool::new(false)],
+                Arc::default(),
+            );
+            let mut makings = [
+                Making {
+                    media: &media,
+                    from: 0,
+                    stop: &stops[0],
+                    deliver: &mut to_first,
+                },
+                Making {
+                    media: &media,
+                    from,
+                    stop: &stops[1],
+                    deliver: &mut to_second,
+                },
+            ];
+            make_versions(&cuts, &stop, &mut makings).unwrap();
+        }
+        assert_eq!(starts(&first), starts(&alone(0)), "from {from}");
+        if from < count {
+            assert!(failed.is_none(), "from {from}: {failed:?}");
+            assert_eq!(starts(&second), starts(&alone(from)), "from {from}");
+        } else {
+            assert!(second.is_empty());
+            assert!(failed.is_some_and(|err| err.to_string().contains("isn't known")));
+        }
+    }
 }

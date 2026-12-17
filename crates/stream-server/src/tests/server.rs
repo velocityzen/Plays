@@ -580,6 +580,7 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
             hdr: None,
         }],
         playing: Mutex::default(),
+        left: Mutex::default(),
         hls_subtitles: true,
         request: state.request.clone(),
         stop: Arc::default(),
@@ -1036,7 +1037,7 @@ fn two_versions(
     found: segments::Timeline,
     done: bool,
 ) -> (CastState, Vec<Arc<Vod>>) {
-    versions_of(cast, kind, found, done, true)
+    versions_of(cast, kind, found, done, (2, true))
 }
 
 /// Two versions of the clip's sound alone, which segments can be cut
@@ -1047,17 +1048,17 @@ fn two_of_its_sound(
     found: segments::Timeline,
     done: bool,
 ) -> (CastState, Vec<Arc<Vod>>) {
-    versions_of(cast, kind, found, done, false)
+    versions_of(cast, kind, found, done, (2, false))
 }
 
-/// Two versions of the clip, its video too if `video`, as `two_versions`
-/// says.
+/// `count` versions of the clip, its video too if `video`, as
+/// `two_versions` says.
 fn versions_of(
     cast: &Cast,
     kind: Segments,
     found: segments::Timeline,
     done: bool,
-    video: bool,
+    (count, video): (usize, bool),
 ) -> (CastState, Vec<Arc<Vod>>) {
     let media = in_segments(&cast.state, kind);
     let media = Arc::new(Media {
@@ -1081,9 +1082,7 @@ fn versions_of(
     if done {
         cuts.found_as(found, true);
     }
-    let versions: Vec<Arc<Vod>> = (0..2)
-        .map(|_| Vod::new(Arc::clone(&media), Arc::clone(&cuts)))
-        .collect();
+    let versions = Vod::versions((0..count).map(|_| Arc::clone(&media)), &cuts);
     let state = cast_as(&cast.state, media, Output::Vod(versions.clone()));
     (state, versions)
 }
@@ -1091,7 +1090,10 @@ fn versions_of(
 /// Each version is served under its number: its playlist, and segments
 /// made as they're asked for; a number of none isn't, nor is a master
 /// playlist but the cast's own. Asking for a segment of one stops the
-/// others' jobs, and a request of theirs is answered again.
+/// job of the one before, whose next segment isn't known, and a request
+/// of it is answered again; the one moved from is made on, by its own
+/// job where the one moved to needs none, till `OVERLAP` past where the
+/// device moved.
 #[test]
 fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
     let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
@@ -1122,7 +1124,9 @@ fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
     assert_eq!(*lock(&state.playing), Some(1));
     // Back to the first, which has the segment kept.
     assert_eq!(status("0.ts"), 200);
-    assert!(!versions[1].running());
+    assert!(versions[1].running(), "made on");
+    let till = crate::job::OVERLAP;
+    assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
     assert_eq!(*lock(&state.playing), Some(0));
     state.close();
 }
@@ -1171,6 +1175,80 @@ fn a_version_moved_to_makes_its_init_segment_where_the_device_plays() {
     state.close();
 }
 
+/// The init segment of a version the device moves to in MP4 is made by
+/// a job that makes the version it moves from too, as it does the next
+/// segments, till `OVERLAP` past where the device plays it: that one's own
+/// job stops.
+#[test]
+fn a_version_moved_to_in_mp4_has_the_one_moved_from_made_with_it_from_its_init_segment() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let (state, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(true), true);
+    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    assert_eq!(status("1.m4s"), 200);
+    assert_eq!(status("1/init.mp4"), 200);
+    assert!(versions[0].running(), "made with the other");
+    let till = 1 + crate::job::OVERLAP;
+    assert!(versions[0].makes_past(till - 1) && !versions[0].makes_past(till));
+    state.close();
+}
+
+/// The version the device moved from is made with the one it moved to as
+/// it plays that, segment after segment, till `OVERLAP` past where it
+/// moved, as far as the other is made.
+#[test]
+fn the_version_moved_from_is_made_on_as_the_device_plays_the_one_moved_to() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let (state, versions) = two_of_its_sound(&cast, Segments::Ts, quarters(true), true);
+    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    assert_eq!(status("0.ts"), 200);
+    for segment in 1..=4 {
+        assert_eq!(status(&format!("1/{segment}.ts")), 200);
+    }
+    versions[0].idle();
+    let till = 1 + crate::job::OVERLAP;
+    assert!(versions[0].made(till - 1).is_some(), "made with the other");
+    assert!(versions[0].made(till).is_none());
+    state.close();
+}
+
+/// The device coming back to the version it moved from, made with the
+/// one it moved to, has that one made on as far, till `OVERLAP` past
+/// where it came back.
+#[test]
+fn coming_back_to_the_version_moved_from_has_the_other_made_on() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let (state, versions) = two_of_its_sound(&cast, Segments::Ts, quarters(true), true);
+    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    assert_eq!(status("0.ts"), 200);
+    assert_eq!(status("1/1.ts"), 200);
+    assert_eq!(status("2.ts"), 200);
+    assert!(versions[1].running(), "made on");
+    let till = 2 + crate::job::OVERLAP;
+    assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
+    state.close();
+}
+
+/// A version the device moved on from, to a third, is no longer made
+/// with the one it moved to; the one it moved from last is.
+#[test]
+fn a_version_moved_on_from_is_no_longer_made() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let found = quarters(true);
+    let (state, versions) = versions_of(&cast, Segments::Ts, found, true, (3, false));
+    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    assert_eq!(status("0.ts"), 200);
+    assert_eq!(status("1/1.ts"), 200);
+    assert_eq!(status("2/2.ts"), 200);
+    versions[0].idle();
+    assert!(versions[0].made(1 + crate::job::OVERLAP - 1).is_none());
+    assert!(versions[1].running(), "the one moved from last");
+    state.close();
+}
+
 /// What `response` sends, made at once.
 fn sent(response: &Response) -> &[u8] {
     let Body::Bytes(bytes) = &response.body else {
@@ -1194,7 +1272,8 @@ fn quarters(all: bool) -> segments::Timeline {
 /// A device moving to another version at each segment, as one does as
 /// its network changes, back, and to the same segment of the other, has
 /// each request answered, each version's init segment first where it's
-/// in MP4. Only the version it plays has a job making segments.
+/// in MP4. The version it doesn't play is made no further than `OVERLAP`
+/// segments past where the device moved from it.
 #[test]
 fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
     for kind in [Segments::Ts, Segments::Fmp4] {
@@ -1221,7 +1300,8 @@ fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
             assert_eq!(answer.status, 200, "{kind:?}: {name}");
             assert!(!sent(&answer).is_empty(), "{kind:?}: {name}");
             assert_eq!(*lock(&state.playing), Some(version), "{kind:?}: {name}");
-            assert!(!versions[1 - version].running(), "{kind:?}: {name}");
+            let past = segment + crate::job::OVERLAP;
+            assert!(!versions[1 - version].makes_past(past), "{kind:?}: {name}");
         }
         state.close();
     }
@@ -1243,8 +1323,8 @@ fn a_request_waiting_as_the_device_moves_to_another_version_is_answered() {
         let asking = scope.spawn(|| state.respond_vod(&versions, "init.mp4", false));
         // Its job waits to know where the first segment ends.
         cuts.waiting_knowing(1);
-        state.plays(&versions, 1);
-        state.plays(&versions, 1);
+        state.plays(&versions, 1, 0);
+        state.plays(&versions, 1, 0);
         assert!(versions[0].running(), "kept for the request");
         cuts.found_as(quarters(true), true);
         let answer = asking.join().unwrap();

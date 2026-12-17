@@ -176,9 +176,9 @@ fn make_stream(media: &Media, start: f64, sending: &Sending) -> Result<(), Error
         if written >= STREAM_BATCH || !more {
             written = 0;
             let bytes = if more {
-                pipeline.muxer.take()?
+                pipeline.muxer(0)?.take()?
             } else {
-                pipeline.muxer.finish()?
+                pipeline.muxer(0)?.finish()?
             };
             if !bytes.is_empty() && !send_chunk(sending, bytes) {
                 return Ok(());
