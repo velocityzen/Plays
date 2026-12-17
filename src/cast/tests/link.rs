@@ -252,6 +252,65 @@ fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut Test
     assert_eq!(calls(&fake, &device).last(), Some(&Call::Stop));
 }
 
+/// A link says a change after each round, so a test waiting for what the
+/// device says looks again then.
+#[gpui::test]
+fn a_link_says_a_change_after_each_round(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let link = linked(cx, &fake, &device, &served());
+    cx.run_until_parked();
+    let seen = crate::testing::changes_here();
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert!(crate::testing::changes_here() > seen);
+    cx.executor().block_test(link.stop().expect("its task"));
+}
+
+/// A link that can't start says a change as it gives up, so a test
+/// waiting for it to fail looks again then.
+#[gpui::test]
+fn a_link_that_cant_start_says_a_change_as_it_gives_up(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    fake.remove(&device);
+    let link = linked(cx, &fake, &device, &served());
+    let seen = crate::testing::changes_here();
+    cx.run_until_parked();
+    assert!(matches!(link.phase(), Phase::Over(_)), "{:?}", link.phase());
+    assert!(crate::testing::changes_here() > seen);
+}
+
+/// Without a test's hooks, a link runs on a thread of its own named for
+/// its device, with a task that ends with it. It goes by the system's
+/// time, whatever the executor's says, and a device heard at a time was
+/// heard then.
+#[gpui::test]
+fn without_a_tests_hooks_a_link_runs_on_its_own_thread_by_the_systems_time(
+    cx: &mut gpui::TestAppContext,
+) {
+    assert_eq!(size_of::<Unhooked>(), 0);
+    let executor = cx.executor();
+    executor.advance_clock(Duration::from_secs(3600));
+    let before = Instant::now();
+    let now = <Unhooked as Hooks>::now(&executor);
+    assert!(before <= now && now <= Instant::now(), "not the executor's");
+    let at = before - Duration::from_secs(5);
+    let later = now + Duration::from_secs(60);
+    assert_eq!(Hooks::heard_at(&mut Unhooked, at, later), at);
+
+    let (sent, ran_on) = std::sync::mpsc::channel();
+    let task = <Unhooked as Hooks>::apart("cast to TV".into(), &executor, async move {
+        let name = std::thread::current().name().map(str::to_owned);
+        sent.send(name).unwrap();
+    })
+    .unwrap();
+    assert_eq!(ran_on.recv().unwrap().as_deref(), Some("cast to TV"));
+    // Its thread may not have ended yet: the task waits for it.
+    executor.allow_parking();
+    executor.block_test(task);
+}
+
 /// When a device says it heard where it was, by the system's time, is as
 /// long ago on the test's time, the first time it says so; said again, it
 /// stays where it was, however late; said for later than now, it's now.
@@ -262,12 +321,32 @@ fn when_a_device_heard_is_as_long_ago_on_the_tests_time() {
     let (mut worker, _) = worker(&fake, &device);
     let now = Instant::now() + Duration::from_secs(3600);
     let heard = Instant::now();
-    let on_test = worker.on_test_time(heard, now);
+    let on_test = worker.hooks.heard_at(heard, now);
     assert!(on_test <= now, "later than now");
     let later = now + Duration::from_secs(5);
-    assert_eq!(worker.on_test_time(heard, later), on_test, "moved");
+    assert_eq!(worker.hooks.heard_at(heard, later), on_test, "moved");
     let ahead = Instant::now() + Duration::from_secs(7200);
-    assert_eq!(worker.on_test_time(ahead, later), later);
+    assert_eq!(worker.hooks.heard_at(ahead, later), later);
+}
+
+/// When a device says when it heard where it was, the link keeps it on
+/// the time it goes by, a test's, as long ago as by the system's, however
+/// far the test moved that time.
+#[test]
+fn when_a_device_says_it_heard_is_kept_on_the_links_time() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut worker, shared) = worker(&fake, &device);
+    let heard = Instant::now();
+    fake.screen(&device).lock().status.at = Some(heard);
+    let now = heard + Duration::from_secs(3600);
+    assert_eq!(worker.serve_once(Vec::new(), now), Round::Going);
+    let (_, at) = shared.lock().status.expect("heard");
+    assert!(at <= now, "later than now");
+    assert!(
+        at > heard + Duration::from_secs(1800),
+        "on the system's time"
+    );
 }
 
 /// What the block asks between two rounds is done in one: seeks in a row

@@ -26,6 +26,7 @@ use stream_server::{
 use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
 use crate::media::decoder::pool;
 use crate::media::hdr::ToneMapping;
+use crate::media::hooks::{Unhooked, changed};
 use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
 
@@ -206,8 +207,8 @@ pub struct Link {
     /// Commands sent so far.
     sent: u64,
     asked: Asked,
-    /// Whose time a test's device is moved on by, since it was heard.
-    #[cfg(test)]
+    /// Whose time the device is moved on by, since it was heard: in a
+    /// test, the time the test moves on.
     executor: BackgroundExecutor,
     /// The link's task, which stops the device once the link goes.
     task: Option<Task<()>>,
@@ -244,7 +245,7 @@ impl Link {
             let served = (server, Arc::clone(&cancel));
             let name = super::thread_name("cast to", &device.name);
             let looping = executor.clone();
-            apart(name, executor, async move {
+            Hooked::apart(name, executor, async move {
                 let link = (&*target, &device, served);
                 run(link, request, receiver, shared, &looping).await;
             })
@@ -261,7 +262,6 @@ impl Link {
             shared,
             sent: 0,
             asked,
-            #[cfg(test)]
             executor: executor.clone(),
             task,
         }
@@ -294,10 +294,7 @@ impl Link {
             Some((status, at)) if shared.done >= self.sent => {
                 let mut position = status.position;
                 if status.state == State::Playing && shared.moving {
-                    #[cfg(test)]
-                    let since = self.executor.now().saturating_duration_since(at);
-                    #[cfg(not(test))]
-                    let since = at.elapsed();
+                    let since = now(&self.executor).saturating_duration_since(at);
                     position += since.as_secs_f64();
                 }
                 if let Some(duration) = status.duration.or(shared.duration) {
@@ -457,36 +454,48 @@ impl Drop for Link {
     }
 }
 
-/// Run `link` apart from the windows, handing back a task that ends with
-/// it: in the app, on a thread of its own called `name`, as each call to a
-/// device may wait seconds on the network, and the executor's threads are
-/// few and shared by all the app's background work.
+/// The hooks a link calls: none, but in a test.
 #[cfg(not(test))]
-fn apart(
-    name: String,
-    executor: &BackgroundExecutor,
-    link: impl Future<Output = ()> + Send + 'static,
-) -> std::io::Result<Task<()>> {
-    let (done, ended) = futures::channel::oneshot::channel::<()>();
-    std::thread::Builder::new().name(name).spawn(move || {
-        // Dropped as the thread ends, however it does.
-        let _done = done;
-        futures::executor::block_on(link);
-    })?;
-    Ok(executor.spawn(async move {
-        let _ = ended.await;
-    }))
-}
-
-/// Run `link` apart from the windows, handing back a task that ends with
-/// it: in a test, on the executor, whose time the test moves on.
+type Hooked = Unhooked;
 #[cfg(test)]
-fn apart(
-    _name: String,
-    executor: &BackgroundExecutor,
-    link: impl Future<Output = ()> + Send + 'static,
-) -> std::io::Result<Task<()>> {
-    Ok(executor.spawn(link))
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a link asks of a test: where it runs, the time it goes by, and
+/// when a device heard where it was on that time.
+trait Hooks {
+    /// Run `link` apart from the windows, handing back a task that ends
+    /// with it: on a thread of its own called `name`, as each call to a
+    /// device may wait seconds on the network, and the executor's threads
+    /// are few and shared by all the app's background work.
+    fn apart(
+        name: String,
+        executor: &BackgroundExecutor,
+        link: impl Future<Output = ()> + Send + 'static,
+    ) -> std::io::Result<Task<()>> {
+        let (done, ended) = futures::channel::oneshot::channel::<()>();
+        std::thread::Builder::new().name(name).spawn(move || {
+            // Dropped as the thread ends, however it does.
+            let _done = done;
+            futures::executor::block_on(link);
+        })?;
+        Ok(executor.spawn(async move {
+            let _ = ended.await;
+        }))
+    }
+
+    /// The time now, by `executor`'s clock: the system's, read as it is.
+    fn now(_executor: &BackgroundExecutor) -> Instant {
+        Instant::now()
+    }
+
+    /// `at`, when the device heard where it was by the system's time, on
+    /// the time the link goes by, which is `now`: `at`, as it's the
+    /// system's.
+    fn heard_at(&mut self, at: Instant, _now: Instant) -> Instant {
+        at
+    }
 }
 
 /// Cast to a device of a target, served from a server given up on as its
@@ -505,8 +514,7 @@ async fn run(
             log::warn!("can't cast to {}: {err}", device.name);
             shared.lock().phase = Phase::Over(err.clone());
         });
-    #[cfg(test)]
-    crate::testing::changed();
+    changed();
     let Ok(mut worker) = started else {
         return;
     };
@@ -523,8 +531,7 @@ async fn run(
             batch.push(command);
         }
         let round = worker.serve_once(batch, now(executor));
-        #[cfg(test)]
-        crate::testing::changed();
+        changed();
         if round == Round::Over {
             return;
         }
@@ -534,13 +541,7 @@ async fn run(
 /// The time now, by `executor`'s clock: in a test, the time the test moves
 /// on; in the app, the system's, read as it is.
 fn now(executor: &BackgroundExecutor) -> Instant {
-    #[cfg(test)]
-    return executor.now();
-    #[cfg(not(test))]
-    {
-        let _ = executor;
-        Instant::now()
-    }
+    Hooked::now(executor)
 }
 
 /// Whether a round leaves the cast going.
@@ -570,10 +571,9 @@ struct Worker {
     since: Option<f64>,
     /// Commands done so far.
     done: u64,
-    /// When the device last said it heard where it was, and when that was
-    /// on the test's time.
-    #[cfg(test)]
-    heard: Option<(Instant, Instant)>,
+    /// What it tells a test, and asks of it: in one, when the device last
+    /// said it heard where it was, on the test's time.
+    hooks: Hooked,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -633,8 +633,7 @@ impl Worker {
             state: State::Buffering,
             since: None,
             done: 0,
-            #[cfg(test)]
-            heard: None,
+            hooks: Hooked::default(),
             shared,
         };
         worker.load.subtitles = worker.served_subtitles();
@@ -723,11 +722,7 @@ impl Worker {
         if status.state != State::Playing {
             self.since = None;
         }
-        #[cfg(test)]
-        let at = status.at.map(|at| self.on_test_time(at, now));
-        #[cfg(not(test))]
-        let at = status.at;
-        let at = at.unwrap_or(now);
+        let at = status.at.map_or(now, |at| self.hooks.heard_at(at, now));
         let mut shared = self.shared.lock();
         shared.status = Some((status, at));
         shared.moving = moving;
@@ -889,22 +884,6 @@ impl Worker {
         self.server.remove(&self.cast);
     }
 
-    /// `at`, when the device heard where it was by the system's time, on
-    /// the test's time, which is `now`: as long ago as by the system's,
-    /// the first time it says so, and where that was each time after.
-    #[cfg(test)]
-    fn on_test_time(&mut self, at: Instant, now: Instant) -> Instant {
-        match self.heard {
-            Some((said, on_test)) if said == at => on_test,
-            _ => {
-                let ago = Instant::now().saturating_duration_since(at);
-                let on_test = now.checked_sub(ago).unwrap_or(now);
-                self.heard = Some((at, on_test));
-                on_test
-            }
-        }
-    }
-
     /// The device went away, or plays something else now.
     fn over(&mut self, why: Error) -> Round {
         log::info!("casting: over: {why}");
@@ -1005,6 +984,10 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
     }
     kept
 }
+
+#[cfg(test)]
+#[path = "tests/link_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/link_properties.rs"]
