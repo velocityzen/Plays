@@ -3,6 +3,7 @@
 
 use gpui::{Context, Window};
 
+use crate::media::nudge::Nudge;
 use crate::player_window::PlayerWindow;
 use crate::screens;
 
@@ -25,6 +26,8 @@ impl PlayerWindow {
         }
         self.leave_home();
         self.moving_to = Some(id);
+        // Ticked often till it's there.
+        Nudge::of(cx).nudge();
         self.follow_screen(id, cx);
         if window.is_fullscreen() {
             window.toggle_fullscreen();

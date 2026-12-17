@@ -18,6 +18,7 @@ use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
 use super::moving::{Go, Moving};
+use super::nudge::Nudge;
 use super::picking::Wanted;
 use super::picture::{Look, Picture, SharedTone};
 use super::source::Source;
@@ -73,6 +74,8 @@ pub struct PlayerOptions {
     pub previews: bool,
     /// Where it and its decoder read the time.
     pub time: Time,
+    /// What it nudges its app's windows by as it changes.
+    pub nudge: Nudge,
 }
 
 /// What the view needs to do after advancing the player.
@@ -101,6 +104,8 @@ const FOLLOW_STILL: f64 = 0.04;
 /// UI-thread handle to one playing file.
 pub struct Player {
     source: Source,
+    /// What it nudges its app's windows by as it changes.
+    nudge: Nudge,
     /// How it decodes, as it was opened: its resolution limit among it.
     decoding: DecodeOptions,
     /// How its block tone maps HDR and filters frames, which its frames
@@ -329,12 +334,15 @@ impl Player {
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         let volume = options.volume.clamp(0.0, 1.0);
         // Its file's frame cache is joined on its decode thread.
-        let shared = Arc::new(Shared::caching(
-            mixer.as_ref().map(|mixer| mixer.sample_rate()),
-            volume,
-            options.time.clone(),
-            Arc::new(frame_cache::Place::waiting()),
-        ));
+        let shared = Arc::new(
+            Shared::caching(
+                mixer.as_ref().map(|mixer| mixer.sample_rate()),
+                volume,
+                options.time.clone(),
+                Arc::new(frame_cache::Place::waiting()),
+            )
+            .nudging(options.nudge.clone()),
+        );
         let opened = options.time.now();
         if let (Some(mixer), Some(audio)) = (&mixer, shared.audio()) {
             mixer.add_source(audio.clone());
@@ -363,6 +371,7 @@ impl Player {
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
         let mut player = Self {
             source,
+            nudge: options.nudge.clone(),
             decoding,
             tone,
             filters,
@@ -412,6 +421,8 @@ impl Player {
             receiver,
             (options.tone, options.filters),
         );
+        // Opening, it changes by itself till it shows its first frame.
+        player.nudge();
         player
     }
 
@@ -649,6 +660,7 @@ impl Player {
     }
 
     pub fn play(&mut self) {
+        self.nudge();
         self.moving.play();
         self.on_screen.lock().stepping = false;
         let resting = self.shared.stir();
@@ -768,6 +780,7 @@ impl Player {
     /// let go of the seek before it and none showed till they stopped.
     /// Another seek lets go of it.
     pub fn step_to(&mut self, time: f64) {
+        self.nudge();
         // Skips waiting are where it steps from (`seeking_to`).
         let steps_on = self.steps_on(time);
         let go = self.moving.step(time, self.is_seeking(), steps_on);
@@ -1147,6 +1160,7 @@ impl Player {
     /// Tell the decode thread, waking it.
     fn send(&self, command: Command) {
         let _ = self.commands.send(command);
+        self.nudge();
         self.shared.ring();
     }
 
@@ -1469,7 +1483,10 @@ impl Player {
             self.shared.clock().pause();
         }
         if let Some(audio) = self.shared.audio() {
-            audio.playing.store(running, Ordering::Relaxed);
+            match &self.mixer {
+                Some(mixer) => mixer.set_playing(audio, running),
+                None => audio.playing.store(running, Ordering::Relaxed),
+            }
         }
     }
 
@@ -1482,6 +1499,19 @@ impl Player {
                 paused,
             };
         }
+    }
+
+    /// Nudge its app's windows to look at it again.
+    pub fn nudge(&self) {
+        self.nudge.nudge();
+    }
+
+    /// Whether it changes by itself, to be ticked on: set to play,
+    /// waiting for what it's to show, as it does from opening till its
+    /// first frame, or on its way to a time. Not once it failed.
+    pub fn changes(&self) -> bool {
+        self.error().is_none()
+            && (self.is_set_to_play() || self.phase.is_waiting() || self.moving.moves_on())
     }
 
     /// Advance to the frame that should be on screen now. Call once per render.

@@ -38,12 +38,13 @@ use gpui::{
 
 use super::fit::FIT_POLL;
 use super::place::Place;
-use super::player_window_view::drop_glow_edges;
+use super::player_window_view::{Ticking, drop_glow_edges};
 use super::{PlayerWindow, TOOLBAR_SPACE, toolbar_space};
 use crate::api::Run;
 use crate::api::commands::window::show_on_screen;
 use crate::api::{self, Invocation};
 use crate::block::Block;
+use crate::media::Source;
 use crate::media::tracks::TrackKind;
 use crate::pip::PipEvent;
 use crate::player_window::PlayerWindowHandle;
@@ -325,14 +326,23 @@ fn times(window: PlayerWindowHandle, cx: &impl AppContext) -> Vec<(f64, Option<f
         .unwrap()
 }
 
-/// Wait until every block shows the frame at `pts`, paused.
+/// Wait until every block shows the frame at `pts`, paused, its seek's
+/// own: one at that time shown before a seek, as a window ticked by a
+/// player's nudge shows the frame it opens with, isn't. A skip while a
+/// seek is on its way waits for a tick after it lands.
 fn wait_for_frames(window: PlayerWindowHandle, cx: &mut VisualTestContext, pts: f64) {
     wait_until(cx, |cx| {
         // Frames show as the window draws.
         window.update(cx, |_, window, _| window.refresh()).unwrap();
-        times(window, cx).iter().all(|&(_, frame, playing)| {
-            !playing && frame.is_some_and(|frame| (frame - pts).abs() < 1e-3)
-        })
+        let sought = window
+            .read_with(cx, |player_window, cx| {
+                (player_window.blocks().iter()).all(|block| !block.read(cx).player().is_seeking())
+            })
+            .unwrap();
+        sought
+            && times(window, cx).iter().all(|&(_, frame, playing)| {
+                !playing && frame.is_some_and(|frame| (frame - pts).abs() < 1e-3)
+            })
     });
 }
 
@@ -1021,6 +1031,68 @@ fn a_window_ticks_often_only_while_something_plays(cx: &mut TestAppContext) {
     assert!(busy(&mut cx), "on its way to another screen");
 }
 
+/// With nothing playing, a window ticks now and then while a block in it
+/// waits for what it's to show, as one does on a stream saying nothing. A
+/// block set to play that can't, as its file is broken, doesn't keep it
+/// ticking.
+#[gpui::test]
+fn a_window_ticks_now_and_then_while_a_block_waits_but_not_for_one_failed(cx: &mut TestAppContext) {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/clip.mp4", silent.local_addr().unwrap());
+    let (window, mut cx) = testing::start(cx);
+    let ticking = |cx: &mut TestAppContext| {
+        window
+            .read_with(cx, |player_window, cx| player_window.ticking(cx))
+            .unwrap()
+    };
+    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    let first = |cx: &mut TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                player_window.blocks().first().cloned()
+            })
+            .unwrap()
+    };
+    cx.executor()
+        .advance_clock(super::player_window_view::TICK_OFTEN);
+    cx.run_until_parked();
+    assert_eq!(ticking(&mut cx), Ticking::Not, "empty");
+    let empty = ticks(&cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_sources(vec![Source::Url(url)], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(ticks(&cx) > empty, "a stream opening wakes it");
+    let waiting = first(&mut cx).expect("the stream's block");
+    waiting.update(&mut cx, |block, _| block.pause());
+    assert_eq!(
+        ticking(&mut cx),
+        Ticking::NowAndThen,
+        "a stream saying nothing"
+    );
+
+    let folder = crate::files::test_folder("ticking");
+    std::fs::create_dir_all(&folder).unwrap();
+    let broken = folder.join("broken.mp4");
+    std::fs::write(&broken, b"not a video, nor anything else").unwrap();
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.close_all(cx);
+            player_window.open_paths(vec![broken], cx);
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| {
+        first(cx)
+            .is_some_and(|block| block.read_with(cx, |block, _| block.player().error().is_some()))
+    });
+    let failed = first(&mut cx).unwrap();
+    assert!(failed.read_with(&cx, |block, _| block.player().failed_playing()));
+    assert_eq!(ticking(&mut cx), Ticking::Not, "failed");
+    drop(silent);
+}
+
 /// Black out looks at what to cover only while it's on: off, nothing wakes
 /// for it.
 #[gpui::test]
@@ -1076,6 +1148,22 @@ fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
             bounds: projector.bounds,
         }]
     );
+}
+
+/// A window with nothing changing in it, sent to another screen, ticks,
+/// to keep it going there while it doesn't draw.
+#[gpui::test]
+fn a_window_sent_to_another_screen_ticks(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    cx.executor()
+        .advance_clock(super::player_window_view::TICK_OFTEN * 300);
+    cx.run_until_parked();
+    let idle = ticks(&cx);
+    let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
+    cx.dispatch_action(show_on_screen(second));
+    cx.run_until_parked();
+    assert!(ticks(&cx) > idle, "sent to another screen");
 }
 
 #[gpui::test]

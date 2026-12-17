@@ -397,6 +397,13 @@ impl Playback {
         true
     }
 
+    /// Whether it changes by itself, to be ticked on: its player here, or,
+    /// as it casts, the device. The one opened ahead is ticked as this one
+    /// plays.
+    pub fn changes(&self) -> bool {
+        self.player.changes() || self.cast.is_some()
+    }
+
     /// The player opened ahead, to command as the one here is: as loud,
     /// muted and as fast.
     fn ahead(&mut self) -> Option<&mut Player> {
@@ -599,6 +606,8 @@ impl Playback {
             self.player.pause();
         }
         self.cast = Some(cast);
+        // Ticked while it casts, as the device changes by itself.
+        self.player.nudge();
     }
 
     /// Let go of the device it casts to, if any, without playing here from
@@ -723,6 +732,12 @@ impl Block {
     /// Whether it plays, here or on the device it casts to.
     pub fn is_playing(&self) -> bool {
         self.playback.is_playing()
+    }
+
+    /// Whether it changes by itself, to be ticked on while its window
+    /// doesn't draw: its file plays, waits or moves, or it casts.
+    pub fn changes(&self) -> bool {
+        self.playback.changes()
     }
 
     /// Whether it plays and has moved since it was set to, as events tell

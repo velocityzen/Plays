@@ -7,6 +7,7 @@ use airplay::fake::{FakeReceiver, Kind};
 use super::*;
 use crate::media::audio::{AudioChunk, AudioSource};
 use crate::media::clock::Clock;
+use crate::testing::until;
 
 #[cfg(target_os = "macos")]
 #[path = "output+macos.rs"]
@@ -173,6 +174,33 @@ fn played_nowhere_on_a_time_a_test_steps_it_plays_as_the_test_mixes_it() {
     time.step(Duration::from_millis(30));
     mixing.mix_driven(Duration::from_millis(30));
     assert!((queued() - 1.97).abs() < 1e-9, "{} s left", queued());
+}
+
+/// Played nowhere on the system's time, an output sleeps while nothing
+/// plays, mixing nothing, rung or not. A player starting wakes it, and it
+/// plays the sound queued; paused, it sleeps again. Stopped as it sleeps,
+/// it stops at once.
+#[test]
+fn played_nowhere_it_sleeps_while_nothing_plays() {
+    let mixing = Mixer::new(48_000, 1.0);
+    let source = playing_in(&mixing, 0.25, 10.0);
+    mixing.set_playing(&source, false);
+    let queued = || source.queued().1;
+    let output = AudioOutput::with_mixer(mixing.clone());
+    until(|| mixing.asleep());
+    let naps = mixing.naps();
+    mixing.ring();
+    until(|| mixing.naps() > naps);
+    assert!(mixing.asleep(), "asleep again");
+    assert_eq!(queued(), 2.0, "mixed as nothing played");
+
+    mixing.set_playing(&source, true);
+    until(|| !mixing.asleep());
+    source.wait_queued_below(2.0);
+    mixing.set_playing(&source, false);
+    until(|| mixing.asleep());
+    drop(output);
+    assert!(!mixing.asleep(), "stopped");
 }
 
 #[test]

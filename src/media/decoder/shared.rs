@@ -17,6 +17,7 @@ use super::hooks::{Hooked, Hooks, changed};
 use crate::media::audio::AudioSource;
 use crate::media::clock::{Clock, Time, Wake};
 use crate::media::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
+use crate::media::nudge::Nudge;
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
 
@@ -88,13 +89,16 @@ impl Doorbell {
         self.bell.notify_one();
     }
 
-    /// Until it rings, or `timeout` passes. A ring while nobody waited
-    /// ends the next wait at once.
-    fn wait(&self, timeout: Duration) {
-        self.hooks.waiting();
+    /// Until it rings, or `most` passes, if it's said. A ring while
+    /// nobody waited ends the next wait at once.
+    fn wait(&self, most: Option<Duration>) {
+        self.hooks.waiting(most);
         let mut rung = self.rung.lock();
         if !*rung {
-            self.bell.wait_for(&mut rung, timeout);
+            match most {
+                Some(most) => drop(self.bell.wait_for(&mut rung, most)),
+                None => self.bell.wait(&mut rung),
+            }
         }
         *rung = false;
         self.hooks.waited();
@@ -163,6 +167,8 @@ pub struct Shared {
     start_offset: AtomicU64,
     /// The screen refreshes its frames were drawn for lately.
     refreshes: Mutex<Refreshes>,
+    /// What it nudges its app's windows by as what the file holds changes.
+    nudge: Nudge,
 }
 
 /// How a paused player's decoder that doesn't rest has been: busy, paused
@@ -174,6 +180,16 @@ pub(super) enum Idle {
     Busy,
     Since(Instant),
     LetGo,
+}
+
+impl Idle {
+    /// Since when it's been paused with nothing to do, its frames kept.
+    pub(super) fn since(self) -> Option<Instant> {
+        match self {
+            Self::Since(since) => Some(since),
+            Self::Busy | Self::LetGo => None,
+        }
+    }
 }
 
 /// How many of the refreshes its frames were drawn for lately it knows the
@@ -276,7 +292,13 @@ impl Shared {
                 pictures_after: PICTURES_REST_AFTER,
                 wake_most: Duration::MAX,
             }),
+            nudge: Nudge::default(),
         }
+    }
+
+    /// Nudge `nudge`'s windows as what the file holds changes.
+    pub fn nudging(self, nudge: Nudge) -> Self {
+        Self { nudge, ..self }
     }
 
     /// Note that a screen refresh its frames are drawn for shows `at`: how
@@ -389,6 +411,13 @@ impl Shared {
         true
     }
 
+    /// How long a paused player's decoder has nothing to do before it
+    /// rests, and how long it rests before the frames kept go.
+    pub(super) fn rest_lengths(&self) -> (Duration, Duration) {
+        let rest = self.rest.lock();
+        (rest.after, rest.pictures_after)
+    }
+
     /// Whether it's rested long enough by `now`, since `rested`, for the
     /// frames kept to go.
     pub(super) fn rested_long(&self, rested: Instant, now: Instant) -> bool {
@@ -467,13 +496,14 @@ impl Shared {
 
     pub(super) fn set_info(&self, info: MediaInfo) {
         *self.info.lock() = Some(Arc::new(info));
+        self.nudge.nudge();
     }
 
     /// Change what the file holds (`change_info`); nothing until it is
     /// known.
     pub(super) fn update_info(&self, change: impl FnOnce(&mut MediaInfo)) {
         if let Some(info) = self.info.lock().as_mut() {
-            change_info(info, change);
+            change_info(&self.nudge, info, change);
         }
     }
 
@@ -497,7 +527,9 @@ impl Shared {
         for track in tracks.iter_mut() {
             track.index = self.number_track();
         }
-        change_info(info, |info| info.tracks.extend(tracks.iter().cloned()));
+        change_info(&self.nudge, info, |info| {
+            info.tracks.extend(tracks.iter().cloned())
+        });
         true
     }
 
@@ -514,7 +546,7 @@ impl Shared {
         }
         let info = info.as_mut()?;
         if info.selected(kind) != index {
-            change_info(info, |info| info.select(kind, index));
+            change_info(&self.nudge, info, |info| info.select(kind, index));
         } else if !subtitles || self.subtitles_settled() {
             return None;
         }
@@ -549,7 +581,7 @@ impl Shared {
         let info = info
             .as_mut()
             .filter(|info| info.subtitle_track.is_some() && info.forced_subtitles != alone)?;
-        change_info(info, |info| info.forced_subtitles = alone);
+        change_info(&self.nudge, info, |info| info.forced_subtitles = alone);
         let slot = pick_slot(TrackKind::Subtitle);
         Some(self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1)
     }
@@ -572,7 +604,7 @@ impl Shared {
             return;
         }
         if let Some(info) = info.as_mut() {
-            change_info(info, |info| info.select(kind, index));
+            change_info(&self.nudge, info, |info| info.select(kind, index));
         }
     }
 
@@ -585,7 +617,7 @@ impl Shared {
             return;
         }
         if let Some(info) = info.as_mut() {
-            change_info(info, |info| {
+            change_info(&self.nudge, info, |info| {
                 info.subtitle_track = index;
                 info.forced_subtitles = alone && index.is_some();
             });
@@ -853,10 +885,11 @@ impl Shared {
         weak
     }
 
-    /// Wait, on the decode thread, until it is rung or `timeout` passes. A
-    /// ring while it wasn't waiting ends the next wait at once.
-    pub(super) fn wait(&self, timeout: Duration) {
-        self.wake.wait(timeout);
+    /// Wait, on the decode thread, until it is rung or `most` passes, if
+    /// it's said. A ring while it wasn't waiting ends the next wait at
+    /// once.
+    pub(super) fn wait(&self, most: Option<Duration>) {
+        self.wake.wait(most);
     }
 
     /// What a test steers and counts in its decoding: nothing, but in a
@@ -870,11 +903,12 @@ impl Shared {
 /// it: new info only if it changed. Said again as it was, by a decoder
 /// opened again or by what plays, it stays the info it was, so whoever
 /// holds that, as a block does to tell the menus, finds no change.
-fn change_info(info: &mut Arc<MediaInfo>, change: impl FnOnce(&mut MediaInfo)) {
+fn change_info(nudge: &Nudge, info: &mut Arc<MediaInfo>, change: impl FnOnce(&mut MediaInfo)) {
     let mut changed = MediaInfo::clone(info);
     change(&mut changed);
     if changed != **info {
         *info = Arc::new(changed);
+        nudge.nudge();
     }
 }
 

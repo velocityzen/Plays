@@ -1,3 +1,5 @@
+use futures::FutureExt;
+
 use super::*;
 use crate::media::audio::AudioChunk;
 use crate::media::tests::read_while_held;
@@ -170,6 +172,23 @@ fn the_first_failure_is_the_one_kept() {
 /// last were made. What it says of an earlier pick doesn't hide a later
 /// one, so the last, no subtitles, which it said played a moment before,
 /// is still sent, and shows.
+/// What the file holds, known or changed, nudges its app's windows to look
+/// again, as no other change may wake them. The same said again doesn't.
+#[test]
+fn what_the_file_holds_known_or_changed_nudges_its_windows() {
+    let nudge = Nudge::default();
+    let shared = Shared::new(None, 1.0).nudging(nudge.clone());
+    let nudged = nudge.next();
+    shared.set_info(MediaInfo::default());
+    assert!(nudged.now_or_never().is_some(), "known");
+    let nudged = nudge.next();
+    shared.update_info(|info| info.duration = Some(2.0));
+    assert!(nudged.now_or_never().is_some(), "changed");
+    let nudged = nudge.next();
+    shared.update_info(|info| info.duration = Some(2.0));
+    assert!(nudged.now_or_never().is_none(), "the same again");
+}
+
 #[test]
 fn what_the_decode_thread_says_of_an_earlier_pick_doesnt_hide_a_later_one() {
     let shared = Shared::new(None, 1.0);
@@ -602,9 +621,9 @@ fn a_cover_found_or_none_found_wakes_a_test_waiting_for_it() {
     }
 }
 
-/// A decode thread for `shared`, as far as its waits go: it waits, for
-/// an hour unless rung, then looks at what it has to do, which takes as
-/// long as `look` is held, counting `looks`, till `stop`.
+/// A decode thread for `shared`, as far as its waits go: it waits till
+/// rung, then looks at what it has to do, which takes as long as `look`
+/// is held, counting `looks`, till `stop`.
 fn waiting_and_looking<'a>(
     scope: &'a std::thread::Scope<'a, '_>,
     shared: &'a Shared,
@@ -614,7 +633,7 @@ fn waiting_and_looking<'a>(
 ) {
     scope.spawn(move || {
         loop {
-            shared.wait(Duration::from_secs(3600));
+            shared.wait(None);
             if stop.load(Ordering::SeqCst) {
                 return;
             }

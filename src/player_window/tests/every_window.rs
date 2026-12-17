@@ -16,7 +16,8 @@ use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// A window in front with `clip.mp4`, and another behind it with
 /// `clip-ip.mkv`, two seconds each at 25 frames a second; both paused,
-/// the first at 1.2 seconds and the other at 0.4.
+/// the first at 1.2 seconds and the other at 0.4, on their way there from
+/// the first frame, which shows.
 fn two_windows(
     cx: &mut TestAppContext,
 ) -> (PlayerWindowHandle, PlayerWindowHandle, VisualTestContext) {
@@ -27,6 +28,16 @@ fn two_windows(
     visual.run_until_parked();
     open(front, &mut visual, &["clip.mp4"], false);
     open(back, &mut visual, &["clip-ip.mkv"], false);
+    // Shown as a window ticked by a player's nudge shows it: a frame at a
+    // time a later seek goes to, though not that seek's.
+    testing::wait_in_window(&mut visual, |cx| {
+        [front, back].iter().all(|&window| {
+            window.update(cx, |_, window, _| window.refresh()).unwrap();
+            times(window, cx)
+                .iter()
+                .all(|&(_, frame, _)| frame.is_some())
+        })
+    });
     for (window, time) in [(front, 1.2), (back, 0.4)] {
         view(window, &visual).update(&mut visual, |view, _| {
             view.pause();
@@ -116,9 +127,11 @@ fn playing_seeking_and_the_sound_of_all_reach_every_window(cx: &mut TestAppConte
     run(&mut cx, Invocation::new("app.playback.restart")).unwrap();
     wait_for_frames(front, &mut cx, 0.0);
     wait_for_frames(back, &mut cx, 0.0);
+    // With no seek on its way, each skips at once.
     press(&mut cx, "shift-right");
     for window in windows {
-        wait_until(&mut cx, |cx| times(window, cx)[0].0 > 0.5);
+        let (position, ..) = times(window, &cx)[0];
+        assert!(position > 0.5, "skipped, at {position}");
     }
 
     let sound = |cx: &VisualTestContext| {

@@ -29,6 +29,7 @@ use crate::media::decoder::MediaInfo;
 use crate::media::filtering::SharedFilters;
 use crate::media::fitting::Speed;
 use crate::media::framing::{Adjustments, Framing};
+use crate::media::nudge::Nudge;
 use crate::media::picking::{Carried, Picked, Wanted};
 use crate::media::picture::SharedTone;
 use crate::media::player::Tick;
@@ -346,6 +347,7 @@ impl Block {
                 prefetch: true,
                 previews: settings.seek_preview,
                 time: Time::of(cx.background_executor()),
+                nudge: Nudge::of(cx),
             },
         );
         Self {
@@ -682,6 +684,7 @@ impl Block {
             prefetch: true,
             previews: settings.seek_preview,
             time: Time::of(cx.background_executor()),
+            nudge: Nudge::of(cx),
         }
     }
 

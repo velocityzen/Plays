@@ -31,6 +31,8 @@ pub(in crate::media::decoder) struct Hooked {
     waits: AtomicU64,
     /// How many of those waits have ended.
     ended: AtomicU64,
+    /// How long its last wait was to last at most, or none, till rung.
+    most: Mutex<Option<Option<Duration>>>,
     /// What a test opens the next time the decode thread's doorbell rings.
     opens: Mutex<Option<Arc<Gate>>>,
     /// How long decoding each of the picture's packets takes at least.
@@ -108,7 +110,8 @@ impl Hooks for Hooked {
         }
     }
 
-    fn waiting(&self) {
+    fn waiting(&self, most: Option<Duration>) {
+        *self.most.lock() = Some(most);
         self.waits.fetch_add(1, Ordering::Relaxed);
         crate::testing::changed();
     }
@@ -346,6 +349,13 @@ impl Shared {
     /// How many times the decode thread waited, to tell it sleeps.
     pub fn waits(&self) -> u64 {
         self.hooks().waits.load(Ordering::Relaxed)
+    }
+
+    /// How long the decode thread's last wait was to last at most, or
+    /// none, till it's rung.
+    #[track_caller]
+    pub fn sleeps_at_most(&self) -> Option<Duration> {
+        self.hooks().most.lock().expect("it waited")
     }
 
     /// Ring the decode thread to look again at all it has to do, for a

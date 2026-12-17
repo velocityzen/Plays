@@ -172,6 +172,7 @@ fn serving(handler: Handler) -> (std::net::SocketAddr, Arc<Connections>) {
 fn serving_by(handler: Handler, clock: Clock) -> (std::net::SocketAddr, Arc<Connections>) {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
+    let (listener, _) = Listener::new(listener).unwrap();
     let connections = Arc::<Connections>::default();
     thread::spawn({
         let connections = Arc::clone(&connections);
@@ -348,12 +349,13 @@ fn a_connection_closed_sends_no_more() {
     connections.wait_for(0);
 }
 
-/// Told to stop, the server stops at once, with no connection to wake
-/// it, and takes none after.
+/// Told to stop and woken, the server stops at once, with no connection
+/// to wake it, and takes none after.
 #[test]
 fn a_server_told_to_stop_stops_at_once() {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
+    let (listener, waker) = Listener::new(listener).unwrap();
     let stop = Arc::new(Stop::default());
     let connections = Arc::<Connections>::default();
     let serving = thread::spawn({
@@ -373,6 +375,7 @@ fn a_server_told_to_stop_stops_at_once() {
     // Serving till then.
     assert!(answered(TcpStream::connect(address).unwrap()));
     stop.stop();
+    waker.wake().unwrap();
     serving.join().unwrap();
     assert!(nothing_listens_at(address), "nothing listens after");
     assert_eq!(connections.len(), 0);

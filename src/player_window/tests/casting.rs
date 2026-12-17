@@ -5,6 +5,7 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 
@@ -22,6 +23,7 @@ use crate::media::tests::made::in_own_folder;
 use crate::media::tracks::TrackKind;
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
+use crate::player_window::player_window_view::Ticking;
 use crate::settings::{Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, click, find, hover, painted, press, shows};
@@ -330,6 +332,32 @@ fn picking_a_device_plays_the_file_there_from_where_it_is_and_pauses_the_block(
     wait(&mut cx, "the block to say where it plays", |cx| {
         shows(cx, "play-here")
     });
+}
+
+/// Paused here, a block's window doesn't tick. A cast starting wakes it,
+/// and cast, paused there too, it ticks now and then, to follow the
+/// device.
+#[gpui::test]
+fn a_block_casting_keeps_its_window_ticking_now_and_then(cx: &mut TestAppContext) {
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+    let ticking = |cx: &mut VisualTestContext| {
+        window
+            .read_with(cx, |player_window, cx| player_window.ticking(cx))
+            .unwrap()
+    };
+    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    wait(&mut cx, "the block to settle, paused", |cx| {
+        testing::tick(window, cx);
+        ticking(cx) == Ticking::Not
+    });
+    // The tick it set before comes, then it waits.
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+    let paused = ticks(&cx);
+    let load = cast(window, &mut cx, &fake, &tv);
+    assert!(!load.autoplay, "paused there");
+    assert!(ticks(&cx) > paused, "a cast starting wakes it");
+    assert_eq!(ticking(&mut cx), Ticking::NowAndThen);
 }
 
 #[gpui::test]

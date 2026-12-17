@@ -23,7 +23,7 @@ use super::clock::Time;
 /// The rate a mixer starts at, before there is a device to ask.
 const FIRST_RATE: u32 = 48_000;
 
-/// How often the mixer runs while nothing is heard.
+/// How often the mixer runs while something plays and nothing hears it.
 const SILENT_PERIOD: Duration = Duration::from_millis(10);
 /// Frames an output callback mixes at a time: what most devices ask for
 /// at once, and more.
@@ -561,9 +561,11 @@ fn speak(
 }
 
 /// Runs a mixer in time with nothing to hear it, so its players keep
-/// playing; stops when dropped.
+/// playing, sleeping while nothing plays; stops when dropped.
 struct Silent {
     stop: Arc<AtomicBool>,
+    /// Its mixer, rung to see it's told to stop.
+    mixer: Option<Arc<Mixer>>,
     thread: Option<JoinHandle<()>>,
     /// Its mixer, where a test mixes it in place of a thread.
     #[cfg(test)]
@@ -580,6 +582,7 @@ impl Silent {
             mixer.set_driven(true);
             return Self {
                 stop,
+                mixer: None,
                 thread: None,
                 driven: Some(mixer),
             };
@@ -588,6 +591,7 @@ impl Silent {
             .name("silent audio".into())
             .spawn({
                 let stop = stop.clone();
+                let mixer = Arc::clone(&mixer);
                 move || {
                     let time = mixer.time().clone();
                     let mut mix = Vec::new();
@@ -595,6 +599,12 @@ impl Silent {
                     // Frames due, as the rate doesn't divide the period.
                     let mut due = 0.0;
                     while !stop.load(Ordering::Relaxed) {
+                        // Nothing went by while nothing played.
+                        if mixer.sleep_till_played(&stop) {
+                            since = time.now();
+                            due = 0.0;
+                            continue;
+                        }
                         std::thread::sleep(SILENT_PERIOD);
                         let now = time.now();
                         due += (now - since).as_secs_f64() * f64::from(mixer.sample_rate());
@@ -611,6 +621,7 @@ impl Silent {
             .ok();
         Self {
             stop,
+            mixer: Some(mixer),
             thread,
             #[cfg(test)]
             driven: None,
@@ -624,6 +635,7 @@ impl Silent {
     fn stopped() -> Self {
         Self {
             stop: Arc::new(AtomicBool::new(true)),
+            mixer: None,
             thread: None,
             #[cfg(test)]
             driven: None,
@@ -633,6 +645,9 @@ impl Silent {
     /// Stop mixing, once it has.
     fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(mixer) = self.mixer.take() {
+            mixer.ring();
+        }
         #[cfg(test)]
         if let Some(mixer) = self.driven.take() {
             mixer.set_driven(false);

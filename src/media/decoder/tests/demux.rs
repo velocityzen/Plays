@@ -131,6 +131,28 @@ fn the_demux_thread_is_seen_waiting_once_it_has_read_what_it_may_not_as_it_reads
     assert_eq!(demuxer.packets.lock().waiting.get(), 0, "stopped");
 }
 
+/// Having read as far ahead as it may, the demux thread rings the decode
+/// thread, whose next packet of the stream none of which is queued comes
+/// later: paused, it sleeps till rung to see that.
+#[test]
+fn having_read_as_far_ahead_as_it_may_the_demux_thread_rings_the_decode_thread() {
+    let queue = |index| Some(PacketQueue::new(index, 1.0 / 1000.0));
+    let demuxer = demuxer_of(queue(0), queue(1));
+    demuxer.packets.lock().bytes = MAX_QUEUED_BYTES;
+    let reads = (0..10).map(|frame| Ok(packet(1, frame * 40, 40)));
+    let (rang, next) = thread::scope(|scope| {
+        scope.spawn(|| demux(Reads(reads.collect()), &demuxer, "test"));
+        read_all(&demuxer);
+        let seen = (demuxer.shared.rang(), demuxer.pop(TrackKind::Video, 0));
+        let mut packets = demuxer.packets.lock();
+        packets.stopped = true;
+        demuxer.wake.notify_all();
+        seen
+    });
+    assert!(rang, "rung");
+    assert!(matches!(next, Next::Later));
+}
+
 #[test]
 fn what_cant_be_read_is_read_past_a_few_times_in_a_row_then_taken_as_the_end() {
     let read = |time| Ok(packet(0, time, 1));

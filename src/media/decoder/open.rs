@@ -150,6 +150,12 @@ impl Looking {
         }
     }
 
+    /// When it picks the subtitles to show by, found or not, while it's
+    /// yet to.
+    pub(super) fn pick_by(&self) -> Option<Instant> {
+        self.pick_by
+    }
+
     /// Whether the subtitles to show are yet to be picked.
     pub(super) fn picking(&self) -> bool {
         self.pick_by.is_some()

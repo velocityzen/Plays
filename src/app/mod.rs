@@ -36,6 +36,7 @@ use crate::api::{self, Invocation};
 use crate::audio::AudioEngine;
 use crate::cast::{self, AppPairings, Casting, Certificates, Known, Looker, Pairings};
 use crate::files::{self, Folder};
+use crate::media::nudge::Nudge;
 use crate::media::{Source, picture};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
@@ -138,6 +139,8 @@ fn set_up(
     let [sdr_gamma, hdr_gamma] = settings.gamma();
     picture::set_gamma(sdr_gamma, hdr_gamma);
     cx.set_global(settings);
+    // Set up again, its windows wait on the same.
+    cx.default_global::<Nudge>();
     let folder = Folder::of(cx);
     cx.set_global(Progress::load(&folder));
     // Speakers are paired with as TVs are.

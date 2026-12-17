@@ -46,6 +46,7 @@ fn opened_on(name: &str, time: Time) -> Playback {
             prefetch: false,
             previews: true,
             time,
+            nudge: Default::default(),
         },
     )
 }

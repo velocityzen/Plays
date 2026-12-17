@@ -79,6 +79,9 @@ completions = { path = "crates/completions" }
 cpal = "0.18"
 dirs = "5"
 env_logger = "0.11"
+# What a window with nothing changing in it waits for: a player changing
+# (`media::nudge`).
+event-listener = "5"
 futures = "0.3"
 ffmpeg-next = { workspace = true }
 # The formats a folder opens to; script/file-types writes from them what

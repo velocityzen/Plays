@@ -90,9 +90,11 @@ use video::VideoDecoder;
 
 /// How far ahead of the playhead a subtitle file is decoded.
 const SUBTITLE_FILE_AHEAD: f64 = 2.0;
-/// How long the decode thread waits, at most, with nothing to do. What it
-/// waits for rings it awake sooner; only time brings a subtitle file's
-/// next cues within reach, and they are decoded seconds early.
+/// How long the decode thread waits, at most, with nothing to do as it
+/// plays or works. What it waits for rings it awake sooner; only time
+/// brings a subtitle file's next cues within reach, and they are decoded
+/// seconds early. Paused with nothing to do, time brings it nothing but
+/// its rest, so it sleeps till that or a ring.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
 /// How long it waits for something to do while it rests.
 const RESTING_WAIT: Duration = Duration::from_secs(1);
@@ -594,13 +596,15 @@ fn decode_until_stopped(
     commands: &Receiver<Command>,
 ) {
     let name = session.name;
-    let mut wait: Option<Duration> = None;
+    // How long it sleeps before it looks again, if it does: at most a
+    // while, or till it's rung.
+    let mut sleep: Option<Option<Duration>> = None;
     // A scrub, as `(time, serial)`, waiting for the one under way.
     let mut waiting: Option<(f64, u64)> = None;
     let mut rest = Rest::default();
     loop {
-        if let Some(timeout) = wait {
-            shared.wait(timeout);
+        if let Some(most) = sleep {
+            shared.wait(most);
         }
         let Some(Received {
             seek,
@@ -688,19 +692,42 @@ fn decode_until_stopped(
 
         let busy = told || progressed || waiting.is_some() || !session.settled;
         rest.note(busy, decoders, demuxer, shared);
+        let picks_by = looking.as_ref().and_then(Looking::pick_by);
+        sleep = (!progressed).then(|| sleep_for(busy, done, decoders, &rest, picks_by, shared));
+    }
+}
 
-        // Sound playing makes room as it goes, with nothing to ring.
-        let sound_room = decoders
-            .audio
-            .as_ref()
-            .filter(|a| !done && !a.finished)
-            .and_then(AudioDecoder::until_room);
-        wait = (!progressed).then(|| match sound_room {
-            // A seek rings it, and following, the one it follows.
-            _ if decoders.rests() && decoders.following().is_none() => RESTING_WAIT,
-            Some(room) => room.min(IDLE_WAIT),
-            None => IDLE_WAIT,
-        });
+/// How long the decode thread sleeps, having done nothing, unless rung:
+/// None till rung. `picks_by` is when it picks its subtitles, the files
+/// beside it found or not, while it's yet to.
+fn sleep_for(
+    busy: bool,
+    done: bool,
+    decoders: &Decoders,
+    rest: &Rest,
+    picks_by: Option<Instant>,
+    shared: &Shared,
+) -> Option<Duration> {
+    // Sound playing makes room as it goes, with nothing to ring.
+    let sound_room = decoders
+        .audio
+        .as_ref()
+        .filter(|a| !done && !a.finished)
+        .and_then(AudioDecoder::until_room);
+    // Paused with nothing to do, what it waits for rings it, but its rest
+    // and the subtitles it picks once it's waited long enough for the files
+    // beside it. Following another, that one's frames don't.
+    let idle = !busy && !shared.clock().is_running() && decoders.following().is_none();
+    match sound_room {
+        _ if idle => [rest.due(shared), picks_by]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|due| due.saturating_duration_since(shared.time().now())),
+        // A seek rings it, and following, the one it follows.
+        _ if decoders.rests() && decoders.following().is_none() => Some(RESTING_WAIT),
+        Some(room) => Some(room.min(IDLE_WAIT)),
+        None => Some(IDLE_WAIT),
     }
 }
 
@@ -748,6 +775,18 @@ impl Rest {
         if shared.idle_long(&mut self.idle, idle, now) {
             shared.place().close();
         }
+    }
+
+    /// When it next does something by itself, paused with nothing to do:
+    /// rests, lets the frames kept go, or, where it doesn't rest, lets them
+    /// go all the same. None once it has all it will till it's busy.
+    fn due(&self, shared: &Shared) -> Option<Instant> {
+        let (after, pictures_after) = shared.rest_lengths();
+        let rests = self.still.and_then(|still| still.checked_add(after));
+        let rested = (self.rested).and_then(|rested| rested.checked_add(pictures_after));
+        let let_go = (self.idle.since())
+            .and_then(|since| since.checked_add(after.saturating_add(pictures_after)));
+        [rests, rested, let_go].into_iter().flatten().min()
     }
 
     /// Its decoders woken, by a seek or a track picked, it's awake.

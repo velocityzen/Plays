@@ -83,8 +83,9 @@ pub(super) trait Hooks {
     /// The decode thread's doorbell rings.
     fn ringing(&self) {}
 
-    /// The decode thread starts a wait for its doorbell.
-    fn waiting(&self) {}
+    /// The decode thread starts a wait for its doorbell, of `most` at
+    /// most, or till it rings.
+    fn waiting(&self, _most: Option<Duration>) {}
 
     /// The decode thread's wait ends.
     fn waited(&self) {}

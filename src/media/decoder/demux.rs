@@ -9,7 +9,7 @@ use std::time::Duration;
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, Rational, Rescale};
 use ffmpeg_next as ffmpeg;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::hooks::{Count, Counting as _, Hooks as _, changed};
 use super::{AV_TIME_BASE, Seek, SeekMode, Shared};
@@ -719,6 +719,8 @@ enum Wanted {
 /// Wait till the demux thread has something to do: a seek, or reading on
 /// as there's room, rewinding first where it's asked to.
 fn wanted(feed: &mut impl Feed, demuxer: &Demuxer, name: &str) -> Wanted {
+    // Whether it rang the decode thread as it found it may read no more.
+    let mut rang = false;
     loop {
         let mut packets = demuxer.packets.lock();
         loop {
@@ -730,6 +732,14 @@ fn wanted(feed: &mut impl Feed, demuxer: &Demuxer, name: &str) -> Wanted {
                 || packets.wants_more(demuxer.limits, demuxer.delay())
             {
                 break;
+            }
+            // The next of a stream none of which is queued comes later,
+            // which nothing else rings the decode thread to see: it sleeps
+            // till rung, paused. Looked at again, the lock let go of.
+            if !rang {
+                rang = true;
+                MutexGuard::unlocked(&mut packets, || demuxer.shared.ring());
+                continue;
             }
             packets.waiting.up();
             changed();

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread::{self, JoinHandle};
 
+use mio::Waker;
 use network::clock::Clock;
 use network::sync::Stop;
 
@@ -111,6 +112,9 @@ pub(crate) struct Listening {
     /// Where, at the port the system picked.
     address: SocketAddr,
     stop: Arc<Stop>,
+    /// Wakes its thread, which sleeps till a connection comes, to see it's
+    /// told to stop.
+    waker: Waker,
     thread: Option<JoinHandle<()>>,
     connections: Arc<http::Connections>,
 }
@@ -124,6 +128,7 @@ impl Listening {
     ) -> Result<Self, Error> {
         let listener = TcpListener::bind(address)?;
         let address = listener.local_addr()?;
+        let (listener, waker) = http::Listener::new(listener)?;
         let stop = Arc::new(Stop::default());
         let connections = Arc::new(http::Connections::default());
         let thread = {
@@ -146,6 +151,7 @@ impl Listening {
         Ok(Self {
             address,
             stop,
+            waker,
             thread: Some(thread),
             connections,
         })
@@ -156,7 +162,17 @@ impl Drop for Listening {
     fn drop(&mut self) {
         // Seen at once, waking it where it waits for a connection.
         self.stop.stop();
-        if let Some(thread) = self.thread.take() {
+        let woken = self.waker.wake();
+        if let Err(err) = &woken {
+            // Left to stop as the next connection wakes it.
+            log::warn!(
+                "stream server on {}: can't wake it to stop: {err}",
+                self.address
+            );
+        }
+        if let Some(thread) = self.thread.take()
+            && woken.is_ok()
+        {
             let _ = thread.join();
         }
         // None is taken now: those open, sending or waiting, close.

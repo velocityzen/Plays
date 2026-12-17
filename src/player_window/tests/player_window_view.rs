@@ -1,12 +1,71 @@
+use std::time::Duration;
+
 use gpui::{
     ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, WindowAppearance, point,
 };
 
 use super::super::tests::{in_front, next_frame, open, run_on_block, settle};
+use super::{TICK_OFTEN, Ticking};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Save, Settings};
-use crate::testing::{self, press, view_of};
+use crate::testing::{self, click, press, view_of, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
+
+/// With nothing in it changing by itself, a window doesn't tick, however
+/// long it waits: empty, or with its block paused. A file opening or a
+/// block played wakes it, to tick often again.
+#[gpui::test]
+fn a_window_with_nothing_changing_in_it_ticks_only_once_something_does(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    let ticking = |cx: &mut TestAppContext| {
+        window
+            .read_with(cx, |player_window, cx| player_window.ticking(cx))
+            .unwrap()
+    };
+    let a_minute_on = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+    };
+    cx.executor().advance_clock(TICK_OFTEN);
+    cx.run_until_parked();
+    assert_eq!(ticking(&mut cx), Ticking::Not, "empty");
+    let empty = ticks(&cx);
+    a_minute_on(&mut cx);
+    assert_eq!(ticks(&cx), empty, "empty, it waits");
+
+    open(window, &mut cx, &["clip.mp4"], true);
+    assert!(ticks(&cx) > empty, "a file opening wakes it");
+    assert_eq!(ticking(&mut cx), Ticking::Often, "playing");
+    click(&mut cx, "block-0");
+    press(&mut cx, "space");
+    wait_until(&mut cx, |cx| {
+        testing::tick(window, cx);
+        ticking(cx) == Ticking::Not
+    });
+    // The tick it set while it played comes, then no more.
+    a_minute_on(&mut cx);
+    let paused = ticks(&cx);
+    a_minute_on(&mut cx);
+    assert_eq!(ticks(&cx), paused, "paused, it waits");
+
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, _| block.seek(0.5));
+    cx.run_until_parked();
+    assert!(ticks(&cx) > paused, "sent to a time, it ticks");
+    wait_until(&mut cx, |cx| {
+        testing::tick(window, cx);
+        ticking(cx) == Ticking::Not
+    });
+    // Played at once, its decoder awake as it sought, nothing but playing
+    // wakes it.
+    let sought = ticks(&cx);
+    press(&mut cx, "space");
+    assert!(ticks(&cx) > sought, "played, it ticks");
+    assert_eq!(ticking(&mut cx), Ticking::Often);
+}
 
 #[gpui::test]
 fn the_palette_over_a_playing_block_isnt_drawn_again_for_its_frames(cx: &mut TestAppContext) {

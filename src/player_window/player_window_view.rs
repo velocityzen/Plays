@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use futures::future::select;
+
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Background, Context, Div, Entity, ExternalPaths, Hsla, KeyDownEvent,
@@ -27,6 +29,7 @@ use crate::app::updates;
 #[cfg(test)]
 use crate::block::{Block, BlockView};
 use crate::block::{Graveyard, update_note};
+use crate::media::nudge::Nudge;
 use crate::settings::Settings;
 use crate::ui;
 use crate::ui::fade::{Fade, Fades};
@@ -58,6 +61,9 @@ pub struct PlayerWindowView {
     drop_glow: Fade,
     /// The sheets up over it, which its `PlayerWindow` asked for.
     pub(super) sheets: Sheets,
+    /// How many times it ticked to keep what's in it going, for tests.
+    #[cfg(test)]
+    pub(super) ticks: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -102,6 +108,8 @@ impl PlayerWindowView {
             see_through: false,
             drop_glow: Fade::default(),
             sheets: Sheets::default(),
+            #[cfg(test)]
+            ticks: 0,
             _subscriptions: subscriptions,
         }
     }
@@ -180,32 +188,62 @@ impl PlayerWindowView {
     }
 }
 
-/// How often a window ticks (`keep_ticking`) while something in it plays
-/// or it's on its way to another screen, and while not.
-const TICK_BUSY: Duration = Duration::from_millis(200);
-const TICK_IDLE: Duration = Duration::from_secs(1);
+/// How often a window ticks (`keep_ticking`): often while something in it
+/// plays or it's on its way to another screen; now and then while
+/// something in it changes by itself, as a block waits for what it's to
+/// show or casts, or sooner as a player changes (`Nudge`); and else not at
+/// all, till a player changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::player_window) enum Ticking {
+    Often,
+    NowAndThen,
+    Not,
+}
+
+pub(super) const TICK_OFTEN: Duration = Duration::from_millis(200);
+const TICK_NOW_AND_THEN: Duration = Duration::from_secs(1);
 
 /// Rendering stops while the window is hidden; keep players moving anyway,
 /// and the window floating while they play.
 fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
+    let nudges = Nudge::of(cx);
     cx.spawn_in(window, async move |this, cx| {
-        let mut wait = TICK_BUSY;
+        let mut ticking = Ticking::Often;
+        let mut nudged = nudges.next();
         loop {
-            cx.background_executor().timer(wait).await;
-            let busy = this.update_in(cx, |this, window, cx| {
+            match ticking {
+                Ticking::Often => cx.background_executor().timer(TICK_OFTEN).await,
+                Ticking::NowAndThen => {
+                    let timer = cx.background_executor().timer(TICK_NOW_AND_THEN);
+                    select(timer, nudged).await;
+                }
+                Ticking::Not => nudged.await,
+            }
+            // Taken before it looks, so a player changing meanwhile wakes
+            // it once nothing in it changes by itself.
+            nudged = nudges.next();
+            let ticked = this.update_in(cx, |this, window, cx| {
+                #[cfg(test)]
+                {
+                    this.ticks += 1;
+                }
                 for slot in &this.grid.slots {
                     slot.view.update(cx, |view, cx| view.background_tick(cx));
                 }
                 this.player_window.update(cx, |player_window, cx| {
                     player_window.update_on_top(window, cx);
                     player_window.finish_moving(window, cx);
-                    player_window.busy(cx)
+                    player_window.ticking(cx)
                 })
             });
-            let Ok(busy) = busy else {
+            let Ok(next) = ticked else {
                 break;
             };
-            wait = if busy { TICK_BUSY } else { TICK_IDLE };
+            ticking = next;
+            if ticking == Ticking::NowAndThen {
+                // What it changed as it ticked doesn't cut its wait short.
+                nudged = nudges.next();
+            }
         }
     })
     .detach();

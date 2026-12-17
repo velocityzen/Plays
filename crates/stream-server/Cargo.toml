@@ -40,6 +40,9 @@ log = { workspace = true }
 rayon = { workspace = true }
 # Connections taken that close for the device however they're let go of.
 network = { workspace = true }
+# The listener waits for a connection, or to be told to stop, with no
+# timer.
+mio = { version = "1.2", features = ["os-poll", "net"] }
 # A listener over IPv4 and IPv6 both.
 # Plain numbers, with no padding, handed to the GPU as their bytes.
 bytemuck = { version = "1", features = ["derive"] }

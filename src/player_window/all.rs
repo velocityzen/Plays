@@ -7,6 +7,7 @@ use gpui::{App, Context, Entity, Window, WindowId};
 use crate::app::player_windows;
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
+use crate::player_window::player_window_view::Ticking;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::VideoFit;
 
@@ -20,6 +21,19 @@ impl PlayerWindow {
     /// to another screen.
     pub(in crate::player_window) fn busy(&self, cx: &App) -> bool {
         self.any_playing(cx) || self.moving_to.is_some()
+    }
+
+    /// How often it ticks, to keep what's in it going while it doesn't
+    /// draw: often as `busy`, now and then while a block changes by itself,
+    /// and else not.
+    pub(in crate::player_window) fn ticking(&self, cx: &App) -> Ticking {
+        if self.busy(cx) {
+            Ticking::Often
+        } else if self.blocks.iter().any(|block| block.read(cx).changes()) {
+            Ticking::NowAndThen
+        } else {
+            Ticking::Not
+        }
     }
 }
 

@@ -15,6 +15,7 @@ pub mod frame_cache;
 pub mod framing;
 pub mod hdr;
 mod moving;
+pub mod nudge;
 pub mod orientation;
 pub mod output;
 pub mod picking;

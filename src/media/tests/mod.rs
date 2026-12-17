@@ -45,6 +45,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         prefetch: false,
         previews: true,
         time: crate::media::clock::Time::System,
+        nudge: Default::default(),
     }
 }
 

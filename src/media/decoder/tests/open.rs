@@ -268,6 +268,41 @@ fn a_share_that_never_answers_holds_up_neither_its_picture_nor_its_own_subtitles
     shut[0].open();
 }
 
+/// Paused, with nothing to do but wait for a share to answer, its decoder
+/// sleeps no longer than it waits for the files beside it, to pick its
+/// own subtitles then. Once found, that's nothing to wake for.
+#[test]
+fn paused_while_a_share_holds_the_files_beside_it_its_decoder_wakes_to_pick() {
+    let video = crate::testing::fixture("clip-languages.mkv");
+    let beside = [(
+        "clip-languages.fr.srt",
+        "1\n00:00:00,200 --> 00:00:01,000\nÀ côté\n",
+    )];
+    let path = in_own_folder(&video, "paused-share-holds", &beside);
+    let shut = shut_beside(&path, &[beside[0].0]);
+    let (mut player, _) = first_frame(&path, Wanted::default(), false);
+    // Resting long after.
+    let rest = Duration::from_secs(600);
+    player.rest_after(rest, rest);
+    queued_all(&mut player);
+    player.decoder_looked_again();
+    let most = player.shared().sleeps_at_most();
+    assert!(
+        most.is_some_and(|most| most <= super::PICK_WAIT),
+        "{most:?}, picking by {:?}",
+        super::PICK_WAIT
+    );
+
+    shut[0].open();
+    settled(&mut player);
+    player.decoder_looked_again();
+    let most = player.shared().sleeps_at_most();
+    assert!(
+        most.is_none_or(|most| most > super::PICK_WAIT),
+        "{most:?}, found"
+    );
+}
+
 #[test]
 fn subtitles_picked_while_it_looks_for_the_files_beside_it_stay_picked() {
     let video = crate::testing::fixture("clip-languages.mkv");

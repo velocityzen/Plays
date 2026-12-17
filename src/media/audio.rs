@@ -26,9 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
-use parking_lot::Condvar;
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
 use super::tempo::Stretch;
@@ -432,6 +430,8 @@ impl AudioSource {
         self.published.seconds.store(seconds, Ordering::Relaxed);
         self.published.rate.store(queue.rate, Ordering::Relaxed);
         self.published.serial.store(queue.serial, Ordering::Release);
+        #[cfg(test)]
+        self.queue_changed.notify_all();
     }
 
     /// As `publish`, for a change its decoder or player made, not the
@@ -451,6 +451,16 @@ impl AudioSource {
     pub fn wait_queued(&self, seconds: f64) {
         let mut queue = self.queue.lock();
         while !self.has_queued(&queue, seconds) {
+            self.queue_changed.wait(&mut queue);
+        }
+    }
+
+    /// Until less than `seconds` of sound is queued, as it's heard: for a
+    /// test.
+    #[cfg(test)]
+    pub fn wait_queued_below(&self, seconds: f64) {
+        let mut queue = self.queue.lock();
+        while queue.buffered_seconds() >= seconds {
             self.queue_changed.wait(&mut queue);
         }
     }
@@ -564,6 +574,17 @@ pub struct Mixer {
     reach: Option<Duration>,
     /// The time it keeps playing nowhere by, as its players do.
     time: Time,
+    /// Rung as a player starts playing into it or joins it, or the output
+    /// mixing it stops, for an output with nothing to hear it, which
+    /// sleeps while nothing plays (`sleep_till_played`).
+    rung: Mutex<bool>,
+    ringing: Condvar,
+    /// Whether an output with nothing to hear it sleeps, as nothing plays.
+    #[cfg(test)]
+    asleep: AtomicBool,
+    /// How many times it fell asleep, rung or not.
+    #[cfg(test)]
+    naps: AtomicU64,
     /// Whether a test mixes it as it moves its time on (`mix_driven`),
     /// nothing else mixing it.
     #[cfg(test)]
@@ -585,9 +606,81 @@ impl Mixer {
             #[cfg(test)]
             reach: Some(LOCK_REACH),
             time,
+            rung: Mutex::new(false),
+            ringing: Condvar::new(),
+            #[cfg(test)]
+            asleep: AtomicBool::new(false),
+            #[cfg(test)]
+            naps: AtomicU64::new(0),
             #[cfg(test)]
             driven: AtomicBool::new(false),
         })
+    }
+
+    /// Have `source`, its own, play or not, `playing`, waking an output
+    /// with nothing to hear it, which sleeps while nothing plays.
+    pub fn set_playing(&self, source: &AudioSource, playing: bool) {
+        source.playing.store(playing, Ordering::Relaxed);
+        if playing {
+            self.ring();
+        }
+    }
+
+    /// Wake an output with nothing to hear it, asleep while nothing
+    /// played, to look again.
+    pub(crate) fn ring(&self) {
+        *self.rung.lock() = true;
+        self.ringing.notify_all();
+    }
+
+    /// Whether a player plays into it, here or as a cast plays it.
+    fn plays(&self) -> bool {
+        (self.sources.lock().iter()).any(|source| source.playing.load(Ordering::Relaxed))
+    }
+
+    /// For an output with nothing to hear it: sleep while nothing plays,
+    /// till a player starts or it's told to `stop`, as it rings then:
+    /// whether it slept.
+    pub(crate) fn sleep_till_played(&self, stop: &AtomicBool) -> bool {
+        let mut rung = self.rung.lock();
+        *rung = false;
+        let mut slept = false;
+        // Rung once it's told, which it looks at holding the bell, so a
+        // ring after it looked waits till it sleeps.
+        while !stop.load(Ordering::Relaxed) && !self.plays() {
+            #[cfg(test)]
+            self.fall_asleep(true);
+            slept = true;
+            while !*rung {
+                self.ringing.wait(&mut rung);
+            }
+            *rung = false;
+        }
+        #[cfg(test)]
+        self.fall_asleep(false);
+        slept
+    }
+
+    /// Say whether an output with nothing to hear it sleeps.
+    #[cfg(test)]
+    fn fall_asleep(&self, asleep: bool) {
+        self.asleep.store(asleep, Ordering::Relaxed);
+        if asleep {
+            self.naps.fetch_add(1, Ordering::Relaxed);
+        }
+        crate::testing::changed();
+    }
+
+    /// How many times an output with nothing to hear it fell asleep.
+    #[cfg(test)]
+    pub fn naps(&self) -> u64 {
+        self.naps.load(Ordering::Relaxed)
+    }
+
+    /// Whether an output with nothing to hear it sleeps, as nothing plays.
+    #[cfg(test)]
+    pub fn asleep(&self) -> bool {
+        self.asleep.load(Ordering::Relaxed)
     }
 
     /// How long it tries for a lock another thread has before going on
@@ -670,6 +763,9 @@ impl Mixer {
             // A change of rate meanwhile would have passed it by.
             if self.sample_rate() == rate {
                 sources.push(source);
+                drop(sources);
+                // It may play already.
+                self.ring();
                 return;
             }
         }

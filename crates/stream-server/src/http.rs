@@ -14,6 +14,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use mio::{Events, Interest, Poll, Token, Waker};
 use network::Accepted;
 use network::clock::Clock;
 use network::http::{Deadline, Head};
@@ -38,9 +39,9 @@ pub(crate) const MAX_PER_PEER: usize = 8;
 /// How long to wait after taking a connection failed, as it does while
 /// the app is out of file descriptors, before trying again.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
-/// How often the listener sees whether there's a connection to take; told
-/// to stop, it does at once.
-const TICK: Duration = Duration::from_millis(50);
+/// What wakes a listener's thread: a connection to take, or its waker.
+const CONNECTION: Token = Token(0);
+const WOKEN: Token = Token(1);
 /// How long a write may stall, as a paused TV's does, before giving up.
 const STALL: Duration = Duration::from_secs(300);
 /// The most a request's line and headers may take.
@@ -154,42 +155,82 @@ impl Response {
 
 pub(crate) type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 
+/// A listener whose thread sleeps till there's a connection to take, or
+/// it's woken to see it's told to stop: no timer wakes it. Woken by a
+/// `Waker`, not a connection of its own, as this computer may not reach
+/// the address it listens at, where it isn't let on the local network or
+/// has left it.
+pub(crate) struct Listener {
+    listener: mio::net::TcpListener,
+    poll: Poll,
+    events: Events,
+}
+
+impl Listener {
+    /// Listening with `listener`, and what wakes it.
+    pub(crate) fn new(listener: TcpListener) -> io::Result<(Self, Waker)> {
+        listener.set_nonblocking(true)?;
+        let mut listener = mio::net::TcpListener::from_std(listener);
+        let poll = Poll::new()?;
+        (poll.registry()).register(&mut listener, CONNECTION, Interest::READABLE)?;
+        let waker = Waker::new(poll.registry(), WOKEN)?;
+        let events = Events::with_capacity(2);
+        Ok((
+            Self {
+                listener,
+                poll,
+                events,
+            },
+            waker,
+        ))
+    }
+
+    /// Sleep till there may be a connection to take, it's woken, or
+    /// `most` passes.
+    fn wait(&mut self, most: Option<Duration>) -> io::Result<()> {
+        match self.poll.poll(&mut self.events, most) {
+            Err(err) if err.kind() != io::ErrorKind::Interrupted => Err(err),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Accept connections from the peers `admit` lets in until told to
 /// `stop`, each kept in `connections` while it's open, its requests timed
 /// by `clock`. Others are closed as they come, before they take one of
 /// the places or a thread. Each is `Accepted` as it's taken, so it closes
 /// for the device however it's let go of.
 pub(crate) fn serve(
-    listener: TcpListener,
+    mut listener: Listener,
     handler: Handler,
     admit: impl Fn(IpAddr) -> bool,
     connections: Arc<Connections>,
     stop: &Stop,
     clock: &Clock,
 ) {
-    // Not waiting in accept, which nothing may wake: where this computer
-    // can't connect to the address listened at, as where it isn't let on
-    // the local network, or has left it.
-    if let Err(err) = listener.set_nonblocking(true) {
-        log::warn!("stream server: can't listen: {err}");
-        return;
-    }
     while !stop.stopped() {
-        let stream = match listener.accept() {
-            Ok((stream, _)) => Accepted::from(stream),
+        let stream = match listener.listener.accept() {
+            Ok((stream, _)) => Accepted::from(TcpStream::from(stream)),
+            // Taken them all: till there's another, or it's woken.
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                if let Err(err) = listener.wait(None) {
+                    log::warn!("stream server: can't wait for a connection: {err}");
+                    if stop.wait(ACCEPT_AGAIN) {
+                        return;
+                    }
+                }
+                continue;
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            // Still there to take, or another may come: trying again
+            // after a while, unless it's woken.
             Err(err) => {
-                let waiting = matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                );
-                let again = if waiting {
-                    TICK
-                } else {
-                    log::debug!("can't take a connection: {err}");
-                    ACCEPT_AGAIN
-                };
-                if stop.wait(again) {
-                    return;
+                log::debug!("can't take a connection: {err}");
+                if let Err(err) = listener.wait(Some(ACCEPT_AGAIN)) {
+                    log::warn!("stream server: can't wait for a connection: {err}");
+                    if stop.wait(ACCEPT_AGAIN) {
+                        return;
+                    }
                 }
                 continue;
             }

@@ -3259,6 +3259,47 @@ fn kept_awake_or_a_stream_it_never_rests() {
     rested(&mut kept);
 }
 
+/// Rested, its decoder sleeps only till the frames kept are to go; then
+/// till something rings it, with no time to wake at. A seek then shows
+/// its frame, waking it.
+#[test]
+fn rested_and_let_go_its_decoder_sleeps_till_rung() {
+    let mixer = Mixer::patient(48_000);
+    let pictures = Duration::from_secs(60);
+    let (mut player, at) = resting_at("clip.mp4", &mixer, pictures, 1.5);
+    looked_again(&mut player);
+    assert_eq!(player.shared.sleeps_at_most(), Some(pictures), "to let go");
+    let cache = player.shared.joined();
+    rests_after(&mut player, pictures);
+    assert!(cache.is_empty(), "{} kept", cache.len());
+    assert_eq!(player.shared.sleeps_at_most(), None, "till rung");
+    player.seek(0.5);
+    let shown = shown_till_landed(&mut player);
+    assert!(shown.last().is_some_and(|&frame| frame < at), "{shown:?}");
+}
+
+/// Kept awake, paused with nothing to do, its decoder sleeps only till
+/// the frames kept go all the same; then till something rings it.
+#[test]
+fn kept_awake_and_let_go_its_decoder_sleeps_till_rung() {
+    let mixer = Mixer::patient(48_000);
+    let path = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(
+        Source::File(path),
+        Some(mixer.clone()),
+        stepped(false, false),
+    );
+    let pictures = Duration::from_secs(60);
+    player.shared.rest_after(REST, pictures);
+    player.stay_awake(true);
+    shown_till_landed(&mut player);
+    looked_again(&mut player);
+    let most = player.shared.sleeps_at_most();
+    assert!(most.is_some_and(|most| most <= REST + pictures), "{most:?}");
+    rests_after(&mut player, REST + pictures);
+    assert_eq!(player.shared.sleeps_at_most(), None, "till rung");
+}
+
 /// Step the time of `player` on a millisecond at a time, each once it has
 /// settled (`settled`), till `done`, for `most` of its time at most:
 /// whether it was done. `done` looks at it after each tick.
