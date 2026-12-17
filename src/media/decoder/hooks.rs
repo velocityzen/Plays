@@ -1,10 +1,12 @@
-//! Where a player's decoding tells a test what it does, and asks how the
-//! test slows or fails it: its hooks. Each does nothing but in a test, so
-//! a build that isn't one has none of a test's fields, and its hooks
-//! compile to nothing. A test's are in `tests/shared_hooks.rs`.
+//! Where a player's decoding and previewing tell a test what they do, and
+//! ask how the test slows or fails them: their hooks. Each does nothing
+//! but in a test, so a build that isn't one has none of a test's fields,
+//! and its hooks compile to nothing. A test's are in
+//! `tests/shared_hooks.rs` and `tests/preview_hooks.rs`.
 
 use std::time::Duration;
 
+use super::preview::Previewed;
 use crate::media::clock::Time;
 
 /// The hooks a player's decoding calls: none, but in a test.
@@ -13,11 +15,19 @@ pub(super) type Hooked = Unhooked;
 #[cfg(test)]
 pub(super) use super::shared::hooks::Hooked;
 
+/// The hooks a player's previewing calls: none, but in a test.
+#[cfg(not(test))]
+pub(super) type PreviewHooked = Unhooked;
+#[cfg(test)]
+pub(super) use super::preview::hooks::PreviewHooked;
+
 /// No hooks: each does nothing.
 #[derive(Default)]
 pub(super) struct Unhooked;
 
 impl Hooks for Unhooked {}
+
+impl PreviewHooks for Unhooked {}
 
 /// What a player's decoding tells a test as it goes, and asks of it.
 pub(super) trait Hooks {
@@ -82,6 +92,27 @@ pub(super) trait Hooks {
 
     /// A frame was queued following another player of the file.
     fn followed(&self) {}
+}
+
+/// What a player's previewing tells a test as it goes, and asks of it.
+pub(super) trait PreviewHooks {
+    /// Something a test may wait for changed.
+    fn changed(&self) {}
+
+    /// It shows `previewed` for the spot counted `changes`.
+    fn shown(&self, _changes: u64, _previewed: &Previewed) {}
+
+    /// It shows a spot from the frame cache.
+    fn cached(&self) {}
+
+    /// It read a packet, `read` seconds in, if that's known.
+    fn read(&self, _read: Option<f64>) {}
+
+    /// It's to decode a packet to a spot, on `time`.
+    fn decoding(&self, _time: &Time) {}
+
+    /// It seeks.
+    fn seeking(&self) {}
 }
 
 #[cfg(test)]

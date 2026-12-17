@@ -2641,7 +2641,7 @@ fn a_file_known_has_where_it_starts_known_and_so_its_previews() {
 #[test]
 fn previews_stop_once_the_player_is_let_go_of() {
     // Its previews decode, not looking in the cache it fills paused.
-    crate::media::decoder::preview::set_from_cache(false);
+    crate::media::decoder::preview::hooks::set_from_cache(false);
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     shown_till_landed(&mut player);
@@ -2684,7 +2684,7 @@ fn a_player_opened_with_previews_off_has_none_till_theyre_turned_on() {
 #[test]
 fn previews_turned_off_while_it_plays_stop_and_let_go_of_what_they_hold() {
     // Its previews decode, not looking in the cache it fills paused.
-    crate::media::decoder::preview::set_from_cache(false);
+    crate::media::decoder::preview::hooks::set_from_cache(false);
     let fixture = crate::testing::fixture("clip.mp4");
     // Playing, looped, as it plays on past its 2 s.
     let mut player = Player::open(Source::File(fixture), None, stepped(true, true));

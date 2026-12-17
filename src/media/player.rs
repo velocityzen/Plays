@@ -2020,7 +2020,7 @@ impl Player {
 /// pictures while the player's open.
 fn previews_from(shared: &Shared) -> Option<Arc<frame_cache::Place>> {
     #[cfg(test)]
-    if !crate::media::decoder::preview::from_cache() {
+    if !crate::media::decoder::preview::hooks::from_cache() {
         return None;
     }
     Some(shared.place().clone())

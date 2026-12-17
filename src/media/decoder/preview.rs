@@ -25,13 +25,12 @@ use parking_lot::{Condvar, Mutex};
 
 use super::convert_pixels;
 use super::demux::packet_time;
+use super::hooks::{PreviewHooked, PreviewHooks as _};
 use super::pool;
 use super::prefetch;
 use super::video::{KEYFRAME_FIRST, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
-use crate::media::clock::Time;
-#[cfg(test)]
-use crate::media::clock::Wake;
+use crate::media::clock::{Time, Wake};
 use crate::media::frame_cache::Place;
 use crate::media::picture::{Picture, SharedTone, Tone};
 use crate::media::source::Source;
@@ -50,27 +49,6 @@ const IDLE: Idle = Idle {
     decoder: Duration::from_secs(3),
     pictures: Duration::from_secs(60),
 };
-
-#[cfg(test)]
-thread_local! {
-    /// Whether previews this thread makes from now on look in the frame
-    /// cache first, as the app's do.
-    static FROM_CACHE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-/// Whether previews this thread makes from now on look in the frame cache
-/// first.
-#[cfg(test)]
-pub fn from_cache() -> bool {
-    FROM_CACHE.get()
-}
-
-/// Make previews this thread makes from now on look in the frame cache
-/// first, or not.
-#[cfg(test)]
-pub fn set_from_cache(on: bool) {
-    FROM_CACHE.set(on);
-}
 
 /// How long after the last spot asked for it lets go of its decoder, then
 /// of its pictures and thread.
@@ -129,26 +107,8 @@ struct Control {
     stop: AtomicBool,
     /// Whether its decoder is open.
     open: AtomicBool,
-    /// How many times it's sought, and what it showed for each spot, as
-    /// the spot asked for then.
-    #[cfg(test)]
-    seeks: std::sync::atomic::AtomicUsize,
-    /// How many spots it showed from the frame cache.
-    #[cfg(test)]
-    cached: std::sync::atomic::AtomicUsize,
-    #[cfg(test)]
-    shown: Mutex<Vec<(u64, Previewed)>>,
-    /// How long it takes over each packet it decodes to a spot, for tests
-    /// to ask for another while it does.
-    #[cfg(test)]
-    slowed: Mutex<Duration>,
-    /// Till when it takes the time it's slowed by over a packet, while it
-    /// does.
-    #[cfg(test)]
-    taking: Mutex<Option<Instant>>,
-    /// The latest time it's read a packet of, in seconds.
-    #[cfg(test)]
-    furthest: Mutex<f64>,
+    /// What a test slows in it and counts.
+    hooks: PreviewHooked,
 }
 
 /// A spot asked for: `time`, in the video stream `stream`, the player's
@@ -186,7 +146,6 @@ impl State {
     }
 }
 
-#[cfg(test)]
 impl Wake for Control {
     /// Have its thread look again at how long nothing's been asked.
     fn wake(&self) {
@@ -238,24 +197,10 @@ impl Preview {
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
             open: AtomicBool::new(false),
-            #[cfg(test)]
-            seeks: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
-            cached: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
-            shown: Mutex::new(Vec::new()),
-            #[cfg(test)]
-            slowed: Mutex::new(Duration::ZERO),
-            #[cfg(test)]
-            taking: Mutex::new(None),
-            #[cfg(test)]
-            furthest: Mutex::new(0.0),
+            hooks: PreviewHooked::default(),
         });
-        #[cfg(test)]
-        {
-            let waiting: Arc<dyn Wake> = control.clone();
-            control.time.wakes(Arc::downgrade(&waiting));
-        }
+        let waiting: Arc<dyn Wake> = control.clone();
+        control.time.wakes(Arc::downgrade(&waiting));
         Self { control }
     }
 
@@ -326,81 +271,11 @@ impl Previewing {
             _ => Previewed::Coming,
         }
     }
-
-    /// Whether its decoder is open.
-    #[cfg(test)]
-    pub fn holds_decoder(&self) -> bool {
-        self.control.open.load(Ordering::Relaxed)
-    }
-
-    /// Whether its thread runs.
-    #[cfg(test)]
-    pub fn is_running(&self) -> bool {
-        self.control.state.lock().running
-    }
-
-    /// How many pictures it keeps.
-    #[cfg(test)]
-    pub fn kept(&self) -> usize {
-        self.control.state.lock().kept.pictures.len()
-    }
-
-    /// How many times it's sought.
-    #[cfg(test)]
-    pub fn seeks(&self) -> usize {
-        self.control.seeks.load(Ordering::Relaxed)
-    }
-
-    /// How many spots it showed from the frame cache.
-    #[cfg(test)]
-    pub fn cached(&self) -> usize {
-        self.control.cached.load(Ordering::Relaxed)
-    }
-
-    /// What it showed for each spot, as the spot asked for then, counted.
-    #[cfg(test)]
-    fn shown(&self) -> Vec<(u64, Previewed)> {
-        self.control.shown.lock().clone()
-    }
-
-    /// The latest time it's read a packet of, in seconds.
-    #[cfg(test)]
-    fn furthest(&self) -> f64 {
-        *self.control.furthest.lock()
-    }
-
-    /// Take `each` over each packet decoded to a spot from now on.
-    #[cfg(test)]
-    fn slow(&self, each: Duration) {
-        *self.control.slowed.lock() = each;
-    }
-
-    /// Whether it takes the time it's slowed by over a packet now, and
-    /// goes on only once its time moves on: its time has yet to come.
-    #[cfg(test)]
-    fn taking(&self) -> bool {
-        let now = self.control.time.now();
-        self.control.taking.lock().is_some_and(|until| until > now)
-    }
 }
 
 impl Control {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
-    }
-
-    /// Take the time a test slowed it by over a packet, if any.
-    #[cfg(test)]
-    fn take_slowed(&self) {
-        let slowed = *self.slowed.lock();
-        if slowed.is_zero() {
-            return;
-        }
-        let until = self.time.now() + slowed;
-        *self.taking.lock() = Some(until);
-        crate::testing::changed();
-        self.time.sleep_until(until);
-        *self.taking.lock() = None;
     }
 
     /// Start its thread: whether it started.
@@ -437,12 +312,10 @@ impl Control {
             state.kept.keep(stream, tone, duration, thumbnail.clone());
         }
         if state.changes == changes {
-            #[cfg(test)]
-            self.shown.lock().push((changes, previewed.clone()));
+            self.hooks.shown(changes, &previewed);
             state.result = Some((changes, previewed));
         }
-        #[cfg(test)]
-        crate::testing::changed();
+        self.hooks.changed();
     }
 }
 
@@ -570,8 +443,7 @@ impl Previewer {
         }
         self.work = None;
         self.control.open.store(false, Ordering::Relaxed);
-        #[cfg(test)]
-        crate::testing::changed();
+        self.control.hooks.changed();
     }
 
     /// The spot to show next, with its count: none once it stops, or
@@ -618,8 +490,7 @@ impl Previewer {
             // Let go of outside the lock, as closing a decoder takes a while.
             self.work = None;
             control.open.store(false, Ordering::Relaxed);
-            #[cfg(test)]
-            crate::testing::changed();
+            control.hooks.changed();
         }
     }
 
@@ -639,8 +510,7 @@ impl Previewer {
         else {
             return false;
         };
-        #[cfg(test)]
-        self.control.cached.fetch_add(1, Ordering::Relaxed);
+        self.control.hooks.cached();
         let thumbnail = Thumbnail {
             image,
             time: found.pts,
@@ -691,8 +561,7 @@ impl Previewer {
             goes_on: false,
         });
         control.open.store(true, Ordering::Relaxed);
-        #[cfg(test)]
-        crate::testing::changed();
+        control.hooks.changed();
         Ok(())
     }
 }
@@ -752,17 +621,12 @@ impl Work {
                 return;
             };
             let read = packet_time(&packet, self.time_base).map(|time| time - ask.start);
-            #[cfg(test)]
-            if let Some(read) = read {
-                let mut furthest = control.furthest.lock();
-                *furthest = furthest.max(read);
-            }
+            control.hooks.read(read);
             if read.is_some_and(|read| read > target + MISSING_REACH) {
                 control.show(changes, Previewed::Nothing, None);
                 return;
             }
-            #[cfg(test)]
-            control.take_slowed();
+            control.hooks.decoding(&control.time);
             let _room = pool::global().admit();
             self.decoder.decode(&packet, &session);
         }
@@ -782,8 +646,7 @@ impl Work {
     ) -> bool {
         self.reset();
         let at = prefetch::target(target, ask.start);
-        #[cfg(test)]
-        control.seeks.fetch_add(1, Ordering::Relaxed);
+        control.hooks.seeking();
         if let Err(err) = self.input.seek(at, ..at) {
             log::debug!("{}: previewing {target:.2}s: {err}", session.name);
             control.show(changes, Previewed::Nothing, None);
@@ -941,6 +804,10 @@ fn image_of(picture: &Picture) -> Result<Arc<RenderImage>> {
         .context("the picture has the wrong size")?;
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
+
+#[cfg(test)]
+#[path = "tests/preview_hooks.rs"]
+pub mod hooks;
 
 #[cfg(test)]
 #[path = "tests/preview.rs"]

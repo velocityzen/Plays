@@ -316,7 +316,7 @@ fn scenario_preview_sweep() {
     for (clip, path) in clips(&[HEVC_4K60, HEVC10_4K60, AV1_4K, AVC_4K30_LONG_GOP]) {
         for from_cache in [false, true] {
             set_up(Sharing::SHARED, Policy::NONE);
-            preview::set_from_cache(from_cache);
+            preview::hooks::set_from_cache(from_cache);
             let mut players = vec![open(&path, true, false, true)];
             tick_until(&mut players, Duration::from_secs(20), |p| landed(&p[0]));
             players[0].seek(paused_at);
@@ -386,7 +386,7 @@ fn scenario_preview_sweep() {
             thread::sleep(Duration::from_millis(300));
         }
     }
-    preview::set_from_cache(false);
+    preview::hooks::set_from_cache(false);
     set_up(Sharing::APART, Policy::NONE);
 }
 
