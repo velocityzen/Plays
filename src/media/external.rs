@@ -254,9 +254,13 @@ pub fn tracks(video: &Path) -> Vec<Track> {
             let opening: Vec<_> = some
                 .iter()
                 .map(|found| {
+                    let carried = Hooked::carried();
                     let thread = std::thread::Builder::new()
                         .name("subtitle file".into())
-                        .spawn_scoped(scope, || found.tracks());
+                        .spawn_scoped(scope, move || {
+                            carried();
+                            found.tracks()
+                        });
                     (found, thread.ok())
                 })
                 .collect();
@@ -785,6 +789,11 @@ trait Hooks {
 
     /// The file at `path` is to be read: at once.
     fn reading(_path: &Path) {}
+
+    /// What a thread opening a file for this one does first: nothing.
+    fn carried() -> impl FnOnce() + Send {
+        || {}
+    }
 }
 
 #[cfg(test)]

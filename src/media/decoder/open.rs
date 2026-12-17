@@ -80,11 +80,11 @@ fn open(
 
 /// Look for the subtitle files beside a file, and open the files `added`
 /// to it before, on a thread of their own, which says what it found: their
-/// tracks, in turn; and `ring`s once it has.
+/// tracks, in turn; and rings `shared` once it has.
 pub(super) fn look_for_files(
     source: &Source,
     added: &[Added],
-    ring: impl FnOnce() + Send + 'static,
+    shared: &Arc<Shared>,
 ) -> Option<Receiver<Vec<Track>>> {
     let video = match source {
         Source::File(path) => Some(path.clone()),
@@ -93,15 +93,19 @@ pub(super) fn look_for_files(
     };
     let added = added.to_vec();
     let (found, finding) = std::sync::mpsc::sync_channel(1);
+    let shared = Arc::clone(shared);
+    let looking = shared.hooks().looking_for_files();
     thread::Builder::new()
         .name("subtitle files".into())
         .spawn(move || {
+            shared.hooks().looking_here();
             let mut tracks = video.as_deref().map(external::tracks).unwrap_or_default();
             for added in &added {
                 tracks.extend(added.tracks(video.as_deref()));
             }
             found.send(tracks).ok();
-            ring();
+            drop(looking);
+            shared.ring();
         })
         .inspect_err(|err| log::warn!("{source}: not looking for subtitle files: {err}"))
         .ok()

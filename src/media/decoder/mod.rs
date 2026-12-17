@@ -475,8 +475,7 @@ fn run(
     // opens and plays, and those added to it before: each can take a
     // while. Its own sound and picture don't wait for them, unless a file
     // was added for its sound, which may be the one to play.
-    let ringing = Arc::clone(shared);
-    let looking = look_for_files(source, &wanted.added, move || ringing.ring());
+    let looking = look_for_files(source, &wanted.added, shared);
     let recorded = Arc::new(AtomicBool::new(false));
     let input = open_input(source, options.max_short_side, interrupt(shared, &recorded))?;
     let name = source.name();

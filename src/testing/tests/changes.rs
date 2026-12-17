@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crate::testing::{
-    Ending, Gate, HoldingBack, changed, changes, changes_here, holds_back, until,
+    Ending, Gate, HoldingBack, Work, changed, changes, changes_here, holds_back, until,
 };
 
 /// The changes a thread says count for it, and those of another thread,
@@ -73,6 +73,50 @@ fn a_thread_at_a_gate_held_goes_on_once_its_opened_and_one_after_at_once() {
     passing.join().unwrap();
     gate.pass();
     assert_eq!(gate.reached(), 2);
+}
+
+/// Work goes on till it's done, but a gate a test holds a thread doing it
+/// at settles it till the gate opens: its own thread, or one it started
+/// for its part of it. A gate that stands for the work, and one already
+/// open, hold none of it.
+#[test]
+fn work_is_settled_once_done_or_while_a_test_holds_a_thread_of_it_at_a_gate() {
+    let work = Work::started();
+    assert!(!work.settled(), "at work");
+    let held = Arc::new(Gate::default());
+    let working = Arc::new(Gate::working());
+    let doing = thread::spawn({
+        let (work, held, working) = (work.clone(), held.clone(), working.clone());
+        move || {
+            work.here();
+            let carried = Work::current();
+            let part = thread::spawn(move || {
+                carried
+                    .expect("the work of the thread that started it")
+                    .here();
+                held.pass();
+            });
+            part.join().unwrap();
+            working.pass();
+        }
+    });
+    held.wait_reached(1);
+    assert!(work.settled(), "held at a gate");
+    held.open();
+    assert!(!work.settled(), "at work again as the gate opens");
+    working.wait_reached(1);
+    assert!(!work.settled(), "at a gate that stands for the work");
+    working.open();
+    doing.join().unwrap();
+    assert!(!work.settled(), "not done yet");
+
+    let open = Gate::default();
+    open.open();
+    work.here();
+    open.pass();
+    assert!(!work.settled(), "a gate already open holds none of it");
+    work.done();
+    assert!(work.settled(), "done");
 }
 
 #[test]

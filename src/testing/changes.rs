@@ -4,10 +4,11 @@
 //! something (`changed`), and a test waiting for a state (`until`) looks
 //! again then, however long the machine takes, with no deadline.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::process::{Child, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -120,11 +121,16 @@ pub fn holds_back(url: &str) -> bool {
 
 /// A place a thread stops at (`pass`) while a test holds it, till the test
 /// lets it on (`open`): work held up, as on a slow disk, for as long as
-/// the test wants, not for a time.
+/// the test wants, not for a time. The work of the thread held at it
+/// (`Work::here`) is settled for now, unless the gate stands for the work
+/// itself (`Gate::working`).
 #[derive(Default)]
 pub struct Gate {
     state: Mutex<Passing>,
     opened: Condvar,
+    /// Whether a thread held at it is still at its work, as on a disk
+    /// slow to answer, which the test's time waits for.
+    working: bool,
 }
 
 #[derive(Default)]
@@ -132,13 +138,30 @@ struct Passing {
     open: bool,
     /// How many times a thread came to it.
     reached: usize,
+    /// The work of the threads it holds, let go of as it opens.
+    holding: Vec<Arc<Work>>,
 }
 
 impl Gate {
-    /// Come to it, and go on once it's open.
+    /// One that stands for the work of the thread held at it: real work
+    /// taking a while, which the test's time waits for.
+    pub fn working() -> Self {
+        Self {
+            working: true,
+            ..Self::default()
+        }
+    }
+
+    /// Come to it, and go on once it's open: the work of this thread held
+    /// meanwhile, unless the gate stands for it.
     pub fn pass(&self) {
+        let work = Work::current().filter(|_| !self.working);
         let mut state = self.state.lock();
         state.reached += 1;
+        if let Some(work) = work.filter(|_| !state.open) {
+            work.held.fetch_add(1, Ordering::AcqRel);
+            state.holding.push(work);
+        }
         changed();
         while !state.open {
             self.opened.wait(&mut state);
@@ -147,7 +170,11 @@ impl Gate {
 
     /// Let those at it and those to come go on.
     pub fn open(&self) {
-        self.state.lock().open = true;
+        let mut state = self.state.lock();
+        state.open = true;
+        for work in state.holding.drain(..) {
+            work.held.fetch_sub(1, Ordering::AcqRel);
+        }
         self.opened.notify_all();
     }
 
@@ -159,6 +186,56 @@ impl Gate {
     /// Once a thread has come to it `times` in all.
     pub fn wait_reached(&self, times: usize) {
         until(|| self.reached() >= times);
+    }
+}
+
+thread_local! {
+    /// The work this thread does (`Work::here`), which a gate it comes to
+    /// holds.
+    static WORK: RefCell<Option<Arc<Work>>> = const { RefCell::new(None) };
+}
+
+/// Work on other threads that a test's time waits for before it moves
+/// on, as it would go on meanwhile: a player's search for the files
+/// beside its file, say. Settled once it's done, and for now while a test
+/// holds a thread doing it at a gate: the test then has it go on when it
+/// wants.
+pub struct Work {
+    running: AtomicBool,
+    /// How many threads doing it a test holds at a gate.
+    held: AtomicUsize,
+}
+
+impl Work {
+    /// Work that has started.
+    pub fn started() -> Arc<Self> {
+        Arc::new(Self {
+            running: AtomicBool::new(true),
+            held: AtomicUsize::new(0),
+        })
+    }
+
+    /// Done on this thread from now on: a gate it comes to holds it.
+    pub fn here(self: &Arc<Self>) {
+        WORK.with(|work| *work.borrow_mut() = Some(Arc::clone(self)));
+    }
+
+    /// The work done on this thread, if any: for a thread it starts to do
+    /// its part of it (`here`).
+    pub fn current() -> Option<Arc<Self>> {
+        WORK.with(|work| work.borrow().clone())
+    }
+
+    /// It's done.
+    pub fn done(&self) {
+        self.running.store(false, Ordering::Release);
+        changed();
+    }
+
+    /// Whether it's done, or a test holds it at a gate for now: nothing
+    /// for the test's time to wait for.
+    pub fn settled(&self) -> bool {
+        !self.running.load(Ordering::Acquire) || self.held.load(Ordering::Acquire) > 0
     }
 }
 

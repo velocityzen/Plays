@@ -56,8 +56,9 @@ impl Player {
     /// Whether its decoder has queued what's due now, or it failed: the
     /// frame to show, and the sound to hear in the `next` of its time,
     /// up to half a second of it; or the end of either; or, both ended
-    /// as it plays, its word that all of it is queued. For a test, to
-    /// move its time on only once it has, however long the machine takes.
+    /// as it plays, its word that all of it is queued. And whether it's
+    /// done looking for the files beside its file. For a test, to move its
+    /// time on only once it has, however long the machine takes.
     pub fn has_what_is_due(&self, next: std::time::Duration) -> bool {
         if self.error().is_some() {
             return true;
@@ -73,6 +74,12 @@ impl Player {
             && crate::testing::holds_back(url)
         {
             return true;
+        }
+        // Its search for the files beside its file, real work, is done, or
+        // a test holds it: its time moved on meanwhile, it would pick its
+        // subtitles without them.
+        if !self.shared.looked_for_files() {
+            return false;
         }
         let Some(info) = self.info() else {
             return false;

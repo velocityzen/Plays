@@ -111,6 +111,13 @@ pub(super) trait Hooks {
     /// The subtitles it opens with are to be picked, on `time`.
     fn picking(&self, _time: &Time) {}
 
+    /// It starts looking for the files beside its file, on a thread of
+    /// their own, which keeps what this hands back till it's done.
+    fn looking_for_files(&self) -> impl Send + use<Self> {}
+
+    /// It looks for them on this thread.
+    fn looking_here(&self) {}
+
     /// A frame was queued following another player of the file.
     fn followed(&self) {}
 }

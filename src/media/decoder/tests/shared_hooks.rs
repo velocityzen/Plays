@@ -15,7 +15,7 @@ use crate::media::decoder::demux::{self, Feed};
 use crate::media::decoder::hooks::Hooks;
 use crate::media::frame_cache::FrameCache;
 use crate::media::source::Source;
-use crate::testing::Gate;
+use crate::testing::{Gate, Work};
 
 /// Files whose decode thread a test holds at a gate once their media is
 /// known, before it reads a packet.
@@ -64,6 +64,17 @@ pub(in crate::media::decoder) struct Hooked {
     followed: AtomicU64,
     /// How many times how long a refresh lasts was worked out.
     refreshes: AtomicUsize,
+    /// Its search for the files beside its file, while there's one.
+    looking: Mutex<Option<Arc<Work>>>,
+}
+
+/// A search for the files beside a file: done once it's let go of.
+pub(in crate::media::decoder) struct Looking(Arc<Work>);
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.0.done();
+    }
 }
 
 /// How decoding a player's frames on a second decoder goes.
@@ -211,6 +222,20 @@ impl Hooks for Hooked {
     fn followed(&self) {
         self.followed.fetch_add(1, Ordering::Relaxed);
     }
+
+    /// Work that the test's time waits for, till it's done.
+    fn looking_for_files(&self) -> impl Send + use<> {
+        let work = Work::started();
+        *self.looking.lock() = Some(Arc::clone(&work));
+        Looking(work)
+    }
+
+    /// The search held at a gate on this thread is settled for now.
+    fn looking_here(&self) {
+        if let Some(work) = &*self.looking.lock() {
+            work.here();
+        }
+    }
 }
 
 impl Shared {
@@ -248,6 +273,13 @@ impl Shared {
     /// takes it (`Hooks::take`).
     pub fn take(&self, took: Duration) {
         self.hooks().take(self.time(), took);
+    }
+
+    /// Whether its search for the files beside its file is done, or a
+    /// test holds it at a gate for now, if it looked for them: nothing
+    /// for the test's time to wait for.
+    pub fn looked_for_files(&self) -> bool {
+        (self.hooks().looking.lock().as_ref()).is_none_or(|work| work.settled())
     }
 
     /// Whether a thread of its takes the time a test slowed it by now, and

@@ -4113,3 +4113,33 @@ fn over_the_budget_the_cache_of_the_player_drawn_latest_keeps_its_frames() {
     assert!(!early_cache.is_empty(), "kept after its seek");
     assert_eq!(late_cache.usage(), (0, 0), "drawn before then");
 }
+
+/// Its search for the files beside its file is work its time waits for:
+/// what's due is had only once the search is done, as the subtitles it
+/// opens with are picked without them once its time moves on far enough.
+/// A test that holds the search at a gate, as on a share that doesn't
+/// answer, has it go on when it wants: what's due is had meanwhile.
+#[test]
+fn what_is_due_waits_for_its_search_for_the_files_beside_it_unless_a_test_holds_it() {
+    let srt = fs::read(crate::testing::fixture("clip.srt")).unwrap();
+    let path = made::in_own_folder(
+        &crate::testing::fixture("clip.mp4"),
+        "due-after-search",
+        &[("clip.srt", &srt), ("clip.en.srt", &srt)],
+    );
+    // One file on a share a test holds, another on a disk slow to answer.
+    let held = crate::media::tests::held_open(path.with_file_name("clip.srt"));
+    let slow = Arc::new(Gate::working());
+    let slow_file = path.with_file_name("clip.en.srt");
+    (crate::media::external::hooks::HELD.lock().unwrap()).push((slow_file, slow.clone()));
+    let mut player = Player::open(Source::File(path), None, stepped(false, false));
+    held.wait_reached(1);
+    slow.wait_reached(1);
+    caught_up(&mut player, STEP);
+    held.open();
+    player.tick();
+    assert!(!player.has_what_is_due(STEP), "while it looks on");
+    slow.open();
+    caught_up(&mut player, STEP);
+    assert!(player.shared.looked_for_files());
+}

@@ -947,3 +947,32 @@ fn without_a_tests_hooks_subtitle_files_open_and_read_at_once() {
     <Unhooked as Hooks>::reading(&path);
     assert_eq!((shut.reached(), unread.reached()), (0, 0));
 }
+
+/// Without a test's hooks, a thread opening a subtitle file for a search
+/// does none of its work: no gate holds it. A test's does the work of the
+/// thread that started it, which a gate it comes to holds.
+#[test]
+fn a_tests_thread_opening_a_subtitle_file_does_the_work_of_its_search() {
+    use crate::hooks::Unhooked;
+    use crate::testing::{Gate, Work};
+
+    let work = Work::started();
+    work.here();
+    let unhooked = <Unhooked as Hooks>::carried();
+    let hooked = <hooks::Hooked as Hooks>::carried();
+    let gate = Gate::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            unhooked();
+            assert!(Work::current().is_none(), "no work without a test's hooks");
+        });
+        scope.spawn(|| {
+            hooked();
+            gate.pass();
+        });
+        gate.wait_reached(1);
+        assert!(work.settled(), "held at a gate as it opens the file");
+        gate.open();
+    });
+    assert!(!work.settled(), "at work");
+}
