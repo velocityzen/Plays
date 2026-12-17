@@ -236,45 +236,44 @@ fn a_text_files_line_of_no_length_is_cast_as_nothing_a_matroska_blocks_a_while()
 }
 
 /// Read on a thread of their own, the cues are had as soon as they're
-/// read, not once a wait for them is over: here, from a pipe written a
-/// while after they're asked for.
+/// read, not once a wait for them is over: here, from a file read only
+/// once they're waited for.
 #[test]
 fn has_the_cues_it_reads_as_soon_as_theyre_read() {
-    let pipe = written("late", "late", "").with_file_name("late.ttml");
-    let _ = std::fs::remove_file(&pipe);
-    let made = std::process::Command::new("mkfifo")
-        .arg(&pipe)
-        .status()
-        .expect("mkfifo makes the test's pipe");
-    assert!(made.success());
+    let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>\
+                <p begin=\"00:00:01.000\" end=\"00:00:02.000\">Late</p>\
+                </div></body></tt>";
     let subtitles = SubtitleSource::File {
-        path: pipe.clone(),
+        path: written("read-late", "late.ttml", ttml),
         stream: 0,
         encoding: None,
         class: None,
     };
     let media = Source::File(fixture("clip.mp4"));
+    let stop = Arc::new(AtomicBool::new(false));
+    // Read once the test lets it, as from a share that answers late.
+    let (let_go, held) = std::sync::mpsc::channel::<()>();
     // Its time never passing: had once the wait is over, this would wait
     // on.
-    let stop = Arc::new(AtomicBool::new(false));
     let reading = Reading::timed_by(
-        move |reading| read(&subtitles, &media, stop, false, Some(reading)),
+        move |reading| {
+            held.recv().ok();
+            read(&subtitles, &media, stop, false, Some(reading))
+        },
         Clock::stepped(Instant::now()),
     );
-    let writer = std::thread::spawn({
+    let letting = std::thread::spawn({
         let reading = Arc::clone(&reading);
         move || {
-            // Written once they're waited for.
+            // Let go once they're waited for.
             reading.waited(1);
-            let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>\
-                        <p begin=\"00:00:01.000\" end=\"00:00:02.000\">Late</p>\
-                        </div></body></tt>";
-            std::fs::write(&pipe, ttml).unwrap();
+            let_go.send(()).unwrap();
         }
     });
     let cues = reading.cues().unwrap();
     assert_eq!(cues.len(), 1);
-    writer.join().unwrap();
+    assert!(reading.waits() >= 1, "read before they were waited for");
+    letting.join().unwrap();
 }
 
 #[test]
