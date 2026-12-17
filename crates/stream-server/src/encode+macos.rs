@@ -274,7 +274,28 @@ fn stamped(like: &frame::Video, buffer: &CVPixelBuffer) -> Result<frame::Video, 
     wrapped(&stamp, buffer)
 }
 
+/// `frame`, a wrapped pixel buffer, handed to `encoder`, the buffer
+/// tagged with the colors it codes, which its frames are made in:
+/// VideoToolbox refuses to code HLG from a buffer that says none.
 fn send(encoder: &mut ffmpeg::encoder::Video, frame: &frame::Video) -> Result<(), Error> {
+    let mut colors = frame::Video::empty();
+    // SAFETY: the encoder's context and both frames are valid, and
+    // `wrapped` put `frame`'s pixel buffer in its `data[3]`.
+    let tagged = unsafe {
+        let context = encoder.as_ptr();
+        let raw = colors.as_mut_ptr();
+        (*raw).color_primaries = (*context).color_primaries;
+        (*raw).color_trc = (*context).color_trc;
+        (*raw).colorspace = (*context).colorspace;
+        (*raw).color_range = (*context).color_range;
+        let pixels = (*frame.as_ptr()).data[3].cast();
+        ffi::av_vt_pixbuf_set_attachments(ptr::null_mut(), pixels, raw)
+    };
+    if tagged < 0 {
+        return Err(Error::Encode(
+            "a pixel buffer's colors weren't tagged".into(),
+        ));
+    }
     encoder
         .send_frame(frame)
         .map_err(|err| Error::Encode(format!("encoding: {err}")))

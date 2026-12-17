@@ -158,3 +158,53 @@ fn encodes_every_frame_while_subtitles_are_blended_in() {
     sent.sort_unstable();
     assert_eq!(sent, (0..12).collect::<Vec<_>>());
 }
+
+/// HLG is coded in 10 bits as HDR10 and SDR are, its colors on the
+/// pixel buffers that VideoToolbox takes, which refuses to code HLG from
+/// a buffer that says no colors. An encoding of colors partly unknown
+/// takes its frames too.
+#[test]
+fn encodes_hlg_as_it_does_hdr10_and_sdr() {
+    use ffi::AVColorPrimaries::AVCOL_PRI_BT2020;
+    use ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
+    use ffi::AVColorTransferCharacteristic::AVCOL_TRC_ARIB_STD_B67;
+    let hlg = Colors {
+        primaries: Some(AVCOL_PRI_BT2020),
+        transfer: Some(AVCOL_TRC_ARIB_STD_B67),
+        space: Some(AVCOL_SPC_BT2020_NCL),
+    };
+    let hlg_alone = Colors {
+        transfer: Some(AVCOL_TRC_ARIB_STD_B67),
+        ..Colors::default()
+    };
+    for (name, colors) in [
+        ("HLG", Some(hlg)),
+        ("HDR10", Some(Colors::HDR10)),
+        ("SDR", None),
+        ("HLG alone", Some(hlg_alone)),
+    ] {
+        let mut encoder = video_encoder(true, colors, false);
+        let mut packet = Packet::empty();
+        let mut sent = Vec::new();
+        for pts in 0..3 {
+            let mut frame = frame::Video::new(Pixel::P010LE, 32, 16);
+            for (plane, value) in [(0, 400u16 << 6), (1, 512 << 6)] {
+                let (data, _) = ffmpeg_safe::plane_mut(&mut frame, plane).unwrap();
+                for sample in data.as_chunks_mut::<2>().0 {
+                    sample.copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            let encoded = encoder.encode(Prepared::Frame(frame), pts, pts == 0);
+            assert!(encoded.is_ok(), "{name}: {encoded:?}");
+            while encoder.receive(&mut packet) {
+                sent.push(packet.pts().unwrap());
+            }
+        }
+        encoder.send_eof().unwrap();
+        while encoder.receive(&mut packet) {
+            sent.push(packet.pts().unwrap());
+        }
+        sent.sort_unstable();
+        assert_eq!(sent, [0, 1, 2], "{name}");
+    }
+}
