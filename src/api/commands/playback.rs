@@ -14,7 +14,6 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
-use crate::block::Block;
 use crate::files;
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::player_window::all::{self, Blocks};
@@ -29,7 +28,12 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.playing", "block.playback.paused"])
     .keywords(&["play", "pause", "resume", "stop"])
-    .keys(&["space", "p"]),
+    .keys(&["space", "p"])
+    .in_window_by(
+        "If any of the files in {window} plays, pause them all. If not, play them all.",
+        |blocks, cx| blocks.play_pause(cx),
+    )
+    .every_window_keys(&["shift-space"]),
     Spec::block(
         "block.playback.play",
         "Play",
@@ -40,7 +44,10 @@ pub const COMMANDS: &[Spec] = &[
         },
     )
     .tells(&["block.playback.playing"])
-    .keywords(&["resume", "start", "unpause"]),
+    .keywords(&["resume", "start", "unpause"])
+    .in_window_by("Play every file in {window}.", |blocks, cx| {
+        blocks.set_playing(true, cx)
+    }),
     Spec::block(
         "block.playback.pause",
         "Pause",
@@ -51,7 +58,10 @@ pub const COMMANDS: &[Spec] = &[
         },
     )
     .tells(&["block.playback.paused"])
-    .keywords(&["stop", "hold"]),
+    .keywords(&["stop", "hold"])
+    .in_window_by("Pause every file in {window}.", |blocks, cx| {
+        blocks.set_playing(false, cx)
+    }),
     Spec::block_with(
         "block.playback.seek",
         "Seek To",
@@ -68,7 +78,11 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.ended",
         "block.playback.chapter_changed",
     ])
-    .keywords(&["jump", "position", "time", "go to", "scrub"]),
+    .keywords(&["jump", "position", "time", "go to", "scrub"])
+    .in_window_with(
+        "Play every file in {window} from a time in the file.",
+        seek_each,
+    ),
     Spec::block_with(
         "block.playback.seek_to_percent",
         "Seek to Percent",
@@ -87,7 +101,12 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.ended",
         "block.playback.chapter_changed",
     ])
-    .keywords(&["jump", "position", "percent", "part", "go to"]),
+    .keywords(&["jump", "position", "percent", "part", "go to"])
+    .in_window_with(
+        "Play every file in {window} from a part of the way through it. A stream of no known \
+         length shows a note and does not seek.",
+        seek_each_to_percent,
+    ),
     Spec::block(
         "block.playback.seek_forward",
         "Seek Forward",
@@ -103,7 +122,9 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.chapter_changed",
     ])
     .keywords(&["skip", "forward", "jump"])
-    .keys(&["right"]),
+    .keys(&["right"])
+    .in_window("Skip every file in {window} ahead by the seek step.")
+    .every_window_keys(&["shift-right"]),
     Spec::block(
         "block.playback.seek_backward",
         "Seek Backward",
@@ -115,7 +136,9 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["skip", "back", "rewind", "jump"])
-    .keys(&["left"]),
+    .keys(&["left"])
+    .in_window("Skip every file in {window} back by the seek step.")
+    .every_window_keys(&["shift-left"]),
     Spec::block(
         "block.playback.next_frame",
         "Next Frame",
@@ -124,7 +147,9 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step"])
-    .keys(&["alt-right", ".", ">"]),
+    .keys(&["alt-right", ".", ">"])
+    .in_window("Pause every file in {window} and show its next frame.")
+    .every_window_keys(&["alt-shift-right"]),
     Spec::block(
         "block.playback.previous_frame",
         "Previous Frame",
@@ -133,7 +158,9 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step", "back"])
-    .keys(&["alt-left", ",", "<"]),
+    .keys(&["alt-left", ",", "<"])
+    .in_window("Pause every file in {window} and show the frame before.")
+    .every_window_keys(&["alt-shift-left"]),
     Spec::block(
         "block.playback.next_chapter",
         "Next Chapter",
@@ -142,7 +169,8 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["skip"])
-    .keys(&["pagedown"]),
+    .keys(&["pagedown"])
+    .in_window("Play every file in {window} from the start of its next chapter."),
     Spec::block(
         "block.playback.previous_chapter",
         "Previous Chapter",
@@ -152,7 +180,11 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["back"])
-    .keys(&["pageup"]),
+    .keys(&["pageup"])
+    .in_window(
+        "Play every file in {window} from the start of its chapter. If a file is near the start of \
+         its chapter, play it from the start of the chapter before.",
+    ),
     Spec::block(
         "block.playback.skip",
         "Skip Intro or Credits",
@@ -240,7 +272,11 @@ pub const COMMANDS: &[Spec] = &[
                 .chapter()
                 .map_or(Value::Null, |index| json!(index + 1))
         })
-    }),
+    })
+    .in_window_with(
+        "Play each file in {window} that has the chapter, from the start of that chapter.",
+        go_to_chapter_in_each,
+    ),
     Spec::block(
         "block.playback.restart",
         "Restart",
@@ -249,7 +285,9 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["beginning", "rewind"])
-    .keys(&["home"]),
+    .keys(&["home"])
+    .in_window("Play every file in {window} from the start.")
+    .every_window_keys(&["shift-home"]),
     Spec::block(
         "block.playback.go_live",
         "Go Live",
@@ -257,7 +295,9 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.go_live(cx),
     )
     .keywords(&["live", "edge", "now", "stream", "catch up"])
-    .keys(&["end"]),
+    .keys(&["end"])
+    .in_window("Play every live stream in {window} from where it is now.")
+    .every_window_keys(&["shift-end"]),
     Spec::block(
         "block.playback.previous_file",
         "Previous File",
@@ -268,7 +308,12 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["folder", "episode", "back"])
-    .keys(&["secondary-left"]),
+    .keys(&["secondary-left"])
+    .in_window(
+        "For every file in {window}, play the file before it in its playlist, or else in its \
+         folder, instead. Each new file plays in the languages picked in the old file. It also \
+         takes the delays of the old file, unless it has delays of its own.",
+    ),
     Spec::block(
         "block.playback.next_file",
         "Next File",
@@ -279,7 +324,12 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["folder", "episode", "skip"])
-    .keys(&["secondary-right"]),
+    .keys(&["secondary-right"])
+    .in_window(
+        "For every file in {window}, play the file after it in its playlist, or else in its \
+         folder, instead. Each new file plays in the languages picked in the old file. It also \
+         takes the delays of the old file, unless it has delays of its own.",
+    ),
     Spec::block_with(
         "block.playback.play_file",
         "Play File Instead",
@@ -294,7 +344,14 @@ pub const COMMANDS: &[Spec] = &[
         },
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
-    .keywords(&["open", "folder", "episode", "switch", "replace"]),
+    .keywords(&["open", "folder", "episode", "switch", "replace"])
+    .in_window_with(
+        "Play another file instead of every file in {window}. In each block, the new file plays at \
+         the volume of the old file, muted and looping as the old file is. It plays in the \
+         languages picked in the old file, and with the delays of the old file, unless it has \
+         delays of its own. If the old file plays, the new file plays too.",
+        play_file_in_each,
+    ),
     Spec::block(
         "block.playback.loop.toggle",
         "Loop",
@@ -304,7 +361,12 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["block.playback.loop.on", "block.playback.loop.off"])
     .keywords(&["repeat"])
     .keys(&["l"])
-    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.is_looping()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.is_looping())))
+    .in_window_by(
+        "Play every file in {window} again from the start at its end, unless all of them loop \
+         already. If they do, stop them all at their end.",
+        |blocks, cx| blocks.turn_loop(|on| Switch::Toggle.turn(on), cx),
+    ),
     Spec::block(
         "block.playback.loop.on",
         "Start Looping",
@@ -312,7 +374,11 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_loop(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.playback.loop.on"])
-    .keywords(&["repeat", "loop"]),
+    .keywords(&["repeat", "loop"])
+    .in_window_by(
+        "Play every file in {window} again from the start at its end.",
+        |blocks, cx| blocks.turn_loop(|on| Switch::On.turn(on), cx),
+    ),
     Spec::block(
         "block.playback.loop.off",
         "Stop Looping",
@@ -320,7 +386,10 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_loop(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.playback.loop.off"])
-    .keywords(&["repeat", "loop", "once"]),
+    .keywords(&["repeat", "loop", "once"])
+    .in_window_by("Stop every file in {window} at its end.", |blocks, cx| {
+        blocks.turn_loop(|on| Switch::Off.turn(on), cx)
+    }),
     Spec::block(
         "block.playback.faster",
         "Faster",
@@ -329,7 +398,11 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "fast", "rate", "tempo"])
-    .keys(&["]"]),
+    .keys(&["]"])
+    .in_window(
+        "Play every file in {window} at the next higher speed from its current one, with its sound \
+         at the same pitch.",
+    ),
     Spec::block(
         "block.playback.slower",
         "Slower",
@@ -338,7 +411,11 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "slow", "rate", "tempo"])
-    .keys(&["["]),
+    .keys(&["["])
+    .in_window(
+        "Play every file in {window} at the next lower speed from its current one, with its sound \
+         at the same pitch.",
+    ),
     Spec::block(
         "block.playback.normal_speed",
         "Normal Speed",
@@ -347,7 +424,8 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "reset", "rate", "tempo"])
-    .keys(&["backspace"]),
+    .keys(&["backspace"])
+    .in_window("Play every file in {window} at its own speed again."),
     Spec::block_with(
         "block.playback.set_speed",
         "Speed",
@@ -361,7 +439,11 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["block.playback.speed_changed"])
     .keywords(&["fast", "slow", "rate", "tempo"])
     // How fast it plays: 1 at its own speed.
-    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.speed()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.speed())))
+    .in_window_with(
+        "Play every file in {window} faster or slower, with its sound at the same pitch.",
+        set_speed_of_each,
+    ),
     Spec::custom(
         "block.playback.sync_all",
         "Sync All to This Block",
@@ -381,239 +463,6 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["every", "align", "same time"])
     .keys(&["j"]),
-    Spec::blocks(
-        "window.playback.play_pause",
-        "Play/Pause in Window",
-        "If any of the files in the window plays, pause them all. If not, play them all.",
-        |blocks, cx| blocks.play_pause(cx),
-    )
-    .tells(&["block.playback.playing", "block.playback.paused"])
-    .keywords(&["every", "all", "play", "pause"])
-    .every_window_keys(&["shift-space"]),
-    Spec::blocks(
-        "window.playback.play",
-        "Play in Window",
-        "Play every file in the window.",
-        |blocks, cx| blocks.set_playing(true, cx),
-    )
-    .tells(&["block.playback.playing"])
-    .keywords(&["every", "all", "resume"]),
-    Spec::blocks(
-        "window.playback.pause",
-        "Pause in Window",
-        "Pause every file in the window.",
-        |blocks, cx| blocks.set_playing(false, cx),
-    )
-    .tells(&["block.playback.paused"])
-    .keywords(&["every", "all", "stop"]),
-    Spec::blocks_with(
-        "window.playback.seek",
-        "Seek To in Window",
-        "Play every file in the window from a time in the file.",
-        TIME,
-        seek_each,
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.ended",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "jump", "position", "time"]),
-    Spec::blocks_with(
-        "window.playback.seek_to_percent",
-        "Seek to Percent in Window",
-        "Play every file in the window from a part of the way through it. A stream of no known \
-         length shows a note and does not seek.",
-        PERCENT,
-        seek_each_to_percent,
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.ended",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "jump", "position", "percent", "part"]),
-    Spec::blocks(
-        "window.playback.seek_forward",
-        "Seek Forward in Window",
-        "Skip every file in the window ahead by the seek step.",
-        |blocks, cx| {
-            let step = seek_step(cx);
-            blocks.each(cx, |block, cx| block.seek_by(step, cx));
-        },
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.ended",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "skip", "jump"])
-    .every_window_keys(&["shift-right"]),
-    Spec::blocks(
-        "window.playback.seek_backward",
-        "Seek Backward in Window",
-        "Skip every file in the window back by the seek step.",
-        |blocks, cx| {
-            let step = seek_step(cx);
-            blocks.each(cx, |block, cx| block.seek_by(-step, cx));
-        },
-    )
-    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
-    .keywords(&["every", "all", "rewind", "jump"])
-    .every_window_keys(&["shift-left"]),
-    Spec::blocks(
-        "window.playback.next_frame",
-        "Next Frame in Window",
-        "Pause every file in the window and show its next frame.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.step_frame(1.0, cx)),
-    )
-    .tells(&["block.playback.paused", "block.playback.seeked"])
-    .keywords(&["every", "all", "step"])
-    .every_window_keys(&["alt-shift-right"]),
-    Spec::blocks(
-        "window.playback.previous_frame",
-        "Previous Frame in Window",
-        "Pause every file in the window and show the frame before.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.step_frame(-1.0, cx)),
-    )
-    .tells(&["block.playback.paused", "block.playback.seeked"])
-    .keywords(&["every", "all", "step", "back"])
-    .every_window_keys(&["alt-shift-left"]),
-    Spec::blocks(
-        "window.playback.next_chapter",
-        "Next Chapter in Window",
-        "Play every file in the window from the start of its next chapter.",
-        |blocks, cx| blocks.each(cx, Block::next_chapter),
-    )
-    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
-    .keywords(&["every", "all", "skip"]),
-    Spec::blocks(
-        "window.playback.previous_chapter",
-        "Previous Chapter in Window",
-        "Play every file in the window from the start of its chapter. If a file is near the start \
-         of its chapter, play it from the start of the chapter before.",
-        |blocks, cx| blocks.each(cx, Block::previous_chapter),
-    )
-    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
-    .keywords(&["every", "all", "back"]),
-    Spec::blocks_with(
-        "window.playback.go_to_chapter",
-        "Go to Chapter in Window",
-        "Play each file in the window that has the chapter, from the start of that chapter.",
-        CHAPTER,
-        go_to_chapter_in_each,
-    )
-    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
-    .keywords(&["every", "all", "chapters", "jump"]),
-    Spec::blocks(
-        "window.playback.restart",
-        "Restart in Window",
-        "Play every file in the window from the start.",
-        |blocks, cx| blocks.each(cx, Block::restart),
-    )
-    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
-    .keywords(&["every", "all", "beginning", "rewind"])
-    .every_window_keys(&["shift-home"]),
-    Spec::blocks(
-        "window.playback.go_live",
-        "Go Live in Window",
-        "Play every live stream in the window from where it is now.",
-        |blocks, cx| blocks.each(cx, Block::go_live),
-    )
-    .keywords(&["every", "all", "live", "edge", "now", "stream"])
-    .every_window_keys(&["shift-end"]),
-    Spec::blocks(
-        "window.playback.previous_file",
-        "Previous File in Window",
-        "For every file in the window, play the file before it in its playlist, or else in its \
-         folder, instead. Each new file plays in the languages picked in the old file. It also \
-         takes the delays of the old file, unless it has delays of its own.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.open_neighbor(-1, cx)),
-    )
-    .tells(&["block.playback.opened", "block.playback.playing"])
-    .keywords(&["every", "all", "folder", "episode", "back"]),
-    Spec::blocks(
-        "window.playback.next_file",
-        "Next File in Window",
-        "For every file in the window, play the file after it in its playlist, or else in its \
-         folder, instead. Each new file plays in the languages picked in the old file. It also \
-         takes the delays of the old file, unless it has delays of its own.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.open_neighbor(1, cx)),
-    )
-    .tells(&["block.playback.opened", "block.playback.playing"])
-    .keywords(&["every", "all", "folder", "episode", "skip"]),
-    Spec::blocks_with(
-        "window.playback.play_file",
-        "Play File Instead in Window",
-        "Play another file instead of every file in the window. In each block, the new file plays \
-         at the volume of the old file, muted and looping as the old file is. It plays in the \
-         languages picked in the old file, and with the delays of the old file, unless it has \
-         delays of its own. If the old file plays, the new file plays too.",
-        FILE,
-        play_file_in_each,
-    )
-    .tells(&["block.playback.opened", "block.playback.playing"])
-    .keywords(&["every", "all", "open", "switch", "replace"]),
-    Spec::blocks(
-        "window.playback.loop.toggle",
-        "Loop in Window",
-        "Play every file in the window again from the start at its end, unless all of them loop \
-         already. If they do, stop them all at their end.",
-        |blocks, cx| blocks.turn_loop(|on| Switch::Toggle.turn(on), cx),
-    )
-    .tells(&["block.playback.loop.on", "block.playback.loop.off"])
-    .keywords(&["every", "all", "repeat"]),
-    Spec::blocks(
-        "window.playback.loop.on",
-        "Start Looping in Window",
-        "Play every file in the window again from the start at its end.",
-        |blocks, cx| blocks.turn_loop(|on| Switch::On.turn(on), cx),
-    )
-    .tells(&["block.playback.loop.on"])
-    .keywords(&["every", "all", "repeat", "loop"]),
-    Spec::blocks(
-        "window.playback.loop.off",
-        "Stop Looping in Window",
-        "Stop every file in the window at its end.",
-        |blocks, cx| blocks.turn_loop(|on| Switch::Off.turn(on), cx),
-    )
-    .tells(&["block.playback.loop.off"])
-    .keywords(&["every", "all", "repeat", "loop", "once"]),
-    Spec::blocks(
-        "window.playback.faster",
-        "Faster in Window",
-        "Play every file in the window at the next higher speed from its current one, with its \
-         sound at the same pitch.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.change_speed(true, cx)),
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "speed", "fast", "rate"]),
-    Spec::blocks(
-        "window.playback.slower",
-        "Slower in Window",
-        "Play every file in the window at the next lower speed from its current one, with its \
-         sound at the same pitch.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.change_speed(false, cx)),
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "speed", "slow", "rate"]),
-    Spec::blocks(
-        "window.playback.normal_speed",
-        "Normal Speed in Window",
-        "Play every file in the window at its own speed again.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.set_speed(1.0, cx)),
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "speed", "reset", "rate"]),
-    Spec::blocks_with(
-        "window.playback.set_speed",
-        "Speed in Window",
-        "Play every file in the window faster or slower, with its sound at the same pitch.",
-        SPEED,
-        set_speed_of_each,
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "fast", "slow", "rate"]),
 ];
 
 /// What opens a file, and plays it, other than a command: a playlist or

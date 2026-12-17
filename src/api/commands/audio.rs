@@ -28,7 +28,12 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.volume_changed"])
     .keywords(&["louder", "sound"])
-    .keys(&["up"]),
+    .keys(&["up"])
+    .in_window(
+        "Turn up the volume of every file in {window}, and unmute each one. Each volume goes up \
+         from its own level.",
+    )
+    .every_window_keys(&["shift-up"]),
     Spec::block(
         "block.audio.volume_down",
         "Volume Down",
@@ -37,7 +42,11 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.volume_changed"])
     .keywords(&["quieter", "softer", "sound"])
-    .keys(&["down"]),
+    .keys(&["down"])
+    .in_window(
+        "Turn down the volume of every file in {window}. Each volume goes down from its own level.",
+    )
+    .every_window_keys(&["shift-down"]),
     Spec::block_with(
         "block.audio.set_volume",
         "Set Volume",
@@ -49,7 +58,12 @@ pub const COMMANDS: &[Spec] = &[
         },
     )
     .tells(&["block.audio.volume_changed"])
-    .keywords(&["loudness", "sound", "level"]),
+    .keywords(&["loudness", "sound", "level"])
+    .in_window_with(
+        "Set the volume of every file in {window}. If the volume is more than 0, also unmute the \
+         files.",
+        set_volume_of_each,
+    ),
     Spec::block(
         "block.audio.mute.toggle",
         "Mute/Unmute",
@@ -59,7 +73,12 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["block.audio.mute.on", "block.audio.mute.off"])
     .keywords(&["silence", "sound"])
     .keys(&["m"])
-    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.is_muted()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.is_muted())))
+    .in_window_by(
+        "If any of the files in {window} plays its sound, mute them all. If not, unmute them all.",
+        |blocks, cx| blocks.turn_mute(|on| Switch::Toggle.turn(on), cx),
+    )
+    .every_window_keys(&["shift-m"]),
     Spec::block(
         "block.audio.mute.on",
         "Mute",
@@ -67,7 +86,10 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_mute(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.audio.mute.on"])
-    .keywords(&["silence", "sound"]),
+    .keywords(&["silence", "sound"])
+    .in_window_by("Mute every file in {window}.", |blocks, cx| {
+        blocks.turn_mute(|on| Switch::On.turn(on), cx)
+    }),
     Spec::block(
         "block.audio.mute.off",
         "Unmute",
@@ -75,7 +97,11 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_mute(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.audio.mute.off"])
-    .keywords(&["sound", "hear"]),
+    .keywords(&["sound", "hear"])
+    .in_window_by(
+        "Play the sound of every file in {window} again.",
+        |blocks, cx| blocks.turn_mute(|on| Switch::Off.turn(on), cx),
+    ),
     Spec::block(
         "block.audio.next_track",
         "Next Audio Track",
@@ -84,7 +110,11 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["language", "dub", "commentary"])
-    .keys(&["w"]),
+    .keys(&["w"])
+    .in_window(
+        "Play the next audio track of every file in {window}. From the last track, go to the \
+         first.",
+    ),
     Spec::block(
         "block.audio.previous_track",
         "Previous Audio Track",
@@ -93,7 +123,11 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["language", "dub", "commentary"])
-    .keys(&["shift-w"]),
+    .keys(&["shift-w"])
+    .in_window(
+        "Play the previous audio track of every file in {window}. From the first track, go to the \
+         last.",
+    ),
     Spec::block_with(
         "block.audio.select_track",
         "Pick Audio Track",
@@ -105,7 +139,11 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["language", "dub", "commentary"])
     .state(|target, cx| {
         target::read_block(target, cx, |block, _| json!(block.picked(TrackKind::Audio)))
-    }),
+    })
+    .in_window_with(
+        "Play an audio track in every file in {window} that has that track.",
+        |args, blocks, cx| select_tracks(args, TrackKind::Audio, blocks, cx),
+    ),
     Spec::block_with(
         "block.audio.add_file",
         "Add Audio File…",
@@ -125,7 +163,8 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.shift_audio(-DELAY_STEP, cx),
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
-    .keys(&["q"]),
+    .keys(&["q"])
+    .in_window("Play the sound of every file in {window} a little earlier than its picture."),
     Spec::block(
         "block.audio.later",
         "Audio Later",
@@ -133,7 +172,8 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.shift_audio(DELAY_STEP, cx),
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
-    .keys(&["e"]),
+    .keys(&["e"])
+    .in_window("Play the sound of every file in {window} a little later than its picture."),
     Spec::block(
         "block.audio.reset_delay",
         "Reset Audio Delay",
@@ -141,111 +181,8 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.set_audio_delay(0.0, cx),
     )
     .keywords(&["sync", "offset"])
-    .keys(&["ctrl-backspace"]),
-    Spec::blocks(
-        "window.audio.volume_up",
-        "Volume Up in Window",
-        "Turn up the volume of every file in the window, and unmute each one. Each volume goes up \
-         from its own level.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.change_volume(VOLUME_STEP, cx)),
-    )
-    .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "louder", "sound"])
-    .every_window_keys(&["shift-up"]),
-    Spec::blocks(
-        "window.audio.volume_down",
-        "Volume Down in Window",
-        "Turn down the volume of every file in the window. Each volume goes down from its own \
-         level.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.change_volume(-VOLUME_STEP, cx)),
-    )
-    .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "quieter", "softer", "sound"])
-    .every_window_keys(&["shift-down"]),
-    Spec::blocks_with(
-        "window.audio.set_volume",
-        "Set Volume in Window",
-        "Set the volume of every file in the window. If the volume is more than 0, also unmute the \
-         files.",
-        VOLUME,
-        set_volume_of_each,
-    )
-    .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "loudness", "sound", "level"]),
-    Spec::blocks(
-        "window.audio.mute.toggle",
-        "Mute/Unmute in Window",
-        "If any of the files in the window plays its sound, mute them all. If not, unmute them \
-         all.",
-        |blocks, cx| blocks.turn_mute(|on| Switch::Toggle.turn(on), cx),
-    )
-    .tells(&["block.audio.mute.on", "block.audio.mute.off"])
-    .keywords(&["every", "all", "silence", "sound"])
-    .every_window_keys(&["shift-m"]),
-    Spec::blocks(
-        "window.audio.mute.on",
-        "Mute in Window",
-        "Mute every file in the window.",
-        |blocks, cx| blocks.turn_mute(|on| Switch::On.turn(on), cx),
-    )
-    .tells(&["block.audio.mute.on"])
-    .keywords(&["every", "all", "silence", "sound"]),
-    Spec::blocks(
-        "window.audio.mute.off",
-        "Unmute in Window",
-        "Play the sound of every file in the window again.",
-        |blocks, cx| blocks.turn_mute(|on| Switch::Off.turn(on), cx),
-    )
-    .tells(&["block.audio.mute.off"])
-    .keywords(&["every", "all", "sound", "hear"]),
-    Spec::blocks(
-        "window.audio.next_track",
-        "Next Audio Track in Window",
-        "Play the next audio track of every file in the window. From the last track, go to the \
-         first.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.next_track(TrackKind::Audio, cx)),
-    )
-    .tells(&["block.playback.track_changed"])
-    .keywords(&["every", "all", "language", "dub", "commentary"]),
-    Spec::blocks(
-        "window.audio.previous_track",
-        "Previous Audio Track in Window",
-        "Play the previous audio track of every file in the window. From the first track, go to \
-         the last.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.previous_track(TrackKind::Audio, cx)),
-    )
-    .tells(&["block.playback.track_changed"])
-    .keywords(&["every", "all", "language", "dub", "commentary"]),
-    Spec::blocks_with(
-        "window.audio.select_track",
-        "Pick Audio Track in Window",
-        "Play an audio track in every file in the window that has that track.",
-        TRACK,
-        |args, blocks, cx| select_tracks(args, TrackKind::Audio, blocks, cx),
-    )
-    .tells(&["block.playback.track_changed"])
-    .keywords(&["every", "all", "language", "dub", "commentary"]),
-    Spec::blocks(
-        "window.audio.earlier",
-        "Audio Earlier in Window",
-        "Play the sound of every file in the window a little earlier than its picture.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.shift_audio(-DELAY_STEP, cx)),
-    )
-    .keywords(&["every", "all", "delay", "sync", "offset", "lip sync"]),
-    Spec::blocks(
-        "window.audio.later",
-        "Audio Later in Window",
-        "Play the sound of every file in the window a little later than its picture.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.shift_audio(DELAY_STEP, cx)),
-    )
-    .keywords(&["every", "all", "delay", "sync", "offset", "lip sync"]),
-    Spec::blocks(
-        "window.audio.reset_delay",
-        "Reset Audio Delay in Window",
-        "Play the sound of every file in the window with its picture again.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.set_audio_delay(0.0, cx)),
-    )
-    .keywords(&["every", "all", "sync", "offset"]),
+    .keys(&["ctrl-backspace"])
+    .in_window("Play the sound of every file in {window} with its picture again."),
 ];
 
 /// The blocks' events about their sound.

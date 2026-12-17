@@ -6,7 +6,7 @@ use gpui::{AnyWindowHandle, App, Context, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Switch, done, panels_told, video};
+use super::{Switch, done, panels_told};
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{BLOCK_PANELS, EventField, EventKind, WINDOW_PANELS};
 use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
@@ -602,8 +602,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["window.notes.off", "block.notes.off"])
     .keywords(&["osd", "on-screen display", "volume", "messages"]),
-    video::WINDOW_FIT,
-    video::WINDOW_FIT_TOGGLE,
 ];
 
 /// What Video Only is found by in the command palette.

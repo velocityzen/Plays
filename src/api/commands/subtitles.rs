@@ -39,7 +39,10 @@ pub const COMMANDS: &[Spec] = &[
         "block.subtitles.off",
     ])
     .keywords(&["captions", "language", "track"])
-    .keys(&["s"]),
+    .keys(&["s"])
+    .in_window(
+        "Show the next subtitles of every file in {window}. After the last subtitles, show none.",
+    ),
     Spec::block(
         "block.subtitles.previous_track",
         "Previous Subtitles",
@@ -52,7 +55,11 @@ pub const COMMANDS: &[Spec] = &[
         "block.subtitles.off",
     ])
     .keywords(&["captions", "language", "track"])
-    .keys(&["shift-s"]),
+    .keys(&["shift-s"])
+    .in_window(
+        "Show the previous subtitles of every file in {window}. If none show, show the last \
+         subtitles.",
+    ),
     Spec::block_with(
         "block.subtitles.select_track",
         "Pick Subtitles",
@@ -70,7 +77,11 @@ pub const COMMANDS: &[Spec] = &[
         target::read_block(target, cx, |block, _| {
             json!(block.picked(TrackKind::Subtitle))
         })
-    }),
+    })
+    .in_window_with(
+        "Show subtitles in every file in {window} that has them, or show none.",
+        |args, blocks, cx| select_tracks(args, TrackKind::Subtitle, blocks, cx),
+    ),
     Spec::block_with(
         "block.subtitles.add_file",
         "Add Subtitle File…",
@@ -97,7 +108,12 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["captions", "off", "on"])
     .keys(&["secondary-s"])
-    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.shows_subtitles()))),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.shows_subtitles())))
+    .in_window_by(
+        "If each of the files in {window} that has subtitles shows them, hide the subtitles in all \
+         of them. If not, show the subtitles in all of them.",
+        |blocks, cx| blocks.turn_subtitles(|on| Switch::Toggle.turn(on), cx),
+    ),
     Spec::block(
         "block.subtitles.on",
         "Show Subtitles",
@@ -105,7 +121,11 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_subtitles(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.on", "block.playback.track_changed"])
-    .keywords(&["captions", "on"]),
+    .keywords(&["captions", "on"])
+    .in_window_by(
+        "Show the hidden subtitles, or the first subtitles, of every file in {window}.",
+        |blocks, cx| blocks.turn_subtitles(|on| Switch::On.turn(on), cx),
+    ),
     Spec::block(
         "block.subtitles.off",
         "Hide Subtitles",
@@ -113,7 +133,11 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_subtitles(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.off", "block.playback.track_changed"])
-    .keywords(&["captions", "off", "none"]),
+    .keywords(&["captions", "off", "none"])
+    .in_window_by(
+        "Hide the subtitles of every file in {window}.",
+        |blocks, cx| blocks.turn_subtitles(|on| Switch::Off.turn(on), cx),
+    ),
     Spec::block(
         "block.subtitles.forced.toggle",
         "Forced Subtitles Only",
@@ -125,7 +149,12 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["captions", "foreign", "pgs", "vobsub"])
     .state(|target, cx| {
         target::read_block(target, cx, |block, _| json!(block.shows_forced_alone()))
-    }),
+    })
+    .in_window_by(
+        "If each of the files in {window} shows all events of its bitmap subtitles, show only the \
+         forced events in all of them. If not, show all events in each one.",
+        |blocks, cx| blocks.turn_forced(|on| Switch::Toggle.turn(on), cx),
+    ),
     Spec::block(
         "block.subtitles.forced.on",
         "Show Forced Subtitles Only",
@@ -134,7 +163,11 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_forced(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on"])
-    .keywords(&["captions", "foreign", "pgs", "vobsub"]),
+    .keywords(&["captions", "foreign", "pgs", "vobsub"])
+    .in_window_by(
+        "Show only the forced events of the bitmap subtitles that show in every file in {window}.",
+        |blocks, cx| blocks.turn_forced(|on| Switch::On.turn(on), cx),
+    ),
     Spec::block(
         "block.subtitles.forced.off",
         "Show All Subtitles",
@@ -142,7 +175,11 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.turn_forced(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.off"])
-    .keywords(&["captions", "foreign", "pgs", "vobsub"]),
+    .keywords(&["captions", "foreign", "pgs", "vobsub"])
+    .in_window_by(
+        "Show all events of the bitmap subtitles that show in every file in {window}.",
+        |blocks, cx| blocks.turn_forced(|on| Switch::Off.turn(on), cx),
+    ),
     Spec::block(
         "block.subtitles.bigger",
         "Bigger Subtitles",
@@ -186,7 +223,8 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.shift_subtitles(-DELAY_STEP, cx),
     )
     .keywords(&["captions", "delay", "sync", "offset"])
-    .keys(&["a"]),
+    .keys(&["a"])
+    .in_window("Show the subtitles of every file in {window} a little earlier."),
     Spec::block(
         "block.subtitles.later",
         "Subtitles Later",
@@ -194,7 +232,8 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.shift_subtitles(DELAY_STEP, cx),
     )
     .keywords(&["captions", "delay", "sync", "offset"])
-    .keys(&["d"]),
+    .keys(&["d"])
+    .in_window("Show the subtitles of every file in {window} a little later."),
     Spec::block(
         "block.subtitles.reset_delay",
         "Reset Subtitle Delay",
@@ -203,7 +242,8 @@ pub const COMMANDS: &[Spec] = &[
         |block, _, cx| block.reset_subtitle_sync(cx),
     )
     .keywords(&["captions", "sync", "offset", "speed"])
-    .keys(&["shift-backspace"]),
+    .keys(&["shift-backspace"])
+    .in_window("Show the subtitles of every file in {window} at their own times again."),
     Spec::block_with(
         "block.subtitles.sync",
         "Sync Subtitles to Sound",
@@ -229,125 +269,6 @@ pub const COMMANDS: &[Spec] = &[
         "drift",
         "automatic",
     ]),
-    Spec::blocks(
-        "window.subtitles.next_track",
-        "Next Subtitles in Window",
-        "Show the next subtitles of every file in the window. After the last subtitles, show \
-         none.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.next_track(TrackKind::Subtitle, cx)),
-    )
-    .tells(&[
-        "block.playback.track_changed",
-        "block.subtitles.on",
-        "block.subtitles.off",
-    ])
-    .keywords(&["every", "all", "captions", "language", "track"]),
-    Spec::blocks(
-        "window.subtitles.previous_track",
-        "Previous Subtitles in Window",
-        "Show the previous subtitles of every file in the window. If none show, show the last \
-         subtitles.",
-        |blocks, cx| {
-            blocks.each(cx, |block, cx| {
-                block.previous_track(TrackKind::Subtitle, cx)
-            })
-        },
-    )
-    .tells(&[
-        "block.playback.track_changed",
-        "block.subtitles.on",
-        "block.subtitles.off",
-    ])
-    .keywords(&["every", "all", "captions", "language", "track"]),
-    Spec::blocks_with(
-        "window.subtitles.select_track",
-        "Pick Subtitles in Window",
-        "Show subtitles in every file in the window that has them, or show none.",
-        TRACK,
-        |args, blocks, cx| select_tracks(args, TrackKind::Subtitle, blocks, cx),
-    )
-    .tells(&[
-        "block.playback.track_changed",
-        "block.subtitles.on",
-        "block.subtitles.off",
-    ])
-    .keywords(&["every", "all", "captions", "language", "track", "off"]),
-    Spec::blocks(
-        "window.subtitles.toggle",
-        "Show/Hide Subtitles in Window",
-        "If each of the files in the window that has subtitles shows them, hide the subtitles in \
-         all of them. If not, show the subtitles in all of them.",
-        |blocks, cx| blocks.turn_subtitles(|on| Switch::Toggle.turn(on), cx),
-    )
-    .tells(&[
-        "block.subtitles.on",
-        "block.subtitles.off",
-        "block.playback.track_changed",
-    ])
-    .keywords(&["every", "all", "captions", "off", "on"]),
-    Spec::blocks(
-        "window.subtitles.on",
-        "Show Subtitles in Window",
-        "Show the hidden subtitles, or the first subtitles, of every file in the window.",
-        |blocks, cx| blocks.turn_subtitles(|on| Switch::On.turn(on), cx),
-    )
-    .tells(&["block.subtitles.on", "block.playback.track_changed"])
-    .keywords(&["every", "all", "captions", "on"]),
-    Spec::blocks(
-        "window.subtitles.off",
-        "Hide Subtitles in Window",
-        "Hide the subtitles of every file in the window.",
-        |blocks, cx| blocks.turn_subtitles(|on| Switch::Off.turn(on), cx),
-    )
-    .tells(&["block.subtitles.off", "block.playback.track_changed"])
-    .keywords(&["every", "all", "captions", "off", "none"]),
-    Spec::blocks(
-        "window.subtitles.forced.toggle",
-        "Forced Subtitles Only in Window",
-        "If each of the files in the window shows all events of its bitmap subtitles, show only \
-         the forced events in all of them. If not, show all events in each one.",
-        |blocks, cx| blocks.turn_forced(|on| Switch::Toggle.turn(on), cx),
-    )
-    .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
-    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
-    Spec::blocks(
-        "window.subtitles.forced.on",
-        "Show Forced Subtitles Only in Window",
-        "Show only the forced events of the bitmap subtitles that show in every file in the \
-         window.",
-        |blocks, cx| blocks.turn_forced(|on| Switch::On.turn(on), cx),
-    )
-    .tells(&["block.subtitles.forced.on"])
-    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
-    Spec::blocks(
-        "window.subtitles.forced.off",
-        "Show All Subtitles in Window",
-        "Show all events of the bitmap subtitles that show in every file in the window.",
-        |blocks, cx| blocks.turn_forced(|on| Switch::Off.turn(on), cx),
-    )
-    .tells(&["block.subtitles.forced.off"])
-    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
-    Spec::blocks(
-        "window.subtitles.earlier",
-        "Subtitles Earlier in Window",
-        "Show the subtitles of every file in the window a little earlier.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.shift_subtitles(-DELAY_STEP, cx)),
-    )
-    .keywords(&["every", "all", "captions", "delay", "sync", "offset"]),
-    Spec::blocks(
-        "window.subtitles.later",
-        "Subtitles Later in Window",
-        "Show the subtitles of every file in the window a little later.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.shift_subtitles(DELAY_STEP, cx)),
-    )
-    .keywords(&["every", "all", "captions", "delay", "sync", "offset"]),
-    Spec::blocks(
-        "window.subtitles.reset_delay",
-        "Reset Subtitle Delay in Window",
-        "Show the subtitles of every file in the window at their own times again.",
-        |blocks, cx| blocks.each(cx, |block, cx| block.reset_subtitle_sync(cx)),
-    )
-    .keywords(&["every", "all", "captions", "sync", "offset", "speed"]),
 ];
 
 /// Subtitles to show, or none.

@@ -475,6 +475,44 @@ fn a_command_aimed_at_a_block_acts_on_it_not_on_the_one_in_front(cx: &mut TestAp
     assert_eq!(players(front, &mut cx), [first]);
 }
 
+/// A block's command done to each block, as its twins are, reaches every
+/// block in the window and none in another; its twin for every window
+/// reaches them all. Aimed at a block, or a window that isn't there, it
+/// changes none.
+#[gpui::test]
+fn a_blocks_command_done_to_each_reaches_each_block_where_it_acts(cx: &mut TestAppContext) {
+    let (front, mut cx) = testing::start(cx);
+    let mut blocks = open(front, &["clip.mp4", "clip-ip.mkv"], &mut cx);
+    let back = cx
+        .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
+        .unwrap();
+    blocks.extend(open(back, &["tone.m4a"], &mut cx));
+    let volumes = |cx: &mut VisualTestContext| {
+        (blocks.iter())
+            .map(|block| TestAppContext::update(cx, |cx| block.read(cx).player().volume()))
+            .collect::<Vec<_>>()
+    };
+    let down = || Invocation::new("window.audio.volume_down");
+
+    let before = volumes(&mut cx);
+    run_now(down(), &mut cx).unwrap();
+    let after = volumes(&mut cx);
+    assert!(after[0] < before[0] && after[1] < before[1], "{after:?}");
+    assert_eq!(after[2], before[2], "the window behind's");
+
+    let aimed = run_now(down().on_block("1"), &mut cx);
+    assert!(matches!(aimed, Err(Error::BadArgs { .. })), "{aimed:?}");
+    let gone = run_now(down().in_window("9"), &mut cx);
+    assert!(gone.as_ref().is_err_and(Error::is_not_found), "{gone:?}");
+    assert_eq!(volumes(&mut cx), after, "none changed");
+
+    run_now(Invocation::new("app.audio.volume_down"), &mut cx).unwrap();
+    let every = volumes(&mut cx);
+    for (every, after) in every.iter().zip(&after) {
+        assert!(every < after, "each turned down: {after} to {every}");
+    }
+}
+
 #[gpui::test]
 fn goes_to_a_chapter_by_its_number(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

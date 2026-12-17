@@ -323,6 +323,10 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
             Ok(Value::Null)
         }
         registry::Run::BlocksWith(run) => run(args, &target::blocks(&target, spec.scope, cx)?, cx),
+        registry::Run::EachBlock(run) => {
+            target::blocks(&target, spec.scope, cx)?.each_in_window(cx, run);
+            Ok(Value::Null)
+        }
         registry::Run::Custom(run) => run(args, &target, cx),
     };
     #[cfg(test)]

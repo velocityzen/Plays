@@ -226,7 +226,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   (`cast.to` casts a block).
   One under more than one is titled X, X in Window and X in Every Window,
   with the same arguments; `src/api/tests/scopes.rs` checks. The registry
-  makes each `app.` one from its `window.` one.
+  makes a block's `window.` and `app.` twins from its `block.` one.
 - A feature turned on and off has `<feature>.toggle`, `.on` and `.off`,
   and the events `.on` and `.off`. Events are named as commands are
   (`block.playback.ended`).

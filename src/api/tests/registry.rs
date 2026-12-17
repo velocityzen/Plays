@@ -64,6 +64,135 @@ fn a_windows_command_for_its_blocks_has_its_twin_for_every_window() {
     assert!(find("app.close_all").is_none());
 }
 
+/// A block's command with twins makes them from its own parts: its name,
+/// its title, its keywords with "every" and "all", its arguments and its
+/// events. What they say and their keys are their own.
+#[test]
+fn a_blocks_commands_twins_are_made_from_its_own_parts() {
+    let block = find("block.audio.volume_up").unwrap();
+    let window = find("window.audio.volume_up").unwrap();
+    let every = find("app.audio.volume_up").unwrap();
+    assert_eq!(
+        (window.title, every.title),
+        ("Volume Up in Window", "Volume Up in Every Window")
+    );
+    assert_eq!(
+        window.description,
+        "Turn up the volume of every file in the window, and unmute each one. Each volume goes up \
+         from its own level."
+    );
+    assert_eq!(
+        every.description,
+        "Turn up the volume of every file in every window, and unmute each one. Each volume goes \
+         up from its own level."
+    );
+    for twin in [window, every] {
+        assert_eq!(twin.keywords, ["every", "all", "louder", "sound"]);
+        assert_eq!(twin.tells, block.tells);
+        assert!(twin.args.is_empty());
+        assert!(twin.state.is_none(), "no block's to read");
+        assert_eq!(twin.reach, Reach::NotTyping);
+        assert!(matches!(twin.run, Run::EachBlock(_)), "{}", twin.id);
+    }
+    assert_eq!(block.keys, ["up"]);
+    assert!(window.keys.is_empty());
+    assert_eq!(every.keys, ["shift-up"]);
+
+    // One that does it its own way, given the block's arguments.
+    let block = find("block.audio.set_volume").unwrap();
+    for id in ["window.audio.set_volume", "app.audio.set_volume"] {
+        let twin = find(id).unwrap();
+        let args = |spec: &Spec| spec.args.iter().map(Arg::describe).collect::<Vec<_>>();
+        assert_eq!(args(twin), args(block), "{id}");
+        assert!(matches!(twin.run, Run::BlocksWith(_)), "{id}");
+    }
+}
+
+/// Twins are made whatever their block's command is called or says, its
+/// id with no namespace, its description naming no window. Words it has
+/// already aren't added again. What only its block has, they haven't:
+/// what it hands back, its state, and keys that work while typing.
+#[test]
+fn twins_are_made_whatever_their_command_is_called_or_says() {
+    let odd = Spec::block("odd", "Odd One", "Nothing much.", |_, _, _| {})
+        .keywords(&["all", "strange"])
+        .reach(Reach::Files)
+        .state(|_, _| Ok(Value::Null))
+        .returns("Its own.")
+        .in_window("Done to each, wherever it is.");
+    for twin in odd.twins() {
+        assert_eq!(twin.reach, Reach::NotTyping, "{}", twin.id);
+        assert!(
+            twin.state.is_none() && twin.returns.is_none(),
+            "{}",
+            twin.id
+        );
+    }
+    let made: Vec<_> = (odd.twins())
+        .map(|twin| (twin.id, twin.title, twin.description, twin.keywords))
+        .collect();
+    let keywords: &[&str] = &["every", "all", "strange"];
+    assert_eq!(
+        made,
+        [
+            (
+                "window.odd",
+                "Odd One in Window",
+                "Done to each, wherever it is.",
+                keywords
+            ),
+            (
+                "app.odd",
+                "Odd One in Every Window",
+                "Done to each, wherever it is.",
+                keywords
+            ),
+        ]
+    );
+    // One that has none, none.
+    let alone = Spec::block("block.alone", "Alone", "Nothing.", |_, _, _| {});
+    assert_eq!(alone.twins().count(), 0);
+}
+
+/// One whose block's command takes arguments can't do the same to each
+/// block: it says how it does it.
+#[test]
+#[should_panic(expected = "only a block's command with no arguments")]
+fn a_blocks_command_with_arguments_isnt_done_alike_to_each() {
+    let _ = Spec::block_with(
+        "block.given",
+        "Given",
+        "Given something.",
+        &[],
+        |_, _, _, _| Ok(Value::Null),
+    )
+    .in_window("Given something, in {window}.");
+}
+
+/// Each twin says where it acts: in the window, or in every window.
+#[test]
+fn each_twin_says_where_it_acts() {
+    let mut twins = 0;
+    for twin in written().flat_map(Spec::twins) {
+        let place = match twin.scope {
+            Scope::Blocks => "the window",
+            _ => "every window",
+        };
+        let said = twin.description;
+        assert!(
+            said.contains(place) && !said.contains(WINDOW),
+            "{}: {said}",
+            twin.id
+        );
+        twins += 1;
+    }
+    assert_eq!(
+        twins,
+        2 * written().filter(|spec| spec.in_window.is_some()).count()
+    );
+    assert!(twins > 0);
+}
+
 #[test]
 fn twins_are_listed_with_the_namespace_theyre_in() {
     let ids: Vec<&str> = all().map(|spec| spec.id).collect();

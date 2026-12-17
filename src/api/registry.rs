@@ -39,6 +39,15 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// Where a command acting on it works by default: the app's anywhere;
+    /// a window's or block's where there are files, but not while typing.
+    const fn reach(self) -> Reach {
+        match self {
+            Self::App | Self::AnyWindow => Reach::Anywhere,
+            Self::Window | Self::Blocks | Self::EveryBlock | Self::Block => Reach::NotTyping,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::App => "app",
@@ -108,6 +117,9 @@ pub enum Run {
     /// its scope says.
     Blocks(BlocksFn),
     BlocksWith(BlocksWithFn),
+    /// A block's, to each block in a window, or in every window, as its
+    /// scope says: the twin of one that does nothing else (`in_window`).
+    EachBlock(BlockFn),
     /// Finds what it acts on itself.
     Custom(CustomFn),
 }
@@ -127,9 +139,6 @@ pub struct Spec {
     /// The keys it starts out with: `secondary` is ⌘ on macOS and Ctrl
     /// elsewhere. Settings can change them.
     pub keys: &'static [&'static str],
-    /// For a window's command acting on every block in it, the keys its
-    /// twin for every window starts out with.
-    pub every_window_keys: &'static [&'static str],
     pub reach: Reach,
     /// Whether it must be told what to act on, as it does nothing to what's
     /// in front; such a command takes no keys of its own.
@@ -157,6 +166,28 @@ pub struct Spec {
     /// Whether it's for working on Plays itself, in debug builds only, and
     /// so left out of the command reference.
     pub developer: bool,
+    /// For a block's command, what its twins for every block in a window,
+    /// and in every window, are but for what they share with it.
+    pub in_window: Option<InWindow>,
+}
+
+/// Where a twin's description names the window it acts in: "the window"
+/// for a window's, "every window" for the app's.
+pub const WINDOW: &str = "{window}";
+
+/// What a block's command's twins for every block in a window, and in
+/// every window, have of their own. The rest is the block's: its name in
+/// their ids, its title in theirs, its keywords with "every" and "all",
+/// its arguments and the events it tells.
+#[derive(Clone, Copy)]
+pub struct InWindow {
+    /// What they do, with `WINDOW` where it names where.
+    pub description: &'static str,
+    pub run: Run,
+    /// The keys the window's starts out with.
+    pub keys: &'static [&'static str],
+    /// The keys the app's starts out with.
+    pub every_window_keys: &'static [&'static str],
 }
 
 impl Spec {
@@ -175,15 +206,7 @@ impl Spec {
             scope,
             args: &[],
             keys: &[],
-            every_window_keys: &[],
-            // The app's work anywhere; a window's or block's where there are
-            // files, but not while typing.
-            reach: match scope {
-                Scope::App | Scope::AnyWindow => Reach::Anywhere,
-                Scope::Window | Scope::Blocks | Scope::EveryBlock | Scope::Block => {
-                    Reach::NotTyping
-                }
-            },
+            reach: scope.reach(),
             needs_target: false,
             opens_window: false,
             run,
@@ -193,6 +216,7 @@ impl Spec {
             query: false,
             available: || true,
             developer: false,
+            in_window: None,
         }
     }
 
@@ -232,28 +256,6 @@ impl Spec {
         run: WindowWithFn,
     ) -> Self {
         Self::new(id, title, description, Scope::Window, Run::WindowWith(run)).args(args)
-    }
-
-    /// One for every block in a window: `run` has them. A
-    /// window's has its twin for every block in every window made from it,
-    /// as `twin` says.
-    pub const fn blocks(
-        id: &'static str,
-        title: &'static str,
-        description: &'static str,
-        run: BlocksFn,
-    ) -> Self {
-        Self::new(id, title, description, Scope::Blocks, Run::Blocks(run))
-    }
-
-    pub const fn blocks_with(
-        id: &'static str,
-        title: &'static str,
-        description: &'static str,
-        args: &'static [Arg],
-        run: BlocksWithFn,
-    ) -> Self {
-        Self::new(id, title, description, Scope::Blocks, Run::BlocksWith(run)).args(args)
     }
 
     pub const fn block(
@@ -353,41 +355,98 @@ impl Spec {
         self
     }
 
-    /// The keys its twin for every window starts out with.
-    pub const fn every_window_keys(mut self, keys: &'static [&'static str]) -> Self {
-        self.every_window_keys = keys;
+    /// A block's command that does nothing to its block it couldn't do
+    /// to each: its twins, for every block in a window and in every
+    /// window, do it to each, and say so as `description` does, with
+    /// `WINDOW` where it names where.
+    pub const fn in_window(self, description: &'static str) -> Self {
+        let Run::Block(run) = self.run else {
+            panic!("only a block's command with no arguments does the same to each block");
+        };
+        self.twinned(description, Run::EachBlock(run))
+    }
+
+    /// A block's command with twins, for every block in a window and in
+    /// every window, that do to them what `run` does: all at once, as
+    /// Mute/Unmute mutes them all if any plays. They say so as
+    /// `description` does, with `WINDOW` where it names where.
+    pub const fn in_window_by(self, description: &'static str, run: BlocksFn) -> Self {
+        self.twinned(description, Run::Blocks(run))
+    }
+
+    /// As `in_window_by`, given the block's arguments.
+    pub const fn in_window_with(self, description: &'static str, run: BlocksWithFn) -> Self {
+        self.twinned(description, Run::BlocksWith(run))
+    }
+
+    const fn twinned(mut self, description: &'static str, run: Run) -> Self {
+        self.in_window = Some(InWindow {
+            description,
+            run,
+            keys: &[],
+            every_window_keys: &[],
+        });
         self
     }
 
-    /// For a window's command acting on every block in it, the same for
-    /// every block in every window: `app.` for `window.` in its id, "in
-    /// Every Window" for "in Window" in its title, and "every window" for
-    /// "the window" in its description. Made once, with the rest, its words
-    /// are kept as long as the app runs.
-    fn twin(&self) -> Option<Self> {
-        let id = self.id.strip_prefix("window.")?;
-        if self.scope != Scope::Blocks {
-            return None;
+    /// The keys its twin for every block in a window starts out with.
+    pub const fn window_keys(mut self, keys: &'static [&'static str]) -> Self {
+        match &mut self.in_window {
+            Some(twins) => twins.keys = keys,
+            None => panic!("only a command with twins in a window has their keys"),
         }
-        let unlike = |what| panic!("{} isn't worded as a window's: its {what}", self.id);
-        let title = self
-            .title
-            .strip_suffix(" in Window")
-            .unwrap_or_else(|| unlike("title"));
-        if !self.description.contains("the window") {
-            unlike("description");
+        self
+    }
+
+    /// The keys its twin for every block in every window starts out with.
+    pub const fn every_window_keys(mut self, keys: &'static [&'static str]) -> Self {
+        match &mut self.in_window {
+            Some(twins) => twins.every_window_keys = keys,
+            None => panic!("only a command with twins in a window has their keys"),
         }
-        Some(Self {
-            id: format!("app.{id}").leak(),
-            title: format!("{title} in Every Window").leak(),
-            description: self
-                .description
-                .replace("the window", "every window")
-                .leak(),
-            scope: Scope::EveryBlock,
-            keys: self.every_window_keys,
-            every_window_keys: &[],
-            ..*self
+        self
+    }
+
+    /// Its twins, if it has them (`in_window`): for every block in a
+    /// window, `window.` and its name, its title "in Window", "the window"
+    /// where their description names where; and for every block in every
+    /// window, `app.`, "in Every Window", "every window". Made once, with
+    /// the rest, their words are kept as long as the app runs.
+    fn twins(&self) -> impl Iterator<Item = Self> + use<> {
+        let spec = *self;
+        (spec.in_window.into_iter()).flat_map(move |twins| {
+            let name = spec.id.split_once('.').map_or(spec.id, |(_, name)| name);
+            let every = ["every", "all"].into_iter();
+            let every = every.filter(|word| !spec.keywords.contains(word));
+            let keywords = every.chain(spec.keywords.iter().copied());
+            let keywords: &'static [&str] = keywords.collect::<Vec<_>>().leak();
+            [
+                ("window", "the window", "Window", Scope::Blocks, twins.keys),
+                (
+                    "app",
+                    "every window",
+                    "Every Window",
+                    Scope::EveryBlock,
+                    twins.every_window_keys,
+                ),
+            ]
+            .map(|(namespace, place, title, scope, keys)| Self {
+                id: format!("{namespace}.{name}").leak(),
+                title: format!("{} in {title}", spec.title).leak(),
+                description: twins.description.replace(WINDOW, place).leak(),
+                keywords,
+                scope,
+                keys,
+                reach: Scope::reach(scope),
+                needs_target: false,
+                opens_window: false,
+                run: twins.run,
+                state: None,
+                returns: None,
+                query: false,
+                in_window: None,
+                ..spec
+            })
         })
     }
 
@@ -489,7 +548,7 @@ static DEFINED: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     commands::ALL
         .iter()
         .flat_map(|commands| commands.iter())
-        .flat_map(|spec| iter::once(*spec).chain(spec.twin()))
+        .flat_map(|spec| iter::once(*spec).chain(spec.twins()))
         .collect()
 });
 
