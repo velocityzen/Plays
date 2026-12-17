@@ -8,3 +8,8 @@ src/media/tests/clock.rs 1
 # A live stream's server, paced by the system's clock where its test steps
 # none, and a request waited for at most so long to be held.
 src/media/tests/mod.rs 2
+# A decoder and its previews slowed by a test, as their hooks slow them:
+# each sleeps till a time on the clock the test steps, as the decoder did
+# before it had hooks.
+src/media/decoder/tests/preview_hooks.rs 1
+src/media/decoder/tests/shared_hooks.rs 1
