@@ -68,6 +68,13 @@ pub fn set_budget(budget: usize) {
     files().balance();
 }
 
+/// Share players' caches as `sharing` says, for those this thread joins
+/// from now on.
+#[cfg(target_os = "macos")]
+pub fn set_sharing(sharing: Sharing) {
+    files().state.lock().sharing = sharing;
+}
+
 /// Join the cache of the file `file` names, of this thread's files.
 pub fn join(file: Option<String>) -> Joined {
     files().join(file)

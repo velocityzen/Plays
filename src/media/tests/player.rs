@@ -2638,6 +2638,30 @@ fn a_file_known_has_where_it_starts_known_and_so_its_previews() {
     gate.open();
 }
 
+/// Without a test's hooks, a player's previews look in its frame cache
+/// first. A test's look there as its thread's switch says.
+#[test]
+fn without_a_tests_hooks_previews_look_in_the_frame_cache_first() {
+    assert_eq!(size_of::<Unhooked>(), 0);
+    assert!(<Unhooked as Hooks>::previews_from_cache());
+    crate::media::decoder::preview::hooks::set_from_cache(false);
+    assert!(!<hooks::Hooked as Hooks>::previews_from_cache());
+    crate::media::decoder::preview::hooks::set_from_cache(true);
+    assert!(<hooks::Hooked as Hooks>::previews_from_cache());
+}
+
+/// Previews look first in the cache of the player's file, and in none
+/// where its hooks say not to.
+#[test]
+fn previews_look_in_the_players_frame_cache_unless_its_hooks_say_not() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let player = Player::open(Source::File(fixture), None, stepped(false, false));
+    let place = previews_from(player.shared()).expect("its file's");
+    assert!(Arc::ptr_eq(&place, player.shared().place()));
+    crate::media::decoder::preview::hooks::set_from_cache(false);
+    assert!(previews_from(player.shared()).is_none());
+}
+
 #[test]
 fn previews_stop_once_the_player_is_let_go_of() {
     // Its previews decode, not looking in the cache it fills paused.

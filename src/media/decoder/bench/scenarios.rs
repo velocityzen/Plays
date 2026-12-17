@@ -78,7 +78,7 @@ fn landed(player: &Player) -> bool {
 
 /// Run each setup afresh: the pool drained and counted from nothing.
 fn set_up(sharing: Sharing, policy: Policy) {
-    frame_cache::set_sharing(sharing);
+    frame_cache::hooks::set_sharing(sharing);
     pool::global().set_policy(policy);
     pool::global().drain();
     pool::global().reset_stats();

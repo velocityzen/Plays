@@ -1228,13 +1228,6 @@ pub fn share(budget: usize, wants: &[Want]) -> Vec<usize> {
     bounds
 }
 
-/// Share players' caches as `sharing` says, for those this thread joins
-/// from now on.
-#[cfg(all(test, target_os = "macos"))]
-pub fn set_sharing(sharing: Sharing) {
-    files().state.lock().sharing = sharing;
-}
-
 /// A player's place in the cache of the file it plays: left once let go
 /// of, the cache shrinking back.
 pub struct Joined {

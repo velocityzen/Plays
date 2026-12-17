@@ -17,6 +17,7 @@ use super::decoder::{
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
+use super::hooks::Unhooked;
 use super::moving::{Go, Moving};
 use super::nudge::Nudge;
 use super::picking::Wanted;
@@ -702,45 +703,6 @@ impl Player {
         }
     }
 
-    /// What it shares with its decoder threads: its clock, its sound.
-    #[cfg(test)]
-    pub(in crate::media) fn shared(&self) -> &Shared {
-        &self.shared
-    }
-
-    /// Rest after `after` paused, the frames kept going after resting
-    /// `pictures`, for tests.
-    #[cfg(test)]
-    pub fn rest_after(&self, after: Duration, pictures: Duration) {
-        self.shared.rest_after(after, pictures);
-    }
-
-    /// Let waking its decoder take `most` at most, for tests.
-    #[cfg(test)]
-    pub fn wake_within(&self, most: Duration) {
-        self.shared.wake_within(most);
-    }
-
-    /// Have decoding each of its picture's packets take `each` at least,
-    /// for tests.
-    #[cfg(test)]
-    pub fn slow_decoding(&self, each: Duration) {
-        self.shared.slow_decoding(each);
-    }
-
-    /// Whether each of its threads that a test slowed waits for its time
-    /// to move on, for tests (`Shared::taking`).
-    #[cfg(test)]
-    pub fn taking(&self) -> bool {
-        self.shared.taking()
-    }
-
-    /// Whether its decoder rests, for tests.
-    #[cfg(test)]
-    pub fn is_resting(&self) -> bool {
-        self.shared.is_resting()
-    }
-
     /// Never let its decoder rest, `awake`, while its block casts; or let
     /// it rest again once paused a while.
     pub fn stay_awake(&self, awake: bool) {
@@ -1164,98 +1126,6 @@ impl Player {
         self.shared.ring();
     }
 
-    /// How many times the decode thread has waited for something to do.
-    #[cfg(test)]
-    pub(super) fn decoder_waits(&self) -> u64 {
-        self.shared.waits()
-    }
-
-    /// Whether its decoder has queued what's due now, or it failed: the
-    /// frame to show, and the sound to hear in the `next` of its time,
-    /// up to half a second of it; or the end of either; or, both ended
-    /// as it plays, its word that all of it is queued. For a test, to
-    /// move its time on only once it has, however long the machine takes.
-    #[cfg(test)]
-    pub fn has_what_is_due(&self, next: std::time::Duration) -> bool {
-        if self.error().is_some() {
-            return true;
-        }
-        // A thread a test slowed takes its time: it has all it can till
-        // its time moves on.
-        if self.shared.taking() {
-            return true;
-        }
-        // Its server, a test's, holds the rest back: it has all it can
-        // until it's let go on, and runs dry, as a stream does.
-        if let Source::Url(url) = &self.source
-            && crate::testing::holds_back(url)
-        {
-            return true;
-        }
-        let Some(info) = self.info() else {
-            return false;
-        };
-        let shared = &self.shared;
-        // All of it is queued: what's left plays out.
-        if shared.eof() {
-            return true;
-        }
-        let picture_ended = !info.has_video || shared.video_ended();
-        let sound_ended = !info.has_audio || shared.audio().is_none() || shared.audio_ended();
-        // Both ended, all of it is read: while either has nothing queued,
-        // the demuxer reads on. The decoder says all of it is queued at
-        // the end of the round it ended the last in, and the player plays
-        // out by that. Nothing else is due till then: its time moved on
-        // meanwhile, it would play on past its end. Paused, its time
-        // doesn't move it, and a decoder resting doesn't say it.
-        if picture_ended && sound_ended && self.is_playing() {
-            return false;
-        }
-        // Frames queued for the seek before it are none of its.
-        let queued_until = (shared.frames()).and_then(|frames| frames.back().map(|f| f.pts));
-        let video =
-            picture_ended || queued_until.is_some_and(|until| until >= shared.clock().now());
-        // As much as plays in it, at its speed.
-        let heard = (next.as_secs_f64() * shared.clock().rate().max(1.0)).min(0.5);
-        let audio = sound_ended || shared.queued_audio() >= heard.max(f64::MIN_POSITIVE);
-        video && audio
-    }
-
-    /// Once its decoder has looked again at all it has to do, or failed:
-    /// for a test that changed what it goes by, such as the time.
-    #[cfg(test)]
-    pub fn decoder_looked_again(&self) {
-        let looked = self.shared.ring_to_look_again();
-        crate::testing::until(|| looked() || self.error().is_some());
-    }
-
-    /// Have picking the subtitles it opens with take `by` at least, once
-    /// it's found they aren't chosen, for tests.
-    #[cfg(test)]
-    pub(in crate::media) fn slow_picking(&self, by: Duration) {
-        self.shared.slow_picking(by);
-    }
-
-    /// How many of its pictures were made apart from where their frames
-    /// decoded, for tests.
-    #[cfg(test)]
-    pub(in crate::media) fn made_apart(&self) -> usize {
-        self.shared.made_apart()
-    }
-
-    /// Give the file `chapters` in place of its own, once it's known, as
-    /// none in `ignore/` over a minute long has an intro or credits.
-    #[cfg(test)]
-    pub fn set_chapters(&self, chapters: Vec<super::chapters::Chapter>) {
-        self.shared.set_chapters(chapters);
-    }
-
-    /// Have it shown as video with alpha, once its info's known.
-    #[cfg(all(test, target_os = "macos"))]
-    pub fn set_alpha(&self) {
-        self.shared.set_alpha();
-    }
-
     /// Counts its seeks: each, a scrub's, a step's and a loop's too, is
     /// another, as a block's cues see (`api::events::cues`).
     pub fn serial(&self) -> u64 {
@@ -1292,22 +1162,6 @@ impl Player {
             .run_into
             .load(Ordering::Acquire)
             .then(|| audio.run_into_from.load(Ordering::Relaxed))
-    }
-
-    /// The times of the frames decoded for the last seek and not yet shown.
-    #[cfg(test)]
-    pub(super) fn queued(&self) -> Vec<f64> {
-        let Some(frames) = self.shared.frames() else {
-            return Vec::new();
-        };
-        frames.iter().map(|frame| frame.pts).collect()
-    }
-
-    /// Whether the decode thread has got to the last seek, starting its
-    /// queue.
-    #[cfg(test)]
-    pub(super) fn seek_started(&self) -> bool {
-        self.shared.frames().is_some()
     }
 
     /// The subtitles showing now.
@@ -1384,14 +1238,6 @@ impl Player {
         if let Some(audio) = self.shared.audio() {
             audio.elsewhere.store(elsewhere, Ordering::Relaxed);
         }
-    }
-
-    /// Whether the sound is heard elsewhere.
-    #[cfg(test)]
-    pub fn is_sound_elsewhere(&self) -> bool {
-        self.shared
-            .audio()
-            .is_some_and(|audio| audio.elsewhere.load(Ordering::Relaxed))
     }
 
     /// Keep the picture with sound heard elsewhere, now at `time`: as the
@@ -2006,55 +1852,33 @@ impl Player {
             self.preview.as_ref().map(Preview::activity),
         )
     }
-
-    /// Whether, paused where its file ends within the frames its decoder
-    /// queues, it has kept all it keeps there, for a test: its decoder has
-    /// queued every frame to the end, each kept as it's queued, and its
-    /// prefetching has done all there is around its playhead now. Neither
-    /// keeps another till it seeks or plays.
-    #[cfg(all(test, debug_assertions))]
-    pub(crate) fn kept_all_to_the_end(&self) -> bool {
-        let around = self.around();
-        self.shared.eof()
-            && around.is_some()
-            && (self.prefetch.as_ref())
-                .is_some_and(|prefetch| prefetch.wanted() == around && prefetch.is_idle())
-    }
 }
 
-/// What benchmarks ask of a player.
-#[cfg(all(test, target_os = "macos"))]
-impl Player {
-    /// Whether it filled its frame cache around where it's paused, as
-    /// far as it fills it.
-    pub(crate) fn prefetched(&self) -> bool {
-        (self.prefetch.as_ref())
-            .is_some_and(|prefetch| prefetch.wanted().is_some() && prefetch.is_idle())
-    }
-
-    /// How many frames it showed following another player of its file,
-    /// for benchmarks.
-    #[cfg(test)]
-    pub(crate) fn followed(&self) -> u64 {
-        self.shared.followed()
-    }
-
-    /// Whether its frame cache keeps the frame at `time` of its video.
-    pub(crate) fn caches(&self, time: f64) -> bool {
-        let pick = self.shared.pick(TrackKind::Video);
-        (self.shared.cache()).is_some_and(|cache| cache.peek(pick, time).is_some())
-    }
-}
-
-/// The frame cache previews look in first: the file's. They keep their
-/// pictures while the player's open.
+/// The frame cache previews look in first: the file's, but where a test
+/// says none. They keep their pictures while the player's open.
 fn previews_from(shared: &Shared) -> Option<Arc<frame_cache::Place>> {
-    #[cfg(test)]
-    if !crate::media::decoder::preview::hooks::from_cache() {
-        return None;
-    }
-    Some(shared.place().clone())
+    Hooked::previews_from_cache().then(|| shared.place().clone())
 }
+
+/// The hooks a player calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a player asks of a test.
+trait Hooks {
+    /// Whether its previews look in its frame cache first: they do.
+    fn previews_from_cache() -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/player_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/player.rs"]
