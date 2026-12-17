@@ -90,6 +90,7 @@ cargo test                          # Plays
 cargo test --workspace              # Plays and the crates
 cargo test --workspace -- --skip hardware:: --skip samples::  # as CI runs them
 script/check                        # all a change passes before a commit
+script/stress [runs]                # the tests again and again, under load
 script/coverage [--html]            # how much of each file the tests run
 
 # ignored: this machine's own outputs
@@ -131,6 +132,10 @@ cargo run -p airplay --example airplay -- list
 - A test waits for a state, not for time. `crates/test-timers` fails where
   a test file has more sleeps, `.elapsed()`, timeouts or deadlines than
   its `allowed` lists, or fewer.
+- `script/stress` runs the tests 5 times, or as many as asked, under load
+  from stress-ng, and names each test that failed and in how many runs,
+  as the Stress workflow does each week on Linux. Cargo's options after
+  the count pick the tests: `script/stress 20 -p airplay`.
 - Property and fuzz tests try 100 cases; `HEGEL_TEST_CASES` sets more, and
   `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` a million, as
   the Fuzz workflow does each week, on new cases.

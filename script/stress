@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# The tests run again and again under load, for the races a quiet run
+# hides (.github/workflows/stress.yml): built once, then run RUNS times
+# (5 if not given) while stress-ng loads every CPU and a tenth of the
+# memory. Each test that failed in any run is named, with its test binary
+# and how many runs it failed in, and what it said. The script then exits
+# non-zero. A run still going after PLAYS_STRESS_LIMIT (40m if unset, as
+# `timeout` takes it) is stopped, and the tests running past a minute then
+# are named. Tests needing hardware or files in ignore/ are left out, as
+# `script/check --ci` leaves them. Cargo's options, if given, pick the
+# tests in place of `--workspace`.
+#
+#     script/stress [RUNS [cargo test's options]]
+#     script/stress 20 -p airplay
+set -uo pipefail
+cd "$(dirname "$0")/.."
+runs=${1:-5}
+case "$runs" in
+"" | *[!0-9]* | 0)
+    echo "usage: script/stress [RUNS [cargo test's options]]" >&2
+    exit 2
+    ;;
+esac
+shift $(($# > 0 ? 1 : 0))
+picked=("$@")
+[ ${#picked[@]} -gt 0 ] || picked=(--workspace)
+limit=${PLAYS_STRESS_LIMIT:-40m}
+for tool in stress-ng timeout; do
+    if ! command -v "$tool" >/dev/null; then
+        echo "script/stress needs $tool: apt-get install stress-ng coreutils," \
+            "or brew install stress-ng" >&2
+        exit 2
+    fi
+done
+echo "== building the tests"
+cargo test "${picked[@]}" --no-run || exit 1
+logs=$(mktemp -d "${TMPDIR:-/tmp}/plays-stress.XXXXXX")
+stress-ng --cpu 0 --vm 1 --vm-bytes 10% --quiet &
+load=$!
+trap 'kill "$load" 2>/dev/null; wait "$load" 2>/dev/null; rm -rf "$logs"' EXIT
+
+# The tests a run's log says failed, each as "binary: test". A test
+# binary that stopped and named none, such as one that crashed, is named
+# with why. Where the run was stopped, the tests running past a minute
+# are named as "binary: test (still running when stopped)".
+named() {
+    awk -v stopped="$2" '
+        /^ *Running .*\(.*\)$/ {
+            binary = $0
+            sub(/.*\//, "", binary)
+            sub(/-[0-9a-f]+\)$/, "", binary)
+        }
+        /^ *Doc-tests / { binary = $2 " (doc)" }
+        /^test .* \.\.\. FAILED$/ {
+            name = $0
+            sub(/^test /, "", name)
+            sub(/ \.\.\. FAILED$/, "", name)
+            print binary ": " name
+            named[binary]++
+        }
+        /process didn.t exit successfully: .*\)$/ && !named[binary] {
+            why = $0
+            sub(/.*` \(/, "", why)
+            sub(/\)$/, "", why)
+            print binary ": the test binary stopped, naming no test (" why ")"
+        }
+        stopped && /^test .* has been running for over 60 seconds$/ {
+            name = $0
+            sub(/^test /, "", name)
+            sub(/ has been running for over 60 seconds$/, "", name)
+            print binary ": " name " (still running when stopped)"
+        }
+    ' "$1" | sort -u
+}
+
+failed_runs=0
+for run in $(seq "$runs"); do
+    echo "== run $run of $runs, under load"
+    log=$logs/$run
+    timeout --kill-after=1m "$limit" \
+        cargo test "${picked[@]}" --no-fail-fast -- \
+        --skip hardware:: --skip samples:: >"$log" 2>&1
+    status=$?
+    # timeout's status for a run it stopped, or killed after a minute more.
+    stopped=0
+    if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+        stopped=1
+    fi
+    named "$log" "$stopped" >"$log.failed"
+    if [ "$status" -eq 0 ]; then
+        echo "== run $run passed"
+        continue
+    fi
+    failed_runs=$((failed_runs + 1))
+    if [ "$stopped" -eq 1 ]; then
+        echo "== run $run was stopped after $limit"
+    fi
+    if [ -s "$log.failed" ]; then
+        echo "== run $run failed:"
+        sed 's/^/   /' "$log.failed"
+        echo "== what the failed tests of run $run said:"
+        awk '/^failures:$/ { on = 1 } on { print "   " $0 } /^test result:/ { on = 0 }' "$log"
+    else
+        # Cargo itself failed.
+        echo "== run $run failed, naming no test. Its log ends:"
+        tail -n 30 "$log" | sed 's/^/   /'
+        echo "(run $run: failed, naming no test)" >"$log.failed"
+    fi
+done
+
+if [ "$failed_runs" -eq 0 ]; then
+    echo "== all $runs runs passed"
+    exit 0
+fi
+echo "== $failed_runs of $runs runs failed. Failed, and in how many runs:"
+cat "$logs"/*.failed | sort | uniq -c | sort -rn |
+    awk -v runs="$runs" '{ count = $1; sub(/^ *[0-9]+ /, ""); print "   " count " of " runs ": " $0 }'
+exit 1

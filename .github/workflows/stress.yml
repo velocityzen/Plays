@@ -1,0 +1,57 @@
+# The workspace's tests on Linux, run again and again under load from
+# stress-ng (script/stress), for the races a quiet run hides: each test
+# that failed in any run is named, with its test binary and how many runs
+# it failed in. Five runs once a week, or run it by hand (Actions →
+# Stress) with as many as asked. Tests needing hardware or files put in
+# ignore/ are left out, as in Tests.
+name: Stress
+
+on:
+  schedule:
+    - cron: "41 7 * * 2"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: How many times the tests run
+        required: true
+        default: "5"
+
+permissions: {}
+
+jobs:
+  stress:
+    name: Tests under load
+    runs-on: ubuntu-24.04
+    # The build, then each run, which script/stress stops after 40 minutes.
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    env:
+      # Debug info would take more of the disk than a runner has.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      # What a test may not skip for lacking (crates/skipped), as Tests
+      # has it on this runner.
+      PLAYS_REQUIRE: unprivileged,network
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      - name: What Plays is built and tested with, and stress-ng
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
+            libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg stress-ng
+      - name: FFmpeg
+        run: script/build-ffmpeg
+      - name: script/stress
+        env:
+          RUNS: ${{ inputs.runs || '5' }}
+        run: script/stress "$RUNS"

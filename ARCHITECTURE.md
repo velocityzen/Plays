@@ -155,7 +155,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `docs/` | References: commands, Lua, streams, updates, failures, AirPlay |
 | `lua/` | Example Lua scripts, and their definitions for editors |
 | `nix/` | A NixOS machine to build and test on |
-| `.github/workflows/` | Tests, Release, Sign macOS, and each week the update feed, advisories and fuzz tests |
+| `.github/workflows/` | Tests, Release, Sign macOS, and each week the update feed, advisories, fuzz tests and the tests under load |
 | `build/`, `ignore/` | Built FFmpeg, and other projects' test files; not committed |
 
 `crates/`:
