@@ -28,7 +28,7 @@ fn window_moves(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<usize
             view.grid
                 .slots
                 .iter()
-                .map(|slot| slot.view.read(cx).window_moves)
+                .map(|slot| slot.view.read(cx).hooks.window_moves)
                 .collect()
         })
         .unwrap()

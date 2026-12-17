@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
-use super::hooks::{Unhooked, changed};
 use super::tempo::Stretch;
+use crate::hooks::{Unhooked, changed};
 
 /// Channels every source delivers (interleaved L/R).
 pub const SOURCE_CHANNELS: usize = 2;

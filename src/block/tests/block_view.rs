@@ -312,10 +312,10 @@ fn a_playing_blocks_bars_stay_as_a_menu_over_it_closes(cx: &mut TestAppContext) 
 /// window asks for.
 fn drawn_for_frames(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> bool {
     (0..3).all(|_| {
-        let before = view.read_with(cx, |view, _| view.renders);
+        let before = view.read_with(cx, |view, _| view.hooks.renders);
         cx.update(|window, cx| window.run_next_frame(cx));
         cx.run_until_parked();
-        view.read_with(cx, |view, _| view.renders) > before
+        view.read_with(cx, |view, _| view.hooks.renders) > before
     })
 }
 
@@ -331,10 +331,10 @@ fn rests(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> bool {
                 block.player().has_what_is_due(Duration::ZERO)
             })
         });
-        let before = view.read_with(cx, |view, _| view.renders);
+        let before = view.read_with(cx, |view, _| view.hooks.renders);
         cx.update(|window, cx| window.run_next_frame(cx));
         cx.run_until_parked();
-        still = if view.read_with(cx, |view, _| view.renders) == before {
+        still = if view.read_with(cx, |view, _| view.hooks.renders) == before {
             still + 1
         } else {
             0
@@ -1021,4 +1021,32 @@ fn a_video_has_no_cover_blur(cx: &mut TestAppContext) {
     let (window, mut cx) = playing(cx);
     let view = view_of_block(window, &cx);
     assert_eq!(cover_blur(&view, &mut cx), None);
+}
+
+/// Without a test's hooks, a block view counts no move of its window and
+/// no render, and drawing it never fails.
+#[test]
+fn without_a_tests_hooks_a_block_view_counts_nothing_and_draws() {
+    use super::{Hooks as _, Unhooked};
+    assert_eq!(size_of::<Unhooked>(), 0);
+    let mut hooks = Unhooked;
+    hooks.moved_window();
+    hooks.rendering();
+    hooks.drawing();
+}
+
+/// A test's hooks count each move of the window and each render, and
+/// drawing fails with what the test set, once it's set.
+#[test]
+#[should_panic(expected = "set to fail")]
+fn a_tests_block_view_hooks_count_and_fail_as_told() {
+    use super::{Hooked, Hooks as _};
+    let mut hooks = Hooked::default();
+    hooks.moved_window();
+    hooks.moved_window();
+    hooks.rendering();
+    assert_eq!((hooks.window_moves, hooks.renders), (2, 1));
+    hooks.drawing();
+    hooks.panic_while_drawing = Some("set to fail");
+    hooks.drawing();
 }

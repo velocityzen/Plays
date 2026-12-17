@@ -14,7 +14,7 @@ fn renders(
 ) -> Vec<usize> {
     blocks
         .iter()
-        .map(|block| view_of(window, block, cx).read_with(cx, |view, _| view.renders))
+        .map(|block| view_of(window, block, cx).read_with(cx, |view, _| view.hooks.renders))
         .collect()
 }
 

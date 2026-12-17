@@ -23,6 +23,7 @@ use super::graveyard::Graveyard;
 use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
 use crate::api::Run;
+use crate::hooks::Unhooked;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::framing::Framing;
@@ -139,15 +140,9 @@ pub struct BlockView {
     /// The blur of the cover it shows, a sound file's, that fills it, as
     /// Music Mode says.
     pub(super) cover_background: CoverBackground,
-    /// How many times the picture or the header has moved the window.
-    #[cfg(test)]
-    pub window_moves: usize,
-    /// What drawing it next panics with, for tests.
-    #[cfg(test)]
-    pub panic_while_drawing: Option<&'static str>,
-    /// How many times it's been rendered, for tests.
-    #[cfg(test)]
-    pub renders: usize,
+    /// What it tells a test, and asks of it: in one, how many times it
+    /// moved its window and was rendered, and what drawing it panics with.
+    pub(crate) hooks: Hooked,
     _block: [Subscription; 2],
 }
 
@@ -202,12 +197,7 @@ impl BlockView {
             drawing_failed: None,
             see_through: false,
             cover_background: CoverBackground::default(),
-            #[cfg(test)]
-            window_moves: 0,
-            #[cfg(test)]
-            panic_while_drawing: None,
-            #[cfg(test)]
-            renders: 0,
+            hooks: Hooked::default(),
             _block: [observed, heard],
         }
     }
@@ -273,25 +263,6 @@ impl BlockView {
             self.layout = layout;
             cx.notify();
         }
-    }
-
-    /// Where the block is in its window, as the window last said.
-    #[cfg(test)]
-    pub fn layout(&self) -> BlockLayout {
-        self.layout
-    }
-
-    /// The sound's level, from 0 to 1, as its speaker shows it.
-    #[cfg(test)]
-    pub fn level(&self) -> f32 {
-        self.level
-    }
-
-    /// Its speaker shows `level`, falling from there, as if it had just
-    /// played that loud: tests have no speaker to measure it at.
-    #[cfg(test)]
-    pub fn set_level(&mut self, level: f32) {
-        self.level = level;
     }
 
     /// Release a frame that is no longer current. Only frames that were rendered
@@ -403,13 +374,6 @@ impl BlockView {
         self.header.hovered || self.controls.hovered
     }
 
-    /// How far up the block its subtitles keep clear of, for the controls
-    /// while they show: none while it has them hidden.
-    #[cfg(test)]
-    pub fn subtitle_clearance(&self, cx: &App) -> Pixels {
-        self.clearance(self.block.read(cx), cx)
-    }
-
     /// The panels `block` shows over its video: those it's set to, but
     /// none while its window shows video only.
     pub(super) fn over_video(&self, block: &Block) -> OverVideo {
@@ -454,10 +418,7 @@ impl Reveal {
 
 impl Render for BlockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(test)]
-        {
-            self.renders += 1;
-        }
+        self.hooks.rendering();
         self.render_unless_failing(window, cx)
     }
 }
@@ -470,10 +431,7 @@ impl BlockView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        #[cfg(test)]
-        if let Some(why) = self.panic_while_drawing {
-            panic!("{why}");
-        }
+        self.hooks.drawing();
         self.take_tick(window, cx);
         self.controls.seek_picture.settle(&self.graveyard);
         self.note_see_through(cx);
@@ -758,11 +716,6 @@ impl BlockView {
         layout.mouse_in_window && layout.mouse_idle && !self.over_bars() && !pinned
     }
 
-    #[cfg(test)]
-    pub fn pointer_hidden(&self, cx: &App) -> bool {
-        self.hides_pointer(self.pinned(self.block.read(cx), cx))
-    }
-
     /// What the picture shows on, filling the block: a double click on it
     /// expands the block, and dragging it drags the block.
     fn render_surface(&self, block: &Block, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -866,6 +819,30 @@ fn render_buffering() -> Div {
         .child(Panel::note("Buffering…").text_xs())
         .debug_selector(|| "buffering".into())
 }
+
+/// The hooks a block view calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a block view tells a test, and asks of it.
+pub(super) trait Hooks {
+    /// The picture or the header moved the window.
+    fn moved_window(&mut self) {}
+
+    /// It's rendered.
+    fn rendering(&mut self) {}
+
+    /// It's to be drawn.
+    fn drawing(&self) {}
+}
+
+#[cfg(test)]
+#[path = "tests/block_view_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/block_view.rs"]

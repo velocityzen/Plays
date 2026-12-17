@@ -8,6 +8,7 @@ mod block;
 mod cast;
 mod cli;
 mod files;
+mod hooks;
 mod hotkeys;
 mod id;
 mod media;

@@ -139,7 +139,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     // A press on it doesn't drag the window by the picture under it.
     testing::drag_by(&mut cx, "skip", point(px(-40.), px(-30.)));
     let view = testing::view_of(window, &block, &cx);
-    assert_eq!(view.read_with(&cx, |view, _| view.window_moves), 0);
+    assert_eq!(view.read_with(&cx, |view, _| view.hooks.window_moves), 0);
     // Showing video only, it fades out, and then isn't there to press.
     let video_only = |on, cx: &mut VisualTestContext| {
         window

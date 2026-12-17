@@ -64,7 +64,7 @@ fn a_press_on_a_button_dragged_moves_the_window_and_is_no_click(cx: &mut TestApp
     };
 
     let view = testing::view_of(window, &block, &cx);
-    let moves = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.window_moves);
+    let moves = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.hooks.window_moves);
 
     // The window follows the mouse, which stays over the button, and is let
     // go there: the system's title bar no longer moves it first.

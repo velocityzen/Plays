@@ -106,11 +106,11 @@ fn a_block_resting_is_drawn_again_as_the_system_changes_its_look(cx: &mut TestAp
     run_on_block(&block, "block.playback.pause", &mut cx);
     assert!(settle(window, &block, &mut cx), "the block rests");
     let view = view_of(window, &block, &cx);
-    let before = view.read_with(&cx, |view, _| view.renders);
+    let before = view.read_with(&cx, |view, _| view.hooks.renders);
 
     cx.simulate_appearance(WindowAppearance::Dark);
     cx.run_until_parked();
-    assert!(view.read_with(&cx, |view, _| view.renders) > before);
+    assert!(view.read_with(&cx, |view, _| view.hooks.renders) > before);
 }
 
 /// Drop `paths` on the middle of `window` as the system does: dragged in,

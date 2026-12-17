@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-pub(super) use crate::media::hooks::{Count, Counting, Unhooked, changed};
+pub(super) use crate::hooks::{Count, Counting, Unhooked, changed};
 
 use super::demux::Feed;
 use super::prefetch::Around;

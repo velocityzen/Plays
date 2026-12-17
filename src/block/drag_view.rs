@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use super::block::Block;
-use super::block_view::BlockView;
+use super::block_view::{BlockView, Hooks as _};
 use crate::ui::components::Panel;
 use crate::ui::theme::layout::{
     DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET, WINDOW_DRAG_HEIGHT,
@@ -102,10 +102,7 @@ impl BlockView {
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
                 if move_window_once_dragged(&mut this.window_press, event, window) {
-                    #[cfg(test)]
-                    {
-                        this.window_moves += 1;
-                    }
+                    this.hooks.moved_window();
                 }
             }))
     }
@@ -142,10 +139,7 @@ impl BlockView {
                     )
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
                         if move_window_once_dragged(&mut this.window_press, event, window) {
-                            #[cfg(test)]
-                            {
-                                this.window_moves += 1;
-                            }
+                            this.hooks.moved_window();
                         }
                     }))
             })
@@ -190,10 +184,7 @@ impl BlockView {
                 )
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
                     if move_window_once_dragged(&mut this.window_press, event, window) {
-                        #[cfg(test)]
-                        {
-                            this.window_moves += 1;
-                        }
+                        this.hooks.moved_window();
                     }
                 }))
         })

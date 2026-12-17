@@ -1499,7 +1499,7 @@ pub(super) fn settle(
     cx: &mut VisualTestContext,
 ) -> bool {
     let view = view_of(window, block, cx);
-    let rendered = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.renders);
+    let rendered = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.hooks.renders);
     let mut still = 0;
     for _ in 0..500 {
         testing::until(|| {

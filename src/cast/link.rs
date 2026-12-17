@@ -24,9 +24,9 @@ use stream_server::{
 };
 
 use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
+use crate::hooks::{Unhooked, changed};
 use crate::media::decoder::pool;
 use crate::media::hdr::ToneMapping;
-use crate::media::hooks::{Unhooked, changed};
 use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
 

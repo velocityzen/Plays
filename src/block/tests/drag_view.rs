@@ -41,7 +41,9 @@ fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Bloc
 fn window_moves(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<usize> {
     blocks(window, cx)
         .iter()
-        .map(|block| testing::view_of(window, block, cx).read_with(cx, |view, _| view.window_moves))
+        .map(|block| {
+            testing::view_of(window, block, cx).read_with(cx, |view, _| view.hooks.window_moves)
+        })
         .collect()
 }
 

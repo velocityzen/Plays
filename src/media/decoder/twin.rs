@@ -16,10 +16,10 @@ use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
 use super::pool;
+use crate::hooks::changed;
 use crate::media::decoder::Shared;
 use crate::media::decoder::hooks::Hooks as _;
 use crate::media::details::sample_bits;
-use crate::media::hooks::changed;
 
 /// The second decoder, on its thread, stopped once this is let go of.
 pub(super) type Twin = Decoding;

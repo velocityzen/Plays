@@ -17,7 +17,6 @@ use super::decoder::{
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
-use super::hooks::Unhooked;
 use super::moving::{Go, Moving};
 use super::nudge::Nudge;
 use super::picking::Wanted;
@@ -25,6 +24,7 @@ use super::picture::{Look, Picture, SharedTone};
 use super::source::Source;
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::{Track, TrackKind};
+use crate::hooks::Unhooked;
 
 /// Network streams start (and resume after running dry) once this many
 /// seconds have been read ahead...

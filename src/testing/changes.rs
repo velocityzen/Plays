@@ -13,7 +13,7 @@ use std::thread;
 
 use parking_lot::{Condvar, Mutex};
 
-use crate::media::hooks::Counting;
+use crate::hooks::Counting;
 
 /// How many changes there have been, in all the tests running.
 static CHANGES: Mutex<u64> = Mutex::new(0);

@@ -1,5 +1,5 @@
-//! What the media code's hooks share: where it tells a test that
-//! something may have changed, counts a test reads, and no hooks at all.
+//! What the app's hooks share: where code tells a test that something may
+//! have changed, counts a test reads, and no hooks at all.
 //! Each does nothing but in a test. A file's own hooks are in its
 //! `hooks` trait, and a test's in `tests/<file>_hooks.rs` beside it.
 

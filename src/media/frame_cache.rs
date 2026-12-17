@@ -32,9 +32,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as Atomic};
 use std::sync::{Arc, Weak};
 
 use super::decoder::{EXACT_SKIP, VideoFrame};
-use super::hooks::{Count, Counting as _, Unhooked, changed};
 use super::picture::{Look, Picture};
 use super::source::Source;
+use crate::hooks::{Count, Counting as _, Unhooked, changed};
 
 /// How many bytes of frames a player keeps: some 170 frames of 1080p, 40
 /// of 4K, 20 of 4K HDR.

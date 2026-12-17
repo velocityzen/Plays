@@ -285,7 +285,7 @@ fn a_block_that_fails_to_draw_says_why_and_stops_while_the_others_play_on(cx: &m
     keep_errors();
     let drawn = view_of(window, &broken, &cx);
     drawn.update(&mut cx, |view, _| {
-        view.panic_while_drawing = Some("the test broke it");
+        view.hooks.panic_while_drawing = Some("the test broke it");
     });
     assert!(shows(&mut cx, "Can't play this file"));
     assert!(shows(&mut cx, "it couldn't be drawn: the test broke it"));
@@ -307,7 +307,7 @@ fn a_block_that_fails_to_draw_says_why_and_stops_while_the_others_play_on(cx: &m
 
     // It shows why, and only that, from then on, not what made it fail
     // once.
-    drawn.update(&mut cx, |view, _| view.panic_while_drawing = None);
+    drawn.update(&mut cx, |view, _| view.hooks.panic_while_drawing = None);
     assert!(shows(&mut cx, "Can't play this file"));
     assert!(!shows(&mut cx, "clip.mp4"));
 
