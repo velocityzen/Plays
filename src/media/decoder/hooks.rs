@@ -99,6 +99,7 @@ pub(super) trait Hooks {
     fn seek_interrupts(&self) {}
 
     /// How long a refresh of the screen lasts was worked out again.
+    #[cfg(any(target_os = "macos", test))]
     fn refresh_worked_out(&self) {}
 
     /// How long decoding each of the picture's packets takes, at least.
