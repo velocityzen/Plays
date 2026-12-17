@@ -271,3 +271,68 @@ fn a_tv_saying_its_buffer_is_empty_and_it_keeps_up_is_playing() {
         );
     }
 }
+
+#[test]
+fn a_url_is_logged_as_its_scheme_host_and_port() {
+    let cases = [
+        (
+            "http://192.168.1.20:49152/aBcD/master.m3u8?1",
+            "http://192.168.1.20:49152",
+        ),
+        (
+            "http://[fe80::1%25en0]:7000/x",
+            "http://[fe80::1%25en0]:7000",
+        ),
+        ("https://example.com", "https://example.com"),
+        ("https://example.com?token=secret", "https://example.com"),
+        ("https://example.com#part", "https://example.com"),
+    ];
+    for (url, logged) in cases {
+        assert_eq!(origin(url).as_deref(), Some(logged), "{url}");
+    }
+}
+
+#[test]
+fn a_urls_user_and_password_are_not_logged() {
+    assert_eq!(
+        origin("https://me:p@ss@example.com:8443/film.mp4").as_deref(),
+        Some("https://example.com:8443")
+    );
+}
+
+#[test]
+fn what_has_no_scheme_or_host_is_not_logged_as_a_url() {
+    for url in [
+        "",
+        "example.com/film.mp4",
+        "://example.com",
+        "http://",
+        "http:///film.mp4",
+    ] {
+        assert_eq!(origin(url), None, "{url:?}");
+    }
+}
+
+#[test]
+fn what_a_tv_first_says_is_news() {
+    assert!(news(None, PlaybackState::Playing, &Dictionary::new()));
+}
+
+#[test]
+fn a_tv_saying_more_while_it_loads_is_news_and_saying_the_same_is_not() {
+    let loading = info(&[("readyToPlay", false.into())]);
+    let before = (PlaybackState::Loading, loading.clone());
+    assert!(!news(Some(&before), PlaybackState::Loading, &loading));
+    let mut more = loading;
+    more.insert("playbackBufferEmpty".into(), true.into());
+    assert!(news(Some(&before), PlaybackState::Loading, &more));
+}
+
+#[test]
+fn a_playing_tvs_moving_position_is_not_news_but_another_state_is() {
+    let at = |position: f64| info(&[("position", position.into()), ("rate", 1.0.into())]);
+    let before = (PlaybackState::Playing, at(1.0));
+    assert!(!news(Some(&before), PlaybackState::Playing, &at(2.0)));
+    assert!(news(Some(&before), PlaybackState::Paused, &at(2.0)));
+    assert!(news(Some(&before), PlaybackState::Loading, &at(2.0)));
+}

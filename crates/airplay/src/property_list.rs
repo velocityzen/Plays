@@ -46,6 +46,36 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Value> {
     }
 }
 
+/// `value` on one line, for logs: data as its length alone. Recursive, so
+/// for a list read within the limits, which nests no deeper than
+/// `MOST_DEPTH`.
+pub(crate) fn brief(value: &Value) -> String {
+    match value {
+        Value::Dictionary(dictionary) => brief_dictionary(dictionary),
+        Value::Array(array) => {
+            let values: Vec<String> = array.iter().map(brief).collect();
+            format!("[{}]", values.join(", "))
+        }
+        Value::String(text) => format!("{text:?}"),
+        Value::Boolean(flag) => flag.to_string(),
+        Value::Integer(number) => number.to_string(),
+        Value::Real(number) => number.to_string(),
+        Value::Data(bytes) => format!("<{} bytes>", bytes.len()),
+        Value::Date(date) => date.to_xml_format(),
+        Value::Uid(uid) => format!("uid {}", uid.get()),
+        _ => "?".to_owned(),
+    }
+}
+
+/// `dictionary` on one line, as `brief` has it.
+pub(crate) fn brief_dictionary(dictionary: &Dictionary) -> String {
+    let pairs: Vec<String> = dictionary
+        .iter()
+        .map(|(key, value)| format!("{key}: {}", brief(value)))
+        .collect();
+    format!("{{{}}}", pairs.join(", "))
+}
+
 /// Whether `value` is within the limits. Each value is counted as it's
 /// put on the stack, so those still waiting there count too.
 fn fits(value: &Value) -> bool {

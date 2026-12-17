@@ -9,6 +9,7 @@ use plist::{Dictionary, Value};
 
 use crate::connection::{Connection, Request};
 use crate::device::Device;
+use crate::property_list::brief_dictionary;
 
 /// High dynamic range, as a screen lists what it shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,7 +65,13 @@ impl Screen {
                 .and_then(|answer| answer.dictionary())
         });
         match info {
-            Ok(info) => Self::from_info(&info),
+            Ok(info) => {
+                log::debug!(
+                    "airplay: what {addresses:?} says it is: {}",
+                    brief_dictionary(&info)
+                );
+                Self::from_info(&info)
+            }
             Err(err) => {
                 log::debug!("airplay: nothing at {addresses:?} says what it shows: {err}");
                 None

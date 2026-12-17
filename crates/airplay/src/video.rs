@@ -15,6 +15,7 @@ use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::hex::uuid;
 use crate::pairing::Credentials;
+use crate::property_list::brief_dictionary;
 use crate::session::{Control, Event, Sender, command_body, unsigned};
 
 /// Within this of the end, a stopped item has played to it.
@@ -111,6 +112,8 @@ pub struct VideoSession {
     /// before it's ready as loading, ready and still, till it's set a rate
     /// again, and never says it's paused.
     still: bool,
+    /// What it last said that was logged, and how that was read.
+    heard: Option<(PlaybackState, Dictionary)>,
 }
 
 fn int(n: i64) -> Value {
@@ -148,6 +151,14 @@ impl VideoSession {
         if !device.shows_video() {
             return Err(Error::protocol("it doesn't show video"));
         }
+        log::debug!(
+            "airplay: {} is model {:?} by {:?}, features {:#x}, pairing {:?}",
+            device.name,
+            device.model,
+            device.manufacturer.as_deref().unwrap_or_default(),
+            device.features.0,
+            device.pairing(),
+        );
         let (mut control, events) = Control::connect(device, credentials, clock)?;
         control.setup(sender)?;
         let uri = control.uri();
@@ -160,6 +171,9 @@ impl VideoSession {
             log::debug!("airplay: no event connection; told with /play");
             Way::Play
         };
+        if matches!(way, Way::Queue { .. }) {
+            log::debug!("airplay: told by the play queue of a remote-control stream");
+        }
         Ok((
             Self {
                 control,
@@ -170,6 +184,7 @@ impl VideoSession {
                 sender_id: sender.id.clone(),
                 asked: 0,
                 still: false,
+                heard: None,
             },
             events,
         ))
@@ -224,6 +239,11 @@ impl VideoSession {
         duration: Option<f64>,
         autoplay: bool,
     ) -> Result<()> {
+        log::debug!(
+            "airplay: told to play from {} at {start:.1} s{}",
+            origin(url).as_deref().unwrap_or("a URL with no host"),
+            if autoplay { "" } else { ", paused" },
+        );
         if matches!(self.way, Way::Play) {
             return self.play_url(url, start, duration, autoplay);
         }
@@ -352,6 +372,7 @@ impl VideoSession {
         if matches!(self.way, Way::Queue { .. }) {
             let info = self.ask_queue()?;
             if let Some(why) = failure(&info) {
+                log::debug!("airplay: it can't play it: {}", brief_dictionary(&info));
                 return Err(Error::Unplayable(why));
             }
             // Set still before it was ready, it's set still again, once.
@@ -359,7 +380,9 @@ impl VideoSession {
                 self.still = false;
                 self.command("setRate", [("rate", 0.0.into())])?;
             }
-            return Ok(read_queue_info(&info, &self.uuid));
+            let read = read_queue_info(&info, &self.uuid);
+            self.hear(read.state, info);
+            return Ok(read);
         }
         let info = self
             .control
@@ -367,13 +390,23 @@ impl VideoSession {
             .dictionary()
             .unwrap_or_default();
         if let Some(why) = failure(&info) {
+            log::debug!("airplay: it can't play it: {}", brief_dictionary(&info));
             return Err(Error::Unplayable(why));
         }
-        let info = read_playback_info(&info, self.started);
-        if matches!(info.state, PlaybackState::Playing | PlaybackState::Paused) {
+        let read = read_playback_info(&info, self.started);
+        if matches!(read.state, PlaybackState::Playing | PlaybackState::Paused) {
             self.started = true;
         }
-        Ok(info)
+        self.hear(read.state, info);
+        Ok(read)
+    }
+
+    /// Log what it said, `info`, read as `state`, where that's news.
+    fn hear(&mut self, state: PlaybackState, info: Dictionary) {
+        if news(self.heard.as_ref(), state, &info) {
+            log::debug!("airplay: it says {state:?}: {}", brief_dictionary(&info));
+            self.heard = Some((state, info));
+        }
     }
 
     /// What the queue says it's doing.
@@ -409,6 +442,30 @@ impl VideoSession {
         }
         self.control.stop();
     }
+}
+
+/// Whether what a TV says, `info`, read as `state`, is news after what it
+/// last said that was logged, `before`: another state, or anything else
+/// while it loads, as that says why it doesn't play yet. Its position, as
+/// it moves while it plays, isn't.
+pub(crate) fn news(
+    before: Option<&(PlaybackState, Dictionary)>,
+    state: PlaybackState,
+    info: &Dictionary,
+) -> bool {
+    before
+        .is_none_or(|(was, said)| *was != state || state == PlaybackState::Loading && said != info)
+}
+
+/// Where `url` is, for logs: its scheme, host and port, without the user
+/// it's for, or the path and query, which may hold secrets of their own.
+pub(crate) fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    (!scheme.is_empty() && !host.is_empty()).then(|| format!("{scheme}://{host}"))
 }
 
 /// A remote-control stream to queue on, if the receiver takes one.

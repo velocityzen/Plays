@@ -772,10 +772,9 @@ impl CastState {
             }
             _ => None,
         };
-        Response::text(
-            HLS_MIME,
-            playlist::master(&self.variant, subtitles.as_ref()),
-        )
+        let master = playlist::master(&self.variant, subtitles.as_ref());
+        log::debug!("the master playlist:\n{master}");
+        Response::text(HLS_MIME, master)
     }
 
     /// What `name` of a cast in segments is; of a segment asked after,
@@ -945,9 +944,14 @@ impl Shared {
     fn handle(&self, request: &Request) -> Response {
         let path = request.path.trim_start_matches('/');
         let Some((token, name)) = path.split_once('/') else {
+            log::debug!("{:?} of no cast's file: 404", request.method);
             return Response::status(404);
         };
         let Some(state) = lock(&self.casts).get(token).cloned() else {
+            log::debug!(
+                "{:?} {name} of a cast that's over or never was: 404",
+                request.method
+            );
             return Response::status(404);
         };
         // Its URL may be seen on the network, but only its device gets it.
@@ -955,8 +959,14 @@ impl Shared {
             log::warn!("{peer} asked for a cast to {}", state.device);
             return Response::status(404);
         }
-        log::debug!("{:?} {name}", request.method);
-        state.respond(name, request)
+        let response = state.respond(name, request);
+        log::debug!(
+            "{:?} {name} by {}: {}",
+            request.method,
+            state.device,
+            response.status
+        );
+        response
     }
 }
 

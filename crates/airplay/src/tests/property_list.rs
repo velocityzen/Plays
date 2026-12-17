@@ -259,3 +259,36 @@ fn a_short_list_that_isnt_one_is_refused() {
         assert_eq!(read(bytes), None, "{:?}", String::from_utf8_lossy(bytes));
     }
 }
+
+#[test]
+fn a_list_is_logged_on_one_line_with_data_as_its_length() {
+    let info: Dictionary = [
+        ("model", Value::String("3900X".into())),
+        ("ready", Value::Boolean(true)),
+        ("width", Value::Integer(1920.into())),
+        ("rate", Value::Real(0.5)),
+        ("pk", Value::Data(vec![7; 32])),
+        (
+            "displays",
+            Value::Array(vec![
+                Value::Dictionary(Dictionary::new()),
+                Value::Array(Vec::new()),
+            ]),
+        ),
+        ("uid", Value::Uid(plist::Uid::new(3))),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect();
+    assert_eq!(
+        brief_dictionary(&info),
+        "{model: \"3900X\", ready: true, width: 1920, rate: 0.5, pk: <32 bytes>, \
+         displays: [{}, []], uid: uid 3}"
+    );
+}
+
+#[test]
+fn text_with_quotes_and_line_breaks_stays_on_one_line() {
+    let said = Value::String("a \"b\"\nc".into());
+    assert_eq!(brief(&said), "\"a \\\"b\\\"\\nc\"");
+}

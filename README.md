@@ -197,6 +197,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#building).
   macOS and in `~/.config/plays/settings.json` on Linux.
 - Only one Plays runs at a time. `plays FILE…` gives the files to the
   running Plays.
+- To send a log of a cast that fails, quit Plays and start it from a
+  terminal. On Linux, use `plays` instead of the path. The log goes to
+  `plays.log`.
+
+  ```bash
+  RUST_LOG=plays=info,plays::cast=debug,airplay=debug,stream_server=debug /Applications/Plays.app/Contents/MacOS/plays 2> plays.log
+  ```
 - To use an AirPlay TV or projector as a screen, connect it from Control
   Center → Screen Mirroring. Then pick it in Output Device.
 - Plays updates itself only where it owns its install. It does not update a

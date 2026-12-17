@@ -33,6 +33,11 @@ use gpui::Application;
 
 use crate::media::Source;
 
+/// What's logged where `RUST_LOG` doesn't say: Plays' info, the AirPlay
+/// crate's, and the stream server's warnings.
+#[cfg(not(feature = "smoke"))]
+const LOG: &str = "plays=info,airplay=info,stream_server=warn";
+
 fn main() {
     #[cfg(debug_assertions)]
     telemetry::started();
@@ -49,7 +54,7 @@ fn main() {
     #[cfg(feature = "smoke")]
     app::smoke::init_logging();
     #[cfg(not(feature = "smoke"))]
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("plays=info"))
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG))
         .init();
 
     // One Plays runs: another, started with files, hands them to it and
