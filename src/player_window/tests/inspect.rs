@@ -12,8 +12,8 @@ use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::files;
-use crate::media::Source;
 use crate::media::output::DeviceInfo;
+use crate::media::{Source, frame_cache};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::screens::{self, Screen};
@@ -244,13 +244,11 @@ fn block_ls_says_whether_a_blocks_file_opened_is_opening_or_couldnt(cx: &mut Tes
     std::fs::create_dir_all(&folder).unwrap();
     let broken = folder.join("broken.mp4");
     std::fs::write(&broken, b"not a video, nor anything else").unwrap();
-    // Opening it waits for something to write to it.
+    // Opening it waits for its disk to answer, which the test holds.
+    // Nothing is in it, for when the disk answers.
     let waiting = folder.join("waiting.mp4");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&waiting)
-        .status()
-        .unwrap();
-    assert!(made.success());
+    std::fs::write(&waiting, b"").unwrap();
+    let held = frame_cache::hooks::hold(&waiting);
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.open_paths(vec![fixture("clip.mp4"), broken, waiting.clone()], cx);
@@ -268,7 +266,7 @@ fn block_ls_says_whether_a_blocks_file_opened_is_opening_or_couldnt(cx: &mut Tes
     };
     wait_until(&mut cx, |cx| {
         let state = state(cx);
-        state.len() == 3 && state[0].0 == true && !state[1].1.is_null()
+        state.len() == 3 && state[0].0 == true && !state[1].1.is_null() && held.gate.reached() >= 1
     });
     let listed = state(&mut cx);
     assert_eq!(listed[2], (json!(false), Value::Null), "still opening");
@@ -285,8 +283,8 @@ fn block_ls_says_whether_a_blocks_file_opened_is_opening_or_couldnt(cx: &mut Tes
     );
     assert_eq!(listed[0], (json!(true), Value::Null));
 
-    // Nothing written: it can't open either.
-    drop(std::fs::File::create(&waiting).unwrap());
+    // Nothing in it: it can't open either.
+    drop(held);
     wait_until(&mut cx, |cx| !state(cx)[2].1.is_null());
 }
 
