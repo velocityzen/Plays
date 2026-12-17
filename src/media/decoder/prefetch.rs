@@ -17,6 +17,7 @@ use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
 use super::demux::packet_time;
+use super::hooks::{PrefetchHooked, PrefetchHooks as _, changed};
 use super::pool;
 use super::video::{Keeping, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, open_input};
@@ -51,12 +52,6 @@ pub struct Around {
     pub end: Option<f64>,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread told a prefetch what it wants.
-    static WANTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// A player's prefetching thread, stopped once this is let go of.
 pub struct Prefetch {
     control: Arc<Control>,
@@ -68,15 +63,8 @@ struct Control {
     stop: AtomicBool,
     /// Whether it decodes now.
     busy: AtomicBool,
-    /// How many threads its decoder decodes on, once one's opened.
-    #[cfg(test)]
-    threads: std::sync::atomic::AtomicI32,
-    /// The playhead it last carried a task out around.
-    #[cfg(test)]
-    decoded_around: Mutex<Option<Around>>,
-    /// Where a test holds it as it decodes, before each packet.
-    #[cfg(test)]
-    held: Mutex<Option<Arc<crate::testing::Gate>>>,
+    /// What a test holds in it and counts.
+    hooks: PrefetchHooked,
 }
 
 #[derive(Default)]
@@ -84,9 +72,6 @@ struct Wanted {
     around: Option<Around>,
     /// Counts each change of what's wanted.
     changes: u64,
-    /// The change it waits past, with nothing to do, for tests.
-    #[cfg(test)]
-    idle: Option<u64>,
 }
 
 impl Prefetch {
@@ -104,12 +89,7 @@ impl Prefetch {
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
             busy: AtomicBool::new(false),
-            #[cfg(test)]
-            threads: std::sync::atomic::AtomicI32::new(0),
-            #[cfg(test)]
-            decoded_around: Mutex::new(None),
-            #[cfg(test)]
-            held: Mutex::new(None),
+            hooks: PrefetchHooked::default(),
         });
         let thread_control = control.clone();
         let spawned = thread::Builder::new()
@@ -119,8 +99,7 @@ impl Prefetch {
                 filters.follow();
                 Prefetcher::new(source, cache, options, thread_control).run();
                 // Its cache let go of.
-                #[cfg(test)]
-                crate::testing::changed();
+                changed();
             });
         if let Err(err) = spawned {
             log::warn!("couldn't start prefetching: {err}");
@@ -130,8 +109,7 @@ impl Prefetch {
 
     /// Fill the cache around `around` from now on, or nothing.
     pub fn want(&self, around: Option<Around>) {
-        #[cfg(test)]
-        WANTS.with(|wants| wants.set(wants.get() + 1));
+        self.control.hooks.wanting();
         let mut wanted = self.control.wanted.lock();
         if wanted.around != around {
             wanted.around = around;
@@ -140,54 +118,10 @@ impl Prefetch {
         }
     }
 
-    /// How many times this thread told a prefetch what it wants, for
-    /// tests.
-    #[cfg(test)]
-    pub fn wants_here() -> usize {
-        WANTS.with(std::cell::Cell::get)
-    }
-
-    /// What it fills the cache around now.
-    #[cfg(test)]
-    pub fn wanted(&self) -> Option<Around> {
-        self.control.wanted().0
-    }
-
     /// Whether it's decoding now.
     #[cfg(any(test, debug_assertions))]
     pub fn is_busy(&self) -> bool {
         self.control.busy.load(Ordering::Relaxed)
-    }
-
-    /// The playhead it last carried a task out around, to the end; none
-    /// before any: unlike `is_busy`, it stays once it's done.
-    #[cfg(test)]
-    pub fn decoded_around(&self) -> Option<Around> {
-        *self.control.decoded_around.lock()
-    }
-
-    /// How many threads its decoder decoded on, the last it opened; 0
-    /// before any.
-    #[cfg(test)]
-    pub fn threads(&self) -> i32 {
-        self.control.threads.load(Ordering::Relaxed)
-    }
-
-    /// Whether it has done all there is to do for what's wanted now, and
-    /// waits for that to change.
-    #[cfg(test)]
-    pub fn is_idle(&self) -> bool {
-        let wanted = self.control.wanted.lock();
-        wanted.idle == Some(wanted.changes)
-    }
-
-    /// Hold it as it decodes, before each packet, at the gate given, till
-    /// the test opens it.
-    #[cfg(test)]
-    pub fn hold(&self) -> Arc<crate::testing::Gate> {
-        let gate = Arc::new(crate::testing::Gate::default());
-        *self.control.held.lock() = Some(gate.clone());
-        gate
     }
 }
 
@@ -213,27 +147,11 @@ impl Control {
     /// Wait till what's wanted changes from change `seen`, or it stops.
     fn wait_past(&self, seen: u64) {
         let mut wanted = self.wanted.lock();
-        #[cfg(test)]
-        {
-            wanted.idle = Some(seen);
-            crate::testing::changed();
-        }
+        self.hooks.idle(Some(seen));
         while wanted.changes == seen && !self.stopped() {
             self.changed.wait(&mut wanted);
         }
-        #[cfg(test)]
-        {
-            wanted.idle = None;
-        }
-    }
-
-    /// Wait at the gate a test holds it at, if it does.
-    #[cfg(test)]
-    fn pass_held(&self) {
-        let held = self.held.lock().clone();
-        if let Some(gate) = held {
-            gate.pass();
-        }
+        self.hooks.idle(None);
     }
 }
 
@@ -407,13 +325,10 @@ impl Prefetcher {
             self.control.busy.store(true, Ordering::Relaxed);
             let went = self.carry_out(task, plan, changes);
             self.control.busy.store(false, Ordering::Relaxed);
-            #[cfg(test)]
-            {
-                if went != Went::Stopped {
-                    *self.control.decoded_around.lock() = Some(around);
-                }
-                crate::testing::changed();
+            if went != Went::Stopped {
+                self.control.hooks.carried_out(around);
             }
+            changed();
             let refused = self.work.as_ref().and_then(Work::refused);
             if let Some(far) = refused {
                 plan.reach = plan.reach.min(far);
@@ -458,8 +373,7 @@ impl Prefetcher {
     /// change from change `seen`.
     fn idle(&mut self, seen: u64) {
         self.work = None;
-        #[cfg(test)]
-        crate::testing::changed();
+        changed();
         self.control.wait_past(seen);
     }
 
@@ -493,10 +407,7 @@ impl Prefetcher {
         if decoder.has_layers() {
             bail!("Dolby Vision's two layers aren't prefetched");
         }
-        #[cfg(test)]
-        self.control
-            .threads
-            .store(decoder.threads(), Ordering::Relaxed);
+        self.control.hooks.decoding_on(decoder.threads());
         self.work = Some(Work {
             time_base: f64::from(info.time_base),
             stream: around.stream,
@@ -524,8 +435,7 @@ impl Prefetcher {
         let control = &*self.control;
         // Another playhead within reach of what's filled lets it go on.
         let gone = |range: Option<(f64, f64)>| {
-            #[cfg(test)]
-            control.pass_held();
+            control.hooks.decoding();
             if control.stopped() {
                 return true;
             }
@@ -740,6 +650,10 @@ impl Work {
 pub(super) fn target(time: f64, start: f64) -> i64 {
     ((time + start).max(0.0) * AV_TIME_BASE) as i64
 }
+
+#[cfg(test)]
+#[path = "tests/prefetch_hooks.rs"]
+pub(super) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/prefetch.rs"]

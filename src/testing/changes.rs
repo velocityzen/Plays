@@ -6,10 +6,13 @@
 
 use std::io;
 use std::process::{Child, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use parking_lot::{Condvar, Mutex};
+
+use crate::media::decoder::hooks::Counting;
 
 /// How many changes there have been, in all the tests running.
 static CHANGES: Mutex<u64> = Mutex::new(0);
@@ -143,5 +146,28 @@ impl Gate {
     /// Once a thread has come to it `times` in all.
     pub fn wait_reached(&self, times: usize) {
         until(|| self.reached() >= times);
+    }
+}
+
+/// A count of what a thread does that a test reads, such as how many
+/// threads wait: kept where the code counts it (`Counting`), which
+/// outside tests keeps nothing.
+#[derive(Default)]
+pub struct Count(AtomicU64);
+
+impl Count {
+    /// What it counts now.
+    pub fn get(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl Counting for Count {
+    fn up(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn down(&self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }

@@ -102,7 +102,7 @@ impl Drop for Ending<'_> {
 
 /// How many threads are at work, of one that gives frames to be made
 /// into pictures apart and the one that makes them, as `making` says
-/// (`converting::Watch::making`): the one but while it waits for a
+/// (`converting::hooks::Watch::making`): the one but while it waits for a
 /// picture, the other while it has a frame.
 pub(in crate::media::decoder) fn giving_apart(
     making: impl Fn() -> (bool, bool) + Sync,

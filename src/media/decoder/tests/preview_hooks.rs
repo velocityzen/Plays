@@ -50,10 +50,6 @@ pub(in crate::media::decoder) struct PreviewHooked {
 }
 
 impl PreviewHooks for PreviewHooked {
-    fn changed(&self) {
-        crate::testing::changed();
-    }
-
     fn shown(&self, changes: u64, previewed: &Previewed) {
         self.shown.lock().push((changes, previewed.clone()));
     }

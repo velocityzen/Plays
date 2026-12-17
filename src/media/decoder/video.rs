@@ -533,7 +533,6 @@ impl VideoDecoder {
     }
 
     /// How many threads it decodes on.
-    #[cfg(test)]
     pub(super) fn threads(&self) -> i32 {
         // SAFETY: reading a number of the open decoder's context.
         unsafe { (*self.decoder.as_ptr()).thread_count }
@@ -1304,32 +1303,6 @@ impl VideoDecoder {
             }
     }
 
-    /// Whether it decodes on the GPU, for tests.
-    #[cfg(test)]
-    pub(super) fn on_hardware(&self) -> bool {
-        self.decoder.hardware().is_some()
-    }
-
-    /// What a test sees of the thread its pictures are made on apart, from
-    /// another thread, once there's one.
-    #[cfg(test)]
-    pub(super) fn converting_watch(&self) -> Option<converting::Watch> {
-        match &self.apart {
-            Some(Ok(converting)) => Some(converting.watch()),
-            _ => None,
-        }
-    }
-
-    /// What a test sees of its second decoder from another thread, once
-    /// there's one.
-    #[cfg(test)]
-    pub(super) fn twin_watch(&self) -> Option<twin::Watch> {
-        match &self.twin {
-            Some(Ok(twin)) => Some(twin.seen()),
-            _ => None,
-        }
-    }
-
     /// Wait till the picture of the frame made apart last, if any, is
     /// queued: before another's queued, so they go in order, and before
     /// the queue's renumbered, carried over or said to have them all.
@@ -1347,15 +1320,6 @@ impl VideoDecoder {
             _ => 0,
         };
         shared.queued_frames() + apart
-    }
-
-    /// Give a grey frame at `pts` to be made apart, as one decoded on the
-    /// GPU is (`apart`), the frame out of it last, for tests.
-    #[cfg(test)]
-    pub(super) fn make_apart(&mut self, pts: f64, session: &Session) {
-        self.position = Some(pts);
-        let converting = self.apart(session).expect("converting apart");
-        assert!(converting.convert(Job::grey(pts, session.serial)));
     }
 
     /// Queue `frame`, made here, after the one made apart, if any.
@@ -1682,6 +1646,10 @@ impl Show {
             .map(Picture::Image)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/video_hooks.rs"]
+mod hooks;
 
 #[cfg(test)]
 #[path = "tests/video.rs"]

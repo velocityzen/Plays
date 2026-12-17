@@ -25,7 +25,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::convert_pixels;
 use super::demux::packet_time;
-use super::hooks::{PreviewHooked, PreviewHooks as _};
+use super::hooks::{PreviewHooked, PreviewHooks as _, changed};
 use super::pool;
 use super::prefetch;
 use super::video::{KEYFRAME_FIRST, Threading, VideoDecoder};
@@ -315,7 +315,7 @@ impl Control {
             self.hooks.shown(changes, &previewed);
             state.result = Some((changes, previewed));
         }
-        self.hooks.changed();
+        changed();
     }
 }
 
@@ -443,7 +443,7 @@ impl Previewer {
         }
         self.work = None;
         self.control.open.store(false, Ordering::Relaxed);
-        self.control.hooks.changed();
+        changed();
     }
 
     /// The spot to show next, with its count: none once it stops, or
@@ -490,7 +490,7 @@ impl Previewer {
             // Let go of outside the lock, as closing a decoder takes a while.
             self.work = None;
             control.open.store(false, Ordering::Relaxed);
-            control.hooks.changed();
+            changed();
         }
     }
 
@@ -561,7 +561,7 @@ impl Previewer {
             goes_on: false,
         });
         control.open.store(true, Ordering::Relaxed);
-        control.hooks.changed();
+        changed();
         Ok(())
     }
 }

@@ -9,8 +9,6 @@
 
 use std::sync::Arc;
 
-#[cfg(test)]
-pub(in crate::media::decoder) use decoders::decoding::Seen as Watch;
 use decoders::decoding::{Decoding, Options, Watch as Told};
 pub(super) use decoders::decoding::{Job, Out};
 use decoders::{Decoder, Setup};
@@ -19,7 +17,7 @@ use ffmpeg_next as ffmpeg;
 
 use super::pool;
 use crate::media::decoder::Shared;
-use crate::media::decoder::hooks::Hooks as _;
+use crate::media::decoder::hooks::{Hooks as _, changed};
 use crate::media::details::sample_bits;
 
 /// The second decoder, on its thread, stopped once this is let go of.
@@ -114,7 +112,7 @@ struct Player {
 impl Told for Player {
     fn ring(&self) {
         self.shared.ring();
-        self.shared.hooks().changed();
+        changed();
     }
 
     /// The block says it can't play rather than waiting for ever, unless

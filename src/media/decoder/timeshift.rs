@@ -21,6 +21,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::AV_TIME_BASE;
 use super::demux::{Feed, Landing, READ_AGAIN_WAIT, packet_time, read_to};
+use super::hooks::{Count, Counting as _, changed};
 
 /// How far apart the keyframes kept of a stream other than a picture are,
 /// at least, in seconds: each of a sound's packets is one.
@@ -80,8 +81,7 @@ struct Kept {
     /// Why it ended, once it has.
     ended: Option<ffmpeg::Error>,
     /// How many times a read has waited for more, for tests.
-    #[cfg(test)]
-    waits: u64,
+    waits: Count,
 }
 
 struct Timeshift {
@@ -167,8 +167,7 @@ fn record_in(
                 keys: VecDeque::new(),
                 noted,
                 ended: None,
-                #[cfg(test)]
-                waits: 0,
+                waits: Count::default(),
             }),
             more: Condvar::new(),
         }),
@@ -272,12 +271,6 @@ impl Recorder {
     pub(super) fn end(&self, why: ffmpeg::Error) {
         self.shift.kept.lock().ended = Some(why);
         self.shift.more.notify_all();
-    }
-
-    /// How many times a read has waited for more: for tests.
-    #[cfg(test)]
-    pub(super) fn waits(&self) -> u64 {
-        self.shift.kept.lock().waits
     }
 
     /// Whether nothing reads the recording any more.
@@ -508,11 +501,8 @@ impl Feed for Reader {
                     if let Some(why) = kept.ended {
                         return Err(why);
                     }
-                    #[cfg(test)]
-                    {
-                        kept.waits += 1;
-                        crate::testing::changed();
-                    }
+                    kept.waits.up();
+                    changed();
                     self.shift.more.wait_for(&mut kept, WAIT_FOR_MORE);
                 }
             };
@@ -561,6 +551,10 @@ impl Feed for Reader {
         read_to(|| self.read(), first, true)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/timeshift_hooks.rs"]
+mod hooks;
 
 #[cfg(test)]
 #[path = "tests/timeshift.rs"]

@@ -13,7 +13,7 @@ use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
 use subtitles::CueQueue;
 
 use super::MediaInfo;
-use super::hooks::{Hooked, Hooks};
+use super::hooks::{Hooked, Hooks, changed};
 use crate::media::audio::AudioSource;
 use crate::media::clock::{Clock, Time, Wake};
 use crate::media::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
@@ -525,7 +525,7 @@ impl Shared {
     pub(super) fn settle_subtitles(&self) {
         self.subtitles_settled.store(true, Ordering::Relaxed);
         // A test waiting for them looks again.
-        self.hooks().changed();
+        changed();
     }
 
     /// Whether the subtitles it opens with are picked.
@@ -721,7 +721,7 @@ impl Shared {
             self.cover.lock().get_or_insert(cover);
         }
         self.cover_known.store(true, Ordering::Release);
-        self.hooks().changed();
+        changed();
     }
 
     /// The cover art, to let go of.

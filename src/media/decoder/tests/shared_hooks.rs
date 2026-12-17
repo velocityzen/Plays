@@ -2,6 +2,7 @@
 //! it, and what it counts. And the helpers tests set its shared state up
 //! with.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -10,9 +11,16 @@ use parking_lot::Mutex;
 
 use super::{Shared, VideoFrame};
 use crate::media::clock::Time;
+use crate::media::decoder::demux::{self, Feed};
 use crate::media::decoder::hooks::Hooks;
 use crate::media::frame_cache::FrameCache;
+use crate::media::source::Source;
 use crate::testing::Gate;
+
+/// Files whose decode thread a test holds at a gate once their media is
+/// known, before it reads a packet.
+pub static HELD_KNOWN: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// What a test slows, holds or fails in a player's decoding, and what
 /// that counts.
@@ -80,6 +88,20 @@ struct Converting {
 }
 
 impl Hooks for Hooked {
+    fn demuxing(&self, name: &str) {
+        demux::hooks::demuxing(name);
+    }
+
+    fn fed<F: Feed>(&self, feed: F, name: &str) -> impl Feed + use<F> {
+        demux::hooks::fed(feed, name)
+    }
+
+    fn known(&self, source: &Source) {
+        if let Source::File(path) = source {
+            crate::media::external::slow::held(&HELD_KNOWN, path);
+        }
+    }
+
     fn ringing(&self) {
         if let Some(gate) = self.opens.lock().take() {
             gate.open();
@@ -93,10 +115,6 @@ impl Hooks for Hooked {
 
     fn waited(&self) {
         self.ended.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn changed(&self) {
-        crate::testing::changed();
     }
 
     fn all_queued(&self) {

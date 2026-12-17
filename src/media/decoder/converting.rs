@@ -11,7 +11,7 @@ use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
 use super::Pictures;
-use crate::media::decoder::hooks::Hooks as _;
+use crate::media::decoder::hooks::{Count, Counting as _, Hooks as _, changed};
 use crate::media::decoder::{Session, Shared, VideoFrame, guarded};
 use crate::media::frame_cache::{Decoded, FrameCache, Keeper, Made};
 use crate::media::picture::{self, Look, Picture};
@@ -29,29 +29,6 @@ pub(super) struct Job {
     pub(super) look: Look,
     /// Where its picture's kept, if it is: then of its own, not a pool's.
     pub(super) keep: Option<Keep>,
-}
-
-impl Job {
-    /// A grey frame in memory, at `pts`, for the seek `serial`, for tests.
-    #[cfg(test)]
-    pub(super) fn grey(pts: f64, serial: u64) -> Self {
-        let mut frame = frame::Video::new(ffmpeg::format::Pixel::YUV420P, 64, 36);
-        for index in 0..3 {
-            if let Some((plane, _)) = ffmpeg_safe::plane_mut(&mut frame, index) {
-                plane.fill(128);
-            }
-        }
-        Self {
-            frame,
-            on_gpu: false,
-            pts,
-            timestamp: Some((pts * 25.0).round() as i64),
-            serial,
-            lead: false,
-            look: Look::now(),
-            keep: None,
-        }
-    }
 }
 
 /// Where a picture is kept, as what.
@@ -101,8 +78,7 @@ struct Slot {
     /// The thread's ended, by a panic.
     gone: bool,
     /// How many threads wait for the picture being made, for tests.
-    #[cfg(test)]
-    waiting: usize,
+    waiting: Count,
 }
 
 impl Converting {
@@ -171,42 +147,13 @@ impl Converting {
         let slot = self.control.slot.lock();
         usize::from(slot.busy && !slot.gone)
     }
-
-    /// What a test sees of it from another thread.
-    #[cfg(test)]
-    pub(super) fn watch(&self) -> Watch {
-        Watch(self.control.clone())
-    }
-}
-
-/// What a test sees of the thread from another, while the thread that
-/// gives it frames may wait on it.
-#[cfg(test)]
-#[derive(Clone)]
-pub(in crate::media::decoder) struct Watch(Arc<Control>);
-
-#[cfg(test)]
-impl Watch {
-    /// Whether a frame's given whose picture isn't queued, and whether a
-    /// thread waits for it to be.
-    pub(in crate::media::decoder) fn making(&self) -> (bool, bool) {
-        let slot = self.0.slot.lock();
-        let busy = slot.busy && !slot.gone;
-        (busy, busy && slot.waiting > 0)
-    }
-
-    /// Whether it's been let go of, to stop once it's queued what it has.
-    pub(in crate::media::decoder) fn stopped(&self) -> bool {
-        self.0.slot.lock().stop
-    }
 }
 
 impl Drop for Converting {
     fn drop(&mut self) {
         self.control.slot.lock().stop = true;
         self.control.changed.notify_all();
-        #[cfg(test)]
-        crate::testing::changed();
+        changed();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -217,19 +164,16 @@ impl Control {
     /// Once the picture of the frame given last, if any, is queued or let
     /// go of, or the thread's gone.
     fn made(&self, slot: &mut parking_lot::MutexGuard<Slot>) {
-        #[cfg(test)]
         let waits = slot.busy && !slot.gone;
-        #[cfg(test)]
         if waits {
-            slot.waiting += 1;
-            crate::testing::changed();
+            slot.waiting.up();
+            changed();
         }
         while slot.busy && !slot.gone {
             self.changed.wait(slot);
         }
-        #[cfg(test)]
         if waits {
-            slot.waiting -= 1;
+            slot.waiting.down();
         }
     }
 
@@ -251,8 +195,7 @@ impl Control {
     fn done(&self) {
         self.slot.lock().busy = false;
         self.changed.notify_all();
-        #[cfg(test)]
-        crate::testing::changed();
+        changed();
     }
 }
 
@@ -267,8 +210,7 @@ impl Drop for Gone<'_> {
         slot.busy = false;
         slot.job = None;
         self.0.changed.notify_all();
-        #[cfg(test)]
-        crate::testing::changed();
+        changed();
     }
 }
 
@@ -309,6 +251,10 @@ fn make(pictures: &mut Pictures, job: Job, shared: &Arc<Shared>, name: &str) {
         lead: job.lead,
     });
 }
+
+#[cfg(test)]
+#[path = "tests/converting_hooks.rs"]
+pub(super) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/converting.rs"]

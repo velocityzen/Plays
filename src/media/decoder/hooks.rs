@@ -1,13 +1,30 @@
-//! Where a player's decoding and previewing tell a test what they do, and
-//! ask how the test slows or fails them: their hooks. Each does nothing
-//! but in a test, so a build that isn't one has none of a test's fields,
-//! and its hooks compile to nothing. A test's are in
-//! `tests/shared_hooks.rs` and `tests/preview_hooks.rs`.
+//! Where a player's decoding, previewing and prefetching tell a test what
+//! they do, and ask how the test slows, holds or fails them: their hooks.
+//! Each does nothing but in a test, so a build that isn't one has none of
+//! a test's fields, and its hooks compile to nothing. A test's are in
+//! `tests/<file>_hooks.rs` beside the file that calls them.
 
 use std::time::Duration;
 
+use super::demux::Feed;
+use super::prefetch::Around;
 use super::preview::Previewed;
 use crate::media::clock::Time;
+use crate::media::source::Source;
+
+/// Tell a test waiting for something to change that it may have: nothing,
+/// but in a test.
+pub(super) fn changed() {
+    #[cfg(test)]
+    crate::testing::changed();
+}
+
+/// A count a test reads, such as of a thread waiting: none, but in a
+/// test.
+#[cfg(not(test))]
+pub(super) type Count = Unhooked;
+#[cfg(test)]
+pub(super) use crate::testing::Count;
 
 /// The hooks a player's decoding calls: none, but in a test.
 #[cfg(not(test))]
@@ -21,16 +38,48 @@ pub(super) type PreviewHooked = Unhooked;
 #[cfg(test)]
 pub(super) use super::preview::hooks::PreviewHooked;
 
+/// The hooks a player's prefetching calls: none, but in a test.
+#[cfg(not(test))]
+pub(super) type PrefetchHooked = Unhooked;
+#[cfg(test)]
+pub(super) use super::prefetch::hooks::PrefetchHooked;
+
 /// No hooks: each does nothing.
 #[derive(Default)]
 pub(super) struct Unhooked;
+
+impl Counting for Unhooked {}
 
 impl Hooks for Unhooked {}
 
 impl PreviewHooks for Unhooked {}
 
+impl PrefetchHooks for Unhooked {}
+
+/// What a count a test reads is told.
+pub(crate) trait Counting {
+    /// It's one more.
+    fn up(&self) {}
+
+    /// It's one less.
+    fn down(&self) {}
+}
+
 /// What a player's decoding tells a test as it goes, and asks of it.
 pub(super) trait Hooks {
+    /// The demux thread of the file `name` starts.
+    fn demuxing(&self, _name: &str) {}
+
+    /// What the demux thread of the file `name` reads of `feed`: all of
+    /// it, as it is.
+    fn fed<F: Feed>(&self, feed: F, _name: &str) -> impl Feed + use<Self, F> {
+        feed
+    }
+
+    /// The decode thread knows what's in `source`, and has read none of
+    /// its packets yet.
+    fn known(&self, _source: &Source) {}
+
     /// The decode thread's doorbell rings.
     fn ringing(&self) {}
 
@@ -39,9 +88,6 @@ pub(super) trait Hooks {
 
     /// The decode thread's wait ends.
     fn waited(&self) {}
-
-    /// Something a test may wait for changed.
-    fn changed(&self) {}
 
     /// The decode thread is to say all of it is queued.
     fn all_queued(&self) {}
@@ -96,9 +142,6 @@ pub(super) trait Hooks {
 
 /// What a player's previewing tells a test as it goes, and asks of it.
 pub(super) trait PreviewHooks {
-    /// Something a test may wait for changed.
-    fn changed(&self) {}
-
     /// It shows `previewed` for the spot counted `changes`.
     fn shown(&self, _changes: u64, _previewed: &Previewed) {}
 
@@ -113,6 +156,25 @@ pub(super) trait PreviewHooks {
 
     /// It seeks.
     fn seeking(&self) {}
+}
+
+/// What a player's prefetching tells a test as it goes, and asks of it.
+pub(super) trait PrefetchHooks {
+    /// It's told what's wanted, by this thread.
+    fn wanting(&self) {}
+
+    /// It waits, with nothing to do, past the change `seen` of what's
+    /// wanted; or, `None`, it waits no more.
+    fn idle(&self, _seen: Option<u64>) {}
+
+    /// Its decoder decodes on `threads` threads.
+    fn decoding_on(&self, _threads: i32) {}
+
+    /// It's to decode a packet.
+    fn decoding(&self) {}
+
+    /// It carried a task out around `around`, to the end.
+    fn carried_out(&self, _around: Around) {}
 }
 
 #[cfg(test)]

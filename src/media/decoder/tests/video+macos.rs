@@ -1,3 +1,4 @@
+use decoders::decoding::Seen;
 use parking_lot::Mutex;
 
 use super::*;
@@ -419,7 +420,7 @@ fn take_queued(decoder: &VideoDecoder, shared: &Shared, queued: &mut Vec<i64>) -
 #[derive(Default)]
 struct Giving {
     /// The second decoder, once there's one.
-    twin: Mutex<Option<twin::Watch>>,
+    twin: Mutex<Option<Seen>>,
     /// While it waits for the second decoder, how many changes that had
     /// made as it looked last.
     waiting: Mutex<Option<u64>>,
@@ -489,7 +490,7 @@ impl Giving {
     /// has one, as the decode thread looks at what it has to do.
     fn seen(&self, decoder: &VideoDecoder) -> Option<u64> {
         let twin = decoder.twin_watch();
-        let seen = twin.as_ref().map(twin::Watch::changes);
+        let seen = twin.as_ref().map(Seen::changes);
         *self.twin.lock() = twin;
         seen
     }

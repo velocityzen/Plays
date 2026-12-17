@@ -13,7 +13,9 @@ mod keys;
 mod tests;
 mod values;
 
-pub use changes::{Ending, Gate, HoldingBack, changed, changed_since, changes, holds_back, until};
+pub use changes::{
+    Count, Ending, Gate, HoldingBack, changed, changed_since, changes, holds_back, until,
+};
 
 pub use keys::{lit, open_tabbed, ringed, tab_to};
 pub use stream_server::testing::ffmpeg;

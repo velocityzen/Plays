@@ -11,6 +11,7 @@ use ffmpeg::{Packet, Rational, Rescale};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
+use super::hooks::{Count, Counting as _, Hooks as _, changed};
 use super::{AV_TIME_BASE, Seek, SeekMode, Shared};
 use crate::media::tracks::TrackKind;
 
@@ -120,12 +121,6 @@ impl PacketQueue {
         self
     }
 
-    /// How many packets are queued, for tests.
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        self.packets.len()
-    }
-
     /// Whether the packets of stream `index` go here, and the layer it is
     /// if they're another stream's.
     fn takes(&self, index: usize) -> Option<Option<Layer>> {
@@ -206,9 +201,8 @@ pub(super) struct Packets {
     /// the decode thread.
     pub(super) landed: Option<Option<f64>>,
     pub(super) stopped: bool,
-    /// The demux thread waits for something to do, for tests.
-    #[cfg(test)]
-    pub(super) waiting: bool,
+    /// Whether the demux thread waits for something to do, for tests.
+    pub(super) waiting: Count,
 }
 
 impl Packets {
@@ -232,8 +226,7 @@ impl Packets {
             scrubbing: false,
             landed: None,
             stopped: false,
-            #[cfg(test)]
-            waiting: false,
+            waiting: Count::default(),
         }
     }
 
@@ -290,12 +283,6 @@ impl Packets {
         self.queues()
             .map(PacketQueue::span)
             .fold(f64::INFINITY, f64::min)
-    }
-
-    /// Queue `packet` as the demux thread does, for tests.
-    #[cfg(test)]
-    pub(super) fn read(&mut self, packet: Packet) {
-        self.push(packet);
     }
 
     /// Queue `packet`; whether the decode thread may be waiting for it,
@@ -624,30 +611,12 @@ fn next_packet(input: &mut Input) -> Result<Packet, ffmpeg::Error> {
     packet.read(input).map(|()| packet)
 }
 
-/// A file whose name starts so has its demux thread panic once it's open,
-/// as a bug would make it: the tests' only way to have one.
-#[cfg(test)]
-pub const PANICS_IN_DEMUX: &str = "panics-in-demux";
-
-/// A file whose name starts so has its demux thread's seeks fail, as
-/// FFmpeg's do in a file it can't seek in: the tests' only way to have
-/// one.
-#[cfg(test)]
-pub const SEEKS_FAIL: &str = "seeks-fail";
-
 /// The demux thread: reads packets of `feed` until the queues are full
 /// enough, and carries out seeks.
 pub(super) fn demux(feed: impl Feed, demuxer: &Demuxer, name: &str) {
-    #[cfg(test)]
-    if name.starts_with(PANICS_IN_DEMUX) {
-        panic!("the demux thread failing, as the test asked");
-    }
-    #[cfg(test)]
-    if name.starts_with(SEEKS_FAIL) {
-        let ok = VecDeque::new();
-        return demux_feed(tests::Seeks { feed, ok }, demuxer, name);
-    }
-    demux_feed(feed, demuxer, name);
+    let hooks = demuxer.shared.hooks();
+    hooks.demuxing(name);
+    demux_feed(hooks.fed(feed, name), demuxer, name);
 }
 
 /// `demux`, of `feed` as it is.
@@ -762,16 +731,10 @@ fn wanted(feed: &mut impl Feed, demuxer: &Demuxer, name: &str) -> Wanted {
             {
                 break;
             }
-            #[cfg(test)]
-            {
-                packets.waiting = true;
-                crate::testing::changed();
-            }
+            packets.waiting.up();
+            changed();
             demuxer.wake.wait(&mut packets);
-            #[cfg(test)]
-            {
-                packets.waiting = false;
-            }
+            packets.waiting.down();
         }
         if let Some(seek) = packets.seek {
             if demuxer.publishes {
@@ -1124,6 +1087,10 @@ pub(super) fn read_to(
     landing.keyframe = first.flatten();
     landing
 }
+
+#[cfg(test)]
+#[path = "tests/demux_hooks.rs"]
+pub(super) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/demux.rs"]

@@ -31,7 +31,7 @@ mod decoders;
 mod demux;
 pub(super) mod fetch;
 mod hls;
-mod hooks;
+pub(crate) mod hooks;
 mod open;
 pub mod pool;
 mod prefetch;
@@ -59,10 +59,12 @@ pub(crate) use convert::output_size;
 pub(super) use convert::{convert_pixels, set_aspect, set_colors, set_colorspace};
 pub(in crate::media) use demux::EXACT_SKIP;
 #[cfg(test)]
-pub use demux::PANICS_IN_DEMUX;
+pub use demux::hooks::PANICS_IN_DEMUX;
 pub(super) use open::{best_video, chapters, open_input};
 pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};
+#[cfg(test)]
+pub use shared::hooks::HELD_KNOWN;
 pub use shared::{Shared, VideoFrame};
 pub(super) use video::{Threading, open_video, thread_count};
 
@@ -264,8 +266,7 @@ pub fn spawn(
             });
             // It decodes no more, failed or done: a test waiting on it
             // looks again.
-            #[cfg(test)]
-            crate::testing::changed();
+            hooks::changed();
         });
     started(spawned, &told, &name);
 }
@@ -461,12 +462,6 @@ impl StreamInfo {
     }
 }
 
-/// Files whose decode thread a test holds at a gate once their media is
-/// known, before it reads a packet.
-#[cfg(test)]
-pub static HELD_KNOWN: std::sync::Mutex<Vec<(std::path::PathBuf, Arc<crate::testing::Gate>)>> =
-    std::sync::Mutex::new(Vec::new());
-
 fn run(
     source: &Source,
     shared: &Arc<Shared>,
@@ -536,10 +531,7 @@ fn run(
     // Where it starts, before it's known: its previews need both.
     shared.set_start_offset(start_offset);
     shared.set_info(info);
-    #[cfg(test)]
-    if let Source::File(path) = source {
-        crate::media::external::slow::held(&HELD_KNOWN, path);
-    }
+    shared.hooks().known(source);
     if let Some(audio) = &mut decoders.audio {
         audio.due_from_the_start = start_offset.is_some();
     }

@@ -3987,6 +3987,9 @@ fn a_tick_that_changes_nothing_it_tells_its_cache_doesnt_lock_it() {
         }
         player.tick();
         assert_eq!(keeps(&cache), autoplay, "then playing: {}", !autoplay);
+        let then = (frame_cache::locks_here(), Prefetch::wants_here());
+        assert!(then.0 > now.0, "then playing: {}", !autoplay);
+        assert!(then.1 > now.1, "then playing: {}", !autoplay);
     }
 }
 

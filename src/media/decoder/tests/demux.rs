@@ -1,3 +1,4 @@
+use super::hooks::{SEEKS_FAIL, Seeks};
 use super::*;
 use crate::media::player::Player;
 use crate::media::source::Source;
@@ -39,47 +40,6 @@ impl Feed for Reads {
     }
 }
 
-/// `feed`, its seeks going as `ok` says, each in turn, then failing, as
-/// FFmpeg's do in a file it can't seek in.
-pub(super) struct Seeks<F> {
-    pub(super) feed: F,
-    pub(super) ok: VecDeque<bool>,
-}
-
-impl<F: Feed> Feed for Seeks<F> {
-    fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
-        self.feed.read()
-    }
-
-    fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
-        if self.ok.pop_front().unwrap_or(false) {
-            self.feed.seek_before(target, by)
-        } else {
-            Err(ffmpeg::Error::Other {
-                errno: ffmpeg::util::error::ENOSYS,
-            })
-        }
-    }
-
-    fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
-        if self.ok.pop_front().unwrap_or(false) {
-            self.feed.seek_after(target)
-        } else {
-            Err(ffmpeg::Error::Other {
-                errno: ffmpeg::util::error::ENOSYS,
-            })
-        }
-    }
-
-    fn ends_before(&self, index: usize, seconds: f64) -> bool {
-        self.feed.ends_before(index, seconds)
-    }
-
-    fn go_live(&mut self, first: Option<(usize, f64)>, name: &str) -> Landing {
-        self.feed.go_live(first, name)
-    }
-}
-
 /// Nothing queued yet of these queues, nor sought.
 fn packets_of(video: Option<PacketQueue>, audio: Option<PacketQueue>) -> Packets {
     Packets {
@@ -103,7 +63,7 @@ fn demuxer_of(video: Option<PacketQueue>, audio: Option<PacketQueue>) -> Demuxer
 /// Wait for the demux thread of `demuxer` to wait for something to do,
 /// having read all it may.
 fn read_all(demuxer: &Demuxer) {
-    until(|| demuxer.packets.lock().waiting);
+    until(|| demuxer.packets.lock().waiting.get() > 0);
 }
 
 /// How many packets the demux thread queues of sound that reads as
@@ -151,14 +111,14 @@ impl Feed for Gated<'_> {
 }
 
 #[test]
-fn the_demux_thread_is_seen_waiting_once_it_has_read_what_it_may_not_as_it_reads() {
+fn the_demux_thread_is_seen_waiting_once_it_has_read_what_it_may_not_as_it_reads_nor_once_woken() {
     let demuxer = demuxer_of(None, Some(PacketQueue::new(0, 1.0 / 1000.0)));
     let gate = crate::testing::Gate::default();
     let reads = Reads([Ok(packet(0, 0, 1)), Ok(packet(0, 1, 1))].into());
     thread::scope(|scope| {
         scope.spawn(|| demux(Gated(reads, &gate), &demuxer, "test"));
         gate.wait_reached(1);
-        assert!(!demuxer.packets.lock().waiting, "reading");
+        assert_eq!(demuxer.packets.lock().waiting.get(), 0, "reading");
         gate.open();
         read_all(&demuxer);
         let mut packets = demuxer.packets.lock();
@@ -167,6 +127,8 @@ fn the_demux_thread_is_seen_waiting_once_it_has_read_what_it_may_not_as_it_reads
         packets.stopped = true;
         demuxer.wake.notify_all();
     });
+    // Woken to stop.
+    assert_eq!(demuxer.packets.lock().waiting.get(), 0, "stopped");
 }
 
 #[test]
@@ -435,6 +397,7 @@ fn landed_in(
     let mut feed = Seeks {
         feed: Reads(reads.into_iter().map(Ok).collect()),
         ok: ok.iter().copied().collect(),
+        then: false,
     };
     let seek = Seek {
         target: (seconds * AV_TIME_BASE) as i64,
@@ -621,6 +584,7 @@ fn landed_on(
             seeks: Vec::new(),
         },
         ok: ok.iter().copied().collect(),
+        then: false,
     };
     let seek = Seek {
         target: (seconds * AV_TIME_BASE) as i64,
