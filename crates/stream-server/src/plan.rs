@@ -525,6 +525,9 @@ fn to_a_player(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> 
     let audio = pick(media, request.audio, Track::Audio)?;
     let delivery = match request.source {
         Source::File(_) => Delivery::File,
+        // Its own URL, a user and password in it too: unlike a TV told
+        // over plain HTTP, another Plays is told over the connection that
+        // pairing encrypts, and fetches the stream itself.
         Source::Stream { .. } => Delivery::Direct,
     };
     Ok(sent_as_it_is(media, delivery, video, audio))

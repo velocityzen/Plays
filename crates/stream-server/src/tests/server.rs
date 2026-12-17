@@ -253,6 +253,25 @@ fn a_stream_with_a_password_is_cast_through_the_server_and_one_without_as_it_is(
     );
 }
 
+/// A player of its own, as another Plays is, is told a stream's own URL,
+/// a user and password in it too, as it fetches the stream itself: the
+/// URL reaches it over the connection that pairing encrypts.
+#[test]
+fn a_player_is_told_a_streams_own_url_with_its_user_and_password() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let url = crate::tests::streamed("clip.mp4").replacen("://", "://viewer:secret@", 1);
+    let source = Source::Stream {
+        url: url.clone(),
+        live: false,
+    };
+    let cast = server
+        .add(CastRequest::new(source, Profile::player()), here)
+        .unwrap();
+    assert_eq!(cast.plan().delivery, Delivery::Direct);
+    assert_eq!(cast.url(), url);
+}
+
 /// A device no cast is for anymore is let go of: what's open from it
 /// closes at once, while another device's cast is served there.
 #[test]

@@ -292,6 +292,8 @@ supports, see [docs/airplay.md](docs/airplay.md).
 - Plays cannot play through several AirPlay speakers as a group.
 - Plays knows a Chromecast by the certificate that it shows the first time.
   It does not check that certificate against Google's.
+- Another Plays gets a stream's URL as it is, with any user name and
+  password in it, over the connection that pairing encrypts.
 
 ### Casting hardware checklist
 
