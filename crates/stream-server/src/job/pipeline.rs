@@ -4,6 +4,7 @@
 mod composed;
 mod work;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
@@ -267,19 +268,15 @@ impl Pipeline {
             self.read_to = self.read_to.max(time);
         }
         for track in &mut self.tracks {
-            if let Work::Video(VideoWork {
-                overlay: Some(overlay),
-                ..
-            }) = &mut track.work
+            let Work::Video(video) = &mut track.work else {
+                continue;
+            };
+            if let Some(overlay) = &mut video.overlay
                 && overlay.stream() == Some(index)
             {
                 overlay.take(&packet);
             }
-            if let Work::Video(VideoWork {
-                composed: Some(composed),
-                ..
-            }) = &mut track.work
-            {
+            if let Some(composed) = &mut video.composed {
                 composed.read(&packet, index, track.input);
             }
         }
@@ -402,8 +399,16 @@ fn reencode_video(
         adjustments,
         fitted,
         composed,
+        kept,
+        sent,
     } = video;
     let end = packet.is_none();
+    if let Some(sent) = sent
+        && let Some(packet) = &packet
+        && let (Some(pts), Some(dts)) = (packet.pts(), packet.dts())
+    {
+        sent.insert(pts, dts);
+    }
     // Each frame to encode, and when it shows in ticks of `time_base`.
     let mut frames = Vec::new();
     let mut decoded = decoded(decoding, stopped, packet)?;
@@ -444,10 +449,15 @@ fn reencode_video(
     let ticks = if *by_field { 2.0 } else { 1.0 };
     for (frame, at) in frames {
         let time = at * time_base;
-        if time < *from - EPSILON {
+        // Where it's cut by: when its packet is decoded, where a copy of
+        // it is cut so; else when it shows.
+        let cut_by = (sent.as_mut())
+            .and_then(|sent| decoded_at(sent, at))
+            .map_or(time, |dts| dts as f64 * time_base);
+        if cut_by < *from - EPSILON || kept.as_mut().is_some_and(|kept| !kept.keeps(time)) {
             continue;
         }
-        let due = keys.due(time);
+        let due = keys.due(cut_by);
         let ts = (at * ticks).round() as i64;
         let pts = match *last {
             Some(last) if ts <= last => last + 1,
@@ -536,6 +546,16 @@ fn drawable(cues: &[f64], read_to: f64) -> usize {
 fn filtered(made: Vec<Filtered>) -> impl Iterator<Item = (frame::Video, f64)> {
     made.into_iter()
         .map(|filtered| (filtered.frame, filtered.time))
+}
+
+/// When the packet of the frame that shows at `at` is decoded, as `sent`
+/// has it, in the stream's ticks: that of the last frame shown by then,
+/// as a field shows after its frame does. Those of frames before it,
+/// which never came out, are let go of.
+fn decoded_at(sent: &mut BTreeMap<i64, i64>, at: f64) -> Option<i64> {
+    let (&shown, &dts) = sent.range(..=at.floor() as i64).next_back()?;
+    *sent = sent.split_off(&shown);
+    Some(dts)
 }
 
 /// A copied video packet to pass on, from a keyframe on: the one at `from`,

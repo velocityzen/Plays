@@ -1,7 +1,7 @@
 //! What's done to each track's packets, set up as the plan says: copying
 //! them, or decoding them and encoding them again with subtitles drawn in.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -40,7 +40,7 @@ pub(super) enum Work {
         started: bool,
         from: f64,
     },
-    Video(VideoWork),
+    Video(Box<VideoWork>),
     Audio {
         decoder: ffmpeg::decoder::Audio,
         encoder: Box<AudioEncoder>,
@@ -80,6 +80,49 @@ pub(super) struct VideoWork {
     /// Dolby Vision's enhancement layer, decoded beside it and composed
     /// with it.
     pub(super) composed: Option<Box<Composed>>,
+    /// Which frames are encoded, where its frame rate is halved.
+    pub(super) kept: Option<Box<Kept>>,
+    /// Where it's cut where a copy of it is, at when MP4's keyframes are
+    /// decoded: each packet sent to be decoded whose frame hasn't come
+    /// out, by when it shows, and when it's decoded, in the stream's
+    /// ticks. A frame goes in the segment its packet is decoded in, as
+    /// in the copy, which has the frames decoded after a keyframe that
+    /// show before it in that keyframe's segment.
+    pub(super) sent: Option<BTreeMap<i64, i64>>,
+}
+
+/// The frames kept of video whose frame rate is halved: of each time a
+/// frame at the rate kept shows, counted from the media's start, the
+/// first, so that a job starting anywhere keeps those another does.
+pub(super) struct Kept {
+    /// Frames a second kept.
+    rate: f64,
+    /// When the media starts, in seconds.
+    origin: f64,
+    /// Where the last frame kept is, counted in frames at `rate`.
+    last: Option<i64>,
+}
+
+impl Kept {
+    pub(super) fn new(rate: f64, origin: f64) -> Self {
+        Self {
+            rate,
+            origin,
+            last: None,
+        }
+    }
+
+    /// Whether the frame at `time`, in seconds, is kept: one after the
+    /// last kept, in another frame's time at the rate kept, a quarter of
+    /// a frame early taken as on time, as times can be a little off.
+    pub(super) fn keeps(&mut self, time: f64) -> bool {
+        let at = ((time - self.origin) * self.rate + 0.25).floor() as i64;
+        if self.last.is_some_and(|last| at <= last) {
+            return false;
+        }
+        self.last = Some(at);
+        true
+    }
 }
 
 /// The video track's work and output stream, and its stream's index and
@@ -119,6 +162,7 @@ pub(super) fn video_work(
             bit_rate,
             fitted,
             composed,
+            halved,
             ..
         } => {
             let composed = composed
@@ -133,15 +177,8 @@ pub(super) fn video_work(
             let filter = filters
                 .any()
                 .then(|| Box::new(Filter::new(filters, frame_ticks(frame_rate, time_base))));
-            // Fields between frames: twice as many frames, half as far apart.
-            let (time_base, frame_rate) = if by_field {
-                (
-                    Rational::new(time_base.numerator(), time_base.denominator() * 2),
-                    frame_rate.map(|rate| Rational::new(rate.numerator() * 2, rate.denominator())),
-                )
-            } else {
-                (time_base, frame_rate)
-            };
+            let (time_base, frame_rate, kept) =
+                encoded_rate(time_base, frame_rate, by_field, *halved, media.info.start);
             let info = media.info.video(*stream);
             let reshapes = info.is_some_and(|video| video.ipt);
             let colors = kept_colors(Colors::of(&parameters), *ten_bit, *hdr, reshapes);
@@ -173,7 +210,7 @@ pub(super) fn video_work(
                 dolby_vision: false,
             };
             (
-                Work::Video(VideoWork {
+                Work::Video(Box::new(VideoWork {
                     decoding,
                     stopped,
                     filter,
@@ -189,7 +226,9 @@ pub(super) fn video_work(
                     adjustments: media.plan.adjustments,
                     fitted: *fitted,
                     composed: composed.map(Box::new),
-                }),
+                    kept,
+                    sent: (domain == Domain::Dts).then(BTreeMap::new),
+                })),
                 out,
             )
         }
@@ -306,6 +345,42 @@ pub(super) fn audio_work(
         }
     };
     Ok((stream_index, time_base, work, out))
+}
+
+/// The time base and frame rate of video encoded from frames at
+/// `frame_rate` in `time_base`, and the frames kept of it. By field, there
+/// are twice as many frames, half as far apart. Halved `halved` times, a
+/// frame of each two is kept each time, counted from `origin`, when the
+/// media starts.
+fn encoded_rate(
+    time_base: Rational,
+    frame_rate: Option<Rational>,
+    by_field: bool,
+    halved: u32,
+    origin: f64,
+) -> (Rational, Option<Rational>, Option<Box<Kept>>) {
+    let (time_base, frame_rate) = if by_field {
+        (
+            Rational::new(time_base.numerator(), time_base.denominator() * 2),
+            frame_rate.map(|rate| Rational::new(rate.numerator() * 2, rate.denominator())),
+        )
+    } else {
+        (time_base, frame_rate)
+    };
+    let frame_rate = halved_rate(frame_rate, halved);
+    let kept = (halved > 0)
+        .then(|| frame_rate.map(|rate| Box::new(Kept::new(f64::from(rate), origin))))
+        .flatten();
+    (time_base, frame_rate, kept)
+}
+
+/// `rate` halved `times` times, where it's known and can be.
+fn halved_rate(rate: Option<Rational>, times: u32) -> Option<Rational> {
+    let rate = rate?;
+    let denominator = (0..times).try_fold(rate.denominator(), |denominator, _| {
+        denominator.checked_mul(2)
+    })?;
+    Some(Rational::new(rate.numerator(), denominator))
 }
 
 /// How long a frame of `frame_rate` shows, in ticks of `time_base`: a

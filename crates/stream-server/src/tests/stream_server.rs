@@ -163,8 +163,8 @@ pub(super) fn sibling(url: &str, name: &str) -> String {
 
 pub(super) struct Probed {
     codec: Id,
-    width: u32,
-    height: u32,
+    pub(super) width: u32,
+    pub(super) height: u32,
     /// Each packet's presentation time, in seconds, in the order read.
     pub(super) times: Vec<f64>,
     keys: Vec<bool>,

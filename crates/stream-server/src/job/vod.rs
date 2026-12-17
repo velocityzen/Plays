@@ -177,6 +177,11 @@ struct VodState {
     /// The last job that failed, and why.
     failure: Option<(u64, String)>,
     closed: bool,
+    /// How many requests wait for a segment or the init segment.
+    asking: usize,
+    /// Whether the device plays another version, the job kept till no
+    /// request waits on it.
+    resting: bool,
     /// How many times a request has waited, for the tests to see.
     #[cfg(test)]
     waits: usize,
@@ -273,6 +278,10 @@ impl Vod {
 
     /// The init segment, for MP4 segments.
     pub fn init(self: &Arc<Self>) -> Result<Arc<Vec<u8>>, Error> {
+        self.asked(|| self.wait_for_init())
+    }
+
+    fn wait_for_init(self: &Arc<Self>) -> Result<Arc<Vec<u8>>, Error> {
         let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
         let mut mine = None;
@@ -316,6 +325,29 @@ impl Vod {
 
     /// Segment `segment`, made now if it isn't already.
     pub fn segment(self: &Arc<Self>, segment: usize) -> Result<Arc<Vec<u8>>, Error> {
+        self.asked(|| self.wait_for(segment))
+    }
+
+    /// What `ask` answers, a request waiting on this version as it does:
+    /// a device asking for it plays it. Once none waits, a version the
+    /// device moved from while one did has its job stopped.
+    fn asked<T>(&self, ask: impl FnOnce() -> T) -> T {
+        {
+            let mut state = lock(&self.state);
+            state.asking += 1;
+            state.resting = false;
+        }
+        let answer = ask();
+        let mut state = lock(&self.state);
+        state.asking -= 1;
+        if state.asking == 0 && state.resting {
+            state.resting = false;
+            self.stop(&mut state);
+        }
+        answer
+    }
+
+    fn wait_for(self: &Arc<Self>, segment: usize) -> Result<Arc<Vec<u8>>, Error> {
         let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
         state.wanted = segment;
@@ -356,14 +388,48 @@ impl Vod {
         }
     }
 
+    /// The last segment asked for.
+    pub fn wanted(&self) -> usize {
+        lock(&self.state).wanted
+    }
+
+    /// Have its first job start at `segment`, where none's started yet:
+    /// a version the device moves to, from where it played another.
+    pub fn start_near(&self, segment: usize) {
+        let mut state = lock(&self.state);
+        if state.jobs == 0 {
+            state.wanted = segment;
+        }
+    }
+
+    /// Stop making segments, as the device plays another version: a
+    /// request makes them again. A request still waiting is answered
+    /// first, by the job it waits on: a device moving between versions as
+    /// fast as its network changes may still want it, and takes a failed
+    /// one as a version it can't play.
+    pub fn rest(&self) {
+        let mut state = lock(&self.state);
+        if state.asking > 0 {
+            state.resting = true;
+        } else {
+            self.stop(&mut state);
+        }
+    }
+
+    /// Stop its job, if one runs.
+    fn stop(&self, state: &mut VodState) {
+        if let Some(job) = state.job.take() {
+            self.cuts.stop(&job.stop);
+            self.changed.notify_all();
+        }
+    }
+
     /// Stop making segments, for good.
     pub fn close(&self) {
         self.cuts.close();
         let mut state = lock(&self.state);
         state.closed = true;
-        if let Some(job) = state.job.take() {
-            self.cuts.stop(&job.stop);
-        }
+        self.stop(&mut state);
         state.segments.clear();
         self.changed.notify_all();
     }

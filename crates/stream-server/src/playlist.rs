@@ -41,7 +41,9 @@ pub(crate) struct SubtitlesRendition {
     pub name: String,
 }
 
-pub(crate) fn master(variant: &Variant, subtitles: Option<&SubtitlesRendition>) -> String {
+/// The master playlist: each version of the video, the cast's own first,
+/// at `video.m3u8`, then lighter ones, under their numbers.
+pub(crate) fn master(variants: &[Variant], subtitles: Option<&SubtitlesRendition>) -> String {
     let mut out = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
     if let Some(subtitles) = subtitles {
         let _ = write!(
@@ -54,26 +56,32 @@ pub(crate) fn master(variant: &Variant, subtitles: Option<&SubtitlesRendition>) 
         }
         out.push_str("DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subs.m3u8\"\n");
     }
-    let _ = write!(out, "#EXT-X-STREAM-INF:BANDWIDTH={}", variant.bandwidth);
-    if let Some(codecs) = &variant.codecs {
-        let _ = write!(out, ",CODECS=\"{codecs}\"");
-        if let Some(supplemental) = &variant.supplemental {
-            let _ = write!(out, ",SUPPLEMENTAL-CODECS=\"{supplemental}\"");
+    for (version, variant) in variants.iter().enumerate() {
+        let _ = write!(out, "#EXT-X-STREAM-INF:BANDWIDTH={}", variant.bandwidth);
+        if let Some(codecs) = &variant.codecs {
+            let _ = write!(out, ",CODECS=\"{codecs}\"");
+            if let Some(supplemental) = &variant.supplemental {
+                let _ = write!(out, ",SUPPLEMENTAL-CODECS=\"{supplemental}\"");
+            }
         }
+        if let Some((width, height)) = variant.resolution {
+            let _ = write!(out, ",RESOLUTION={width}x{height}");
+        }
+        if let Some(rate) = variant.frame_rate {
+            let _ = write!(out, ",FRAME-RATE={rate:.3}");
+        }
+        if let Some(hdr) = variant.hdr {
+            let _ = write!(out, ",VIDEO-RANGE={}", video_range(hdr));
+        }
+        if subtitles.is_some() {
+            out.push_str(",SUBTITLES=\"subs\"");
+        }
+        out.push_str(",CLOSED-CAPTIONS=NONE\n");
+        if version > 0 {
+            let _ = write!(out, "{version}/");
+        }
+        out.push_str("video.m3u8\n");
     }
-    if let Some((width, height)) = variant.resolution {
-        let _ = write!(out, ",RESOLUTION={width}x{height}");
-    }
-    if let Some(rate) = variant.frame_rate {
-        let _ = write!(out, ",FRAME-RATE={rate:.3}");
-    }
-    if let Some(hdr) = variant.hdr {
-        let _ = write!(out, ",VIDEO-RANGE={}", video_range(hdr));
-    }
-    if subtitles.is_some() {
-        out.push_str(",SUBTITLES=\"subs\"");
-    }
-    out.push_str(",CLOSED-CAPTIONS=NONE\nvideo.m3u8\n");
     out
 }
 
@@ -441,11 +449,18 @@ fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
     })
 }
 
-/// What the master playlist says: bandwidth, codecs, size and rate.
+/// The bit rate of copied sound that doesn't say its own: as much as
+/// AC-3 has.
+const COPIED_SOUND: u64 = 640_000;
+
+/// What the master playlist says: bandwidth, codecs, size and rate. Its
+/// bandwidth is the file's where its video is copied, else the encoder's
+/// most and the sound's.
 pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
     let mut codecs = Vec::new();
     let mut known = true;
     let mut copied = false;
+    let mut copied_sound = 0;
     let mut encoded = 0;
     let mut supplemental = None;
     let mut resolution = None;
@@ -493,7 +508,9 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
     }
     match &plan.audio {
         Some(AudioPlan::Copy { stream, .. }) => {
-            copied = true;
+            copied_sound = (info.audio(*stream))
+                .and_then(|audio| audio.bit_rate)
+                .unwrap_or(COPIED_SOUND);
             match input
                 .stream(*stream)
                 .and_then(|s| audio_codec(&s.parameters()))
@@ -518,7 +535,7 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
     let copied = if copied {
         info.bit_rate.unwrap_or(8_000_000)
     } else {
-        0
+        copied_sound
     };
     Variant {
         bandwidth: (copied + encoded) * 11 / 10,
@@ -527,6 +544,25 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
         resolution,
         frame_rate,
         hdr: plan.shown_hdr(info),
+    }
+}
+
+/// A version of a cast's video, for a log: its size, frame rate, codecs
+/// and bandwidth.
+impl std::fmt::Display for Variant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.resolution {
+            Some((width, height)) => write!(f, "{width}x{height}")?,
+            None => f.write_str("of a size unknown")?,
+        }
+        if let Some(rate) = self.frame_rate {
+            write!(f, " at {rate:.3} fps")?;
+        }
+        if let Some(codecs) = &self.codecs {
+            write!(f, " in {codecs}")?;
+        }
+        let megabits = self.bandwidth as f64 / 1e6;
+        write!(f, ", {megabits:.1} Mbit/s at most")
     }
 }
 

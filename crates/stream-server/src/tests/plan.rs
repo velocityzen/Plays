@@ -68,6 +68,7 @@ pub(super) fn with_pictures(codec: VideoCodec) -> MediaInfo {
         codec: AudioCodec::Aac,
         channels: 2,
         sample_rate: 48_000,
+        bit_rate: None,
     };
     MediaInfo {
         container: Container::Matroska,

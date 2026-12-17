@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, Weak};
 use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
 use decoders::pool::{self, Pool};
+use ffmpeg_next::format::context::Input;
 use filters::Filters;
 use network::lock;
 #[cfg(test)]
@@ -226,27 +227,13 @@ impl Server {
         let mut plan = plan::plan(&info, &request)?;
         let live = request.source.is_live() || info.duration.is_none();
         let segment = self.shared.segment;
-        let cuts = match plan.delivery {
-            Delivery::Hls(_) if !live => {
-                let source = &request.source;
-                let mut cuts = segments::cuts(&mut input, &info, &plan, segment, source);
-                let copied = matches!(plan.video, Some(VideoPlan::Copy { .. }));
-                let longest = cuts.longest_at_first(cancel);
-                if copied && longest > segment * segments::LONGEST_COPIED {
-                    match plan::re_encode_video(&mut plan, &info, &request) {
-                        Ok(()) => cuts = segments::cuts(&mut input, &info, &plan, segment, source),
-                        Err(err) => log::warn!(
-                            "{}: keyframes {longest:.0} s apart, copied as they are: {err}",
-                            source.location(),
-                        ),
-                    }
-                }
-                Some(cuts)
-            }
-            _ => None,
-        };
-        log::info!("casting {}: {}", request.source.location(), plan.describe());
-        let variant = playlist::variant(&input, &info, &plan);
+        let cuts = (matches!(plan.delivery, Delivery::Hls(_)) && !live)
+            .then(|| cut(&mut input, &info, &mut plan, &request, segment, cancel));
+        let versions = versions(&info, &request, &plan, cuts.is_some());
+        let variants = std::iter::once(&plan)
+            .chain(&versions)
+            .map(|plan| playlist::variant(&input, &info, plan))
+            .collect();
         let hvcc = hvcc::of_copied(&mut input, &plan);
         drop(input);
         if cancel.load(Ordering::Relaxed) {
@@ -257,26 +244,38 @@ impl Server {
         }
         let text = drawn_text(&info, &plan, &request, &stop);
         let subtitle_style = subtitle_style(&request);
-        let media = Arc::new(Media {
-            source: request.source.clone(),
-            kind: plan.segments(),
-            info,
-            plan,
-            segment,
-            subtitle_delay: request.subtitle_delay,
-            subtitle_speed: request.subtitle_speed,
-            hvcc,
-            text,
-            subtitle_style,
-            decoders: request.decoders,
-        });
+        let media_of = |info: MediaInfo, plan: Plan, hvcc: Option<Vec<u8>>| {
+            Arc::new(Media {
+                source: request.source.clone(),
+                kind: plan.segments(),
+                info,
+                plan,
+                segment,
+                subtitle_delay: request.subtitle_delay,
+                subtitle_speed: request.subtitle_speed,
+                hvcc,
+                text: text.clone(),
+                subtitle_style: subtitle_style.clone(),
+                decoders: request.decoders,
+            })
+        };
+        // Versions re-encode the video, which has no record to add.
+        let versions: Vec<Arc<Media>> = (versions.into_iter())
+            .map(|version| media_of(info.clone(), version, None))
+            .collect();
+        let media = media_of(info, plan, hvcc);
         let output = match (media.plan.delivery, cuts) {
             (Delivery::Direct, _) => Output::Direct,
             (Delivery::File, _) => match &media.source {
                 Source::File(path) => Output::File(path.clone()),
                 Source::Stream { .. } => Output::Direct,
             },
-            (Delivery::Hls(_), Some(cuts)) => Output::Vod(Vod::new(Arc::clone(&media), cuts)),
+            (Delivery::Hls(_), Some(cuts)) => Output::Vod(
+                std::iter::once(Arc::clone(&media))
+                    .chain(versions)
+                    .map(|media| Vod::new(media, Arc::clone(&cuts)))
+                    .collect(),
+            ),
             (Delivery::Hls(_), None) => Output::Live(Live::new(Arc::clone(&media))),
             (Delivery::Stream, _) => Output::Stream,
             (Delivery::Sound(container), _) => Output::Sound(container),
@@ -306,7 +305,8 @@ impl Server {
             device: device.ip(),
             media,
             output,
-            variant,
+            variants,
+            playing: Mutex::default(),
             hls_subtitles: request.profile.hls_subtitles,
             request,
             stop,
@@ -339,12 +339,12 @@ impl Server {
         let (casts, jobs) = {
             let casts = lock(&self.shared.casts);
             let jobs = (casts.values())
-                .filter(|state| match &state.output {
-                    Output::Vod(vod) => vod.running(),
-                    Output::Live(live) => live.running(),
-                    _ => false,
+                .map(|state| match &state.output {
+                    Output::Vod(versions) => versions.iter().filter(|vod| vod.running()).count(),
+                    Output::Live(live) => usize::from(live.running()),
+                    _ => 0,
                 })
-                .count();
+                .sum();
             (casts.len(), jobs)
         };
         Load {
@@ -512,7 +512,9 @@ enum Output {
     /// The device fetches the source's own URL.
     Direct,
     File(PathBuf),
-    Vod(Arc<Vod>),
+    /// A file's segments: of each version of its video, the cast's own
+    /// first, then lighter ones.
+    Vod(Vec<Arc<Vod>>),
     Live(Arc<Live>),
     Stream,
     /// The sound alone, AAC with ADTS headers or FLAC.
@@ -542,7 +544,10 @@ struct CastState {
     file_name: String,
     media: Arc<Media>,
     output: Output,
-    variant: Variant,
+    /// What the master playlist says of each version of the video.
+    variants: Vec<Variant>,
+    /// The version the device last asked for a segment of.
+    playing: Mutex<Option<usize>>,
     /// Whether the HLS playlist lists the subtitles.
     hls_subtitles: bool,
     /// What it was asked for, to plan the media again by.
@@ -626,7 +631,7 @@ impl CastState {
             subtitles.stop.store(true, Ordering::Relaxed);
         }
         match &self.output {
-            Output::Vod(vod) => vod.close(),
+            Output::Vod(versions) => versions.iter().for_each(|vod| vod.close()),
             Output::Live(live) => live.close(),
             _ => {}
         }
@@ -731,7 +736,9 @@ impl CastState {
                     }
                 }
             }
-            Output::Vod(vod) => self.respond_vod(vod, name, request.method == http::Method::Head),
+            Output::Vod(versions) => {
+                self.respond_vod(versions, name, request.method == http::Method::Head)
+            }
             Output::Live(live) => {
                 self.respond_live(live, name, request.method == http::Method::Head)
             }
@@ -772,29 +779,62 @@ impl CastState {
             }
             _ => None,
         };
-        let master = playlist::master(&self.variant, subtitles.as_ref());
+        let master = playlist::master(&self.variants, subtitles.as_ref());
         log::debug!("the master playlist:\n{master}");
         Response::text(HLS_MIME, master)
     }
 
-    /// What `name` of a cast in segments is; of a segment asked after,
-    /// as `head` says a HEAD does, what's made of it, which a GET makes.
-    fn respond_vod(&self, vod: &Arc<Vod>, name: &str, head: bool) -> Response {
+    /// What `name` of a cast in segments is, of the cast's own version of
+    /// its video or, under a version's number, of a lighter one; of a
+    /// segment asked after, as `head` says a HEAD does, what's made of it,
+    /// which a GET makes.
+    fn respond_vod(&self, versions: &[Arc<Vod>], name: &str, head: bool) -> Response {
+        let Some((version, name)) = version_of(name) else {
+            return Response::status(404);
+        };
+        let Some(vod) = versions.get(version) else {
+            return Response::status(404);
+        };
         let kind = self.media.kind;
         match name {
-            "master.m3u8" => self.master(),
+            "master.m3u8" if version == 0 => self.master(),
             "video.m3u8" => listing(vod.playlist()),
             "init.mp4" if kind == Segments::Fmp4 && head => made(vod.made_init(), "video/mp4"),
-            "init.mp4" if kind == Segments::Fmp4 => answer(vod.init(), "video/mp4"),
+            "init.mp4" if kind == Segments::Fmp4 => {
+                // Made where the version played is, for one moved to.
+                if let Some(played) = *lock(&self.playing)
+                    && played != version
+                {
+                    vod.start_near(versions[played].wanted());
+                }
+                answer(vod.init(), "video/mp4")
+            }
             _ => match segment_number(name, kind) {
                 Some(segment) if segment < vod.cuts().listed() && head => {
                     made(vod.made(segment), segment_mime(kind))
                 }
                 Some(segment) if segment < vod.cuts().listed() => {
+                    self.plays(versions, version);
                     answer(vod.segment(segment), segment_mime(kind))
                 }
                 _ => Response::status(404),
             },
+        }
+    }
+
+    /// The device plays `version` of `versions`, as it asks for a segment
+    /// of it: the others' jobs stop, and a version it moves to is logged.
+    fn plays(&self, versions: &[Arc<Vod>], version: usize) {
+        let mut playing = lock(&self.playing);
+        for (other, vod) in versions.iter().enumerate() {
+            if other != version {
+                vod.rest();
+            }
+        }
+        if playing.replace(version) != Some(version)
+            && let Some(variant) = self.variants.get(version)
+        {
+            log::info!("{} plays the video {variant}", self.device);
         }
     }
 
@@ -892,7 +932,7 @@ impl CastState {
             return Some(Response::status(404));
         };
         let vod = match &self.output {
-            Output::Vod(vod) => Some(vod),
+            Output::Vod(versions) => versions.first(),
             _ => None,
         };
         if name == "subs.m3u8" {
@@ -968,6 +1008,17 @@ impl Shared {
         );
         response
     }
+}
+
+/// Which version of a cast's video `name` is of, and its name in it: the
+/// cast's own, or one under the number of a lighter one.
+fn version_of(name: &str) -> Option<(usize, &str)> {
+    let Some((number, name)) = name.split_once('/') else {
+        return Some((0, name));
+    };
+    let version: usize = number.parse().ok()?;
+    // One name for each: 1, not +1 or 01; and the cast's own has none.
+    (version > 0 && version.to_string() == number).then_some((version, name))
 }
 
 /// A playlist, and whether it's its last: one that may yet grow is asked
@@ -1046,6 +1097,56 @@ fn file_name(source: &Source) -> String {
         },
         Source::Stream { .. } => "media".into(),
     }
+}
+
+/// Where a file sent in HLS is cut into segments `segment` long: at its
+/// video's keyframes where it's copied, unless they're too far apart,
+/// where `plan` re-encodes it instead, if it can.
+fn cut(
+    input: &mut Input,
+    info: &MediaInfo,
+    plan: &mut Plan,
+    request: &CastRequest,
+    segment: f64,
+    cancel: &AtomicBool,
+) -> Arc<segments::Cuts> {
+    let source = &request.source;
+    let cuts = segments::cuts(input, info, plan, segment, source);
+    let copied = matches!(plan.video, Some(VideoPlan::Copy { .. }));
+    let longest = cuts.longest_at_first(cancel);
+    if !copied || longest <= segment * segments::LONGEST_COPIED {
+        return cuts;
+    }
+    match plan::re_encode_video(plan, info, request) {
+        Ok(()) => segments::cuts(input, info, plan, segment, source),
+        Err(err) => {
+            log::warn!(
+                "{}: keyframes {longest:.0} s apart, copied as they are: {err}",
+                source.location(),
+            );
+            cuts
+        }
+    }
+}
+
+/// Lighter versions of `plan`'s video, for the device to pick from, where
+/// it's `cut` into segments; the cast logged, with how many there are.
+fn versions(info: &MediaInfo, request: &CastRequest, plan: &Plan, cut: bool) -> Vec<Plan> {
+    let versions = if cut {
+        plan::ladder(info, request, plan)
+    } else {
+        Vec::new()
+    };
+    let lighter = match versions.len() {
+        0 => String::new(),
+        count => format!(", with {count} lighter versions"),
+    };
+    log::info!(
+        "casting {}: {}{lighter}",
+        request.source.location(),
+        plan.describe(),
+    );
+    versions
 }
 
 /// How `request` has subtitles drawn in go: as its text is drawn, else as

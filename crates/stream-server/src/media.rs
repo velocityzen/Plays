@@ -219,6 +219,8 @@ pub struct AudioInfo {
     pub codec: AudioCodec,
     pub channels: u16,
     pub sample_rate: u32,
+    /// Bits a second, where its stream says.
+    pub bit_rate: Option<u64>,
 }
 
 impl MediaInfo {
@@ -464,17 +466,19 @@ fn bit_depth(format: i32) -> u8 {
 fn audio_info(parameters: &ffmpeg::codec::Parameters) -> AudioInfo {
     // SAFETY: the parameters belong to an open stream. They are read
     // through the pointer, never a reference, as `video_info` says.
-    let (channels, sample_rate) = unsafe {
+    let (channels, sample_rate, bit_rate) = unsafe {
         let raw = parameters.as_ptr();
         (
             (*raw).ch_layout.nb_channels.max(0) as u16,
             (*raw).sample_rate.max(0) as u32,
+            (*raw).bit_rate,
         )
     };
     AudioInfo {
         codec: audio_codec(parameters.id()),
         channels,
         sample_rate,
+        bit_rate: u64::try_from(bit_rate).ok().filter(|rate| *rate > 0),
     }
 }
 

@@ -139,6 +139,14 @@ in code. If a sample is missing, the tests skip it.
     Vision that the device shows as it is, without the gamma
   - Video fitted to the screen of a device that stretches it, with black
     around it (AirPlay TVs of other makes)
+  - Lighter versions in the master playlist: 2160p (HEVC only), 1440p,
+    1080p, 1080p at half a rate above 30, 720p and 540p, each made when
+    the device asks for it, and the jobs of the others stopped once no
+    request waits on them
+  - Each version's segment k with the frames of the copied one's, also
+    those of an open GOP that show before its keyframe, so a device
+    that moves between versions at a segment gets each frame once
+  - Video above 60 frames a second re-encoded at half its rate
 - MPEG-TS from a start time (DLNA), with SubRip
 - HDR10 and HLG for a device that does not get them, in 8-bit or 10-bit:
   fitted to SDR in BT.709, and PQ fitted by the curves of the video itself
@@ -164,7 +172,9 @@ in code. If a sample is missing, the tests skip it.
 
 These samples are too big to commit. They are in `ignore/`:
 
-- HEVC Main 10 HLG, 4K60, Dolby Vision 8.4, AAC (MOV)
+- HEVC Main 10 HLG, 4K60, Dolby Vision 8.4, AAC (MOV), in open GOPs:
+  its lighter versions made in HLG for an Apple TV 4K, and in H.264 SDR
+  for a TV of 1080p; a device moving between versions at each segment
 - HEVC 4K Dolby Vision 7 FEL: Matroska, MP4 with AC-3 5.1, and DTS 5.1
 - HEVC 4K Dolby Vision 7 FEL in one track, no sound: cast composed from
   the middle, to an Apple TV 4K as HDR10, made 3.5 times as fast as it

@@ -116,6 +116,8 @@ GPU-accelerated UI framework of Zed.
   needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for
   other devices
+- Over HLS, lighter versions of the video for the device to pick from.
+  Plays makes a version only when the device plays it
 - Casts keep subtitles, delays and picture adjustments
 - The sound of a video to a speaker, while its picture plays on this
   computer

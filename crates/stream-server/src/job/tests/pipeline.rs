@@ -197,3 +197,22 @@ fn a_track_whose_decoder_panicked_says_why() {
         "{error}"
     );
 }
+
+/// The packet of a frame is found by when the frame shows, and a field's
+/// by its frame's, shown before it; those of frames before, which never
+/// came out, are let go of. A frame before any sent has none.
+#[test]
+fn a_frames_packet_is_found_by_when_it_shows() {
+    let mut sent = BTreeMap::from([(10, 4), (30, 6), (20, 8), (40, 9)]);
+    assert_eq!(decoded_at(&mut sent, 5.0), None);
+    assert_eq!(decoded_at(&mut sent, 20.0), Some(8));
+    assert_eq!(
+        sent.keys().copied().collect::<Vec<_>>(),
+        [20, 30, 40],
+        "10 never came"
+    );
+    assert_eq!(decoded_at(&mut sent, 25.0), Some(8), "its second field");
+    assert_eq!(decoded_at(&mut sent, 30.0), Some(6));
+    assert_eq!(decoded_at(&mut sent, 30.5), Some(6));
+    assert_eq!(sent.keys().copied().collect::<Vec<_>>(), [30, 40]);
+}

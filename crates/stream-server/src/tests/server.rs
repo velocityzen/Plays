@@ -538,7 +538,7 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
 
 /// The cast `state` is, its segments found as far as `cuts` says.
 fn found_as(state: &CastState, cuts: Arc<segments::Cuts>) -> CastState {
-    let output = Output::Vod(Vod::new(Arc::clone(&state.media), cuts));
+    let output = Output::Vod(vec![Vod::new(Arc::clone(&state.media), cuts)]);
     cast_as(state, Arc::clone(&state.media), output)
 }
 
@@ -571,14 +571,15 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
         file_name: state.file_name.clone(),
         media,
         output,
-        variant: Variant {
+        variants: vec![Variant {
             bandwidth: 1,
             codecs: None,
             supplemental: None,
             resolution: None,
             frame_rate: None,
             hdr: None,
-        },
+        }],
+        playing: Mutex::default(),
         hls_subtitles: true,
         request: state.request.clone(),
         stop: Arc::default(),
@@ -615,7 +616,7 @@ fn serves_the_segments_found_as_they_are() {
     };
     let cuts = segments::Cuts::scanned_as(found(1.0), 1.0);
     let state = found_as(&cast.state, Arc::clone(&cuts));
-    let Output::Vod(vod) = &state.output else {
+    let Output::Vod(versions) = &state.output else {
         unreachable!();
     };
     state.set_subtitles(Some(SubtitleSource::File {
@@ -626,10 +627,10 @@ fn serves_the_segments_found_as_they_are() {
     }));
     let status = |name: &str| match state.respond_subtitles(name) {
         Some(response) => response.status,
-        None => state.respond_vod(vod, name, false).status,
+        None => state.respond_vod(versions, name, false).status,
     };
 
-    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8", false));
+    let (playlist, again) = listed(&state.respond_vod(versions, "video.m3u8", false));
     assert!(again && playlist.contains("#EXT-X-PLAYLIST-TYPE:EVENT"));
     assert!(playlist.ends_with("\n0.ts\n"), "{playlist}");
     let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
@@ -638,7 +639,7 @@ fn serves_the_segments_found_as_they_are() {
     assert_eq!((status("1.ts"), status("s1.vtt")), (404, 404), "not yet");
 
     cuts.found_as(found(2.0), true);
-    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8", false));
+    let (playlist, again) = listed(&state.respond_vod(versions, "video.m3u8", false));
     assert!(!again && playlist.ends_with("\n1.ts\n#EXT-X-ENDLIST\n"));
     let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
     assert!(!again && subtitles.ends_with("\ns1.vtt\n#EXT-X-ENDLIST\n"));
@@ -667,27 +668,28 @@ fn a_head_of_a_segment_makes_nothing() {
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     cuts.found_as(found, true);
     let state = found_as(&cast.state, cuts);
-    let Output::Vod(vod) = &state.output else {
+    let Output::Vod(versions) = &state.output else {
         unreachable!();
     };
-    let head = state.respond_vod(vod, "1.ts", true);
+    let vod = &versions[0];
+    let head = state.respond_vod(versions, "1.ts", true);
     assert_eq!(vod.waits(), 0, "answered at once");
     assert_eq!(head.status, 200);
     assert!(matches!(head.body, Body::Stream(_)), "of no length known");
     assert!(head.headers.iter().any(|(name, _)| name == "Content-Type"));
     assert!(vod.made(1).is_none(), "nothing made");
 
-    let got = state.respond_vod(vod, "1.ts", false);
+    let got = state.respond_vod(versions, "1.ts", false);
     let Body::Bytes(bytes) = &got.body else {
         panic!("a segment made, {}", got.status);
     };
-    let head = state.respond_vod(vod, "1.ts", true);
+    let head = state.respond_vod(versions, "1.ts", true);
     let Body::Bytes(again) = &head.body else {
         panic!("its length known once made");
     };
     assert!(Arc::ptr_eq(bytes, again));
     assert_eq!(
-        state.respond_vod(vod, "2.ts", true).status,
+        state.respond_vod(versions, "2.ts", true).status,
         404,
         "past the last"
     );
@@ -713,9 +715,9 @@ fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
     let state = cast_as(
         &cast.state,
         Arc::clone(&media),
-        Output::Vod(Arc::clone(&vod)),
+        Output::Vod(vec![Arc::clone(&vod)]),
     );
-    let head = state.respond_vod(&vod, "init.mp4", true);
+    let head = state.respond_vod(std::slice::from_ref(&vod), "init.mp4", true);
     assert!(matches!((head.status, &head.body), (200, Body::Stream(_))));
     assert!(vod.made_init().is_none(), "nothing made");
     assert_eq!(vod.waits(), 0, "answered at once");
@@ -1004,4 +1006,254 @@ fn a_cast_removed_counts_nothing_nor_does_its_connection() {
     let _connection = TcpStream::connect(local(port)).unwrap();
     server.remove(&cast);
     assert_eq!(server.load(), Load::default());
+}
+
+/// A name is of the cast's own version of its video, or of a lighter one
+/// under its number, written one way alone.
+#[test]
+fn a_name_is_of_a_version_by_its_number_alone() {
+    assert_eq!(version_of("video.m3u8"), Some((0, "video.m3u8")));
+    assert_eq!(version_of("1/video.m3u8"), Some((1, "video.m3u8")));
+    assert_eq!(version_of("12/3.ts"), Some((12, "3.ts")));
+    assert_eq!(version_of("1/2/3.ts"), Some((1, "2/3.ts")));
+    for other in [
+        "0/video.m3u8",
+        "01/video.m3u8",
+        "+1/video.m3u8",
+        "-1/video.m3u8",
+        "a/video.m3u8",
+        "/video.m3u8",
+    ] {
+        assert_eq!(version_of(other), None, "{other}");
+    }
+}
+
+/// Two versions of the clip, in HLS segments of `kind`, cut as `found`
+/// says, all of them found if `done`: in `cast`'s state.
+fn two_versions(
+    cast: &Cast,
+    kind: Segments,
+    found: segments::Timeline,
+    done: bool,
+) -> (CastState, Vec<Arc<Vod>>) {
+    versions_of(cast, kind, found, done, true)
+}
+
+/// Two versions of the clip's sound alone, which segments can be cut
+/// anywhere in, as `two_versions` makes them.
+fn two_of_its_sound(
+    cast: &Cast,
+    kind: Segments,
+    found: segments::Timeline,
+    done: bool,
+) -> (CastState, Vec<Arc<Vod>>) {
+    versions_of(cast, kind, found, done, false)
+}
+
+/// Two versions of the clip, its video too if `video`, as `two_versions`
+/// says.
+fn versions_of(
+    cast: &Cast,
+    kind: Segments,
+    found: segments::Timeline,
+    done: bool,
+    video: bool,
+) -> (CastState, Vec<Arc<Vod>>) {
+    let media = in_segments(&cast.state, kind);
+    let media = Arc::new(Media {
+        source: media.source.clone(),
+        info: media.info.clone(),
+        plan: Plan {
+            delivery: Delivery::Hls(kind),
+            video: media.plan.video.clone().filter(|_| video),
+            ..media.plan.clone()
+        },
+        kind,
+        segment: media.segment,
+        subtitle_delay: 0.0,
+        subtitle_speed: 1.0,
+        hvcc: media.hvcc.clone(),
+        text: None,
+        subtitle_style: SubtitleStyle::default(),
+        decoders: decoders::pool::keeping_none(),
+    });
+    let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
+    if done {
+        cuts.found_as(found, true);
+    }
+    let versions: Vec<Arc<Vod>> = (0..2)
+        .map(|_| Vod::new(Arc::clone(&media), Arc::clone(&cuts)))
+        .collect();
+    let state = cast_as(&cast.state, media, Output::Vod(versions.clone()));
+    (state, versions)
+}
+
+/// Each version is served under its number: its playlist, and segments
+/// made as they're asked for; a number of none isn't, nor is a master
+/// playlist but the cast's own. Asking for a segment of one stops the
+/// others' jobs, and a request of theirs is answered again.
+#[test]
+fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    // Where the second segment ends isn't known: a job waits after the
+    // first till it's stopped.
+    let found = segments::Timeline {
+        starts: vec![0.0, 1.0],
+        end: 1.0,
+        keyframes: None,
+        forced: Vec::new(),
+    };
+    let (state, versions) = two_versions(&cast, Segments::Ts, found, false);
+    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    let own = listed(&state.respond_vod(&versions, "video.m3u8", false));
+    let lighter = listed(&state.respond_vod(&versions, "1/video.m3u8", false));
+    assert_eq!(own, lighter);
+    assert_eq!(status("master.m3u8"), 200);
+    for none in ["2/video.m3u8", "1/master.m3u8", "0/video.m3u8", "1/1.ts"] {
+        assert_eq!(status(none), 404, "{none}");
+    }
+
+    assert_eq!(status("0.ts"), 200);
+    assert!(versions[0].running(), "waiting to know where the next ends");
+    assert_eq!(status("1/0.ts"), 200);
+    assert!(!versions[0].running(), "stopped");
+    assert!(versions[1].running());
+    assert_eq!(*lock(&state.playing), Some(1));
+    // Back to the first, which has the segment kept.
+    assert_eq!(status("0.ts"), 200);
+    assert!(!versions[1].running());
+    assert_eq!(*lock(&state.playing), Some(0));
+    state.close();
+}
+
+/// The load counts the job of each version making segments: both, where
+/// each is asked for at once, before either stops the other's.
+#[test]
+fn its_load_counts_the_job_of_each_version() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let found = segments::Timeline {
+        starts: vec![0.0, 1.0],
+        end: 1.0,
+        keyframes: None,
+        forced: Vec::new(),
+    };
+    let (state, versions) = two_versions(&cast, Segments::Ts, found, false);
+    let state = Arc::new(state);
+    lock(&server.shared.casts).insert(state.token.clone(), Arc::clone(&state));
+    assert_eq!(server.load().jobs, 0);
+    for vod in &versions {
+        assert!(!vod.segment(0).unwrap().is_empty());
+    }
+    assert_eq!(server.load().jobs, 2);
+    state.close();
+}
+
+/// The init segment of a version the device moves to is made where it
+/// plays the one before, not from the start.
+#[test]
+fn a_version_moved_to_makes_its_init_segment_where_the_device_plays() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let found = segments::Timeline {
+        starts: vec![0.0, 1.0],
+        end: 2.0,
+        keyframes: None,
+        forced: Vec::new(),
+    };
+    let (state, versions) = two_versions(&cast, Segments::Fmp4, found, true);
+    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    assert_eq!(status("1.m4s"), 200);
+    assert_eq!(status("1/init.mp4"), 200);
+    assert_eq!(versions[1].wanted(), 1);
+    assert!(versions[1].made(0).is_none(), "nothing made before it");
+    state.close();
+}
+
+/// What `response` sends, made at once.
+fn sent(response: &Response) -> &[u8] {
+    let Body::Bytes(bytes) = &response.body else {
+        panic!("made at once");
+    };
+    bytes
+}
+
+/// The clip's two seconds in segments a quarter of a second long: all
+/// of them, or the first's start alone.
+fn quarters(all: bool) -> segments::Timeline {
+    let count = if all { 8 } else { 1 };
+    segments::Timeline {
+        starts: (0..count).map(|n| f64::from(n) / 4.0).collect(),
+        end: if all { 2.0 } else { 0.0 },
+        keyframes: None,
+        forced: Vec::new(),
+    }
+}
+
+/// A device moving to another version at each segment, as one does as
+/// its network changes, back, and to the same segment of the other, has
+/// each request answered, each version's init segment first where it's
+/// in MP4. Only the version it plays has a job making segments.
+#[test]
+fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
+    for kind in [Segments::Ts, Segments::Fmp4] {
+        let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+        let cast = streamed(&server);
+        let (state, versions) = two_of_its_sound(&cast, kind, quarters(true), true);
+        let extension = crate::playlist::extension(kind);
+        let moves = [(0, 0), (1, 1), (2, 0), (2, 1), (3, 1), (4, 0), (7, 1)];
+        let mut on = None;
+        for (segment, version) in moves {
+            let prefix = if version == 0 {
+                String::new()
+            } else {
+                format!("{version}/")
+            };
+            if kind == Segments::Fmp4 && on != Some(version) {
+                let init = state.respond_vod(&versions, &format!("{prefix}init.mp4"), false);
+                assert_eq!(init.status, 200, "{kind:?}: {version}");
+                assert!(!sent(&init).is_empty(), "{kind:?}: {version}");
+            }
+            on = Some(version);
+            let name = format!("{prefix}{segment}.{extension}");
+            let answer = state.respond_vod(&versions, &name, false);
+            assert_eq!(answer.status, 200, "{kind:?}: {name}");
+            assert!(!sent(&answer).is_empty(), "{kind:?}: {name}");
+            assert_eq!(*lock(&state.playing), Some(version), "{kind:?}: {name}");
+            assert!(!versions[1 - version].running(), "{kind:?}: {name}");
+        }
+        state.close();
+    }
+}
+
+/// A request still waiting on the version the device moves from, as it
+/// moves on before what it asked for comes, is answered, however often
+/// it asks for the other meanwhile: here MP4's init segment, which waits
+/// for the first segment to be cut, as a segment not listed yet isn't
+/// asked for. That version's job stops once it's answered, and the
+/// other's goes on.
+#[test]
+fn a_request_waiting_as_the_device_moves_to_another_version_is_answered() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let (state, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(false), false);
+    let cuts = versions[0].cuts();
+    thread::scope(|scope| {
+        let asking = scope.spawn(|| state.respond_vod(&versions, "init.mp4", false));
+        // Its job waits to know where the first segment ends.
+        cuts.waiting_knowing(1);
+        state.plays(&versions, 1);
+        state.plays(&versions, 1);
+        assert!(versions[0].running(), "kept for the request");
+        cuts.found_as(quarters(true), true);
+        let answer = asking.join().unwrap();
+        assert_eq!(answer.status, 200);
+        assert!(!sent(&answer).is_empty());
+    });
+    assert!(!versions[0].running(), "stopped once it's answered");
+    assert_eq!(state.respond_vod(&versions, "1/1.m4s", false).status, 200);
+    assert!(versions[1].running());
+    assert!(!versions[0].running());
+    state.close();
 }

@@ -3,6 +3,7 @@
 use super::tests::{apple_tv_4k, dolby_vision_media, hdr_media, with_pictures};
 use super::*;
 use crate::testing::encodes_here;
+use crate::{FULL_HD, UHD};
 use ::hdr::ToneCurve;
 
 #[test]
@@ -1015,4 +1016,321 @@ fn filters_video_it_re_encodes_as_asked() {
     re_encode_video(&mut plan, &h264, &request(both)).unwrap();
     assert_eq!(plan.filters, both);
     assert_eq!(plan.frame_rate(&h264), Some(48.0));
+}
+
+/// `codec` video `size` large at `rate` frames a second: 10-bit, of HDR
+/// on a base layer of it, where `hdr` says.
+fn video_at(codec: VideoCodec, size: (u32, u32), rate: f64, hdr: Option<Hdr>) -> MediaInfo {
+    let mut media = match hdr {
+        Some(hdr) => hdr_media(codec, hdr, Some(hdr), false),
+        None => with_pictures(codec),
+    };
+    if let StreamKind::Video(video) = &mut media.streams[0].kind {
+        (video.width, video.height) = size;
+        video.frame_rate = Some(rate);
+    }
+    media
+}
+
+/// A cast to `profile`.
+fn cast_to(profile: Profile) -> CastRequest {
+    CastRequest::new(Source::File("film.mkv".into()), profile)
+}
+
+/// What a version re-encodes its video as: its size, its thousandths of
+/// frames a second, its codec, whether it's 10-bit, and its HDR.
+type Said = ((u32, u32), i64, VideoCodec, bool, Option<Hdr>);
+
+fn said(plan: &Plan, media: &MediaInfo) -> Said {
+    let Some(VideoPlan::Encode {
+        width,
+        height,
+        to,
+        ten_bit,
+        hdr,
+        ..
+    }) = plan.video
+    else {
+        panic!("re-encoded: {:?}", plan.video);
+    };
+    let rate = plan
+        .frame_rate(media)
+        .map(|rate| (rate * 1000.0).round() as i64);
+    ((width, height), rate.unwrap_or(0), to, ten_bit, hdr)
+}
+
+/// The cast's own plan, and what each version of its ladder is.
+fn laddered(media: &MediaInfo, request: &CastRequest) -> (Plan, Vec<Said>) {
+    let top = plan(media, request).unwrap();
+    let versions = ladder(media, request, &top);
+    let said = versions
+        .iter()
+        .map(|version| said(version, media))
+        .collect();
+    (top, said)
+}
+
+/// HDR10 HEVC at 4K and 60 frames a second, copied to an Apple TV 4K,
+/// has lighter versions in HEVC, 10-bit and HDR10 as it is: smaller at its
+/// rate, and 1080p at half it. None is as large as it at its rate. Each
+/// goes as it does, with its sound and no subtitles drawn in.
+#[test]
+fn a_ladder_offers_lighter_versions_in_the_codec_and_range_it_sends() {
+    if !encodes_here(VideoCodec::Hevc, true) {
+        return;
+    }
+    let media = video_at(VideoCodec::Hevc, UHD, 59.94, Some(Hdr::Hdr10));
+    let request = cast_to(Profile {
+        max_size: Some(UHD),
+        ..apple_tv_4k()
+    });
+    let top = plan(&media, &request).unwrap();
+    assert!(matches!(top.video, Some(VideoPlan::Copy { .. })));
+    let versions = ladder(&media, &request, &top);
+    let hevc = |size, rate| (size, rate, VideoCodec::Hevc, true, Some(Hdr::Hdr10));
+    let said: Vec<Said> = versions.iter().map(|v| said(v, &media)).collect();
+    assert_eq!(
+        said,
+        [
+            hevc((2560, 1440), 59_940),
+            hevc(FULL_HD, 59_940),
+            hevc(FULL_HD, 29_970),
+            hevc((1280, 720), 59_940),
+            hevc((960, 540), 59_940),
+        ]
+    );
+    for version in &versions {
+        assert_eq!(version.delivery, top.delivery);
+        assert_eq!(version.audio, top.audio);
+        assert_eq!(version.subtitles, None);
+        assert_eq!(version.shown_hdr(&media), Some(Hdr::Hdr10));
+    }
+}
+
+/// A TV that stretches what it's given to fill its screen, sent 4:3
+/// video at 60 frames a second re-encoded to 1080p H.264 fitted to it, as
+/// a Roku Express was, gets it at half that rate too, and smaller at its
+/// rate, each fitted alike. DCI 4K H.264 copied has lighter versions, but
+/// none in the 4K box, which H.264's ladder leaves out.
+#[test]
+fn a_ladder_of_h264_has_a_version_at_half_a_rate_above_30_and_none_at_4k() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let stretches = Profile {
+        fills: Some(16.0 / 9.0),
+        ..Profile::default()
+    };
+    let media = video_at(VideoCodec::H264, (1440, 1080), 60.0, None);
+    let request = cast_to(stretches);
+    let top = plan(&media, &request).unwrap();
+    assert_eq!(encoded(&top), Some(FULL_HD));
+    let versions = ladder(&media, &request, &top);
+    let h264 = |size, rate| (size, rate, VideoCodec::H264, false, None);
+    let said: Vec<Said> = versions.iter().map(|v| said(v, &media)).collect();
+    assert_eq!(
+        said,
+        [
+            h264(FULL_HD, 30_000),
+            h264((1280, 720), 60_000),
+            h264((960, 540), 60_000),
+        ]
+    );
+    let fitted: Vec<_> = versions
+        .iter()
+        .map(|version| match version.video {
+            Some(VideoPlan::Encode { fitted, .. }) => fitted,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        fitted,
+        [
+            Some([240, 0, 1440, 1080]),
+            Some([160, 0, 960, 720]),
+            Some([120, 0, 720, 540]),
+        ]
+    );
+
+    let dci = (4096, 2160);
+    let media = video_at(VideoCodec::H264, dci, 30.0, None);
+    let (top, said) = laddered(
+        &media,
+        &cast_to(Profile {
+            max_size: Some(dci),
+            ..Profile::default()
+        }),
+    );
+    assert!(matches!(top.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(
+        said,
+        [
+            h264((2560, 1350), 30_000),
+            h264((1920, 1012), 30_000),
+            h264((1280, 676), 30_000),
+            h264((960, 506), 30_000),
+        ]
+    );
+}
+
+/// A ladder has a version at half the rate only of video above 30 frames
+/// a second: 50's at 25.
+#[test]
+fn a_ladder_halves_only_a_rate_above_30() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let h264 = |size, rate| (size, rate, VideoCodec::H264, false, None);
+    for (rate, versions) in [
+        (
+            23.976,
+            vec![h264((1280, 720), 23_976), h264((960, 540), 23_976)],
+        ),
+        (
+            30.0,
+            vec![h264((1280, 720), 30_000), h264((960, 540), 30_000)],
+        ),
+        (
+            50.0,
+            vec![
+                h264(FULL_HD, 25_000),
+                h264((1280, 720), 50_000),
+                h264((960, 540), 50_000),
+            ],
+        ),
+    ] {
+        let media = video_at(VideoCodec::H264, FULL_HD, rate, None);
+        let (_, said) = laddered(&media, &cast_to(Profile::default()));
+        assert_eq!(said, versions, "{rate}");
+    }
+}
+
+/// Video re-encoded above 60 frames a second, which HLS allows no more
+/// than, is halved till it's no more than 60, at a bit rate for that: 120
+/// and 240 to 60, 100 to 50, 61 to 30.5; 60 and a little over aren't.
+/// Copied at 120, it goes as it is, and a ladder of it has it at 60 at
+/// 1080p, then at 30.
+#[test]
+fn re_encodes_video_above_60_frames_a_second_at_half_its_rate() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    for (rate, halvings, sent) in [
+        (120.0, 1, 60.0),
+        (240.0, 2, 60.0),
+        (100.0, 1, 50.0),
+        (61.0, 1, 30.5),
+        (60.0, 0, 60.0),
+        (60.4, 0, 60.4),
+    ] {
+        // HEVC to a device that plays H.264 alone.
+        let media = video_at(VideoCodec::Hevc, (1280, 720), rate, None);
+        let plan = plan(&media, &cast_to(Profile::default())).unwrap();
+        let Some(VideoPlan::Encode {
+            halved,
+            bit_rate,
+            width,
+            height,
+            ..
+        }) = plan.video
+        else {
+            panic!("re-encoded: {:?}", plan.video);
+        };
+        assert_eq!(halved, halvings, "{rate}");
+        assert_eq!(plan.frame_rate(&media), Some(sent), "{rate}");
+        let expected = video_bit_rate(width, height, Some(sent), VideoCodec::H264);
+        assert_eq!(bit_rate, expected, "{rate}");
+    }
+
+    let media = video_at(VideoCodec::H264, FULL_HD, 120.0, None);
+    let (top, said) = laddered(&media, &cast_to(Profile::default()));
+    assert!(matches!(top.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(top.frame_rate(&media), Some(120.0));
+    let h264 = |size, rate| (size, rate, VideoCodec::H264, false, None);
+    assert_eq!(
+        said,
+        [
+            h264(FULL_HD, 60_000),
+            h264(FULL_HD, 30_000),
+            h264((1280, 720), 60_000),
+            h264((960, 540), 60_000),
+        ]
+    );
+}
+
+/// No ladder where there's nothing lighter to offer, or the media goes
+/// otherwise than in HLS segments, has no video, or video in a codec
+/// this computer doesn't encode.
+#[test]
+fn has_no_ladder_where_nothing_is_lighter_or_it_goes_otherwise() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let ladder_of = |media: &MediaInfo, profile: Profile| laddered(media, &cast_to(profile)).1;
+    for small in [(960, 540), (640, 360)] {
+        let media = video_at(VideoCodec::H264, small, 30.0, None);
+        assert_eq!(ladder_of(&media, Profile::default()), [], "{small:?}");
+    }
+    let full_hd = video_at(VideoCodec::H264, FULL_HD, 60.0, None);
+    let mkv = Profile {
+        files: vec![Container::Matroska],
+        ..Profile::default()
+    };
+    assert_eq!(ladder_of(&full_hd, mkv), []);
+    let stream = Profile {
+        hls: None,
+        stream: true,
+        ..Profile::default()
+    };
+    assert_eq!(ladder_of(&full_hd, stream), []);
+    let mut sound = full_hd.clone();
+    sound.streams.remove(0);
+    assert_eq!(ladder_of(&sound, Profile::default()), []);
+    let vp9 = Profile {
+        hls: Some(Segments::Fmp4),
+        video: vec![VideoCodec::Vp9],
+        ..Profile::default()
+    };
+    let media = video_at(VideoCodec::Vp9, FULL_HD, 60.0, None);
+    assert_eq!(ladder_of(&media, vp9), []);
+}
+
+/// A ladder's versions draw in what the cast's own does: the bitmap
+/// subtitles it draws, but not text it shows beside the video, which
+/// would show twice.
+#[test]
+fn a_ladders_versions_draw_in_what_the_cast_does_and_no_more() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let media = video_at(VideoCodec::H264, FULL_HD, 24.0, None);
+    let drawn = CastRequest {
+        subtitles: Some(SubtitleSource::Track(2)),
+        ..cast_to(Profile::default())
+    };
+    let top = plan(&media, &drawn).unwrap();
+    assert_eq!(top.subtitles, Some(SubtitleSource::Track(2)));
+    let versions = ladder(&media, &drawn, &top);
+    assert_eq!(versions.len(), 2);
+    for version in &versions {
+        assert_eq!(version.subtitles, Some(SubtitleSource::Track(2)));
+    }
+
+    let mut texts = media.clone();
+    texts.streams[2].kind = StreamKind::Subtitle {
+        text: true,
+        styled: false,
+    };
+    let beside = CastRequest {
+        text: Some(text_drawing(false)),
+        ..drawn
+    };
+    let top = plan(&texts, &beside).unwrap();
+    assert!(matches!(top.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(top.subtitles, None);
+    let versions = ladder(&texts, &beside, &top);
+    assert_eq!(versions.len(), 2);
+    for version in &versions {
+        assert_eq!(version.subtitles, None);
+    }
 }

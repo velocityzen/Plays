@@ -42,7 +42,7 @@ fn writes_a_master_playlist() {
         name: "English".into(),
     };
     assert_eq!(
-        master(&variant, Some(&subtitles)),
+        master(std::slice::from_ref(&variant), Some(&subtitles)),
         "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\
              #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"en\",\
              DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subs.m3u8\"\n\
@@ -65,7 +65,7 @@ fn names_the_range_of_hdr_video() {
         hdr,
     };
     let stream_info = |hdr| {
-        let playlist = master(&variant(hdr), None);
+        let playlist = master(&[variant(hdr)], None);
         let line = playlist
             .lines()
             .find(|line| line.starts_with("#EXT-X-STREAM-INF:"));
@@ -200,12 +200,12 @@ fn names_dolby_vision_beside_its_base_layers_codec() {
         hdr: Some(Hdr::Hdr10),
     };
     assert!(
-        master(&variant, None).contains(
+        master(std::slice::from_ref(&variant), None).contains(
             "BANDWIDTH=20000000,CODECS=\"hvc1.2.4.L150.B0,ec-3\",\
              SUPPLEMENTAL-CODECS=\"dvh1.08.07/db1p\",VIDEO-RANGE=PQ,"
         ),
         "{}",
-        master(&variant, None)
+        master(std::slice::from_ref(&variant), None)
     );
 }
 
@@ -296,6 +296,7 @@ fn an_encoded_videos_codec_is_named_once_for_what_its_encoded_as() {
         bit_rate,
         fitted: None,
         composed: false,
+        halved: 0,
     };
     let key = |bit_rate| {
         let rate = Some((25_000, 1000));
@@ -370,6 +371,7 @@ fn encoded(encoder: &'static str, bit_rate: u64, hdr: Option<Hdr>) -> VideoPlan 
         bit_rate,
         fitted: None,
         composed: false,
+        halved: 0,
     }
 }
 
@@ -458,4 +460,99 @@ fn copied_medias_variant_says_what_the_file_has() {
     let shown = info.video(0).unwrap();
     assert_eq!(said.resolution, Some((shown.width, shown.height)));
     assert_eq!((said.frame_rate, said.hdr), (shown.frame_rate, None));
+}
+
+/// The master playlist lists each version of the video, the cast's own
+/// first at `video.m3u8`, then lighter ones under their numbers, each
+/// with the subtitles, which it lists once.
+#[test]
+fn lists_each_version_of_the_video_with_a_playlist_of_its_own() {
+    let variant = |height: u32, rate: f64| Variant {
+        bandwidth: u64::from(height) * 10_000,
+        codecs: Some("avc1.640028,mp4a.40.2".into()),
+        supplemental: None,
+        resolution: Some((height * 16 / 9, height)),
+        frame_rate: Some(rate),
+        hdr: None,
+    };
+    let variants = [variant(1080, 60.0), variant(1080, 30.0), variant(720, 60.0)];
+    let subtitles = SubtitlesRendition {
+        language: None,
+        name: "Subtitles".into(),
+    };
+    let master = master(&variants, Some(&subtitles));
+    assert_eq!(master.matches("#EXT-X-MEDIA:").count(), 1, "{master}");
+    let lines: Vec<&str> = master
+        .lines()
+        .skip_while(|line| !line.starts_with("#EXT-X-STREAM-INF:"))
+        .collect();
+    let listed: Vec<(&str, &str)> = lines.chunks(2).map(|pair| (pair[0], pair[1])).collect();
+    assert_eq!(
+        listed,
+        [
+            (
+                "#EXT-X-STREAM-INF:BANDWIDTH=10800000,CODECS=\"avc1.640028,mp4a.40.2\",\
+                 RESOLUTION=1920x1080,FRAME-RATE=60.000,SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE",
+                "video.m3u8"
+            ),
+            (
+                "#EXT-X-STREAM-INF:BANDWIDTH=10800000,CODECS=\"avc1.640028,mp4a.40.2\",\
+                 RESOLUTION=1920x1080,FRAME-RATE=30.000,SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE",
+                "1/video.m3u8"
+            ),
+            (
+                "#EXT-X-STREAM-INF:BANDWIDTH=7200000,CODECS=\"avc1.640028,mp4a.40.2\",\
+                 RESOLUTION=1280x720,FRAME-RATE=60.000,SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE",
+                "2/video.m3u8"
+            ),
+        ]
+    );
+}
+
+/// Video re-encoded with its sound copied, as a ladder's versions are,
+/// goes at the encoder's most and the sound's own bit rate, not the whole
+/// file's: AC-3's most where the sound doesn't say its own.
+#[test]
+fn re_encoded_video_goes_with_its_copied_sounds_own_bit_rate() {
+    let (input, mut info) = clip();
+    let video = encoded("an encoder there's none of", 3_333_333, None);
+    let copied = AudioPlan::Copy {
+        stream: 1,
+        codec: AudioCodec::Aac,
+    };
+    let sound = info.audio(1).and_then(|audio| audio.bit_rate);
+    let sound = sound.expect("the clip's sound says its bit rate");
+    let said = variant(&input, &info, &sent(video.clone(), Some(copied.clone())));
+    assert_eq!(said.bandwidth, (3_333_333 * 2 + sound) * 11 / 10);
+    if let crate::media::StreamKind::Audio(audio) = &mut info.streams[1].kind {
+        audio.bit_rate = None;
+    }
+    let said = variant(&input, &info, &sent(video, Some(copied)));
+    assert_eq!(said.bandwidth, (3_333_333 * 2 + 640_000) * 11 / 10);
+}
+
+/// A version is told in a log by its size, rate, codecs and bandwidth,
+/// as far as they're known.
+#[test]
+fn tells_a_version_by_its_size_rate_codecs_and_bandwidth() {
+    let variant = Variant {
+        bandwidth: 13_700_000,
+        codecs: Some("avc1.640028,mp4a.40.2".into()),
+        supplemental: None,
+        resolution: Some((1920, 1080)),
+        frame_rate: Some(29.97),
+        hdr: None,
+    };
+    assert_eq!(
+        variant.to_string(),
+        "1920x1080 at 29.970 fps in avc1.640028,mp4a.40.2, 13.7 Mbit/s at most"
+    );
+    let unknown = Variant {
+        bandwidth: 128_000,
+        codecs: None,
+        resolution: None,
+        frame_rate: None,
+        ..variant
+    };
+    assert_eq!(unknown.to_string(), "of a size unknown, 0.1 Mbit/s at most");
 }

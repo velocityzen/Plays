@@ -294,3 +294,204 @@ fn names_deinterlaced_video_as_encoded_and_sends_video_copied_as_it_is() {
     let frames = frame_steps(&copied);
     assert!(all_near(&frames, 1.0), "as it is: {frames:?}");
 }
+
+/// What the master playlist at `url` lists of each version: its size,
+/// frame rate, range, codecs and URL.
+fn versions_at(url: &str) -> Vec<[String; 5]> {
+    let master = get(url).text();
+    let lines: Vec<&str> = master.lines().collect();
+    let attribute = |line: &str, name: &str| {
+        let from = line
+            .find(&format!(",{name}="))
+            .map(|at| at + name.len() + 2);
+        let value = from.map(|from| &line[from..]).unwrap_or_default();
+        let value = match value.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next().unwrap_or_default(),
+            None => value.split(',').next().unwrap_or_default(),
+        };
+        value.to_owned()
+    };
+    lines
+        .windows(2)
+        .filter(|pair| pair[0].starts_with("#EXT-X-STREAM-INF:"))
+        .map(|pair| {
+            let line = pair[0];
+            [
+                attribute(line, "RESOLUTION"),
+                attribute(line, "FRAME-RATE"),
+                attribute(line, "VIDEO-RANGE"),
+                attribute(line, "CODECS"),
+                sibling(url, pair[1]),
+            ]
+        })
+        .collect()
+}
+
+/// A segment's video frames a second, as its frames' times show.
+fn frames_a_second(times: &[f64]) -> f64 {
+    let mut times = times.to_vec();
+    times.sort_by(f64::total_cmp);
+    let span = times.last().unwrap() - times.first().unwrap();
+    (times.len() - 1) as f64 / span
+}
+
+/// What an Apple TV 4K plays: H.264 and HEVC in MP4 segments, up to 4K,
+/// 10 bits, HDR10, HLG and Dolby Vision.
+fn apple_tv_4k() -> Profile {
+    Profile {
+        video: vec![VideoCodec::H264, VideoCodec::Hevc],
+        max_size: Some(crate::UHD),
+        max_bit_depth: 10,
+        hdr: vec![crate::Hdr::Hdr10, crate::Hdr::Hlg, crate::Hdr::DolbyVision],
+        ..hls(Segments::Fmp4)
+    }
+}
+
+/// 4K HLG at 60 frames a second cast to an Apple TV 4K goes as it is,
+/// with lighter versions in HEVC, HLG as it is: 1440p, 1080p, 1080p at half
+/// the rate, 720p and 540p, each made only as the TV asks for it, at the
+/// size and rate the master playlist says, and the job of one it no longer
+/// plays stopped. To a TV of 1080p H.264 alone, as a Roku Express takes,
+/// it's re-encoded to SDR at 60 frames a second, with it at 30, at 720p
+/// and at 540p.
+#[test]
+fn casts_a_ladder_of_versions_each_made_as_the_device_asks_for_it() {
+    let Some(path) = ignored("4K60p.mov") else {
+        return;
+    };
+    if !crate::testing::encodes_here(VideoCodec::Hevc, true) {
+        return;
+    }
+    let server = Server::segmented(LOCALHOST, 2.0);
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(path.clone()), apple_tv_4k()),
+            LOCALHOST,
+        )
+        .expect("it casts");
+    assert!(matches!(cast.plan().video, Some(VideoPlan::Copy { .. })));
+    let versions = versions_at(&cast.url());
+    let column = |at: usize| -> Vec<&str> { versions.iter().map(|v| v[at].as_str()).collect() };
+    let rate = column(1)[0].to_owned();
+    let half = format!("{:.3}", rate.parse::<f64>().unwrap() / 2.0);
+    assert_eq!(
+        column(0),
+        [
+            "3840x2160",
+            "2560x1440",
+            "1920x1080",
+            "1920x1080",
+            "1280x720",
+            "960x540"
+        ]
+    );
+    assert_eq!(column(1), [&rate, &rate, &rate, &half, &rate, &rate]);
+    assert_eq!(column(2), ["HLG"; 6]);
+    assert!(
+        column(3).iter().all(|codecs| codecs.starts_with("hvc1.")),
+        "{versions:?}"
+    );
+    assert!(versions[3][4].ends_with("/3/video.m3u8"), "{versions:?}");
+    assert_eq!(server.load().jobs, 0, "none made before it's asked for");
+
+    let (video, _) = fetch(&versions[3][4], Segments::Fmp4, 1);
+    assert_eq!((video.width, video.height), (1920, 1080));
+    let made = frames_a_second(&video.times);
+    assert!((made - half.parse::<f64>().unwrap()).abs() < 0.5, "{made}");
+    assert_eq!(server.load().jobs, 1);
+    let (video, _) = fetch(&cast.url(), Segments::Fmp4, 1);
+    assert_eq!((video.width, video.height), (3840, 2160));
+    assert_eq!(server.load().jobs, 1, "the lighter one's stopped");
+    server.remove(&cast);
+
+    let roku = hls(Segments::Ts);
+    let cast = server
+        .add(CastRequest::new(Source::File(path), roku), LOCALHOST)
+        .expect("it casts");
+    let versions = versions_at(&cast.url());
+    let column = |at: usize| -> Vec<&str> { versions.iter().map(|v| v[at].as_str()).collect() };
+    assert_eq!(column(0), ["1920x1080", "1920x1080", "1280x720", "960x540"]);
+    assert_eq!(column(1), [&rate, &half, &rate, &rate]);
+    assert_eq!(column(2), [""; 4], "SDR");
+    assert!(
+        column(3).iter().all(|codecs| codecs.starts_with("avc1.")),
+        "{versions:?}"
+    );
+    let (video, _) = fetch(&versions[1][4], Segments::Ts, 1);
+    assert_eq!((video.width, video.height), (1920, 1080));
+    let made = frames_a_second(&video.times);
+    assert!((made - half.parse::<f64>().unwrap()).abs() < 0.5, "{made}");
+    server.remove(&cast);
+}
+
+/// `times` in order.
+fn sorted(mut times: Vec<f64>) -> Vec<f64> {
+    times.sort_by(f64::total_cmp);
+    times
+}
+
+/// How far apart `times`, in order, mostly are: a frame's length.
+fn step(times: &[f64]) -> f64 {
+    let mut steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    steps.sort_by(f64::total_cmp);
+    steps[steps.len() / 2]
+}
+
+/// A device moving between versions at each segment, as one does as its
+/// network changes, sees each frame once: from 4K HEVC copied, its frames
+/// decoded before they show, to 1080p re-encoded, to 1080p at half the
+/// rate, to 540p and back, each segment's video and sound go on from
+/// where the one before ends, in whichever version, none missed or shown
+/// twice. A segment of two versions at one rate shows the same frames.
+/// Only the version played has a job making segments.
+#[test]
+fn a_device_moving_between_versions_at_each_segment_sees_each_frame_once() {
+    let Some(path) = ignored("4K60p.mov") else {
+        return;
+    };
+    if !crate::testing::encodes_here(VideoCodec::Hevc, true) {
+        return;
+    }
+    let server = Server::segmented(LOCALHOST, 2.0);
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(path), apple_tv_4k()),
+            LOCALHOST,
+        )
+        .expect("it casts");
+    assert!(matches!(cast.plan().video, Some(VideoPlan::Copy { .. })));
+    let versions = versions_at(&cast.url());
+    assert_eq!(versions.len(), 6, "{versions:?}");
+    // The top, 1080p, 1080p at half the rate, and 540p.
+    let moves = [0, 2, 0, 3, 3, 5, 0];
+    let mut played = Vec::new();
+    for (segment, version) in moves.into_iter().enumerate() {
+        let url = &versions[version][4];
+        if segment == 0 || moves[segment - 1] != version {
+            // Its init segment first, as a device gets it.
+            assert_eq!(get(&sibling(url, "init.mp4")).status, 200, "{version}");
+        }
+        let (video, sound) = fetch(url, Segments::Fmp4, segment);
+        let sound = sound.expect("sound in the segment");
+        assert!(server.load().jobs <= 1, "{segment} of {version}");
+        played.push((version, sorted(video.times), sorted(sound.times)));
+    }
+    for (n, pair) in played.windows(2).enumerate() {
+        let [(from, video, sound), (to, next_video, next_sound)] = pair else {
+            unreachable!()
+        };
+        for (what, before, after) in [("video", video, next_video), ("sound", sound, next_sound)] {
+            let (shorter, longer) = (step(before).min(step(after)), step(before).max(step(after)));
+            let gap = after[0] - before[before.len() - 1];
+            assert!(
+                gap > shorter / 2.0 && gap < longer * 1.5,
+                "{what} from {from} to {to} at {}: {gap}",
+                n + 1
+            );
+        }
+    }
+    let (again, _) = fetch(&versions[2][4], Segments::Fmp4, 6);
+    assert_eq!(sorted(again.times), played[6].1, "1080p and the top");
+    assert!(server.load().jobs <= 1);
+    server.remove(&cast);
+}

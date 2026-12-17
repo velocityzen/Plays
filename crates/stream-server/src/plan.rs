@@ -90,6 +90,10 @@ pub enum VideoPlan {
         /// first, where its enhancement layer adds to its base layer
         /// (`VideoInfo::enhanced`).
         composed: bool,
+        /// How many times its frame rate is halved, a frame of each two
+        /// kept: while it's above 60, which HLS allows no more than, and
+        /// once more for a version of a ladder at half its rate.
+        halved: u32,
     },
 }
 
@@ -180,13 +184,17 @@ impl Plan {
     }
 
     /// The frames a second of the video sent: its own, twice that where
-    /// it's deinterlaced, a field each.
+    /// it's deinterlaced, a field each, halved as often as it's encoded so.
     pub(crate) fn frame_rate(&self, media: &MediaInfo) -> Option<f64> {
         let rate = media.video(self.video_stream()?)?.frame_rate?;
-        Some(if self.filters.deinterlace {
+        let rate = if self.filters.deinterlace {
             rate * 2.0
         } else {
             rate
+        };
+        Some(match self.video {
+            Some(VideoPlan::Encode { halved, .. }) => halve(rate, halved),
+            _ => rate,
         })
     }
 
@@ -431,6 +439,7 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
                 segments,
                 adjustments: adjustments.as_ref(),
                 filters: request.filters,
+                halved: 0,
             };
             match media.video(stream) {
                 Some(info) if asked.draw => encoded_video(info, profile, encoding),
@@ -834,6 +843,8 @@ struct Encoding<'a> {
     adjustments: Option<&'a Adjustments>,
     /// What's asked of its frames, which may make more of them.
     filters: Filters,
+    /// Times its frame rate is halved beyond those that bring it to 60.
+    halved: u32,
 }
 
 fn plan_video(
@@ -907,6 +918,7 @@ pub(crate) fn re_encode_video(
         segments: plan.segments(),
         adjustments: adjustments.as_ref(),
         filters: request.filters,
+        halved: 0,
     };
     plan.video = Some(encoded_video(info, &request.profile, encoding)?);
     plan.subtitles = drawn(media, plan.video.as_ref(), request);
@@ -915,9 +927,118 @@ pub(crate) fn re_encode_video(
     Ok(())
 }
 
+/// The boxes the lighter versions of a ladder fit their pictures in,
+/// largest first, as Apple's HLS Authoring Specification has them (1.25),
+/// and whether H.264 is made at that size: few devices decode it at 4K.
+const LADDER: [((u32, u32), bool); 5] = [
+    ((3840, 2160), false),
+    ((2560, 1440), true),
+    ((1920, 1080), true),
+    ((1280, 720), true),
+    ((960, 540), true),
+];
+/// The box a version at half the frame rate fits its picture in, for
+/// devices that play 1080p only at 30 frames a second or less.
+const HALF_RATE: (u32, u32) = (1920, 1080);
+/// The frames a second above which a ladder has a version at half them.
+const MOST_FULL_RATE: f64 = 30.0;
+
+/// Lighter versions of the video `top` sends over HLS, for a player that
+/// can't play it to pick from: fitted in each box of `LADDER` at its frame
+/// rate, no more than 60, and in `HALF_RATE` at half a rate above 30,
+/// each smaller than it or of a lower rate, and unlike the others. Each is
+/// re-encoded in its codec, H.264 or HEVC, keeping its depth and HDR
+/// where the device shows them, with what `request` asks done to its
+/// picture, and goes with its sound and the subtitles it draws in. None
+/// where it's sent otherwise, or this computer encodes no such version.
+pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Vec<Plan> {
+    let Delivery::Hls(segments) = top.delivery else {
+        return Vec::new();
+    };
+    let (stream, codec) = match top.video {
+        Some(VideoPlan::Copy { stream, codec, .. }) => (stream, codec),
+        Some(VideoPlan::Encode { stream, to, .. }) => (stream, to),
+        None => return Vec::new(),
+    };
+    let Some(info) = media.video(stream) else {
+        return Vec::new();
+    };
+    if !matches!(codec, VideoCodec::H264 | VideoCodec::Hevc) {
+        return Vec::new();
+    }
+    let adjustments = adjustments_for(info, request.adjustments);
+    let profile = &request.profile;
+    // In its codec, as much of it as `within` holds, as `planned` has it.
+    let version = |within: Option<(u32, u32)>, halved: u32| {
+        let max_size = match (within, profile.max_size) {
+            (Some(within), Some(most)) => Some((within.0.min(most.0), within.1.min(most.1))),
+            (within, most) => within.or(most),
+        };
+        let profile = Profile {
+            max_size,
+            video: vec![codec],
+            ..profile.clone()
+        };
+        let encoding = Encoding {
+            stream,
+            segments,
+            adjustments: adjustments.as_ref(),
+            filters: request.filters,
+            halved,
+        };
+        let video = Some(encoded_video(info, &profile, encoding).ok()?);
+        Some(Plan {
+            delivery: top.delivery,
+            subtitles: top.subtitles.clone(),
+            audio: top.audio.clone(),
+            audio_delay: top.audio_delay,
+            adjustments: adjusted(video.as_ref(), adjustments),
+            tone: fitted_tone(media, video.as_ref(), request.tone),
+            filters: filtered(media, video.as_ref(), request.filters),
+            video,
+        })
+    };
+    // As large as it is, which no version is.
+    let Some(whole) = version(None, 0) else {
+        return Vec::new();
+    };
+    let pixels = |plan: &Plan| match plan.video {
+        Some(VideoPlan::Encode { width, height, .. }) => u64::from(width) * u64::from(height),
+        _ => 0,
+    };
+    let rate = |plan: &Plan| plan.frame_rate(media);
+    let slower = |rate: Option<f64>, than: Option<f64>| {
+        rate.zip(than).is_some_and(|(rate, than)| rate < than)
+    };
+    let mut boxes: Vec<((u32, u32), u32)> = LADDER
+        .iter()
+        .filter(|(_, h264)| *h264 || codec == VideoCodec::Hevc)
+        .map(|(within, _)| (*within, 0))
+        .collect();
+    if rate(&whole).is_some_and(|rate| rate > MOST_FULL_RATE + ABOUT_A_FRAME_RATE) {
+        let after = boxes.iter().position(|(within, _)| *within == HALF_RATE);
+        boxes.insert(after.map_or(boxes.len(), |at| at + 1), (HALF_RATE, 1));
+    }
+    let mut versions: Vec<Plan> = Vec::new();
+    for (within, halved) in boxes {
+        let Some(version) = version(Some(within), halved) else {
+            continue;
+        };
+        let lighter = pixels(&version) < pixels(&whole) || slower(rate(&version), rate(top));
+        let another = versions
+            .iter()
+            .all(|other| (pixels(other), rate(other)) != (pixels(&version), rate(&version)));
+        if lighter && another {
+            versions.push(version);
+        }
+    }
+    versions
+}
+
 /// The video re-encoded at the size it shows at, its adjustments done,
 /// fitted to the screen of a device that stretches it to fill that, at
-/// a bit rate for the frames it's sent as.
+/// a bit rate for the frames it's sent as: halved while more than 60 a
+/// second, and as often again as `encoding` asks.
 fn encoded_video(
     info: &VideoInfo,
     profile: &Profile,
@@ -928,14 +1049,18 @@ fn encoded_video(
         segments,
         adjustments,
         filters,
+        halved,
     } = encoding;
-    let frame_rate = info.frame_rate.map(|rate| {
+    let rate = info.frame_rate.map(|rate| {
         if by_field(info, filters) {
             rate * 2.0
         } else {
             rate
         }
     });
+    // Halved only where the rate is known.
+    let halved = rate.map_or(0, |rate| halvings(rate) + halved);
+    let frame_rate = rate.map(|rate| halve(rate, halved));
     let (shown_width, shown_height) = shown(info, adjustments);
     let padded = profile
         .fills
@@ -984,6 +1109,7 @@ fn encoded_video(
                 bit_rate: video_bit_rate(width, height, frame_rate, to),
                 fitted,
                 composed: info.enhanced,
+                halved,
             });
         }
     }
@@ -1043,6 +1169,29 @@ fn plan_audio(
         sample_rate,
         bit_rate: (per_channel * u64::from(channels)).min(640_000),
     })
+}
+
+/// The most frames a second HLS allows (Apple's HLS Authoring
+/// Specification, 1.19).
+const MOST_FRAME_RATE: f64 = 60.0;
+/// How far past a frame rate a video's may be and still be taken as at
+/// it: a file's average can be a little off.
+const ABOUT_A_FRAME_RATE: f64 = 0.5;
+
+/// How many times `rate` is halved to be no more than `MOST_FRAME_RATE`.
+fn halvings(rate: f64) -> u32 {
+    let mut halved = 0;
+    let mut rate = rate;
+    while rate.is_finite() && rate > MOST_FRAME_RATE + ABOUT_A_FRAME_RATE {
+        rate /= 2.0;
+        halved += 1;
+    }
+    halved
+}
+
+/// `rate` halved `times` times.
+pub(crate) fn halve(rate: f64, times: u32) -> f64 {
+    (0..times).fold(rate, |rate, _| rate / 2.0)
 }
 
 /// The size to encode at: the picture's, or as much of it as `max` holds,

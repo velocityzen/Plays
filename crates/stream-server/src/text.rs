@@ -51,6 +51,7 @@ impl fmt::Debug for TextDrawing {
 
 /// A cast's text subtitles drawn into its video: their cues, being read,
 /// and how they're drawn.
+#[derive(Clone)]
 pub(crate) struct DrawnText {
     pub reading: Arc<Reading>,
     pub drawing: TextDrawing,

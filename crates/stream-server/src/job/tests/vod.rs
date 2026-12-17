@@ -419,6 +419,14 @@ fn waited(vod: &Vod, waits: usize) {
     }
 }
 
+/// Once `asking` requests wait on `vod` at once.
+fn asking(vod: &Vod, asking: usize) {
+    let mut state = lock(&vod.state);
+    while state.asking < asking {
+        state = sync::wait(&vod.waiting, state);
+    }
+}
+
 /// Step `clock` on `by`, waking what waits on `vod`.
 fn step(vod: &Vod, clock: &Clock, by: Duration) {
     let _state = lock(&vod.state);
@@ -545,5 +553,135 @@ fn asking_whats_made_makes_nothing_and_moves_nothing() {
     );
     assert_eq!(settled(&vod), settled_first);
     assert_eq!(lock(&vod.state).jobs, 1);
+    vod.close();
+}
+
+/// Resting tells its job to stop and keeps what it made, and a request
+/// after starts another; with no job, it does nothing.
+#[test]
+fn resting_stops_its_job_and_keeps_what_it_made() {
+    let vod = tone();
+    vod.rest();
+    assert_eq!(lock(&vod.state).jobs, 0);
+    vod.segment(0).unwrap();
+    assert_eq!(settled(&vod), (vec![0, 1, 2, 3], Some(0)));
+    assert!(vod.running());
+    let stop = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().stop);
+    vod.rest();
+    assert!(!vod.running());
+    assert!(stop.load(Ordering::Relaxed), "its job is told to stop");
+    for segment in 0..4 {
+        assert!(vod.made(segment).is_some(), "{segment}");
+    }
+    assert!(!vod.segment(5).unwrap().is_empty());
+    assert_eq!(lock(&vod.state).jobs, 2, "another started");
+    vod.close();
+}
+
+/// A request still waiting as the device moves to another version, and
+/// on again, is answered by the job it waits on, which then stops: a
+/// segment, and MP4's init segment, which comes with the first.
+#[test]
+fn a_request_waiting_as_its_version_rests_is_answered_and_then_its_job_stops() {
+    for kind in [Segments::Ts, Segments::Fmp4] {
+        let (mut media, whole) = unindexed();
+        media.kind = kind;
+        media.plan.delivery = crate::plan::Delivery::Hls(kind);
+        let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
+        let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+        let asking = thread::spawn({
+            let vod = Arc::clone(&vod);
+            move || match kind {
+                Segments::Ts => vod.segment(0),
+                Segments::Fmp4 => vod.init(),
+            }
+        });
+        // Its job waits to know where the first segment ends.
+        cuts.waiting_knowing(1);
+        vod.rest();
+        vod.rest();
+        assert!(vod.running(), "{kind:?}: kept for the request");
+        let stop = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().stop);
+        assert!(!stop.load(Ordering::Relaxed), "{kind:?}");
+        cuts.found_as(whole, true);
+        let answer = asking.join().unwrap();
+        assert!(
+            answer.as_ref().is_ok_and(|bytes| !bytes.is_empty()),
+            "{kind:?}: {answer:?}"
+        );
+        assert!(!vod.running(), "{kind:?}: stopped once it's answered");
+        assert!(stop.load(Ordering::Relaxed), "{kind:?}");
+        assert_eq!(lock(&vod.state).jobs, 1, "{kind:?}: none other started");
+        vod.close();
+    }
+}
+
+/// A version the device moved from keeps its job till each request
+/// waiting on it is answered, not the first alone.
+#[test]
+fn a_rested_version_keeps_its_job_till_each_request_waiting_is_answered() {
+    let (media, whole) = unindexed();
+    let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
+    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let ask = |segment| {
+        let vod = Arc::clone(&vod);
+        thread::spawn(move || vod.segment(segment))
+    };
+    let first = ask(0);
+    cuts.waiting_knowing(1);
+    let second = ask(1);
+    asking(&vod, 2);
+    vod.rest();
+    // Where the first ends found, the second's end not.
+    cuts.found_as(first_of(&whole, 2), false);
+    assert!(first.join().unwrap().is_ok());
+    assert!(vod.running(), "kept for the second");
+    cuts.found_as(whole, true);
+    assert!(second.join().unwrap().is_ok());
+    assert!(!vod.running());
+    assert_eq!(lock(&vod.state).jobs, 1);
+    vod.close();
+}
+
+/// A request to a version the device moved from, then back to, keeps
+/// its job: the device plays it again.
+#[test]
+fn a_request_to_a_version_moved_back_to_keeps_its_job() {
+    let (media, whole) = unindexed();
+    let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
+    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let first = thread::spawn({
+        let vod = Arc::clone(&vod);
+        move || vod.segment(0)
+    });
+    cuts.waiting_knowing(1);
+    vod.rest();
+    let again = thread::spawn({
+        let vod = Arc::clone(&vod);
+        move || vod.segment(0)
+    });
+    asking(&vod, 2);
+    cuts.found_as(whole, true);
+    assert!(first.join().unwrap().is_ok());
+    assert!(again.join().unwrap().is_ok());
+    assert!(vod.running(), "the device plays it");
+    assert_eq!(lock(&vod.state).jobs, 1);
+    vod.close();
+}
+
+/// A version the device moves to has its first job start where it's
+/// told the device plays, its init segment made there; once a job has
+/// started, being told changes nothing.
+#[test]
+fn a_version_moved_to_starts_where_the_device_plays() {
+    let (media, timeline) = tone_in(Some(Segments::Fmp4));
+    let vod = Vod::new(Arc::new(media), Cuts::whole(timeline));
+    vod.start_near(6);
+    assert_eq!(vod.wanted(), 6);
+    assert!(!vod.init().unwrap().is_empty());
+    let (kept, _) = settled(&vod);
+    assert_eq!(kept, [6, 7, 8, 9], "none made before it");
+    vod.start_near(0);
+    assert_eq!(vod.wanted(), 6);
     vod.close();
 }
