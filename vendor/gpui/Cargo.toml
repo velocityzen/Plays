@@ -281,8 +281,9 @@ version = "2.0"
 [dependencies.stacksafe]
 version = "1.0"
 
+# Plays: 0.26, as naga has it, so that it is built once.
 [dependencies.strum]
-version = "0.27.2"
+version = "0.26.3"
 features = ["derive"]
 
 [dependencies.sum_tree]
@@ -391,8 +392,9 @@ optional = true
 version = "0.8.2"
 optional = true
 
+# Plays: 0.12, as mdns-sd has it, so that it is built once.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.flume]
-version = "0.11"
+version = "0.12"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.font-kit]
 version = "0.14.1-zed"
@@ -571,8 +573,9 @@ default-features = false
 version = "25.0"
 features = ["wgsl-in"]
 
+# Plays: as on Linux.
 [target.'cfg(target_os = "windows")'.dependencies.flume]
-version = "0.11"
+version = "0.12"
 
 [target.'cfg(target_os = "windows")'.dependencies.rand]
 version = "0.9"

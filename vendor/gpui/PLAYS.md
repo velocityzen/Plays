@@ -902,6 +902,9 @@ as before. It goes by the executor's clock, as a test moves it.
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.
 
+`Cargo.toml`: flume 0.12, not 0.11, as mdns-sd has it, and strum 0.26, not
+0.27, as naga has it, so that each is built once.
+
 `Cargo.toml`, `src/app.rs`, `src/app/test_context.rs`, `src/gpui.rs`,
 `src/elements/img.rs`, `src/platform/linux/platform.rs` and the X11 and
 Wayland clients: gpui's HTTP client (gpui_http_client, and with it reqwest,
