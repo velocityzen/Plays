@@ -12,11 +12,13 @@
 //!   picture (`adds_to`)
 
 mod compose;
+mod error;
 mod layers;
 mod probe;
 mod rows;
 
 pub use compose::{Composer, Composing};
+pub use error::{Error, Layer, Result};
 pub use layers::{Found, Layers, Stream};
 pub use probe::adds_to;
 

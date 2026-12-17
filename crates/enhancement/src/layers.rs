@@ -9,13 +9,14 @@
 use std::collections::VecDeque;
 use std::ptr;
 
-use anyhow::{Result, ensure};
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::{Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
 
 use decoders::Opening;
 use ffmpeg_safe::DolbyVision;
+
+use crate::{Error, Result};
 
 /// Enhancement layer frames kept ahead of the base layer's, at most.
 const MOST_AHEAD: usize = 32;
@@ -248,28 +249,25 @@ impl Split {
         // returns; its input parameters are allocated with it.
         unsafe {
             let filter = ffi::av_bsf_get_by_name(c"dovi_split".as_ptr());
-            ensure!(!filter.is_null(), "this FFmpeg has no dovi_split");
+            if filter.is_null() {
+                return Err(Error::NoSplit("this FFmpeg has no dovi_split"));
+            }
             let mut context = ptr::null_mut();
-            ensure!(
-                ffi::av_bsf_alloc(filter, &mut context) >= 0 && !context.is_null(),
-                "no memory for dovi_split"
-            );
+            if ffi::av_bsf_alloc(filter, &mut context) < 0 || context.is_null() {
+                return Err(Error::NoMemory("dovi_split"));
+            }
             let split = Self(context);
-            ensure!(
-                ffi::avcodec_parameters_copy((*context).par_in, parameters.as_ptr()) >= 0,
-                "no memory for dovi_split's parameters"
-            );
+            if ffi::avcodec_parameters_copy((*context).par_in, parameters.as_ptr()) < 0 {
+                return Err(Error::NoMemory("dovi_split's parameters"));
+            }
             (*context).time_base_in = time_base.into();
-            ensure!(
-                ffi::av_opt_set((*context).priv_data, c"mode".as_ptr(), c"el".as_ptr(), 0) >= 0,
-                "dovi_split has no enhancement layer mode"
-            );
+            if ffi::av_opt_set((*context).priv_data, c"mode".as_ptr(), c"el".as_ptr(), 0) < 0 {
+                return Err(Error::NoSplit("dovi_split has no enhancement layer mode"));
+            }
             let started = ffi::av_bsf_init(context);
-            ensure!(
-                started >= 0,
-                "dovi_split couldn't start: {}",
-                ffmpeg::Error::from(started)
-            );
+            if started < 0 {
+                return Err(Error::SplitStart(ffmpeg::Error::from(started)));
+            }
             Ok(split)
         }
     }
@@ -281,10 +279,9 @@ impl Split {
         // set; the copy is owned by `parameters`.
         let copied =
             unsafe { ffi::avcodec_parameters_copy(parameters.as_mut_ptr(), (*self.0).par_out) };
-        ensure!(
-            copied >= 0,
-            "no memory for the enhancement layer's parameters"
-        );
+        if copied < 0 {
+            return Err(Error::NoMemory("the enhancement layer's parameters"));
+        }
         Ok(parameters)
     }
 

@@ -332,14 +332,12 @@ pub(in crate::media) fn open_video(
     hardware: bool,
 ) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
     let threads = |on_gpu| thread_count(parameters, Threading::Playback, on_gpu);
-    decoders::open(
-        parameters,
-        Opening {
-            hardware,
-            threads: &threads,
-            set_up: &set_up,
-        },
-    )
+    let opening = Opening {
+        hardware,
+        threads: &threads,
+        set_up: &set_up,
+    };
+    Ok(decoders::open(parameters, opening)?)
 }
 
 /// What's set on a decoder's context before it opens: ProRes RAW's crop

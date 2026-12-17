@@ -25,11 +25,11 @@
 //! AV1 decoder decodes only on the GPU, and is taken instead where the GPU
 //! can.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
-use anyhow::{Result, bail};
 use ffmpeg::ffi;
 use ffmpeg::{Codec, codec, frame};
 use ffmpeg_next as ffmpeg;
@@ -54,11 +54,13 @@ use os::{KINDS, decodes};
 pub mod base_layer;
 mod decoder;
 pub mod decoding;
+mod error;
 pub mod keyframe;
 mod open;
 pub mod pool;
 
 pub use decoder::{Decoder, ERROR_LIMIT, Setup, Threads};
+pub use error::{Error, Result};
 pub use open::{Opening, open, open_pooled};
 
 #[cfg(test)]
@@ -221,10 +223,7 @@ pub fn download(source: &frame::Video, target: &mut frame::Video) -> Result<()> 
             result = ffi::av_hwframe_transfer_data(into, source.as_ptr(), 0);
         }
         if result < 0 {
-            bail!(
-                "copying a frame from the GPU failed: {}",
-                ffmpeg::Error::from(result)
-            );
+            return Err(Error::Download(ffmpeg::Error::from(result)));
         }
         // Timestamps, aspect ratio and color information.
         ffi::av_frame_copy_props(target.as_mut_ptr(), source.as_ptr());
@@ -249,6 +248,15 @@ fn holds_room_for(target: &frame::Video, source: &frame::Video) -> bool {
             && (*into).format == (*frames).sw_format as i32
             && ffi::av_frame_is_writable(into.cast_mut()) > 0
     }
+}
+
+/// What a caught `panic` said: its message, where it has one.
+pub fn panic_message(panic: &(dyn Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("for no reason it gave")
 }
 
 #[cfg(test)]

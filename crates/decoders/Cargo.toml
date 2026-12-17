@@ -10,7 +10,6 @@ publish = false
 workspace = true
 
 [dependencies]
-anyhow = { workspace = true }
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
 ffmpeg-next = { workspace = true }
 # A stream's extradata, read soundly.

@@ -9,7 +9,6 @@
 use std::collections::VecDeque;
 use std::ops::Deref;
 
-use anyhow::Result;
 use ffmpeg::util::error::EAGAIN;
 use ffmpeg::{Discard, Packet, Rational, codec, frame};
 use ffmpeg_next as ffmpeg;
@@ -117,7 +116,7 @@ impl Decoder {
         parameters: &codec::Parameters,
         hardware: bool,
         setup: Setup,
-    ) -> Result<Self> {
+    ) -> crate::Result<Self> {
         let parameters = parameters.clone();
         let (decoder, hardware, base) = opened(pool, &parameters, setup, hardware, true)?;
         Ok(Self {
@@ -486,7 +485,7 @@ fn opened(
     setup: Setup,
     hardware: bool,
     reuse: bool,
-) -> Result<(Pooled, Option<Hardware>, Option<BaseLayer>)> {
+) -> crate::Result<(Pooled, Option<Hardware>, Option<BaseLayer>)> {
     let threads = |on_gpu: bool| {
         if on_gpu {
             setup.threads.on_gpu

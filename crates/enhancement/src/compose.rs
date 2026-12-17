@@ -18,7 +18,6 @@
 //! the RPU's own matrix has it, at 10 bits as screens take it, with the
 //! peak of the display it was mastered on. Whatever shows HDR10 shows it.
 
-use anyhow::{Context as _, Result, bail, ensure};
 use ffmpeg::ffi;
 use ffmpeg::frame;
 use ffmpeg::util::color;
@@ -27,6 +26,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
 
 use crate::rows;
+use crate::{Error, Layer, Result};
 
 /// Bits a composed sample has.
 const OUT_DEPTH: u32 = 10;
@@ -232,18 +232,18 @@ impl Composer {
         enhancement: &frame::Video,
         out: &mut frame::Video,
     ) -> Result<()> {
-        let bl = Planes::of(base).context("the base layer isn't 10-bit 4:2:0, top down")?;
-        let el = Planes::of(enhancement)
-            .context("the enhancement layer isn't 10-bit 4:2:0, top down")?;
+        let bl = Planes::of(base).ok_or(Error::NotTenBit(Layer::Base))?;
+        let el = Planes::of(enhancement).ok_or(Error::NotTenBit(Layer::Enhancement))?;
         let size = (bl.0[0].width, bl.0[0].height);
         let upscale = match (el.0[0].width, el.0[0].height) {
             el_size if el_size == size => false,
             (width, height) if (2 * width, 2 * height) == size => true,
-            (width, height) => bail!(
-                "a {width}x{height} enhancement layer can't go with a {}x{} base layer",
-                size.0,
-                size.1
-            ),
+            enhancement => {
+                return Err(Error::Sizes {
+                    enhancement,
+                    base: size,
+                });
+            }
         };
         let (width, height) = (base.width(), base.height());
         // SAFETY: reading a flag of a valid frame.
@@ -257,8 +257,8 @@ impl Composer {
         for c in 0..3 {
             let width = bl.0[c].width;
             let layer = Codes::of(&el.0[c]);
-            let (plane, stride) =
-                ffmpeg_safe::plane_mut(out, c).context("the frame made for it has no plane")?;
+            let (plane, stride) = ffmpeg_safe::plane_mut(out, c)
+                .ok_or(Error::NoMemory("the composed frame's planes"))?;
             rows::in_rows_with(plane, stride, Rows::default, |rows, y, row| {
                 if upscale {
                     enhancement_row_upscaled(&layer, c > 0, y, width, rows);
@@ -375,10 +375,9 @@ impl Composer {
             let raw = out.as_mut_ptr();
             ffi::av_frame_side_data_free(&mut (*raw).side_data, &mut (*raw).nb_side_data);
             ffi::av_dict_free(&mut (*raw).metadata);
-            ensure!(
-                ffi::av_frame_copy_props(raw, base.as_ptr()) >= 0,
-                "no memory for a composed frame's side data"
-            );
+            if ffi::av_frame_copy_props(raw, base.as_ptr()) < 0 {
+                return Err(Error::NoMemory("a composed frame's side data"));
+            }
             for kind in [
                 ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
                 ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_RPU_BUFFER,
@@ -402,16 +401,14 @@ impl Composer {
                     ffi::av_frame_remove_side_data(out.as_mut_ptr(), kind);
                 }
             }
-            ensure!(
-                ::hdr::attach_peak(out, nits),
-                "no memory for a frame's peak"
-            );
+            if !::hdr::attach_peak(out, nits) {
+                return Err(Error::NoMemory("a frame's peak"));
+            }
         }
-        if let Some(curve) = &shot_curve {
-            ensure!(
-                curve.attach(out),
-                "no memory for a frame's Dolby Vision RPU"
-            );
+        if let Some(curve) = &shot_curve
+            && !curve.attach(out)
+        {
+            return Err(Error::NoMemory("a frame's Dolby Vision RPU"));
         }
         Ok(())
     }

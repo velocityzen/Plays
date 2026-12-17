@@ -188,5 +188,6 @@ fn a_frame_in_memory_isnt_copied_from_the_gpu(tc: TestCase) {
     let source = tc.draw(&pick);
     let target = tc.draw(&pick);
     let mut target = frames[target].clone();
-    assert!(download(&frames[source], &mut target).is_err());
+    let failed = download(&frames[source], &mut target).unwrap_err();
+    assert!(matches!(failed, Error::Download(_)), "{failed}");
 }

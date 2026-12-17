@@ -8,6 +8,20 @@ use super::*;
 mod macos;
 
 #[test]
+fn a_panic_says_its_message_or_that_it_gave_none() {
+    // What `panic!` gives, with a message and with one formatted, and
+    // what `panic_any` can.
+    let payloads: [(Box<dyn Any + Send>, &str); 3] = [
+        (Box::new("out of frames"), "out of frames"),
+        (Box::new(format!("{} frames", 3)), "3 frames"),
+        (Box::new(42_u32), "for no reason it gave"),
+    ];
+    for (payload, said) in payloads {
+        assert_eq!(panic_message(&*payload), said);
+    }
+}
+
+#[test]
 fn keeps_ffmpegs_pick_where_it_decodes_on_the_gpu_itself() {
     ffmpeg::init().unwrap();
     for id in [codec::Id::H264, codec::Id::HEVC, codec::Id::VP9] {

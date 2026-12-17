@@ -75,7 +75,34 @@ fn a_codec_the_gpu_cant_decode_opens_in_software_and_one_with_no_decoder_fails()
 
     let none = codec::Parameters::new();
     let failed = open(&none, opening).map(|_| ()).unwrap_err();
+    assert_eq!(failed, Error::NoDecoder(codec::Id::None));
     assert_eq!(failed.to_string(), "there is no decoder for none");
+}
+
+#[test]
+fn a_stream_whose_decoder_cant_open_fails_as_ffmpeg_says() {
+    let parameters = parameters(&clip());
+    // So H.264's decoder fails on extradata it can't read, not only warns.
+    let strict = |context: &mut codec::context::Context| {
+        // SAFETY: the context is valid and not yet opened.
+        unsafe { (*context.as_mut_ptr()).err_recognition |= ffi::AV_EF_EXPLODE };
+    };
+    let opening = Opening {
+        hardware: false,
+        threads: &|_| 1,
+        set_up: &strict,
+    };
+    assert!(open(&parameters, opening).is_ok());
+    let broken =
+        ffmpeg_safe::with_extradata(&parameters, &[1, 0xff, 0xff, 0xff, 0xff, 0xff]).unwrap();
+    let failed = open(&broken, opening).map(|_| ()).unwrap_err();
+    assert!(matches!(failed, Error::Open(_)), "{failed}");
+    assert!(
+        failed
+            .to_string()
+            .starts_with("opening the video decoder: "),
+        "{failed}"
+    );
 }
 
 #[test]

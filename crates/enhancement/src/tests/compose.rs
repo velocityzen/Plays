@@ -504,14 +504,36 @@ fn an_enhancement_layer_as_big_as_the_base_layer_goes_sample_for_sample() {
 }
 
 #[test]
-fn refuses_a_layer_stored_bottom_up() {
+fn refuses_a_layer_it_cant_read_or_of_a_size_that_doesnt_go() {
     let composer = composer();
     let flat = || frame(Pixel::YUV420P10LE, (8, 4), |_, _, _| 512);
     let mut out = frame::Video::empty();
     assert!(composer.compose(&flat(), &flat(), &mut out).is_ok());
+    let half = frame(Pixel::YUV420P10LE, (4, 2), |_, _, _| 512);
+    assert!(composer.compose(&flat(), &half, &mut out).is_ok());
+
     let flipped = bottom_up(flat());
-    assert!(composer.compose(&flipped, &flat(), &mut out).is_err());
-    assert!(composer.compose(&flat(), &flipped, &mut out).is_err());
+    let eight_bit = frame::Video::new(Pixel::YUV420P, 8, 4);
+    for unread in [&flipped, &eight_bit] {
+        let failed = composer.compose(unread, &flat(), &mut out);
+        assert_eq!(failed, Err(Error::NotTenBit(Layer::Base)));
+        let failed = composer.compose(&flat(), unread, &mut out);
+        assert_eq!(failed, Err(Error::NotTenBit(Layer::Enhancement)));
+    }
+
+    let narrow = frame(Pixel::YUV420P10LE, (6, 4), |_, _, _| 512);
+    let failed = composer.compose(&flat(), &narrow, &mut out).unwrap_err();
+    assert_eq!(
+        failed,
+        Error::Sizes {
+            enhancement: (6, 4),
+            base: (8, 4)
+        }
+    );
+    assert_eq!(
+        failed.to_string(),
+        "a 6x4 enhancement layer can't go with a 8x4 base layer"
+    );
 }
 
 /// `frame` stored bottom up: each plane pointed at its last row and read

@@ -2,13 +2,12 @@
 //! can, else in software; and one from a pool, HEVC of more than one layer
 //! given its base layer alone on the GPU.
 
-use anyhow::{Context as _, Result, anyhow};
 use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
 use crate::base_layer::BaseLayer;
 use crate::pool::{Key, Pool, Pooled};
-use crate::{Hardware, attach, instead_of};
+use crate::{Error, Hardware, Result, attach, instead_of};
 
 /// How a decoder is opened.
 #[derive(Clone, Copy)]
@@ -45,17 +44,13 @@ pub fn open(
     parameters: &codec::Parameters,
     opening: Opening<'_>,
 ) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
-    let mut context = codec::context::Context::from_parameters(parameters.clone())?;
+    let mut context =
+        codec::context::Context::from_parameters(parameters.clone()).map_err(Error::Open)?;
     if let Some(tag) = prores_tag(parameters) {
         ffmpeg_safe::set_codec_tag(&mut context, tag);
     }
     (opening.set_up)(&mut context);
-    let default = ffmpeg::decoder::find(context.id()).ok_or_else(|| {
-        anyhow!(
-            "there is no decoder for {}",
-            format!("{:?}", parameters.id()).to_lowercase()
-        )
-    })?;
+    let default = ffmpeg::decoder::find(context.id()).ok_or(Error::NoDecoder(parameters.id()))?;
     let instead = opening.hardware.then(|| instead_of(&default)).flatten();
     let only = instead.is_some();
     let codec = instead.unwrap_or(default);
@@ -81,7 +76,7 @@ pub fn open(
             log::info!("{api} couldn't open this video ({err}); decoding in software");
             open(parameters, opening.in_software())
         }
-        (Err(err), None) => Err(err).context("opening the video decoder"),
+        (Err(err), None) => Err(Error::Open(err)),
     }
 }
 

@@ -97,6 +97,36 @@ fn finds_the_enhancement_layer_in_a_track_of_its_own_or_in_the_videos() {
 }
 
 #[test]
+fn a_layer_whose_decoder_cant_open_fails_as_its_decoder_says() {
+    ffmpeg::init().unwrap();
+    let base = parameters(codec::Id::HEVC, None);
+    let layer = parameters(codec::Id::HEVC, Some(record(true, false)));
+    let streams = [stream(0, &base), stream(1, &layer)];
+    assert!(matches!(
+        Layers::open(streams[0], 1.0 / 24.0, &streams, 2),
+        Ok(Some(_))
+    ));
+
+    // An hvcC record of one array of one NAL unit, which says it is
+    // longer than the record.
+    let mut hvcc = vec![0; 23];
+    hvcc[0] = 1;
+    hvcc[21] = 3;
+    hvcc[22] = 1;
+    hvcc.extend([32, 0, 1, 0xff, 0xff]);
+    let broken = ffmpeg_safe::with_extradata(&layer, &hvcc).unwrap();
+    let streams = [stream(0, &base), stream(1, &broken)];
+    let failed = Layers::open(streams[0], 1.0 / 24.0, &streams, 2)
+        .map(|_| ())
+        .unwrap_err();
+    assert!(
+        matches!(failed, Error::Decoder(decoders::Error::Open(_))),
+        "{failed}"
+    );
+    assert!(Layers::of(streams[0], 1.0 / 24.0, &streams, 2).is_none());
+}
+
+#[test]
 fn takes_the_frame_of_the_picture_asked_for() {
     ffmpeg::init().unwrap();
     let mut layers = layers();

@@ -6,7 +6,6 @@
 //! seek, what it was given and hasn't decoded goes, and so do the frames
 //! of it, whenever they come out.
 
-use std::any::Any;
 use std::collections::VecDeque;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
@@ -16,7 +15,7 @@ use ffmpeg::{Discard, Packet, frame};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
-use crate::Decoder;
+use crate::{Decoder, panic_message};
 
 /// What the decoder's given: a packet, of which only the frames others
 /// refer to are decoded where it's `left_out`; or the end of the packets
@@ -392,17 +391,6 @@ fn run(
             log::warn!("{name}: its video decoder keeps failing on the GPU; it stops");
             return;
         }
-    }
-}
-
-/// What a caught `panic` said.
-fn panic_message(panic: &(dyn Any + Send)) -> &str {
-    if let Some(message) = panic.downcast_ref::<&str>() {
-        message
-    } else if let Some(message) = panic.downcast_ref::<String>() {
-        message
-    } else {
-        "a panic"
     }
 }
 

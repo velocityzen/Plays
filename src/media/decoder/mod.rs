@@ -40,7 +40,6 @@ mod sound_file;
 mod timeshift;
 mod video;
 
-use std::any::Any;
 use std::fmt::Display;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
@@ -289,7 +288,10 @@ fn guarded(shared: &Shared, source: &impl Display, body: impl FnOnce() -> Result
     let failed = match panic::catch_unwind(AssertUnwindSafe(body)) {
         Ok(Ok(())) => return,
         Ok(Err(err)) => format!("{err:#}"),
-        Err(panic) => format!("the decoder stopped: {}", panic_message(&*panic)),
+        Err(panic) => format!(
+            "the decoder stopped: {}",
+            ::decoders::panic_message(&*panic)
+        ),
     };
     if shared.stopped() {
         // Closed meanwhile; nobody is looking.
@@ -297,15 +299,6 @@ fn guarded(shared: &Shared, source: &impl Display, body: impl FnOnce() -> Result
     }
     log::error!("{source}: {failed}");
     shared.fail(failed);
-}
-
-/// What a caught `panic` said.
-pub fn panic_message(panic: &(dyn Any + Send)) -> &str {
-    panic
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("for no reason it gave")
 }
 
 /// How a seek lands.

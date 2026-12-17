@@ -15,7 +15,6 @@ workspace = true
 testing = []
 
 [dependencies]
-anyhow = { workspace = true }
 # The enhancement layer's decoder, opened as the base layer's are.
 decoders = { workspace = true }
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
