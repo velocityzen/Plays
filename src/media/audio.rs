@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
+use super::hooks::{Unhooked, changed};
 use super::tempo::Stretch;
 
 /// Channels every source delivers (interleaved L/R).
@@ -347,10 +348,8 @@ pub struct AudioSource {
     /// say what it holds then.
     pub queue: Mutex<AudioQueue>,
     published: Published,
-    /// Woken each time its decoder or player changes what's queued, for a
-    /// test that waits for sound.
-    #[cfg(test)]
-    queue_changed: Condvar,
+    /// What it tells a test: in one, each change to what's queued.
+    hooks: SourceHooked,
     /// The seek generation the player currently wants to hear.
     pub serial: Arc<AtomicU64>,
     pub clock: Arc<Clock>,
@@ -391,8 +390,7 @@ impl AudioSource {
                 seconds: AtomicU64::new(0.0_f64.to_bits()),
                 rate: AtomicU32::new(sample_rate),
             },
-            #[cfg(test)]
-            queue_changed: Condvar::new(),
+            hooks: SourceHooked::default(),
             serial,
             clock,
             playing: AtomicBool::new(false),
@@ -430,47 +428,14 @@ impl AudioSource {
         self.published.seconds.store(seconds, Ordering::Relaxed);
         self.published.rate.store(queue.rate, Ordering::Relaxed);
         self.published.serial.store(queue.serial, Ordering::Release);
-        #[cfg(test)]
-        self.queue_changed.notify_all();
+        self.hooks.published();
     }
 
     /// As `publish`, for a change its decoder or player made, not the
     /// mixer: a test waiting for it is woken.
     fn changed(&self, queue: &AudioQueue) {
         self.publish(queue);
-        #[cfg(test)]
-        {
-            self.queue_changed.notify_all();
-            crate::testing::changed();
-        }
-    }
-
-    /// Until `seconds` of sound are queued for the seek its player wants
-    /// to hear, or all there is: for a test, which mixes no sooner.
-    #[cfg(test)]
-    pub fn wait_queued(&self, seconds: f64) {
-        let mut queue = self.queue.lock();
-        while !self.has_queued(&queue, seconds) {
-            self.queue_changed.wait(&mut queue);
-        }
-    }
-
-    /// Until less than `seconds` of sound is queued, as it's heard: for a
-    /// test.
-    #[cfg(test)]
-    pub fn wait_queued_below(&self, seconds: f64) {
-        let mut queue = self.queue.lock();
-        while queue.buffered_seconds() >= seconds {
-            self.queue_changed.wait(&mut queue);
-        }
-    }
-
-    /// Whether `queue`, its own, holds `seconds` of sound for the seek its
-    /// player wants to hear, or all there is.
-    #[cfg(test)]
-    fn has_queued(&self, queue: &AudioQueue, seconds: f64) -> bool {
-        queue.serial == self.serial.load(Ordering::Acquire)
-            && (queue.buffered_seconds() >= seconds || queue.ended)
+        changed();
     }
 
     /// Pass over the sound that goes with the picture before `time`,
@@ -567,11 +532,9 @@ pub struct Mixer {
     sample_rate: AtomicU32,
     sources: Mutex<Vec<Arc<AudioSource>>>,
     master_volume: AtomicF32,
-    /// How long it tries for a lock another thread has before going on
-    /// without it, in a test: `LOCK_REACH`, or for one that mustn't miss
-    /// sound for a thread the system put to sleep, as long as it takes.
-    #[cfg(test)]
-    reach: Option<Duration>,
+    /// What it tells a test, and asks of it: how long it reaches for a
+    /// lock, and whether an output with nothing to hear it sleeps.
+    hooks: MixerHooked,
     /// The time it keeps playing nowhere by, as its players do.
     time: Time,
     /// Rung as a player starts playing into it or joins it, or the output
@@ -579,16 +542,6 @@ pub struct Mixer {
     /// sleeps while nothing plays (`sleep_till_played`).
     rung: Mutex<bool>,
     ringing: Condvar,
-    /// Whether an output with nothing to hear it sleeps, as nothing plays.
-    #[cfg(test)]
-    asleep: AtomicBool,
-    /// How many times it fell asleep, rung or not.
-    #[cfg(test)]
-    naps: AtomicU64,
-    /// Whether a test mixes it as it moves its time on (`mix_driven`),
-    /// nothing else mixing it.
-    #[cfg(test)]
-    driven: AtomicBool,
 }
 
 impl Mixer {
@@ -603,17 +556,10 @@ impl Mixer {
             sample_rate: AtomicU32::new(sample_rate),
             sources: Mutex::new(Vec::with_capacity(SOURCES)),
             master_volume: AtomicF32::new(master_volume.clamp(0.0, 1.0)),
-            #[cfg(test)]
-            reach: Some(LOCK_REACH),
+            hooks: MixerHooked::default(),
             time,
             rung: Mutex::new(false),
             ringing: Condvar::new(),
-            #[cfg(test)]
-            asleep: AtomicBool::new(false),
-            #[cfg(test)]
-            naps: AtomicU64::new(0),
-            #[cfg(test)]
-            driven: AtomicBool::new(false),
         })
     }
 
@@ -648,92 +594,37 @@ impl Mixer {
         // Rung once it's told, which it looks at holding the bell, so a
         // ring after it looked waits till it sleeps.
         while !stop.load(Ordering::Relaxed) && !self.plays() {
-            #[cfg(test)]
-            self.fall_asleep(true);
+            self.hooks.sleeping(true);
             slept = true;
             while !*rung {
                 self.ringing.wait(&mut rung);
             }
             *rung = false;
         }
-        #[cfg(test)]
-        self.fall_asleep(false);
+        self.hooks.sleeping(false);
         slept
     }
 
-    /// Say whether an output with nothing to hear it sleeps.
-    #[cfg(test)]
-    fn fall_asleep(&self, asleep: bool) {
-        self.asleep.store(asleep, Ordering::Relaxed);
-        if asleep {
-            self.naps.fetch_add(1, Ordering::Relaxed);
-        }
-        crate::testing::changed();
-    }
-
-    /// How many times an output with nothing to hear it fell asleep.
-    #[cfg(test)]
-    pub fn naps(&self) -> u64 {
-        self.naps.load(Ordering::Relaxed)
-    }
-
-    /// Whether an output with nothing to hear it sleeps, as nothing plays.
-    #[cfg(test)]
-    pub fn asleep(&self) -> bool {
-        self.asleep.load(Ordering::Relaxed)
-    }
-
     /// How long it tries for a lock another thread has before going on
-    /// without it: `LOCK_REACH` as the app runs.
-    #[cfg(not(test))]
+    /// without it: `LOCK_REACH`, but where a test says.
     fn reach(&self) -> Option<Duration> {
-        Some(LOCK_REACH)
+        self.hooks.reach()
     }
 
-    /// How long it tries for a lock another thread has, in a test: while
-    /// the test drives it, as long as it takes. A step's sound is mixed
-    /// in an instant, so a thread the system puts to sleep with a lock
-    /// would take the whole step from it, where a device misses a period.
-    #[cfg(test)]
-    fn reach(&self) -> Option<Duration> {
-        if self.driven.load(Ordering::Relaxed) {
-            return None;
-        }
-        self.reach
+    /// Whether a test mixes it from now on as it moves its time on, in
+    /// place of an output's thread: none but a test, on a test's time.
+    pub(crate) fn driven_by_test(&self) -> bool {
+        self.hooks.driving(&self.time)
+    }
+
+    /// No test mixes it from now on: the output it mixed it for stopped.
+    pub(crate) fn let_go_by_test(&self) {
+        self.hooks.let_go();
     }
 
     /// The time it plays nowhere by.
     pub fn time(&self) -> &Time {
         &self.time
-    }
-
-    /// Say whether a test mixes it from now on, nothing else mixing it.
-    #[cfg(test)]
-    pub fn set_driven(&self, driven: bool) {
-        self.driven.store(driven, Ordering::Relaxed);
-    }
-
-    /// Mix what plays in the `by` its time just moved on by, `PERIOD` at
-    /// a time, each mixed as it was heard, as an output playing nowhere
-    /// does: if a test mixes it (`set_driven`).
-    #[cfg(test)]
-    pub fn mix_driven(&self, by: Duration) {
-        /// How much is mixed at once.
-        const PERIOD: Duration = Duration::from_millis(10);
-        if !self.driven.load(Ordering::Relaxed) {
-            return;
-        }
-        let rate = f64::from(self.sample_rate());
-        let start = self.time.now() - by;
-        let mut mix = Vec::new();
-        let mut mixed = Duration::ZERO;
-        while mixed < by {
-            let period = PERIOD.min(by - mixed);
-            let frames = (period.as_secs_f64() * rate).round() as usize;
-            mix.resize(frames * SOURCE_CHANNELS, 0.0);
-            self.mix(&mut mix, 0.0, start + mixed);
-            mixed += period;
-        }
     }
 
     /// The rate it plays at, and players resample to.
@@ -782,28 +673,6 @@ impl Mixer {
 
     pub fn set_master_volume(&self, volume: f32) {
         self.master_volume.store(volume.clamp(0.0, 1.0));
-    }
-
-    /// A mixer with no audio device behind it; tests pull samples with [`Mixer::mix`].
-    #[cfg(test)]
-    pub fn detached(sample_rate: u32) -> Arc<Self> {
-        Self::new(sample_rate, 1.0)
-    }
-
-    /// As `detached`, but it waits for each lock as long as another thread
-    /// has it: for tests that mix as fast as sound is queued.
-    #[cfg(test)]
-    pub fn patient(sample_rate: u32) -> Arc<Self> {
-        Arc::new(Self {
-            reach: None,
-            ..Arc::into_inner(Self::detached(sample_rate)).unwrap()
-        })
-    }
-
-    /// Its master volume, for tests.
-    #[cfg(test)]
-    pub fn master_volume(&self) -> f32 {
-        self.master_volume.load()
     }
 
     /// How many players it mixes, for tests and the telemetry window.
@@ -933,6 +802,54 @@ fn run_on(
     next.playing.store(true, Ordering::Relaxed);
     play(next, queue, rest, master);
 }
+
+/// The hooks an audio source calls: none, but in a test.
+#[cfg(not(test))]
+type SourceHooked = Unhooked;
+#[cfg(test)]
+use hooks::SourceHooked;
+
+/// The hooks a mixer calls: none, but in a test.
+#[cfg(not(test))]
+type MixerHooked = Unhooked;
+#[cfg(test)]
+use hooks::MixerHooked;
+
+impl SourceHooks for Unhooked {}
+
+impl MixerHooks for Unhooked {}
+
+/// What an audio source tells a test.
+trait SourceHooks {
+    /// What's queued changed, and it said what it holds now.
+    fn published(&self) {}
+}
+
+/// What a mixer tells a test, and asks of it.
+trait MixerHooks {
+    /// How long it tries for a lock another thread has before going on
+    /// without it: `LOCK_REACH`.
+    fn reach(&self) -> Option<Duration> {
+        Some(LOCK_REACH)
+    }
+
+    /// An output with nothing to hear it falls asleep, as nothing plays,
+    /// or wakes.
+    fn sleeping(&self, _asleep: bool) {}
+
+    /// Whether a test mixes it on `time` from now on, in place of an
+    /// output's thread: no.
+    fn driving(&self, _time: &Time) -> bool {
+        false
+    }
+
+    /// The output a test mixed it for stopped.
+    fn let_go(&self) {}
+}
+
+#[cfg(test)]
+#[path = "tests/audio_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/audio.rs"]

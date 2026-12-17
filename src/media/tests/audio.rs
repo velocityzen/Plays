@@ -327,6 +327,67 @@ fn a_mix_waits_for_no_other_thread() {
     assert!(!silent(&mix));
 }
 
+/// Without a test's hooks, a mixer reaches for a lock as long as the app's
+/// does, no test drives it on any time, and a change to what's queued or
+/// an output falling asleep tells nothing and waits for nothing.
+#[test]
+fn without_a_tests_hooks_a_mixer_reaches_as_the_apps_and_nothing_is_told() {
+    assert_eq!(size_of::<Unhooked>(), 0);
+    assert_eq!(MixerHooks::reach(&Unhooked), Some(LOCK_REACH));
+    assert!(!MixerHooks::driving(
+        &Unhooked,
+        &Time::stepped(Instant::now())
+    ));
+    MixerHooks::let_go(&Unhooked);
+    let seen = crate::testing::changes_here();
+    MixerHooks::sleeping(&Unhooked, true);
+    MixerHooks::sleeping(&Unhooked, false);
+    SourceHooks::published(&Unhooked);
+    assert_eq!(crate::testing::changes_here(), seen);
+}
+
+/// A test's mixer reaches for a lock as the app's does till a test drives
+/// it, and a patient one as long as it takes. A test drives a mixer on a
+/// test's time, not the system's, till it lets go. Each time its output
+/// falls asleep is a nap and a change, and waking is a change.
+#[test]
+fn a_tests_mixer_reaches_as_the_apps_till_driven_and_tells_each_nap() {
+    let mixer = Mixer::detached(48_000);
+    assert_eq!(mixer.reach(), Some(LOCK_REACH));
+    assert!(!mixer.driven_by_test(), "on the system's time");
+    assert_eq!(mixer.reach(), Some(LOCK_REACH));
+    let stepped = Mixer::on(48_000, 1.0, Time::stepped(Instant::now()));
+    assert!(stepped.driven_by_test());
+    assert_eq!(stepped.reach(), None);
+    stepped.let_go_by_test();
+    assert_eq!(stepped.reach(), Some(LOCK_REACH));
+    mixer.set_driven(true);
+    assert_eq!(mixer.reach(), None);
+    assert_eq!(Mixer::patient(48_000).reach(), None);
+    let seen = crate::testing::changes_here();
+    mixer.hooks.sleeping(true);
+    assert!(mixer.asleep());
+    assert_eq!(mixer.naps(), 1);
+    mixer.hooks.sleeping(false);
+    assert!(!mixer.asleep());
+    assert_eq!(mixer.naps(), 1, "waking is no nap");
+    assert_eq!(crate::testing::changes_here(), seen + 2);
+}
+
+/// A change its decoder or player makes to what a source has queued is a
+/// change: a test waiting for sound looks again then.
+#[test]
+fn a_change_to_what_a_source_queued_is_a_change() {
+    let mixer = Mixer::detached(48_000);
+    let source = playing_in(&mixer);
+    let seen = crate::testing::changes_here();
+    source.push(ramp(480, 0.0, 48_000));
+    assert!(crate::testing::changes_here() > seen, "pushed");
+    let seen = crate::testing::changes_here();
+    source.clear(1);
+    assert!(crate::testing::changes_here() > seen, "cleared");
+}
+
 /// A mixer that waits for each lock, as a test's may, is caught waiting.
 #[test]
 #[should_panic(expected = "it waited on the lock held")]

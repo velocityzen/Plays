@@ -1,22 +1,54 @@
-#[cfg(test)]
-use std::sync::Arc;
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-/// Where a player and its decoder read the time: the system's clock; the
-/// UI executor's, which is the system's as the app runs, and in a test
-/// moves on only as far as the test moves it; or, in a test, a time it
-/// steps. Copies read the same time.
+/// Where a player and its decoder read the time: the system's clock, or a
+/// test's (`TestTime`). Copies read the same time.
 #[derive(Clone, Default)]
 pub enum Time {
     #[default]
     System,
-    #[cfg(test)]
-    Executor(gpui::BackgroundExecutor),
-    #[cfg(test)]
-    Stepped(Arc<Stepped>),
+    Test(TestTime),
+}
+
+/// A test's time: none outside tests.
+#[cfg(not(test))]
+#[derive(Clone)]
+pub enum TestTime {}
+#[cfg(test)]
+pub use hooks::TestTime;
+
+#[cfg(not(test))]
+impl Hooks for TestTime {
+    fn now(&self) -> Instant {
+        match *self {}
+    }
+
+    fn cost_now(&self) -> Instant {
+        match *self {}
+    }
+
+    fn wakes(&self, _waiting: Weak<dyn Wake>) {
+        match *self {}
+    }
+}
+
+/// What a test's time reads, and how it wakes those waiting on it.
+trait Hooks: Sized {
+    /// The time a UI on `executor` goes by, if not the system's.
+    fn of(_executor: &gpui::BackgroundExecutor) -> Option<Self> {
+        None
+    }
+
+    /// What it reads now.
+    fn now(&self) -> Instant;
+
+    /// When work begins or ends, to read what it costs.
+    fn cost_now(&self) -> Instant;
+
+    /// Wake `waiting` each time the test moves it on, while it's kept.
+    fn wakes(&self, waiting: Weak<dyn Wake>);
 }
 
 /// A thread that waits for a time to come, for as long as the system's
@@ -26,58 +58,18 @@ pub trait Wake: Send + Sync {
     fn wake(&self);
 }
 
-/// Those waiting on an executor's time, woken as a test moves its clock
-/// (`executor_moved`).
-#[cfg(test)]
-static EXECUTOR_WAITING: Mutex<Vec<Weak<dyn Wake>>> = Mutex::new(Vec::new());
-
-/// Wake those waiting on an executor's time: a test moved its clock.
-#[cfg(test)]
-pub fn executor_moved() {
-    wake(&EXECUTOR_WAITING);
-}
-
-/// Wake those `waiting` still kept, and forget the rest.
-#[cfg(test)]
-fn wake(waiting: &Mutex<Vec<Weak<dyn Wake>>>) {
-    let waiting: Vec<Arc<dyn Wake>> = {
-        let mut waiting = waiting.lock();
-        waiting.retain(|waiting| waiting.strong_count() > 0);
-        waiting.iter().filter_map(Weak::upgrade).collect()
-    };
-    for waiting in waiting {
-        waiting.wake();
-    }
-}
-
-/// A time a test steps, and those to wake as it does.
-#[cfg(test)]
-pub struct Stepped {
-    at: Mutex<Instant>,
-    waiting: Mutex<Vec<Weak<dyn Wake>>>,
-}
-
 impl Time {
-    /// The time a UI on `executor` goes by: as the app runs, the system's.
-    #[cfg(not(test))]
-    pub fn of(_executor: &gpui::BackgroundExecutor) -> Self {
-        Self::System
-    }
-
-    /// The time a UI on `executor` goes by: in a test, the executor's,
-    /// which moves on only as far as the test moves it.
-    #[cfg(test)]
+    /// The time a UI on `executor` goes by: as the app runs, the system's,
+    /// and in a test, the executor's, which moves on only as far as the
+    /// test moves it.
     pub fn of(executor: &gpui::BackgroundExecutor) -> Self {
-        Self::Executor(executor.clone())
+        TestTime::of(executor).map_or(Self::System, Self::Test)
     }
 
     pub fn now(&self) -> Instant {
         match self {
             Self::System => Instant::now(),
-            #[cfg(test)]
-            Self::Executor(executor) => executor.now(),
-            #[cfg(test)]
-            Self::Stepped(stepped) => *stepped.at.lock(),
+            Self::Test(time) => time.now(),
         }
     }
 
@@ -86,11 +78,10 @@ impl Time {
     /// by stepping it. A UI test's executor moves its time only as far as
     /// the test moves it, which says nothing of what work takes.
     pub fn cost_now(&self) -> Instant {
-        #[cfg(test)]
-        if let Self::Stepped(stepped) = self {
-            return *stepped.at.lock();
+        match self {
+            Self::System => Instant::now(),
+            Self::Test(time) => time.cost_now(),
         }
-        Instant::now()
     }
 
     /// Wake `waiting` each time a test moves it on, while it's kept. The
@@ -98,73 +89,8 @@ impl Time {
     pub fn wakes(&self, waiting: Weak<dyn Wake>) {
         match self {
             Self::System => drop(waiting),
-            #[cfg(test)]
-            Self::Executor(_) => EXECUTOR_WAITING.lock().push(waiting),
-            #[cfg(test)]
-            Self::Stepped(stepped) => stepped.waiting.lock().push(waiting),
+            Self::Test(time) => time.wakes(waiting),
         }
-    }
-
-    /// A time that stands at `at` until it's stepped on.
-    #[cfg(test)]
-    pub fn stepped(at: Instant) -> Self {
-        Self::Stepped(Arc::new(Stepped {
-            at: Mutex::new(at),
-            waiting: Mutex::new(Vec::new()),
-        }))
-    }
-
-    /// Step it to `at`, a stepped time, and wake those waiting on it.
-    #[cfg(test)]
-    pub fn step_to(&self, at: Instant) {
-        let Self::Stepped(stepped) = self else {
-            panic!("only a stepped time steps");
-        };
-        *stepped.at.lock() = at;
-        wake(&stepped.waiting);
-    }
-
-    /// Step it on by `by`, a stepped time.
-    #[cfg(test)]
-    pub fn step(&self, by: Duration) {
-        self.step_to(self.now() + by);
-    }
-
-    /// Wait till it reads `until`, for a test's thread that takes that
-    /// long: the system's time on its own, another as the test moves it
-    /// on.
-    #[cfg(test)]
-    pub fn sleep_until(&self, until: Instant) {
-        if let Self::System = self {
-            std::thread::sleep(until.saturating_duration_since(Instant::now()));
-            return;
-        }
-        let alarm = Arc::new(Alarm::default());
-        let waiting: Arc<dyn Wake> = alarm.clone();
-        self.wakes(Arc::downgrade(&waiting));
-        let mut rung = alarm.rung.lock();
-        while self.now() < until {
-            while !*rung {
-                alarm.ringing.wait(&mut rung);
-            }
-            *rung = false;
-        }
-    }
-}
-
-/// What wakes a thread sleeping on a time a test moves on.
-#[cfg(test)]
-#[derive(Default)]
-struct Alarm {
-    rung: Mutex<bool>,
-    ringing: parking_lot::Condvar,
-}
-
-#[cfg(test)]
-impl Wake for Alarm {
-    fn wake(&self) {
-        *self.rung.lock() = true;
-        self.ringing.notify_all();
     }
 }
 
@@ -340,6 +266,10 @@ impl Clock {
         inner.anchor = Some(at);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/clock_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/clock.rs"]

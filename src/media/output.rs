@@ -564,12 +564,10 @@ fn speak(
 /// playing, sleeping while nothing plays; stops when dropped.
 struct Silent {
     stop: Arc<AtomicBool>,
-    /// Its mixer, rung to see it's told to stop.
+    /// Its mixer, rung to see it's told to stop, or let go of by a test
+    /// that mixed it in place of a thread.
     mixer: Option<Arc<Mixer>>,
     thread: Option<JoinHandle<()>>,
-    /// Its mixer, where a test mixes it in place of a thread.
-    #[cfg(test)]
-    driven: Option<Arc<Mixer>>,
 }
 
 impl Silent {
@@ -577,14 +575,11 @@ impl Silent {
         let stop = Arc::new(AtomicBool::new(false));
         // In a test, on the time of its UI or a time the test steps, it
         // plays as far as the test moves that time on, which mixes it then.
-        #[cfg(test)]
-        if matches!(mixer.time(), Time::Executor(_) | Time::Stepped(_)) {
-            mixer.set_driven(true);
+        if mixer.driven_by_test() {
             return Self {
                 stop,
-                mixer: None,
+                mixer: Some(mixer),
                 thread: None,
-                driven: Some(mixer),
             };
         }
         let thread = std::thread::Builder::new()
@@ -623,8 +618,6 @@ impl Silent {
             stop,
             mixer: Some(mixer),
             thread,
-            #[cfg(test)]
-            driven: None,
         }
     }
 }
@@ -637,8 +630,6 @@ impl Silent {
             stop: Arc::new(AtomicBool::new(true)),
             mixer: None,
             thread: None,
-            #[cfg(test)]
-            driven: None,
         }
     }
 
@@ -647,10 +638,7 @@ impl Silent {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(mixer) = self.mixer.take() {
             mixer.ring();
-        }
-        #[cfg(test)]
-        if let Some(mixer) = self.driven.take() {
-            mixer.set_driven(false);
+            mixer.let_go_by_test();
         }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
