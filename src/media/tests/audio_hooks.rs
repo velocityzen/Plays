@@ -66,7 +66,7 @@ impl MixerHooks for MixerHooked {
 
     /// On a test's time, the test mixes it as it moves its time on.
     fn driving(&self, time: &Time) -> bool {
-        let driven = matches!(time, Time::Test(_));
+        let driven = matches!(time, Time::Executor(_) | Time::Stepped(_));
         if driven {
             self.driven.store(true, Ordering::Relaxed);
         }

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::hooks::executor_moved;
 use super::*;
 
 /// Nudged while something else holds the clock, the mixer goes on
@@ -185,29 +184,6 @@ fn a_stepped_time_wakes_those_waiting_on_it_each_step_while_they_are_kept() {
     assert_eq!(kept.times(), 3);
 }
 
-/// Without a test's time, a UI goes by the system's. In a test, it goes by
-/// its executor's.
-#[gpui::test]
-fn without_a_tests_time_a_ui_goes_by_the_systems(cx: &mut gpui::TestAppContext) {
-    struct Unstepped;
-    impl Hooks for Unstepped {
-        fn now(&self) -> Instant {
-            Instant::now()
-        }
-
-        fn cost_now(&self) -> Instant {
-            Instant::now()
-        }
-
-        fn wakes(&self, _waiting: Weak<dyn Wake>) {}
-    }
-    assert!(Unstepped::of(&cx.executor()).is_none());
-    assert!(matches!(
-        Time::of(&cx.executor()),
-        Time::Test(TestTime::Executor(_))
-    ));
-}
-
 #[gpui::test]
 fn a_test_moving_an_executors_clock_wakes_those_waiting_on_its_time_not_the_systems(
     cx: &mut gpui::TestAppContext,
@@ -215,7 +191,7 @@ fn a_test_moving_an_executors_clock_wakes_those_waiting_on_its_time_not_the_syst
     let executor = cx.executor();
     let (on_it, on_system) = (Arc::new(Woken::default()), Arc::new(Woken::default()));
     let waiting: Arc<dyn Wake> = on_it.clone();
-    Time::of(&executor).wakes(Arc::downgrade(&waiting));
+    Time::Executor(executor).wakes(Arc::downgrade(&waiting));
     let waiting: Arc<dyn Wake> = on_system.clone();
     Time::System.wakes(Arc::downgrade(&waiting));
     executor_moved();
@@ -231,7 +207,7 @@ fn work_costs_what_it_takes_on_an_executors_time_and_what_is_stepped_on_a_steppe
     cx: &mut gpui::TestAppContext,
 ) {
     let hour = Duration::from_secs(3600);
-    let time = Time::of(&cx.executor());
+    let time = Time::Executor(cx.executor());
     let (began, at) = (time.cost_now(), time.now());
     cx.executor().advance_clock(hour);
     assert_eq!(time.now() - at, hour, "its time moved on");

@@ -347,7 +347,7 @@ pub fn play_on(cx: &mut TestAppContext, steps: usize) {
 pub fn step_clock(cx: &mut TestAppContext, by: Duration) {
     caught_up(cx, by);
     cx.executor().advance_clock(by);
-    crate::media::clock::hooks::executor_moved();
+    crate::media::clock::executor_moved();
     // Heard meanwhile, as an output playing nowhere hears it.
     cx.update(|cx| crate::audio::AudioEngine::mix_for(by, cx));
     cx.run_until_parked();
