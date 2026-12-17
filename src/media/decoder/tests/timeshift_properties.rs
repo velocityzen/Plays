@@ -1,6 +1,7 @@
 use hegel::TestCase;
 use hegel::generators as gs;
 
+use super::hooks::MOST_KEYS;
 use super::tests::{CAPACITY, of, recording};
 use super::*;
 

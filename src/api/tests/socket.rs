@@ -1312,7 +1312,7 @@ fn with_control_off_another_plays_started_with_files_hands_them_over_too(cx: &mu
 #[gpui::test]
 fn files_are_handed_over_by_their_full_paths_and_streams_as_given(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("addresses", cx);
-    TestAppContext::update(&cx, api::intercept);
+    TestAppContext::update(&cx, api::hooks::intercept);
     let handed = talk(&mut cx, move || {
         let args = [
             "tests/fixtures/clip.mp4",
@@ -1329,7 +1329,7 @@ fn files_are_handed_over_by_their_full_paths_and_streams_as_given(cx: &mut TestA
         "https://192.0.2.1/live.m3u8",
     ]);
     assert_eq!(
-        TestAppContext::update(&cx, api::recorded),
+        TestAppContext::update(&cx, api::hooks::recorded),
         [Invocation::new("app.open")
             .with_args(json!({"urls": urls}))
             .from(api::Source::Cli)]
@@ -1341,7 +1341,7 @@ fn a_plays_started_with_nothing_brings_the_one_running_forward(cx: &mut TestAppC
     let (path, window, mut cx) = serving("forward", cx);
     let id = window_id(window, &cx);
     let activations = cx.app_activations();
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let handing = path.clone();
     let handed = talk(&mut cx, move || {
         client::hand_over(&handing, &[]).map_err(said)
@@ -1349,7 +1349,7 @@ fn a_plays_started_with_nothing_brings_the_one_running_forward(cx: &mut TestAppC
     assert_eq!(handed, Ok(()));
     assert_eq!(cx.app_activations(), activations + 1);
     assert_eq!(
-        TestAppContext::update(&cx, api::recorded),
+        TestAppContext::update(&cx, api::hooks::recorded),
         [Invocation::new("window.focus")
             .in_window(id)
             .from(api::Source::Cli)]
@@ -1363,7 +1363,7 @@ fn a_plays_started_with_nothing_brings_the_one_running_forward(cx: &mut TestAppC
     let handed = talk(&mut cx, move || client::hand_over(&path, &[]).map_err(said));
     assert_eq!(handed, Ok(()));
     assert_eq!(
-        TestAppContext::update(&cx, api::recorded),
+        TestAppContext::update(&cx, api::hooks::recorded),
         [Invocation::new("window.new").from(api::Source::Cli)]
     );
     assert!(TestAppContext::update(&cx, |cx| api::front_window(cx)).is_some());

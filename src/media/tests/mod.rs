@@ -2357,7 +2357,7 @@ fn each_language_of_a_sami_file_beside_the_video_shows_its_own() {
 /// opened, as on a share slow to answer.
 pub(crate) fn held_open(path: PathBuf) -> Arc<Gate> {
     let gate = Arc::new(Gate::default());
-    (external::slow::HELD.lock().unwrap()).push((path, gate.clone()));
+    (external::hooks::HELD.lock().unwrap()).push((path, gate.clone()));
     gate
 }
 
@@ -2396,7 +2396,7 @@ fn keeps_playing_while_a_subtitle_file_is_read() {
     // far away.
     let unread = Arc::new(Gate::default());
     let french = path.with_file_name("clip.fr.srt");
-    (external::slow::HELD_UNREAD.lock().unwrap()).push((french, unread.clone()));
+    (external::hooks::HELD_UNREAD.lock().unwrap()).push((french, unread.clone()));
     let (options, time) = stepped_options(true, false);
     let mut player = Player::open(Source::File(path), None, options);
     let hello = play_until(&mut player, &time, Duration::from_millis(40), |player| {

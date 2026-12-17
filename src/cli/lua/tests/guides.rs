@@ -232,7 +232,7 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     // to start it: the first pauses.
     let solo = folder.script(EVENTS, "solo.lua");
     let args = ["do", "--for", "5", &solo];
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
         listening(cx, 1);
         plays(cx, &path, &["-b", "2", "do", "block.playback.play"]);
@@ -249,7 +249,7 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
         cx.update(api::events::look);
         // Its handler paused the other, then --for is up.
         drive(cx, |cx| {
-            let ran = cx.update(api::recorded);
+            let ran = cx.update(api::hooks::recorded);
             ran.iter()
                 .any(|invocation| invocation.command == "block.playback.pause")
         });
@@ -352,7 +352,7 @@ fn the_cue_the_events_guide_sets_pauses_the_block_at_its_frame(cx: &mut TestAppC
     plays(&mut cx, &path, &["do", "block.playback.seek", "time=0"]);
     let stop_at = folder.script(EVENTS, "stop-at.lua");
     let args = ["do", "--for", "5", &stop_at, "frame=30"];
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
         // It set its cue.
         drive(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
@@ -360,7 +360,7 @@ fn the_cue_the_events_guide_sets_pauses_the_block_at_its_frame(cx: &mut TestAppC
         assert_eq!(played.status, 0, "{played:?}");
         // Played on till its handler paused it, then --for is up.
         while !cx
-            .update(api::recorded)
+            .update(api::hooks::recorded)
             .iter()
             .any(|invocation| invocation.command == "block.playback.pause")
         {

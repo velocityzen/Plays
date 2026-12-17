@@ -215,12 +215,6 @@ impl TextInput {
         self
     }
 
-    /// Whether it hides its text.
-    #[cfg(test)]
-    pub fn is_masked(&self) -> bool {
-        self.masked
-    }
-
     /// Of several lines, `rows` of them showing at once, its text broken
     /// into lines at each line break.
     pub fn multi_line(mut self, rows: usize) -> Self {
@@ -269,22 +263,6 @@ impl TextInput {
 
     pub fn text(&self) -> &str {
         &self.content
-    }
-
-    /// Where its line's baseline was last drawn, as its line puts it, for
-    /// tests to line things up with it.
-    #[cfg(test)]
-    pub(crate) fn baseline(&self) -> Option<Pixels> {
-        let (bounds, layout) = self.last_bounds.zip(self.last_layout.as_ref())?;
-        let (_, line) = layout.lines.first()?;
-        let padding_top = (layout.line_height - line.ascent - line.descent) / 2.;
-        Some(bounds.top() + padding_top + line.ascent)
-    }
-
-    /// How far its lines are scrolled up, as last drawn.
-    #[cfg(test)]
-    pub(crate) fn scrolled(&self) -> Pixels {
-        self.scroll_y
     }
 
     /// What it says while empty.
@@ -1147,6 +1125,10 @@ impl Focusable for TextInput {
         self.focus_handle.clone()
     }
 }
+
+#[cfg(test)]
+#[path = "tests/text_input_hooks.rs"]
+mod hooks;
 
 #[cfg(test)]
 #[path = "tests/text_input_properties.rs"]

@@ -164,13 +164,6 @@ fn start_watching(cx: &mut App) {
     .detach();
 }
 
-/// Whether something looks at what to cover.
-#[cfg(test)]
-pub fn watching(cx: &App) -> bool {
-    cx.try_global::<Blackout>()
-        .is_some_and(|blackout| blackout.watching)
-}
-
 /// Cover the screens to cover now, and only those.
 pub fn update(cx: &mut App) {
     let (full_screen, scale) =
@@ -200,14 +193,6 @@ pub fn update(cx: &mut App) {
         blackout.native.show(&wanted, scale);
         blackout.covered = wanted;
     }
-}
-
-/// The screens covered now.
-#[cfg(test)]
-pub fn covered(cx: &App) -> Vec<Area> {
-    cx.try_global::<Blackout>()
-        .map(|blackout| blackout.covered.clone())
-        .unwrap_or_default()
 }
 
 /// Where Plays' windows full screen are, and the scale of the first,
@@ -310,6 +295,10 @@ impl Native {
 
     fn forget(&mut self) {}
 }
+
+#[cfg(test)]
+#[path = "tests/mod_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/mod.rs"]

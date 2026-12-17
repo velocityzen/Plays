@@ -33,6 +33,7 @@ pub use pairings::{AppPairings, Pairings};
 pub use spawner::Spawner;
 pub use target::{Device, Error, Protocol, Shows, Target};
 
+use crate::hooks::changed;
 use crate::settings::Settings;
 
 /// The tasks stopping devices cast to from windows already closed, for
@@ -64,8 +65,7 @@ fn let_go(target: Arc<dyn Target>, spawner: Spawner) {
     let protocol = target.kind().name();
     let spawned = spawner.spawn("cast stop looking", protocol, move || {
         drop(target);
-        #[cfg(test)]
-        crate::testing::changed();
+        changed();
     });
     if let Err(err) = spawned {
         log::warn!("cast: no thread to stop looking on, so it stops here: {err}");
@@ -181,28 +181,6 @@ impl Casting {
         Self::serving_on(kept, SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0))
     }
 
-    /// For tests: these targets, looking already, each a protocol of its
-    /// own which starts it again when turned on; serving this computer
-    /// only, where fake devices are, so no firewall asks about it. They
-    /// stop looking, and pair, on the caller's thread.
-    #[cfg(test)]
-    pub fn local(targets: Vec<Arc<dyn Target>>) -> Self {
-        let kept = targets
-            .into_iter()
-            .map(|target| {
-                let again = Arc::clone(&target);
-                Kept {
-                    looker: Looker::new(target.kind(), move || Ok(Arc::clone(&again))),
-                    target: Some(Ok(target)),
-                }
-            })
-            .collect();
-        Self {
-            spawner: Spawner::Here,
-            ..Self::serving_on(kept, SocketAddr::from(([127, 0, 0, 1], 0)))
-        }
-    }
-
     fn serving_on(protocols: Vec<Kept>, address: SocketAddr) -> Self {
         let mut casting = Self {
             protocols,
@@ -214,18 +192,11 @@ impl Casting {
         casting
     }
 
-    /// Where work that waits goes: on threads of its own in the app; in a
-    /// test, as its casting says, on threads where casting isn't set up.
+    /// Where work that waits goes: as casting says, which in the app is on
+    /// threads of its own, and on threads where casting isn't set up.
     pub fn spawner(cx: &App) -> Spawner {
-        #[cfg(test)]
-        return cx
-            .try_global::<Self>()
-            .map_or(Spawner::Threads, |casting| casting.spawner);
-        #[cfg(not(test))]
-        {
-            let _ = cx;
-            Spawner::Threads
-        }
+        cx.try_global::<Self>()
+            .map_or(Spawner::Threads, |casting| casting.spawner)
     }
 
     /// Start the protocols Settings have on looking, and stop those off,
@@ -399,6 +370,10 @@ fn told_apart(devices: &mut [Device]) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/mod_hooks.rs"]
+mod hooks;
 
 #[cfg(test)]
 #[path = "tests/mod.rs"]

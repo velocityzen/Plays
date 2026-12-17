@@ -86,3 +86,30 @@ fn the_apps_fades_are_quicker_in_than_out(cx: &mut TestAppContext) {
     cx.update(crate::app::set_up_for_tests);
     assert_eq!(set(cx), (Fades::NONE, (zero, zero)), "at once in tests");
 }
+
+/// Without a test's hooks, the app's fades are `UI`, whatever a test set,
+/// and setting `UI` keeps nothing.
+#[gpui::test]
+fn without_a_tests_hooks_the_apps_fades_are_the_uis(cx: &mut TestAppContext) {
+    use super::Hooks;
+    use crate::hooks::Unhooked;
+
+    cx.update(|cx| {
+        <Unhooked as Hooks>::set(Fades::UI, cx);
+        assert!(!cx.has_global::<Fades>(), "kept");
+        assert_eq!(<Unhooked as Hooks>::get(cx), Fades::UI);
+        Fades::NONE.set(cx);
+        assert_eq!(<Unhooked as Hooks>::get(cx), Fades::UI);
+    });
+}
+
+/// Without a test's hooks, fades other than `UI` are set only by mistake.
+#[gpui::test]
+#[should_panic(expected = "only tests fade otherwise")]
+#[cfg_attr(not(debug_assertions), ignore = "checked in a debug build")]
+fn without_a_tests_hooks_other_fades_are_a_mistake(cx: &mut TestAppContext) {
+    use super::Hooks;
+    use crate::hooks::Unhooked;
+
+    cx.update(|cx| <Unhooked as Hooks>::set(Fades::NONE, cx));
+}

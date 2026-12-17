@@ -30,6 +30,7 @@ use crate::api::{self, Target};
 use crate::cast::AppPairings;
 use crate::cast::pairing::StartPairing;
 use crate::cast::target::{Asks, Error as PairingError, Pairing};
+use crate::hooks::Unhooked;
 use crate::media::clock::Time;
 use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
@@ -291,13 +292,6 @@ impl Bluetooth {
         paired: bluetooth::paired,
         connect: bluetooth::connect,
     };
-
-    /// None paired.
-    #[cfg(test)]
-    pub const NONE: Self = Self {
-        paired: Vec::new,
-        connect: |address| Err(format!("{address} isn't paired")),
-    };
 }
 
 /// Where outputs find and open their devices: this computer's, the
@@ -418,12 +412,6 @@ impl OutputLease {
     }
 }
 
-/// The Bluetooth devices `AudioEngine::bring` is connecting, for a test
-/// to wait for before it looks at what was asked to connect: each one
-/// connected is a change.
-#[cfg(test)]
-pub static BRINGING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// The audio outputs, shared by every player.
 pub struct AudioEngine {
     /// The app's: what every block without a device of its own plays
@@ -449,31 +437,6 @@ pub struct AudioEngine {
 impl Global for AudioEngine {}
 
 impl AudioEngine {
-    /// For tests: the mixers run in time, but play nowhere, never list or
-    /// open a device, and don't follow settings.
-    #[cfg(test)]
-    pub(crate) fn start_silent(cx: &mut App) {
-        let time = Time::of(cx.background_executor());
-        let settings = cx.global::<Settings>();
-        let (events, _) = unbounded();
-        cx.set_global(Self {
-            main: Output::new(
-                settings,
-                settings.audio_output.clone(),
-                "Silent in tests",
-                &events,
-                time,
-            ),
-            others: Vec::new(),
-            generation: 0,
-            listed: Vec::new(),
-            listing: 0,
-            shown: 0,
-            events,
-            devices: None,
-        });
-    }
-
     /// Start the audio, play through the output settings ask for, and follow
     /// settings and devices from then on: this computer's outputs, and the
     /// AirPlay speakers found, connected as the app's pairings say.
@@ -737,15 +700,8 @@ impl AudioEngine {
             return;
         };
         let id = device.id.clone();
-        #[cfg(test)]
-        BRINGING.fetch_add(1, Ordering::SeqCst);
-        let brought = || {
-            #[cfg(test)]
-            {
-                BRINGING.fetch_sub(1, Ordering::SeqCst);
-                crate::testing::changed();
-            }
-        };
+        Hooked::bringing();
+        let brought = Hooked::brought;
         std::thread::Builder::new()
             .name("bluetooth connect".into())
             .spawn(move || {
@@ -881,47 +837,14 @@ impl AudioEngine {
         Some(cx.try_global::<Self>()?.main.mixer.clone())
     }
 
-    /// For tests: mix what its outputs that play nowhere play in the `by`
-    /// the app's clock just moved on by.
-    #[cfg(test)]
-    pub fn mix_for(by: Duration, cx: &App) {
-        let Some(engine) = cx.try_global::<Self>() else {
-            return;
-        };
-        engine.main.mixer.mix_driven(by);
-        for other in engine.others() {
-            other.output.lock().mixer.mix_driven(by);
-        }
-    }
-
     /// The output devices, as last listed.
     pub fn devices(cx: &App) -> &[DeviceInfo] {
         cx.try_global::<Self>().map_or(&[], |engine| &engine.listed)
     }
 
-    /// For tests: list `devices` as the outputs connected.
-    #[cfg(test)]
-    pub fn set_devices(devices: Vec<DeviceInfo>, cx: &mut App) {
-        cx.global_mut::<Self>().listed = devices;
-    }
-
-    /// For tests: how many outputs blocks and windows play through besides
-    /// the app's.
-    #[cfg(test)]
-    pub fn other_outputs(cx: &App) -> usize {
-        cx.global::<Self>().others().count()
-    }
-
     /// Where the app's sound goes.
     pub fn route(cx: &App) -> Option<&Route> {
         cx.try_global::<Self>().map(|engine| &engine.main.route)
-    }
-
-    /// For tests: whether the app's output looks for the device it wants
-    /// to be back, or to try it again.
-    #[cfg(test)]
-    pub fn looks_for_device(cx: &App) -> bool {
-        cx.global::<Self>().main.watch.is_some()
     }
 
     /// Where the app's sound goes, in a few words.
@@ -1097,6 +1020,27 @@ impl Drop for Watch {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
+
+/// The hooks the audio engine calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What the audio engine tells a test.
+trait Hooks {
+    /// A Bluetooth device is to be connected.
+    fn bringing() {}
+
+    /// It's connected, or it couldn't be.
+    fn brought() {}
+}
+
+#[cfg(test)]
+#[path = "tests/audio_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/audio.rs"]

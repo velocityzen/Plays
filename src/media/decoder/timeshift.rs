@@ -21,7 +21,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::AV_TIME_BASE;
 use super::demux::{Feed, Landing, READ_AGAIN_WAIT, packet_time, read_to};
-use super::hooks::{Count, Counting as _, changed};
+use super::hooks::{Count, Counting as _, Unhooked, changed};
 
 /// How far apart the keyframes kept of a stream other than a picture are,
 /// at least, in seconds: each of a sound's packets is one.
@@ -31,10 +31,7 @@ const KEY_SPACING: f64 = 1.0;
 const PICTURE_KEY_SPACING: f64 = 0.1;
 /// The most keyframes kept, the oldest given up for the newest: about 24
 /// MB of them, however small the packets, or their times made up.
-#[cfg(not(test))]
 const MOST_KEYS: usize = 1 << 20;
-#[cfg(test)]
-const MOST_KEYS: usize = 16;
 /// How much less than a spacing two keyframes' times may be apart and be
 /// taken as that far: a time base's ticks, as seconds, come to a hair
 /// more or less.
@@ -342,7 +339,7 @@ impl Timeshift {
 
     /// Keep `packet`'s place, `at`, if it's a keyframe: a picture's
     /// `PICTURE_KEY_SPACING` apart, the others' `KEY_SPACING`, and no more
-    /// than `MOST_KEYS` in all.
+    /// than the most its hooks keep, `MOST_KEYS`, in all.
     fn note(&self, kept: &mut Kept, packet: &Packet, at: u64) {
         let index = packet.stream();
         let (Some(stream), Some(noted)) = (self.streams.get(index), kept.noted.get_mut(index))
@@ -359,7 +356,7 @@ impl Timeshift {
         };
         if noted.is_none_or(|last| (time - last).abs() >= spacing - TIME_SLACK) {
             *noted = Some(time);
-            if kept.keys.len() >= MOST_KEYS {
+            if kept.keys.len() >= Hooked::most_keys() {
                 kept.keys.pop_front();
             }
             kept.keys.push_back(Key {
@@ -549,6 +546,22 @@ impl Feed for Reader {
                 .map_or(kept.end, |key| key.at);
         }
         read_to(|| self.read(), first, true)
+    }
+}
+
+/// The hooks a recording calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// How many keyframes a test has a recording keep.
+trait Hooks {
+    /// The most kept: `MOST_KEYS`.
+    fn most_keys() -> usize {
+        MOST_KEYS
     }
 }
 

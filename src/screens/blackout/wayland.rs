@@ -120,18 +120,6 @@ impl Covers {
         self.again = Some(Instant::now() + wait_after(self.failed));
     }
 
-    /// Wait for the connection being made, as the tests' first look does.
-    #[cfg(test)]
-    fn connected(&mut self) -> Option<&mut Wayland> {
-        for _ in 0..500 {
-            if self.wayland().is_some() || self.connecting.is_none() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        self.wayland()
-    }
-
     /// The screen the mouse was last seen on, over a cover. Asked only
     /// while a window is full screen.
     pub fn mouse(&mut self) -> Option<Mouse> {
@@ -167,33 +155,6 @@ impl Covers {
         }
     }
 
-    /// The outputs, each a screen, as gpui has them.
-    #[cfg(test)]
-    pub fn outputs(&mut self) -> Option<Vec<Bounds<Pixels>>> {
-        let state = &self.connected()?.state;
-        Some(
-            state
-                .outputs
-                .iter()
-                .filter_map(|output| output.bounds)
-                .collect(),
-        )
-    }
-
-    /// Each cover's screen and the size the compositor gave it, once
-    /// it has answered everything asked.
-    #[cfg(test)]
-    pub fn covered(&mut self) -> Option<Vec<(u32, Option<Size>)>> {
-        let wayland = self.connected()?;
-        wayland.queue.roundtrip(&mut wayland.state).ok()?;
-        let covers = &wayland.state.covers;
-        Some(
-            covers
-                .iter()
-                .map(|cover| (cover.screen.screen, cover.size))
-                .collect(),
-        )
-    }
 }
 
 /// The wait after `failed` tries in a row that failed.
@@ -773,6 +734,10 @@ delegate_noop!(State: ExtIdleNotifierV1);
 #[cfg(test)]
 #[path = "tests/wayland.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/wayland_hooks.rs"]
+mod hooks;
 
 #[cfg(test)]
 #[path = "tests/wayland_hardware.rs"]

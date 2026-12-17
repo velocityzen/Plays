@@ -57,10 +57,10 @@ fn a_press_on_a_button_dragged_moves_the_window_and_is_no_click(cx: &mut TestApp
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
     let name = block.read_with(&cx, |block, _| block.id().to_string());
-    cx.update(|_, cx| api::intercept(cx));
+    cx.update(|_, cx| api::hooks::intercept(cx));
     let sent = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
-        cx.update(|_, cx| api::recorded(cx))
+        cx.update(|_, cx| api::hooks::recorded(cx))
     };
 
     let view = testing::view_of(window, &block, &cx);

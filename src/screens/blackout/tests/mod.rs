@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use gpui::{TestAppContext, VisualTestContext, point, px, size};
 
+use super::hooks::covered;
 use super::*;
 use crate::settings::Save;
 use crate::testing;

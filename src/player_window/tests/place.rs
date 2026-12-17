@@ -26,7 +26,7 @@ fn a_closed_windows_place_is_saved_off_the_ui_thread(cx: &mut gpui::TestAppConte
     let path = folder.file(PLAYER_FILE).unwrap();
     cx.update(|cx| {
         cx.set_global(folder);
-        crate::screens::remember(vec![screen(1, "Studio")], cx);
+        crate::screens::hooks::remember(vec![screen(1, "Studio")], cx);
         keep(place(1, None), cx);
         assert!(!path.exists(), "not on the UI thread");
     });

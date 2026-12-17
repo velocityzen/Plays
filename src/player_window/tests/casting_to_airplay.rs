@@ -221,13 +221,13 @@ fn a_tv_asks_for_the_pin_it_shows_once_and_a_wrong_one_has_it_show_another(
             .with_args(json!({"device": device.id, "kind": Protocol::AirPlay}))
             .on_block(name.clone())
     };
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     pick(&mut cx);
     wait(&mut cx, "a sheet to ask for the PIN", |cx| {
         wants_pin(window, cx)
     });
     assert_eq!(
-        cx.update(|_, cx| api::recorded(cx)),
+        cx.update(|_, cx| api::hooks::recorded(cx)),
         [on_block("cast.to"), on_block("cast.pair")],
         "the menu casts; the TV wanting its PIN, the block asks to pair"
     );
@@ -256,7 +256,7 @@ fn a_tv_asks_for_the_pin_it_shows_once_and_a_wrong_one_has_it_show_another(
         !plays(&tv).is_empty()
     });
     assert_eq!(
-        cx.update(|_, cx| api::recorded(cx)),
+        cx.update(|_, cx| api::hooks::recorded(cx)),
         [on_block("cast.to")],
         "paired, it's cast there again"
     );

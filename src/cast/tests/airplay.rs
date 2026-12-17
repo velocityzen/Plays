@@ -63,6 +63,45 @@ fn a_tv_that_turns_this_computer_away_later_says_what_lets_it_in() {
 
 /// An Apple TV 3 open to everyone is cast to without a PIN, and the block
 /// shows it playing as it plays, though it says its buffer is empty.
+/// Without a test's hooks, AirPlay casting finds no receiver but those it
+/// looks for, and its sessions go by the system's clock.
+#[test]
+fn without_a_tests_hooks_airplay_finds_no_more_and_goes_by_the_systems_clock() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    use crate::hooks::Unhooked;
+
+    assert!(Unhooked.found().is_empty());
+    let tv = FakeReceiver::start(Kind::OldTv);
+    let sender = Pairings::load(&crate::files::Folder::app(), None).sender();
+    let ahead = Instant::now() + Duration::from_secs(60 * 60);
+    let stepped = Clock::stepped(ahead);
+    let (session, _events) =
+        VideoSession::connect_by(&tv.device(), None, &sender, stepped).unwrap();
+    assert_eq!(Hooked::clock_of(&session).now(), ahead);
+    assert!(<Unhooked as Hooks>::clock_of(&session).now() < ahead);
+    let (session, _events) = Unhooked.connect(&tv.device(), None, &sender).unwrap();
+    assert!(session.clock().now() < ahead, "not the system's clock");
+}
+
+/// A test's AirPlay casting finds its fakes, and its sessions go by the
+/// clock it steps.
+#[test]
+fn a_tests_airplay_finds_its_fakes_and_goes_by_its_clock() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::OldTv);
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
+    let ahead = Instant::now() + Duration::from_secs(60 * 60);
+    let target = AirPlayTarget::with(vec![tv.device()], pairings).timed_by(Clock::stepped(ahead));
+    let found: Vec<_> = target.found().into_iter().map(|found| found.id).collect();
+    assert_eq!(found, [tv.device().id]);
+    let receiver = target.receiver(&target.devices()[0]).unwrap();
+    let sender = target.pairings.sender();
+    let (session, _events) = target.hooks.connect(&receiver, None, &sender).unwrap();
+    assert_eq!(session.clock().now(), ahead);
+}
+
 #[test]
 fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
     use ::airplay::fake::{FakeReceiver, Kind};

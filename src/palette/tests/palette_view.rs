@@ -101,7 +101,7 @@ pub(in crate::palette) fn press_and_wait(cx: &mut VisualTestContext, keys: &str)
 /// The commands the palette ran since asked last: not the one that opened
 /// it, or the queries it read to ask with.
 pub(in crate::palette) fn ran(cx: &mut VisualTestContext) -> Vec<Invocation> {
-    cx.update(|_, cx| api::recorded(cx))
+    cx.update(|_, cx| api::hooks::recorded(cx))
         .into_iter()
         .filter(|invocation| invocation.source == Source::Palette)
         .filter(|invocation| api::find(&invocation.command).is_some_and(|spec| !spec.query))
@@ -220,7 +220,7 @@ fn typing_finds_commands_by_their_titles_groups_and_keywords(cx: &mut TestAppCon
 #[gpui::test]
 fn the_arrows_pick_a_row_and_return_runs_its_command_from_the_palette(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     open_palette(&mut cx);
     let listed = listed(window, &cx);
     press_and_wait(&mut cx, "down down");
@@ -252,7 +252,7 @@ fn the_arrows_pick_a_row_and_return_runs_its_command_from_the_palette(cx: &mut T
 #[gpui::test]
 fn a_click_runs_a_row(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     open_palette(&mut cx);
     type_in(&mut cx, "new window");
     // On its title, where someone would click it.
@@ -272,7 +272,7 @@ fn a_click_runs_a_row(cx: &mut TestAppContext) {
 fn rows_show_what_commands_change_and_run_on_the_window_its_over(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-chapters.mkv"]);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     open_palette(&mut cx);
     assert_eq!(
         read(window, &cx, |palette| palette
@@ -307,7 +307,7 @@ fn the_all_commands_run_from_it_aimed_at_no_window_as_they_reach_every_one(
 ) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"]);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     open_palette(&mut cx);
     type_in(&mut cx, "play in every window");
     press_and_wait(&mut cx, "enter");
@@ -327,7 +327,7 @@ fn the_all_commands_run_from_it_aimed_at_no_window_as_they_reach_every_one(
 fn a_command_taking_a_choice_asks_for_it_from_a_list(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-chapters.mkv"]);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     open_palette(&mut cx);
     type_in(&mut cx, "go to chapter");
     press_and_wait(&mut cx, "enter");
@@ -375,7 +375,7 @@ fn a_command_taking_a_choice_asks_for_it_from_a_list(cx: &mut TestAppContext) {
 fn a_command_taking_a_value_asks_for_it_typed_until_it_will_do(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"]);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     open_palette(&mut cx);
     type_in(&mut cx, "set volume");
     press_and_wait(&mut cx, "enter");
@@ -647,7 +647,7 @@ fn the_footer_says_what_return_and_command_return_do_and_each_can_be_clicked(
     cx: &mut TestAppContext,
 ) {
     let (window, mut cx) = testing::start(cx);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     open_palette(&mut cx);
     type_in(&mut cx, "change setting");
     let enter = crate::hotkeys::display("enter");
@@ -1129,4 +1129,20 @@ fn moving_the_cursor_keeps_the_row_picked(cx: &mut TestAppContext) {
     press_and_wait(&mut cx, "left left right home end shift-left");
     assert_eq!(read(window, &cx, Palette::picked), rows.get(1).cloned());
     assert_eq!(listed(window, &cx), rows);
+}
+
+/// Without a test's hooks, a palette's view counts no render. A test's
+/// counts each.
+#[test]
+fn without_a_tests_hooks_a_palette_counts_no_render() {
+    use super::Hooks as _;
+    use super::hooks::Hooked;
+    use crate::hooks::Unhooked;
+
+    assert_eq!(size_of::<Unhooked>(), 0);
+    Unhooked.rendering();
+    let mut hooks = Hooked::default();
+    hooks.rendering();
+    hooks.rendering();
+    assert_eq!(hooks.renders, 2);
 }

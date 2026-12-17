@@ -84,7 +84,7 @@ impl Told {
         value: Value,
     ) -> Self {
         let spec = api::find(command).unwrap_or_else(|| panic!("no command {command}"));
-        sketch::check(spec, &value);
+        sketch::hooks::check(spec, &value);
         self.queries.push((command, window, value));
         self
     }

@@ -14,6 +14,7 @@ use gpui::{
 use serde_json::Value;
 
 use super::open_url_view::UrlForm;
+use super::player_window_view::Hooks as _;
 use super::screensaver::{Screensaver, measure, note_home, note_room};
 use super::{CONTENT_GROUP, PlayerWindowView, toolbar_space};
 use crate::assets::LOGO;
@@ -34,9 +35,6 @@ pub(super) struct EmptyView {
     press: Option<Point<Pixels>>,
     /// Left alone, its logo bounces about.
     pub(super) screensaver: Screensaver,
-    /// How many times it has moved the window by being pressed.
-    #[cfg(test)]
-    pub(super) window_moves: usize,
 }
 
 impl EmptyView {
@@ -48,8 +46,6 @@ impl EmptyView {
             url_form_open: false,
             press: None,
             screensaver: Screensaver::new(now),
-            #[cfg(test)]
-            window_moves: 0,
         }
     }
 }
@@ -176,10 +172,7 @@ impl PlayerWindowView {
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
                 if move_window_once_dragged(&mut this.empty.press, event, window) {
-                    #[cfg(test)]
-                    {
-                        this.empty.window_moves += 1;
-                    }
+                    this.hooks.moved_window();
                 }
             }))
     }

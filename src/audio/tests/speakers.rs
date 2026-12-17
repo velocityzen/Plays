@@ -193,3 +193,25 @@ fn credentials_it_turns_down_ask_for_its_pin_again_and_are_kept_till_then() {
         "kept till it's paired again"
     );
 }
+
+/// Without a test's hooks, the speakers find no receiver but those they
+/// look for.
+#[test]
+fn without_a_tests_hooks_speakers_find_no_more() {
+    assert_eq!(size_of::<Unhooked>(), 0);
+    assert!(Unhooked.found().is_empty());
+}
+
+/// A test's speakers find its fakes, and those it sets instead later.
+#[test]
+fn a_tests_speakers_find_its_fakes_as_it_sets_them() {
+    let first = FakeReceiver::start(Kind::Speaker);
+    let then = FakeReceiver::start(Kind::Speaker);
+    let speakers = speakers(&[&first]);
+    let ids = |speakers: &Speakers| -> Vec<String> {
+        speakers.found().into_iter().map(|found| found.id).collect()
+    };
+    assert_eq!(ids(&speakers), [first.device().id]);
+    speakers.set_fakes(vec![then.device()]);
+    assert_eq!(ids(&speakers), [then.device().id]);
+}

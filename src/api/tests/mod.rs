@@ -218,7 +218,7 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
     for Run(invocation) in sent {
         let command = &invocation.command;
         let spec = find(command).unwrap_or_else(|| panic!("no command {command}"));
-        check_args(spec, &invocation.args).unwrap_or_else(|err| panic!("{command}: {err}"));
+        hooks::check_args(spec, &invocation.args).unwrap_or_else(|err| panic!("{command}: {err}"));
         spec.check_target(&invocation.target)
             .unwrap_or_else(|err| panic!("{command}: {err}"));
         assert_eq!(invocation.source, Source::Action, "{command}");

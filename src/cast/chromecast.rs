@@ -25,6 +25,7 @@ use super::session::{Core, Playback, Remote};
 use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
+use crate::hooks::Unhooked;
 use crate::media::tracks::language_tag;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
 
@@ -60,8 +61,8 @@ pub struct ChromecastTarget {
     browser: Option<Browser>,
     /// The certificate each device showed the first time.
     certificates: Arc<Certificates>,
-    #[cfg(test)]
-    fakes: Vec<::chromecast::Device>,
+    /// What a test has it find: nothing outside tests.
+    hooks: Hooked,
 }
 
 impl ChromecastTarget {
@@ -73,30 +74,17 @@ impl ChromecastTarget {
         Ok(Self {
             browser: Some(browser),
             certificates,
-            #[cfg(test)]
-            fakes: Vec::new(),
+            hooks: Hooked::default(),
         })
     }
 
-    /// For tests: these fake devices, as if found, known by the
-    /// certificates `certificates` keep.
-    #[cfg(test)]
-    pub fn with(fakes: Vec<::chromecast::Device>, certificates: Arc<Certificates>) -> Self {
-        Self {
-            browser: None,
-            certificates,
-            fakes,
-        }
-    }
-
     fn found(&self) -> Vec<::chromecast::Device> {
-        let found = self
+        let mut found = self
             .browser
             .as_ref()
             .map(Browser::devices)
             .unwrap_or_default();
-        #[cfg(test)]
-        let found = [found, self.fakes.clone()].concat();
+        found.extend(self.hooks.found());
         found
     }
 }
@@ -563,6 +551,26 @@ impl Session for ChromecastSession {
         })
     }
 }
+
+/// The hooks Chromecast casting calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a test has Chromecast casting find.
+trait Hooks {
+    /// The devices found besides those looked for: none.
+    fn found(&self) -> Vec<::chromecast::Device> {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/chromecast_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/chromecast.rs"]

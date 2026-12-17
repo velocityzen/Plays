@@ -86,7 +86,7 @@ fn lists_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     TestAppContext::update(&cx, |cx| {
         let mut seen = screens::list(cx);
         seen.push(screen(7, "Projector"));
-        screens::remember(seen, cx);
+        screens::hooks::remember(seen, cx);
     });
     let state = TestAppContext::update(&cx, MenuState::now);
     assert_eq!(
@@ -1830,7 +1830,8 @@ fn every_item_runs_a_command_titled_as_it_is(cx: &mut TestAppContext) {
         let invocation = invocation(&**action);
         let spec = api::find(&invocation.command)
             .unwrap_or_else(|| panic!("{name}: no command {}", invocation.command));
-        api::check_args(spec, &invocation.args).unwrap_or_else(|err| panic!("{name}: {err}"));
+        api::hooks::check_args(spec, &invocation.args)
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
         if spec.args.is_empty() {
             assert_eq!(name, spec.title, "{}", spec.id);
         }

@@ -131,7 +131,7 @@ fn picks_its_tracks_and_adds_files(cx: &mut TestAppContext) {
     });
 
     let name = block.read_with(&console, |block, _| block.id().to_string());
-    console.update(|_, cx| api::intercept(cx));
+    console.update(|_, cx| api::hooks::intercept(cx));
     for (button, command) in [
         ("add-audio-file", "block.audio.add_file"),
         ("add-subtitle-file", "block.subtitles.add_file"),
@@ -140,7 +140,7 @@ fn picks_its_tracks_and_adds_files(cx: &mut TestAppContext) {
         click(&mut console, button);
         console.run_until_parked();
         assert_eq!(
-            console.update(|_, cx| api::recorded(cx)),
+            console.update(|_, cx| api::hooks::recorded(cx)),
             [Invocation::new(command)
                 .with_args(Value::Null)
                 .on_block(&name)],
@@ -198,11 +198,11 @@ fn moves_the_delays_earlier_later_and_back(cx: &mut TestAppContext) {
     );
 
     // At none, Reset does nothing.
-    console.update(|_, cx| api::record(cx));
+    console.update(|_, cx| api::hooks::record(cx));
     scroll_to(&mut console, "audio-reset-delay");
     click(&mut console, "audio-reset-delay");
     console.run_until_parked();
-    assert_eq!(console.update(|_, cx| api::recorded(cx)), []);
+    assert_eq!(console.update(|_, cx| api::hooks::recorded(cx)), []);
 
     click(&mut console, "audio-later");
     click(&mut console, "audio-later");
@@ -220,12 +220,12 @@ fn moves_the_delays_earlier_later_and_back(cx: &mut TestAppContext) {
         block.read_with(cx, |block, _| block.picked(TrackKind::Subtitle)) == Some(1)
     });
     refreshed(&mut console);
-    console.update(|_, cx| api::recorded(cx));
+    console.update(|_, cx| api::hooks::recorded(cx));
     scroll_to(&mut console, "subtitles-reset-delay");
     click(&mut console, "subtitles-reset-delay");
     console.run_until_parked();
     assert_eq!(
-        console.update(|_, cx| api::recorded(cx)),
+        console.update(|_, cx| api::hooks::recorded(cx)),
         [],
         "none to undo"
     );
@@ -293,14 +293,14 @@ fn a_video_with_no_sound_or_subtitles_can_take_them_from_files(cx: &mut TestAppC
     assert!(!drawn(&mut console, "Audio tracks") && !drawn(&mut console, "Subtitles tracks"));
 
     let name = block.read_with(&console, |block, _| block.id().to_string());
-    console.update(|_, cx| api::intercept(cx));
+    console.update(|_, cx| api::hooks::intercept(cx));
     scroll_to(&mut console, "add-audio-file");
     click(&mut console, "add-audio-file");
     scroll_to(&mut console, "add-subtitle-file");
     click(&mut console, "add-subtitle-file");
     console.run_until_parked();
     assert_eq!(
-        console.update(|_, cx| api::recorded(cx)),
+        console.update(|_, cx| api::hooks::recorded(cx)),
         [
             Invocation::new("block.audio.add_file")
                 .with_args(Value::Null)

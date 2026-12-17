@@ -86,11 +86,11 @@ fn picture_in_pictures_buttons_run_the_blocks_commands(cx: &mut gpui::TestAppCon
     let id = block.read_with(&cx, |view, _| view.id().to_string());
     let run = |command: &str, args: Value| Invocation::new(command).with_args(args).on_block(&id);
     let seek = |time: f64| run("block.playback.seek", json!({ "time": time }));
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let press = |event: PipEvent, cx: &mut VisualTestContext| {
         view.update_in(cx, |view, window, cx| view.on_pip_event(event, window, cx));
         cx.run_until_parked();
-        cx.update(|_, cx| api::recorded(cx))
+        cx.update(|_, cx| api::hooks::recorded(cx))
     };
     let comes_to = |near: fn(f64) -> bool, cx: &mut VisualTestContext| {
         testing::wait_until(cx, |cx| {

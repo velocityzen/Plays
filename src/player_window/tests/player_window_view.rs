@@ -17,7 +17,12 @@ use crate::ui::theme::layout::WINDOW_SIZE;
 #[gpui::test]
 fn a_window_with_nothing_changing_in_it_ticks_only_once_something_does(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    let ticks = |cx: &VisualTestContext| {
+        window
+            .view()
+            .read_with(cx, |view, _| view.hooks.ticks)
+            .unwrap()
+    };
     let ticking = |cx: &mut TestAppContext| {
         window
             .read_with(cx, |player_window, cx| player_window.ticking(cx))
@@ -84,16 +89,19 @@ fn the_palette_over_a_playing_block_isnt_drawn_again_for_its_frames(cx: &mut Tes
         .expect("the palette is up");
     next_frame(&mut cx);
 
-    let before = palette.read_with(&cx, |palette, _| palette.renders);
+    let before = palette.read_with(&cx, |palette, _| palette.hooks.renders);
     for frame in 0..10 {
         assert!(next_frame(&mut cx), "the block asks for frame {frame}");
     }
-    assert_eq!(palette.read_with(&cx, |palette, _| palette.renders), before);
+    assert_eq!(
+        palette.read_with(&cx, |palette, _| palette.hooks.renders),
+        before
+    );
 
     // It's drawn again as it changes.
     cx.simulate_input("p");
     next_frame(&mut cx);
-    assert!(palette.read_with(&cx, |palette, _| palette.renders) > before);
+    assert!(palette.read_with(&cx, |palette, _| palette.hooks.renders) > before);
 }
 
 #[gpui::test]
@@ -271,4 +279,29 @@ fn a_window_stays_empty_where_plays_quits_with_its_last_or_its_last_block_moves(
         .update(&mut cx, |player_window, _, cx| player_window.close_all(cx))
         .unwrap();
     assert!(is_open(window, &mut cx), "nothing closed in it");
+}
+
+/// Without a test's hooks, a window's view counts no tick and no move of
+/// its window.
+#[test]
+fn without_a_tests_hooks_a_window_view_counts_nothing() {
+    use super::Hooks as _;
+    use crate::hooks::Unhooked;
+
+    assert_eq!(size_of::<Unhooked>(), 0);
+    let mut hooks = Unhooked;
+    hooks.ticked();
+    hooks.moved_window();
+}
+
+/// A test's window view counts each tick and each move of its window.
+#[test]
+fn a_tests_window_view_counts_each_tick_and_move() {
+    use super::Hooks as _;
+
+    let mut hooks = super::hooks::Hooked::default();
+    hooks.ticked();
+    hooks.ticked();
+    hooks.moved_window();
+    assert_eq!((hooks.ticks, hooks.window_moves), (2, 1));
 }

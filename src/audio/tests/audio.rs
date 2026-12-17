@@ -263,3 +263,31 @@ fn device_outputs_go_by_whether_to_wait_for_their_devices(cx: &mut TestAppContex
         assert_eq!(desk.wanted.wait_for_device, wait);
     });
 }
+
+/// Without a test's hooks, connecting a Bluetooth device tells nothing,
+/// and neither waits nor fails.
+#[test]
+fn without_a_tests_hooks_connecting_a_device_tells_nothing() {
+    use crate::hooks::Unhooked;
+
+    assert_eq!(size_of::<Unhooked>(), 0);
+    <Unhooked as Hooks>::bringing();
+    <Unhooked as Hooks>::brought();
+}
+
+/// A test's hooks count each Bluetooth device being connected, and say a
+/// change as each is.
+#[test]
+fn a_tests_hooks_count_each_device_connecting_and_say_when_it_is() {
+    use std::sync::atomic::Ordering;
+
+    use super::hooks::{BRINGING, Hooked};
+    use crate::testing::changes_here;
+
+    let said = changes_here();
+    Hooked::bringing();
+    assert!(BRINGING.load(Ordering::SeqCst) > 0);
+    assert_eq!(changes_here(), said, "connected already");
+    Hooked::brought();
+    assert_eq!(changes_here(), said + 1);
+}

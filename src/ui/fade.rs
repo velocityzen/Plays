@@ -6,10 +6,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::App;
-#[cfg(test)]
-use gpui::Global;
 
 use super::theme::motion::{FADE_IN, FADE_OUT};
+use crate::hooks::Unhooked;
 
 /// How long something takes to fade all the way in, and out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,9 +17,6 @@ pub struct Fades {
     pub fade_out: Duration,
 }
 
-#[cfg(test)]
-impl Global for Fades {}
-
 impl Fades {
     /// The app's panels, menus and tooltips: quicker in than out, so they
     /// come at once but go gently.
@@ -28,11 +24,6 @@ impl Fades {
         fade_in: FADE_IN,
         fade_out: FADE_OUT,
     };
-    /// At once, as tests have them, but for those of fading, and as they
-    /// are till set.
-    #[cfg(test)]
-    pub const NONE: Self = Self::both(Duration::ZERO);
-
     /// As long each way.
     pub const fn both(over: Duration) -> Self {
         Self {
@@ -44,24 +35,13 @@ impl Fades {
     /// Make these the app's panels, menus and tooltips'. Only tests set
     /// any but `UI`, so only they keep what's set for `get`.
     pub fn set(self, cx: &mut App) {
-        #[cfg(test)]
-        cx.set_global(self);
-        #[cfg(not(test))]
-        debug_assert_eq!(self, Self::UI, "only tests fade otherwise");
+        Hooked::set(self, cx);
         cx.set_tooltip_fades(self.fade_in, self.fade_out);
     }
 
-    /// The app's panels, menus and tooltips', as set: none till they are.
-    #[cfg(test)]
+    /// The app's panels, menus and tooltips', as set.
     pub fn get(cx: &App) -> Self {
-        cx.try_global::<Self>().copied().unwrap_or(Self::NONE)
-    }
-
-    /// The app's panels, menus and tooltips': `UI`, the only fades the app
-    /// sets, before it opens a window.
-    #[cfg(not(test))]
-    pub fn get(_: &App) -> Self {
-        Self::UI
+        Hooked::get(cx)
     }
 }
 
@@ -137,6 +117,31 @@ pub fn faded(from: f32, shown: bool, elapsed: Duration, over: Duration) -> f32 {
         (from - step).max(0.)
     }
 }
+
+/// The hooks fades call: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// Where the app's fades are kept, for a test to set others.
+trait Hooks {
+    /// `fades` are set: `UI`, the only fades the app sets.
+    fn set(fades: Fades, _cx: &mut App) {
+        debug_assert_eq!(fades, Fades::UI, "only tests fade otherwise");
+    }
+
+    /// The app's fades: `UI`, which it sets before it opens a window.
+    fn get(_cx: &App) -> Fades {
+        Fades::UI
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/fade_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/fade.rs"]

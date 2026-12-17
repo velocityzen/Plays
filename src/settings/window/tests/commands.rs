@@ -55,14 +55,14 @@ fn with_fake_protocol(cx: &mut VisualTestContext) {
 }
 
 fn recorded(cx: &mut VisualTestContext) -> Vec<Invocation> {
-    cx.update(|_, cx| api::recorded(cx))
+    cx.update(|_, cx| api::hooks::recorded(cx))
 }
 
 #[gpui::test]
 fn a_setting_set_in_the_window_and_by_command_is_saved_alike(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let clicked = keep_in(&mut cx, "commands-clicked");
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let mut window = open_settings(&mut cx);
     click(&mut window, "pane-Playback");
     click(&mut window, "autoplay");
@@ -88,7 +88,7 @@ fn a_setting_set_in_the_window_and_by_command_is_saved_alike(cx: &mut TestAppCon
 fn each_kind_of_control_sets_its_setting_by_command(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     with_fake_protocol(&mut cx);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let mut window = open_settings(&mut cx);
 
     click(&mut window, "pane-Appearance");
@@ -125,7 +125,7 @@ fn each_kind_of_control_sets_its_setting_by_command(cx: &mut TestAppContext) {
 fn the_command_line_pane_turns_control_on_and_installs_the_tool(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     keep_in(&mut cx, "commands-command-line");
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let mut window = open_settings(&mut cx);
     click(&mut window, "pane-Command Line");
     assert!(!settings(&mut window, |s| s.command_line_control), "off");
@@ -138,7 +138,7 @@ fn the_command_line_pane_turns_control_on_and_installs_the_tool(cx: &mut TestApp
 
     if cfg!(target_os = "macos") {
         // Noted, not run: nothing is linked into /usr/local/bin.
-        cx.update(|_, cx| api::intercept(cx));
+        cx.update(|_, cx| api::hooks::intercept(cx));
         click(&mut window, "install-cli");
         assert_eq!(recorded(&mut window), [Invocation::new("cli.install")]);
     }
@@ -171,7 +171,7 @@ fn the_command_line_pane_says_why_plays_isnt_listening(cx: &mut TestAppContext) 
 fn a_slider_shows_its_setting_as_dragged_and_sets_it_once_let_go(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let folder = keep_in(&mut cx, "commands-slider");
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let mut window = open_settings(&mut cx);
     click(&mut window, "pane-Audio");
     let slider = find(&mut window, "master-volume");

@@ -125,7 +125,7 @@ fn settings_names_its_screen_as_last_looked_at(cx: &mut TestAppContext) {
         for screen in &mut seen {
             screen.name = "Looked at".into();
         }
-        screens::remember(seen, cx);
+        screens::hooks::remember(seen, cx);
     });
     let mut settings = open_settings(&mut cx);
     drag_to(

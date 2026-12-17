@@ -1,5 +1,6 @@
 use std::sync::atomic::AtomicBool;
 
+use super::hooks::MOST_KEYS;
 use super::*;
 use crate::files::test_folder;
 
@@ -539,4 +540,16 @@ fn a_record_overwritten_before_it_is_read_is_no_packet() {
     let end = recorder.shift.kept.lock().end;
     assert!(matches!(reader.packet(0, end), Ok(None)));
     assert_eq!(reader.at, 0, "it reads on as it would");
+}
+
+/// Without a test's hooks, a recording keeps as many keyframes as the
+/// app's does. A test's keeps its own few.
+#[test]
+fn without_a_tests_hooks_a_recording_keeps_as_many_keys_as_the_apps() {
+    use super::Hooks;
+    use super::hooks::Hooked;
+
+    assert_eq!(<Unhooked as Hooks>::most_keys(), super::MOST_KEYS);
+    assert_eq!(super::MOST_KEYS, 1 << 20);
+    assert_eq!(Hooked::most_keys(), MOST_KEYS);
 }

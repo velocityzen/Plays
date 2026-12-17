@@ -291,7 +291,7 @@ fn picking_a_device_plays_the_file_there_from_where_it_is_and_pauses_the_block(
     let (window, mut cx, fake, tv) = start(cx, "clip.mp4", true);
     let view = block(window, &cx);
     let name = view.read_with(&cx, |view, _| view.id().to_string());
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
 
     click(&mut cx, "cast");
     click(&mut cx, "cast-0");
@@ -299,7 +299,7 @@ fn picking_a_device_plays_the_file_there_from_where_it_is_and_pauses_the_block(
         !loads(&fake, &tv).is_empty()
     });
     assert_eq!(
-        cx.update(|_, cx| api::recorded(cx)),
+        cx.update(|_, cx| api::hooks::recorded(cx)),
         [Invocation::new("cast.to")
             .with_args(json!({"device": tv.id, "kind": Protocol::Fake}))
             .on_block(name)],
@@ -345,7 +345,7 @@ fn a_block_casting_keeps_its_window_ticking_now_and_then(cx: &mut TestAppContext
             .read_with(cx, |player_window, cx| player_window.ticking(cx))
             .unwrap()
     };
-    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.hooks.ticks).unwrap();
     wait(&mut cx, "the block to settle, paused", |cx| {
         testing::tick(window, cx);
         ticking(cx) == Ticking::Not
@@ -639,11 +639,11 @@ fn ending_the_cast_plays_on_here_from_where_the_device_was(cx: &mut TestAppConte
         shows(cx, "play-here")
     });
     let name = view.read_with(&cx, |view, _| view.id().to_string());
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     click(&mut cx, "play-here");
     cx.run_until_parked();
     assert_eq!(
-        cx.update(|_, cx| api::recorded(cx)),
+        cx.update(|_, cx| api::hooks::recorded(cx)),
         [Invocation::new("cast.stop").on_block(name)]
     );
 

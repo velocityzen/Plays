@@ -250,7 +250,7 @@ fn return_goes_to_a_block_or_window_plays_a_file_in_the_folder_or_opens_one_play
     let (_, stage) = second_window("Stage", &mut cx);
     wait_for_folder(window, &mut cx);
     let here = aimed_at(window, &cx);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let palette_ran = |command: &str, args: serde_json::Value, target: Target| {
         let mut invocation = Invocation::new(command)
             .with_args(args)
@@ -352,7 +352,7 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
     let ip = fixture("clip-ip.mkv");
     cx.update(|_, cx| recents::FILES.note(&ip.to_string_lossy(), cx));
     let here = aimed_at(window, &cx);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let palette_ran = |command: &str, args: serde_json::Value| {
         let mut invocation = Invocation::new(command)
             .with_args(args)
@@ -438,7 +438,7 @@ fn command_click_or_return_adds_a_file_in_the_folder_to_this_window_a_click_play
     open(window, &mut cx, &["clip.mp4"]);
     wait_for_folder(window, &mut cx);
     let here = aimed_at(window, &cx);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let palette_ran = |command: &str, args: serde_json::Value| {
         let mut invocation = Invocation::new(command)
             .with_args(args)

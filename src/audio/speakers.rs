@@ -21,6 +21,7 @@ use super::AudioEngine;
 use crate::cast::airplay::{AirPlayPairing, turned_away};
 use crate::cast::target::{Error, Pairing};
 use crate::cast::{AppPairings, Pairings, Protocol};
+use crate::hooks::Unhooked;
 use crate::media::AudioOutput;
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::player_window::all;
@@ -98,8 +99,8 @@ pub struct Speakers {
     pairings: Arc<Pairings>,
     /// The receivers held for casts, once for each (`hold_receiver`).
     held: Mutex<Vec<String>>,
-    #[cfg(test)]
-    fakes: Mutex<Vec<airplay::Device>>,
+    /// What a test has it find: nothing outside tests.
+    hooks: Hooked,
 }
 
 impl Speakers {
@@ -112,32 +113,13 @@ impl Speakers {
                 found: Mutex::new(Some(found)),
                 pairings,
                 held: Mutex::default(),
-                #[cfg(test)]
-                fakes: Mutex::default(),
+                hooks: Hooked::default(),
             }),
             Err(err) => {
                 log::warn!("can't look for AirPlay speakers: {err}");
                 None
             }
         }
-    }
-
-    /// For tests: these fake receivers, as if found.
-    #[cfg(test)]
-    pub fn with(fakes: Vec<airplay::Device>, pairings: Arc<Pairings>) -> Self {
-        Self {
-            browser: None,
-            found: Mutex::default(),
-            pairings,
-            held: Mutex::default(),
-            fakes: Mutex::new(fakes),
-        }
-    }
-
-    /// For tests: these are found now instead.
-    #[cfg(test)]
-    pub fn set_fakes(&self, fakes: Vec<airplay::Device>) {
-        *self.fakes.lock() = fakes;
     }
 
     /// Call `changed` whenever one is found, changes or goes, from a thread
@@ -158,13 +140,12 @@ impl Speakers {
     }
 
     fn found(&self) -> Vec<airplay::Device> {
-        let found = self
+        let mut found = self
             .browser
             .as_ref()
             .map(Browser::devices)
             .unwrap_or_default();
-        #[cfg(test)]
-        let found = [found, self.fakes.lock().clone()].concat();
+        found.extend(self.hooks.found());
         found
     }
 
@@ -256,6 +237,26 @@ impl Speakers {
         AirPlayPairing::start(receiver, Arc::clone(&self.pairings))
     }
 }
+
+/// The hooks speakers call: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a test has the speakers find.
+trait Hooks {
+    /// The receivers found besides those looked for: none.
+    fn found(&self) -> Vec<airplay::Device> {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/speakers_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/speakers.rs"]

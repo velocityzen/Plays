@@ -34,14 +34,14 @@ fn bitmap_subtitles_showing_have_a_row_for_their_forced_events_alone(cx: &mut Te
     });
     let block = block(&mut cx).unwrap();
     let name = block.read_with(&cx, |view, _| view.id().to_string());
-    cx.update(|_, cx| api::intercept(cx));
+    cx.update(|_, cx| api::hooks::intercept(cx));
 
     menu(&mut cx);
     assert!(checked(&mut cx, "forced"), "below the subtitles, checked");
     click(&mut cx, "forced");
     cx.run_until_parked();
     assert_eq!(
-        cx.update(|_, cx| api::recorded(cx)),
+        cx.update(|_, cx| api::hooks::recorded(cx)),
         [Invocation::new("block.subtitles.forced.toggle")
             .with_args(Value::Null)
             .on_block(name)]
@@ -70,7 +70,7 @@ fn a_videos_audio_and_subtitles_each_end_in_a_row_adding_a_file(cx: &mut TestApp
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
     let name = block.read_with(&cx, |view, _| view.id().to_string());
-    cx.update(|_, cx| api::intercept(cx));
+    cx.update(|_, cx| api::hooks::intercept(cx));
 
     // Without any of its own.
     for (row, command) in [
@@ -84,7 +84,7 @@ fn a_videos_audio_and_subtitles_each_end_in_a_row_adding_a_file(cx: &mut TestApp
         click(&mut cx, row);
         cx.run_until_parked();
         assert_eq!(
-            cx.update(|_, cx| api::recorded(cx)),
+            cx.update(|_, cx| api::hooks::recorded(cx)),
             [Invocation::new(command)
                 .with_args(Value::Null)
                 .on_block(&name)]

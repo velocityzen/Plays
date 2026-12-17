@@ -4,6 +4,7 @@
 use gpui::{Task, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
+use super::hooks::{check, fits, of};
 use super::*;
 use crate::api::{self, Invocation, Scope, Spec};
 use crate::testing::{self, fixture};
@@ -157,8 +158,36 @@ fn a_command_that_hands_back_what_its_reference_doesnt_sketch_fails_as_it_runs(
 #[should_panic(expected = "test.unsketched hands back what the command reference doesn't say")]
 fn an_answer_later_that_its_reference_doesnt_sketch_fails_as_it_comes(cx: &mut TestAppContext) {
     let later = Task::ready(Ok(json!({"a": 1, "c": 3})));
-    let later = TestAppContext::update(cx, |cx| api::checked_later(&UNSKETCHED, later, cx));
+    let later = TestAppContext::update(cx, |cx| {
+        <api::hooks::Hooked as api::Hooks>::answered_later(Some(&UNSKETCHED), later, cx)
+    });
     cx.executor().block_test(later).ok();
+}
+
+/// Without a test's hooks, every command runs, none is noted, and no
+/// answer is checked against its reference, now or later.
+#[gpui::test]
+fn without_a_tests_hooks_commands_run_unnoted_and_unchecked(cx: &mut TestAppContext) {
+    use crate::api::Hooks;
+    use crate::hooks::Unhooked;
+    assert_eq!(size_of::<Unhooked>(), 0);
+    let invocation = Invocation::new("test.unsketched");
+    let unsketched = Ok(json!({"a": 1, "c": 3}));
+    TestAppContext::update(cx, |cx| {
+        api::hooks::intercept(cx);
+        assert!(<Unhooked as Hooks>::running(&invocation, cx));
+        assert!(api::hooks::recorded(cx).is_empty(), "noted");
+        <Unhooked as Hooks>::ran(&UNSKETCHED, &unsketched, cx);
+    });
+    assert!(<Unhooked as Hooks>::checks(&invocation).is_none());
+    let later = Task::ready(unsketched);
+    let later = TestAppContext::update(cx, |cx| {
+        <Unhooked as Hooks>::answered_later(Some(&UNSKETCHED), later, cx)
+    });
+    assert_eq!(
+        cx.executor().block_test(later).unwrap(),
+        json!({"a": 1, "c": 3})
+    );
 }
 
 /// How many queries ran, each on `name`'s block where it acts on one, and
@@ -209,4 +238,17 @@ fn each_query_hands_back_what_its_reference_sketches(cx: &mut TestAppContext) {
     assert_eq!(run_each("1", &mut cx), queries);
     assert_eq!(run_each("2", &mut cx), queries);
     assert!(none < queries, "with no block, those on one don't run");
+}
+
+/// A test's hooks check the answer later of the command run, and of none
+/// where there's none by its name.
+#[test]
+fn a_tests_hooks_check_the_answer_later_of_the_command_run() {
+    use crate::api::Hooks;
+    use crate::api::hooks::Hooked;
+
+    let spec = api::all().next().unwrap();
+    let checks = Hooked::checks(&Invocation::new(spec.id));
+    assert_eq!(checks.map(|checks| checks.id), Some(spec.id));
+    assert!(Hooked::checks(&Invocation::new("no.such.command")).is_none());
 }

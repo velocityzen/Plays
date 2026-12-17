@@ -231,7 +231,7 @@ const SECONDS: Duration = Duration::from_secs(5);
 #[gpui::test]
 fn a_script_listens_until_plays_quits(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-on-quit", cx);
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_while(
         &mut cx,
         &path,
@@ -249,7 +249,7 @@ fn a_script_listens_until_plays_quits(cx: &mut TestAppContext) {
         |cx| {
             // It called, hearing already.
             drive(cx, |cx| {
-                let ran = cx.update(api::recorded);
+                let ran = cx.update(api::hooks::recorded);
                 ran.iter()
                     .any(|invocation| invocation.command == "window.ls")
             });
@@ -266,7 +266,7 @@ fn a_script_listens_until_plays_quits(cx: &mut TestAppContext) {
 #[gpui::test]
 fn with_w_a_script_hears_that_window_until_it_closes(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-on-closes", cx);
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let other = plays(&mut cx, &path, &["--json", "do", "window.new"]).json()["window"].clone();
     let other: &'static str = show::text(&other).leak();
     let ran = plays_while(
@@ -288,7 +288,7 @@ fn with_w_a_script_hears_that_window_until_it_closes(cx: &mut TestAppContext) {
         |cx| {
             // It called, hearing already.
             drive(cx, |cx| {
-                let ran = cx.update(api::recorded);
+                let ran = cx.update(api::hooks::recorded);
                 ran.iter()
                     .any(|invocation| invocation.command == "window.ls")
             });

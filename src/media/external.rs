@@ -26,6 +26,7 @@ use subtitles::{Cue, CueContent, Fonts, ttml, webvtt};
 use super::source::{is_file, is_folder};
 use super::subtitles::SubtitleDecoder;
 use super::tracks::{FileStream, Track, language_code, language_name};
+use crate::hooks::Unhooked;
 
 /// The subtitle files FFmpeg reads, and TTML's, which the `subtitles`
 /// crate reads, by extension.
@@ -47,29 +48,6 @@ const ENCODING_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 /// After a seek, packets from this long before it are decoded again, for
 /// the cues still showing then.
 const LOOKBACK: f64 = 30.0;
-
-/// For tests: files that a test holds shut (`Found::track`) or unread
-/// (`SubtitleFile::open`) till it lets them be, as on a share far away.
-#[cfg(test)]
-pub(super) mod slow {
-    use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex};
-
-    use crate::testing::Gate;
-
-    pub static HELD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
-    pub static HELD_UNREAD: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
-
-    /// Wait at the gate a test holds `path` at in `gates`, if it does.
-    pub fn held(gates: &Mutex<Vec<(PathBuf, Arc<Gate>)>>, path: &Path) {
-        let gate = (gates.lock().unwrap().iter())
-            .find(|(held, _)| held == path)
-            .map(|(_, gate)| gate.clone());
-        if let Some(gate) = gate {
-            gate.pass();
-        }
-    }
-}
 
 /// A subtitle file found for a video.
 #[derive(Clone, Debug, PartialEq)]
@@ -336,8 +314,7 @@ impl Found {
     /// if FFmpeg can read it: a VobSub index's languages each one. A TTML
     /// file's text is its one track, in the language it says.
     pub fn tracks(&self) -> Result<Vec<Track>> {
-        #[cfg(test)]
-        slow::held(&slow::HELD, &self.path);
+        Hooked::opening(&self.path);
         if ttml::is_named(&self.path) {
             // Its start alone, as its language is on its root: as the
             // video opens, so are the files beside it.
@@ -483,8 +460,7 @@ impl SubtitleFile {
         video: &Video,
         stop: &AtomicBool,
     ) -> Result<(SubtitleDecoder, Self)> {
-        #[cfg(test)]
-        slow::held(&slow::HELD_UNREAD, path);
+        Hooked::reading(path);
         if ttml::is_named(path) {
             return Ok((SubtitleDecoder::given(index), Self::ttml(path)?));
         }
@@ -793,6 +769,27 @@ fn encoding(bytes: &[u8], whole: bool) -> Option<&'static str> {
         encoding.name()
     })
 }
+
+/// The hooks subtitle files call: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a test holds subtitle files at.
+trait Hooks {
+    /// The file at `path` is to be opened, for its tracks: at once.
+    fn opening(_path: &Path) {}
+
+    /// The file at `path` is to be read: at once.
+    fn reading(_path: &Path) {}
+}
+
+#[cfg(test)]
+#[path = "tests/external_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/external.rs"]

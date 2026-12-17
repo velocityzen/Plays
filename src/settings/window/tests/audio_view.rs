@@ -18,7 +18,7 @@ fn each_screen_is_listed_to_pick_what_its_speakers_do(cx: &mut TestAppContext) {
         for screen in &mut connected[1..] {
             screen.name = "LG TV".into();
         }
-        screens::remember(connected, cx);
+        screens::hooks::remember(connected, cx);
         let speakers = DeviceInfo {
             id: "tv".into(),
             name: "LG TV".into(),

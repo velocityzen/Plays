@@ -984,7 +984,7 @@ fn other_screens_black_out_while_a_window_is_full_screen(cx: &mut TestAppContext
         let app: &TestAppContext = cx;
         app.update(|cx| {
             blackout::update(cx);
-            blackout::covered(cx)
+            blackout::hooks::covered(cx)
         })
         .iter()
         .map(|screen| screen.screen)
@@ -1045,7 +1045,7 @@ fn a_window_ticks_now_and_then_while_a_block_waits_but_not_for_one_failed(cx: &m
             .read_with(cx, |player_window, cx| player_window.ticking(cx))
             .unwrap()
     };
-    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.hooks.ticks).unwrap();
     let first = |cx: &mut TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
@@ -1101,7 +1101,7 @@ fn black_out_looks_only_while_its_on(cx: &mut TestAppContext) {
     cx.update(|_, cx| blackout::watch(cx));
     let watching = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
-        cx.update(|_, cx| blackout::watching(cx))
+        cx.update(|_, cx| blackout::hooks::watching(cx))
     };
     assert!(!watching(&mut cx));
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.black_out_screens = true));
@@ -1131,7 +1131,7 @@ fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         let mut seen = screens::list(cx);
         seen.push(projector.clone());
-        screens::remember(seen, cx);
+        screens::hooks::remember(seen, cx);
         Settings::update(cx, Save::Later, |s| s.black_out_screens = true);
         window.toggle_fullscreen();
     });
@@ -1139,7 +1139,7 @@ fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     let app: &TestAppContext = &cx;
     let covered = app.update(|cx| {
         blackout::update(cx);
-        blackout::covered(cx)
+        blackout::hooks::covered(cx)
     });
     assert_eq!(
         covered,
@@ -1155,7 +1155,7 @@ fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_sent_to_another_screen_ticks(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.ticks).unwrap();
+    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.hooks.ticks).unwrap();
     cx.executor()
         .advance_clock(super::player_window_view::TICK_OFTEN * 300);
     cx.run_until_parked();

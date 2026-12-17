@@ -18,7 +18,7 @@ pub(crate) type Count = Unhooked;
 pub(crate) use crate::testing::Count;
 
 /// No hooks: each does nothing.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Unhooked;
 
 impl Counting for Unhooked {}

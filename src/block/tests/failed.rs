@@ -45,7 +45,7 @@ fn broken_alone(broken: &Entity<Block>, other: &Entity<Block>, cx: &mut VisualTe
     assert_eq!(errors_logged(), [format!("clip.mp4: {WHY}")]);
 
     broken.update(cx, |block, cx| {
-        block.panic_while_ticking = None;
+        block.hooks.panic_while_ticking = None;
         block.play_instead(fixture("clip-ip.mkv"), cx);
     });
     wait_until(cx, |cx| {
@@ -64,7 +64,7 @@ fn a_block_whose_playback_panics_as_its_drawn_stops_and_says_why(cx: &mut TestAp
     let [broken, other] = open(window, &mut cx, ["clip.mp4", "tone.m4a"]);
     keep_errors();
     broken.update(&mut cx, |block, _| {
-        block.panic_while_ticking = Some("the test broke it");
+        block.hooks.panic_while_ticking = Some("the test broke it");
     });
     assert!(shows(&mut cx, WHY));
     testing::tick(window, &mut cx);
@@ -81,7 +81,7 @@ fn a_block_whose_playback_panics_while_its_window_doesnt_draw_stops_and_says_why
     let [broken, other] = open(window, &mut cx, ["clip.mp4", "tone.m4a"]);
     keep_errors();
     broken.update(&mut cx, |block, _| {
-        block.panic_while_ticking = Some("the test broke it");
+        block.hooks.panic_while_ticking = Some("the test broke it");
     });
     let view = view_of(window, &broken, &cx);
     for _ in 0..2 {

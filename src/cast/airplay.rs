@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use ::airplay::{
     Browser, Clock, Credentials, Event, PasswordPairing, PinPairing, PlaybackInfo, PlaybackState,
-    Screen, VideoSession,
+    Screen, Sender, VideoSession,
 };
 use futures::channel::mpsc::Receiver;
 use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
@@ -28,6 +28,7 @@ use super::session::{Core, Playback, Remote};
 use super::target::{
     Asks, Device, Error, Load, Pairing, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
+use crate::hooks::Unhooked;
 
 /// How long a receiver has to start playing what it was given: one that
 /// can't get it says nothing of why, and shows a spinner till stopped.
@@ -37,11 +38,8 @@ pub struct AirPlayTarget {
     /// Looking for receivers until dropped; tests have their fakes instead.
     browser: Option<Browser>,
     pairings: Arc<Pairings>,
-    /// What a test's sessions keep time by: the system's, or the test's.
-    #[cfg(test)]
-    clock: Clock,
-    #[cfg(test)]
-    fakes: Vec<::airplay::Device>,
+    /// What a test has it find, and keep time by: nothing outside tests.
+    hooks: Hooked,
 }
 
 impl AirPlayTarget {
@@ -53,38 +51,17 @@ impl AirPlayTarget {
         Ok(Self {
             browser: Some(browser),
             pairings,
-            #[cfg(test)]
-            clock: Clock::system(),
-            #[cfg(test)]
-            fakes: Vec::new(),
+            hooks: Hooked::default(),
         })
     }
 
-    /// For tests: these fake receivers, as if found.
-    #[cfg(test)]
-    pub fn with(fakes: Vec<::airplay::Device>, pairings: Arc<Pairings>) -> Self {
-        Self {
-            browser: None,
-            pairings,
-            clock: Clock::system(),
-            fakes,
-        }
-    }
-
-    /// For tests: its sessions keep time by `clock`, which the test steps.
-    #[cfg(test)]
-    pub fn timed_by(self, clock: Clock) -> Self {
-        Self { clock, ..self }
-    }
-
     fn found(&self) -> Vec<::airplay::Device> {
-        let found = self
+        let mut found = self
             .browser
             .as_ref()
             .map(Browser::devices)
             .unwrap_or_default();
-        #[cfg(test)]
-        let found = [found, self.fakes.clone()].concat();
+        found.extend(self.hooks.found());
         found
     }
 
@@ -127,12 +104,7 @@ impl Target for AirPlayTarget {
         let screen = (!by_apple(&receiver.model))
             .then(|| Screen::ask(&receiver))
             .flatten();
-        #[cfg(test)]
-        let connected =
-            VideoSession::connect_by(&receiver, credentials.as_ref(), &sender, self.clock.clone());
-        #[cfg(not(test))]
-        let connected = VideoSession::connect(&receiver, credentials.as_ref(), &sender);
-        match connected {
+        match self.hooks.connect(&receiver, credentials.as_ref(), &sender) {
             Ok((session, events)) => Ok(Box::new(AirPlaySession::new(
                 session,
                 events,
@@ -389,10 +361,7 @@ struct AirPlaySession {
 
 impl AirPlaySession {
     fn new(session: VideoSession, events: Receiver<Event>, profile: Profile) -> Self {
-        #[cfg(test)]
-        let clock = session.clock().clone();
-        #[cfg(not(test))]
-        let clock = Clock::system();
+        let clock = Hooked::clock_of(&session);
         Self {
             core: Core::new(session, events),
             profile,
@@ -609,6 +578,42 @@ fn state(state: PlaybackState) -> State {
         PlaybackState::Ended => State::Ended,
     }
 }
+
+/// The hooks AirPlay casting calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a test has AirPlay casting find, and keep time by.
+trait Hooks {
+    /// The receivers found besides those looked for: none.
+    fn found(&self) -> Vec<::airplay::Device> {
+        Vec::new()
+    }
+
+    /// Connect to `receiver`, verified with `credentials`, as `sender`:
+    /// the session going by the system's clock.
+    fn connect(
+        &self,
+        receiver: &::airplay::Device,
+        credentials: Option<&Credentials>,
+        sender: &Sender,
+    ) -> ::airplay::Result<(VideoSession, Receiver<Event>)> {
+        VideoSession::connect(receiver, credentials, sender)
+    }
+
+    /// The clock `session` is timed by: the system's.
+    fn clock_of(_session: &VideoSession) -> Clock {
+        Clock::system()
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/airplay_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/airplay.rs"]

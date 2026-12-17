@@ -104,3 +104,20 @@ fn the_screens_are_heard_as_they_come_and_go(cx: &mut TestAppContext) {
     assert_eq!(ids(cx), main);
     assert_eq!(changes.get(), 2, "gone");
 }
+
+/// Without a test's hooks, the mouse is where the system says, wherever a
+/// test put it. A test's is where it put it, and nowhere till it does.
+#[gpui::test]
+fn without_a_tests_hooks_the_mouse_is_where_the_system_says(cx: &mut TestAppContext) {
+    use super::Hooks;
+    use super::hooks::{Hooked, MouseAt};
+    use crate::hooks::Unhooked;
+
+    cx.update(|cx| {
+        assert_eq!(Hooked::mouse_at(cx), None);
+        let at = point(px(10.), px(20.));
+        cx.set_global(MouseAt(1, at));
+        assert_eq!(<Unhooked as Hooks>::mouse_at(cx), None);
+        assert_eq!(Hooked::mouse_at(cx), Some((1, at)));
+    });
+}

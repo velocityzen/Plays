@@ -168,7 +168,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     video_only(false, &mut cx);
     skip_at(&block, 0.0, &mut cx);
     // It runs the command, as a key or a script does.
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     let id = block.read_with(&cx, |view, _| view.id().to_string());
     let skip = Invocation::new("block.playback.skip").on_block(&id);
     testing::click(&mut cx, "skip");
@@ -176,7 +176,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
         block.read_with(cx, |view, _| (view.position() - 1.0).abs() < 0.05)
     });
     assert_eq!(
-        cx.update(|_, cx| api::recorded(cx)),
+        cx.update(|_, cx| api::hooks::recorded(cx)),
         std::slice::from_ref(&skip)
     );
     assert!(
@@ -185,7 +185,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     );
     TestAppContext::update(&cx, |cx| api::run(skip.clone(), cx)).unwrap();
     assert_eq!(noted(&block, &cx).as_deref(), Some("Nothing to skip"));
-    cx.update(|_, cx| api::recorded(cx));
+    cx.update(|_, cx| api::hooks::recorded(cx));
 
     // Credits it ends with: the next episode in its folder.
     assert_eq!(
@@ -194,7 +194,10 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     );
     testing::click(&mut cx, "skip");
     comes_to(&block, &second, &mut cx);
-    assert_eq!(cx.update(|_, cx| api::recorded(cx)).first(), Some(&skip));
+    assert_eq!(
+        cx.update(|_, cx| api::hooks::recorded(cx)).first(),
+        Some(&skip)
+    );
 }
 
 #[gpui::test]

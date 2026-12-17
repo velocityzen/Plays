@@ -41,6 +41,7 @@ use super::session::{Core, Remote};
 use super::target::{
     Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
+use crate::hooks::{Count, Counting as _, changed};
 
 /// What subtitles go as.
 const SRT: &str = "text/srt";
@@ -110,16 +111,15 @@ const MOST_ASKING: usize = 4;
 /// What each renderer found plays, by its UDN: `None` where it doesn't
 /// say. And those to ask, each once, as last found, in the order found;
 /// those being asked, and whether found again or gone since, so what they
-/// say doesn't count; and how many threads ask them. In tests, how many
-/// answers counted, and each change is one a test may wait for.
+/// say doesn't count; and how many threads ask them; and, for a test, how
+/// many answers counted. Each change is one a test may wait for.
 #[derive(Default)]
 struct Known {
     plays: HashMap<String, Option<Vec<Capability>>>,
     waiting: VecDeque<::dlna::Device>,
     asking: HashMap<String, bool>,
     askers: usize,
-    #[cfg(test)]
-    counted: usize,
+    counted: Count,
 }
 
 impl Known {
@@ -151,13 +151,6 @@ impl DlnaTarget {
             screens_on: Some(Screen::PORT),
             ..Self::with(browser, found)
         })
-    }
-
-    /// For tests: look for the fake renderer that answers at `search`.
-    #[cfg(test)]
-    pub fn start_at(search: SocketAddr) -> Self {
-        let (browser, found) = Browser::start_at(search).expect("looking for the fake renderer");
-        Self::with(browser, found)
     }
 
     fn with(browser: Browser, found: Receiver<Found>) -> Self {
@@ -228,12 +221,6 @@ fn ask(device: ::dlna::Device, known: &Arc<Mutex<Known>>) {
     }
 }
 
-/// What's known changed, for a test waiting for it.
-fn changed() {
-    #[cfg(test)]
-    crate::testing::changed();
-}
-
 /// Ask each renderer waiting that isn't being asked what it plays, till
 /// there are none.
 fn ask_each(known: &Mutex<Known>) {
@@ -259,10 +246,7 @@ fn ask_each(known: &Mutex<Known>) {
         let mut known = known.lock();
         if known.asking.remove(&device.id) == Some(false) {
             known.plays.insert(device.id, capabilities);
-            #[cfg(test)]
-            {
-                known.counted += 1;
-            }
+            known.counted.up();
         }
         drop(known);
         changed();
@@ -958,6 +942,10 @@ impl Session for DlnaSession {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tests/dlna_hooks.rs"]
+mod hooks;
 
 #[cfg(test)]
 #[path = "tests/dlna.rs"]

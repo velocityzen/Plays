@@ -266,9 +266,9 @@ fn previous_and_next_go_as_far_as_its_playlist(cx: &mut TestAppContext) {
         hover(cx, "block-0");
         click(cx, control);
         cx.run_until_parked();
-        cx.update(|_, cx| api::recorded(cx))
+        cx.update(|_, cx| api::hooks::recorded(cx))
     };
-    cx.update(|_, cx| api::intercept(cx));
+    cx.update(|_, cx| api::hooks::intercept(cx));
     assert_eq!(sent(&mut cx, "previous"), [], "none before the first");
     assert_eq!(
         sent(&mut cx, "next"),

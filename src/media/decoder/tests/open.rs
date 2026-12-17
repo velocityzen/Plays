@@ -146,7 +146,7 @@ fn shut_beside(path: &Path, names: &[&str]) -> Vec<Arc<Gate>> {
 /// opens the gate given.
 fn held_unread(path: PathBuf) -> Arc<Gate> {
     let gate = Arc::new(Gate::default());
-    (external::slow::HELD_UNREAD.lock().unwrap()).push((path, gate.clone()));
+    (external::hooks::HELD_UNREAD.lock().unwrap()).push((path, gate.clone()));
     gate
 }
 

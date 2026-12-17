@@ -123,3 +123,13 @@ fn subtitles_look_as_settings_say() {
     });
     assert_eq!(none.edge, Edge::None);
 }
+
+/// Without a test's hooks, Chromecast casting finds no device but those it
+/// looks for.
+#[test]
+fn without_a_tests_hooks_chromecast_finds_no_more() {
+    use crate::hooks::Unhooked;
+
+    assert_eq!(size_of::<Unhooked>(), 0);
+    assert!(Unhooked.found().is_empty());
+}

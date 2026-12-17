@@ -12,7 +12,7 @@ mod speakers;
 
 pub use audio::{AudioEngine, OutputLease, Route};
 #[cfg(test)]
-pub(crate) use audio::{BRINGING, Bluetooth, Devices, Local};
+pub(crate) use audio::{Bluetooth, Devices, Local, hooks::BRINGING};
 #[cfg(test)]
 pub(crate) use bluetooth::Paired;
 #[cfg(test)]

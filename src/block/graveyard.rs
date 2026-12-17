@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{BackgroundExecutor, Window};
 
+use crate::hooks::Unhooked;
 use crate::media::Picture;
 
 /// Frames that were on screen wait here for a few display frames before they
@@ -15,12 +16,10 @@ use crate::media::Picture;
 #[derive(Clone)]
 pub struct Graveyard {
     buried: Rc<RefCell<Vec<Buried>>>,
-    /// Where a test's UI reads the time, which it moves on.
-    #[cfg(test)]
+    /// Where the UI runs, whose time a test moves on.
     executor: BackgroundExecutor,
-    /// The images dropped from gpui's atlas so far, for tests to see.
-    #[cfg(test)]
-    dropped: Rc<RefCell<Vec<gpui::ImageId>>>,
+    /// What a test sees of it: nothing outside tests.
+    hooks: Hooked,
 }
 
 /// A retired frame and when it went off screen.
@@ -31,27 +30,16 @@ const RELEASE_DELAY: Duration = Duration::from_millis(60);
 impl Graveyard {
     /// Empty, waiting by the time of the UI on `executor`.
     pub fn new(executor: &BackgroundExecutor) -> Self {
-        #[cfg(not(test))]
-        let _ = executor;
         Self {
             buried: Rc::default(),
-            #[cfg(test)]
             executor: executor.clone(),
-            #[cfg(test)]
-            dropped: Rc::default(),
+            hooks: Hooked::default(),
         }
     }
 
-    /// The UI's time: in the app, the system's.
-    #[cfg(not(test))]
+    /// The UI's time.
     fn now(&self) -> Instant {
-        Instant::now()
-    }
-
-    /// The UI's time: in a test, its executor's.
-    #[cfg(test)]
-    fn now(&self) -> Instant {
-        self.executor.now()
+        Hooked::now(&self.executor)
     }
 
     pub fn bury(&self, picture: Picture) {
@@ -76,29 +64,38 @@ impl Graveyard {
             // Images live in gpui's texture atlas until dropped from it;
             // surfaces only need their last reference to go.
             if expired && let Picture::Image(image) = picture {
-                #[cfg(test)]
-                self.dropped.borrow_mut().push(image.id);
+                self.hooks.dropping(image.id);
                 let _ = window.drop_image(image.clone());
             }
             !expired
         });
         !pictures.is_empty()
     }
-
-    /// The images dropped from gpui's atlas so far.
-    #[cfg(test)]
-    pub fn dropped(&self) -> Vec<gpui::ImageId> {
-        self.dropped.borrow().clone()
-    }
-
-    /// The images waiting to be dropped from it.
-    #[cfg(test)]
-    pub fn buried(&self) -> Vec<gpui::ImageId> {
-        (self.buried.borrow().iter())
-            .filter_map(|(picture, _)| match picture {
-                Picture::Image(image) => Some(image.id),
-                Picture::Frame(_) => None,
-            })
-            .collect()
-    }
 }
+
+/// The hooks a graveyard calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a graveyard tells a test, and asks of it.
+trait Hooks {
+    /// The UI's time, where `executor` runs it: the system's.
+    fn now(_executor: &BackgroundExecutor) -> Instant {
+        Instant::now()
+    }
+
+    /// `image` is dropped from gpui's atlas.
+    fn dropping(&self, _image: gpui::ImageId) {}
+}
+
+#[cfg(test)]
+#[path = "tests/graveyard_hooks.rs"]
+pub(crate) mod hooks;
+
+#[cfg(test)]
+#[path = "tests/graveyard.rs"]
+mod tests;

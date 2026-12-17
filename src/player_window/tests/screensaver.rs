@@ -149,7 +149,7 @@ fn a_click_on_the_logo_draws_it_in_its_next_color_which_it_keeps_through_the_scr
     }
     let moves = window
         .view()
-        .read_with(&cx, |view, _| view.empty.window_moves)
+        .read_with(&cx, |view, _| view.hooks.window_moves)
         .unwrap();
     assert_eq!(moves, 0, "the window stays put");
 

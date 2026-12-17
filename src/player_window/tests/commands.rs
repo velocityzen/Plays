@@ -96,7 +96,7 @@ fn the_seek_bar_dragged_holds_and_let_go_seeks_and_plays_on(cx: &mut TestAppCont
     let duration = block.read_with(&cx, |view, _| view.duration()).unwrap();
     let playing =
         |cx: &VisualTestContext| block.read_with(cx, |view, _| view.player().is_playing());
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     hover(&mut cx, "block-0");
     let bar = find(&mut cx, "seek");
     let from = point(bar.left() + bar.size.width * 0.2, bar.center().y);
@@ -108,14 +108,14 @@ fn the_seek_bar_dragged_holds_and_let_go_seeks_and_plays_on(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(!playing(&cx), "it holds while dragged");
     assert_eq!(
-        cx.update(|_, cx| api::recorded(cx)),
+        cx.update(|_, cx| api::hooks::recorded(cx)),
         [],
         "it follows here, sending nothing"
     );
 
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
-    let sent = cx.update(|_, cx| api::recorded(cx));
+    let sent = cx.update(|_, cx| api::hooks::recorded(cx));
     assert_eq!(sent.len(), 1, "one seek, once let go: {sent:?}");
     assert_eq!(sent[0].command, "block.playback.seek");
     let time = sent[0].args["time"].as_f64().unwrap();
@@ -633,10 +633,12 @@ fn answered(
     invocation: Invocation,
     meanwhile: impl FnOnce(&mut VisualTestContext),
 ) -> Option<Result<Value, Error>> {
+    let checking = api::hooks::checking_later();
     let answer = TestAppContext::update(cx, |cx| api::run_answered(invocation, cx));
     let api::Answer::Later(answer) = answer else {
         panic!("an answer later")
     };
+    assert_eq!(api::hooks::checking_later(), checking + 1, "unchecked");
     meanwhile(cx);
     let (send, mut done) = futures::channel::oneshot::channel();
     TestAppContext::update(cx, |cx| {

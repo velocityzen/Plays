@@ -26,19 +26,34 @@ pub mod text_input;
 pub mod theme;
 pub mod traffic_lights;
 
-/// The time the UI goes by, as its fades, notes and waits do: the
-/// system's clock as the app runs.
-#[cfg(not(test))]
-pub fn now(_cx: &gpui::App) -> std::time::Instant {
-    std::time::Instant::now()
+/// The time the UI goes by, as its fades, notes and waits do.
+pub fn now(cx: &gpui::App) -> std::time::Instant {
+    Hooked::now(cx)
 }
 
-/// The time the UI goes by in a test: the executor's clock, which moves
-/// on only as far as the test moves it.
+/// The hooks the UI calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = crate::hooks::Unhooked;
 #[cfg(test)]
-pub fn now(cx: &gpui::App) -> std::time::Instant {
-    cx.background_executor().now()
+use hooks::Hooked;
+
+impl Hooks for crate::hooks::Unhooked {}
+
+/// The time a test has the UI go by.
+trait Hooks {
+    /// The UI's time: the system's clock, as the app runs.
+    fn now(_cx: &gpui::App) -> std::time::Instant {
+        std::time::Instant::now()
+    }
 }
+
+#[cfg(test)]
+#[path = "tests/mod_hooks.rs"]
+mod hooks;
+
+#[cfg(test)]
+#[path = "tests/mod.rs"]
+mod tests;
 
 /// The windows' app_id on Wayland and WM_CLASS on X11, by which Linux
 /// finds their desktop file, `resources/linux/plays.desktop`, and its icon.

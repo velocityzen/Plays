@@ -36,6 +36,7 @@ pub use error::Error;
 pub use registry::{Reach, Scope, Spec, all, by_id, defined, find};
 pub use target::{Target, front_window, read_block};
 
+use crate::hooks::Unhooked;
 use crate::player_window::{self, PlayerWindow, PlayerWindowHandle};
 
 /// What keys, menu items and the controls that send actions send: run
@@ -196,37 +197,12 @@ pub fn answer_later(answer: Task<Result<Value, Error>>, cx: &mut App) {
 /// Run `invocation` as `run` does, its answer later if the command says
 /// so (`answer_later`) and runs.
 pub fn run_answered(invocation: Invocation, cx: &mut App) -> Answer {
-    #[cfg(test)]
-    let spec = find(&invocation.command);
+    let checks = Hooked::checks(&invocation);
     let done = run_now(invocation, cx);
     match (done, later(cx)) {
-        (Ok(_), Some(later)) => {
-            #[cfg(test)]
-            let later = match spec {
-                Some(spec) => checked_later(spec, later, cx),
-                None => later,
-            };
-            Answer::Later(later)
-        }
+        (Ok(_), Some(later)) => Answer::Later(Hooked::answered_later(checks, later, cx)),
         (done, _) => Answer::Now(done),
     }
-}
-
-/// `later`, the answer `spec` gives later, checked as its reference
-/// sketches it once it comes.
-#[cfg(test)]
-fn checked_later(
-    spec: &'static Spec,
-    later: Task<Result<Value, Error>>,
-    cx: &App,
-) -> Task<Result<Value, Error>> {
-    cx.spawn(async move |_| {
-        let answer = later.await;
-        if let Ok(value) = &answer {
-            sketch::check(spec, value);
-        }
-        answer
-    })
 }
 
 /// The answer later the command run last set, if it did.
@@ -237,13 +213,8 @@ fn later(cx: &mut App) -> Option<Task<Result<Value, Error>>> {
 }
 
 fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
-    #[cfg(test)]
-    if cx.has_global::<Recorder>() {
-        let recorder = cx.global_mut::<Recorder>();
-        recorder.seen.push(invocation.clone());
-        if !recorder.runs {
-            return Ok(Value::Null);
-        }
+    if !Hooked::running(&invocation, cx) {
+        return Ok(Value::Null);
     }
     let spec = find(&invocation.command).ok_or_else(|| Error::NoSuchCommand {
         command: invocation.command.clone(),
@@ -260,19 +231,6 @@ fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     events::command_done(cx);
     cx.set_global(Done);
     done
-}
-
-/// Check what `spec` handed back as it ran, as its reference sketches it,
-/// unless its answer comes later (`answer_later`), which is checked once
-/// it comes. Each test that runs a command checks it so.
-#[cfg(test)]
-fn checked(spec: &Spec, done: &Result<Value, Error>, cx: &App) {
-    let later = cx
-        .try_global::<Later>()
-        .is_some_and(|later| later.0.is_some());
-    if let (Ok(value), false) = (done, later) {
-        sketch::check(spec, value);
-    }
 }
 
 /// Run `spec`, checked, as `invocation` asks: in a new window, if it
@@ -329,8 +287,7 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
         }
         registry::Run::Custom(run) => run(args, &target, cx),
     };
-    #[cfg(test)]
-    checked(spec, &done, cx);
+    Hooked::ran(spec, &done, cx);
     done
 }
 
@@ -349,46 +306,39 @@ fn in_window<R>(
     }
 }
 
-/// Every invocation run while it's set, as tests see what controls send.
+/// The hooks running a command calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
 #[cfg(test)]
-struct Recorder {
-    seen: Vec<Invocation>,
-    /// Whether they run, or are only noted.
-    runs: bool,
-}
+use hooks::Hooked;
 
-#[cfg(test)]
-impl gpui::Global for Recorder {}
+impl Hooks for Unhooked {}
 
-/// Note every invocation run from now on, for `recorded`, and run it.
-#[cfg(test)]
-pub fn record(cx: &mut App) {
-    cx.set_global(Recorder {
-        seen: Vec::new(),
-        runs: true,
-    });
-}
+/// What running a command tells a test, and asks of it.
+trait Hooks {
+    /// `invocation` is to run: whether it does. It does.
+    fn running(_invocation: &Invocation, _cx: &mut App) -> bool {
+        true
+    }
 
-/// Note every invocation from now on, for `recorded`, but run none: what
-/// controls send, without what it does.
-#[cfg(test)]
-pub fn intercept(cx: &mut App) {
-    cx.set_global(Recorder {
-        seen: Vec::new(),
-        runs: false,
-    });
-}
+    /// The command whose answer, if it comes later, is checked once it
+    /// comes, of those `invocation` runs: none.
+    fn checks(_invocation: &Invocation) -> Option<&'static Spec> {
+        None
+    }
 
-/// The invocations since `record` or `intercept`, or since last asked.
-#[cfg(test)]
-pub fn recorded(cx: &mut App) -> Vec<Invocation> {
-    std::mem::take(&mut cx.global_mut::<Recorder>().seen)
-}
+    /// `later`, the answer the command `checks` names gives later: as it
+    /// comes.
+    fn answered_later(
+        _checks: Option<&'static Spec>,
+        later: Task<Result<Value, Error>>,
+        _cx: &App,
+    ) -> Task<Result<Value, Error>> {
+        later
+    }
 
-/// Check `args` against what `spec` takes.
-#[cfg(test)]
-pub fn check_args(spec: &registry::Spec, args: &Value) -> Result<(), Error> {
-    args::check(spec.id, spec.args, args)
+    /// `spec` ran, and handed back `done`.
+    fn ran(_spec: &Spec, _done: &Result<Value, Error>, _cx: &App) {}
 }
 
 /// Run `invocation` once the current event is handled, as keys, menus and
@@ -457,6 +407,10 @@ pub fn can_run(command: &str, target: &Target, cx: &mut App) -> bool {
     };
     there && spec.check_target(target).is_ok()
 }
+
+#[cfg(test)]
+#[path = "tests/mod_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/mod.rs"]

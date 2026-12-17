@@ -551,7 +551,7 @@ fn desk(cx: &mut VisualTestContext) -> ([DisplayId; 3], String) {
         }
         let studio = connected.iter().find(|d| d.id == u32::from(studio));
         let speakers = format!("{} Speakers", studio.expect("a screen").name);
-        screens::remember(connected, cx);
+        screens::hooks::remember(connected, cx);
         speakers
     });
     laptop_speakers(true, &speakers, cx);
@@ -1001,7 +1001,7 @@ fn a_window_dragged_follows_from_the_speakers_the_app_plays_through(cx: &mut Tes
         }
         let named = connected.iter().find(|d| d.id == u32::from(studio));
         assert_eq!(named.unwrap().name, "Screen 2", "as its speakers say");
-        screens::remember(connected, cx);
+        screens::hooks::remember(connected, cx);
     });
     let playing_through = |cx: &mut VisualTestContext| sound(window, cx).1[0].clone();
 

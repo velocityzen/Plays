@@ -411,13 +411,13 @@ fn a_call_ends_the_script_as_for_is_up(cx: &mut TestAppContext) {
     "#;
     // Up as it calls on and on: once it has called again, so once a call
     // was answered.
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let clock = Clock::stepped();
     let args = ["do", "--for", "0.3", "-e", code];
     let ran = plays_timed(&mut cx, &path, &args, &clock, Duration::ZERO, |cx| {
         let mut calls = 0;
         drive(cx, |cx| {
-            let ran = cx.update(api::recorded);
+            let ran = cx.update(api::hooks::recorded);
             calls += ran
                 .iter()
                 .filter(|invocation| invocation.command == "window.inspect")

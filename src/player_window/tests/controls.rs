@@ -1,5 +1,5 @@
 //! What a window's controls send: each runs its command through the API,
-//! aimed at its own block or window. `api::intercept` notes what's sent
+//! aimed at its own block or window. `api::hooks::intercept` notes what's sent
 //! without running it, so one block can have every control clicked; what
 //! the commands do is tested with them.
 
@@ -37,7 +37,7 @@ fn window_name(window: PlayerWindowHandle, cx: &VisualTestContext) -> String {
 /// What was sent since last asked, once it's been sent.
 fn sent(cx: &mut VisualTestContext) -> Vec<Invocation> {
     cx.run_until_parked();
-    cx.update(|_, cx| api::recorded(cx))
+    cx.update(|_, cx| api::hooks::recorded(cx))
 }
 
 /// The one invocation sent since last asked.
@@ -73,7 +73,7 @@ fn each_of_a_blocks_controls_sends_its_command_to_it(cx: &mut TestAppContext) {
             .with_args(args)
             .on_block(block.clone())
     };
-    cx.update(|_, cx| api::intercept(cx));
+    cx.update(|_, cx| api::hooks::intercept(cx));
     hover(&mut cx, "block-0");
 
     for (control, command) in [
@@ -145,7 +145,7 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
     let (first, second) = (block_name(window, 0, &cx), block_name(window, 1, &cx));
-    cx.update(|_, cx| api::intercept(cx));
+    cx.update(|_, cx| api::hooks::intercept(cx));
 
     hover(&mut cx, "block-1");
     click(&mut cx, "pop-out");
@@ -214,7 +214,7 @@ fn an_empty_windows_buttons_and_url_form_send_theirs_to_it(cx: &mut TestAppConte
             .with_args(args)
             .in_window(name.clone())
     };
-    cx.update(|_, cx| api::intercept(cx));
+    cx.update(|_, cx| api::hooks::intercept(cx));
 
     click(&mut cx, "open-empty");
     assert_eq!(sent(&mut cx), [in_window("window.open_files", Value::Null)]);

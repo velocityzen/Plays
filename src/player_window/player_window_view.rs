@@ -26,9 +26,8 @@ use super::toolbar_view::ToolbarView;
 use super::{CONTENT_GROUP, PlayerWindow, PlayerWindowEvent, TOOLBAR, toolbar_space};
 use crate::api::{self, Invocation};
 use crate::app::updates;
-#[cfg(test)]
-use crate::block::{Block, BlockView};
 use crate::block::{Graveyard, update_note};
+use crate::hooks::Unhooked;
 use crate::media::nudge::Nudge;
 use crate::settings::Settings;
 use crate::ui;
@@ -62,8 +61,8 @@ pub struct PlayerWindowView {
     /// The sheets up over it, which its `PlayerWindow` asked for.
     pub(super) sheets: Sheets,
     /// How many times it ticked to keep what's in it going, for tests.
-    #[cfg(test)]
-    pub(super) ticks: usize,
+    /// What a test counts of it: nothing outside tests.
+    pub(crate) hooks: Hooked,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -108,8 +107,7 @@ impl PlayerWindowView {
             see_through: false,
             drop_glow: Fade::default(),
             sheets: Sheets::default(),
-            #[cfg(test)]
-            ticks: 0,
+            hooks: Hooked::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -160,32 +158,6 @@ impl PlayerWindowView {
             .in_window(self.player_window.read(cx).id().to_string());
         api::dispatch(invocation, cx);
     }
-
-    /// What draws the blocks, in the order the grid shows them.
-    #[cfg(test)]
-    pub(crate) fn views(&self) -> Vec<Entity<BlockView>> {
-        self.grid
-            .slots
-            .iter()
-            .map(|slot| slot.view.clone())
-            .collect()
-    }
-
-    /// What draws `block`.
-    #[cfg(test)]
-    pub(crate) fn view_of(&self, block: &Entity<Block>) -> Option<Entity<BlockView>> {
-        self.grid
-            .slots
-            .iter()
-            .find(|slot| slot.block == *block)
-            .map(|slot| slot.view.clone())
-    }
-
-    /// How many times the empty window has been moved by pressing it.
-    #[cfg(test)]
-    pub(crate) fn window_moves(&self) -> usize {
-        self.empty.window_moves
-    }
 }
 
 /// How often a window ticks (`keep_ticking`): often while something in it
@@ -223,10 +195,7 @@ fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
             // it once nothing in it changes by itself.
             nudged = nudges.next();
             let ticked = this.update_in(cx, |this, window, cx| {
-                #[cfg(test)]
-                {
-                    this.ticks += 1;
-                }
+                this.hooks.ticked();
                 for slot in &this.grid.slots {
                     slot.view.update(cx, |view, cx| view.background_tick(cx));
                 }
@@ -394,6 +363,27 @@ fn drop_glow(color: Hsla) -> Div {
         .child(across().bottom_0().bg(bottom))
         .child(down().left_0().bg(left))
 }
+
+/// The hooks a player window's view calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a player window's view tells a test.
+pub(super) trait Hooks {
+    /// It ticked.
+    fn ticked(&mut self) {}
+
+    /// It moved its window, empty.
+    fn moved_window(&mut self) {}
+}
+
+#[cfg(test)]
+#[path = "tests/player_window_view_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/player_window_view.rs"]

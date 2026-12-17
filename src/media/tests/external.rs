@@ -893,7 +893,7 @@ fn a_file_a_test_holds_shut_opens_once_let_be_and_others_at_once() {
         path: folder.join(name),
         naming: Naming::default(),
     };
-    let gate = held_at(&slow::HELD, folder.join("held.srt"));
+    let gate = held_at(&hooks::HELD, folder.join("held.srt"));
     assert_eq!(found("free.srt").tracks().unwrap().len(), 1);
     assert_eq!(gate.reached(), 0, "another's not held");
     std::thread::scope(|scope| {
@@ -916,7 +916,7 @@ fn a_file_a_test_holds_unread_is_read_once_let_be_and_others_at_once() {
         let stop = AtomicBool::new(false);
         SubtitleFile::open((&path, 0), 0, &Video::default(), &stop).map(|_| ())
     };
-    let gate = held_at(&slow::HELD_UNREAD, folder.join("held.srt"));
+    let gate = held_at(&hooks::HELD_UNREAD, folder.join("held.srt"));
     // Opened as `tracks` opens it, it's not held.
     let held = Found {
         path: folder.join("held.srt"),
@@ -932,4 +932,18 @@ fn a_file_a_test_holds_unread_is_read_once_let_be_and_others_at_once() {
         gate.open();
         reading.join().unwrap().unwrap();
     });
+}
+
+/// Without a test's hooks, a subtitle file is opened and read at once,
+/// whatever a test holds.
+#[test]
+fn without_a_tests_hooks_subtitle_files_open_and_read_at_once() {
+    use crate::hooks::Unhooked;
+
+    let path = folder_of("held-unhooked", &[]).join("held.srt");
+    let shut = held_at(&hooks::HELD, path.clone());
+    let unread = held_at(&hooks::HELD_UNREAD, path.clone());
+    <Unhooked as Hooks>::opening(&path);
+    <Unhooked as Hooks>::reading(&path);
+    assert_eq!((shut.reached(), unread.reached()), (0, 0));
 }

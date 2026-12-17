@@ -100,7 +100,7 @@ impl Hooks for Hooked {
 
     fn known(&self, source: &Source) {
         if let Source::File(path) = source {
-            crate::media::external::slow::held(&HELD_KNOWN, path);
+            crate::media::external::hooks::held(&HELD_KNOWN, path);
         }
     }
 

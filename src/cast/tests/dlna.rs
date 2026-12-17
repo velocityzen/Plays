@@ -104,7 +104,7 @@ fn a_renderer_slow_to_say_what_it_plays_holds_up_no_other() {
     let_go(&[&tv]);
     learning.until(|known| known.plays.contains_key(&slow.id));
     learning.until(|known| known.askers == 0);
-    assert_eq!(learning.known.lock().counted, 2);
+    assert_eq!(learning.known.lock().counted.get(), 2);
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn a_renderer_gone_while_asked_is_forgotten_once_it_answers() {
     let known = learning.known.lock();
     assert!(!known.plays.contains_key(&id), "what it said counted");
     assert!(known.asking.is_empty());
-    assert_eq!(known.counted, 0);
+    assert_eq!(known.counted.get(), 0);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_renderer_found_again_and_again_as_its_asked_is_asked_once_more_after() {
     let asked = tv.state().received("GetProtocolInfo").len();
     assert_eq!(asked, 2, "the first, then once for all found since");
     let known = learning.known.lock();
-    assert_eq!(known.counted, 1, "the second answer alone");
+    assert_eq!(known.counted.get(), 1, "the second answer alone");
     assert!(known.waiting.is_empty() && known.asking.is_empty());
 }
 

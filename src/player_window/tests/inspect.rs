@@ -484,7 +484,7 @@ fn output_screen_and_cast_ls_list_whats_there(cx: &mut TestAppContext) {
             device("airplay:00-00-5e-00-53-01", "Den"),
         ];
         AudioEngine::set_devices(outputs, cx);
-        screens::remember(vec![screen(1, "Studio", 0.), screen(2, "Side", 1920.)], cx);
+        screens::hooks::remember(vec![screen(1, "Studio", 0.), screen(2, "Side", 1920.)], cx);
         cx.set_global(Casting::local(vec![Arc::new(fake.clone())]));
     });
 

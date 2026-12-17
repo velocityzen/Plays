@@ -320,7 +320,7 @@ fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut T
 #[gpui::test]
 fn a_wait_says_so_when_plays_goes(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-wait-quit", cx);
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_while(
         &mut cx,
         &path,
@@ -338,7 +338,7 @@ fn a_wait_says_so_when_plays_goes(cx: &mut TestAppContext) {
         |cx| {
             // It called, hearing already.
             drive(cx, |cx| {
-                let ran = cx.update(api::recorded);
+                let ran = cx.update(api::hooks::recorded);
                 ran.iter()
                     .any(|invocation| invocation.command == "window.ls")
             });

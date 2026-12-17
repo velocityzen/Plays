@@ -24,6 +24,7 @@ use super::places::{self, Place};
 use crate::api::commands::settings::protocols;
 use crate::api::{self, Invocation, Spec, Target};
 use crate::cast::Protocol;
+use crate::hooks::Unhooked;
 use crate::hotkeys;
 use crate::recents;
 use crate::settings::Settings;
@@ -145,9 +146,8 @@ pub struct PaletteView {
     /// that picked a command is handled.
     waiting: bool,
     pub(super) scroll: UniformListScrollHandle,
-    /// How many times it's been rendered, for tests.
-    #[cfg(test)]
-    pub renders: usize,
+    /// What a test counts of it: nothing outside tests.
+    pub(crate) hooks: Hooked,
     _input_changed: Subscription,
 }
 
@@ -174,16 +174,9 @@ impl PaletteView {
             focus_handle: cx.focus_handle(),
             waiting: false,
             scroll: UniformListScrollHandle::new(),
-            #[cfg(test)]
-            renders: 0,
+            hooks: Hooked::default(),
             _input_changed: input_changed,
         }
-    }
-
-    /// What it shows and where it is.
-    #[cfg(test)]
-    pub fn palette(&self) -> &Palette {
-        &self.palette
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -774,10 +767,7 @@ fn runs(text: &str, at: &[usize]) -> Vec<Range<usize>> {
 
 impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(test)]
-        {
-            self.renders += 1;
-        }
+        self.hooks.rendering();
         let theme = Theme::get(window, cx);
         let palette = &self.palette;
         let asking = palette.asking.as_ref();
@@ -864,6 +854,24 @@ impl Render for PaletteView {
             .child(card)
     }
 }
+
+/// The hooks a palette's view calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a palette's view tells a test.
+trait Hooks {
+    /// It is rendered.
+    fn rendering(&mut self) {}
+}
+
+#[cfg(test)]
+#[path = "tests/palette_view_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/palette_view.rs"]

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::{lights_up, open, players};
 use crate::player_window::arrangement::Side;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR};
-use crate::screens::MouseAt;
+use crate::screens::hooks::MouseAt;
 use crate::testing::{
     self, click, double_click, drag, drag_by, drag_from, find, fixture, hold_from, shows,
     wait_until,
@@ -472,7 +472,7 @@ fn an_empty_window_drags_by_anything_but_what_is_in_its_ring(cx: &mut TestAppCon
     let moves = |cx: &VisualTestContext| {
         window
             .view()
-            .read_with(cx, |view, _| view.empty.window_moves)
+            .read_with(cx, |view, _| view.hooks.window_moves)
             .unwrap()
     };
     let corner = find(&mut cx, "empty").origin + point(px(20.), px(20.));

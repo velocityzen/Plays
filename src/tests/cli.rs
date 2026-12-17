@@ -1222,7 +1222,7 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
 /// waits for, hearing already: what happens to it from then on is heard.
 fn looked(cx: &mut TestAppContext) {
     drive(cx, |cx| {
-        let ran = cx.update(api::recorded);
+        let ran = cx.update(api::hooks::recorded);
         ran.iter()
             .any(|invocation| invocation.command == "block.inspect")
     });
@@ -1248,7 +1248,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
             == 2
     });
 
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_while(
         &mut cx,
         &path,
@@ -1290,7 +1290,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
     assert_eq!(ran.status, 3, "{ran:?}");
 
     // Where a block is, told only to those who ask, as waiting for it does.
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_stepping(
         &mut cx,
         &path,
@@ -1316,7 +1316,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
         "{ran:?}"
     );
 
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_while(
         &mut cx,
         &path,
@@ -1432,7 +1432,7 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
 fn events_end_and_waits_fail_as_plays_quits(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("cli-quit", cx);
     let w = window_id(window, &cx);
-    TestAppContext::update(&cx, api::record);
+    TestAppContext::update(&cx, api::hooks::record);
     let lines: [&[&'static str]; 5] = [
         &["--json", "events"],
         &["-w", "1", "events"],
@@ -1448,7 +1448,7 @@ fn events_end_and_waits_fail_as_plays_quits(cx: &mut TestAppContext) {
     let mut inspected = false;
     drive(&mut cx, |cx| {
         inspected |= cx
-            .update(api::recorded)
+            .update(api::hooks::recorded)
             .iter()
             .any(|invocation| invocation.command == "window.inspect");
         inspected && cx.update(api::events::listeners) == lines.len()

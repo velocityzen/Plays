@@ -134,11 +134,11 @@ fn a_key_another_command_has_moves_here_and_says_whose_it_was(cx: &mut TestAppCo
 fn keys_a_player_takes_are_recorded_while_changing(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"]);
-    cx.update(|_, cx| api::record(cx));
+    cx.update(|_, cx| api::hooks::record(cx));
     change_new_window(window, &mut cx);
     press_and_wait(&mut cx, "space");
     assert!(keys(&mut cx, "window.new").contains(&key("space")));
-    let ran: Vec<Invocation> = cx.update(|_, cx| api::recorded(cx));
+    let ran: Vec<Invocation> = cx.update(|_, cx| api::hooks::recorded(cx));
     assert!(
         !ran.iter()
             .any(|ran| ran.command == "block.playback.play_pause"),

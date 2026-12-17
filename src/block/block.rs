@@ -21,6 +21,7 @@ use crate::api::events::cues;
 use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
 use crate::cast::Device;
+use crate::hooks::Unhooked;
 use crate::id::Id;
 use crate::media::added::Added;
 use crate::media::chapters;
@@ -193,9 +194,8 @@ pub struct Block {
     /// What the menus show of it that changes by itself, as last told
     /// (`tell_changes`).
     told: Told,
-    /// What its every tick panics with, for tests.
-    #[cfg(test)]
-    pub panic_while_ticking: Option<&'static str>,
+    /// What a test makes of it: nothing outside tests.
+    pub(crate) hooks: Hooked,
 }
 
 impl EventEmitter<BlockEvent> for Block {}
@@ -383,8 +383,7 @@ impl Block {
             sound: None,
             screen_sound: None,
             told: Told::default(),
-            #[cfg(test)]
-            panic_while_ticking: None,
+            hooks: Hooked::default(),
         }
     }
 
@@ -404,12 +403,6 @@ impl Block {
         });
     }
 
-    /// Its folder has been looked through, for the files before and after.
-    #[cfg(test)]
-    pub fn knows_neighbors(&self) -> bool {
-        self.neighbors.is_some()
-    }
-
     /// What it's called, as its header shows it.
     pub(super) fn title(&self) -> &SharedString {
         &self.title
@@ -419,27 +412,6 @@ impl Block {
     /// till this file's is known.
     pub(super) fn held_cover(&self) -> Option<&Arc<RenderImage>> {
         self.held_cover.as_ref()
-    }
-
-    /// Hold `cover` as what showed of the sound file before.
-    #[cfg(test)]
-    pub(super) fn hold_cover(&mut self, cover: Arc<RenderImage>) {
-        self.held_cover = Some(cover);
-    }
-
-    /// Play through `playlist` as it is, at the file it's at.
-    #[cfg(test)]
-    pub(super) fn set_playlist_as(&mut self, playlist: Option<Playlist>) {
-        self.playlist = playlist;
-    }
-
-    /// Play `sources`, the first of which it plays, one after another;
-    /// none for fewer than two.
-    #[cfg(test)]
-    pub fn set_playlist(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
-        self.playlist = Playlist::new(sources);
-        self.playlist_edits += 1;
-        cx.notify();
     }
 
     /// Where what it plays is in its playlist, as its header says: "2 of
@@ -735,13 +707,6 @@ impl Block {
         self.playback.run_on();
     }
 
-    /// The file opened ahead, for its sound to run straight into: its
-    /// player, and whether it's set to.
-    #[cfg(test)]
-    pub fn opened_ahead(&self) -> Option<(&Source, &crate::media::Player, bool)> {
-        self.playback.next()
-    }
-
     /// Hear and show its file `delays` (audio's, subtitles' with their
     /// speed) late, as the one it played before was, where this one has
     /// none of its own.
@@ -790,10 +755,7 @@ impl Block {
     /// back, the view drawing it takes: the picture it retired, and whether
     /// anything moves.
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) -> Tick {
-        #[cfg(test)]
-        if let Some(why) = self.panic_while_ticking {
-            panic!("{why}");
-        }
+        self.hooks.ticking();
         let tick = self.playback.tick();
         self.watch_cues(cx);
         self.tell_changes(cx);
@@ -977,6 +939,24 @@ impl Block {
         self.playback.fail(why);
     }
 }
+
+/// The hooks a block calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a block tells a test.
+trait Hooks {
+    /// It is to tick.
+    fn ticking(&self) {}
+}
+
+#[cfg(test)]
+#[path = "tests/block_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/block.rs"]

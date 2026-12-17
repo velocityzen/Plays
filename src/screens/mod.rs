@@ -21,6 +21,7 @@ use gpui::{
     point,
 };
 
+use crate::hooks::Unhooked;
 use crate::ui::theme::layout::WINDOW_GAP;
 
 /// A screen, as the system names it.
@@ -73,12 +74,6 @@ pub fn connected(cx: &App) -> Vec<Screen> {
         .map_or_else(|| list(cx), |connected| connected.0.clone())
 }
 
-/// Take `screens` as the ones last looked at, as `watch` does.
-#[cfg(test)]
-pub fn remember(screens: Vec<Screen>, cx: &mut App) {
-    cx.set_global(Connected(screens));
-}
-
 /// Look at the screens now, and again whenever the system says they
 /// changed (on macOS AppKit, on X11 RandR, on Wayland the outputs), drawing
 /// the windows again when one comes, goes or moves.
@@ -112,24 +107,12 @@ pub fn find(id: u32, cx: &App) -> Option<DisplayId> {
 }
 
 /// The screen with the mouse and where on it the mouse is, relative to it,
-/// as windows' bounds are: on macOS, which says; none elsewhere, nor in
-/// tests but where they put it (`MouseAt`).
+/// as windows' bounds are: where a test put it, else on macOS, which says;
+/// none elsewhere.
 pub fn with_mouse_at(cx: &App) -> Option<(Rc<dyn PlatformDisplay>, Point<Pixels>)> {
-    #[cfg(test)]
-    let put = cx.try_global::<MouseAt>().map(|mouse| (mouse.0, mouse.1));
-    #[cfg(not(test))]
-    let put = None;
-    let (id, at) = put.or_else(os::mouse)?;
+    let (id, at) = Hooked::mouse_at(cx).or_else(os::mouse)?;
     Some((cx.find_display(find(id, cx)?)?, at))
 }
-
-/// Where `with_mouse_at` says the mouse is, in tests: on screen `.0`, at
-/// `.1` on it.
-#[cfg(test)]
-pub struct MouseAt(pub u32, pub Point<Pixels>);
-
-#[cfg(test)]
-impl Global for MouseAt {}
 
 /// The screen `window` is on.
 pub fn of(window: &Window, cx: &App) -> Option<u32> {
@@ -248,6 +231,26 @@ mod os;
 #[cfg(not(target_os = "macos"))]
 #[path = "mod+linux.rs"]
 mod os;
+
+/// The hooks screens call: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// Where a test puts the mouse.
+trait Hooks {
+    /// The screen the mouse is on, and where on it: none put.
+    fn mouse_at(_cx: &App) -> Option<(u32, Point<Pixels>)> {
+        None
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/mod_hooks.rs"]
+pub(crate) mod hooks;
 
 #[cfg(test)]
 mod tests;

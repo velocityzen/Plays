@@ -5,13 +5,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The crate's modules but `ui`, as `main.rs` declares them.
+/// The crate's modules as `main.rs` declares them, but `ui` and `hooks`,
+/// which every module's hooks for tests share.
 fn features(main: &Path) -> Vec<String> {
     fs::read_to_string(main)
         .unwrap()
         .lines()
         .filter_map(|line| line.strip_prefix("mod ")?.strip_suffix(';'))
-        .filter(|name| *name != "ui")
+        .filter(|name| !["ui", "hooks"].contains(name))
         .map(str::to_owned)
         .collect()
 }
@@ -91,6 +92,7 @@ fn what_crate_paths_name_is_read_whole_and_in_groups() {
 fn nothing_in_src_ui_but_its_tests_names_a_feature() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let features = features(&src.join("main.rs"));
+    assert!(!features.iter().any(|name| name == "hooks"));
     for feature in [
         "api",
         "app",
