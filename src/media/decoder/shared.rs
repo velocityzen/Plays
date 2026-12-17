@@ -13,15 +13,12 @@ use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
 use subtitles::CueQueue;
 
 use super::MediaInfo;
+use super::hooks::{Hooked, Hooks};
 use crate::media::audio::AudioSource;
-#[cfg(test)]
-use crate::media::clock::Wake;
-use crate::media::clock::{Clock, Time};
+use crate::media::clock::{Clock, Time, Wake};
 use crate::media::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
 use crate::media::picture::Picture;
 use crate::media::tracks::{Track, TrackKind};
-#[cfg(test)]
-use crate::testing::Gate;
 
 pub struct VideoFrame {
     pub pts: f64,
@@ -67,34 +64,17 @@ struct Rest {
     wake_most: Duration,
 }
 
-/// The decode thread's doorbell, shared in a test with its time, which
-/// rings it as the test moves it on.
-#[cfg(test)]
-type Bell = Arc<Doorbell>;
-
-/// The decode thread's doorbell.
-#[cfg(not(test))]
-type Bell = Doorbell;
-
 /// Wakes the decode thread when what it waits for may have come: a
-/// command, packets read, a seek carried out, a frame taken off its queue.
+/// command, packets read, a seek carried out, a frame taken off its queue,
+/// or its time moved on by a test. It carries the player's hooks, as each
+/// ring goes through it.
 #[derive(Default)]
 struct Doorbell {
     rung: Mutex<bool>,
     bell: Condvar,
-    /// How many times the decode thread waited, for tests to tell it
-    /// sleeps.
-    #[cfg(test)]
-    waits: AtomicU64,
-    /// How many of those waits have ended.
-    #[cfg(test)]
-    ended: AtomicU64,
-    /// What a test opens the next time it rings.
-    #[cfg(test)]
-    opens: Mutex<Option<Arc<Gate>>>,
+    hooks: Hooked,
 }
 
-#[cfg(test)]
 impl Wake for Doorbell {
     fn wake(&self) {
         self.ring();
@@ -103,10 +83,7 @@ impl Wake for Doorbell {
 
 impl Doorbell {
     fn ring(&self) {
-        #[cfg(test)]
-        if let Some(gate) = self.opens.lock().take() {
-            gate.open();
-        }
+        self.hooks.ringing();
         *self.rung.lock() = true;
         self.bell.notify_one();
     }
@@ -114,34 +91,13 @@ impl Doorbell {
     /// Until it rings, or `timeout` passes. A ring while nobody waited
     /// ends the next wait at once.
     fn wait(&self, timeout: Duration) {
-        #[cfg(test)]
-        {
-            self.waits.fetch_add(1, Ordering::Relaxed);
-            crate::testing::changed();
-        }
+        self.hooks.waiting();
         let mut rung = self.rung.lock();
         if !*rung {
             self.bell.wait_for(&mut rung, timeout);
         }
         *rung = false;
-        #[cfg(test)]
-        self.ended.fetch_add(1, Ordering::Relaxed);
-    }
-
-    #[cfg(test)]
-    fn waits(&self) -> u64 {
-        self.waits.load(Ordering::Relaxed)
-    }
-
-    #[cfg(test)]
-    fn ended(&self) -> u64 {
-        self.ended.load(Ordering::Relaxed)
-    }
-
-    /// Whether it rang since this, or a wait, last looked.
-    #[cfg(test)]
-    fn rang(&self) -> bool {
-        std::mem::take(&mut *self.rung.lock())
+        self.hooks.waited();
     }
 }
 
@@ -184,7 +140,7 @@ pub struct Shared {
     /// Rung for the decode thread: by the player when it sends a command
     /// or takes a frame, by the demux thread when it reads, and by a
     /// stepped time as it steps.
-    wake: Bell,
+    wake: Arc<Doorbell>,
     /// How many tracks of each kind (`pick_slot`) have been picked, the
     /// last pick's number: changed and read with `info` locked.
     picks: [AtomicU64; 3],
@@ -207,44 +163,6 @@ pub struct Shared {
     start_offset: AtomicU64,
     /// The screen refreshes its frames were drawn for lately.
     refreshes: Mutex<Refreshes>,
-    /// How long decoding each of the picture's packets takes at least,
-    /// for tests.
-    #[cfg(test)]
-    slowed: Mutex<Duration>,
-    /// Till when each of its threads that takes the time a test slowed it
-    /// by now takes it.
-    #[cfg(test)]
-    taking: Mutex<Vec<Instant>>,
-    /// How many times a read waiting on the network was told to give up
-    /// for a seek, for tests.
-    #[cfg(test)]
-    seeks_interrupting: AtomicUsize,
-    /// How many times one was told to give up as the player went away,
-    /// for tests: kept by a test once the player's gone.
-    #[cfg(test)]
-    stops_interrupting: Arc<AtomicUsize>,
-    /// How making its pictures goes, for tests.
-    #[cfg(test)]
-    converting: Mutex<Converting>,
-    /// How decoding on a second decoder goes, for tests.
-    #[cfg(test)]
-    twinning: Mutex<Twinning>,
-    /// How long picking the subtitles it opens with takes at least, once
-    /// it's found they aren't chosen, for tests.
-    #[cfg(test)]
-    picking: Mutex<Duration>,
-    /// Where a test holds its decode thread as it says all of it is
-    /// queued.
-    #[cfg(test)]
-    all_queued: Mutex<Option<Arc<Gate>>>,
-    /// Where a test holds its decode thread in the middle of the next
-    /// packet of its picture it decodes.
-    #[cfg(test)]
-    decoding_held: Mutex<Option<Arc<Gate>>>,
-    /// How many frames it queued following another player of the file,
-    /// for benchmarks.
-    #[cfg(test)]
-    followed: AtomicU64,
 }
 
 /// How a paused player's decoder that doesn't rest has been: busy, paused
@@ -279,34 +197,6 @@ struct Refreshes {
     /// The middle of those, worked out as they change: each frame decoded
     /// reads it.
     middle: Option<f64>,
-    /// How many times that was worked out, for tests.
-    #[cfg(test)]
-    middles: usize,
-}
-
-/// How decoding a player's frames on a second decoder goes, for tests.
-#[cfg(test)]
-#[derive(Default)]
-struct Twinning {
-    /// Whether decoding a packet there panics.
-    panics: bool,
-    /// How many frames came out of it.
-    decoded: usize,
-}
-
-/// How making a player's pictures goes, for tests.
-#[cfg(test)]
-#[derive(Default)]
-struct Converting {
-    /// How long making each takes at least.
-    slowed: Duration,
-    /// Whether converting a frame on the GPU fails.
-    #[cfg(target_os = "macos")]
-    fails: bool,
-    /// Whether making one apart panics.
-    panics: bool,
-    /// How many pictures were made apart.
-    made: usize,
 }
 
 impl frame_cache::Bell for Shared {
@@ -338,12 +228,9 @@ impl Shared {
     /// the file it plays, which other players of it may share, once its
     /// decode thread joins it.
     pub fn caching(sample_rate: Option<u32>, volume: f32, time: Time, place: Arc<Place>) -> Self {
-        let wake = Bell::default();
-        #[cfg(test)]
-        {
-            let waiting: Arc<dyn Wake> = wake.clone();
-            time.wakes(Arc::downgrade(&waiting));
-        }
+        let wake = Arc::new(Doorbell::default());
+        let waiting: Arc<dyn Wake> = wake.clone();
+        time.wakes(Arc::downgrade(&waiting));
         let clock = Arc::new(Clock::on(time));
         let serial = Arc::new(AtomicU64::new(1));
         // The mixer checks what it plays against the serial itself, so the
@@ -389,207 +276,7 @@ impl Shared {
                 pictures_after: PICTURES_REST_AFTER,
                 wake_most: Duration::MAX,
             }),
-            #[cfg(test)]
-            slowed: Mutex::new(Duration::ZERO),
-            #[cfg(test)]
-            taking: Mutex::new(Vec::new()),
-            #[cfg(test)]
-            seeks_interrupting: AtomicUsize::new(0),
-            #[cfg(test)]
-            stops_interrupting: Arc::default(),
-            #[cfg(test)]
-            converting: Mutex::default(),
-            #[cfg(test)]
-            twinning: Mutex::default(),
-            #[cfg(test)]
-            picking: Mutex::new(Duration::ZERO),
-            #[cfg(test)]
-            all_queued: Mutex::new(None),
-            #[cfg(test)]
-            decoding_held: Mutex::new(None),
-            #[cfg(test)]
-            followed: AtomicU64::new(0),
         }
-    }
-
-    /// Hold its decode thread at `gate` as it's to say all of it is
-    /// queued, each stream ended, for tests.
-    #[cfg(test)]
-    pub fn hold_all_queued(&self, gate: Arc<Gate>) {
-        *self.all_queued.lock() = Some(gate);
-    }
-
-    /// Hold its decode thread at `gate` in the middle of the next packet
-    /// of its picture it decodes, once it has read the time that what
-    /// decoding the packet takes is read from: as a busy machine holds
-    /// it there, for tests.
-    #[cfg(test)]
-    pub fn hold_decoding(&self, gate: Arc<Gate>) {
-        *self.decoding_held.lock() = Some(gate);
-    }
-
-    /// On the decode thread, in the middle of a packet: wait at the gate
-    /// a test holds it at, if one does, once.
-    #[cfg(test)]
-    pub(super) fn held_decoding(&self) {
-        let gate = self.decoding_held.lock().take();
-        if let Some(gate) = gate {
-            gate.pass();
-        }
-    }
-
-    /// Open `gate` the next time its decode thread is rung: by a test
-    /// that looks again at what it does, or moves its time on.
-    #[cfg(test)]
-    pub fn open_when_rung(&self, gate: Arc<Gate>) {
-        *self.wake.opens.lock() = Some(gate);
-    }
-
-    /// Have decoding each of the picture's packets take `each` at least,
-    /// for tests.
-    #[cfg(test)]
-    pub fn slow_decoding(&self, each: Duration) {
-        *self.slowed.lock() = each;
-    }
-
-    /// How long decoding each of the picture's packets takes at least.
-    #[cfg(test)]
-    pub(super) fn slowed(&self) -> Duration {
-        *self.slowed.lock()
-    }
-
-    /// Take `took` of its time, as a test slowed this thread by: the
-    /// system's, or as the test moves its time on, which it can once this
-    /// thread is taking it (`taking`).
-    #[cfg(test)]
-    pub(super) fn take(&self, took: Duration) {
-        if took.is_zero() {
-            return;
-        }
-        let until = self.time().now() + took;
-        self.taking.lock().push(until);
-        crate::testing::changed();
-        self.time().sleep_until(until);
-        let mut taking = self.taking.lock();
-        if let Some(at) = taking.iter().position(|taken| *taken == until) {
-            taking.swap_remove(at);
-        }
-        drop(taking);
-        crate::testing::changed();
-    }
-
-    /// Whether a thread of its takes the time a test slowed it by now, and
-    /// each that does goes on only once its time moves on: none's time
-    /// has come, to wake to.
-    #[cfg(test)]
-    pub fn taking(&self) -> bool {
-        let now = self.time().now();
-        let taking = self.taking.lock();
-        !taking.is_empty() && taking.iter().all(|until| *until > now)
-    }
-
-    /// How many of its threads take the time a test slowed them by now,
-    /// their time come or not.
-    #[cfg(test)]
-    pub fn takers(&self) -> usize {
-        self.taking.lock().len()
-    }
-
-    /// Have making each of its pictures take `each` at least, for tests.
-    #[cfg(test)]
-    pub fn slow_converting(&self, each: Duration) {
-        self.converting.lock().slowed = each;
-    }
-
-    /// How long making each of its pictures takes at least.
-    #[cfg(test)]
-    pub(super) fn slowed_converting(&self) -> Duration {
-        self.converting.lock().slowed
-    }
-
-    /// Have converting its frames on the GPU fail, for tests.
-    #[cfg(all(test, target_os = "macos"))]
-    pub fn fail_converting(&self) {
-        self.converting.lock().fails = true;
-    }
-
-    /// Whether converting its frames on the GPU fails.
-    #[cfg(all(test, target_os = "macos"))]
-    pub(super) fn fails_converting(&self) -> bool {
-        self.converting.lock().fails
-    }
-
-    /// Have making its pictures apart panic, for tests.
-    #[cfg(test)]
-    pub fn panic_converting(&self) {
-        self.converting.lock().panics = true;
-    }
-
-    /// Have picking the subtitles it opens with take `by` at least, once
-    /// it's found they aren't chosen, for tests.
-    #[cfg(test)]
-    pub fn slow_picking(&self, by: Duration) {
-        *self.picking.lock() = by;
-    }
-
-    /// How long picking the subtitles it opens with takes at least.
-    #[cfg(test)]
-    pub(super) fn slowed_picking(&self) -> Duration {
-        *self.picking.lock()
-    }
-
-    /// Whether making its pictures apart panics.
-    #[cfg(test)]
-    pub(super) fn panics_converting(&self) -> bool {
-        self.converting.lock().panics
-    }
-
-    /// Count a picture made apart, for tests.
-    #[cfg(test)]
-    pub(super) fn made_apart_one(&self) {
-        self.converting.lock().made += 1;
-    }
-
-    /// How many of its pictures were made apart.
-    #[cfg(test)]
-    pub fn made_apart(&self) -> usize {
-        self.converting.lock().made
-    }
-
-    /// Have decoding a packet on its second decoder panic, for tests.
-    #[cfg(all(test, target_os = "macos"))]
-    pub fn panic_twin(&self) {
-        self.twinning.lock().panics = true;
-    }
-
-    /// Whether decoding a packet on its second decoder panics.
-    #[cfg(test)]
-    pub(super) fn panics_twin(&self) -> bool {
-        self.twinning.lock().panics
-    }
-
-    /// Count a frame out of its second decoder, for tests.
-    #[cfg(test)]
-    pub(super) fn decoded_twinned_one(&self) {
-        self.twinning.lock().decoded += 1;
-    }
-
-    /// How many frames came out of its second decoder.
-    #[cfg(test)]
-    pub fn decoded_twinned(&self) -> usize {
-        self.twinning.lock().decoded
-    }
-
-    /// Count a frame queued following another player, for benchmarks.
-    #[cfg(test)]
-    pub(super) fn followed_one(&self) {
-        self.followed.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// How many frames it queued following another player of the file.
-    #[cfg(test)]
-    pub fn followed(&self) -> u64 {
-        self.followed.load(Ordering::Relaxed)
     }
 
     /// Note that a screen refresh its frames are drawn for shows `at`: how
@@ -613,10 +300,7 @@ impl Shared {
             }
             sorted.sort_by(f64::total_cmp);
             refreshes.middle = sorted.get(sorted.len() / 2).copied();
-            #[cfg(test)]
-            {
-                refreshes.middles += 1;
-            }
+            self.hooks().refresh_worked_out();
         }
         if refreshes.last.is_none_or(|last| at > last) {
             refreshes.last = Some(at);
@@ -628,12 +312,6 @@ impl Shared {
     /// it's known.
     pub fn refresh(&self) -> Option<f64> {
         self.refreshes.lock().middle
-    }
-
-    /// How many times how long a refresh lasts was worked out, for tests.
-    #[cfg(test)]
-    pub fn refreshes_worked_out(&self) -> usize {
-        self.refreshes.lock().middles
     }
 
     /// Whether the decode thread rests, its video decoder let go of till
@@ -655,21 +333,6 @@ impl Shared {
     /// again, paused.
     pub fn stay_awake(&self, awake: bool) {
         self.rest.lock().awake = awake;
-    }
-
-    /// Rest after `after` paused with nothing to do, letting go of the
-    /// frames kept after resting `pictures_after`, for tests.
-    #[cfg(test)]
-    pub fn rest_after(&self, after: Duration, pictures_after: Duration) {
-        let mut rest = self.rest.lock();
-        rest.after = after;
-        rest.pictures_after = pictures_after;
-    }
-
-    /// Let waking it take `most` at most, for tests.
-    #[cfg(test)]
-    pub fn wake_within(&self, most: Duration) {
-        self.rest.lock().wake_most = most;
     }
 
     /// On the decode thread, once a round, at `now`: whether it rests from
@@ -747,13 +410,6 @@ impl Shared {
     /// decode thread joins its file's cache, nor once its player's gone.
     pub fn cache(&self) -> Option<Arc<FrameCache>> {
         self.place.cache()
-    }
-
-    /// The cache its decode thread joined, for tests that look in it once
-    /// it's decoded.
-    #[cfg(test)]
-    pub fn joined(&self) -> Arc<FrameCache> {
-        self.cache().expect("its file's cache joined")
     }
 
     /// Its place in its file's frame cache.
@@ -869,8 +525,7 @@ impl Shared {
     pub(super) fn settle_subtitles(&self) {
         self.subtitles_settled.store(true, Ordering::Relaxed);
         // A test waiting for them looks again.
-        #[cfg(test)]
-        crate::testing::changed();
+        self.hooks().changed();
     }
 
     /// Whether the subtitles it opens with are picked.
@@ -1066,8 +721,7 @@ impl Shared {
             self.cover.lock().get_or_insert(cover);
         }
         self.cover_known.store(true, Ordering::Release);
-        #[cfg(test)]
-        crate::testing::changed();
+        self.hooks().changed();
     }
 
     /// The cover art, to let go of.
@@ -1088,13 +742,7 @@ impl Shared {
 
     /// Say every frame and sample for the seek `serial` has been queued.
     pub(super) fn set_eof(&self, serial: u64) {
-        #[cfg(test)]
-        {
-            let gate = self.all_queued.lock().clone();
-            if let Some(gate) = gate {
-                gate.pass();
-            }
-        }
+        self.hooks().all_queued();
         self.eof_serial.store(serial, Ordering::Release);
     }
 
@@ -1160,32 +808,14 @@ impl Shared {
     /// went away, or a seek waits.
     pub(super) fn interrupted(&self) -> bool {
         if self.stopped() {
-            #[cfg(test)]
-            self.stops_interrupting.fetch_add(1, Ordering::Relaxed);
+            self.hooks().stop_interrupts();
             return true;
         }
         let seek_waits = self.seek_waits.load(Ordering::Relaxed);
-        #[cfg(test)]
         if seek_waits {
-            self.seeks_interrupting.fetch_add(1, Ordering::Relaxed);
+            self.hooks().seek_interrupts();
         }
         seek_waits
-    }
-
-    /// How many times a read waiting on the network was told to give up
-    /// for a seek: for tests.
-    #[cfg(test)]
-    pub fn seeks_interrupting(&self) -> usize {
-        self.seeks_interrupting.load(Ordering::Relaxed)
-    }
-
-    /// How many times a read waiting on the network was told to give up
-    /// as the player went away, when asked: for a test, which asks once
-    /// the player's gone.
-    #[cfg(test)]
-    pub fn stops_interrupting(&self) -> impl Fn() -> usize + use<> {
-        let stops = self.stops_interrupting.clone();
-        move || stops.load(Ordering::Relaxed)
     }
 
     /// Note a seek waiting for the demux thread, or taken.
@@ -1229,64 +859,10 @@ impl Shared {
         self.wake.wait(timeout);
     }
 
-    /// How many times the decode thread waited, for tests to tell it
-    /// sleeps.
-    #[cfg(test)]
-    pub fn waits(&self) -> u64 {
-        self.wake.waits()
-    }
-
-    /// Ring the decode thread to look again at all it has to do, for a
-    /// test that changed what it goes by: whether it has. It has once it
-    /// starts a wait after the one the ring ends, the wait it's in or, if
-    /// it's looking now, its next.
-    #[cfg(test)]
-    pub fn ring_to_look_again(&self) -> impl Fn() -> bool + '_ {
-        let ended = self.wake.ended();
-        self.ring();
-        move || self.wake.waits() >= ended + 2
-    }
-
-    /// Whether the decode thread was woken since this, or its wait, last
-    /// looked: for tests.
-    #[cfg(test)]
-    pub fn rang(&self) -> bool {
-        self.wake.rang()
-    }
-
-    /// Queue `frames` for the seek it's at, after those queued for it, as
-    /// the decode thread does: for tests.
-    #[cfg(test)]
-    pub fn queue(&self, frames: impl IntoIterator<Item = VideoFrame>) {
-        let serial = self.serial();
-        let mut queue = self.video.lock();
-        if queue.serial != serial {
-            queue.serial = serial;
-            queue.frames.clear();
-        }
-        queue.frames.extend(
-            frames
-                .into_iter()
-                .map(|frame| VideoFrame { serial, ..frame }),
-        );
-    }
-
-    /// Say the seek it's at, a skip, landed at `time`: for tests.
-    #[cfg(test)]
-    pub fn land(&self, time: f64) {
-        self.set_landed(self.serial(), time);
-    }
-
-    /// Give the file `chapters` in place of its own, once it's known.
-    #[cfg(test)]
-    pub fn set_chapters(&self, chapters: Vec<crate::media::chapters::Chapter>) {
-        self.update_info(|info| info.chapters = chapters);
-    }
-
-    /// Have its video shown as having alpha, once its info's known.
-    #[cfg(all(test, target_os = "macos"))]
-    pub fn set_alpha(&self) {
-        self.update_info(|info| info.alpha = true);
+    /// What a test steers and counts in its decoding: nothing, but in a
+    /// test.
+    pub(super) fn hooks(&self) -> &Hooked {
+        &self.wake.hooks
     }
 }
 
@@ -1310,6 +886,10 @@ fn pick_slot(kind: TrackKind) -> usize {
         TrackKind::Subtitle => 2,
     }
 }
+
+#[cfg(test)]
+#[path = "tests/shared_hooks.rs"]
+pub(super) mod hooks;
 
 #[cfg(test)]
 #[path = "tests/shared.rs"]

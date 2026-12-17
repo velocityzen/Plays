@@ -1,5 +1,6 @@
 #[cfg(test)]
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
+use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -21,7 +22,6 @@ pub enum Time {
 /// A thread that waits for a time to come, for as long as the system's
 /// clock takes to get there: woken as a stepped time steps, to look
 /// again.
-#[cfg(test)]
 pub trait Wake: Send + Sync {
     fn wake(&self);
 }
@@ -95,11 +95,12 @@ impl Time {
 
     /// Wake `waiting` each time a test moves it on, while it's kept. The
     /// system's clock moves on by itself.
-    #[cfg(test)]
     pub fn wakes(&self, waiting: Weak<dyn Wake>) {
         match self {
-            Self::System => {}
+            Self::System => drop(waiting),
+            #[cfg(test)]
             Self::Executor(_) => EXECUTOR_WAITING.lock().push(waiting),
+            #[cfg(test)]
             Self::Stepped(stepped) => stepped.waiting.lock().push(waiting),
         }
     }

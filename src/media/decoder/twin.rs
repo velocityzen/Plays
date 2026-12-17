@@ -19,6 +19,7 @@ use ffmpeg_next as ffmpeg;
 
 use super::pool;
 use crate::media::decoder::Shared;
+use crate::media::decoder::hooks::Hooks as _;
 use crate::media::details::sample_bits;
 
 /// The second decoder, on its thread, stopped once this is let go of.
@@ -113,8 +114,7 @@ struct Player {
 impl Told for Player {
     fn ring(&self) {
         self.shared.ring();
-        #[cfg(test)]
-        crate::testing::changed();
+        self.shared.hooks().changed();
     }
 
     /// The block says it can't play rather than waiting for ever, unless
@@ -128,15 +128,12 @@ impl Told for Player {
         self.shared.fail(failed);
     }
 
-    #[cfg(test)]
     fn packet(&self) {
-        self.shared.take(self.shared.slowed());
-        assert!(!self.shared.panics_twin(), "panicking for a test");
+        self.shared.hooks().twin_decoding(self.shared.time());
     }
 
-    #[cfg(test)]
     fn frame(&self) {
-        self.shared.decoded_twinned_one();
+        self.shared.hooks().twin_decoded();
     }
 }
 

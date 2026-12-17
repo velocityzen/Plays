@@ -7,6 +7,7 @@ use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 
 use super::{Session, output_size};
+use crate::media::decoder::hooks::Hooks as _;
 use crate::media::picture::Frame;
 use crate::media::raw::ForGpu;
 use crate::media::{dovi, hdr, videotoolbox};
@@ -64,12 +65,10 @@ impl Frames {
             .as_mut()
             .ok()?;
         converter.set_kept(self.kept);
-        let converted = converter.convert(frame, width, height);
-        #[cfg(test)]
-        let converted = converted.and_then(|surface| match session.shared.fails_converting() {
-            true => Err(anyhow::anyhow!("failing for a test")),
-            false => Ok(surface),
-        });
+        let converted = session
+            .shared
+            .hooks()
+            .converted(converter.convert(frame, width, height));
         match converted {
             Ok(surface) => Some(surface),
             Err(err) => {

@@ -19,6 +19,7 @@ use gpui::RenderImage;
 
 use super::convert::{Scaler, convert, output_size, set_aspect, set_colors};
 use super::demux::packet_time;
+use super::hooks::Hooks as _;
 use super::pool;
 use super::{Session, Shared, StreamInfo, VideoFrame, codec_name};
 use crate::media::clock::{Clock, Time};
@@ -731,8 +732,7 @@ impl VideoDecoder {
             return false;
         }
         self.note_playing(session);
-        #[cfg(test)]
-        let slowed = session.shared.slowed();
+        let slowed = session.shared.hooks().decoding_takes();
         // Its enhancement layer first, for its frames to be there.
         if let Some(layers) = &mut self.layers
             && layers.stream.is_none()
@@ -740,8 +740,7 @@ impl VideoDecoder {
             layers.decode(packet);
         }
         if self.leads(packet) {
-            #[cfg(test)]
-            session.shared.take(slowed);
+            session.shared.hooks().take(session.shared.time(), slowed);
             self.release(session);
             return false;
         }
@@ -756,16 +755,12 @@ impl VideoDecoder {
         // A decode a test slowed costs what it was slowed by, however far
         // the test steps the player's time meanwhile: its frame comes out
         // as much later as the time it took.
-        #[cfg(test)]
-        let slowed_from = (!apart).then(|| {
+        let slowed_from = (!apart && !slowed.is_zero()).then(|| {
             let started = session.shared.time().cost_now();
-            session.shared.take(slowed);
+            session.shared.hooks().take(session.shared.time(), slowed);
+            self.decoding += slowed;
             started
         });
-        #[cfg(test)]
-        if slowed_from.is_some() {
-            self.decoding += slowed;
-        }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
         // Nor, played faster than real time, those due already, which
@@ -785,9 +780,7 @@ impl VideoDecoder {
             if self.in_flight.len() >= MOST_IN_FLIGHT {
                 self.in_flight.pop_front();
             }
-            let given = session.shared.time().cost_now();
-            #[cfg(test)]
-            let given = slowed_from.unwrap_or(given);
+            let given = slowed_from.unwrap_or_else(|| session.shared.time().cost_now());
             self.in_flight.push_back((time, given));
         }
         if apart {
@@ -803,8 +796,7 @@ impl VideoDecoder {
             Discard::Default
         });
         let started = session.shared.time().cost_now();
-        #[cfg(test)]
-        session.shared.held_decoding();
+        session.shared.hooks().decoding();
         self.decoder.send(packet);
         self.decoding += (session.shared.time().cost_now()).saturating_duration_since(started);
         self.drain(session);
@@ -1614,8 +1606,7 @@ impl Pictures {
         on_gpu: bool,
         session: &Session,
     ) -> Option<Picture> {
-        #[cfg(test)]
-        session.shared.take(session.shared.slowed_converting());
+        session.shared.hooks().converting(session.shared.time());
         let show = &mut self.show;
         if on_gpu
             && !ffmpeg_safe::has_alpha(frame)

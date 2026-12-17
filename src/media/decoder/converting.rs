@@ -11,6 +11,7 @@ use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
 use super::Pictures;
+use crate::media::decoder::hooks::Hooks as _;
 use crate::media::decoder::{Session, Shared, VideoFrame, guarded};
 use crate::media::frame_cache::{Decoded, FrameCache, Keeper, Made};
 use crate::media::picture::{self, Look, Picture};
@@ -285,8 +286,7 @@ fn make(pictures: &mut Pictures, job: Job, shared: &Arc<Shared>, name: &str) {
     if !shared.queues_for(job.serial) {
         return;
     }
-    #[cfg(test)]
-    assert!(!shared.panics_converting(), "panicking for a test");
+    shared.hooks().making_apart();
     let session = Session::apart(shared, name, job.serial);
     pictures.show.frames.set_kept(job.keep.is_some());
     let made = picture::looking(job.look, || {
@@ -300,8 +300,7 @@ fn make(pictures: &mut Pictures, job: Job, shared: &Arc<Shared>, name: &str) {
         // its pictures where they decode.
         keep.keep(job.pts, job.timestamp, &picture);
     }
-    #[cfg(test)]
-    shared.made_apart_one();
+    shared.hooks().made_apart();
     shared.push_frame(VideoFrame {
         pts: job.pts,
         timestamp: job.timestamp,

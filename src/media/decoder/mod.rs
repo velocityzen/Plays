@@ -31,6 +31,7 @@ mod decoders;
 mod demux;
 pub(super) mod fetch;
 mod hls;
+mod hooks;
 mod open;
 pub mod pool;
 mod prefetch;
@@ -65,6 +66,7 @@ pub use preview::{Preview, Previewed, Previewing, Thumbnail};
 pub use shared::{Shared, VideoFrame};
 pub(super) use video::{Threading, open_video, thread_count};
 
+use self::hooks::Hooks as _;
 use super::chapters::Chapter;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
@@ -1053,8 +1055,7 @@ fn follow(session: &Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool
     v.converted();
     let pts = found.pts;
     shared.push_frame(found.shown(session.serial));
-    #[cfg(test)]
-    shared.followed_one();
+    shared.hooks().followed();
     decoders.follow(demuxer, shared, pts);
     true
 }
@@ -1095,8 +1096,7 @@ fn follow_on(
             Followed::Frame(found) => {
                 decoders.followed(found.pts);
                 shared.push_frame(found.shown(session.serial));
-                #[cfg(test)]
-                shared.followed_one();
+                shared.hooks().followed();
                 return true;
             }
             Followed::Coming if after - now > follows.frame_duration => return false,

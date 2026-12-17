@@ -23,6 +23,7 @@ use super::decoders::Decoders;
 use super::demux::{
     Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
 };
+use super::hooks::Hooks as _;
 use super::video::VideoDecoder;
 use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, hls, timeshift};
 use crate::media::added::{Added, AddedKind};
@@ -206,8 +207,7 @@ impl Looking {
             .filter(|_| !shared.subtitles_picked())
             .and_then(|info| self.wanted.subtitle_track(&info.tracks, audio));
         if let Some(Showing { index, forced }) = showing {
-            #[cfg(test)]
-            shared.take(shared.slowed_picking());
+            shared.hooks().picking(shared.time());
             let index = Some(index);
             decoders.switch(TrackKind::Subtitle, index, 0, demuxer, shared, session);
             if forced {

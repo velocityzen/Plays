@@ -154,6 +154,7 @@ mod tests;
 | `tests/<file>_fuzz.rs` | `mod fuzz` | Hegel fuzzing |
 | `tests/<file>_hardware.rs` | `mod hardware` | Needing a GPU, a hardware encoder or Wayland |
 | `tests/<file>_samples.rs` | `mod samples` | Needing files in `ignore/` |
+| `tests/<file>_hooks.rs` | `mod hooks` | What tests slow, hold or count in it, behind hooks that do nothing outside tests |
 
 - Window tests are in `src/player_window/tests/`, a file per feature.
 - Hegel keeps failures in `.hegel/`, not committed: keep one with a unit
