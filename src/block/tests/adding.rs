@@ -27,7 +27,7 @@ fn opened(window: PlayerWindowHandle, path: PathBuf, cx: &mut VisualTestContext)
 
 /// The note `block` shows, if any.
 fn noted(block: &Entity<Block>, cx: &TestAppContext) -> Option<String> {
-    block.read_with(cx, |view, _| match &view.osd {
+    block.read_with(cx, |view, _| match view.osd() {
         Some((Osd::Text(text), _)) => Some(text.to_string()),
         _ => None,
     })

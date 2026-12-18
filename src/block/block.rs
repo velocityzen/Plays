@@ -8,14 +8,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task, WindowHandle};
 
-use self::osd::Osd;
 use self::playback::Playback;
 use super::around::{Around, Step};
 use super::console_window_view::ConsoleWindowView;
+use super::overlays::Overlays;
 use super::playlist::Playlist;
 use super::playlist_window_view::PlaylistWindowView;
 use crate::api::events::{self, cues};
@@ -166,10 +165,9 @@ pub struct Block {
     around: Around,
     /// Where the seek bar is dragged to, until it plays from there.
     scrub: Option<f64>,
-    /// The panels it shows over its video.
-    over_video: OverVideo,
-    /// A note on what a shortcut did, and when it was shown.
-    osd: Option<(Osd, Instant)>,
+    /// The panels it shows over its video, and the note on what a shortcut
+    /// did.
+    overlays: Overlays,
     /// The subtitles hidden with a shortcut, to show again.
     hidden_subtitles: Option<usize>,
     /// Its subtitles being fitted to its sound, stopped as it's let go.
@@ -380,8 +378,7 @@ impl Block {
             stem,
             around,
             scrub: None,
-            over_video: settings.over_video,
-            osd: None,
+            overlays: Overlays::new(settings.over_video),
             hidden_subtitles: None,
             syncing: None,
             picked,
@@ -608,7 +605,7 @@ impl Block {
         self.scrub = None;
         self.hidden_subtitles = None;
         self.syncing = None;
-        self.osd = None;
+        self.overlays.opened();
         self.around.opened();
         if let Some(device) = casting {
             self.cast_once_known(device, autoplay, cx);
@@ -797,7 +794,7 @@ impl Block {
             console: self.shows_console(),
             console_window: self.shows_console_window(),
             playlist_window: self.shows_playlist_window(),
-            over_video: self.over_video,
+            over_video: self.overlays.panels(),
         }
     }
 
@@ -898,12 +895,12 @@ impl Block {
 
     /// The panels it shows over its video.
     pub fn over_video(&self) -> OverVideo {
-        self.over_video
+        self.overlays.panels()
     }
 
     /// Show the panels `shown` has over its video, and hide the others.
     pub fn set_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
-        self.over_video = shown;
+        self.overlays.show_panels(shown);
         cx.notify();
     }
 

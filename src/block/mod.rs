@@ -21,6 +21,7 @@ mod drag_view;
 mod graveyard;
 mod header_view;
 mod osd_view;
+mod overlays;
 mod pip;
 mod playlist;
 mod playlist_selection;

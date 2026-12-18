@@ -72,23 +72,23 @@ fn a_note_goes_once_shown_as_long_as_it_lasts(cx: &mut gpui::TestAppContext) {
     let block = opened(window, "clip.mp4", &mut cx);
     let text = || Osd::Text("Volume: 50%".into());
     let rolled = || Osd::Reel(reel(3, 1, false));
-    let mut kept = |osd: Osd, after: Duration| {
-        block.update(&mut cx, |block, cx| block.osd = Some((osd, ui::now(cx))));
+    let mut kept = |rolls: bool, after: Duration| {
+        block.update(&mut cx, |block, cx| match rolls {
+            true => block.roll_reel(reel(3, 1, false), cx),
+            false => block.note("Volume: 50%", cx),
+        });
         cx.executor().advance_clock(after);
         block.update(&mut cx, |block, cx| {
             block.let_go_of_shown_note(ui::now(cx));
-            block.osd.is_some()
+            block.osd().is_some()
         })
     };
     let (moment, longer) = (Duration::from_millis(100), Duration::from_millis(300));
-    assert!(kept(text(), OSD_DURATION - moment), "text shown a moment");
-    assert!(!kept(text(), OSD_DURATION + moment), "then gone");
-    assert!(kept(rolled(), OSD_DURATION + longer), "a reel kept longer");
-    assert!(
-        kept(rolled(), REEL_DURATION - moment),
-        "as long as it lasts"
-    );
-    assert!(!kept(rolled(), REEL_DURATION + moment), "then gone");
+    assert!(kept(false, OSD_DURATION - moment), "text shown a moment");
+    assert!(!kept(false, OSD_DURATION + moment), "then gone");
+    assert!(kept(true, OSD_DURATION + longer), "a reel kept longer");
+    assert!(kept(true, REEL_DURATION - moment), "as long as it lasts");
+    assert!(!kept(true, REEL_DURATION + moment), "then gone");
     assert_eq!(text().lasts(), OSD_DURATION);
     assert_eq!(rolled().lasts(), REEL_DURATION);
 }
