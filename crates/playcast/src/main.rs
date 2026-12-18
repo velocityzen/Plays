@@ -29,9 +29,13 @@ use gpui::{Application, KeyBinding, Menu, MenuItem, actions};
 
 actions!(playcast, [Quit]);
 
+/// What it's called: its binary is named so, as macOS's menu bar names a
+/// program run outside an app bundle by its file's name.
+const NAME: &str = "PlayCast";
+
 /// What's logged where `RUST_LOG` doesn't say: PlayCast's and the AirPlay
 /// crate's info.
-const LOG: &str = "playcast=info,airplay=info";
+const LOG: &str = concat!(env!("CARGO_CRATE_NAME"), "=info,airplay=info");
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG)).init();
@@ -44,8 +48,8 @@ fn main() {
         };
         cx.bind_keys([KeyBinding::new(quit, Quit, None)]);
         cx.set_menus(vec![Menu {
-            name: "PlayCast".into(),
-            items: vec![MenuItem::action("Quit PlayCast", Quit)],
+            name: NAME.into(),
+            items: vec![MenuItem::action(format!("Quit {NAME}"), Quit)],
         }]);
         // It's the window: closed, it's gone.
         cx.on_window_closed(|cx| cx.quit()).detach();
@@ -53,3 +57,7 @@ fn main() {
         cx.activate(true);
     });
 }
+
+#[cfg(test)]
+#[path = "tests/main.rs"]
+mod tests;

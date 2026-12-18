@@ -9,6 +9,12 @@ publish = false
 [lints]
 workspace = true
 
+# Named as the menu bar shows it: macOS names a program run outside an app
+# bundle by its file's name.
+[[bin]]
+name = "PlayCast"
+path = "src/main.rs"
+
 [dependencies]
 # The AirPlay receiver it acts as, which tells it what senders do.
 airplay = { path = "../airplay", features = ["receiver"] }
