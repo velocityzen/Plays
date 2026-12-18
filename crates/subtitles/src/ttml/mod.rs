@@ -185,6 +185,21 @@ struct Frame {
     preserve: bool,
 }
 
+impl Frame {
+    /// When it shows, to the nanosecond. Its times add up as they're
+    /// read, in seconds, and what's compared and shown of them is
+    /// rounded, so that times written alike are alike, however they're
+    /// written: `9ms`, and `8ms` after `1ms`.
+    fn shown(&self) -> (f64, f64) {
+        (to_the_nanosecond(self.begin), to_the_nanosecond(self.end))
+    }
+}
+
+/// `seconds` to the nearest nanosecond.
+fn to_the_nanosecond(seconds: f64) -> f64 {
+    (seconds * 1e9).round() / 1e9
+}
+
 /// A paragraph read: when it shows, where, how its rows line up, and its
 /// runs of text.
 #[derive(Debug)]
@@ -319,11 +334,10 @@ impl Builder {
         if element == Element::Br {
             self.trim();
             if let Some(frame) = self.frames.last() {
-                let (style, begin, end) = (frame.style, frame.begin, frame.end);
-                let preserve = frame.preserve;
+                let (style, shown, preserve) = (frame.style, frame.shown(), frame.preserve);
                 let at = self.text.len();
                 self.text.push('\n');
-                self.run(at, &style, (begin, end), preserve);
+                self.run(at, &style, shown, preserve);
             }
         }
         self.open.push(element);
@@ -449,10 +463,11 @@ impl Builder {
         let (Some((first, _)), Some(frame)) = (self.paragraph.take(), self.frames.last()) else {
             return;
         };
-        if first < self.runs.len() && frame.begin < frame.end {
+        let (begin, end) = frame.shown();
+        if first < self.runs.len() && begin < end {
             self.paragraphs.push(Paragraph {
-                begin: frame.begin,
-                end: frame.end,
+                begin,
+                end,
                 region: frame.region,
                 align: frame.style.text_align,
                 runs: first..self.runs.len(),
@@ -469,10 +484,11 @@ impl Builder {
         let Some(frame) = self.frames.last() else {
             return;
         };
-        if frame.style.hidden == Some(true) || frame.begin >= frame.end {
+        let (begin, end) = frame.shown();
+        if frame.style.hidden == Some(true) || begin >= end {
             return;
         }
-        let (style, begin, end, preserve) = (frame.style, frame.begin, frame.end, frame.preserve);
+        let (style, preserve) = (frame.style, frame.preserve);
         let at = self.text.len();
         for c in text.chars() {
             match c {
