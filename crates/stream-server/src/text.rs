@@ -152,9 +152,11 @@ impl TextOverlay {
         layer.draw_text(text, &self.coding);
     }
 
-    /// Have the cues read as far as `time`, waiting while there's
-    /// patience left, as the reading's clock has it.
+    /// Have the cues read as far as `time`, those starting at it too,
+    /// waiting while there's patience left, as the reading's clock has it.
+    /// Read to `time` alone, one more may start at it.
     fn read_to(&mut self, time: f64) {
+        let time = time.next_up();
         if self.read.to >= time {
             return;
         }
