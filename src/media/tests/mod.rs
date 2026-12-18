@@ -359,11 +359,11 @@ pub(super) fn caught_up(player: &mut Player, by: Duration) {
 }
 
 /// Tick `player` till its decoder can do nothing more till its time
-/// moves on: it takes the time a test slowed it by, or it has looked
-/// again at all it has to do and waits. `done` looks at it after each
-/// tick: whether it was done first.
+/// moves on (`idle`): it takes the time a test slowed it by, or it has
+/// looked again at all it has to do and waits. `done` looks at it after
+/// each tick: whether it was done first.
 pub(super) fn settled(player: &mut Player, done: &mut impl FnMut(&mut Player) -> bool) -> bool {
-    let from = player.decoder_waits();
+    let from = player.decoder_idle_waits();
     // Rung, it looks again, from the wait it's in, or after the look it
     // may be in now. Rung again once it waits after that, it looks once
     // more, where it would otherwise wait out a whole wait first.
@@ -375,16 +375,25 @@ pub(super) fn settled(player: &mut Player, done: &mut impl FnMut(&mut Player) ->
         if done(player) {
             return true;
         }
-        let waits = player.decoder_waits();
-        if waits > from && !rung {
+        if player.decoder_idle_waits() > from && !rung {
             player.shared().ring();
             rung = true;
         }
-        if player.shared().taking() || waits >= from + 2 || player.error().is_some() {
+        if idle(player, from) {
             return false;
         }
         crate::testing::changed_since(seen);
     }
+}
+
+/// Whether `player`'s decoder can do nothing more till its time moves
+/// on, rung to look again once it had waited for something to do `from`
+/// times: it takes the time a test slowed it by, or it failed, or it
+/// waited twice since, with no seek on its way. Its demux thread carrying
+/// a seek out is work under way, however long the machine takes: waits
+/// for it to land don't count.
+pub(super) fn idle(player: &Player, from: u64) -> bool {
+    player.shared().taking() || player.error().is_some() || player.decoder_idle_waits() >= from + 2
 }
 
 /// Tick `player` till its decoder has looked again at all it has to do,

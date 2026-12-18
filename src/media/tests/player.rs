@@ -12,8 +12,8 @@ use crate::media::audio::Mixer;
 use crate::media::decoder::{MediaInfo, Prefetch, Previewed};
 use crate::media::still::{self, Still};
 use crate::media::tests::{
-    caught_up, http, looked_again, made, play_until, settled, step, step_heard, stepped_options,
-    stream_media, subtitle_text,
+    caught_up, http, idle, looked_again, made, play_until, settled, step, step_heard,
+    stepped_options, stream_media, subtitle_text,
 };
 use crate::media::tracks::TrackKind;
 use crate::testing::{Gate, changed_since, changes, until};
@@ -3458,6 +3458,35 @@ fn a_drag_faster_than_frames_decode_shows_frames_on_its_way_each_where_it_was_th
     assert!(shown.is_sorted(), "{shown:?}");
     assert!(shown.len() >= 5, "only {shown:?} on its way");
     let_go_at(&mut player, &fixture, 145);
+}
+
+/// Its demux thread carrying out a seek is work under way, however long
+/// the machine takes: its decoder, waiting for the seek to land, isn't
+/// idle however often it waits, and a test's time doesn't move on for
+/// it. Once the seek lands, it decodes to the frame, and is. It seeks
+/// exactly: a scrub to a frame kept shows that frame with no seek.
+#[test]
+fn a_decoder_waiting_for_its_seek_to_land_is_not_idle() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // Held as a busy machine holds it.
+    let seek = Arc::new(Gate::working());
+    player.shared().hold_seeking(Arc::clone(&seek));
+    player.seek(mid(140));
+    seek.wait_reached(1);
+    assert!(player.shared().seek_on_its_way());
+    // Rung twice, it waits twice more for its seek.
+    let (from, waited) = (player.decoder_idle_waits(), player.decoder_waits());
+    for waits in [waited + 1, waited + 2] {
+        player.shared().ring();
+        until(|| player.decoder_waits() >= waits);
+    }
+    assert!(!idle(&player, from), "idle while its seek is on its way");
+    seek.open();
+    looked_again(&mut player);
+    assert!(!player.shared().seek_on_its_way());
+    assert_eq!(frame_number(&player), Some(140));
 }
 
 #[test]

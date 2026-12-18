@@ -48,9 +48,16 @@ impl Player {
         self.shared.is_resting()
     }
 
-    /// How many times the decode thread has waited for something to do.
+    /// How many times the decode thread has waited, for something to do
+    /// or for a seek to land.
     pub(in crate::media) fn decoder_waits(&self) -> u64 {
         self.shared.waits()
+    }
+
+    /// How many times the decode thread has waited for something to do,
+    /// with no seek on its way.
+    pub(in crate::media) fn decoder_idle_waits(&self) -> u64 {
+        self.shared.idle_waits()
     }
 
     /// Whether its decoder has queued what's due now, or it failed: the

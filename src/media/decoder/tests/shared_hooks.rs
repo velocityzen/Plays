@@ -31,6 +31,9 @@ pub(in crate::media::decoder) struct Hooked {
     waits: AtomicU64,
     /// How many of those waits have ended.
     ended: AtomicU64,
+    /// How many of those waits it started with no seek on its way: waits
+    /// for something to do, not for a seek to land.
+    idle_waits: AtomicU64,
     /// How long its last wait was to last at most, or none, till rung.
     most: Mutex<Option<Option<Duration>>>,
     /// What a test opens the next time the decode thread's doorbell rings.
@@ -66,6 +69,11 @@ pub(in crate::media::decoder) struct Hooked {
     refreshes: AtomicUsize,
     /// Its search for the files beside its file, while there's one.
     looking: Mutex<Option<Arc<Work>>>,
+    /// How many of its demux threads have a seek on its way.
+    seeks: AtomicUsize,
+    /// Where a test holds the next seek one of its demux threads carries
+    /// out.
+    seek_held: demux::hooks::SeekHeld,
 }
 
 /// A search for the files beside a file: done once it's let go of.
@@ -106,7 +114,15 @@ impl Hooks for Hooked {
     }
 
     fn fed<F: Feed>(&self, feed: F, name: &str) -> impl Feed + use<F> {
-        demux::hooks::fed(feed, name)
+        demux::hooks::fed(feed, name, Arc::clone(&self.seek_held))
+    }
+
+    fn seek_asked(&self) {
+        self.seeks.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn seek_over(&self) {
+        self.seeks.fetch_sub(1, Ordering::AcqRel);
     }
 
     fn known(&self, source: &Source) {
@@ -124,6 +140,10 @@ impl Hooks for Hooked {
     fn waiting(&self, most: Option<Duration>) {
         *self.most.lock() = Some(most);
         self.waits.fetch_add(1, Ordering::Relaxed);
+        // It asks its seeks itself, between its waits.
+        if self.seeks.load(Ordering::Acquire) == 0 {
+            self.idle_waits.fetch_add(1, Ordering::Relaxed);
+        }
         crate::testing::changed();
     }
 
@@ -275,6 +295,18 @@ impl Shared {
         self.hooks().take(self.time(), took);
     }
 
+    /// Hold the next seek one of its demux threads carries out at `gate`,
+    /// as a busy machine or a slow disk holds it.
+    pub fn hold_seeking(&self, gate: Arc<Gate>) {
+        *self.hooks().seek_held.lock() = Some(gate);
+    }
+
+    /// Whether one of its demux threads has a seek on its way: asked of
+    /// it, and not landed yet.
+    pub fn seek_on_its_way(&self) -> bool {
+        self.hooks().seeks.load(Ordering::Acquire) > 0
+    }
+
     /// Whether its search for the files beside its file is done, or a
     /// test holds it at a gate for now, if it looked for them: nothing
     /// for the test's time to wait for.
@@ -381,6 +413,12 @@ impl Shared {
     /// How many times the decode thread waited, to tell it sleeps.
     pub fn waits(&self) -> u64 {
         self.hooks().waits.load(Ordering::Relaxed)
+    }
+
+    /// How many times the decode thread waited for something to do, with
+    /// no seek on its way.
+    pub fn idle_waits(&self) -> u64 {
+        self.hooks().idle_waits.load(Ordering::Relaxed)
     }
 
     /// How long the decode thread's last wait was to last at most, or

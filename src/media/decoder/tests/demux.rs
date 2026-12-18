@@ -1,4 +1,4 @@
-use super::hooks::{SEEKS_FAIL, Seeks};
+use super::hooks::{SEEKS_FAIL, SeekHeld, Seeks};
 use super::*;
 use crate::media::player::Player;
 use crate::media::source::Source;
@@ -420,6 +420,7 @@ fn landed_in(
         feed: Reads(reads.into_iter().map(Ok).collect()),
         ok: ok.iter().copied().collect(),
         then: false,
+        held: SeekHeld::default(),
     };
     let seek = Seek {
         target: (seconds * AV_TIME_BASE) as i64,
@@ -607,6 +608,7 @@ fn landed_on(
         },
         ok: ok.iter().copied().collect(),
         then: false,
+        held: SeekHeld::default(),
     };
     let seek = Seek {
         target: (seconds * AV_TIME_BASE) as i64,
@@ -1228,5 +1230,51 @@ fn where_a_track_ends_is_read_from_its_file() {
             "{name}: the sound ends at {}",
             ends[1]
         );
+    }
+}
+
+/// A seek is on its way from when the demuxer is asked it, asked again
+/// meanwhile or not, till its demux thread lands it, or fails to and lands
+/// it as the end. Once the demuxer stops, none is, landed or not, and one
+/// asked then is none.
+#[test]
+fn a_seek_is_on_its_way_till_it_lands_or_its_demuxer_stops() {
+    let seek = |serial| Seek {
+        target: 0,
+        serial,
+        mode: SeekMode::Exact,
+    };
+    for name in [String::from("test"), format!("{SEEKS_FAIL} test")] {
+        let demuxer = demuxer_of(Some(PacketQueue::new(0, 1.0 / 1000.0)), None);
+        let shared = Arc::clone(&demuxer.shared);
+        thread::scope(|scope| {
+            scope.spawn(|| demux(Reads(VecDeque::new()), &demuxer, &name));
+            read_all(&demuxer);
+            assert!(!shared.seek_on_its_way(), "{name}: none asked");
+            let held = Arc::new(crate::testing::Gate::default());
+            shared.hold_seeking(Arc::clone(&held));
+            demuxer.seek(seek(1));
+            assert!(shared.seek_on_its_way(), "{name}: asked");
+            held.wait_reached(1);
+            demuxer.seek(seek(2));
+            held.open();
+            until(|| !shared.seek_on_its_way());
+            assert_eq!(
+                demuxer.packets.lock().serial,
+                2,
+                "{name}: the last one landed"
+            );
+            // Stopped with one held on its way, and asked one after.
+            let held = Arc::new(crate::testing::Gate::default());
+            shared.hold_seeking(Arc::clone(&held));
+            demuxer.seek(seek(3));
+            held.wait_reached(1);
+            demuxer.stop();
+            assert!(!shared.seek_on_its_way(), "{name}: stopped");
+            held.open();
+        });
+        assert!(!shared.seek_on_its_way(), "{name}: landed once stopped");
+        demuxer.seek(seek(4));
+        assert!(!shared.seek_on_its_way(), "{name}: asked once stopped");
     }
 }

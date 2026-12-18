@@ -49,6 +49,13 @@ pub(super) trait Hooks {
         feed
     }
 
+    /// A demux thread is asked to seek, with no seek of its own on its
+    /// way.
+    fn seek_asked(&self) {}
+
+    /// A demux thread's seek is over: it landed, or it stopped first.
+    fn seek_over(&self) {}
+
     /// The decode thread knows what's in `source`, and has read none of
     /// its packets yet.
     fn known(&self, _source: &Source) {}

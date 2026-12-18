@@ -1,12 +1,19 @@
-//! How a test fails a player's demux thread, and the helpers tests queue
-//! packets and count them with.
+//! How a test fails or holds a player's demux thread, and the helpers
+//! tests queue packets and count them with.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use ffmpeg::Packet;
 use ffmpeg_next as ffmpeg;
+use parking_lot::Mutex;
 
 use super::{Feed, Landing, PacketQueue, Packets};
+use crate::testing::Gate;
+
+/// Where a test holds the next seek a demux thread carries out, if it
+/// does.
+pub(in crate::media::decoder) type SeekHeld = Arc<Mutex<Option<Arc<Gate>>>>;
 
 /// A file whose name starts so has its demux thread panic once it's open,
 /// as a bug would make it: the tests' only way to have one.
@@ -24,26 +31,34 @@ pub(in crate::media::decoder) fn demuxing(name: &str) {
     }
 }
 
-/// `feed`, its seeks failing if the file `name` is one whose seeks are to.
-pub(in crate::media::decoder) fn fed<F: Feed>(feed: F, name: &str) -> Seeks<F> {
+/// `feed`, its seeks failing if the file `name` is one whose seeks are to,
+/// and the next held where `held` says, as a test asks.
+pub(in crate::media::decoder) fn fed<F: Feed>(feed: F, name: &str, held: SeekHeld) -> Seeks<F> {
     Seeks {
         feed,
         ok: VecDeque::new(),
         then: !name.starts_with(SEEKS_FAIL),
+        held,
     }
 }
 
 /// `feed`, its seeks going as `ok` says, each in turn, then as `then`
-/// says: failing as FFmpeg's do in a file it can't seek in, if not.
+/// says: failing as FFmpeg's do in a file it can't seek in, if not. The
+/// next is held at the gate `held` holds, if it holds one.
 pub(in crate::media::decoder) struct Seeks<F> {
     pub(in crate::media::decoder) feed: F,
     pub(in crate::media::decoder) ok: VecDeque<bool>,
     pub(in crate::media::decoder) then: bool,
+    pub(in crate::media::decoder) held: SeekHeld,
 }
 
 impl<F> Seeks<F> {
-    /// Whether the next seek goes.
+    /// Whether the next seek goes, once a test lets it, if it holds it.
     fn goes(&mut self) -> Result<(), ffmpeg::Error> {
+        let held = self.held.lock().take();
+        if let Some(gate) = held {
+            gate.pass();
+        }
         if self.ok.pop_front().unwrap_or(self.then) {
             Ok(())
         } else {

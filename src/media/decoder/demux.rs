@@ -523,6 +523,9 @@ impl Demuxer {
 
     pub(super) fn seek(&self, seek: Seek) {
         let mut packets = self.packets.lock();
+        if packets.seek.is_none() && !packets.stopped {
+            self.shared.hooks().seek_asked();
+        }
         packets.clear();
         packets.scrubbing = seek.mode == SeekMode::Scrub;
         packets.seek = Some(seek);
@@ -546,7 +549,11 @@ impl Demuxer {
     }
 
     fn stop(&self) {
-        self.packets.lock().stopped = true;
+        let mut packets = self.packets.lock();
+        if packets.seek.is_some() && !packets.stopped {
+            self.shared.hooks().seek_over();
+        }
+        packets.stopped = true;
         self.wake.notify_one();
     }
 }
@@ -646,6 +653,9 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
             // A newer seek may have come in meanwhile; it runs next time round.
             if packets.seek == Some(seek) {
                 packets.seek = None;
+                if !packets.stopped {
+                    demuxer.shared.hooks().seek_over();
+                }
                 packets.serial = seek.serial;
                 packets.landed = Some(landing.keyframe);
                 for packet in landing.packets {
