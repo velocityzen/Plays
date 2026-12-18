@@ -1,4 +1,4 @@
-use super::hooks::{SEEKS_FAIL, SeekHeld, Seeks};
+use super::hooks::{ReadHeld, SEEKS_FAIL, SeekHeld, Seeks};
 use super::*;
 use crate::media::player::Player;
 use crate::media::source::Source;
@@ -421,6 +421,8 @@ fn landed_in(
         ok: ok.iter().copied().collect(),
         then: false,
         held: SeekHeld::default(),
+        read_held: ReadHeld::default(),
+        reads_left: None,
     };
     let seek = Seek {
         target: (seconds * AV_TIME_BASE) as i64,
@@ -609,6 +611,8 @@ fn landed_on(
         ok: ok.iter().copied().collect(),
         then: false,
         held: SeekHeld::default(),
+        read_held: ReadHeld::default(),
+        reads_left: None,
     };
     let seek = Seek {
         target: (seconds * AV_TIME_BASE) as i64,
@@ -1250,15 +1254,15 @@ fn a_seek_is_on_its_way_till_it_lands_or_its_demuxer_stops() {
         thread::scope(|scope| {
             scope.spawn(|| demux(Reads(VecDeque::new()), &demuxer, &name));
             read_all(&demuxer);
-            assert!(!shared.seek_on_its_way(), "{name}: none asked");
+            assert!(!demuxer.seeking(), "{name}: none asked");
             let held = Arc::new(crate::testing::Gate::default());
             shared.hold_seeking(Arc::clone(&held));
             demuxer.seek(seek(1));
-            assert!(shared.seek_on_its_way(), "{name}: asked");
+            assert!(demuxer.seeking(), "{name}: asked");
             held.wait_reached(1);
             demuxer.seek(seek(2));
             held.open();
-            until(|| !shared.seek_on_its_way());
+            until(|| !demuxer.seeking());
             assert_eq!(
                 demuxer.packets.lock().serial,
                 2,
@@ -1270,11 +1274,53 @@ fn a_seek_is_on_its_way_till_it_lands_or_its_demuxer_stops() {
             demuxer.seek(seek(3));
             held.wait_reached(1);
             demuxer.stop();
-            assert!(!shared.seek_on_its_way(), "{name}: stopped");
+            assert!(!demuxer.seeking(), "{name}: stopped");
             held.open();
         });
-        assert!(!shared.seek_on_its_way(), "{name}: landed once stopped");
+        assert!(!demuxer.seeking(), "{name}: landed once stopped");
         demuxer.seek(seek(4));
-        assert!(!shared.seek_on_its_way(), "{name}: asked once stopped");
+        assert!(!demuxer.seeking(), "{name}: asked once stopped");
     }
+}
+
+/// Its demux thread has work while a seek or a rewind is to be carried
+/// out, or, reading a file, while there's room to read more: none once
+/// it has read as far ahead as it may, or to the end, or once it stops.
+/// A network stream's reading isn't work, as it can wait on the network
+/// without end, but its seeks are.
+#[test]
+fn a_demux_thread_has_work_while_it_has_a_seek_or_room_to_read_a_file_on() {
+    let seek = Seek {
+        target: 0,
+        serial: 1,
+        mode: SeekMode::Exact,
+    };
+    let file = demuxer_of(Some(PacketQueue::new(0, 1.0 / 1000.0)), None);
+    assert!(file.has_work(), "nothing read");
+    // Two seconds of a picture: twice what a file is read ahead.
+    for frame in 0..50 {
+        file.packets.lock().read(packet(0, frame * 40, 40));
+    }
+    assert!(!file.has_work(), "read as far ahead as it may");
+    for _ in 0..30 {
+        assert!(matches!(file.pop(TrackKind::Video, 0), Next::Packet(_)));
+    }
+    assert!(file.has_work(), "room to read more");
+    file.packets.lock().eof = true;
+    assert!(!file.has_work(), "read to its end");
+    file.packets.lock().rewind = Some(0);
+    assert!(file.has_work(), "a rewind");
+    file.packets.lock().rewind = None;
+    file.packets.lock().seek = Some(seek);
+    assert!(file.has_work(), "a seek");
+    file.packets.lock().stopped = true;
+    assert!(!file.has_work(), "stopped");
+
+    let stream = Demuxer {
+        limits: STREAM_READ_AHEAD,
+        ..demuxer_of(Some(PacketQueue::new(0, 1.0 / 1000.0)), None)
+    };
+    assert!(!stream.has_work(), "a network stream read on");
+    stream.packets.lock().seek = Some(seek);
+    assert!(stream.has_work(), "a network stream's seek");
 }

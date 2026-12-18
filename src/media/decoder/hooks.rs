@@ -4,11 +4,12 @@
 //! a test's fields, and its hooks compile to nothing. A test's are in
 //! `tests/<file>_hooks.rs` beside the file that calls them.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(super) use crate::hooks::{Count, Counting, Unhooked, changed};
 
-use super::demux::Feed;
+use super::demux::{Demuxer, Feed};
 use super::prefetch::Around;
 use super::preview::Previewed;
 use crate::media::clock::Time;
@@ -49,12 +50,8 @@ pub(super) trait Hooks {
         feed
     }
 
-    /// A demux thread is asked to seek, with no seek of its own on its
-    /// way.
-    fn seek_asked(&self) {}
-
-    /// A demux thread's seek is over: it landed, or it stopped first.
-    fn seek_over(&self) {}
+    /// A demux thread is to start, to fill `demuxer`.
+    fn demux_starts(&self, _demuxer: &Arc<Demuxer>) {}
 
     /// The decode thread knows what's in `source`, and has read none of
     /// its packets yet.

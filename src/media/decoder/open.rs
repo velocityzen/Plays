@@ -581,6 +581,7 @@ pub(super) fn spawn_demux(
     name: String,
 ) -> Result<()> {
     let demuxer = demuxer.clone();
+    demuxer.shared.hooks().demux_starts(&demuxer);
     thread::Builder::new()
         .name(format!("demux {name}"))
         .spawn(move || {

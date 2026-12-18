@@ -3489,6 +3489,37 @@ fn a_decoder_waiting_for_its_seek_to_land_is_not_idle() {
     assert_eq!(frame_number(&player), Some(140));
 }
 
+/// Its demux thread reading its file on is work under way, however long
+/// the machine takes: its decoder, waiting for the packets to its seek's
+/// frame, isn't idle however often it waits, and a test's time doesn't
+/// move on for it. Once they're read, it decodes to the frame, and is.
+#[test]
+fn a_decoder_waiting_for_its_file_to_be_read_is_not_idle() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // Its one keyframe is at 0: it reads 141 packets of its picture to
+    // frame 140, a second ahead at a time. A read past where the seek
+    // lands held, as a slow disk holds it.
+    let read = Arc::new(Gate::working());
+    player.shared().hold_reading(30, Arc::clone(&read));
+    player.seek(mid(140));
+    read.wait_reached(1);
+    assert!(!player.shared().seek_on_its_way(), "landed");
+    assert!(player.shared().demuxing());
+    // Rung twice, it waits twice more for the packets.
+    let (from, waited) = (player.decoder_idle_waits(), player.decoder_waits());
+    for waits in [waited + 1, waited + 2] {
+        player.shared().ring();
+        until(|| player.decoder_waits() >= waits);
+    }
+    assert!(!idle(&player, from), "idle while its file is read");
+    read.open();
+    looked_again(&mut player);
+    assert!(!player.shared().demuxing());
+    assert_eq!(frame_number(&player), Some(140));
+}
+
 #[test]
 fn far_past_its_keyframe_a_scrub_shows_the_keyframe_while_its_frame_decodes() {
     let fixture = crate::testing::fixture("clip-one-key.mp4");

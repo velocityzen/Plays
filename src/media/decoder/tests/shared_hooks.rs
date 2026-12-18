@@ -3,15 +3,15 @@
 //! with.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
 use super::{Shared, VideoFrame};
 use crate::media::clock::Time;
-use crate::media::decoder::demux::{self, Feed};
+use crate::media::decoder::demux::{self, Demuxer, Feed};
 use crate::media::decoder::hooks::Hooks;
 use crate::media::frame_cache::FrameCache;
 use crate::media::source::Source;
@@ -31,8 +31,9 @@ pub(in crate::media::decoder) struct Hooked {
     waits: AtomicU64,
     /// How many of those waits have ended.
     ended: AtomicU64,
-    /// How many of those waits it started with no seek on its way: waits
-    /// for something to do, not for a seek to land.
+    /// How many of those waits it started with no work under way in its
+    /// demux threads: waits for something to do, not for a seek to land
+    /// or packets to be read.
     idle_waits: AtomicU64,
     /// How long its last wait was to last at most, or none, till rung.
     most: Mutex<Option<Option<Duration>>>,
@@ -69,11 +70,14 @@ pub(in crate::media::decoder) struct Hooked {
     refreshes: AtomicUsize,
     /// Its search for the files beside its file, while there's one.
     looking: Mutex<Option<Arc<Work>>>,
-    /// How many of its demux threads have a seek on its way.
-    seeks: AtomicUsize,
+    /// What its demux threads fill, while they're there.
+    demuxers: Mutex<Vec<Weak<Demuxer>>>,
     /// Where a test holds the next seek one of its demux threads carries
     /// out.
     seek_held: demux::hooks::SeekHeld,
+    /// Where a test holds a read one of its demux threads makes after its
+    /// next seek.
+    read_held: demux::hooks::ReadHeld,
 }
 
 /// A search for the files beside a file: done once it's let go of.
@@ -108,21 +112,32 @@ struct Converting {
     made: usize,
 }
 
+impl Hooked {
+    /// Whether one of its demux threads does as `does` says, of what it
+    /// fills.
+    fn works_on(&self, does: impl Fn(&Demuxer) -> bool) -> bool {
+        let demuxers = self.demuxers.lock();
+        demuxers
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|demuxer| does(&demuxer))
+    }
+}
+
 impl Hooks for Hooked {
     fn demuxing(&self, name: &str) {
         demux::hooks::demuxing(name);
     }
 
     fn fed<F: Feed>(&self, feed: F, name: &str) -> impl Feed + use<F> {
-        demux::hooks::fed(feed, name, Arc::clone(&self.seek_held))
+        let (seek, read) = (Arc::clone(&self.seek_held), Arc::clone(&self.read_held));
+        demux::hooks::fed(feed, name, seek, read)
     }
 
-    fn seek_asked(&self) {
-        self.seeks.fetch_add(1, Ordering::AcqRel);
-    }
-
-    fn seek_over(&self) {
-        self.seeks.fetch_sub(1, Ordering::AcqRel);
+    fn demux_starts(&self, demuxer: &Arc<Demuxer>) {
+        let mut demuxers = self.demuxers.lock();
+        demuxers.retain(|demuxer| demuxer.strong_count() > 0);
+        demuxers.push(Arc::downgrade(demuxer));
     }
 
     fn known(&self, source: &Source) {
@@ -140,8 +155,9 @@ impl Hooks for Hooked {
     fn waiting(&self, most: Option<Duration>) {
         *self.most.lock() = Some(most);
         self.waits.fetch_add(1, Ordering::Relaxed);
-        // It asks its seeks itself, between its waits.
-        if self.seeks.load(Ordering::Acquire) == 0 {
+        // It asks its seeks itself, and takes the packets read, between
+        // its waits: work it waits for is under way as it starts to wait.
+        if !self.works_on(Demuxer::has_work) {
             self.idle_waits.fetch_add(1, Ordering::Relaxed);
         }
         crate::testing::changed();
@@ -301,10 +317,22 @@ impl Shared {
         *self.hooks().seek_held.lock() = Some(gate);
     }
 
+    /// Hold the `nth` read, counted from 1, that one of its demux threads
+    /// makes after its next seek at `gate`, as a slow disk holds it.
+    pub fn hold_reading(&self, nth: usize, gate: Arc<Gate>) {
+        *self.hooks().read_held.lock() = Some((nth, gate));
+    }
+
     /// Whether one of its demux threads has a seek on its way: asked of
     /// it, and not landed yet.
     pub fn seek_on_its_way(&self) -> bool {
-        self.hooks().seeks.load(Ordering::Acquire) > 0
+        self.hooks().works_on(Demuxer::seeking)
+    }
+
+    /// Whether one of its demux threads has work under way: a seek, or
+    /// reading a file on (`Demuxer::has_work`).
+    pub fn demuxing(&self) -> bool {
+        self.hooks().works_on(Demuxer::has_work)
     }
 
     /// Whether its search for the files beside its file is done, or a
@@ -416,7 +444,7 @@ impl Shared {
     }
 
     /// How many times the decode thread waited for something to do, with
-    /// no seek on its way.
+    /// no work under way in its demux threads.
     pub fn idle_waits(&self) -> u64 {
         self.hooks().idle_waits.load(Ordering::Relaxed)
     }

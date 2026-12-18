@@ -389,9 +389,11 @@ pub(super) fn settled(player: &mut Player, done: &mut impl FnMut(&mut Player) ->
 /// Whether `player`'s decoder can do nothing more till its time moves
 /// on, rung to look again once it had waited for something to do `from`
 /// times: it takes the time a test slowed it by, or it failed, or it
-/// waited twice since, with no seek on its way. Its demux thread carrying
-/// a seek out is work under way, however long the machine takes: waits
-/// for it to land don't count.
+/// waited twice since, with no work under way in its demux threads. Its
+/// demux thread carrying a seek out, or reading a file on, is work under
+/// way, however long the machine takes: waits for it don't count. A
+/// network stream's reading isn't, as it can wait on the network without
+/// end.
 pub(super) fn idle(player: &Player, from: u64) -> bool {
     player.shared().taking() || player.error().is_some() || player.decoder_idle_waits() >= from + 2
 }
