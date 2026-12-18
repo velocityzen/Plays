@@ -633,3 +633,45 @@ fn the_graphs_and_the_version_playing_are_drawn(cx: &mut TestAppContext) {
     let second = cx.debug_bounds("version-1").unwrap();
     assert!(second.contains(&playing.center()) && !first.contains(&playing.center()));
 }
+
+/// The video's column fits in the window beside the left one, however
+/// large the picture it shows: the picture's fitted into it.
+#[gpui::test]
+fn the_video_fits_in_its_column(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    let screen = crate::screen::Screen::new(crate::buffer::Buffer::new());
+    let (width, height) = (1280, 720);
+    let picture = crate::decode::Picture {
+        time: 0.0,
+        version: None,
+        width,
+        height,
+        bgra: vec![0; (width * height * 4) as usize],
+        light: crate::picture::Light::Sdr,
+    };
+    assert!(crate::decode::Out::picture(&mut screen.out(0), picture));
+    window
+        .update(cx, |view, _, _| {
+            view.session.change(|session| {
+                session.playback = Some(two_versions(Instant::now()));
+                session.screen = Some(Shared(Arc::clone(&screen)));
+            });
+        })
+        .unwrap();
+    for _ in 0..2 {
+        window.update(cx, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+    }
+    assert!(
+        window
+            .update(cx, |view, _, _| view.video.picture())
+            .unwrap()
+            .is_some()
+    );
+    let video = cx.debug_bounds("video").unwrap();
+    assert_eq!(video.size.width, px(1100. - 380.), "{video:?}");
+    assert_eq!(video.right(), px(1100.));
+}

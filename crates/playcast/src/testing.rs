@@ -303,6 +303,7 @@ impl Cast {
                     duration: segment.duration,
                     init: init.clone(),
                     bytes: get(&self.client, &segment.url),
+                    last: media.ended && index + 1 == media.segments.len(),
                 });
             }
             start += segment.duration;

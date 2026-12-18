@@ -3,7 +3,10 @@
 //! where it can, as Plays decodes it, and made a picture; sound is
 //! resampled to the speaker's rate, in stereo. Each is placed where it
 //! plays: a segment's by where its playlist places it, so a move between
-//! versions keeps time, and a file's from its start.
+//! versions keeps time, and a file's from its start. Segments of a version
+//! that follow one another are decoded as one stream, as a device decodes
+//! them: what refers to the segment before decodes, and what the video
+//! holds back comes out with the next.
 //!
 //! A segment that doesn't decode is skipped, and listed.
 
@@ -98,6 +101,11 @@ const THREADS: usize = 4;
 /// one placed there with rounding.
 const EARLY: f64 = 1e-3;
 
+/// How much later than the earliest packet held one of another stream
+/// goes before the earliest is decoded anyway, its own stream holding
+/// none as late: one that pauses, or ended. In seconds.
+const SPREAD: f64 = 5.0;
+
 struct Video {
     index: usize,
     said: VideoStream,
@@ -129,6 +137,10 @@ pub struct Decoding {
     rate: u32,
     /// The version its decoders are for.
     version: Option<usize>,
+    /// What's added to its version's times to place them, as the segment
+    /// they started from was placed: none since a move between versions,
+    /// or a segment whose times don't follow on.
+    offset: Option<f64>,
     video: Option<Video>,
     audio: Option<Audio>,
     pictures: Pictures,
@@ -140,6 +152,7 @@ impl Decoding {
         Self {
             rate,
             version: None,
+            offset: None,
             video: None,
             audio: None,
             pictures: Pictures::default(),
@@ -169,6 +182,10 @@ impl Decoding {
     pub fn segment(&mut self, segment: &Segment, from: Option<f64>, out: &mut dyn Out) -> bool {
         let from = from.unwrap_or(f64::NEG_INFINITY);
         if self.version != Some(segment.version) {
+            // What the version before holds back comes out first.
+            if !self.drain(from, out, &mut false) {
+                return false;
+            }
             self.video = None;
             self.audio = None;
             self.version = Some(segment.version);
@@ -184,6 +201,22 @@ impl Decoding {
         self.video = None;
         self.audio = None;
         true
+    }
+
+    /// What the video holds back, out into `out` where the segments it's
+    /// of play; then it's emptied, to start afresh. Whether to go on.
+    fn drain(&mut self, from: f64, out: &mut dyn Out, gave: &mut bool) -> bool {
+        let Some(offset) = self.offset.take() else {
+            return true;
+        };
+        if let Some(video) = &mut self.video {
+            video.decoder.send_eof();
+        }
+        let went_on = self.pictures_out(offset, from, out, gave);
+        if let Some(video) = &mut self.video {
+            video.decoder.reset();
+        }
+        went_on
     }
 
     fn skip(&mut self, name: &str, why: String) {
@@ -207,22 +240,33 @@ impl Decoding {
             .map_err(|err| format!("it doesn't open: {err}"))?;
         self.open(&input, out)?;
         let packets: Vec<Packet> = input.packets().map(|(_, packet)| packet).collect();
-        let offset = segment.start - self.anchor(&packets).unwrap_or(0.0);
-        let mut gave = false;
-        for packet in &packets {
-            if !self.decode(packet, offset, from, out, &mut gave) {
-                return Ok(Went::Stopped);
+        let anchor = self.anchor(&packets).unwrap_or(0.0);
+        // Its times follow on from the segment before, within half its
+        // length of where its playlist places it: decoded on from that one,
+        // and placed as it was. Else it starts afresh, where it's placed.
+        let offset = match self.offset {
+            Some(offset) if (anchor + offset - segment.start).abs() <= segment.duration / 2.0 => {
+                offset
             }
+            _ => {
+                if !self.drain(from, out, &mut false) {
+                    return Ok(Went::Stopped);
+                }
+                segment.start - anchor
+            }
+        };
+        self.offset = Some(offset);
+        let mut in_time = InTime::new(self);
+        for packet in packets {
+            in_time.put(packet);
         }
-        // The pictures the video holds back come out at its end.
-        if let Some(video) = &mut self.video {
-            video.decoder.send_eof();
-        }
-        if !self.pictures_out(offset, from, out, &mut gave) {
+        let mut gave = false;
+        if !self.decode_in_time(&mut in_time, true, offset, from, out, &mut gave) {
             return Ok(Went::Stopped);
         }
-        if let Some(video) = &mut self.video {
-            video.decoder.reset();
+        // None follows the last: what the video holds back comes out.
+        if segment.last && !self.drain(from, out, &mut gave) {
+            return Ok(Went::Stopped);
         }
         Ok(Went::On(gave))
     }
@@ -262,15 +306,16 @@ impl Decoding {
         }
     }
 
-    /// Where the first of `packets` plays in its stream, in seconds: the
-    /// video's, else the sound's.
+    /// Where `packets` start in their stream, in seconds: where the video's
+    /// first plays, as it's decoded first, the keyframe the segment starts
+    /// at, though pictures after it may play before it, as an open GOP's
+    /// do. Else where the sound's first plays.
     fn anchor(&self, packets: &[Packet]) -> Option<f64> {
         let first = |index: usize, time_base: f64| {
             packets
                 .iter()
                 .filter(|packet| packet.stream() == index)
-                .filter_map(|packet| packet.pts().or(packet.dts()))
-                .min()
+                .find_map(|packet| packet.pts().or(packet.dts()))
                 .map(|pts| pts as f64 * time_base)
         };
         let video = self
@@ -282,6 +327,25 @@ impl Decoding {
                 .as_ref()
                 .and_then(|audio| first(audio.index, audio.time_base))
         })
+    }
+
+    /// Decode what `in_time` gives, in the order it plays: all it holds,
+    /// once `all` is read. Whether to go on.
+    fn decode_in_time(
+        &mut self,
+        in_time: &mut InTime,
+        all: bool,
+        offset: f64,
+        from: f64,
+        out: &mut dyn Out,
+        gave: &mut bool,
+    ) -> bool {
+        while let Some(packet) = in_time.next(all) {
+            if !self.decode(&packet, offset, from, out, gave) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Decode `packet`, placed `offset` on, into `out`, from `from` on.
@@ -392,15 +456,15 @@ impl Decoding {
     ) -> Result<bool, String> {
         self.open(input, out)?;
         let offset = -self.start(input);
+        let mut in_time = InTime::new(self);
         let mut gave = false;
-        let mut stopped = false;
         for (_, packet) in input.packets() {
-            if !self.decode(&packet, offset, from, out, &mut gave) {
-                stopped = true;
-                break;
+            in_time.put(packet);
+            if !self.decode_in_time(&mut in_time, false, offset, from, out, &mut gave) {
+                return Ok(false);
             }
         }
-        if stopped {
+        if !self.decode_in_time(&mut in_time, true, offset, from, out, &mut gave) {
             return Ok(false);
         }
         if let Some(video) = &mut self.video {
@@ -433,6 +497,79 @@ impl Decoding {
     /// Where `input`, a file, is to be sought to for `to`, in its own time.
     pub fn file_time(&self, input: &Input, to: f64) -> f64 {
         to + self.start(input)
+    }
+}
+
+/// The packets of the streams decoded, given in the order they play, by
+/// when each decodes, as a device buffers each stream apart and decodes it
+/// as it plays: what's read can hold one stream ahead of another, as Plays'
+/// segments hold their video a second ahead of its sound. Decoded in the
+/// order read, the pictures held would wait for the sound to be shown, and
+/// the sound for the pictures to be decoded.
+struct InTime {
+    streams: Vec<Held>,
+}
+
+/// A stream's packets held.
+struct Held {
+    index: usize,
+    time_base: f64,
+    /// When the last put in decodes: a packet that says none decodes then.
+    last: f64,
+    packets: VecDeque<(f64, Packet)>,
+}
+
+impl InTime {
+    /// For the streams `decoding` decodes.
+    fn new(decoding: &Decoding) -> Self {
+        let video = (decoding.video.as_ref()).map(|video| (video.index, video.time_base));
+        let audio = (decoding.audio.as_ref()).map(|audio| (audio.index, audio.time_base));
+        let streams = video
+            .into_iter()
+            .chain(audio)
+            .map(|(index, time_base)| Held {
+                index,
+                time_base,
+                last: f64::NEG_INFINITY,
+                packets: VecDeque::new(),
+            })
+            .collect();
+        Self { streams }
+    }
+
+    /// Hold `packet`, if it's of a stream decoded.
+    fn put(&mut self, packet: Packet) {
+        let Some(held) = (self.streams.iter_mut()).find(|held| held.index == packet.stream())
+        else {
+            return;
+        };
+        if let Some(time) = packet.dts().or(packet.pts()) {
+            held.last = time as f64 * held.time_base;
+        }
+        held.packets.push_back((held.last, packet));
+    }
+
+    /// The earliest packet held, once none read later can be earlier: each
+    /// stream holds one as late, or one more than `SPREAD` later. Any, once
+    /// `all` is read.
+    fn next(&mut self, all: bool) -> Option<Packet> {
+        let first = |held: &Held| held.packets.front().map(|(time, _)| *time);
+        let last = |held: &Held| held.packets.back().map(|(time, _)| *time);
+        let (earliest, at) = (self.streams.iter().enumerate())
+            .filter_map(|(at, held)| first(held).map(|time| (time, at)))
+            .min_by(|one, other| one.0.total_cmp(&other.0))?;
+        let latest = (self.streams.iter())
+            .filter_map(last)
+            .fold(earliest, f64::max);
+        let each = self.streams.iter().all(|held| !held.packets.is_empty());
+        if all || each || latest - earliest > SPREAD {
+            self.streams[at]
+                .packets
+                .pop_front()
+                .map(|(_, packet)| packet)
+        } else {
+            None
+        }
     }
 }
 

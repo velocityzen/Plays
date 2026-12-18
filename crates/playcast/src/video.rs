@@ -6,7 +6,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{Div, ObjectFit, ParentElement, Styled, StyledImage, Window, div, img, px};
+use gpui::{
+    Div, InteractiveElement, ObjectFit, ParentElement, Styled, StyledImage, Window, div, img, px,
+};
 
 use crate::picture::Light;
 use crate::screen::{Frame, Screen};
@@ -80,7 +82,14 @@ impl Video {
                 window.request_animation_frame();
             }
         }
-        let column = div().relative().flex_1().h_full().bg(gpui::black());
+        let column = div()
+            .debug_selector(|| "video".into())
+            .relative()
+            .flex_1()
+            // As wide as the window leaves it, not as its picture.
+            .min_w_0()
+            .h_full()
+            .bg(gpui::black());
         let picture = self.shown.as_ref().map(|shown| {
             img(Arc::clone(&shown.image))
                 .size_full()

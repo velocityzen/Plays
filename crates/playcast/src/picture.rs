@@ -94,7 +94,7 @@ impl Pictures {
         };
         let converter = match self.converter.take_if(|made| made.key == key) {
             Some(converter) => converter,
-            None => Converter::new(key)?,
+            None => Converter::new(key, scaling_flags(light))?,
         };
         let Converter {
             context,
@@ -148,9 +148,9 @@ impl Pictures {
 }
 
 impl Converter {
-    /// One for frames as `key` says: straight to BGRA for SDR, else to
-    /// 16-bit samples to tone map.
-    fn new(key: Key) -> Result<Self, String> {
+    /// One for frames as `key` says, scaled with `flags`: straight to BGRA
+    /// for SDR, else to 16-bit samples to tone map.
+    fn new(key: Key, flags: scaling::Flags) -> Result<Self, String> {
         let (format, mapper) = match key.light {
             Light::Sdr => (Pixel::BGRA, None),
             Light::Hdr(transfer) => (Pixel::RGB48LE, Some(hdr::ToneMapper::new(transfer))),
@@ -166,7 +166,7 @@ impl Converter {
             format,
             key.output.0,
             key.output.1,
-            scaling::Flags::BILINEAR | scaling::Flags::FULL_CHR_H_INT,
+            flags,
         )
         .map_err(|err| format!("a converter for {:?}: {err}", key.format))?;
         // Dolby Vision's samples aren't YCbCr: they're only scaled.
@@ -179,6 +179,17 @@ impl Converter {
             output: frame::Video::empty(),
             mapper,
         })
+    }
+}
+
+/// How a converter scales and converts to `light`'s: bilinear, working out
+/// each pixel's chroma in full for SDR's BGRA, which samples deeper than 8
+/// bits otherwise make a percent or two too dark. Not for 16-bit samples:
+/// at a frame's own size, swscale gets their colors wrong that way.
+fn scaling_flags(light: Light) -> scaling::Flags {
+    match light {
+        Light::Sdr => scaling::Flags::BILINEAR | scaling::Flags::FULL_CHR_H_INT,
+        Light::Hdr(_) | Light::DolbyVision => scaling::Flags::BILINEAR,
     }
 }
 

@@ -57,6 +57,36 @@ fn sdr_is_converted_as_it_is() {
     }
 }
 
+/// SDR of 10-bit samples is as bright as of 8-bit ones.
+#[test]
+fn sdr_deeper_than_8_bits_is_as_bright() {
+    for (luma, chroma) in [(200, 128), (120, 90)] {
+        let made = |format, scale: u16| {
+            let mut frame = frame(format, 1280, 720, 0);
+            for index in 0..frame.planes() {
+                let value = if index == 0 { luma } else { chroma } * scale;
+                let (data, _) = ffmpeg_safe::plane_mut(&mut frame, index).unwrap();
+                match scale {
+                    1 => data.fill(value as u8),
+                    _ => data
+                        .as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .for_each(|sample| *sample = value.to_le_bytes()),
+                }
+            }
+            frame.set_color_range(color::Range::MPEG);
+            frame.set_color_space(color::Space::BT709);
+            let made = Pictures::default().make(&frame).unwrap();
+            assert_eq!(made.light, Light::Sdr);
+            width_and_colors(&made).1
+        };
+        let (eight, ten) = (made(Pixel::YUV420P, 1), made(Pixel::YUV420P10LE, 4));
+        let near = eight.iter().zip(ten).all(|(a, b)| (a - b).abs() < 1.0);
+        assert!(near, "{luma}: {ten:?}, not {eight:?}");
+    }
+}
+
 /// HDR10 and HLG are fitted to SDR: PQ's mid grey is darker than SDR's
 /// white, but not black.
 #[test]
@@ -145,4 +175,74 @@ fn dolby_vision_8_shows_as_its_hdr10() {
     assert_eq!(made.light, Light::Hdr(hdr::Transfer::Pq));
     // 3840x2014, a third of it, made even.
     assert_eq!((made.width, made.height), (1280, 670));
+}
+
+/// A `width` x `height` HLG frame of `format`, its colors changing across
+/// it: as a GPU (P010) or software (planar) decoder gives 10-bit samples.
+fn across(format: Pixel, width: u32, height: u32) -> frame::Video {
+    let shift = if format == Pixel::P010LE { 6 } else { 0 };
+    // Luma, blue and red at `x` of `width`.
+    let at = |x: usize, which: usize| {
+        let share = (x * 600 / width as usize) as u16;
+        [300 + share, 200 + share, 800 - share][which]
+    };
+    let mut frame = frame::Video::new(format, width, height);
+    let planes = frame.planes();
+    for index in 0..planes {
+        let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, index).unwrap();
+        for row in data.chunks_mut(stride) {
+            for (sample_at, sample) in row.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let value = match (index, planes) {
+                    (0, _) => at(sample_at, 0),
+                    // P010's second plane has both, blue first.
+                    (1, 2) => at(sample_at / 2 * 2, 1 + sample_at % 2),
+                    (1, _) => at(sample_at * 2, 1),
+                    _ => at(sample_at * 2, 2),
+                };
+                *sample = (value << shift).to_le_bytes();
+            }
+        }
+    }
+    frame.set_color_transfer_characteristic(color::TransferCharacteristic::ARIB_STD_B67);
+    frame.set_color_space(color::Space::BT2020NCL);
+    frame.set_color_range(color::Range::MPEG);
+    frame
+}
+
+/// Its width, and its blue, green and red on average.
+fn width_and_colors(made: &Made) -> (u32, [f64; 3]) {
+    let pixels = made.bgra.as_chunks::<4>().0;
+    let mut sums = [0.0; 3];
+    for pixel in pixels {
+        for (sum, sample) in sums.iter_mut().zip(pixel) {
+            *sum += f64::from(*sample);
+        }
+    }
+    (made.width, sums.map(|sum| sum / pixels.len() as f64))
+}
+
+/// HDR video small enough to show at its size has the colors it has scaled
+/// down, whether a GPU or software decoder decoded it.
+#[test]
+fn hdr_at_its_size_keeps_its_colors() {
+    for format in [Pixel::P010LE, Pixel::YUV420P10LE] {
+        let made = |width, height| {
+            let made = Pictures::default().make(&across(format, width, height));
+            width_and_colors(&made.unwrap())
+        };
+        let (scaled, expected) = made(1920, 1080);
+        assert_eq!(scaled, 1280);
+        for (width, height) in [(1280, 720), (960, 540)] {
+            let (kept, colors) = made(width, height);
+            assert_eq!(kept, width);
+            let near = colors
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 2.0);
+            assert!(
+                near,
+                "{format:?} {width}x{height}: {colors:?}, not {expected:?}"
+            );
+        }
+    }
 }

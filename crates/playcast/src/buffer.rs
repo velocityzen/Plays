@@ -18,6 +18,9 @@ pub struct Segment {
     pub duration: f64,
     pub init: Option<Arc<Vec<u8>>>,
     pub bytes: Vec<u8>,
+    /// The last of a stream that ended: what's decoded of it comes out at
+    /// its end, none following.
+    pub last: bool,
 }
 
 impl Segment {

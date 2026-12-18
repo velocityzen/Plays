@@ -1049,6 +1049,7 @@ impl Loader {
                 {
                     let start = playlist.start(index);
                     let duration = playlist.media.segments[index].duration;
+                    let last = playlist.media.ended && index + 1 == playlist.media.segments.len();
                     self.loaded.add(start, start + duration);
                     hls.next = sequence + 1;
                     self.buffer.put_segment(buffer::Segment {
@@ -1058,6 +1059,7 @@ impl Loader {
                         duration,
                         init: hls.inits.get(&version).cloned(),
                         bytes: kept,
+                        last,
                     });
                 }
                 Ok(())

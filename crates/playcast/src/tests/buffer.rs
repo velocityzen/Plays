@@ -12,6 +12,7 @@ fn segment(start: f64, duration: f64) -> Segment {
         duration,
         init: Some(Arc::new(b"init".to_vec())),
         bytes: b"media".to_vec(),
+        last: false,
     }
 }
 
