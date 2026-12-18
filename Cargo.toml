@@ -57,6 +57,7 @@ hdr = { path = "crates/hdr" }
 keychain = { path = "crates/keychain" }
 network = { path = "crates/network" }
 skipped = { path = "crates/skipped" }
+test-hooks = { path = "crates/test-hooks" }
 subtitles = { path = "crates/subtitles" }
 
 # Lints for Plays and every crate, each of which takes them with
@@ -120,6 +121,9 @@ serde_json = { workspace = true }
 stream-server = { path = "crates/stream-server" }
 # Subtitles' cues, ASS scripts, layout and drawing.
 subtitles = { workspace = true, features = ["gpui"] }
+# Where code tells a test what it does (`src/hooks.rs`), nothing outside
+# tests.
+test-hooks = { workspace = true }
 # Where people speak in a sound, which subtitles are fitted to.
 earshot = "2"
 unicode-segmentation = "1"
@@ -283,6 +287,8 @@ ffmpeg-link = { workspace = true }
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
 skipped = { workspace = true }
+# The hooks at work: a change said is heard, and a count counts.
+test-hooks = { workspace = true, features = ["testing"] }
 gpui = { workspace = true, features = ["test-support"] }
 # Their fake devices, for casting to them headless.
 dlna = { path = "crates/dlna", features = ["fake"] }

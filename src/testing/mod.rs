@@ -8,15 +8,14 @@
 //! (`changes`), with no deadline. Media is made with the `ffmpeg` tool
 //! (`ffmpeg`), as the stream server's tests make theirs.
 
-mod changes;
 mod keys;
 pub mod sources;
 mod tests;
 mod values;
 
-pub use changes::{
-    Count, Ending, Gate, HoldingBack, Work, changed, changed_since, changes, changes_here,
-    holds_back, until,
+pub use test_hooks::testing::{
+    Ending, Gate, HoldingBack, Work, changed, changed_since, changes, changes_here, holds_back,
+    until,
 };
 
 pub use keys::{lit, open_tabbed, ringed, tab_to};

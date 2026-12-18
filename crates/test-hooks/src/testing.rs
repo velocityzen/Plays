@@ -14,7 +14,7 @@ use std::thread;
 
 use parking_lot::{Condvar, Mutex};
 
-use crate::hooks::Counting;
+use crate::Counting;
 
 /// How many changes there have been, in all the tests running.
 static CHANGES: Mutex<u64> = Mutex::new(0);
@@ -261,3 +261,7 @@ impl Counting for Count {
         self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/testing.rs"]
+mod tests;

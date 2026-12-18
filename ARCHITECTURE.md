@@ -178,6 +178,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `completions` | Shell completion scripts |
 | `skipped` | Tests skipped for what a machine lacks |
 | `test-timers` | The timers left in test files, counted so that none is added |
+| `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work |
 | `screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:
