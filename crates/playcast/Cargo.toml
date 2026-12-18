@@ -12,12 +12,23 @@ workspace = true
 [dependencies]
 # The AirPlay receiver it acts as, which tells it what senders do.
 airplay = { path = "../airplay", features = ["receiver"] }
+# Its sound, played through the default output.
+cpal = "0.18"
+# Video decoded on the GPU where it can, as Plays decodes it.
+decoders = { workspace = true }
 # Where it keeps who it is and what it acts as.
 dirs = "5"
 env_logger = "0.11"
+# What it fetches, demuxed and decoded, with the workspace's FFmpeg.
+ffmpeg-next = { workspace = true }
+ffmpeg-safe = { workspace = true }
 # The receiver's threads nudge the window to draw what changed.
 futures = "0.3"
 gpui = { workspace = true }
+# HDR and Dolby Vision fitted to SDR, as Plays fits them.
+hdr = { workspace = true }
+# A picture's frame, as gpui draws it.
+image = { workspace = true }
 # This computer's addresses, which it shows.
 if-addrs = { workspace = true }
 log = { workspace = true }
@@ -27,12 +38,21 @@ network = { workspace = true, features = ["mdns"] }
 plist = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The subtitles' WebVTT, read.
+subtitles = { workspace = true }
 # Fetching what it plays over plain HTTP, as a device does.
 ureq = { version = "3", default-features = false }
 url = { workspace = true }
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }
 
 [dev-dependencies]
 # The window, headless.
 gpui = { workspace = true, features = ["test-support"] }
 # A clock the tests step.
 network = { workspace = true, features = ["mdns", "testing"] }
+# Tests that can't run here said: a file not in `ignore/`, or no encoder.
+skipped = { workspace = true }
+# Segments made as Plays casts them, from a file in `ignore/`.
+stream-server = { path = "../stream-server", features = ["testing"] }

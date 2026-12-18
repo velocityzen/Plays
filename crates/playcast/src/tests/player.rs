@@ -6,8 +6,9 @@ use url::Url;
 use super::*;
 use crate::fetch::Client;
 use crate::loader::{self, Playback};
+use crate::speaker::RATE;
 use crate::speed::Speed;
-use crate::testing::{Answer, Served};
+use crate::testing::{Answer, Cast, Served, ignored};
 
 /// A stream of 5 segments of 2 s, at `video.m3u8`.
 fn stream() -> Served {
@@ -40,7 +41,7 @@ fn start(
         clock.now(),
     );
     let (show, showing) = mpsc::channel();
-    let player = Player::start(loader, network, clock, move |playback| {
+    let player = Player::start(loader, network, clock, RATE, move |playback| {
         shown() && show.send(playback).is_ok()
     });
     (player, showing)
@@ -101,4 +102,43 @@ fn a_player_fetches_as_the_network_is_set() {
     assert!(first.loaded.all().is_empty());
     network.set_cut(false);
     until(&showing, |playback| playback.to_end).expect("all of it loaded");
+}
+
+/// What plays is decoded onto its screen, pictures and sound, from where
+/// it starts and from where a seek goes: segments as the stream server
+/// makes them, and a file fetched in ranges.
+#[test]
+fn what_plays_is_decoded_onto_its_screen() {
+    let Some(path) = ignored("embeddedmov_textexcerpt.mp4") else {
+        return;
+    };
+    // A frame of it, in seconds.
+    let frame = 1001.0 / 24000.0;
+    let cast = Cast::of(path.clone(), None);
+    let served = Served::start();
+    let film = Answer {
+        body: Arc::new(std::fs::read(&path).unwrap()),
+        ..Answer::media(0)
+    };
+    served.answer("film.mp4", film);
+    for url in [cast.url.clone(), served.url("film.mp4")] {
+        let network = Network::new(Speed::Unlimited);
+        let (player, showing) = start(url.clone(), &network, || true);
+        let screen = player.screen();
+        assert!(screen.wait_held(0), "{url}");
+        // How long it lasts, as its playlist or its decoder says.
+        let known = until(&showing, |playback| playback.duration.is_some()).unwrap();
+        let duration = known.duration.unwrap();
+        assert!((duration - 27.4).abs() < 0.1, "{duration} of {url}");
+        let first = screen.picture_at(0.0).unwrap();
+        assert!(first.time.abs() < frame, "{} of {url}", first.time);
+        player.seek(15.0);
+        assert!(screen.wait_held(1), "{url}");
+        let sought = screen.picture_at(15.0).unwrap();
+        assert!(
+            (sought.time - 15.0).abs() < frame,
+            "{} of {url}",
+            sought.time
+        );
+    }
 }

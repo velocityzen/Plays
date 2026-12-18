@@ -926,3 +926,267 @@ fn a_playlist_that_does_not_parse_fails_it() {
         "master.m3u8: not an HLS playlist"
     );
 }
+
+/// `bytes` of media, each byte told by where it is.
+fn counted(bytes: usize) -> Answer {
+    Answer {
+        body: Arc::new((0..bytes).map(|at| (at % 251) as u8).collect()),
+        ..Answer::media(0)
+    }
+}
+
+/// All the buffer holds of a file from its start, as far as it goes on.
+fn held_from_start(buffer: &Buffer) -> Vec<u8> {
+    let mut held = Vec::new();
+    let mut piece = vec![0; 100_000];
+    while let Some(buffer::Read::Bytes(read)) = buffer.read(held.len() as u64, &mut piece) {
+        held.extend_from_slice(&piece[..read]);
+    }
+    held
+}
+
+/// What's fetched of a file is in the buffer for the decoder as it was
+/// served, from its first fetch to its end.
+#[test]
+fn a_files_bytes_go_to_the_buffer() {
+    let served = Served::start();
+    let film = counted(1_000_000);
+    served.answer("film.mp4", film.clone());
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(0.0),
+        1.0,
+        Some(10.0),
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    run.until(|playback, _| playback.to_end);
+    assert_eq!(
+        buffer.wait_kind(),
+        Some(buffer::Kind::File(buffer::File {
+            whole: Some(1_000_000),
+            ranged: true,
+        }))
+    );
+    assert_eq!(held_from_start(&buffer), *film.body);
+    let mut piece = [0; 4];
+    assert_eq!(buffer.read(1_000_000, &mut piece), Some(buffer::Read::End));
+}
+
+/// Bytes the decoder waits for are fetched first, though they're far
+/// ahead of what it keeps; past the end, none are.
+#[test]
+fn bytes_the_decoder_wants_are_fetched_first() {
+    let served = Served::start();
+    // 100 s of 100 kB a second: ranges of 4 s, 400 kB.
+    let film = counted(10_000_000);
+    served.answer("film.mp4", film.clone());
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(0.0),
+        1.0,
+        Some(100.0),
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let before = served.asked().len();
+    let mut piece = [0; 8];
+    assert_eq!(buffer.read(8_100_000, &mut piece), None);
+    assert_eq!(buffer.wanted(), Some(8_100_000));
+    run.until(|_, _| buffer.wanted().is_none());
+    assert_eq!(
+        served.asked()[before].1.as_deref(),
+        Some("bytes=8100000-8499999")
+    );
+    assert_eq!(
+        buffer.read(8_100_000, &mut piece),
+        Some(buffer::Read::Bytes(8))
+    );
+    assert_eq!(piece, film.body[8_100_000..8_100_008]);
+    // It keeps what's ahead as before.
+    let asked = served.asked().len();
+    run.go(1.0);
+    assert_eq!(served.asked().len(), asked);
+
+    // Past the end, there's nothing to fetch: it goes on from 32 s.
+    assert_eq!(buffer.read(20_000_000, &mut piece), Some(buffer::Read::End));
+    assert_eq!(buffer.wanted(), None);
+    run.go(2.0);
+    let ranges: Vec<_> = served.asked()[asked..]
+        .iter()
+        .map(|(_, range)| range.clone().unwrap())
+        .collect();
+    assert_eq!(ranges, ["bytes=3200000-3599999"]);
+}
+
+/// Segments go to the buffer with their version's init segment, placed
+/// where they play, and the subtitles' cues with them.
+#[test]
+fn segments_go_to_the_buffer() {
+    let served = stream();
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    assert_eq!(buffer.wait_kind(), Some(buffer::Kind::Segments));
+    let first = buffer.segment_from(0.0).unwrap();
+    assert_eq!(
+        (first.name.as_str(), first.start, first.duration),
+        ("0.m4s", 0.0, 2.0)
+    );
+    assert_eq!(first.init.as_ref().map(|init| init.len()), Some(1_000));
+    // Of the lightest version, which it starts with.
+    let lightest = VERSIONS
+        .iter()
+        .map(|&(bandwidth, _)| bandwidth)
+        .min()
+        .unwrap();
+    assert_eq!(
+        first.bytes.len(),
+        (lightest as f64 * SEGMENT / 8.0) as usize
+    );
+    assert_eq!(first.whole().len(), first.bytes.len() + 1_000);
+    let later = buffer.segment_from(9.0).unwrap();
+    assert_eq!((later.name.as_str(), later.start), ("4.m4s", 8.0));
+    assert!(!buffer.cues().is_empty());
+    assert!(buffer.cues().iter().all(|cue| &**cue == "WEBVTT\n"));
+}
+
+/// What's played more than a minute ago is let go of: segments, and a
+/// file's bytes.
+#[test]
+fn what_is_far_behind_is_let_go() {
+    let served = stream();
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    run.go(100.0);
+    let position = run.playback().position(run.now);
+    assert!(position > BEHIND + 30.0, "{position}");
+    let kept = buffer.segment_from(0.0).unwrap();
+    assert!(
+        kept.end() > position - BEHIND,
+        "{} at {position}",
+        kept.start
+    );
+    assert!(
+        kept.start <= position - BEHIND,
+        "{} at {position}",
+        kept.start
+    );
+
+    let served = Served::start();
+    served.answer("film.mp4", counted(10_000_000));
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(0.0),
+        1.0,
+        Some(100.0),
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    run.go(80.0);
+    // All of it came: a turn at 80 s, which lets go of what's before
+    // 20 s, at 100 kB a second the first 2 MB.
+    run.go(0.0);
+    let mut piece = [0; 8];
+    assert_eq!(buffer.read(0, &mut piece), None);
+    assert_eq!(buffer.read(1_000_000, &mut piece), None);
+    assert_eq!(
+        buffer.read(2_100_000, &mut piece),
+        Some(buffer::Read::Bytes(8))
+    );
+    assert_eq!(
+        buffer.read(7_000_000, &mut piece),
+        Some(buffer::Read::Bytes(8))
+    );
+}
+
+/// The length of a file that its decoder finds takes the place of the
+/// guess it's fetched by, and places where a share starts; a length that
+/// was told stays, and none is no length.
+#[test]
+fn a_files_length_comes_from_its_decoder() {
+    let served = Served::start();
+    served.answer("film.mp4", Answer::media(10_000_000));
+    let mut run = Run::new(
+        &served,
+        "film.mp4",
+        Start::Share(0.5),
+        1.0,
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    // By the rate guessed, it's all fetched.
+    run.go(1.0);
+    assert_eq!(run.playback().duration, None);
+    assert_eq!(buffer.sought(), None, "no start till its length is known");
+    buffer.found_duration(0.0);
+    run.go(1.0);
+    assert_eq!(run.playback().duration, None);
+
+    buffer.found_duration(100.0);
+    run.go(1.0);
+    let playback = run.playback();
+    assert_eq!(playback.duration, Some(100.0));
+    assert_eq!(buffer.sought().map(|sought| sought.to), Some(50.0));
+    let position = playback.position(run.now);
+    assert!(position >= 50.0, "{position}");
+    let ahead = playback.ahead(run.now);
+    assert!(
+        (position + ahead - 100.0).abs() < 1e-6,
+        "all of it: {ahead} s ahead"
+    );
+    // Played on past 80 s, what's 60 s behind goes by the rate its length
+    // gives, 100 kB a second: about 2 MB.
+    run.go(30.0);
+    run.go(0.0);
+    let mut piece = [0; 8];
+    assert_eq!(buffer.read(1_000_000, &mut piece), None);
+    assert_eq!(
+        buffer.read(5_000_000, &mut piece),
+        Some(buffer::Read::Bytes(8))
+    );
+
+    // Found before the file is, it's fetched by it from the first: 100
+    // kB a second, in ranges of 4 s.
+    let served = Served::start();
+    served.answer("film.mp4", Answer::media(10_000_000));
+    let mut run = Run::new(
+        &served,
+        "film.mp4",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.loader.buffer().found_duration(100.0);
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    assert_eq!(run.playback().duration, Some(100.0));
+    assert_eq!(served.asked()[1].1.as_deref(), Some("bytes=400000-799999"));
+
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(0.0),
+        1.0,
+        Some(100.0),
+        Speed::Unlimited,
+    );
+    run.loader.buffer().found_duration(50.0);
+    run.go(1.0);
+    assert_eq!(run.playback().duration, Some(100.0));
+}

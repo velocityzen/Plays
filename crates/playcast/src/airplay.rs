@@ -24,7 +24,7 @@ use crate::fetch::{Client, Error};
 use crate::kept::{self, Folder, Settings};
 use crate::loader::{self, AHEAD, Failed, Loader, Playback};
 use crate::player::Player;
-use crate::session::{Session, Shown};
+use crate::session::{Session, Shared, Shown};
 use crate::speed::Network;
 
 /// An AirPlay device, on the network till it's dropped.
@@ -46,6 +46,7 @@ impl AirPlay {
         folder: Option<Folder>,
         session: Arc<Shown<Session>>,
         network: Arc<Network>,
+        rate: u32,
     ) -> io::Result<Self> {
         let device = settings.device;
         let sign_in = settings.sign_in;
@@ -60,6 +61,7 @@ impl AirPlay {
             identity: Mutex::new(identity.clone()),
             session,
             network,
+            rate,
             clock: Clock::system(),
             client: Client::default(),
             player: Mutex::default(),
@@ -144,6 +146,8 @@ struct Emulated {
     identity: Mutex<Identity>,
     session: Arc<Shown<Session>>,
     network: Arc<Network>,
+    /// The rate its sound is decoded at: its speaker's.
+    rate: u32,
     clock: Clock,
     client: Client,
     /// What plays: the sender's id for it and its URL, and its player.
@@ -211,6 +215,7 @@ impl Emulated {
         let players = self.session.change(|session| {
             session.players += 1;
             session.playback = None;
+            session.screen = None;
             session.players
         });
         let Ok(url) = Url::parse(&item.url) else {
@@ -233,7 +238,13 @@ impl Emulated {
             now,
         );
         let show = shows(Arc::clone(&self.session), players);
-        let started = Player::start(loader, &self.network, self.clock.clone(), show);
+        let started = Player::start(loader, &self.network, self.clock.clone(), self.rate, show);
+        let screen = Shared(started.screen());
+        self.session.change(|session| {
+            if session.players == players {
+                session.screen = Some(screen);
+            }
+        });
         *player = Some((item.uuid.clone(), item.url.clone(), started));
     }
 
@@ -243,6 +254,7 @@ impl Emulated {
         self.session.change(|session| {
             session.players += 1;
             session.playback = None;
+            session.screen = None;
         });
     }
 

@@ -8,12 +8,18 @@
 //! It goes a turn at a time (`turn`), at the time it's given, and says
 //! when to take the next: a test turns it at its own time, and a player's
 //! thread at the clock's.
+//!
+//! What comes is kept in its buffer, for the decoder: the segments, a
+//! file's bytes and the cues. A file's bytes the decoder wants are fetched
+//! first. What's far behind where it plays is let go of.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use url::Url;
 
+use crate::buffer::{self, Buffer};
 use crate::fetch::{self, Body, Client, Error, Fetched};
 use crate::hls::{self, Media, Version};
 use crate::speed::{Limit, Set};
@@ -37,6 +43,8 @@ pub const LISTED: usize = 50;
 /// How many of the last fetches of what plays the throughput is measured
 /// over.
 const MEASURED: usize = 3;
+/// How far behind where it plays it keeps what it loaded, in seconds.
+pub const BEHIND: f64 = 60.0;
 /// How fast a file it's told no length of plays: bytes a second.
 const FILE_RATE: f64 = 1_000_000.0;
 /// How much of a file a range fetches: as long as plays in this many
@@ -136,6 +144,22 @@ impl Ranges {
 
     pub fn all(&self) -> &[(f64, f64)] {
         &self.0
+    }
+
+    /// Let go of what's before `at`.
+    pub fn forget_before(&mut self, at: f64) {
+        self.0.retain_mut(|(from, to)| {
+            *from = from.max(at);
+            *to > at
+        });
+    }
+
+    /// Times multiplied by `by`.
+    pub fn scale(&mut self, by: f64) {
+        for (from, to) in &mut self.0 {
+            *from *= by;
+            *to *= by;
+        }
     }
 }
 
@@ -255,8 +279,8 @@ struct Hls {
     version: usize,
     /// Each version's playlist, once read.
     playlists: Vec<Option<Playlist>>,
-    /// The versions whose init segment is loaded.
-    inits: BTreeSet<usize>,
+    /// The init segments loaded, by their version.
+    inits: BTreeMap<usize, Arc<Vec<u8>>>,
     /// The next segment to fetch, by its number in the stream.
     next: u64,
     /// The segment the version was last picked for: it's picked once for
@@ -342,6 +366,13 @@ struct File {
     ended: bool,
 }
 
+impl File {
+    /// Whether byte `at` is in it.
+    fn has(&self, at: u64) -> bool {
+        self.whole.is_none_or(|whole| at < whole)
+    }
+}
+
 /// A fetch under way.
 struct Fetching {
     goal: Goal,
@@ -349,7 +380,8 @@ struct Fetching {
     name: String,
     version: Option<usize>,
     body: Body,
-    /// What came, kept for what's read: playlists.
+    /// What came, kept for what's read: playlists, init segments, segments
+    /// and cues.
     kept: Vec<u8>,
     bytes: u64,
     started: Instant,
@@ -387,8 +419,9 @@ pub struct Loader {
     client: Client,
     url: Url,
     start: Start,
-    /// How long it lasts, as the sender said.
-    told_duration: Option<f64>,
+    /// How long it lasts, as the sender said, or as a file's decoder
+    /// found.
+    known_duration: Option<f64>,
     limit: Limit,
     playhead: Playhead,
     loaded: Ranges,
@@ -399,6 +432,7 @@ pub struct Loader {
     retry_at: Option<Instant>,
     failed: Option<Failed>,
     fetches: VecDeque<Fetched>,
+    buffer: Arc<Buffer>,
 }
 
 impl Loader {
@@ -421,7 +455,7 @@ impl Loader {
             client,
             url,
             start,
-            told_duration: duration,
+            known_duration: duration,
             limit: Limit::new(set, now),
             playhead: Playhead::new(position, rate, now),
             loaded: Ranges::default(),
@@ -431,7 +465,19 @@ impl Loader {
             retry_at: None,
             failed: None,
             fetches: VecDeque::new(),
+            buffer: {
+                let buffer = Buffer::new();
+                if position > 0.0 {
+                    buffer.seek(position);
+                }
+                buffer
+            },
         }
+    }
+
+    /// What it keeps of what came, for the decoder.
+    pub fn buffer(&self) -> Arc<Buffer> {
+        Arc::clone(&self.buffer)
     }
 
     /// What it does, as of its last turn.
@@ -474,6 +520,7 @@ impl Loader {
         self.playhead.position = to;
         self.playhead.since = now;
         self.playhead.waiting = true;
+        self.buffer.seek(to);
         match &mut self.source {
             Source::Hls(hls) => {
                 if let Some(playlist) = &hls.playlists[hls.version] {
@@ -540,6 +587,7 @@ impl Loader {
     /// Play on to `now`: wait where what's loaded runs out, short of the
     /// end, and play on once enough more is loaded.
     fn go_on(&mut self, now: Instant) {
+        self.take_duration();
         let end = self.play_end();
         let at = self.playhead.at(now, end);
         self.playhead.position = at;
@@ -553,6 +601,41 @@ impl Loader {
         } else if at >= end && !to_end {
             self.playhead.waiting = true;
         }
+        self.forget_behind();
+    }
+
+    /// Take how long a file lasts from its decoder, where it wasn't told:
+    /// it's fetched by the rate that gives, and a share starts by it.
+    fn take_duration(&mut self) {
+        if self.known_duration.is_some() {
+            return;
+        }
+        let Some(duration) = self.buffer.duration().filter(|&duration| duration > 0.0) else {
+            return;
+        };
+        self.known_duration = Some(duration);
+        if let Source::File(file) = &mut self.source
+            && let Some(whole) = file.whole
+        {
+            let rate = whole as f64 / duration;
+            self.loaded.scale(file.rate / rate);
+            file.rate = rate;
+        }
+        self.start_at_share();
+    }
+
+    /// Let go of what's far behind where it plays.
+    fn forget_behind(&mut self) {
+        let before = self.playhead.position - BEHIND;
+        if before <= 0.0 {
+            return;
+        }
+        self.loaded.forget_before(before);
+        let byte = match &self.source {
+            Source::File(file) => (before * file.rate) as u64,
+            Source::Hls(_) | Source::Unknown => 0,
+        };
+        self.buffer.forget_before(before, byte);
     }
 
     /// Where it plays on to from where it is.
@@ -583,11 +666,8 @@ impl Loader {
     fn duration(&self) -> Option<f64> {
         match &self.source {
             Source::Hls(hls) => hls.playlists[hls.version].as_ref().map(Playlist::end),
-            Source::File(file) => file
-                .whole
-                .map(|whole| whole as f64 / file.rate)
-                .or(self.told_duration),
-            Source::Unknown => self.told_duration,
+            // Not the guess its rate is fetched by.
+            Source::File(_) | Source::Unknown => self.known_duration,
         }
     }
 
@@ -598,10 +678,12 @@ impl Loader {
                 playlist.media.ended
                     && self.loaded.end_from(self.playhead.position) >= playlist.end() - TOUCHING
             }),
+            // Fetched to its last byte.
             Source::File(file) => {
                 file.ended
-                    || self.duration().is_some_and(|duration| {
-                        self.loaded.end_from(self.playhead.position) >= duration - TOUCHING
+                    || file.whole.is_some_and(|whole| {
+                        self.loaded.end_from(self.playhead.position)
+                            >= whole as f64 / file.rate - TOUCHING
                     })
             }
             Source::Unknown => false,
@@ -641,6 +723,7 @@ impl Loader {
         // When what's loaded to `end` is less than it keeps ahead.
         let playhead = self.playhead;
         let short_at = |end: f64| playhead.reaches(end - AHEAD);
+        let wanted = self.buffer.wanted();
         match &mut self.source {
             Source::Unknown => Ok(Goal::First),
             Source::Hls(hls) => {
@@ -711,10 +794,14 @@ impl Loader {
                 let Some(playlist) = &hls.playlists[version] else {
                     return Ok(Goal::Playlist(version));
                 };
-                if playlist.media.init.is_some() && !hls.inits.contains(&version) {
+                if playlist.media.init.is_some() && !hls.inits.contains_key(&version) {
                     return Ok(Goal::Init(version));
                 }
                 Ok(Goal::Segment { version, sequence })
+            }
+            // Where the decoder waits to read, first.
+            Source::File(file) if file.ranged && wanted.is_some_and(|at| file.has(at)) => {
+                Ok(next_range(file, wanted.unwrap_or_default()))
             }
             // A stream is read as one fetch, which ended.
             Source::File(file) if !file.ranged || to_end => Err(None),
@@ -857,26 +944,35 @@ impl Loader {
             Goal::First if first && !is_playlist(fetching, piece) => {
                 let whole = fetching.body.whole;
                 let ranged = fetching.body.ranged && whole.is_some();
-                self.found_file(whole, ranged, piece.len() as u64);
-            }
-            Goal::First | Goal::Playlist(_) | Goal::Subtitles => {
-                fetching.kept.extend_from_slice(piece);
+                self.found_file(whole, ranged, piece);
             }
             // What comes past the range, as it does of the first fetch,
             // which asks for none, is let go.
             Goal::Range { from, bytes } => {
+                let before = fetching.bytes - piece.len() as u64;
                 let got = bytes.map_or(fetching.bytes, |bytes| fetching.bytes.min(bytes));
+                let within = usize::try_from(got.saturating_sub(before)).unwrap_or(usize::MAX);
+                self.buffer
+                    .put_bytes(from + before, &piece[..within.min(piece.len())]);
                 self.loaded_bytes(from, got);
             }
-            Goal::Init(_) | Goal::Segment { .. } | Goal::Cue(_) => {}
+            Goal::First
+            | Goal::Playlist(_)
+            | Goal::Subtitles
+            | Goal::Init(_)
+            | Goal::Segment { .. }
+            | Goal::Cue(_) => {
+                fetching.kept.extend_from_slice(piece);
+            }
         }
     }
 
     /// What it was told to play is a file `whole` bytes long, fetched in
-    /// ranges if `ranged`, or a stream; the fetch that found it, `got`
-    /// bytes so far, is its first range, or the stream.
-    fn found_file(&mut self, whole: Option<u64>, ranged: bool, got: u64) {
-        let rate = match (whole, self.told_duration) {
+    /// ranges if `ranged`, or a stream; the fetch that found it, of which
+    /// `piece` came first, is its first range, or the stream.
+    fn found_file(&mut self, whole: Option<u64>, ranged: bool, piece: &[u8]) {
+        let got = piece.len() as u64;
+        let rate = match (whole, self.known_duration) {
             (Some(whole), Some(duration)) if duration > 0.0 => whole as f64 / duration,
             _ => FILE_RATE,
         };
@@ -896,7 +992,11 @@ impl Loader {
             ended: false,
         });
         self.start_at_share();
-        self.loaded_bytes(0, bytes.map_or(got, |bytes| got.min(bytes)));
+        let got = bytes.map_or(got, |bytes| got.min(bytes));
+        self.buffer.found_file(buffer::File { whole, ranged });
+        self.buffer
+            .put_bytes(0, &piece[..usize::try_from(got).unwrap_or(usize::MAX)]);
+        self.loaded_bytes(0, got);
     }
 
     /// What `bytes` of a file from `from` load.
@@ -914,6 +1014,9 @@ impl Loader {
         if let (Start::Share(share), Some(duration)) = (self.start, self.duration()) {
             self.playhead.position = share.clamp(0.0, 1.0) * duration;
             self.start = Start::Seconds(self.playhead.position);
+            if self.playhead.position > 0.0 {
+                self.buffer.seek(self.playhead.position);
+            }
         }
     }
 
@@ -935,7 +1038,7 @@ impl Loader {
             Goal::Subtitles => self.read_subtitles(&url, &kept),
             Goal::Init(version) => {
                 if let Source::Hls(hls) = &mut self.source {
-                    hls.inits.insert(version);
+                    hls.inits.insert(version, Arc::new(kept));
                 }
                 Ok(())
             }
@@ -948,6 +1051,14 @@ impl Loader {
                     let duration = playlist.media.segments[index].duration;
                     self.loaded.add(start, start + duration);
                     hls.next = sequence + 1;
+                    self.buffer.put_segment(buffer::Segment {
+                        name: name.clone(),
+                        version,
+                        start,
+                        duration,
+                        init: hls.inits.get(&version).cloned(),
+                        bytes: kept,
+                    });
                 }
                 Ok(())
             }
@@ -956,6 +1067,7 @@ impl Loader {
                     && let Some(subtitles) = &mut hls.subtitles
                 {
                     subtitles.fetched.insert(index);
+                    self.buffer.put_cues(index, &String::from_utf8_lossy(&kept));
                 }
                 Ok(())
             }
@@ -963,6 +1075,7 @@ impl Loader {
                 if let Source::File(file) = &mut self.source {
                     file.ended = true;
                 }
+                self.buffer.stream_ended();
                 Ok(())
             }
             Goal::Range { .. } => Ok(()),
@@ -1001,7 +1114,7 @@ impl Loader {
                 versions: master.versions,
                 version: 0,
                 playlists: std::iter::repeat_with(|| None).take(count).collect(),
-                inits: BTreeSet::new(),
+                inits: BTreeMap::new(),
                 next: 0,
                 picked_for: None,
                 subtitles,
@@ -1024,7 +1137,7 @@ impl Loader {
                 read: now,
                 offset: 0.0,
             })],
-            inits: BTreeSet::new(),
+            inits: BTreeMap::new(),
             next: 0,
             picked_for: None,
             subtitles: None,

@@ -10,6 +10,7 @@ use futures::channel::mpsc::UnboundedSender;
 use plist::Value;
 
 use crate::loader::Playback;
+use crate::screen::Screen;
 
 /// What senders did.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -31,6 +32,24 @@ pub struct Session {
     /// How many players it started: what one shows is shown while it's
     /// the last.
     pub players: u64,
+    /// What the last shows and plays.
+    pub screen: Option<Shared>,
+}
+
+/// A player's screen, the same one while it's the same player's.
+#[derive(Clone)]
+pub struct Shared(pub Arc<Screen>);
+
+impl PartialEq for Shared {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Screen")
+    }
 }
 
 /// What it was told to play.

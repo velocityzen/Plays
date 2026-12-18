@@ -11,6 +11,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use super::*;
 use crate::fetch;
 use crate::loader::Ranges;
+use crate::speaker::RATE;
 use crate::speed::{Set, Speed};
 use crate::testing::{Answer, Scratch, Served};
 
@@ -41,6 +42,7 @@ fn start(
         folder,
         Arc::clone(&session),
         network,
+        RATE,
     )
     .unwrap();
     (airplay, session)
@@ -67,6 +69,7 @@ impl Playing {
             None,
             Arc::clone(&shown),
             network,
+            RATE,
         )
         .unwrap();
         Self {
@@ -290,6 +293,7 @@ fn a_sender_casts_and_it_plays_what_it_fetches() {
         assert!((position - 12.0).abs() < 0.01, "{device:?}: {position}");
         let played = playing.until(Playback::ready);
         assert!(played.position(Instant::now()) >= 12.0, "{device:?}");
+        assert!(playing.shown.get().screen.is_some(), "{device:?}");
         let info = session.playback_info().unwrap();
         assert_eq!(info.state, PlaybackState::Playing, "{device:?}");
         assert_eq!(info.duration, Some(20.0), "{device:?}");
@@ -302,6 +306,7 @@ fn a_sender_casts_and_it_plays_what_it_fetches() {
         );
         session.stop();
         assert_eq!(playing.shown.get().playback, None, "{device:?}");
+        assert_eq!(playing.shown.get().screen, None, "{device:?}");
     }
 }
 

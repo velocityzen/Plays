@@ -18,8 +18,10 @@ use crate::device::{Device, SignIn};
 use crate::fetch::Fetched;
 use crate::kept::{self, Folder, Settings};
 use crate::loader::Playback;
-use crate::session::{Session, Shown};
+use crate::session::{Session, Shared, Shown};
+use crate::speaker::{self, Speaker};
 use crate::speed::{Network, Speed, rate};
+use crate::video::Video;
 use crate::widgets::{Slid, Slider, TextField, Typed, button, choices, colors};
 
 /// How often it draws again while something plays, so where it is moves
@@ -36,6 +38,8 @@ pub struct Setup {
     pub folder: Option<Folder>,
     pub at: IpAddr,
     pub announces: bool,
+    /// Whether it plays sound through the default output.
+    pub sound: bool,
 }
 
 impl Setup {
@@ -45,6 +49,7 @@ impl Setup {
             folder: Folder::user(),
             at: Ipv4Addr::UNSPECIFIED.into(),
             announces: true,
+            sound: true,
         }
     }
 }
@@ -85,6 +90,9 @@ pub struct PlayCast {
     /// The network what plays is fetched through.
     network: Arc<Network>,
     speed: Entity<Slider>,
+    /// The rate its sound is decoded at: its speaker's.
+    rate: u32,
+    video: Video,
     nudge: mpsc::UnboundedSender<()>,
     _nudged: Task<()>,
     _ticks: Task<()>,
@@ -132,7 +140,10 @@ impl PlayCast {
                 }
             }
         });
+        let speaker = if setup.sound { Speaker::open() } else { None };
         let mut this = Self {
+            rate: speaker.as_ref().map_or(speaker::RATE, Speaker::rate),
+            video: Video::new(speaker),
             session: Shown::new(Session::default(), nudge.clone()),
             network: Arc::new(Network::new(settings.speed)),
             setup,
@@ -199,6 +210,7 @@ impl PlayCast {
             self.setup.folder.clone(),
             Arc::clone(&self.session),
             Arc::clone(&self.network),
+            self.rate,
         )
         .map_err(|err| format!("could not listen: {err}"));
         self.announce();
@@ -414,12 +426,16 @@ impl PlayCast {
         section = section
             .child(row("URL", item.url.clone()))
             .child(row("Rate", format!("{}", session.rate)));
-        match &session.playback {
+        let section = match &session.playback {
             Some(playback) => played(section, playback, Instant::now()),
             None => section
                 .child(row("Told", position(item.position)))
                 .child(row("State", "Loading".to_owned())),
-        }
+        };
+        let picture = self.video.picture().map(|(width, height, light)| {
+            row("Picture", format!("{width}×{height}, {}", light.said()))
+        });
+        section.children(picture)
     }
 
     fn network_section(&self, cx: &mut Context<Self>) -> Div {
@@ -455,7 +471,13 @@ impl PlayCast {
 
     fn fetches_section(&self) -> Div {
         let session = self.session.get();
-        let section = section("Fetched");
+        let mut section = section("Fetched");
+        if let Some(Shared(screen)) = &session.screen {
+            section =
+                section.children(screen.skipped().iter().map(|skipped| {
+                    warning(format!("{}: not decoded, {}", skipped.name, skipped.why))
+                }));
+        }
         let Some(playback) = session.playback else {
             return section.child(div().text_color(colors::muted()).child("None"));
         };
@@ -570,7 +592,7 @@ fn bytes(bytes: u64) -> String {
 }
 
 impl Render for PlayCast {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let left = div()
             .id("left")
             .w(px(380.))
@@ -595,7 +617,10 @@ impl Render for PlayCast {
             .text_color(colors::text())
             .text_sm()
             .child(left)
-            .child(div().id("video").flex_1().h_full().bg(gpui::black()))
+            .child(
+                self.video
+                    .render(&self.session.get(), Instant::now(), window),
+            )
     }
 }
 

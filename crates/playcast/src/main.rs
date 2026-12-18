@@ -4,16 +4,23 @@
 //! do and what it plays.
 
 mod airplay;
+mod buffer;
+mod decode;
+mod decoder;
 mod device;
 mod fetch;
 mod hls;
 mod kept;
 mod loader;
+mod picture;
 mod player;
+mod screen;
 mod session;
+mod speaker;
 mod speed;
 #[cfg(test)]
 mod testing;
+mod video;
 mod widgets;
 mod window;
 

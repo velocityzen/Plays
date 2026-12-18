@@ -217,3 +217,123 @@ fn answer(stream: TcpStream, state: &Mutex<Asked>) {
     let _ = writing.write_all(head.as_bytes());
     let _ = writing.write_all(body);
 }
+
+/// A file in `ignore/`, other projects' test files, said to be skipped
+/// where it isn't there.
+pub fn ignored(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ignore")
+        .join(name);
+    let there = path.is_file();
+    if !there {
+        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+    }
+    there.then_some(path)
+}
+
+/// What the stream server makes of a file as Plays casts it to an Apple
+/// TV 4K: HLS of fMP4 segments, with lighter versions where this computer
+/// has an encoder for them.
+pub struct Cast {
+    _server: stream_server::Server,
+    client: crate::fetch::Client,
+    /// Its master playlist.
+    pub url: Url,
+    pub master: crate::hls::Master,
+}
+
+impl Cast {
+    /// Its subtitles too where `subtitles` gives their stream.
+    pub fn of(path: PathBuf, subtitles: Option<usize>) -> Self {
+        use stream_server::{
+            CastRequest, Hdr, Profile, Segments, Server, Source, SubtitleSource, VideoCodec,
+        };
+        let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let server = Server::on(local);
+        let profile = Profile {
+            files: Vec::new(),
+            hls: Some(Segments::Fmp4),
+            video: vec![VideoCodec::H264, VideoCodec::Hevc],
+            max_bit_depth: 10,
+            hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
+            dolby_vision: Some(vec![5, 8]),
+            ..Profile::default()
+        };
+        let mut request = CastRequest::new(Source::File(path), profile);
+        request.subtitles = subtitles.map(SubtitleSource::Track);
+        let cast = server.add(request, local).expect("it casts");
+        let url = Url::parse(&cast.url()).expect("a URL");
+        let client = crate::fetch::Client::default();
+        let text = String::from_utf8(get(&client, &url)).expect("a playlist");
+        let master = crate::hls::master(&text, &url).expect("a master playlist");
+        Self {
+            _server: server,
+            client,
+            url,
+            master,
+        }
+    }
+
+    /// The media playlist of `version`, lightest first.
+    pub fn media(&self, version: usize) -> crate::hls::Media {
+        let url = &self.master.versions[version].url;
+        let text = String::from_utf8(get(&self.client, url)).expect("a playlist");
+        crate::hls::media(&text, url).expect("a media playlist")
+    }
+
+    /// Segments `which` of `version`, as the loader keeps them.
+    pub fn segments(
+        &self,
+        version: usize,
+        which: std::ops::Range<usize>,
+    ) -> Vec<crate::buffer::Segment> {
+        let media = self.media(version);
+        let init = media
+            .init
+            .as_ref()
+            .map(|init| Arc::new(get(&self.client, init)));
+        let mut start = 0.0;
+        let mut segments = Vec::new();
+        for (index, segment) in media.segments.iter().enumerate() {
+            if which.contains(&index) {
+                segments.push(crate::buffer::Segment {
+                    name: crate::fetch::name(&segment.url),
+                    version,
+                    start,
+                    duration: segment.duration,
+                    init: init.clone(),
+                    bytes: get(&self.client, &segment.url),
+                });
+            }
+            start += segment.duration;
+        }
+        segments
+    }
+
+    /// The cues' WebVTT of its subtitles, each as it's fetched.
+    pub fn cues(&self) -> Vec<String> {
+        let Some(subtitles) = self.master.subtitles.first() else {
+            return Vec::new();
+        };
+        let text = String::from_utf8(get(&self.client, &subtitles.url)).expect("a playlist");
+        let media = crate::hls::media(&text, &subtitles.url).expect("a media playlist");
+        media
+            .segments
+            .iter()
+            .map(|cue| String::from_utf8_lossy(&get(&self.client, &cue.url)).into_owned())
+            .collect()
+    }
+}
+
+/// All of `url`.
+fn get(client: &crate::fetch::Client, url: &Url) -> Vec<u8> {
+    let mut body = client.open(url, None).expect("it's fetched");
+    let mut bytes = Vec::new();
+    loop {
+        let piece = body.piece().expect("it's read");
+        if piece.is_empty() {
+            return bytes;
+        }
+        bytes.extend_from_slice(&piece);
+    }
+}

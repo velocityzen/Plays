@@ -1,14 +1,19 @@
 //! A device's player, on a thread of its own: it takes the loader's turns
 //! at the clock's time, and what it's told between them, and shows what
-//! it does as it changes.
+//! it does as it changes. Its decoder decodes what the loader keeps, on a
+//! thread of its own, into its screen.
 
+use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock, Receiver, Sender};
 
+use crate::buffer::Buffer;
+use crate::decoder;
 use crate::loader::{Loader, Next, Playback};
+use crate::screen::Screen;
 use crate::speed::{Network, Set};
 
 /// How often it shows what it does while nothing else changes: as a
@@ -21,22 +26,27 @@ enum Command {
     Seek(f64),
     Rate(f64),
     Network(Set),
+    /// Take a turn: the decoder wants what isn't fetched.
+    Wake,
     Stop,
 }
 
 /// A player, playing till it's dropped.
 pub struct Player {
     commands: Sender<Command>,
+    buffer: Arc<Buffer>,
+    screen: Arc<Screen>,
 }
 
 impl Player {
-    /// Play what `loader` loads, through `network`, at `clock`'s time:
-    /// what it does is given to `show` as it changes, till `show` says
-    /// it's no longer shown.
+    /// Play what `loader` loads, through `network`, at `clock`'s time,
+    /// its sound decoded at `rate`: what it does is given to `show` as it
+    /// changes, till `show` says it's no longer shown.
     pub fn start(
         loader: Loader,
         network: &Network,
         clock: Clock,
+        rate: u32,
         show: impl FnMut(Playback) -> bool + Send + 'static,
     ) -> Self {
         let (commands, told) = clock::channel(&clock);
@@ -44,11 +54,27 @@ impl Player {
         network.tell(Box::new(move |set| {
             telling.send(Command::Network(set)).is_ok()
         }));
+        let buffer = loader.buffer();
+        let screen = Screen::new(Arc::clone(&buffer));
+        let waking = commands.clone();
+        buffer.when_told(Box::new(move || {
+            let _ = waking.send(Command::Wake);
+        }));
+        decoder::start(Arc::clone(&buffer), Arc::clone(&screen), rate);
         thread::Builder::new()
             .name("player".into())
             .spawn(move || run(loader, &clock, &told, show))
             .expect("a thread for the player");
-        Self { commands }
+        Self {
+            commands,
+            buffer,
+            screen,
+        }
+    }
+
+    /// What it shows and plays.
+    pub fn screen(&self) -> Arc<Screen> {
+        Arc::clone(&self.screen)
     }
 
     pub fn seek(&self, to: f64) {
@@ -61,8 +87,10 @@ impl Player {
 }
 
 impl Drop for Player {
-    /// It stops, though the network still tells it what it's set to.
+    /// It stops, its decoder too, though the network still tells it what
+    /// it's set to.
     fn drop(&mut self) {
+        self.buffer.stop();
         let _ = self.commands.send(Command::Stop);
     }
 }
@@ -107,6 +135,11 @@ fn run(
                 Command::Seek(to) => loader.seek(now, to),
                 Command::Rate(rate) => loader.set_rate(now, rate),
                 Command::Network(set) => loader.set_network(now, set),
+                // Nothing it tells the sender changes.
+                Command::Wake => {
+                    command = commands.try_recv().ok();
+                    continue;
+                }
                 Command::Stop => return,
             }
             // Shown at once: it's what a sender waits to see.

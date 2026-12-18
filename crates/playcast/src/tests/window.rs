@@ -11,6 +11,7 @@ fn open(scratch: &Scratch, cx: &mut TestAppContext) -> WindowHandle<PlayCast> {
         folder: Some(scratch.folder()),
         at: Ipv4Addr::LOCALHOST.into(),
         announces: false,
+        sound: false,
     };
     let window = cx.add_window(|window, cx| PlayCast::new(setup, window, cx));
     // In front, as it opens: what leaves a field is told only then.
@@ -368,4 +369,71 @@ fn what_plays_is_said_as_it_is() {
     assert_eq!(bytes(999), "999 B");
     assert_eq!(bytes(1_500), "2 kB");
     assert_eq!(bytes(2_500_000), "2.5 MB");
+}
+
+/// The right column shows the picture of the moment of what plays, and
+/// none once nothing plays.
+#[gpui::test]
+fn the_picture_of_the_moment_is_shown(cx: &mut TestAppContext) {
+    use crate::decode::{Out, Picture};
+    use crate::picture::Light;
+    use crate::screen::Screen;
+
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let screen = Screen::new(crate::buffer::Buffer::new());
+    let mut out = screen.out(0);
+    let hdr = Light::Hdr(hdr::Transfer::Pq);
+    for (time, width, light) in [(0.0, 4, hdr), (1.0, 2, Light::Sdr), (2.0, 6, hdr)] {
+        assert!(out.picture(Picture {
+            time,
+            width,
+            height: 2,
+            bgra: vec![0; width as usize * 2 * 4],
+            light,
+        }));
+    }
+    drop(out);
+    // Paused at 1 s.
+    let now = Instant::now();
+    let mut playback = crate::loader::Loader::new(
+        crate::fetch::Client::default(),
+        url::Url::parse("http://192.0.2.1/video.m3u8").unwrap(),
+        crate::loader::Start::Seconds(1.5),
+        0.0,
+        None,
+        crate::speed::Set {
+            speed: Speed::Unlimited,
+            cut: false,
+        },
+        now,
+    )
+    .playback();
+    playback.playhead.waiting = false;
+    let drawn = |cx: &mut VisualTestContext| {
+        window.update(cx, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |view, _, _| view.video.picture())
+            .unwrap()
+    };
+    window
+        .update(cx, |view, _, _| {
+            view.session.change(|session| {
+                session.playback = Some(playback);
+                session.screen = Some(Shared(Arc::clone(&screen)));
+            });
+        })
+        .unwrap();
+    assert_eq!(drawn(cx), Some((2, 2, Light::Sdr)));
+    window
+        .update(cx, |view, _, _| {
+            view.session.change(|session| {
+                session.playback = None;
+                session.screen = None;
+            });
+        })
+        .unwrap();
+    assert_eq!(drawn(cx), None);
 }

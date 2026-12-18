@@ -1,0 +1,264 @@
+use super::*;
+use crate::testing::{Cast, ignored};
+
+/// H.264 at 1280x710 and 23.976 fps, AAC in stereo, and text subtitles.
+const FILE: &str = "embeddedmov_textexcerpt.mp4";
+
+/// A frame of it, in seconds.
+const FRAME: f64 = 1001.0 / 24000.0;
+
+/// What's decoded, kept.
+#[derive(Default)]
+struct Kept {
+    /// Each picture's time and size.
+    pictures: Vec<(f64, u32, u32)>,
+    sounds: Vec<Sound>,
+}
+
+impl Out for Kept {
+    fn picture(&mut self, picture: Picture) -> bool {
+        assert_eq!(
+            picture.bgra.len(),
+            (picture.width * picture.height * 4) as usize
+        );
+        self.pictures
+            .push((picture.time, picture.width, picture.height));
+        true
+    }
+
+    fn sound(&mut self, sound: Sound) -> bool {
+        assert_eq!(sound.rate, 48_000);
+        self.sounds.push(sound);
+        true
+    }
+}
+
+/// Its versions, the smallest picture first.
+fn by_size(cast: &Cast) -> Vec<usize> {
+    let mut versions: Vec<usize> = (0..cast.master.versions.len()).collect();
+    versions.sort_by_key(|&version| cast.master.versions[version].resolution);
+    versions
+}
+
+impl Kept {
+    fn times(&self) -> Vec<f64> {
+        self.pictures.iter().map(|&(time, ..)| time).collect()
+    }
+}
+
+/// Each picture a frame after the one before.
+fn in_order(times: &[f64]) {
+    for pair in times.windows(2) {
+        let step = pair[1] - pair[0];
+        assert!(step > 0.0 && step < 1.5 * FRAME, "{pair:?}");
+    }
+}
+
+/// Each sound where the one before ends.
+fn sound_in_order(sounds: &[Sound]) {
+    for pair in sounds.windows(2) {
+        let gap = pair[1].time - pair[0].end();
+        assert!(
+            gap.abs() < 0.005,
+            "{} after {}",
+            pair[1].time,
+            pair[0].end()
+        );
+    }
+}
+
+/// Segments decode to pictures and sound in order, from the start to
+/// their end.
+#[test]
+fn segments_decode_to_pictures_in_order() {
+    let Some(path) = ignored(FILE) else {
+        return;
+    };
+    let cast = Cast::of(path, None);
+    let original = *by_size(&cast).last().unwrap();
+    // Not the last, whose sound runs on past its video.
+    let segments = cast.segments(original, 0..2);
+    let mut decoding = Decoding::new(48_000);
+    let mut kept = Kept::default();
+    for segment in &segments {
+        assert!(decoding.segment(segment, None, &mut kept));
+    }
+    assert!(decoding.skipped().is_empty());
+    let times = kept.times();
+    assert!(times[0].abs() < FRAME / 2.0, "{}", times[0]);
+    in_order(&times);
+    let end = segments.last().unwrap().end();
+    assert!(end - times.last().unwrap() < 1.5 * FRAME);
+    assert!(
+        kept.pictures
+            .iter()
+            .all(|&(_, width, height)| (width, height) == (1280, 710))
+    );
+    // Its sound starts 83 ms before its video.
+    assert!(kept.sounds[0].time.abs() < 0.1, "{}", kept.sounds[0].time);
+    sound_in_order(&kept.sounds);
+    assert!((kept.sounds.last().unwrap().end() - end).abs() < 0.1);
+}
+
+/// Decoding from where a seek goes gives no picture before it.
+#[test]
+fn a_segment_decoded_from_within_starts_there() {
+    let Some(path) = ignored(FILE) else {
+        return;
+    };
+    let cast = Cast::of(path, None);
+    let segment = cast.segments(0, 1..2).remove(0);
+    let from = segment.start + 2.0;
+    let mut kept = Kept::default();
+    assert!(Decoding::new(48_000).segment(&segment, Some(from), &mut kept));
+    let times = kept.times();
+    assert!((times[0] - from).abs() < FRAME, "{} for {from}", times[0]);
+    in_order(&times);
+    assert!(kept.sounds.iter().all(|sound| sound.end() > from));
+}
+
+/// A move between versions keeps time: no gap, no jump, though the
+/// pictures change size.
+#[test]
+fn a_move_between_versions_keeps_time() {
+    let Some(path) = ignored(FILE) else {
+        return;
+    };
+    if !stream_server::testing::encodes_here(stream_server::VideoCodec::H264, false) {
+        return;
+    }
+    let cast = Cast::of(path, None);
+    let sizes = by_size(&cast);
+    assert!(sizes.len() > 1, "no lighter version");
+    let light = cast.segments(sizes[0], 0..1);
+    let heavy = cast.segments(*sizes.last().unwrap(), 1..2);
+    let mut decoding = Decoding::new(48_000);
+    let mut kept = Kept::default();
+    for segment in light.iter().chain(&heavy) {
+        assert!(decoding.segment(segment, None, &mut kept));
+    }
+    assert!(decoding.skipped().is_empty());
+    in_order(&kept.times());
+    sound_in_order(&kept.sounds);
+    let moved = heavy[0].start;
+    let before = kept
+        .pictures
+        .iter()
+        .rfind(|picture| picture.0 < moved)
+        .unwrap();
+    let after = kept
+        .pictures
+        .iter()
+        .find(|picture| picture.0 >= moved)
+        .unwrap();
+    assert!(after.0 - moved < FRAME, "{} at {moved}", after.0);
+    assert!(before.1 < after.1, "{before:?} then {after:?}");
+}
+
+/// A segment that doesn't decode is skipped and listed, and the next
+/// plays from its start.
+#[test]
+fn a_segment_that_does_not_decode_is_skipped_and_listed() {
+    let Some(path) = ignored(FILE) else {
+        return;
+    };
+    let cast = Cast::of(path, None);
+    let mut segments = cast.segments(0, 0..3);
+    segments[1].bytes = b"not a segment ".repeat(1000);
+    let mut decoding = Decoding::new(48_000);
+    let mut kept = Kept::default();
+    for segment in &segments {
+        assert!(decoding.segment(segment, None, &mut kept));
+    }
+    let skipped: Vec<&str> = decoding
+        .skipped()
+        .iter()
+        .map(|skipped| skipped.name.as_str())
+        .collect();
+    assert_eq!(skipped, [segments[1].name.as_str()]);
+    assert!(!decoding.skipped()[0].why.is_empty());
+    let times = kept.times();
+    let (start, end) = (segments[1].start, segments[1].end());
+    assert!(times.iter().all(|&time| time < start || time >= end - 1e-3));
+    let next = times.iter().find(|&&time| time >= end - 1e-3).unwrap();
+    assert!((next - end).abs() < FRAME / 2.0, "{next} for {end}");
+    assert!(times.iter().any(|&time| time < start));
+}
+
+/// A segment with neither video nor sound is skipped, as is one with no
+/// bytes at all.
+#[test]
+fn what_is_not_media_is_skipped() {
+    let segment = |name: &str, bytes: Vec<u8>| Segment {
+        name: name.into(),
+        version: 0,
+        start: 0.0,
+        duration: 6.0,
+        init: None,
+        bytes,
+    };
+    let mut decoding = Decoding::new(48_000);
+    let mut kept = Kept::default();
+    assert!(decoding.segment(&segment("0.m4s", Vec::new()), None, &mut kept));
+    assert!(decoding.segment(&segment("1.ts", vec![0x47; 188 * 20]), None, &mut kept));
+    let names: Vec<&str> = decoding
+        .skipped()
+        .iter()
+        .map(|skipped| skipped.name.as_str())
+        .collect();
+    assert_eq!(names, ["1.ts", "0.m4s"]);
+    assert!(kept.pictures.is_empty() && kept.sounds.is_empty());
+}
+
+/// The sound of what Plays casts, AC-3 and E-AC-3 in 5.1 or stereo, and
+/// AAC at 44.1 kHz, is decoded to stereo at the speaker's rate, in time,
+/// and not silent.
+#[test]
+fn sound_is_decoded_to_stereo_at_the_speakers_rate() {
+    let files = [
+        "Neon Genesis Evangelion 01.mkv",
+        "Mystery Box Dolby Vision Profile 5.mp4",
+        "DVprofile10.mkv",
+        "4K60p.mov",
+    ];
+    for name in files {
+        let Some(path) = ignored(name) else {
+            continue;
+        };
+        ffmpeg_safe::init().unwrap();
+        let mut input = ffmpeg_safe::input_file(&path).unwrap();
+        let (index, audio) = {
+            let stream = input.streams().best(media::Type::Audio).unwrap();
+            (stream.index(), open_audio(&stream).unwrap())
+        };
+        let mut decoding = Decoding::new(48_000);
+        decoding.audio = Some(audio);
+        let mut kept = Kept::default();
+        let mut gave = false;
+        for (stream, packet) in input.packets() {
+            if stream.index() != index {
+                continue;
+            }
+            assert!(decoding.decode(&packet, 0.0, f64::NEG_INFINITY, &mut kept, &mut gave));
+            if kept.sounds.last().is_some_and(|sound| sound.end() > 5.0) {
+                break;
+            }
+        }
+        assert!(gave, "{name}");
+        sound_in_order(&kept.sounds);
+        let first = kept.sounds[0].time;
+        let last = kept.sounds.last().unwrap().end();
+        let frames: usize = kept.sounds.iter().map(Sound::frames).sum();
+        let timed = (last - first) * 48_000.0;
+        assert!(
+            (frames as f64 - timed).abs() < 48.0,
+            "{name}: {frames} for {timed}"
+        );
+        let loudest = kept
+            .sounds
+            .iter()
+            .flat_map(|sound| sound.samples.iter())
+            .fold(0.0f32, |loudest, sample| loudest.max(sample.abs()));
+        assert!(loudest > 0.01 && loudest <= 1.0, "{name}: {loudest}");
+    }
+}
