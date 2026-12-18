@@ -3,12 +3,17 @@
 //! once, and so do test runs, so each is made whole before it's where they
 //! look.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fmt::Debug;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::testing::Gate;
 
 /// Where media made for the tests is kept.
 pub fn kept() -> PathBuf {
@@ -61,14 +66,30 @@ pub fn media(name: &str, args: &[&str]) -> PathBuf {
 /// A test file `program` makes, as `ffmpeg` does. The test fails if it
 /// can't.
 pub fn made_by(program: &str, name: &str, args: &[&str]) -> PathBuf {
-    made_from(program, name, &[], args)
+    made_from::<&str>(program, name, &[], args)
 }
 
 /// As `made_by`, from `inputs` too, each named and what it holds.
-pub fn made_from(program: &str, name: &str, inputs: &[(&str, &str)], args: &[&str]) -> PathBuf {
+pub fn made_from<C: AsRef<[u8]> + Debug>(
+    program: &str,
+    name: &str,
+    inputs: &[(&str, C)],
+    args: &[&str],
+) -> PathBuf {
+    made_from_in(&kept(), program, name, inputs, args)
+}
+
+/// As `made_from`, made in `folder`.
+pub fn made_from_in<C: AsRef<[u8]> + Debug>(
+    folder: &Path,
+    program: &str,
+    name: &str,
+    inputs: &[(&str, C)],
+    args: &[&str],
+) -> PathBuf {
     ffmpeg_next::init().unwrap();
     made_in(
-        &kept(),
+        folder,
         name,
         &recipe(program, inputs, args),
         running(program, name, inputs, args),
@@ -78,7 +99,7 @@ pub fn made_from(program: &str, name: &str, inputs: &[(&str, &str)], args: &[&st
 /// How `program` makes something from `inputs` and `args`, and which
 /// version of it: made another way, or by another version, as after an
 /// upgrade, it's made again.
-fn recipe(program: &str, inputs: &[(&str, &str)], args: &[&str]) -> String {
+fn recipe(program: &str, inputs: &[(&str, impl Debug)], args: &[&str]) -> String {
     format!("{}: {program} {args:?} {inputs:?}", version(program))
 }
 
@@ -106,13 +127,16 @@ fn version(program: &str) -> String {
 fn running<'a>(
     program: &'a str,
     name: &'a str,
-    inputs: &'a [(&str, &str)],
+    inputs: &'a [(&str, impl AsRef<[u8]>)],
     args: &'a [&str],
 ) -> impl FnOnce(&Path) -> Result<(), String> + 'a {
     move |out| {
         let folder = out.parent().unwrap();
         for (input, contents) in inputs {
             fs::write(folder.join(input), contents).map_err(|err| err.to_string())?;
+        }
+        if let Some(gate) = HELD.with(|held| held.borrow().clone()) {
+            gate.pass();
         }
         let args = args.iter().map(|&arg| {
             if inputs.iter().any(|(input, _)| *input == arg) {
@@ -191,6 +215,18 @@ pub fn made_in(
     how.rewind().unwrap();
     how.write_all(recipe.as_bytes()).unwrap();
     path
+}
+
+thread_local! {
+    /// Where a making on this thread stops once its inputs are written,
+    /// before its program runs, for as long as a test holds it there.
+    static HELD: RefCell<Option<Arc<Gate>>> = const { RefCell::new(None) };
+}
+
+/// Have each making on this thread stop at `gate` once its inputs are
+/// written, before its program runs.
+pub fn hold_makings_at(gate: Arc<Gate>) {
+    HELD.with(|held| *held.borrow_mut() = Some(gate));
 }
 
 /// Those whose making `made_in` found another making, and waited for.
@@ -311,8 +347,9 @@ fn made_another_way_its_made_again() {
 fn made_by_another_version_of_its_program_its_made_again() {
     let folder = crate::files::test_folder("made-by-a-version");
     let args = ["-f", "lavfi", "-i", "color=size=16x16", "-frames:v", "1"];
-    let how = recipe("ffmpeg", &[], &args);
-    let making = running("ffmpeg", "frame.png", &[], &args);
+    let none: &[(&str, &str)] = &[];
+    let how = recipe("ffmpeg", none, &args);
+    let making = running("ffmpeg", "frame.png", none, &args);
     let path = made_in(&folder, "frame.png", &how, making);
     let said = Command::new("ffmpeg").arg("-version").output().unwrap();
     let said = String::from_utf8_lossy(&said.stdout);

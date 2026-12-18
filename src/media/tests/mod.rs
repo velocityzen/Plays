@@ -2,7 +2,7 @@
 //! with the `ffmpeg` command line tool. Without it they fail, rather than
 //! pass having checked nothing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1668,17 +1668,22 @@ fn opens_with_the_tracks_wanted() {
 /// Four seconds of video, English sound, and English PGS, not the
 /// default: a box from 1 to 2, then a forced one from 3 to 4.
 pub(crate) fn forced_media() -> PathBuf {
-    let folder = crate::files::test_folder("forced-pgs");
-    std::fs::create_dir_all(&folder).unwrap();
+    forced_media_in(&kept())
+}
+
+/// As `forced_media`, made in `folder`. Its picture file is written where
+/// it's made, for it alone, and makes part of how it's made.
+fn forced_media_in(folder: &Path) -> PathBuf {
     let shape = ((100, 400), (200, 20));
     let sets = [
         subtitles::testing::pgs_shown((720, 480), shape, false, (1.0, 2.0)),
         subtitles::testing::pgs_shown((720, 480), shape, true, (3.0, 4.0)),
     ];
-    let sup = folder.join("boxes.sup");
-    std::fs::write(&sup, sets.concat()).unwrap();
-    media(
+    made::made_from_in(
+        folder,
+        "ffmpeg",
         "forced.mkv",
+        &[("boxes.sup", sets.concat())],
         &[
             "-f",
             "lavfi",
@@ -1692,7 +1697,7 @@ pub(crate) fn forced_media() -> PathBuf {
             "-itsoffset",
             "1",
             "-i",
-            sup.to_str().unwrap(),
+            "boxes.sup",
             "-map",
             "0",
             "-map",
@@ -1717,6 +1722,46 @@ pub(crate) fn forced_media() -> PathBuf {
             "matroska",
         ],
     )
+}
+
+/// Forced media made at once in two folders, each from its own picture
+/// file: the first held once its file is written, as the second is made
+/// and its thread ends, and each then made whole.
+#[test]
+fn forced_media_made_at_once_are_each_made_from_their_own_picture_file() {
+    let (first, second) = (
+        crate::files::test_folder("forced-first"),
+        crate::files::test_folder("forced-second"),
+    );
+    let held = Arc::new(Gate::default());
+    std::thread::scope(|scope| {
+        let holding = scope.spawn(|| {
+            made::hold_makings_at(Arc::clone(&held));
+            forced_media_in(&first)
+        });
+        held.wait_reached(1);
+        let other = scope.spawn(|| forced_media_in(&second)).join().unwrap();
+        held.open();
+        let made = holding.join().unwrap();
+        for (made, folder) in [(made, &first), (other, &second)] {
+            assert_eq!(made, folder.join("forced.mkv"));
+            let input = ffmpeg_safe::input_file(&made).unwrap();
+            let kinds: Vec<_> = input
+                .streams()
+                .map(|stream| stream.parameters().medium())
+                .collect();
+            assert_eq!(
+                kinds,
+                [
+                    ffmpeg_next::media::Type::Video,
+                    ffmpeg_next::media::Type::Audio,
+                    ffmpeg_next::media::Type::Subtitle
+                ],
+                "{}",
+                made.display()
+            );
+        }
+    });
 }
 
 /// Whether a bitmap subtitle shows at `time`, sought to: looked at once
