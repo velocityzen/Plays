@@ -794,7 +794,8 @@ impl Receiver {
 
     /// Its records, as an Apple TV's: what it is on `_airplay._tcp`, and how
     /// it takes sound on `_raop._tcp`, which alone an AirPlay 1 speaker has.
-    fn services(&self, name: &str, model: &str, features: &str) -> Vec<Service> {
+    /// What `announce` announces, as `name`, a `model` saying `features`.
+    pub fn services(&self, name: &str, model: &str, features: &str) -> Vec<Service> {
         let (id, public_key) = {
             let accessory = lock(&self.shared.accessory);
             (accessory.id.clone(), accessory.public_key())

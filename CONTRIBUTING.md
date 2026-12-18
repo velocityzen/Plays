@@ -64,6 +64,15 @@ test on over SSH; its header says how.
 it first to run your build. Tests and smoke runs take no socket, unless
 `PLAYS_SOCKET` names one.
 
+### Casting to PlayCast
+
+`cargo run -p playcast` opens PlayCast (`crates/playcast`), a device to
+cast to: an Apple TV or a TV with AirPlay, picked in its window. Plays finds
+it as the real one, on this computer too. It keeps who it is in `playcast`
+in the config folder. Plays' build leaves it out. On macOS, allow it to
+accept incoming connections when the firewall asks: till then, Plays can't
+reach it.
+
 ### Bundling, installing, releasing
 
 - `script/bundle-macos` makes `target/release/Plays.app`, with its own

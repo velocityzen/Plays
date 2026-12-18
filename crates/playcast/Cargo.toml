@@ -1,0 +1,33 @@
+[package]
+name = "playcast"
+version = "0.1.0"
+edition = "2024"
+description = "A streaming device emulator to cast to while developing: an Apple TV, a TV or a set-top box that Plays finds, pairs with and plays on"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The AirPlay receiver it acts as, which tells it what senders do.
+airplay = { path = "../airplay", features = ["receiver"] }
+# Where it keeps who it is and what it acts as.
+dirs = "5"
+env_logger = "0.11"
+# The receiver's threads nudge the window to draw what changed.
+futures = "0.3"
+gpui = { workspace = true }
+# This computer's addresses, which it shows.
+if-addrs = { workspace = true }
+log = { workspace = true }
+# Announcing it over mDNS, and the clock its receivers go by.
+network = { workspace = true, features = ["mdns"] }
+# What a TV with AirPlay built in says of its screen.
+plist = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# The window, headless.
+gpui = { workspace = true, features = ["test-support"] }
