@@ -1046,6 +1046,89 @@ fn speakers(screen: &str, names: &[&str]) -> Option<String> {
     speakers_of(screen, &outputs(names)).map(|device| device.name.clone())
 }
 
+/// The speakers `window` plays through, sent or dragged to their screen,
+/// or opened there, if any.
+fn screen_sound(window: PlayerWindowHandle, cx: &TestAppContext) -> Option<String> {
+    window
+        .read_with(cx, |player_window, _| {
+            (player_window.screen_sound()).map(|device| device.name.clone())
+        })
+        .unwrap()
+}
+
+/// A window opened on screen `on`, once it's made.
+fn opened_on(on: DisplayId, cx: &mut VisualTestContext) -> PlayerWindowHandle {
+    let window = cx
+        .update(|_, cx| {
+            let bounds = Bounds::centered(Some(on), WINDOW_SIZE, cx);
+            PlayerWindow::open_window_at(Some(on), bounds, cx)
+        })
+        .expect("opening a window");
+    cx.run_until_parked();
+    let on_screen = window.update(cx, |_, window, cx| screens::of(window, cx));
+    assert_eq!(on_screen.unwrap(), Some(u32::from(on)), "opened there");
+    window
+}
+
+/// A window that opens on a screen plays as one dragged there from the
+/// screen whose speakers the app plays through would: through its
+/// speakers, as Settings say for it. Not on one without, nor where the
+/// app plays through AirPods, nor where Settings say never.
+#[gpui::test]
+fn a_window_that_opens_on_a_screen_plays_through_its_speakers(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let ([laptop, studio, plain], speakers) = desk(&mut cx);
+    let opened = |on, cx: &mut VisualTestContext| screen_sound(opened_on(on, cx), cx);
+    assert_eq!(opened(studio, &mut cx), Some(speakers.clone()));
+    assert_eq!(opened(plain, &mut cx), None, "no speakers");
+    assert_eq!(opened(laptop, &mut cx), None, "as the app plays");
+    app_plays_through("airpods", "AirPods", &mut cx);
+    assert_eq!(opened(studio, &mut cx), None, "from AirPods");
+    app_plays_through("speakers", "MacBook Pro Speakers", &mut cx);
+    let name = cx.update(|_, cx| {
+        let connected = screens::connected(cx);
+        let screen = connected
+            .iter()
+            .find(|screen| screen.id == u32::from(studio));
+        screen.expect("a screen").name.clone()
+    });
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.screen_speakers.insert(name, ScreenSpeakers::Never);
+        })
+    });
+    assert_eq!(opened(studio, &mut cx), None, "never there");
+}
+
+/// A window that opens as the app starts, before its outputs are listed
+/// or the one it plays through is known, plays through its screen's
+/// speakers once they are; and stays as it is as they change after.
+#[gpui::test]
+fn a_window_that_opens_before_the_outputs_are_known_follows_its_screen_once_they_are(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = testing::start(cx);
+    let ([_, studio, _], speakers) = desk(&mut cx);
+    cx.update(|_, cx| AudioEngine::set_devices(Vec::new(), cx));
+    let window = opened_on(studio, &mut cx);
+    assert_eq!(screen_sound(window, &cx), None, "none listed");
+    laptop_speakers(true, &speakers, &mut cx);
+    cx.run_until_parked();
+    assert_eq!(screen_sound(window, &cx), Some(speakers.clone()), "listed");
+
+    // The app's output not known yet.
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.audio_output.device = None));
+    let window = opened_on(studio, &mut cx);
+    assert_eq!(screen_sound(window, &cx), None, "the app's not known");
+    app_plays_through("speakers", "MacBook Pro Speakers", &mut cx);
+    cx.run_until_parked();
+    assert_eq!(screen_sound(window, &cx), Some(speakers.clone()), "known");
+    // Then it's where it was: the app's output going elsewhere is no move.
+    app_plays_through("airpods", "AirPods", &mut cx);
+    cx.run_until_parked();
+    assert_eq!(screen_sound(window, &cx), Some(speakers));
+}
+
 #[test]
 fn a_screens_speakers_are_the_output_named_after_it() {
     let mac = ["MacBook Pro Speakers", "AirPods Pro", "LG TV SSCR2"];
