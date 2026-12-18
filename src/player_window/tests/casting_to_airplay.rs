@@ -16,6 +16,7 @@ use super::open;
 use super::sound_to_airplay::forget_tv;
 use crate::api::{self, Invocation};
 use crate::audio::AudioEngine;
+use crate::block::CAST_POLL;
 use crate::cast::airplay::{AirPlayTarget, START_LIMIT};
 use crate::cast::pairings::Said;
 use crate::cast::{AppPairings, Casting, Pairings, Protocol};
@@ -744,6 +745,14 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
     assert_eq!(tv.state().requests("POST", "/stop").len(), 1);
     let here = view.read_with(&cx, |view, _| view.player().position());
     assert!((here - sent).abs() < 0.1, "here, from {here}, not {sent}");
+    // Paused, as it was: it never played there.
+    assert!(!view.read_with(&cx, |view, _| view.player().is_playing()));
+    testing::step_clock(&mut cx, CAST_POLL);
+    let still = view.read_with(&cx, |view, _| view.player().position());
+    assert!(
+        (still - sent).abs() < 0.1,
+        "still, from {still}, not {sent}"
+    );
 }
 
 /// A TV given a paused block before it's ready to play it, as an Apple TV

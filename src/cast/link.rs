@@ -287,7 +287,9 @@ impl Link {
 
     /// Where the device is, and whether it plays: what it last said, moved
     /// on by the time since once it's seen moving; or what was last asked
-    /// of it, until it has done that.
+    /// of it, until it has done that. Loading, it plays where it was asked
+    /// to, once it can: a TV loading what it was given paused, or never
+    /// ready to play it, doesn't play.
     fn shown(&self) -> (f64, bool) {
         let shared = self.shared.lock();
         match shared.status {
@@ -300,7 +302,11 @@ impl Link {
                 if let Some(duration) = status.duration.or(shared.duration) {
                     position = position.min(duration);
                 }
-                let playing = matches!(status.state, State::Playing | State::Buffering);
+                let playing = match status.state {
+                    State::Playing => true,
+                    State::Buffering => self.asked.playing,
+                    State::Paused | State::Ended => false,
+                };
                 (position.max(0.0), playing)
             }
             _ => (self.asked.position, self.asked.playing),

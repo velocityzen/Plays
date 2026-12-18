@@ -252,6 +252,35 @@ fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut Test
     assert_eq!(calls(&fake, &device).last(), Some(&Call::Stop));
 }
 
+/// A device loading what it was given plays where it was asked to, once
+/// it can: told to pause, it doesn't play, as a TV never ready to play
+/// doesn't; told to play, it does.
+#[gpui::test]
+fn a_device_loading_plays_where_it_was_asked_to(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let mut link = linked(cx, &fake, &device, &served());
+    // Once it has done what it was told, it says `state` at the next poll.
+    let says = |state, cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        fake.screen(&device).lock().status.state = state;
+        cx.executor().advance_clock(STATUS_POLL);
+        cx.run_until_parked();
+    };
+    link.pause();
+    says(State::Buffering, cx);
+    assert!(!link.is_playing(), "paused");
+    link.play();
+    says(State::Buffering, cx);
+    assert!(link.is_playing(), "played");
+    assert!(!link.is_moving(), "not yet");
+    // Said to play, it plays, whatever it was asked.
+    link.pause();
+    says(State::Playing, cx);
+    assert!(link.is_playing(), "played from the TV");
+    cx.executor().block_test(link.stop().expect("its task"));
+}
+
 /// A link says a change after each round, so a test waiting for what the
 /// device says looks again then.
 #[gpui::test]
