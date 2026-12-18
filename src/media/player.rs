@@ -792,13 +792,16 @@ impl Player {
     }
 
     /// Whether the frame a step on to `time` goes to is on screen: the
-    /// next queued is past it, or none is coming.
-    fn stepped_to(&self, time: f64) -> bool {
+    /// next queued is past it, or none is coming, as the picture had
+    /// `ended` before the frames due were taken. Its end read later, the
+    /// last frame may be queued still, its decoder having said it ended
+    /// since.
+    fn stepped_to(&self, time: f64, ended: bool) -> bool {
         let next = self
             .shared
             .frames()
             .and_then(|frames| frames.front().map(|f| f.pts));
-        next.is_some_and(|pts| pts > time) || self.shared.video_ended()
+        next.is_some_and(|pts| pts > time) || ended
     }
 
     /// Where a seek on its way goes, while it is: the step waiting for it,
@@ -1424,7 +1427,7 @@ impl Player {
             self.start_buffering();
         }
         if let Some(time) = self.moving.stepping_to()
-            && self.stepped_to(time)
+            && self.stepped_to(time, ends.video)
         {
             self.moving.stepped();
         }

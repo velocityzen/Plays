@@ -3935,6 +3935,39 @@ fn a_paused_seek_to_its_end_waits_for_its_frame_queued_as_a_tick_takes_the_frame
     assert_eq!(player.position(), 2.0);
 }
 
+/// A paused step on to its last frame waits for that frame, however late
+/// it's queued: queued, and its picture said to end, once a tick took the
+/// frames due, as a busy machine can, the step is still on its way, a
+/// frame before it shown, and it shows at the next tick.
+#[test]
+fn a_paused_step_on_to_its_last_frame_waits_for_it_queued_as_a_tick_takes_the_frames_due() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // Each packet of its picture takes its time, which the test steps only
+    // till it lands at frame 40: its decoder is then short of the last.
+    player.slow_decoding(2 * TAKING_STEP);
+    player.seek(mid(40));
+    ticked_till(&mut player, |player| {
+        !player.is_buffering() && frame_number(player) == Some(40)
+    });
+    assert!(!player.shared().video_ended());
+    // Woken by the step, it takes its time over a packet short of the end.
+    player.step_to(mid(49));
+    until(|| player.shared().taking());
+    player.after_taking_frames(|shared| {
+        shared.slow_decoding(Duration::ZERO);
+        shared.time().step(2 * TAKING_STEP);
+        until(|| shared.video_ended());
+    });
+    player.tick();
+    let shown = frame_number(&player).expect("a frame");
+    assert!((40..49).contains(&shown), "frame {shown}");
+    assert!(player.seeking_to().is_some(), "landed on frame {shown}");
+    player.tick();
+    assert_eq!(frame_number(&player), Some(49));
+    assert_eq!(player.seeking_to(), None);
+}
 #[test]
 fn paused_a_seek_past_where_its_picture_ends_shows_its_last_frame() {
     // Its picture ends at 2 s, its sound and subtitles at 2.021 s.
