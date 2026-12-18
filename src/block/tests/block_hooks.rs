@@ -26,7 +26,7 @@ impl Hooks for Hooked {
 impl Block {
     /// Its folder has been looked through, for the files before and after.
     pub fn knows_neighbors(&self) -> bool {
-        self.neighbors.is_some()
+        self.around.knows_folder()
     }
 
     /// Hold `cover` as what showed of the sound file before.
@@ -36,14 +36,13 @@ impl Block {
 
     /// Play through `playlist` as it is, at the file it's at.
     pub(in crate::block) fn set_playlist_as(&mut self, playlist: Option<Playlist>) {
-        self.playlist = playlist;
+        self.around.set_playlist_as(playlist);
     }
 
     /// Play `sources`, the first of which it plays, one after another;
     /// none for fewer than two.
     pub fn set_playlist(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
-        self.playlist = Playlist::new(sources);
-        self.playlist_edits += 1;
+        self.around.replace_playlist(Playlist::new(sources));
         cx.notify();
     }
 

@@ -14,6 +14,7 @@ use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Ta
 
 use self::osd::Osd;
 use self::playback::Playback;
+use super::around::{Around, Step};
 use super::console_window_view::ConsoleWindowView;
 use super::playlist::Playlist;
 use super::playlist_window_view::PlaylistWindowView;
@@ -38,7 +39,7 @@ use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
 use media::player::Tick;
-use media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
+use media::{Mixer, Picture, PlayerOptions, Source};
 
 // The model's own files, which alone reach its fields besides this one:
 // what draws it goes through its methods.
@@ -160,20 +161,9 @@ pub struct Block {
     title: SharedString,
     /// Its title without its extension, where it has one.
     stem: Option<SharedString>,
-    /// The files before and after this one in its folder, for the previous
-    /// and next buttons; `None` while the folder is being listed.
-    neighbors: Option<Neighbors>,
-    /// Lists the folder (`find_neighbors`).
-    finding_neighbors: Task<()>,
-    /// The files opened with this one, to play one after another, as
-    /// Settings → Playback can have them; for the previous and next
-    /// buttons in place of its folder's.
-    playlist: Option<Playlist>,
-    /// Counts the changes to its playlist, for its window to see them.
-    playlist_edits: u64,
-    /// Going on to the next file at the end of this one is called off, as
-    /// its countdown's cross does (`stay`).
-    stays: bool,
+    /// What plays before and after this file: its playlist, else its
+    /// folder's files; and whether it goes on to the next at its end.
+    around: Around,
     /// Where the seek bar is dragged to, until it plays from there.
     scrub: Option<f64>,
     /// The panels it shows over its video.
@@ -353,8 +343,8 @@ impl Block {
     ) -> Self {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
-        let playlist = Playlist::new(playlist);
-        let wanted = wanted(&source, playlist.is_some(), cx);
+        let around = Around::new(playlist);
+        let wanted = wanted(&source, around.has_playlist(), cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::default();
@@ -388,11 +378,7 @@ impl Block {
             held_cover: None,
             title,
             stem,
-            neighbors: None,
-            finding_neighbors: Task::ready(()),
-            playlist,
-            playlist_edits: 0,
-            stays: false,
+            around,
             scrub: None,
             over_video: settings.over_video,
             osd: None,
@@ -420,17 +406,17 @@ impl Block {
     /// Find the files before and after this one in its folder, in the
     /// background: the folder may be on a network drive.
     pub fn find_neighbors(&mut self, cx: &mut Context<Self>) {
-        self.neighbors = None;
         let source = self.playback.local().source().clone();
         let listing = cx.background_spawn(async move { source.neighbors() });
-        self.finding_neighbors = cx.spawn(async move |this, cx| {
+        let listing = cx.spawn(async move |this, cx| {
             let neighbors = listing.await;
             this.update(cx, |this, cx| {
-                this.neighbors = Some(neighbors);
+                this.around.listed(neighbors);
                 cx.notify();
             })
             .ok();
         });
+        self.around.list_folder(listing);
     }
 
     /// What it's called, as its header shows it.
@@ -447,22 +433,13 @@ impl Block {
     /// Where what it plays is in its playlist, as its header says: "2 of
     /// 5"; none without one.
     pub fn playlist_counter(&self) -> Option<String> {
-        self.playlist.as_ref().map(Playlist::counter)
+        self.around.playlist().map(Playlist::counter)
     }
 
     /// There's a file before (`-1`) or after (`1`) this one: in its
     /// playlist, if it has one, else in its folder, once looked through.
     pub fn has_beside(&self, direction: i32) -> bool {
-        if let Some(playlist) = &self.playlist {
-            return playlist.beside(direction).is_some();
-        }
-        self.neighbors.as_ref().is_some_and(|neighbors| {
-            if direction < 0 {
-                neighbors.previous.is_some()
-            } else {
-                neighbors.next.is_some()
-            }
-        })
+        self.around.has_beside(direction)
     }
 
     /// Play the media file before (`-1`) or after (`1`) this one instead:
@@ -470,36 +447,22 @@ impl Block {
     /// Without one, say so, as only a shortcut gets here then.
     pub fn open_neighbor(&mut self, direction: i32, cx: &mut Context<Self>) {
         let side = if direction < 0 { "previous" } else { "next" };
-        if let Some(playlist) = &mut self.playlist {
-            match playlist.step(direction) {
-                Some(source) => {
-                    let playing = self.is_playing();
-                    self.switch_to(source, playing, cx);
-                }
-                None => self.note(format!("No {side} file in its playlist"), cx),
+        match self.around.step(direction) {
+            Step::InPlaylist(source) => {
+                let playing = self.is_playing();
+                self.switch_to(source, playing, cx);
             }
-            return;
+            Step::PastPlaylist => self.note(format!("No {side} file in its playlist"), cx),
+            Step::InFolder(path) => self.play_instead(path, cx),
+            Step::PastFolder => self.note(format!("No {side} file in its folder"), cx),
+            Step::Listing => self.note("Still looking through its folder", cx),
         }
-        let Some(neighbors) = &self.neighbors else {
-            self.note("Still looking through its folder", cx);
-            return;
-        };
-        let neighbor = if direction < 0 {
-            neighbors.previous.clone()
-        } else {
-            neighbors.next.clone()
-        };
-        let Some(path) = neighbor else {
-            self.note(format!("No {side} file in its folder"), cx);
-            return;
-        };
-        self.play_instead(path, cx);
     }
 
     /// The file in its folder numbered one more than this one, where there's
     /// one (`Neighbors::next_episode`).
     pub(super) fn next_episode(&self) -> Option<&Path> {
-        self.neighbors.as_ref()?.next_episode(self.file()?)
+        self.around.next_episode(self.file()?)
     }
 
     /// Once this file has played to its end, play on, playing, as
@@ -508,20 +471,15 @@ impl Block {
     /// A file in a playlist that can't play while it's set to gives way to
     /// the next, saying so.
     fn play_on(&mut self, cx: &mut Context<Self>) {
-        let failed = self.playlist.is_some()
+        let failed = self.around.has_playlist()
             && self.casting().is_none()
             && self.playback.local().failed_playing();
         if !(self.playback.played_out() || failed) || !self.skip_state(cx).plays_on() {
             return;
         }
         let failed = failed.then(|| self.title.clone());
-        let next = match &mut self.playlist {
-            Some(playlist) => playlist.step(1),
-            None => self
-                .next_episode()
-                .map(|next| Source::File(next.to_owned())),
-        };
-        if let Some(next) = next {
+        let file = self.file().map(Path::to_owned);
+        if let Some(next) = self.around.play_on(file.as_deref()) {
             self.switch_to(next, true, cx);
             if let Some(title) = failed {
                 self.note(format!("Couldn't play {title}"), cx);
@@ -532,9 +490,7 @@ impl Block {
     /// The media files in its file's folder, by name, once it has been
     /// looked through; none for a stream.
     pub fn folder_files(&self) -> Option<&[PathBuf]> {
-        self.neighbors
-            .as_ref()
-            .map(|neighbors| neighbors.all.as_slice())
+        self.around.folder_files()
     }
 
     /// What it shows of its file, and its title: the sound file's before,
@@ -589,13 +545,7 @@ impl Block {
     /// playlist, it plays on from there; not, it ends the playlist.
     pub fn play_instead(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let source = Source::File(path);
-        if self
-            .playlist
-            .as_mut()
-            .is_some_and(|playlist| !playlist.go_to(&source))
-        {
-            self.playlist = None;
-        }
+        self.around.go_to(&source);
         let playing = self.is_playing();
         self.switch_to(source, playing, cx);
     }
@@ -626,7 +576,7 @@ impl Block {
             player.audio_delay(),
             (player.subtitle_delay(), player.subtitle_speed()),
         );
-        let wanted = wanted(&source, self.playlist.is_some(), cx);
+        let wanted = wanted(&source, self.around.has_playlist(), cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
         self.added.clone_from(&wanted.added);
@@ -659,7 +609,7 @@ impl Block {
         self.hidden_subtitles = None;
         self.syncing = None;
         self.osd = None;
-        self.stays = false;
+        self.around.opened();
         if let Some(device) = casting {
             self.cast_once_known(device, autoplay, cx);
         }
@@ -706,11 +656,8 @@ impl Block {
         {
             return None;
         }
-        let next = match &self.playlist {
-            Some(playlist) => playlist.beside(1)?.clone(),
-            None => Source::File(self.next_episode()?.to_owned()),
-        };
-        let in_playlist = self.playlist.is_some();
+        let next = self.around.next(self.file())?;
+        let in_playlist = self.around.has_playlist();
         let resumes = matches!(&next, Source::File(path)
             if progress::recall(path, in_playlist, cx).is_some());
         (!resumes).then_some(next)
@@ -730,7 +677,7 @@ impl Block {
                 .as_deref()
                 .map_or(&[][..], |info| info.tracks.as_slice());
             let carried = self.carried.clone().on(self.picked, tracks);
-            let wanted = wanted(&next, self.playlist.is_some(), cx).carrying(&carried);
+            let wanted = wanted(&next, self.around.has_playlist(), cx).carrying(&carried);
             let options = self.options(wanted, false, cx);
             self.playback.open_next(&next, options);
         }
@@ -810,13 +757,13 @@ impl Block {
             (told, now) => told.is_none() && now.is_none(),
         };
         let same_casting = told.casting.as_ref() == self.casting();
-        let same_playlist = told.playlist.as_ref() == self.playlist.as_ref();
+        let same_playlist = told.playlist.as_ref() == self.around.playlist();
         if same_info && same_casting && same_playlist && told.shown == shown {
             return;
         }
         let playlist = match same_playlist {
             true => self.told.playlist.take(),
-            false => self.playlist.clone(),
+            false => self.around.playlist().cloned(),
         };
         self.told = Told {
             info,
@@ -901,7 +848,7 @@ impl Block {
         let Source::File(path) = self.playback.local().source() else {
             return;
         };
-        let in_playlist = self.playlist.is_some();
+        let in_playlist = self.around.has_playlist();
         let (kept, position) = (
             progress::kept(path, in_playlist, cx),
             progress::recall(path, in_playlist, cx),

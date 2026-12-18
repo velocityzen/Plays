@@ -32,7 +32,7 @@ impl Block {
     /// without a playlist, the one it plays.
     pub fn playlist_rows(&self) -> Vec<PlaylistRow> {
         let current = self.playback.local().source();
-        let Some(playlist) = &self.playlist else {
+        let Some(playlist) = self.around.playlist() else {
             return vec![PlaylistRow {
                 number: Some(1),
                 source: current.clone(),
@@ -60,9 +60,7 @@ impl Block {
 
     /// How many files its playlist has: 1, the one it plays, without one.
     pub fn playlist_len(&self) -> usize {
-        self.playlist
-            .as_ref()
-            .map_or(1, |playlist| playlist.sources().len())
+        (self.around.playlist()).map_or(1, |playlist| playlist.sources().len())
     }
 
     /// The files at `numbers`, from 1, in its playlist, or the one it plays
@@ -81,24 +79,20 @@ impl Block {
 
     /// Whether it has a playlist, not just the one it plays.
     pub fn has_playlist(&self) -> bool {
-        self.playlist.is_some()
+        self.around.has_playlist()
     }
 
     /// What its playlist window's rows change with: each edit of its
     /// playlist, where the one playing is in it, and which that is.
     pub(in crate::block) fn playlist_state(&self) -> (u64, Option<Place>, Source) {
-        let place = self.playlist.as_ref().map(Playlist::place);
-        let current = self.playback.local().source().clone();
-        (self.playlist_edits, place, current)
+        let (edits, place) = self.around.state();
+        (edits, place, self.playback.local().source().clone())
     }
 
     /// What it would save as a playlist: its playlist, or the one it
     /// plays.
     fn playlist_sources(&self) -> Vec<Source> {
-        match &self.playlist {
-            Some(playlist) => playlist.sources().to_vec(),
-            None => vec![self.playback.local().source().clone()],
-        }
+        self.around.sources_or(self.playback.local().source())
     }
 
     /// Change its playlist by `edit`, a list of the one it plays where it
@@ -110,13 +104,8 @@ impl Block {
         edit: impl FnOnce(&mut Playlist) -> T,
         cx: &mut Context<Self>,
     ) -> T {
-        let mut playlist = self
-            .playlist
-            .take()
-            .unwrap_or_else(|| Playlist::playing(vec![self.playback.local().source().clone()], 0));
-        let edited = edit(&mut playlist);
-        self.playlist = (!playlist.says_nothing()).then_some(playlist);
-        self.playlist_edits += 1;
+        let playing = self.playback.local().source().clone();
+        let edited = self.around.edit(&playing, edit);
         self.open_next(cx);
         cx.notify();
         edited

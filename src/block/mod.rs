@@ -7,6 +7,7 @@
 //! block through its `Block`; only its window draws it.
 
 mod add_urls_view;
+mod around;
 #[allow(clippy::module_inception)]
 mod block;
 mod block_view;
