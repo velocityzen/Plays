@@ -4190,8 +4190,15 @@ fn over_the_budget_the_cache_of_the_player_drawn_latest_keeps_its_frames() {
     let early_cache = joined(&mut early);
     shown_till_landed(&mut early);
     assert!(!early_cache.is_empty(), "kept alone");
+    // Joined, the cache of a player not drawn yet has none of the budget:
+    // what's decoded before it's drawn isn't kept. Its decode thread is
+    // held, before it reads a packet, till it's drawn.
+    let known = Arc::new(Gate::default());
+    (crate::media::decoder::HELD_KNOWN.lock().unwrap()).push((other.clone(), known.clone()));
     let mut late = Player::open(Source::File(other), None, stepped(false, false));
+    known.wait_reached(1);
     let late_cache = joined(&mut late);
+    known.open();
     shown_till_landed(&mut late);
     assert!(!Arc::ptr_eq(&early_cache, &late_cache), "another file's");
     assert_eq!(late_cache.usage().1, frame_cache::CACHE_BYTES);
