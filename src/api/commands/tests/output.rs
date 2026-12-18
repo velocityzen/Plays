@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::route;
 use crate::audio::Route;
-use crate::media::output::Playing;
+use media::output::Playing;
 
 #[test]
 fn says_where_the_sound_goes() {

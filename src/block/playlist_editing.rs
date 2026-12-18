@@ -11,9 +11,9 @@ use gpui::{AppContext as _, Context, PathPromptOptions, Task};
 
 use super::Block;
 use crate::block::playlist::{Place, Playlist};
-use crate::media::{Source, playlist_file};
 use crate::player_window::expanded;
 use crate::recents;
+use media::{Source, playlist_file};
 
 /// A row of a block's playlist, as its window lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -5,7 +5,7 @@
 # needs to repackage and re-encode for TVs and speakers: the MP4, MPEG-TS,
 # ADTS and FLAC muxers, the AAC, AC-3, E-AC-3 and FLAC encoders, and the
 # hardware video encoders (no software one). Of its protocols, only those
-# Plays opens: files, and the streams src/media/source.rs takes, with what
+# Plays opens: files, and the streams crates/media/src/source.rs takes, with what
 # they need (TLS, RTMP's tunnels). They go in a folder named for
 # FFmpeg's version, such as build/ffmpeg-9.1, where .cargo/config.toml
 # points the Rust build, and are built again only when this script or a

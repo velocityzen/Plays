@@ -1205,7 +1205,7 @@ fn a_file_whose_name_isnt_utf8_is_handed_over_whole(cx: &mut TestAppContext) {
         client::hand_over(&path, &[OsString::from_vec(name)]).map_err(said)
     });
     assert_eq!(handed, Ok(()));
-    let opened = files::address(&file);
+    let opened = media::source::address(&file);
     assert!(opened.starts_with("file:///"), "{opened}");
     wait_until(&mut cx, |cx| {
         window

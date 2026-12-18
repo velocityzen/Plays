@@ -21,11 +21,11 @@ use gpui::{App, Context, Entity, EntityId, Window};
 
 use crate::audio::{AudioEngine, OutputLease, Route};
 use crate::block::Block;
-use crate::media::Mixer;
-use crate::media::output::DeviceInfo;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
+use media::Mixer;
+use media::output::DeviceInfo;
 
 impl PlayerWindow {
     /// The speakers it plays through, sent to their screen, if any.

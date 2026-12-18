@@ -14,11 +14,11 @@ use crate::api::args::Kind;
 use crate::api::registry::{self, Spec};
 use crate::api::{self, Invocation, Target};
 use crate::block::Block;
-use crate::media::Source;
-use crate::media::tempo::MIN_SPEED;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
+use media::Source;
+use media::tempo::MIN_SPEED;
 use ui::theme::layout::WINDOW_SIZE;
 
 /// What each acts on, as its ids start, from the narrowest, and the end

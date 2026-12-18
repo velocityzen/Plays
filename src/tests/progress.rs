@@ -2,10 +2,10 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::files;
-use crate::media::Orientation;
-use crate::media::framing::{ASPECT_RATIOS, CROPS};
-use crate::media::picking::Subtitles;
 use crate::settings::Save;
+use media::Orientation;
+use media::framing::{ASPECT_RATIOS, CROPS};
+use media::picking::Subtitles;
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -458,7 +458,7 @@ fn no_places_are_kept_when_settings_say_not_to(cx: &mut TestAppContext) {
 
 #[test]
 fn subtitles_speed_is_saved_by_its_frame_rates_names_and_read_back() {
-    use crate::media::fitting::speeds;
+    use media::fitting::speeds;
 
     let pal = speeds()
         .into_iter()

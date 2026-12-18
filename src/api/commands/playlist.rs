@@ -16,7 +16,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
 use crate::block::{Block, PlaylistRow};
-use crate::media::Source;
+use media::Source;
 
 /// What the playlist window is looked for by.
 const WINDOW: &[&str] = &["playlist", "queue", "files", "list", "window"];
@@ -398,8 +398,8 @@ pub fn listed(block: &Block) -> Value {
 fn item(row: &PlaylistRow) -> Option<Value> {
     let number = row.number?;
     let (file, url) = match &row.source {
-        crate::media::Source::File(path) => (Some(path.display().to_string()), None),
-        crate::media::Source::Url(_) => (None, Some(row.source.to_string())),
+        media::Source::File(path) => (Some(path.display().to_string()), None),
+        media::Source::Url(_) => (None, Some(row.source.to_string())),
     };
     Some(json!({
         "number": number,

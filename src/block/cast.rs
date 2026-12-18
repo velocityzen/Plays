@@ -23,12 +23,12 @@ use crate::cast::target::FOLLOW_POLL;
 use crate::cast::{
     Casting, Changes, Device, Error, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
 };
-use crate::media::Source;
-use crate::media::decoder::MediaInfo;
-use crate::media::details::VideoDetails;
-use crate::media::framing::Adjustments;
-use crate::media::tracks::TrackKind;
 use crate::settings::{Deblocking, Settings};
+use media::Source;
+use media::decoder::MediaInfo;
+use media::details::VideoDetails;
+use media::framing::Adjustments;
+use media::tracks::TrackKind;
 
 /// How often a casting block looks at what its device last said, which
 /// moves its bar.

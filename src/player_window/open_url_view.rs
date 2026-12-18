@@ -8,7 +8,7 @@ use gpui::{
     Subscription, Window, actions, black, div,
 };
 
-use crate::media::Source;
+use media::Source;
 use ui::components::{Button, Icon, Panel, Sizable};
 use ui::text_input::{Edited, TextInput};
 use ui::theme::text::TextStyle;

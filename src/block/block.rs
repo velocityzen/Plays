@@ -23,22 +23,22 @@ use crate::audio::OutputLease;
 use crate::cast::Device;
 use crate::hooks::Unhooked;
 use crate::id::Id;
-use crate::media::added::Added;
-use crate::media::chapters;
-use crate::media::clock::Time;
-use crate::media::decoder::MediaInfo;
-use crate::media::filtering::SharedFilters;
-use crate::media::fitting::Speed;
-use crate::media::framing::{Adjustments, Framing};
-use crate::media::nudge::Nudge;
-use crate::media::picking::{Carried, Picked, Wanted};
-use crate::media::picture::SharedTone;
-use crate::media::player::Tick;
-use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
 use crate::recents;
 use crate::settings::{AudioDevice, OverVideo, Settings, Upscaling, VideoFit};
 use crate::time::Seconds;
+use media::added::Added;
+use media::chapters;
+use media::clock::Time;
+use media::decoder::MediaInfo;
+use media::filtering::SharedFilters;
+use media::fitting::Speed;
+use media::framing::{Adjustments, Framing};
+use media::nudge::Nudge;
+use media::picking::{Carried, Picked, Wanted};
+use media::picture::SharedTone;
+use media::player::Tick;
+use media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 
 // The model's own files, which alone reach its fields besides this one:
 // what draws it goes through its methods.

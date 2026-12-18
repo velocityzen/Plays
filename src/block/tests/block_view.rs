@@ -11,8 +11,6 @@ use gpui::{
 
 use crate::api::{self, Invocation};
 use crate::block::BlockView;
-use crate::media::Source;
-use crate::media::tests::{http, stream_media};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{
     BlockFocus, ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit,
@@ -21,6 +19,8 @@ use crate::testing::{
     self, A_MOMENT, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
 use crate::time::Seconds;
+use media::Source;
+use media::testing::{http, stream_media};
 use ui::double_click;
 use ui::theme::layout::WINDOW_SIZE;
 use ui::theme::motion::MOUSE_IDLE;

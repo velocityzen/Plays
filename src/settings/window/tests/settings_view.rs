@@ -24,13 +24,13 @@ use crate::cast::pairings::Said;
 use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
-use crate::media::output::DeviceInfo;
 use crate::screens;
 use crate::settings::window::place::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
 use crate::testing::{
     self, Gate, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
 };
+use media::output::DeviceInfo;
 use ui::theme::controls::FOCUS_RING;
 use ui::theme::frame::EDGE;
 use ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE};

@@ -26,9 +26,9 @@ use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 use crate::hooks::Unhooked;
-use crate::media::tracks::language_tag;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
 use crate::time::Seconds;
+use media::tracks::language_tag;
 
 /// The subtitle track's id among what's cast.
 const TRACK: u32 = 1;

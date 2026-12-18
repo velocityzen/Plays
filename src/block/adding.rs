@@ -9,9 +9,9 @@ use anyhow::Result;
 use gpui::{AppContext as _, Context, PathPromptOptions};
 
 use super::Block;
-use crate::media::Source;
-use crate::media::added::{self, Added, AddedKind};
-use crate::media::tracks::{Track, TrackKind};
+use media::Source;
+use media::added::{self, Added, AddedKind};
+use media::tracks::{Track, TrackKind};
 
 impl Block {
     /// Add the `kind` of tracks of the file at `path`, subtitles or sound,

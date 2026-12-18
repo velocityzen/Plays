@@ -111,10 +111,10 @@ impl Recents {
 }
 
 /// Note `file` among the files played lately, by its full path, as
-/// `files::address` has it, which opens it again.
+/// `media::source::address` has it, which opens it again.
 pub fn note_file(file: &Path, cx: &mut App) {
     let path = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
-    FILES.note(&files::address(&path), cx);
+    FILES.note(&media::source::address(&path), cx);
 }
 
 /// Call `changed` whenever a list changes.

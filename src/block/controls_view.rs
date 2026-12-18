@@ -18,12 +18,12 @@ use super::graveyard::Graveyard;
 use super::seek_picture::SeekPicture;
 use super::time_view::{Place, behind_label, seek_tip, time_label};
 use super::tracks::has_track_choice;
-use crate::media::chapters::{self, Chapter};
-use crate::media::decoder::MediaInfo;
-use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
 use crate::time::Seconds;
 use crate::{api, hotkeys};
+use media::chapters::{self, Chapter};
+use media::decoder::MediaInfo;
+use media::player::LIVE_NEAR;
 use ui::components::{
     Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };

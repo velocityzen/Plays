@@ -10,7 +10,7 @@ pub use subtitles::{
 };
 
 use crate::hotkeys::Hotkeys;
-use crate::media::picture::Tone;
+use media::picture::Tone;
 pub use ui::theme::{PanelLook, ThemeMode};
 
 pub mod fields;

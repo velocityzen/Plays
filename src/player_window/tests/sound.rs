@@ -14,14 +14,14 @@ use crate::api::{self, Invocation};
 use crate::audio::{AudioEngine, Bluetooth, Devices, Local, Route};
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
-use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
-use crate::media::{AudioOutput, Mixer};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::tests::open;
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
 use crate::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
+use media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
+use media::{AudioOutput, Mixer};
 use ui::theme::layout::WINDOW_SIZE;
 
 /// Every block's mixer in `window`, and the device each plays through: its

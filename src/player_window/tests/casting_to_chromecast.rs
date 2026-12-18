@@ -14,11 +14,11 @@ use super::open;
 use crate::cast::chromecast::ChromecastTarget;
 use crate::cast::{Casting, Certificates, Shows};
 use crate::files::Folder;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Rgb, Settings, SubtitleEdge};
 use crate::testing::{self, click, press, shows};
 use crate::time::Seconds;
+use media::tracks::TrackKind;
 
 const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 const RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
@@ -443,7 +443,7 @@ fn a_sami_files_language_is_cast_alone(cx: &mut TestAppContext) {
 fn a_subtitle_files_second_stream_is_cast_as_itself(cx: &mut TestAppContext) {
     let srt = |text| format!("1\n00:00:00,200 --> 00:00:01,000\n{text}\n");
     let (english, french) = (srt("Hello"), srt("Bonjour"));
-    let mks = crate::media::tests::made::made_from(
+    let mks = media::testing::made::made_from(
         "ffmpeg",
         "cast/two-languages.mks",
         &[("en.srt", &english), ("fr.srt", &french)],

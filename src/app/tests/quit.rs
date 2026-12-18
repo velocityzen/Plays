@@ -10,12 +10,12 @@ use super::{
 };
 use crate::audio::AudioEngine;
 use crate::files::Folder;
-use crate::media::Source;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::progress::{self, Note, Progress};
 use crate::settings::window::SettingsView;
 use crate::settings::{Save, Settings};
 use crate::testing::fixture;
+use media::Source;
 use ui::fade::Fades;
 use ui::theme::layout::WINDOW_SIZE;
 use ui::theme::motion::{FADE_IN, FADE_OUT};

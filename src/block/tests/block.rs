@@ -3,12 +3,12 @@ use serde_json::json;
 
 use super::*;
 use crate::api::{self, Invocation, Target};
-use crate::media::framing::{ASPECT_RATIOS, CROPS};
-use crate::media::tests::made::media;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Save;
 use crate::testing::{self, fixture};
+use media::framing::{ASPECT_RATIOS, CROPS};
+use media::testing::made::media;
+use media::tracks::TrackKind;
 
 /// The block `window` has, once it has one and its file has opened.
 pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {
@@ -31,7 +31,7 @@ pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> 
 
 #[gpui::test]
 fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppContext) {
-    use crate::media::tests::{http, stream_media};
+    use media::testing::{http, stream_media};
 
     let (window, mut cx) = testing::start(cx);
     let addr = http::serve_live(stream_media().join("stream.ts"), 4.0);
@@ -384,7 +384,7 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![crate::media::tests::forced_media()], cx)
+            player_window.open_paths(vec![media::testing::forced_media()], cx)
         })
         .unwrap();
     let block = opened(window, &mut cx);
@@ -435,7 +435,7 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
     });
     opened(window, &mut cx);
     block.update(&mut cx, |view, cx| {
-        view.play_instead(crate::media::tests::forced_media(), cx)
+        view.play_instead(media::testing::forced_media(), cx)
     });
     testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.shows_subtitles())

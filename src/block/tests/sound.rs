@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::details::{AudioDetails, ContainerDetails};
+use media::details::{AudioDetails, ContainerDetails};
 
 fn song() -> MediaInfo {
     MediaInfo {

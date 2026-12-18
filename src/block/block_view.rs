@@ -24,13 +24,13 @@ use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
 use crate::api::Run;
 use crate::hooks::Unhooked;
-use crate::media::Picture;
-use crate::media::decoder::MediaInfo;
-use crate::media::framing::Framing;
-use crate::media::picture::PictureId;
 use crate::settings::{
     BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency,
 };
+use media::Picture;
+use media::decoder::MediaInfo;
+use media::framing::Framing;
+use media::picture::PictureId;
 use ui::components::Panel;
 use ui::fade::{Fade, Fades};
 use ui::theme::Theme;

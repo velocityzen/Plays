@@ -18,9 +18,6 @@ use crate::block::{Block, Direction};
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::{Load, State};
 use crate::cast::{Casting, Device, Protocol, Shows};
-use crate::media::tests::held_open;
-use crate::media::tests::made::in_own_folder;
-use crate::media::tracks::TrackKind;
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::player_window_view::Ticking;
@@ -28,6 +25,9 @@ use crate::settings::{Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, click, find, hover, painted, press, shows};
 use crate::time::Seconds;
+use media::testing::held_open;
+use media::testing::made::in_own_folder;
+use media::tracks::TrackKind;
 
 #[cfg(target_os = "macos")]
 #[path = "casting+macos.rs"]
@@ -474,7 +474,7 @@ fn delays_reach_the_device_and_stay_with_the_block(cx: &mut TestAppContext) {
     assert!(stays_here(window, &mut cx).is_empty());
 
     // Synced to a speed too.
-    use crate::media::fitting::{Fit, Speed, speeds};
+    use media::fitting::{Fit, Speed, speeds};
     let speed = speeds()
         .into_iter()
         .find(|speed| {

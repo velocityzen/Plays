@@ -14,11 +14,11 @@ use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::id::Id;
-use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, click, wait_until};
+use media::output::DeviceInfo;
 use ui::theme::layout::WINDOW_SIZE;
 
 fn listen(cx: &mut VisualTestContext, scope: Scope, positions: bool) -> UnboundedReceiver<Event> {

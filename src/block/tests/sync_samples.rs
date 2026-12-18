@@ -5,9 +5,9 @@ use serde_json::json;
 
 use super::tests::{pal, playing, sync, timing};
 use super::*;
-use crate::media::fitting::samples::{EPISODE, FRAME_RATE, lines, retimed};
-use crate::media::tracks::TrackKind;
 use crate::testing::ignored;
+use media::testing::episode::{EPISODE, FRAME_RATE, lines, retimed};
+use media::tracks::TrackKind;
 
 /// Its Japanese sound in stereo, and its English subtitles, by number.
 const SOUND: usize = 7;

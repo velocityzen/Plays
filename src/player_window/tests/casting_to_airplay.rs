@@ -20,11 +20,11 @@ use crate::block::CAST_POLL;
 use crate::cast::airplay::{AirPlayTarget, START_LIMIT};
 use crate::cast::pairings::Said;
 use crate::cast::{AppPairings, Casting, Pairings, Protocol};
-use crate::media::output::DeviceInfo;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, hover, press, shows};
 use crate::time::Seconds;
+use media::output::DeviceInfo;
+use media::tracks::TrackKind;
 
 const PIN: &str = "4321";
 

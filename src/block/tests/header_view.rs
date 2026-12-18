@@ -9,10 +9,10 @@ use serde_json::json;
 
 use super::{MARK_ROOM, Shown, Widths, fitting};
 use crate::api::{self, Invocation};
-use crate::media::Source;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{ControlsVisibility, FileNames, Save, Settings};
 use crate::testing::{self, fixture};
+use media::Source;
 use ui::theme::{Theme, backdrop};
 
 #[gpui::test]

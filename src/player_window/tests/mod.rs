@@ -44,8 +44,6 @@ use crate::api::Run;
 use crate::api::commands::window::show_on_screen;
 use crate::api::{self, Invocation};
 use crate::block::Block;
-use crate::media::Source;
-use crate::media::tracks::TrackKind;
 use crate::pip::PipEvent;
 use crate::player_window::PlayerWindowHandle;
 use crate::screens::blackout::POLL as BLACKOUT_POLL;
@@ -56,6 +54,8 @@ use crate::testing::{
     self, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
 use crate::time::Seconds;
+use media::Source;
+use media::tracks::TrackKind;
 use ui::theme::layout::{
     AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, LOGO_SCALE, WINDOW_GAP, WINDOW_MIN_SIZE,
     WINDOW_SIZE,

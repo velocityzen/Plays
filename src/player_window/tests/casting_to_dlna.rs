@@ -13,10 +13,10 @@ use super::open;
 use crate::block::CAST_POLL;
 use crate::cast::dlna::DlnaTarget;
 use crate::cast::{Casting, Shows};
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, press, shows};
 use crate::time::Seconds;
+use media::tracks::TrackKind;
 
 /// The app with a DLNA target that has found `renderer`, and `file` open
 /// in its window, playing or paused.

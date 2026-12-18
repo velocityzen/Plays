@@ -11,9 +11,9 @@ use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
-use crate::media::tracks::TrackKind;
 use crate::player_window::all::Blocks;
 use crate::time::Seconds;
+use media::tracks::TrackKind;
 
 /// How far the volume commands change a block's volume.
 const VOLUME_STEP: f32 = 0.05;

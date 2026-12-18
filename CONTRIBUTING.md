@@ -185,7 +185,9 @@ mod tests;
 ### Fixtures
 
 `tests/fixtures` is committed; `script/make-fixtures` makes it again
-(`ffmpeg` with `libx264`), only to change it. Other projects' subtitle
+(`ffmpeg` with `libx264`), only to change it. `media::testing` makes the
+other media tests play with `ffmpeg`, again only when how it's made
+changes (`made`), and serves it over HTTP (`http`). Other projects' subtitle
 files go in `ignore/subtitles`, not committed, skipped when missing:
 
 - FFmpeg's samples (`fate-suite.ffmpeg.org/sub`)

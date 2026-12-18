@@ -15,11 +15,10 @@ use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::block::Direction;
-use crate::files;
-use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
 use crate::time::Seconds;
+use media::tempo::{MAX_SPEED, MIN_SPEED};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -685,10 +684,10 @@ struct PlayFile {
 }
 
 /// The full path of the file `args` name, by itself or by its file://
-/// URL, as one whose name isn't UTF-8 is named (`files::address`).
+/// URL, as one whose name isn't UTF-8 is named (`media::source::address`).
 fn file(args: Args) -> Result<PathBuf, Error> {
     let PlayFile { path: given } = args.read()?;
-    let path = files::addressed(&given);
+    let path = media::source::addressed(&given);
     if !path.is_absolute() {
         let why = format!("{given}: give a file's full path");
         return Err(Error::bad_args(args.command, why));

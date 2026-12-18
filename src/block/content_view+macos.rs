@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use gpui::{Background, Bounds, ContentTransform, Pixels, Upscaling, Video, Window};
 
-use crate::media::hdr::ToneMapping;
-use crate::media::picture::Frame;
-use crate::media::player::Player;
-use crate::media::player::os::PlayerFeed;
+use media::hdr::ToneMapping;
+use media::picture::Frame;
+use media::player::Player;
+use media::player::os::PlayerFeed;
 
 /// Where a player's frames come from for its video's layer.
 pub type Feed = Arc<PlayerFeed>;

@@ -5,9 +5,9 @@ use gpui::{
     WindowBackgroundAppearance, black, rgb,
 };
 
-use crate::media::Source;
 use crate::settings::{Rgb, Save, Settings, Transparency};
 use crate::testing;
+use media::Source;
 
 /// Where the window, as it last drew itself, filled black.
 fn black_fills(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {

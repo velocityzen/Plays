@@ -449,7 +449,7 @@ fn awake(window: PlayerWindowHandle, cx: &VisualTestContext) -> crate::app::Awak
 #[gpui::test]
 fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
     use crate::app::Awake;
-    use crate::media::decoder::PANICS_IN_DEMUX;
+    use media::decoder::PANICS_IN_DEMUX;
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], true);
     assert_eq!(awake(window, &cx), Awake::Screen);

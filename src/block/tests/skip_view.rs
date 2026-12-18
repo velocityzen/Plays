@@ -9,13 +9,13 @@ use super::*;
 use crate::api::{self, Invocation, Target};
 use crate::block::playlist::Playlist;
 use crate::block::skip::After;
-use crate::media::Source;
-use crate::media::chapters::Part;
-use crate::media::tests::made::{kept, made_in};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, fixture};
 use crate::time::Seconds;
+use media::Source;
+use media::chapters::Part;
+use media::testing::made::{kept, made_in};
 
 /// `from`, copied as `name` in the media made for the tests, and again
 /// once it's made another way.

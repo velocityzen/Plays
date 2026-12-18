@@ -4,7 +4,7 @@
 use gpui::SharedString;
 
 use super::console::{bit_rate, joined, sample_rate, with_profile};
-use crate::media::decoder::MediaInfo;
+use media::decoder::MediaInfo;
 use ui::sentence::capitalized;
 
 /// The lines under a sound file's cover, each there only if the file says.

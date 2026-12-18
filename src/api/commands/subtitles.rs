@@ -13,12 +13,12 @@ use crate::api::registry::Outcome;
 use crate::api::registry::Spec;
 use crate::api::target;
 use crate::block::Block;
-use crate::media::fitting::Speed;
-use crate::media::tracks::TrackKind;
 use crate::settings::{
     SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Save, Settings, SubtitleStyle,
 };
 use crate::time::Seconds;
+use media::fitting::Speed;
+use media::tracks::TrackKind;
 
 /// How far the delay commands move the subtitles.
 const DELAY_STEP: f64 = 0.1;

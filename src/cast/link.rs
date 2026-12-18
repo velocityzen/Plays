@@ -25,11 +25,11 @@ use stream_server::{
 
 use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
 use crate::hooks::{Unhooked, changed};
-use crate::media::decoder::pool;
-use crate::media::hdr::ToneMapping;
-use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
 use crate::time::Seconds;
+use media::decoder::pool;
+use media::hdr::ToneMapping;
+use media::text_encoding;
 
 /// How often the device is asked what it's doing.
 const STATUS_POLL: Duration = Duration::from_millis(500);

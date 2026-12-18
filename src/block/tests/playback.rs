@@ -10,15 +10,15 @@ use super::{Direction, Playback};
 use crate::cast::fake::Call;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
-use crate::media::clock::Time;
-use crate::media::filtering::SharedFilters;
-use crate::media::picking::Wanted;
-use crate::media::picture::SharedTone;
-use crate::media::{Mixer, PlayerOptions, Source};
 use crate::settings::Settings;
 use crate::testing;
 use crate::testing::fixture;
 use crate::time::Seconds;
+use media::clock::Time;
+use media::filtering::SharedFilters;
+use media::picking::Wanted;
+use media::picture::SharedTone;
+use media::{Mixer, PlayerOptions, Source};
 
 /// The fixture's frames a second.
 const FPS: f64 = 25.0;

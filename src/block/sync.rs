@@ -12,10 +12,10 @@ use futures::channel::oneshot;
 use gpui::{AppContext as _, Context, Task};
 
 use super::Block;
-use crate::media::Source;
-use crate::media::decoder::MediaInfo;
-use crate::media::fitting::{self, Fit, Speed, Unfit};
 use crate::time::Seconds;
+use media::Source;
+use media::decoder::MediaInfo;
+use media::fitting::{self, Fit, Speed, Unfit};
 
 /// Why a sync came to nothing, its block closed meanwhile.
 const CLOSED: &str = "its block has closed";

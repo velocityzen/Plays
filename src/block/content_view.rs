@@ -18,11 +18,11 @@ use super::controls_view;
 use super::cover_background;
 use super::sound::SoundLines;
 use super::visualizer::speaker;
-use crate::media::Picture;
-use crate::media::decoder::MediaInfo;
-use crate::media::framing::Framing;
-use crate::media::hdr::ToneMapping;
 use crate::settings::{MusicMode, Rgb, Settings, Transparency, Visualizer};
+use media::Picture;
+use media::decoder::MediaInfo;
+use media::framing::Framing;
+use media::hdr::ToneMapping;
 use ui::components::{ComponentSize, Icon};
 use ui::theme::panel;
 use ui::theme::player::{

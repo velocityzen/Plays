@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::{self, Invocation};
 use crate::block::Block;
-use crate::media::picking::Picked;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
+use media::picking::Picked;
 
 /// clip-languages.mkv's English and German audio tracks.
 const ENGLISH_AUDIO: usize = 1;

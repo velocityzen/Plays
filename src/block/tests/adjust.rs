@@ -1,6 +1,6 @@
 use super::*;
-use crate::media::hdr::ToneCurve;
 use crate::settings::Save;
+use media::hdr::ToneCurve;
 
 fn labels(reel: &Reel) -> Vec<&str> {
     reel.rows.iter().map(|row| row.label.as_str()).collect()

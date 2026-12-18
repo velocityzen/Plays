@@ -6,19 +6,14 @@
 //! and where things are, not pixels.
 //! Files decode on threads of their own, outside gpui's test executor: a
 //! test waiting for them looks again each time one changes something
-//! (`changes`), with no deadline. Media is made with the `ffmpeg` tool
-//! (`ffmpeg`), as the stream server's tests make theirs.
+//! (`changes`), with no deadline. Media for tests is made as the engine's
+//! tests make theirs (`media::testing`).
 
 pub mod sources;
 mod tests;
 mod values;
 
-pub use test_hooks::testing::{
-    Ending, Gate, HoldingBack, Work, changed, changed_since, changes, changes_here, holds_back,
-    until,
-};
-
-pub use stream_server::testing::ffmpeg;
+pub use test_hooks::testing::{Ending, Gate, changed, changed_since, changes, changes_here, until};
 pub use ui::testing::{
     A_MOMENT, HANDLES, QUICKLY, SLOWLY, buttons_in_place, checked, click, decorated, double_click,
     drag, drag_by, drag_from, draw, fade_over, faded, find, handles_shown, hold_from, hover, lit,
@@ -38,10 +33,10 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use crate::app;
 use crate::app::about::AboutView;
 use crate::block::{Block, BlockView};
-use crate::media::tests::made::{made_from, media};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
+use media::testing::made::{made_from, media};
 use ui::theme::layout::WINDOW_SIZE;
 
 /// A file in `tests/fixtures`.
@@ -77,23 +72,6 @@ pub fn sound_with_a_cover(folder: &str) -> PathBuf {
         .collect();
     writer.write_image_data(&texels).unwrap();
     path
-}
-
-/// One of FFmpeg's samples of subtitles (`fate-suite.ffmpeg.org/sub`),
-/// where it's been put in `ignore/subtitles`, as they're FFmpeg's to give
-/// out; none, said so, where it hasn't.
-pub fn sample(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("ignore/subtitles")
-        .join(name);
-    let there = path.is_file();
-    if !there {
-        skipped::skip(
-            skipped::Need::Assets,
-            &format!("{name} isn't in ignore/subtitles"),
-        );
-    }
-    there.then_some(path)
 }
 
 /// A file put in `ignore/`, as big or someone else's to give out, where
@@ -340,7 +318,7 @@ pub fn play_on(cx: &mut TestAppContext, steps: usize) {
 pub fn step_clock(cx: &mut TestAppContext, by: Duration) {
     caught_up(cx, by);
     cx.executor().advance_clock(by);
-    crate::media::clock::executor_moved();
+    media::clock::executor_moved();
     // Heard meanwhile, as an output playing nowhere hears it.
     cx.update(|cx| crate::audio::AudioEngine::mix_for(by, cx));
     cx.run_until_parked();

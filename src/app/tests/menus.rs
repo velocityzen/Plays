@@ -8,14 +8,14 @@ use crate::api::Invocation;
 use crate::audio::AudioEngine;
 use crate::block::Block;
 use crate::cast::fake::FakeTarget;
-use crate::media::Player;
-use crate::media::tests::held_open;
-use crate::media::tests::made::in_own_folder;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::all;
 use crate::settings::{Save, Settings, SeveralFiles, VideoFit};
 use crate::testing;
+use media::Player;
+use media::testing::held_open;
+use media::testing::made::in_own_folder;
 use ui::theme::layout::WINDOW_SIZE;
 
 /// Each action item's name and whether it is checked.

@@ -9,8 +9,8 @@ use super::*;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
-use crate::media::hdr::{ToneCurve, ToneMapping};
 use crate::testing::fixture;
+use media::hdr::{ToneCurve, ToneMapping};
 
 #[test]
 fn keeps_only_the_last_of_seeks_in_a_row() {

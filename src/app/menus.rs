@@ -21,17 +21,17 @@ use crate::audio::outputs::{self, Output, SYSTEM_DEFAULT};
 use crate::block::cast_to;
 use crate::cast::{Casting, Device, Protocol, Shows};
 use crate::files;
-use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::media::hdr::ToneCurve;
-use crate::media::output::DeviceInfo;
-use crate::media::picture::Tone;
-use crate::media::tempo::{SPEEDS, speed_text};
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
 use crate::settings::AudioDevice;
 use crate::settings::fields::{DEBLOCKINGS, FITS, UPSCALINGS};
+use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use media::hdr::ToneCurve;
+use media::output::DeviceInfo;
+use media::picture::Tone;
+use media::tempo::{SPEEDS, speed_text};
+use media::tracks::TrackKind;
 
 /// Whether the system shows a menu bar: macOS's does. Linux's gpui keeps
 /// the menus, and nothing shows them, so there they aren't made at all.
@@ -207,7 +207,7 @@ fn recent_menu(state: &MenuState) -> Option<Menu> {
     let named: Vec<(String, String)> = files
         .iter()
         .map(|file| {
-            let path = files::addressed(file);
+            let path = media::source::addressed(file);
             let path = path.as_path();
             (
                 files::name(path),

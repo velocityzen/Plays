@@ -4,8 +4,8 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
-use crate::media::chapters;
 use crate::settings::{TimeDuration, TimePrecision};
+use media::chapters;
 
 /// A time of any size up to 2 to the `most`: as often a moment as days.
 fn sized(tc: &TestCase, most: i32) -> f64 {

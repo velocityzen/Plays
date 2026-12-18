@@ -32,10 +32,10 @@ use crate::cast::AppPairings;
 use crate::cast::pairing::StartPairing;
 use crate::cast::target::{Asks, Error as PairingError, Pairing};
 use crate::hooks::Unhooked;
-use crate::media::clock::Time;
-use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
-use crate::media::{AudioOutput, Mixer};
 use crate::settings::{AudioDevice, AudioOutputSettings, Save, Settings};
+use media::clock::Time;
+use media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
+use media::{AudioOutput, Mixer};
 
 /// How often a device that isn't connected is looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(2);

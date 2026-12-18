@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::api::{self, Invocation};
-use crate::media::tracks::TrackKind;
 use crate::testing::{self, click, fixture, scroll_to, shows};
+use media::tracks::TrackKind;
 
 /// The app with a block playing `file` and its console window open, in
 /// front: the player window's context, the block, and the console's.
@@ -330,7 +330,7 @@ fn lists_tracks_only_where_theres_a_choice(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn resets_subtitles_sped_up_or_slowed_down_with_no_delay(cx: &mut TestAppContext) {
-    use crate::media::fitting::{Fit, Speed, speeds};
+    use media::fitting::{Fit, Speed, speeds};
 
     let (_, block, mut console) = console_of(cx, "clip-languages.mkv");
     scroll_to(&mut console, "subtitles-track-1");

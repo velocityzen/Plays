@@ -13,9 +13,9 @@ use gpui::{SharedString, TextSystem, WindowTextSystem};
 use subtitles::CueContent;
 use subtitles::render::Places;
 
-use crate::media::framing::Framing;
 use crate::settings::SubtitleStyle;
 use crate::time::Seconds;
+use media::framing::Framing;
 
 #[cfg(target_os = "macos")]
 #[path = "compose+macos.rs"]

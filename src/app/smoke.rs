@@ -24,8 +24,6 @@ use serde_json::Value;
 use crate::api;
 use crate::audio::{AudioEngine, Route};
 use crate::block::Block;
-use crate::media::Source;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::progress;
@@ -34,6 +32,8 @@ use crate::settings::ControlsVisibility;
 use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Save, Settings};
 use crate::time::Seconds;
+use media::Source;
+use media::tracks::TrackKind;
 #[cfg(target_os = "macos")]
 use ui::theme::layout::PLAYER_TRAFFIC_LIGHTS;
 use ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};

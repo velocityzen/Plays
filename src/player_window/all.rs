@@ -6,11 +6,11 @@ use gpui::{App, Context, Entity, Window, WindowId};
 
 use crate::app::player_windows;
 use crate::block::Block;
-use crate::media::tracks::TrackKind;
 use crate::player_window::player_window_view::Ticking;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::VideoFit;
 use crate::time::Seconds;
+use media::tracks::TrackKind;
 
 impl PlayerWindow {
     /// Whether a block in this window plays.

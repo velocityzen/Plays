@@ -15,12 +15,12 @@ use super::open;
 use crate::api::{self, Error, Invocation, Target};
 use crate::block::Block;
 use crate::files::{self, Folder};
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindow;
 use crate::player_window::{PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{OverVideo, Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, click, hover, shows};
+use media::tracks::TrackKind;
 use ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use ui::theme::motion::MOUSE_IDLE;
 

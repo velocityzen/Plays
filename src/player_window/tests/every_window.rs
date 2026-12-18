@@ -236,7 +236,7 @@ fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppConte
         });
     });
     let paths = vec![
-        crate::media::tests::forced_media(),
+        media::testing::forced_media(),
         testing::fixture("clip-languages.mkv"),
     ];
     window

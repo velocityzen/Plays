@@ -13,11 +13,11 @@ use crate::api::events::EventKind;
 use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
-use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::media::picture::Tone;
-use crate::media::tracks::TrackKind;
 use crate::player_window::all::Blocks;
 use crate::settings::{Deblocking, Upscaling, VideoFit};
+use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use media::picture::Tone;
+use media::tracks::TrackKind;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(

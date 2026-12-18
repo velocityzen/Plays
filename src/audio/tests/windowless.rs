@@ -7,9 +7,9 @@ use std::path::Path;
 use crate::testing::sources::{named, sources};
 
 /// What of the crate the audio engine names: the casting it pairs and
-/// plays through, the hooks every module's tests share, the media it
-/// plays and the settings it follows.
-const NAMES: [&str; 4] = ["cast", "hooks", "media", "settings"];
+/// plays through, the hooks every module's tests share, and the settings
+/// it follows.
+const NAMES: [&str; 3] = ["cast", "hooks", "settings"];
 
 #[test]
 fn nothing_in_src_audio_but_its_tests_names_more_than_it_plays_by() {

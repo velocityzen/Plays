@@ -1,0 +1,225 @@
+//! Network streams, served from a tiny HTTP server on localhost.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::clock::Time;
+use crate::testing::Gate;
+
+/// The paths asked for, in order.
+pub type Asked = Arc<Mutex<Vec<String>>>;
+
+/// How each response pauses halfway through, like a congested
+/// connection's, its ranges not offered: till its client goes, or till
+/// the test opens a gate.
+#[derive(Clone)]
+enum Stall {
+    TillGone,
+    Till(Arc<Gate>),
+}
+
+/// Serve files from `dir`, with byte ranges like a real web server.
+/// With `stall`, ranges aren't offered and each response stops halfway
+/// through, like a congested connection: for longer than any test
+/// waits, till its client goes, however long `stall` says.
+pub fn serve(dir: PathBuf, stall: Option<Duration>) -> SocketAddr {
+    serve_noting(dir, stall).0
+}
+
+/// As `serve`, noting each path asked for.
+pub fn serve_noting(dir: PathBuf, stall: Option<Duration>) -> (SocketAddr, Asked) {
+    let (addr, asked, _) = serve_all(dir, stall.map(|_| Stall::TillGone));
+    (addr, asked)
+}
+
+/// As `serve`, each response paused halfway through till the gate it
+/// gives is opened.
+pub fn serve_stalling(dir: PathBuf) -> (SocketAddr, Arc<Gate>) {
+    let gate = Arc::new(Gate::default());
+    let (addr, _, _) = serve_all(dir, Some(Stall::Till(gate.clone())));
+    (addr, gate)
+}
+
+/// As `serve`, holding a request unanswered when told to (`Hold`).
+pub fn serve_holding(dir: PathBuf) -> (SocketAddr, Arc<Hold>) {
+    let (addr, _, hold) = serve_all(dir, None);
+    (addr, hold)
+}
+
+fn serve_all(dir: PathBuf, stall: Option<Stall>) -> (SocketAddr, Asked, Arc<Hold>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (asked, hold) = (Asked::default(), Arc::new(Hold::default()));
+    let (noting, holding) = (asked.clone(), hold.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let dir = dir.clone();
+            let (noting, holding) = (noting.clone(), holding.clone());
+            let stall = stall.clone();
+            std::thread::spawn(move || respond(stream, &dir, stall, &noting, &holding));
+        }
+    });
+    (addr, asked, hold)
+}
+
+/// A request to hold unanswered till its client goes, as a server
+/// that's stopped answering does: the next for a path, once told.
+#[derive(Default)]
+pub struct Hold {
+    /// The path the next request for is held, and whether one is.
+    state: Mutex<(Option<String>, bool)>,
+    changed: std::sync::Condvar,
+}
+
+impl Hold {
+    /// Hold the next request for `path`.
+    pub fn next(&self, path: &str) {
+        *self.state.lock().unwrap() = (Some(path.to_owned()), false);
+    }
+
+    /// Whether one is held, waiting `within` for one to be.
+    pub fn held(&self, within: Duration) -> bool {
+        let state = self.state.lock().unwrap();
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, within, |(_, held)| !*held)
+            .unwrap();
+        state.1
+    }
+
+    /// Whether a request for `path` is to be held: once. A test
+    /// waiting for it to be (`testing::until`) looks again then.
+    fn holds(&self, path: &str) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.0.as_deref() != Some(path) {
+            return false;
+        }
+        *state = (None, true);
+        self.changed.notify_all();
+        crate::testing::changed();
+        true
+    }
+}
+
+/// Serve `file`, at any path, as a live stream's server does: with no
+/// length, as fast as it plays over `seconds` of the system's time,
+/// then nothing more till the client goes.
+pub fn serve_live(file: PathBuf, seconds: f64) -> SocketAddr {
+    serve_live_on(file, seconds, Time::System)
+}
+
+/// As `serve_live`, over `seconds` of `time`: one a test steps, as the
+/// test steps it.
+pub fn serve_live_on(file: PathBuf, seconds: f64, time: Time) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (file, time) = (file.clone(), time.clone());
+            std::thread::spawn(move || stream_live(stream, &file, seconds, &time));
+        }
+    });
+    addr
+}
+
+fn stream_live(mut stream: TcpStream, file: &Path, seconds: f64, time: &Time) {
+    const CHUNKS: usize = 100;
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+        line.clear();
+    }
+    let body = std::fs::read(file).unwrap();
+    let header = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n";
+    let _ = stream.write_all(header);
+    let pause = Duration::from_secs_f64(seconds / CHUNKS as f64);
+    let mut due = time.now();
+    for chunk in body.chunks(body.len().div_ceil(CHUNKS)) {
+        if stream.write_all(chunk).is_err() {
+            return;
+        }
+        due += pause;
+        time.sleep_until(due);
+    }
+    let _ = reader.read(&mut [0; 1]);
+}
+
+fn respond(mut stream: TcpStream, dir: &Path, stall: Option<Stall>, asked: &Asked, hold: &Hold) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut request = String::new();
+    if reader.read_line(&mut request).is_err() {
+        return;
+    }
+    let mut start = 0;
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+        if let Some(range) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+            start = range
+                .split('-')
+                .next()
+                .and_then(|n| n.trim().parse().ok())
+                .unwrap_or(0);
+        }
+        line.clear();
+    }
+    let path = request.split_whitespace().nth(1).unwrap_or("/");
+    asked.lock().unwrap().push(path.to_owned());
+    // A test waiting for it to be asked for looks again.
+    crate::testing::changed();
+    if hold.holds(path) {
+        // Till the client goes.
+        let _ = reader.read(&mut [0; 1]);
+        return;
+    }
+    let Ok(body) = std::fs::read(dir.join(path.trim_start_matches('/'))) else {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    };
+    let len = body.len();
+    let header = if stall.is_some() {
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")
+    } else if start > 0 {
+        if start >= len {
+            let _ = stream.write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+            return;
+        }
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            len - 1,
+            len - start
+        )
+    } else {
+        format!(
+            "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+        )
+    };
+    let body = if stall.is_some() {
+        &body[..]
+    } else {
+        &body[start..]
+    };
+    let _ = stream.write_all(header.as_bytes());
+    let (first, rest) = body.split_at(if stall.is_some() {
+        body.len() / 2
+    } else {
+        body.len()
+    });
+    let _ = stream.write_all(first);
+    if let Some(stall) = stall {
+        let _ = stream.flush();
+        let address = stream.local_addr().map(|address| address.to_string());
+        let _holding = address.map(crate::testing::HoldingBack::new);
+        match stall {
+            Stall::TillGone => {
+                let _ = reader.read(&mut [0; 1]);
+                return;
+            }
+            Stall::Till(gate) => gate.pass(),
+        }
+    }
+    let _ = stream.write_all(rest);
+}

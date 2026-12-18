@@ -40,8 +40,9 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 - A one-plane 16-bit surface (`OneComponent16`) that carries a `PlaysRaw`
   attachment (a `CFData` of `RAW_PARAMS_SIZE`, 112 bytes, that Plays sets)
   is ProRes RAW's Bayer mosaic, red's sample at its top left, and counts
-  as HDR. The kernel `raw_develop` develops it as Plays' `src/media/raw.rs`
-  does, by the attachment's parameters, exactly as the shader's
+  as HDR. The kernel `raw_develop` develops it as Plays'
+  `crates/media/src/raw.rs` does, by the attachment's parameters, exactly
+  as the shader's
   `RawParams`: the camera's matrix to BT.2020's light, each color's scale
   and sensor white, the sensor's black, the camera's peak, the picture's
   crop, the mosaic's size and the frame's id. Each pixel is above black,

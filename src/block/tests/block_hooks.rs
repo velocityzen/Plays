@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{Context, RenderImage};
 
 use super::{Block, Hooks, Playlist};
-use crate::media::{Player, Source};
+use media::{Player, Source};
 
 /// A test's hooks: what each tick panics with, if anything.
 #[derive(Default)]

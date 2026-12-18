@@ -29,7 +29,7 @@ flowchart TB
         ui["Generic components<br/>crates/ui"]
     end
 
-    subgraph media ["Media engine (src/media)"]
+    subgraph media ["Media engine (crates/media)"]
         player["Player<br/>one per block"]
         threads["Demux and decode threads<br/>two per file or stream"]
         clock["Clock<br/>one per player"]
@@ -91,7 +91,7 @@ Threads:
 
 - UI: gpui's main thread, which runs the app, its windows and the API
 - Per player: demux and decode, and a recorder for a live stream but HLS
-  (`src/media/decoder`)
+  (`crates/media/src/decoder`)
 - Per audio output: one opening its devices, and its callback mixing
 - Per casting block: its link (`src/cast`); the protocol crates have their
   own
@@ -178,7 +178,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `completions` | Shell completion scripts |
 | `skipped` | Tests skipped for what a machine lacks |
 | `test-timers` | The timers left in test files, counted so that none is added |
-| `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work |
+| `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work, test folders |
+| `media` | The playback engine: decoding, the audio mixer and its outputs, clocks, framing and speeds; `decoder/`: its threads; and media made for tests |
 | `ui` | Generic components, the theme, the text field, Markdown, the window's frame, the debug gallery, and helpers that drive windows in tests |
 | `screen-bench` | A player timed by what its window shows, macOS |
 
@@ -193,7 +194,6 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `audio/` | The audio engine and its outputs: devices, AirPlay speakers, Bluetooth |
 | `player_window/` | A player window: its blocks, toolbar, grid, fitting, placing, sound |
 | `block/` | A block: what it plays and how it's drawn |
-| `media/` | The playback engine, framing and speeds; `decoder/`: its threads |
 | `cast/` | Casting blocks to TVs and speakers |
 | `palette/` | The command palette and Go to… |
 | `settings/` | Settings; `window/`: the Settings window |

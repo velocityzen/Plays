@@ -14,9 +14,9 @@ use crate::app::menus::{self, MenuState};
 use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
-use crate::media::output::DeviceInfo;
 use crate::player_window::{PlayerWindowHandle, all};
 use crate::testing::{self, fixture};
+use media::output::DeviceInfo;
 
 /// A window with `file` open in it, known with the subtitle files beside
 /// it, paused, and ticked since: all of it told.

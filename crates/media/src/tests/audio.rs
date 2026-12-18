@@ -1,0 +1,732 @@
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::thread;
+
+use super::*;
+
+/// The system's allocator, counting what a thread watching allocates
+/// and frees.
+struct Watched;
+
+thread_local! {
+    static WATCHING: Cell<bool> = const { Cell::new(false) };
+    static SEEN: Cell<usize> = const { Cell::new(0) };
+}
+
+fn note() {
+    let _ = WATCHING.try_with(|watching| {
+        if watching.get() {
+            SEEN.with(|seen| seen.set(seen.get() + 1));
+        }
+    });
+}
+
+// SAFETY: every call goes on to the system allocator as it came.
+unsafe impl GlobalAlloc for Watched {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note();
+        // SAFETY: the caller's promises about `layout`, passed on.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        note();
+        // SAFETY: as for `alloc`.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        note();
+        // SAFETY: `ptr` came from this allocator, so from `System`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        note();
+        // SAFETY: as for `dealloc`, and the caller's promise about
+        // `new_size`.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Watched = Watched;
+
+/// How many times `f` allocates or frees on this thread.
+fn allocations(f: impl FnOnce()) -> usize {
+    SEEN.with(|seen| seen.set(0));
+    WATCHING.with(|watching| watching.set(true));
+    f();
+    WATCHING.with(|watching| watching.set(false));
+    SEEN.with(Cell::get)
+}
+
+/// A playing player in `mixer`, a tenth of a second queued.
+fn playing_in(mixer: &Mixer) -> Arc<AudioSource> {
+    let clock = Arc::new(Clock::new());
+    clock.start();
+    let source = Arc::new(AudioSource::new(
+        clock,
+        Arc::new(AtomicU64::new(0)),
+        mixer.sample_rate(),
+        1.0,
+    ));
+    mixer.add_source(source.clone());
+    source.playing.store(true, Ordering::Relaxed);
+    source.push(ramp(2400, 0.0, 48_000));
+    source.push(ramp(2400, 0.05, 48_000));
+    source
+}
+
+#[test]
+fn mixing_takes_and_lets_go_of_no_memory() {
+    let mixer = Mixer::detached(48_000);
+    let source = playing_in(&mixer);
+    // Through the first chunk, into the second.
+    let mut mix = vec![0.0; 3000 * SOURCE_CHANNELS];
+    let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert_eq!(seen, 0, "the mixer allocated or freed");
+    // Each frame's samples are its index in its chunk.
+    let heard = |frame: usize| mix[frame * SOURCE_CHANNELS];
+    assert_eq!(
+        (heard(2399), heard(2400), heard(2999)),
+        (2399.0, 0.0, 599.0)
+    );
+    assert_eq!(source.queue.lock().buffered_frames, 1800);
+    // The one played is let go of by the decoder, as it queues more.
+    source.push(ramp(2400, 0.1, 48_000));
+    assert_eq!(source.queue.lock().chunks.len(), 2);
+}
+
+/// A player in `mixer`, `frames` queued, playing or waiting (`playing`).
+fn queued_in(mixer: &Mixer, frames: usize, playing: bool) -> Arc<AudioSource> {
+    let source = Arc::new(AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        mixer.sample_rate(),
+        1.0,
+    ));
+    mixer.add_source(source.clone());
+    source.playing.store(playing, Ordering::Relaxed);
+    source.push(ramp(frames, 0.0, 48_000));
+    source
+}
+
+/// What's heard at `frame` of `mix`, its left side.
+fn heard(mix: &[f32], frame: usize) -> f32 {
+    mix[frame * SOURCE_CHANNELS]
+}
+
+#[test]
+fn a_mixer_a_test_drives_mixes_the_sound_of_each_step_its_time_takes_and_no_more() {
+    let time = Time::stepped(Instant::now());
+    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let source = queued_in(&mixer, 4800, true);
+    let left = || source.queue.lock().buffered_frames;
+    // Driven, a step of 30 ms mixes 30 ms of it.
+    mixer.set_driven(true);
+    time.step(Duration::from_millis(30));
+    mixer.mix_driven(Duration::from_millis(30));
+    assert_eq!(left(), 4800 - 1440);
+    // Not driven, as once its output plays through a device, none.
+    mixer.set_driven(false);
+    time.step(Duration::from_millis(30));
+    mixer.mix_driven(Duration::from_millis(30));
+    assert_eq!(left(), 4800 - 1440);
+}
+
+/// A mixer a test drives waits for a player's queue, or the list of
+/// players, another thread holds, and mixes all of the step. Not driven,
+/// it waits for neither again.
+#[test]
+fn a_mixer_a_test_drives_waits_for_a_lock_another_thread_holds() {
+    use crate::tests::{read_waiting_on_held, read_while_held};
+    let time = Time::stepped(Instant::now());
+    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let source = queued_in(&mixer, 4800, true);
+    let left = || source.queue.lock().buffered_frames;
+    mixer.set_driven(true);
+    time.step(Duration::from_millis(30));
+    read_waiting_on_held(&source.queue, || {
+        mixer.mix_driven(Duration::from_millis(30));
+    });
+    assert_eq!(left(), 4800 - 1440);
+    time.step(Duration::from_millis(30));
+    read_waiting_on_held(&mixer.sources, || {
+        mixer.mix_driven(Duration::from_millis(30));
+    });
+    assert_eq!(left(), 4800 - 2880);
+
+    mixer.set_driven(false);
+    let mut mix = vec![1.0; 480 * SOURCE_CHANNELS];
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(
+        mix.iter().all(|&sample| sample == 0.0),
+        "heard the queue held"
+    );
+    assert_eq!(left(), 4800 - 2880);
+}
+
+#[test]
+fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
+    // Whichever the mixer has first.
+    for next_first in [false, true] {
+        let mixer = Mixer::detached(48_000);
+        let (first, next) = if next_first {
+            let next = queued_in(&mixer, 2400, false);
+            (queued_in(&mixer, 1000, true), next)
+        } else {
+            let first = queued_in(&mixer, 1000, true);
+            (first, queued_in(&mixer, 2400, false))
+        };
+        first.finish(0);
+        *first.then.lock() = Some(next.clone());
+        let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
+        let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+        assert_eq!(seen, 0, "the mixer allocated or freed");
+        // The first's last frame, then the next's, straight after it.
+        assert_eq!(
+            [999, 1000, 1001, 1499].map(|frame| heard(&mix, frame)),
+            [999.0, 0.0, 1.0, 499.0]
+        );
+        assert!(
+            next.playing.load(Ordering::Relaxed),
+            "it plays from then on"
+        );
+        assert!(next.run_into.load(Ordering::Relaxed));
+        // On its own from where it was, once.
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        assert_eq!([0, 1499].map(|frame| heard(&mix, frame)), [500.0, 1999.0]);
+    }
+}
+
+/// A file's sound run out right at the end of a mix runs into the next
+/// then, heard from the start of the next mix: its player, which sees it
+/// ran out, may stop it before that. Run dry there with more of its file
+/// to come, it doesn't.
+#[test]
+fn a_files_sound_run_out_at_a_mixs_end_runs_into_the_next_from_the_next_mix() {
+    let mut mix = vec![0.0; 1000 * SOURCE_CHANNELS];
+    for finished in [true, false] {
+        let mixer = Mixer::detached(48_000);
+        let first = queued_in(&mixer, 1000, true);
+        let next = queued_in(&mixer, 2400, false);
+        *first.then.lock() = Some(next.clone());
+        if finished {
+            first.finish(0);
+        } else {
+            first.end(0);
+        }
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        assert_eq!(heard(&mix, 999), 999.0);
+        assert_eq!(next.run_into.load(Ordering::Relaxed), finished);
+        assert_eq!(next.playing.load(Ordering::Relaxed), finished);
+        // Its player stops it, as it ran out.
+        first.playing.store(false, Ordering::Relaxed);
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        let then = [0, 1, 999].map(|frame| heard(&mix, frame));
+        if finished {
+            assert_eq!(then, [0.0, 1.0, 999.0], "the next from its start");
+        } else {
+            assert_eq!(then, [0.0; 3], "nothing");
+        }
+    }
+}
+
+#[test]
+fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
+    let mixer = Mixer::detached(48_000);
+    let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
+    let first = queued_in(&mixer, 1000, true);
+    let next = queued_in(&mixer, 2400, false);
+    *first.then.lock() = Some(next.clone());
+
+    // Run dry for now, more of its file still to come: none of the next.
+    first.end(0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!([999, 1001].map(|frame| heard(&mix, frame)), [999.0, 0.0]);
+    assert!(!next.playing.load(Ordering::Relaxed));
+
+    // Its file's end, the next with nothing queued yet.
+    next.clear(1);
+    next.serial.store(1, Ordering::Relaxed);
+    first.finish(0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 1), 0.0, "nothing to run into");
+    // Some, but for a seek before its latest.
+    next.push(ramp(2400, 0.0, 48_000));
+    next.serial.store(2, Ordering::Relaxed);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 1), 0.0, "none from before its seek");
+    assert!(!next.playing.load(Ordering::Relaxed));
+    // Some for its latest: heard from the start of the next mix.
+    next.clear(2);
+    next.push(ramp(2400, 0.0, 48_000));
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(
+        [0, 1, 1499].map(|frame| heard(&mix, frame)),
+        [0.0, 1.0, 1499.0]
+    );
+    assert_eq!(next.run_into_from.load(Ordering::Relaxed), 0);
+
+    // One playing already isn't run into, but plays on its own.
+    let mixer = Mixer::detached(48_000);
+    let first = queued_in(&mixer, 1000, true);
+    let next = queued_in(&mixer, 2400, true);
+    first.finish(0);
+    *first.then.lock() = Some(next.clone());
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(
+        [999, 1001].map(|frame| heard(&mix, frame)),
+        [1998.0, 1001.0]
+    );
+    assert!(!next.run_into.load(Ordering::Relaxed));
+
+    // Sought again after its file's end, it runs dry there for now: not
+    // into the next.
+    let mixer = Mixer::detached(48_000);
+    let first = queued_in(&mixer, 1000, true);
+    let next = queued_in(&mixer, 2400, false);
+    *first.then.lock() = Some(next.clone());
+    first.finish(0);
+    first.clear(1);
+    first.serial.store(1, Ordering::Relaxed);
+    first.push(ramp(1000, 0.0, 48_000));
+    first.end(1);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!([999, 1001].map(|frame| heard(&mix, frame)), [999.0, 0.0]);
+    assert!(!next.playing.load(Ordering::Relaxed));
+
+    // Nor does one set to run into nothing.
+    let mixer = Mixer::detached(48_000);
+    let alone = queued_in(&mixer, 1000, true);
+    let waiting = queued_in(&mixer, 2400, false);
+    alone.finish(0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!([999, 1001].map(|frame| heard(&mix, frame)), [999.0, 0.0]);
+    assert!(!waiting.playing.load(Ordering::Relaxed));
+}
+
+/// A mix while another thread holds a player's queue, or the list of
+/// players, waits for neither: it goes on without them, silent.
+#[test]
+fn a_mix_waits_for_no_other_thread() {
+    use crate::tests::read_while_held;
+    let mixer = Mixer::detached(48_000);
+    let source = playing_in(&mixer);
+    let mut mix = vec![1.0; 480 * SOURCE_CHANNELS];
+    let silent = |mix: &[f32]| mix.iter().all(|&sample| sample == 0.0);
+
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(silent(&mix), "heard the queue held");
+    mix.fill(1.0);
+    read_while_held(&mixer.sources, || mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert!(silent(&mix), "heard with the list held");
+    // Let go, it's heard.
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert!(!silent(&mix));
+}
+
+/// Without a test's hooks, a mixer reaches for a lock as long as the app's
+/// does, no test drives it on any time, and a change to what's queued or
+/// an output falling asleep tells nothing and waits for nothing.
+#[test]
+fn without_a_tests_hooks_a_mixer_reaches_as_the_apps_and_nothing_is_told() {
+    assert_eq!(size_of::<Unhooked>(), 0);
+    assert_eq!(MixerHooks::reach(&Unhooked), Some(LOCK_REACH));
+    assert!(!MixerHooks::driving(
+        &Unhooked,
+        &Time::stepped(Instant::now())
+    ));
+    MixerHooks::let_go(&Unhooked);
+    let seen = crate::testing::changes_here();
+    MixerHooks::sleeping(&Unhooked, true);
+    MixerHooks::sleeping(&Unhooked, false);
+    SourceHooks::published(&Unhooked);
+    assert_eq!(crate::testing::changes_here(), seen);
+}
+
+/// A test's mixer reaches for a lock as the app's does till a test drives
+/// it, and a patient one as long as it takes. A test drives a mixer on a
+/// test's time, not the system's, till it lets go. Each time its output
+/// falls asleep is a nap and a change, and waking is a change.
+#[test]
+fn a_tests_mixer_reaches_as_the_apps_till_driven_and_tells_each_nap() {
+    let mixer = Mixer::detached(48_000);
+    assert_eq!(mixer.reach(), Some(LOCK_REACH));
+    assert!(!mixer.driven_by_test(), "on the system's time");
+    assert_eq!(mixer.reach(), Some(LOCK_REACH));
+    let stepped = Mixer::on(48_000, 1.0, Time::stepped(Instant::now()));
+    assert!(stepped.driven_by_test());
+    assert_eq!(stepped.reach(), None);
+    stepped.let_go_by_test();
+    assert_eq!(stepped.reach(), Some(LOCK_REACH));
+    mixer.set_driven(true);
+    assert_eq!(mixer.reach(), None);
+    assert_eq!(Mixer::patient(48_000).reach(), None);
+    let seen = crate::testing::changes_here();
+    mixer.hooks.sleeping(true);
+    assert!(mixer.asleep());
+    assert_eq!(mixer.naps(), 1);
+    mixer.hooks.sleeping(false);
+    assert!(!mixer.asleep());
+    assert_eq!(mixer.naps(), 1, "waking is no nap");
+    assert_eq!(crate::testing::changes_here(), seen + 2);
+}
+
+/// A change its decoder or player makes to what a source has queued is a
+/// change: a test waiting for sound looks again then.
+#[test]
+fn a_change_to_what_a_source_queued_is_a_change() {
+    let mixer = Mixer::detached(48_000);
+    let source = playing_in(&mixer);
+    let seen = crate::testing::changes_here();
+    source.push(ramp(480, 0.0, 48_000));
+    assert!(crate::testing::changes_here() > seen, "pushed");
+    let seen = crate::testing::changes_here();
+    source.clear(1);
+    assert!(crate::testing::changes_here() > seen, "cleared");
+}
+
+/// A mixer that waits for each lock, as a test's may, is caught waiting.
+#[test]
+#[should_panic(expected = "it waited on the lock held")]
+fn a_mix_that_waits_for_the_queue_held_is_caught() {
+    use crate::tests::read_while_held;
+    let mixer = Mixer::patient(48_000);
+    let source = playing_in(&mixer);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    read_while_held(&source.queue, || mixer.mix(&mut mix, 0.0, Instant::now()));
+}
+
+/// Where what `source` has queued is heard from, and how much there is.
+fn queued_from(source: &AudioSource) -> (Option<f64>, usize) {
+    let queue = source.queue.lock();
+    (queue.read_pts(), queue.buffered_frames)
+}
+
+#[test]
+fn a_frame_step_passes_over_the_sound_before_it_queued_or_to_come() {
+    let mixer = Mixer::detached(48_000);
+    // An eighth of a second queued, paused.
+    let source = queued_in(&mixer, 6000, false);
+    source.pass_over(0.0625);
+    assert_eq!(queued_from(&source), (Some(0.0625), 3000), "half of it");
+
+    // Further than what's queued: what's decoded on is heard from there.
+    source.pass_over(0.3125);
+    assert_eq!(queued_from(&source), (None, 0));
+    source.push(ramp(6000, 0.125, 48_000));
+    assert_eq!(queued_from(&source), (None, 0), "all of it before then");
+    source.push(ramp(6000, 0.25, 48_000));
+    assert_eq!(queued_from(&source), (Some(0.3125), 3000));
+    source.playing.store(true, Ordering::Relaxed);
+    let mut mix = vec![0.0; 16 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 0), 3000.0, "heard from where it went");
+
+    // Heard later than the picture: passed over as much less far.
+    let delayed = queued_in(&mixer, 6000, false);
+    delayed.delay.store(0.0625);
+    delayed.pass_over(0.125);
+    assert_eq!(queued_from(&delayed), (Some(0.0625), 3000));
+}
+
+#[test]
+fn a_frame_step_passes_over_no_sound_of_another_seek() {
+    let mixer = Mixer::detached(48_000);
+    // A seek on its way: what's queued is from before it, let go of anyway.
+    let behind = queued_in(&mixer, 6000, false);
+    behind.serial.store(1, Ordering::Release);
+    behind.pass_over(0.0625);
+    assert_eq!(queued_from(&behind), (Some(0.0), 6000));
+
+    // A seek's sound is heard from where it went, nothing passed over.
+    let stepped = queued_in(&mixer, 6000, false);
+    stepped.pass_over(0.5);
+    stepped.clear(1);
+    stepped.push(ramp(6000, 0.25, 48_000));
+    assert_eq!(queued_from(&stepped), (Some(0.25), 6000));
+}
+
+/// `frames` of stereo, each frame's samples its index.
+fn ramp(frames: usize, pts: f64, rate: u32) -> AudioChunk {
+    AudioChunk {
+        pts,
+        samples: (0..frames).flat_map(|i| [i as f32; 2]).collect(),
+        pos: 0,
+        rate,
+    }
+}
+
+/// A player's sound, none queued, at 48 kHz.
+fn sound() -> Arc<AudioSource> {
+    Arc::new(AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        48_000,
+        1.0,
+    ))
+}
+
+#[test]
+fn a_test_waiting_for_sound_is_woken_as_its_decoder_queues_it() {
+    let source = sound();
+    let decoder = thread::spawn({
+        let source = source.clone();
+        // Half a second, 50 ms at a time.
+        move || {
+            for chunk in 0..10 {
+                source.push(ramp(2400, f64::from(chunk) * 0.05, 48_000));
+            }
+        }
+    });
+    source.wait_queued(0.4);
+    assert!(source.queued().1 >= 0.4, "{:?}", source.queued());
+    decoder.join().unwrap();
+}
+
+#[test]
+fn sound_for_another_seek_or_too_little_isnt_what_a_test_waits_for() {
+    let source = sound();
+    let has = |seconds| source.has_queued(&source.queue.lock(), seconds);
+    source.push(ramp(24_000, 0.0, 48_000));
+    assert!(has(0.5));
+    // A seek on its way: what was queued is the seek before's.
+    source.serial.store(1, Ordering::Release);
+    assert!(!has(0.1));
+    source.clear(1);
+    assert!(!has(0.1));
+    source.push(ramp(2400, 3.0, 48_000));
+    assert!(!has(0.1));
+    assert!(has(0.05));
+    source.push(ramp(2400, 3.05, 48_000));
+    assert!(has(0.1));
+    // Less than asked for, but all there is.
+    source.end(1);
+    assert!(has(1.0));
+}
+
+#[test]
+fn resamples_linearly() {
+    let ramp: Vec<f32> = (0..8).flat_map(|i| [i as f32, -(i as f32)]).collect();
+    let up = resample(&ramp, 24_000, 48_000);
+    assert_eq!(up.len(), 32);
+    assert_eq!(&up[..6], &[0.0, 0.0, 0.5, -0.5, 1.0, -1.0]);
+    let down = resample(&ramp, 48_000, 24_000);
+    assert_eq!(down, [0.0, 0.0, 2.0, -2.0, 4.0, -4.0, 6.0, -6.0]);
+    assert_eq!(resample(&ramp, 48_000, 48_000), ramp);
+}
+
+#[test]
+fn what_is_queued_follows_the_mixer_to_another_rate() {
+    let mut queue = AudioQueue::new(48_000);
+    let mut chunk = ramp(4800, 1.0, 48_000);
+    chunk.pos = 2400;
+    queue.push(chunk);
+    assert_eq!(queue.buffered_frames, 2400);
+    assert_eq!(queue.read_pts(), Some(1.05));
+
+    queue.set_rate(24_000);
+    assert_eq!(queue.rate, 24_000);
+    assert_eq!(queue.buffered_frames, 1200);
+    assert_eq!(queue.read_pts(), Some(1.05));
+    assert!((queue.buffered_seconds() - 0.05).abs() < 1e-9);
+    // It goes on from where it was: frame 2400, then every other one.
+    let chunk = queue.chunks.front().unwrap();
+    assert_eq!(&chunk.samples[..4], &[2400.0, 2400.0, 2402.0, 2402.0]);
+
+    // Decoded at the old rate while it changed: converted on the way in.
+    queue.push(ramp(480, 1.1, 48_000));
+    assert_eq!(queue.buffered_frames, 1200 + 240);
+    assert_eq!(queue.chunks.back().unwrap().rate, 24_000);
+}
+
+#[test]
+fn sound_heard_elsewhere_is_let_go_as_the_clock_passes_it_unheard() {
+    let mixer = Mixer::detached(48_000);
+    let clock = Arc::new(Clock::new());
+    let source = Arc::new(AudioSource::new(
+        clock.clone(),
+        Arc::new(AtomicU64::new(0)),
+        mixer.sample_rate(),
+        1.0,
+    ));
+    mixer.add_source(source.clone());
+    source.playing.store(true, Ordering::Relaxed);
+    source.elsewhere.store(true, Ordering::Relaxed);
+    source.queue.lock().push(ramp(48_000, 0.0, 48_000));
+    clock.set(0.25);
+    let mut mix = vec![1.0; 960];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+
+    assert!(mix.iter().all(|&sample| sample == 0.0), "unheard");
+    assert_eq!(source.peak.load(), 0.0);
+    assert_eq!(clock.now(), 0.25, "the clock goes by the sound elsewhere");
+    let queue = source.queue.lock();
+    assert_eq!(queue.buffered_frames, 36_000, "what played went");
+    assert_eq!(queue.read_pts(), Some(0.25));
+}
+
+#[test]
+fn a_mixer_changes_every_player_to_its_rate() {
+    let mixer = Mixer::detached(48_000);
+    let source = Arc::new(AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        mixer.sample_rate(),
+        1.0,
+    ));
+    mixer.add_source(source.clone());
+    source.queue.lock().push(ramp(4800, 0.0, 48_000));
+    mixer.set_sample_rate(44_100);
+    assert_eq!(mixer.sample_rate(), 44_100);
+    assert_eq!(source.sample_rate(), 44_100);
+    assert_eq!(source.queue.lock().buffered_frames, 4410);
+}
+
+#[test]
+fn a_player_moved_to_another_mixer_plays_at_its_rate() {
+    let (here, there) = (Mixer::detached(48_000), Mixer::detached(44_100));
+    let source = Arc::new(AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        here.sample_rate(),
+        1.0,
+    ));
+    here.add_source(source.clone());
+    source.queue.lock().push(ramp(4800, 0.0, 48_000));
+
+    here.remove_source(&source);
+    there.add_source(source.clone());
+    assert_eq!(
+        source.sample_rate(),
+        44_100,
+        "what its decoder resamples to"
+    );
+    assert_eq!(
+        source.queue.lock().buffered_frames,
+        4410,
+        "what it had queued"
+    );
+    assert_eq!(here.source_count(), 0);
+    assert_eq!(there.source_count(), 1);
+}
+
+#[test]
+fn a_player_twice_as_fast_is_heard_through_its_sound_twice_as_fast() {
+    let mixer = Mixer::detached(48_000);
+    let source = playing_in(&mixer);
+    source.speed.store(2.0);
+    // A fiftieth of a second.
+    let mut mix = vec![0.0; 960 * SOURCE_CHANNELS];
+    let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert_eq!(seen, 0, "the mixer allocated or freed at a speed");
+    assert!(mix.iter().any(|&x| x != 0.0), "it's heard");
+    let heard = source.queue.lock().read_pts().unwrap();
+    assert!((heard - 0.04).abs() < 1e-6, "a twenty-fifth on: {heard}");
+    // Back at its own speed, it plays on from there.
+    source.speed.store(1.0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let heard = source.queue.lock().read_pts().unwrap();
+    assert!((heard - 0.06).abs() < 1e-6, "a fiftieth further: {heard}");
+}
+
+/// A player faster than its own speed whose sound has ended is heard to
+/// its end, what the stretch holds counted as queued till then, and then
+/// gives no time, so the clock runs on. One whose sound hasn't is heard as
+/// far as the stretch can go: what it holds for more is neither heard nor
+/// counted, so a stream waiting for more is seen to have run dry.
+#[test]
+fn a_player_faster_than_its_own_speed_is_heard_to_the_end_of_its_sound() {
+    let mixer = Mixer::detached(48_000);
+    let ended = playing_in(&mixer);
+    let waiting = playing_in(&mixer);
+    for source in [&ended, &waiting] {
+        source.speed.store(1.5);
+    }
+    ended.end(0);
+    // A fiftieth of a second, three hundredths of the sound.
+    let mut mix = vec![0.0; 960 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let queued = ended.queue.lock().buffered_seconds();
+    assert!((queued - 0.07).abs() < 1e-9, "{queued} s queued");
+
+    // Each alone, for longer than the tenth of a second takes at one and
+    // a half times its speed.
+    for (source, other) in [(&ended, &waiting), (&waiting, &ended)] {
+        other.playing.store(false, Ordering::Relaxed);
+        source.playing.store(true, Ordering::Relaxed);
+        let mut heard = 960;
+        for _ in 0..5 {
+            mixer.mix(&mut mix, 0.0, Instant::now());
+            let (frames, _) = mix.as_chunks::<SOURCE_CHANNELS>();
+            heard += frames.iter().filter(|frame| frame[0] != 0.0).count();
+        }
+        let queue = source.queue.lock();
+        if Arc::ptr_eq(source, &ended) {
+            assert!(
+                (3200..=3200 + 960).contains(&heard),
+                "heard {heard} of 3200"
+            );
+            assert_eq!(queue.read_pts(), None, "it gives no time");
+        } else {
+            assert!(heard < 3200, "heard {heard} of what it holds for more");
+            assert!(queue.read_pts().is_some(), "it holds the clock for more");
+        }
+        assert_eq!(queue.buffered_seconds(), 0.0);
+    }
+}
+
+/// What a player has queued, for which seek, and at what rate, is said
+/// without the queue's lock, as the queue has it after each change to it:
+/// pushed, played, played faster, ended, passed over while heard
+/// elsewhere, converted to another rate, and cleared for a seek.
+#[test]
+fn whats_queued_is_said_without_the_queues_lock() {
+    use crate::tests::read_while_held;
+    let mixer = Mixer::detached(48_000);
+    let source = playing_in(&mixer);
+    let said = || {
+        let (serial, seconds) = read_while_held(&source.queue, || source.queued());
+        let rate = read_while_held(&source.queue, || source.sample_rate());
+        let queue = source.queue.lock();
+        let has = (queue.serial, queue.buffered_seconds(), queue.rate);
+        assert_eq!((serial, seconds, rate), has);
+        seconds
+    };
+    assert!((said() - 0.1).abs() < 1e-9, "pushed");
+    let mut mix = vec![0.0; 1200 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert!((said() - 0.075).abs() < 1e-9, "played");
+
+    source.speed.store(1.5);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let waiting = said();
+    source.end(0);
+    let ended = said();
+    assert!(
+        ended > waiting,
+        "the stretch's counted, ended: {waiting}, {ended}"
+    );
+    source.end(7);
+    assert_eq!(said(), ended, "another seek's end");
+
+    source.speed.store(1.0);
+    source.elsewhere.store(true, Ordering::Relaxed);
+    source.clock.set(0.09);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let passed = said();
+    assert!(passed < ended, "passed over: {ended}, {passed}");
+    source.elsewhere.store(false, Ordering::Relaxed);
+
+    mixer.set_sample_rate(44_100);
+    assert!((said() - passed).abs() < 1e-3, "converted");
+    assert_eq!(source.sample_rate(), 44_100);
+
+    source.clear(3);
+    assert_eq!(source.queued(), (3, 0.0), "cleared for a seek");
+    said();
+    source.push(ramp(4410, 0.0, 44_100));
+    assert!((said() - 0.1).abs() < 1e-9);
+}

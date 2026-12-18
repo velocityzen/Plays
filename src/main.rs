@@ -11,7 +11,6 @@ mod files;
 mod hooks;
 mod hotkeys;
 mod id;
-mod media;
 mod palette;
 mod pip;
 mod player_window;
@@ -38,7 +37,7 @@ use std::path::PathBuf;
 use ffmpeg_next as ffmpeg;
 use gpui::Application;
 
-use crate::media::Source;
+use media::Source;
 
 /// What's logged where `RUST_LOG` doesn't say: Plays' info, the AirPlay
 /// crate's, and the stream server's warnings.

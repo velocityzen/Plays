@@ -9,12 +9,12 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::{self, Error, Invocation};
 use crate::block::Block;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, find, fixture, hover, wait_until};
+use media::tracks::TrackKind;
 use ui::theme::layout::WINDOW_SIZE;
 
 /// Run `invocation` as a deferred command does, outside any window's
@@ -267,7 +267,7 @@ fn play_file_instead_takes_a_file_by_its_url_its_name_whole(cx: &mut TestAppCont
     plays(&mut cx, &opus);
 
     let odd = opus.with_file_name(std::ffi::OsStr::from_bytes(b"clip\xff.mkv"));
-    let whole = crate::files::address(&odd);
+    let whole = media::source::address(&odd);
     assert!(whole.starts_with("file:///"), "{whole}");
     let run = run_on(
         &mut cx,

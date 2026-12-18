@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::tempo::MAX_SPEED;
+use media::tempo::MAX_SPEED;
 
 fn labels(reel: &Reel) -> Vec<&str> {
     reel.rows.iter().map(|row| row.label.as_str()).collect()

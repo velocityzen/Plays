@@ -3,11 +3,11 @@ use std::time::{Duration, SystemTime};
 use gpui::{Modifiers, MouseExitEvent, Pixels, TestAppContext, VisualTestContext, point, px};
 
 use super::{Place, behind_label, time_label, time_text};
-use crate::media::chapters::Chapter;
 use crate::settings::{Save, Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, checked, click, fixture, right_click, shows};
 use crate::time;
 use crate::time::Seconds;
+use media::chapters::Chapter;
 use ui::components::ComponentSize;
 use ui::theme::controls::SLIDER_KNOB;
 use ui::theme::motion::MOUSE_IDLE;

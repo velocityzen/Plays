@@ -16,8 +16,8 @@ use gpui::{
 use super::SettingsView;
 use super::form::{Group, Row, group, row, set};
 use super::languages::{List, added, down, moved, offered, removed, up};
-use crate::media::tracks::language_name;
 use crate::settings::Settings;
+use media::tracks::language_name;
 use ui::components::{
     Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable as _,
 };

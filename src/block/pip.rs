@@ -18,11 +18,11 @@ use subtitles::{CueContent, Showing};
 
 use super::block::PictureInPicture;
 use super::block_view::{BlockView, BlockViewEvent};
-use crate::media::Picture;
-use crate::media::framing::Framing;
 use crate::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
 use crate::time::Seconds;
+use media::Picture;
+use media::framing::Framing;
 use ui::theme::Theme;
 
 /// The least the pump waits for the next frame, due or not.

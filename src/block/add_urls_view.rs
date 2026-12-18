@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::hotkeys;
-use crate::media::Source;
+use media::Source;
 use ui::components::{Button, Icon, Panel};
 use ui::text_input::{Edited, TextInput};
 use ui::theme::playlist::{URLS_ROWS, URLS_TOP};

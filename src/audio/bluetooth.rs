@@ -12,7 +12,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use crate::media::output::DeviceInfo;
+use media::output::DeviceInfo;
 
 /// What a paired device's output id starts and ends with, around its
 /// address.

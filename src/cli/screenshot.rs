@@ -14,10 +14,10 @@ use super::args::ToneMapping;
 use super::{Done, Stop, info, show};
 use crate::block::screenshot::{self, encoded, file_name};
 use crate::files::Folder;
-use crate::media::Source;
-use crate::media::picture::{self, Look};
-use crate::media::still::{self, At};
 use crate::settings::{ScreenshotFormat, ScreenshotHdr, Settings};
+use media::Source;
+use media::picture::{self, Look};
+use media::still::{self, At};
 
 /// What `plays screenshot` was asked for.
 pub struct Asked {

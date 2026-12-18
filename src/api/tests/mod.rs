@@ -184,8 +184,8 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
     use super::commands::{output, playback, video, window};
     use crate::block::{cast_to, pair_and_cast, trust_and_cast};
     use crate::cast::target::{Device, Protocol, Shows};
-    use crate::media::framing::{ASPECT_RATIOS, CROPS};
     use crate::settings::AudioDevice;
+    use media::framing::{ASPECT_RATIOS, CROPS};
 
     let tv = Device {
         kind: Protocol::Chromecast,

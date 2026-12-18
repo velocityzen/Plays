@@ -15,12 +15,12 @@ use crate::api::{self, Error};
 use crate::app::about::{self, AboutView};
 use crate::app::updates;
 use crate::audio::AudioEngine;
-use crate::media::Source;
-use crate::media::ffmpeg_version;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::window::{ABOUT, DEFAULT_PLAYER, SettingsView};
 use crate::settings::{Panel, Save, Settings, SeveralFiles};
+use media::Source;
+use media::ffmpeg_version;
 use ui::sentence::capitalized;
 use ui::theme::layout::WINDOW_SIZE;
 

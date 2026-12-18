@@ -1802,7 +1802,7 @@ fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
     use crate::settings::{ScreenshotFormat, Settings};
     let folder = Folder::for_test("cli-screenshot-settings");
     let mut saved = Settings {
-        tone_mapping: crate::media::picture::Tone::Curve(::hdr::ToneCurve::ALL[1]),
+        tone_mapping: media::picture::Tone::Curve(::hdr::ToneCurve::ALL[1]),
         sdr_gamma: 1.1,
         hdr_gamma: 0.9,
         master_volume: 0.5,

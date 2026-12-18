@@ -7,10 +7,10 @@ use gpui::{
 
 use super::*;
 use crate::block::BlockView;
-use crate::media::tests::made::damaged;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
+use media::testing::made::damaged;
 use ui::theme::controls::SLIDER_KNOB;
 
 /// `path` opened in a window, paused, the mouse over it: its window, its

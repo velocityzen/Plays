@@ -18,11 +18,11 @@ use stream_server::Pick;
 use super::Block;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
 use crate::cast::{Changes, Device, Phase};
-use crate::media::fitting::Speed;
-use crate::media::player::Tick;
-use crate::media::tracks::{Track, TrackKind};
-use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
 use crate::time::Seconds;
+use media::fitting::Speed;
+use media::player::Tick;
+use media::tracks::{Track, TrackKind};
+use media::{Mixer, Picture, Player, PlayerOptions, Source};
 
 /// A picture that followed the sound on a device is taken to be where the
 /// device was when the cast ends, this near, in seconds.

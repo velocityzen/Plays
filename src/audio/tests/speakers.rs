@@ -4,7 +4,7 @@ use airplay::fake::{FakeReceiver, Kind};
 use super::*;
 use crate::cast::pairings::Said;
 use crate::files::Folder;
-use crate::media::Mixer;
+use media::Mixer;
 
 fn speakers(fakes: &[&FakeReceiver]) -> Speakers {
     found(fakes.iter().map(|fake| fake.device()).collect())

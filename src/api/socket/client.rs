@@ -508,14 +508,14 @@ pub fn hand_over(path: &Path, args: &[OsString]) -> Result<(), Failure> {
 
 /// What opens `arg` in a Plays that may have started elsewhere: a URL as
 /// given, which it opens or says why it can't, or a file by its full path,
-/// from here or from `~`, whole, as `files::address` has it.
+/// from here or from `~`, whole, as `media::source::address` has it.
 pub fn address(arg: &OsStr) -> String {
     if let Some(text) = arg.to_str()
         && text.contains("://")
     {
         return text.to_owned();
     }
-    files::address(&files::full(Path::new(arg)))
+    media::source::address(&files::full(Path::new(arg)))
 }
 
 /// `args` for the command `command`, each of its paths as `address` has

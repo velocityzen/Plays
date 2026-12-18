@@ -57,9 +57,6 @@ use parking_lot::Mutex;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{PipEvent, Playback, Subtitles};
-use crate::media::framing::Framing;
-use crate::media::picture::{Frame as Surface, PictureId};
-use crate::media::{Orientation, Picture, videotoolbox};
 use delegate::Delegate;
 use ffi::{
     CMClockGetHostTimeClock, CMClockRef, CMSampleBufferCreateReadyWithImageBuffer,
@@ -69,6 +66,9 @@ use ffi::{
     seconds, symbol, time,
 };
 use frames::{Fitting, Turner, Turning};
+use media::framing::Framing;
+use media::picture::{Frame as Surface, PictureId};
+use media::{Orientation, Picture, videotoolbox};
 
 #[path = "delegate+macos.rs"]
 mod delegate;

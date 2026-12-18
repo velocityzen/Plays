@@ -37,13 +37,13 @@ use crate::api::{self, Invocation, Target};
 use crate::audio::{self, AudioEngine};
 use crate::cast::{self, AppPairings, Casting, Certificates, Known, Looker, Pairings};
 use crate::files::{self, Folder};
-use crate::media::nudge::Nudge;
-use crate::media::{Source, picture};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
 use crate::screens::{self, blackout};
 use crate::settings::Settings;
+use media::nudge::Nudge;
+use media::{Source, picture};
 use ui::fade::Fades;
 use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
@@ -60,7 +60,7 @@ pub fn run(
     cx.set_global(Folder::app());
     set_up(cx, settings, AudioEngine::start, cast::protocols);
     awake::watch(cx);
-    crate::media::pressure::watch();
+    media::pressure::watch();
     icon::follow(cx);
     updates::start(cx);
     blackout::watch(cx);

@@ -11,9 +11,9 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::cast::Protocol;
-use crate::media::hdr::ToneCurve;
-use crate::media::picture::Tone;
-use crate::media::tracks;
+use media::hdr::ToneCurve;
+use media::picture::Tone;
+use media::tracks;
 
 use super::{
     BlockFocus, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE,

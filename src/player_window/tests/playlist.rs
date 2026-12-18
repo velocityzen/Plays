@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::{self, Invocation};
 use crate::block::Block;
-use crate::media::source::media_in;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, click, fixture, hover, painted, wait_until};
 use crate::time::Seconds;
+use media::source::media_in;
 
 /// Have several files opened at once play one after another in a block.
 fn in_turn(cx: &mut VisualTestContext) {

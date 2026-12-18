@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::api::{self, Answer, Error, Invocation};
-use crate::media::fitting::speeds;
-use crate::media::tests::made::media;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, fixture};
+use media::fitting::speeds;
+use media::testing::made::media;
+use media::tracks::TrackKind;
 
 #[test]
 fn says_why_subtitles_didnt_fit_and_how_they_did() {

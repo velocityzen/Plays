@@ -11,9 +11,9 @@
 use gpui::{App, Context};
 
 use super::Block;
-use crate::media::chapters::{self, Chapter, Part};
 use crate::settings::Settings;
 use crate::time::Seconds;
+use media::chapters::{self, Chapter, Part};
 
 /// How long before its end a video counts down to the next file.
 pub const COUNTDOWN: f64 = 15.;
