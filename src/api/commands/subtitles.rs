@@ -18,6 +18,7 @@ use crate::media::tracks::TrackKind;
 use crate::settings::{
     SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Save, Settings, SubtitleStyle,
 };
+use crate::time::Seconds;
 
 /// How far the delay commands move the subtitles.
 const DELAY_STEP: f64 = 0.1;
@@ -220,7 +221,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.subtitles.earlier",
         "Subtitles Earlier",
         "Show the block's subtitles a little earlier.",
-        |block, _, cx| block.shift_subtitles(-DELAY_STEP, cx),
+        |block, _, cx| block.shift_subtitles(Seconds(-DELAY_STEP), cx),
     )
     .keywords(&["captions", "delay", "sync", "offset"])
     .keys(&["a"])
@@ -229,7 +230,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.subtitles.later",
         "Subtitles Later",
         "Show the block's subtitles a little later.",
-        |block, _, cx| block.shift_subtitles(DELAY_STEP, cx),
+        |block, _, cx| block.shift_subtitles(Seconds(DELAY_STEP), cx),
     )
     .keywords(&["captions", "delay", "sync", "offset"])
     .keys(&["d"])

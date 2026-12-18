@@ -16,6 +16,7 @@ use super::player::{Player, PlayerOptions};
 use super::source::Source;
 use super::tracks::TrackKind;
 use crate::testing::{Gate, until};
+use crate::time::Seconds;
 use enhancement::testing::{Layout, pq_media, profile_7_media, set_dovi_configuration};
 
 mod limits;
@@ -92,7 +93,7 @@ fn a_player_starts_once_it_moves_and_a_seek_doesnt_take_that_back() {
     moving(&mut player);
     assert!(player.has_started());
 
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     assert!(
         player.is_buffering() && player.has_started(),
         "still started"
@@ -523,7 +524,7 @@ fn opens_and_seeks_video_accurately() {
 
     // 2.5 s is mid-GOP, so this has to decode forward from the keyframe at 0.
     for target in [2.5, 0.52, 3.9] {
-        player.seek(target);
+        player.seek(Seconds(target));
         until(|| {
             player.tick();
             player
@@ -692,7 +693,7 @@ fn a_gap_in_the_sound_plays_as_silence_and_the_picture_plays_through_it() {
 #[test]
 fn a_seek_into_a_gap_in_the_sound_plays_on_from_there() {
     let (mut player, mixer, _) = opened(with_a_sound_gap());
-    player.seek(0.7);
+    player.seek(Seconds(0.7));
     // Its clock held till it lands, reading on to where the sound comes
     // back, as long as the machine takes to: it plays on once it has.
     until(|| {
@@ -729,7 +730,7 @@ fn sound_without_gaps_plays_without_any() {
 fn plays_on_from_a_seek_past_where_one_stream_ends() {
     for (picture, sound) in [(3, 1), (1, 3)] {
         let (mut player, mixer, time) = opened(ends_apart(picture, sound, "mkv"));
-        player.seek(2.0);
+        player.seek(Seconds(2.0));
         let heard = drain_audio(&mut player, &time, &mixer, |_| false);
         assert!(
             !player.is_playing(),
@@ -758,7 +759,7 @@ fn plays_from_a_seek_into_one_stream_going_on_long_after_the_other() {
         (400, 1, "mkv"),
     ] {
         let (mut player, mixer, time) = opened(ends_apart(picture, sound, container));
-        player.seek(10.0);
+        player.seek(Seconds(10.0));
         let [heard, _] = drain_each_side(&mut player, &time, &mixer, |player, _| {
             player.position() >= 10.5
         });
@@ -1306,7 +1307,7 @@ pub(super) fn subtitle_text(player: &Player) -> Vec<String> {
 
 /// Seek, and wait until the picture is there and the subtitles say `expected`.
 pub(super) fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) -> Vec<String> {
-    player.seek(time);
+    player.seek(Seconds(time));
     until(|| {
         player.tick();
         player
@@ -1547,7 +1548,7 @@ fn a_dvds_subpictures_are_drawn_in_the_palette_of_the_ifo_beside_its_vob() {
     let info = player.info().unwrap();
     let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
     player.select_track(TrackKind::Subtitle, Some(track));
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     let mut pixels = Vec::new();
     until(|| {
         player.tick();
@@ -1587,7 +1588,7 @@ fn bitmap_subtitles_are_placed_on_the_size_they_are_drawn_for() {
         let info = player.info().unwrap();
         let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
         player.select_track(TrackKind::Subtitle, Some(track));
-        player.seek(0.5);
+        player.seek(Seconds(0.5));
         let mut rect = None;
         until(|| {
             player.tick();
@@ -1722,7 +1723,7 @@ pub(crate) fn forced_media() -> PathBuf {
 /// the picture there shows, and the subtitles read with the picture a
 /// fifth of a second on are decoded.
 fn pictures_at(player: &mut Player, time: f64) -> bool {
-    player.seek(time);
+    player.seek(Seconds(time));
     until(|| {
         player.tick();
         let landed = (player.frame_pts()).is_some_and(|pts| (pts - time).abs() < 0.045);
@@ -1883,29 +1884,29 @@ fn skips_land_on_keyframes_far_from_the_target() {
         };
 
         // Keyframes are at 0, 4 and 8 seconds.
-        let landed = lands_at(&mut player, |p| p.seek(1.0), 1.0);
+        let landed = lands_at(&mut player, |p| p.seek(Seconds(1.0)), 1.0);
         assert!(
             near(landed, 1.0),
             "{container}: seek to 1 landed at {landed:?}"
         );
-        let landed = lands_at(&mut player, |p| p.seek_by(2.0), 4.0);
+        let landed = lands_at(&mut player, |p| p.seek_by(Seconds(2.0)), 4.0);
         assert!(near(landed, 4.0), "{container}: 1+2 landed at {landed:?}");
-        let landed = lands_at(&mut player, |p| p.seek_by(0.5), 4.5);
+        let landed = lands_at(&mut player, |p| p.seek_by(Seconds(0.5)), 4.5);
         assert!(near(landed, 4.5), "{container}: 4+0.5 landed at {landed:?}");
-        let landed = lands_at(&mut player, |p| p.seek(11.0), 11.0);
+        let landed = lands_at(&mut player, |p| p.seek(Seconds(11.0)), 11.0);
         assert!(
             near(landed, 11.0),
             "{container}: seek to 11 landed at {landed:?}"
         );
-        let landed = lands_at(&mut player, |p| p.seek_by(-1.5), 8.0);
+        let landed = lands_at(&mut player, |p| p.seek_by(Seconds(-1.5)), 8.0);
         assert!(
             near(landed, 8.0),
             "{container}: 11-1.5 landed at {landed:?}"
         );
-        let landed = lands_at(&mut player, |p| p.seek_by(-3.5), 4.5);
+        let landed = lands_at(&mut player, |p| p.seek_by(Seconds(-3.5)), 4.5);
         assert!(near(landed, 4.5), "{container}: 8-3.5 landed at {landed:?}");
         // A seek is exact however far the keyframe.
-        let landed = lands_at(&mut player, |p| p.seek(7.0), 7.0);
+        let landed = lands_at(&mut player, |p| p.seek(Seconds(7.0)), 7.0);
         assert!(
             near(landed, 7.0),
             "{container}: seek to 7 landed at {landed:?}"
@@ -1950,7 +1951,7 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     let near = |time: f64, expected: f64| (time - expected).abs() < 0.045;
     // Not ticked meanwhile, so all it queued is there to see.
     let scrub = |player: &mut Player, time: f64| {
-        player.scrub(time);
+        player.scrub(Seconds(time));
         until(|| (player.queued().last()).is_some_and(|&last| near(last, time)));
         // Nothing more comes, its decoder done with all it has to do.
         player.decoder_looked_again();
@@ -1991,7 +1992,7 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     }
     // Back onto a frame it showed: kept, it shows at once, and nothing's
     // decoded.
-    player.scrub(7.0);
+    player.scrub(Seconds(7.0));
     assert!(player.frame_pts().is_some_and(|pts| near(pts, 7.0)));
     player.decoder_looked_again();
     assert!(
@@ -2001,7 +2002,7 @@ fn scrubbing_shows_the_frame_asked_for_alone() {
     );
 
     // Let go: it reads ahead again, sound and all.
-    let landed = lands_at(&mut player, |p| p.seek(5.0), 5.0);
+    let landed = lands_at(&mut player, |p| p.seek(Seconds(5.0)), 5.0);
     assert!(near(landed.0, 5.0) && near(landed.1, 5.0), "{landed:?}");
     until(|| {
         player.tick();
@@ -2053,9 +2054,9 @@ fn a_drag_faster_than_frames_decode_shows_the_frames_it_waits_for() {
     // test steps, till the scrub to 25 s is sent.
     player.decoder_looked_again();
     player.shared().slow_decoding(Duration::from_secs(3600));
-    player.scrub(19.0);
+    player.scrub(Seconds(19.0));
     until(|| player.seek_started() && player.shared().taking());
-    player.scrub(25.0);
+    player.scrub(Seconds(25.0));
     player.shared().slow_decoding(Duration::ZERO);
     time.step(Duration::from_secs(3600));
     until(|| (player.queued().last()).is_some_and(|&last| near(last, 25.0)));
@@ -2073,12 +2074,12 @@ fn a_drag_faster_than_frames_decode_shows_the_frames_it_waits_for() {
     // Let go while a scrub waits: where it's let go, the one waiting
     // forgotten.
     let on_its_way = |player: &mut Player, time: f64| {
-        player.scrub(time);
+        player.scrub(Seconds(time));
         until(|| player.seek_started());
     };
     on_its_way(&mut player, 15.0);
     on_its_way(&mut player, 28.0);
-    let landed = lands_at(&mut player, |p| p.seek(10.0), 10.0);
+    let landed = lands_at(&mut player, |p| p.seek(Seconds(10.0)), 10.0);
     assert!(near(landed.0, 10.0) && near(landed.1, 10.0), "{landed:?}");
 }
 
@@ -2116,7 +2117,7 @@ fn a_slow_scrub_forward_follows_the_slider_all_the_way() {
     });
     for step in 1..=36 {
         let time = f64::from(step) * 0.5;
-        player.scrub(time);
+        player.scrub(Seconds(time));
         until(|| {
             player.tick();
             player
@@ -2176,7 +2177,7 @@ fn going_back_keeps_the_subtitles() {
     // From the keyframe at 4, the cue isn't read again, but it's kept.
     assert_eq!(subtitles_at(&mut player, 4.6, &["Across"]), ["Across"]);
     // A frame back, it stays on screen while the seek goes on.
-    player.seek(4.56);
+    player.seek(Seconds(4.56));
     assert_eq!(subtitle_text(&player), ["Across"], "blinked");
     assert_eq!(subtitles_at(&mut player, 4.56, &["Across"]), ["Across"]);
     // Read again from the keyframe at 0, each shows once.
@@ -2279,7 +2280,7 @@ fn clip_at_25(dir: &str) -> PathBuf {
 
 /// Seek to `time`, till a bitmap subtitle shows there.
 fn picture_shows_at(player: &mut Player, time: f64) {
-    player.seek(time);
+    player.seek(Seconds(time));
     until(|| {
         player.tick();
         player.subtitles().iter().any(|cue| !cue.bitmaps.is_empty())
@@ -2718,7 +2719,7 @@ fn a_file_cut_short_plays_to_where_it_stops_and_out() {
             "{} played to {shown} s, out at {at} s",
             whole.display()
         );
-        player.seek(1.5);
+        player.seek(Seconds(1.5));
         player.play();
         assert!(played_out(&mut player), "{} sought past", whole.display());
         assert_eq!(player.error(), None);
@@ -2820,7 +2821,7 @@ fn delays_the_sound_against_the_picture() {
         player.tick();
         player.frame_pts().is_some()
     });
-    player.set_audio_delay(2.0);
+    player.set_audio_delay(Seconds(2.0));
     assert_eq!(player.audio_delay(), 2.0);
     player.play();
     let heard = drain_audio(&mut player, &time, &mixer, |heard| heard >= 24_000);
@@ -2835,7 +2836,7 @@ fn delays_the_sound_against_the_picture() {
         "the picture is ahead too: {:?}",
         player.frame_pts()
     );
-    player.set_audio_delay(-60.0);
+    player.set_audio_delay(Seconds(-60.0));
     assert_eq!(player.audio_delay(), -super::player::MAX_AUDIO_DELAY);
 }
 
@@ -2869,12 +2870,12 @@ fn delays_subtitles_against_the_picture() {
     let none = Vec::<String>::new();
     assert_eq!(subtitles_at(&mut player, 1.5, &cue), cue);
 
-    player.set_subtitle_delay(1.0);
+    player.set_subtitle_delay(Seconds(1.0));
     assert_eq!(subtitles_at(&mut player, 1.5, &[]), none);
     assert_eq!(subtitles_at(&mut player, 2.8, &cue), cue);
     assert_eq!(subtitles_at(&mut player, 3.1, &[]), none);
 
-    player.set_subtitle_delay(-0.8);
+    player.set_subtitle_delay(Seconds(-0.8));
     assert_eq!(subtitles_at(&mut player, 0.5, &cue), cue);
     assert_eq!(subtitles_at(&mut player, 1.5, &[]), none);
 }
@@ -2918,13 +2919,13 @@ fn shows_subtitles_at_their_speed_then_their_delay() {
     assert_eq!(subtitles_at(&mut player, 1.1, &first), first);
     assert_eq!(subtitles_at(&mut player, 1.3, &[]), none);
     assert_eq!(subtitles_at(&mut player, 1.6, &second), second);
-    player.set_subtitle_delay(-0.3);
+    player.set_subtitle_delay(Seconds(-0.3));
     assert_eq!(subtitles_at(&mut player, 1.3, &second), second);
     // Read whole, they're said to show as they were.
     assert_eq!(player.info().unwrap().subtitle_track, Some(2));
 
     player.set_subtitle_speed(Speed::AsTimed);
-    player.set_subtitle_delay(0.0);
+    player.set_subtitle_delay(Seconds(0.0));
     assert_eq!(subtitles_at(&mut player, 0.5, &first), first);
     assert_eq!(subtitles_at(&mut player, 1.1, &[]), none);
     assert_eq!(subtitles_at(&mut player, 1.5, &second), second);
@@ -3059,7 +3060,7 @@ fn decodes_on_the_gpu_when_available() {
     }
     // Seeking flushes the hardware decoder and still lands on the right frame.
     for target in [1.5, 0.2, 2.9] {
-        player.seek(target);
+        player.seek(Seconds(target));
         until(|| {
             player.tick();
             player
@@ -3161,14 +3162,14 @@ fn plays_a_dolby_vision_enhancement_layer_with_its_base_layer() {
     assert_eq!(shown.len(), 10, "{shown:?}");
     let info = player.info().unwrap();
     assert_eq!(info.tracks(TrackKind::Video).count(), 1);
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     until(|| {
         player.tick();
         player
             .frame_pts()
             .is_some_and(|pts| (0.5..0.6).contains(&pts))
     });
-    player.scrub(0.35);
+    player.scrub(Seconds(0.35));
     until(|| {
         player.tick();
         player
@@ -3250,7 +3251,7 @@ fn plays_dolby_vision_profile_7_composed() {
             assert_eq!(shown.len(), 10, "{what}: {shown:?}");
             #[cfg(target_os = "macos")]
             macos::keeps_the_masters_peak(&player, &what);
-            player.seek(0.5);
+            player.seek(Seconds(0.5));
             until(|| {
                 player.tick();
                 player
@@ -3258,7 +3259,7 @@ fn plays_dolby_vision_profile_7_composed() {
                     .is_some_and(|pts| (0.5..0.6).contains(&pts))
             });
             assert!(composed(&player), "{what}: after a seek");
-            player.scrub(0.35);
+            player.scrub(Seconds(0.35));
             until(|| {
                 player.tick();
                 player
@@ -3287,14 +3288,14 @@ fn plays_a_base_layer_whose_enhancement_layer_is_missing() {
         assert!(as_it_is(player), "the frame at {pts}");
     });
     assert_eq!(shown.len(), 10, "{shown:?}");
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     until(|| {
         player.tick();
         player
             .frame_pts()
             .is_some_and(|pts| (0.5..0.6).contains(&pts))
     });
-    player.scrub(0.35);
+    player.scrub(Seconds(0.35));
     until(|| {
         player.tick();
         player
@@ -3643,7 +3644,7 @@ fn plays_and_seeks_hls() {
     let info = player.info().unwrap();
     assert!(!info.live);
     assert!((info.duration.unwrap() - 4.0).abs() < 0.2, "{info:?}");
-    player.seek(2.5);
+    player.seek(Seconds(2.5));
     until(|| {
         player.tick();
         player
@@ -3666,7 +3667,7 @@ fn treats_playlists_without_an_end_as_live() {
     assert_eq!(player.duration(), None);
     // Past the live edge, it stays live.
     let before = player.position();
-    player.seek(before + 30.0);
+    player.seek(Seconds(before + 30.0));
     assert!(player.position() < before + 1.0);
 }
 
@@ -3872,7 +3873,7 @@ fn stills_are_the_frame_shown_at_full_size() {
         player.tick();
         player.frame_pts().is_some()
     });
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     until(|| {
         player.tick();
         player

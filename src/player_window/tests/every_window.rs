@@ -12,6 +12,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, click, press, wait_until};
+use crate::time::Seconds;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// A window in front with `clip.mp4`, and another behind it with
@@ -41,7 +42,7 @@ fn two_windows(
     for (window, time) in [(front, 1.2), (back, 0.4)] {
         view(window, &visual).update(&mut visual, |view, _| {
             view.pause();
-            view.seek(time);
+            view.seek(Seconds(time));
         });
     }
     visual.update(|window, _| window.activate_window());
@@ -91,7 +92,7 @@ fn syncing_and_stepping_all_reach_the_blocks_in_every_window(cx: &mut TestAppCon
     // Synced to a block named in the other window, playing as it does.
     let named = view(back, &cx).read_with(&cx, |view, _| view.id().to_string());
     view(back, &cx).update(&mut cx, |view, _| {
-        view.seek(0.2);
+        view.seek(Seconds(0.2));
         view.play();
     });
     run(

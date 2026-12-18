@@ -24,6 +24,7 @@ use crate::media::output::DeviceInfo;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, hover, press, shows};
+use crate::time::Seconds;
 
 const PIN: &str = "4321";
 
@@ -445,7 +446,7 @@ fn a_paired_tv_plays_the_front_block_from_where_it_is_with_subtitles_in_the_play
     let view = block(window, &cx);
     view.update(&mut cx, |view, cx| {
         view.select_track(TrackKind::Subtitle, Some(2), cx);
-        view.seek(1.0);
+        view.seek(Seconds(1.0));
     });
 
     cast(&mut cx, &tv);
@@ -555,7 +556,7 @@ fn the_blocks_controls_reach_it_and_its_status_moves_the_bar(cx: &mut TestAppCon
         "the cast goes on at the end"
     );
     // Sent back from the end, it plays from there once told to.
-    view.update(&mut cx, |view, _| view.seek(1.0));
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.0)));
     wait(&mut cx, "the bar to go there", |cx| {
         view.read_with(cx, |view, _| (view.position() - 1.0).abs() < 1e-9)
     });
@@ -699,7 +700,7 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
     let (window, mut cx) = start_timed_by(cx, &tv, "clip.mp4", false, clock.clone());
     paired_before(&mut cx, &tv);
     let view = block(window, &cx);
-    view.update(&mut cx, |view, _| view.seek(1.0));
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.0)));
     cast(&mut cx, &tv);
     wait(&mut cx, "the block to say where it plays", |cx| {
         shows(cx, "play-here")
@@ -713,7 +714,7 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
     );
     // Sent on while it loads, that's where it is.
     let sent = start + 0.5;
-    view.update(&mut cx, |view, _| view.seek(sent));
+    view.update(&mut cx, |view, _| view.seek(Seconds(sent)));
     wait(&mut cx, "it to seek", |_| {
         tv.state().seeks.last() == Some(&sent)
     });

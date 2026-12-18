@@ -22,6 +22,7 @@ use parking_lot::Mutex;
 use super::ffi::{seconds, time};
 use super::{Shared, describe};
 use crate::pip::PipEvent;
+use crate::time::Seconds;
 
 /// The delegate's `Shared`, until the block is done with it.
 pub(super) struct Ivars {
@@ -93,8 +94,10 @@ define_class!(
             interval: CMTime,
             done: &DynBlock<dyn Fn()>,
         ) {
-            if let Some(shared) = self.shared() {
-                shared.send(PipEvent::Skip(seconds(interval)));
+            // One that isn't a number of seconds goes nowhere.
+            let skip = Seconds::finite(seconds(interval));
+            if let Some((shared, skip)) = self.shared().zip(skip) {
+                shared.send(PipEvent::Skip(skip));
             }
             done.call(());
         }

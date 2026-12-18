@@ -19,6 +19,7 @@ use crate::media::tests::{
 };
 use crate::media::tracks::TrackKind;
 use crate::testing::{Gate, changed, until};
+use crate::time::Seconds;
 
 #[test]
 fn closed_while_looking_for_subtitle_files_it_waits_for_them_no_longer() {
@@ -117,14 +118,14 @@ fn a_seek_gives_up_a_live_streams_wait_for_its_server_once_gone_live_too() {
     assert!(player.is_live());
     for gone_live in [false, true] {
         if gone_live {
-            player.seek(100.0);
+            player.seek(Seconds(100.0));
             landed(&mut player);
         }
         hold.next("/live.m3u8");
         // Waiting on its server.
         until(|| hold.held(Duration::ZERO));
         let given_up = player.shared().seeks_interrupting();
-        player.seek(-0.5);
+        player.seek(Seconds(-0.5));
         let back = landed(&mut player);
         assert!((back + 0.5).abs() < 0.1, "half a second back, not {back}");
         assert!(
@@ -221,7 +222,7 @@ fn it_plays_before_the_subtitle_files_beside_it_are_found_then_picks_from_them()
 
     // Shown once it's read.
     english.wait_reached(1);
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     until(|| {
         player.tick();
         player
@@ -261,7 +262,7 @@ fn a_share_that_never_answers_holds_up_neither_its_picture_nor_its_own_subtitles
     let info = player.info().unwrap();
     assert_eq!(info.subtitle_track, Some(4));
     assert_eq!(info.tracks(TrackKind::Subtitle).count(), 2);
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     showing(&mut player, &["Premier"]);
 
     // Closed, it goes, the search left to end alone: still held.
@@ -332,7 +333,7 @@ fn subtitles_picked_while_it_looks_for_the_files_beside_it_stay_picked() {
         "the file's listed"
     );
     assert_eq!(info.subtitle_track, Some(3));
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     showing(&mut player, &["First"]);
 }
 

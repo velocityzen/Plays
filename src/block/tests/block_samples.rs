@@ -32,7 +32,7 @@ fn a_long_song_opens_the_next_ahead_over_its_last_seconds_alone(cx: &mut TestApp
     assert_eq!(ahead(&block, &mut cx), None, "minutes from its end");
     let duration = block.read_with(&cx, |view, _| view.duration().expect("its length"));
     let at = |time: f64, cx: &mut VisualTestContext| {
-        block.update(cx, |view, _| view.seek(time));
+        block.update(cx, |view, _| view.seek(Seconds(time)));
         ahead(&block, cx).map(|(source, _)| source)
     };
     assert_eq!(at(duration - AHEAD - 1.0, &mut cx), None, "before them");

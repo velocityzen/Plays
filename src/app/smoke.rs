@@ -33,6 +33,7 @@ use crate::progress;
 use crate::settings::ControlsVisibility;
 use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Save, Settings};
+use crate::time::Seconds;
 #[cfg(target_os = "macos")]
 use crate::ui::theme::layout::PLAYER_TRAFFIC_LIGHTS;
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
@@ -702,7 +703,7 @@ async fn subtitles(
     })
     .await?;
     with_player(cx, |view, cx| {
-        view.seek(at);
+        view.seek(Seconds(at));
         cx.notify();
     })?;
     let shown = |cx: &mut App| showing(cx) == shows;
@@ -766,7 +767,7 @@ async fn next_episode(cx: &mut AsyncApp) -> Result<(), String> {
     with_player(cx, |view, cx| {
         view.pause();
         view.set_looping(false);
-        view.seek(0.3);
+        view.seek(Seconds(0.3));
         cx.notify();
     })?;
     wait_for(cx, "Skip Intro to show in the Opening", |cx| {
@@ -811,7 +812,7 @@ async fn step_back(cx: &mut AsyncApp) -> Result<(), String> {
     })
     .await?;
     with_player(cx, |view, cx| {
-        view.seek(1.0);
+        view.seek(Seconds(1.0));
         cx.notify();
     })?;
     let mut at = wait_for_frame(cx, 1.0).await?;

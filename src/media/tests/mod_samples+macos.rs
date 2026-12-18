@@ -11,6 +11,7 @@ use crate::media::tests::macos::{
 use crate::media::tests::made::kept;
 use crate::media::tests::options;
 use crate::testing::until;
+use crate::time::Seconds;
 
 /// Those of `names` put in `ignore/`: Dolby Vision files the ffmpeg tool
 /// can't make. Each one missing is skipped, said so.
@@ -294,7 +295,7 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
                 player.duration().is_some()
             });
             let time = (player.duration().unwrap() * share).round();
-            player.seek(time);
+            player.seek(Seconds(time));
             until(|| {
                 player.tick();
                 player.frame_pts().is_some_and(|pts| pts >= time - 1.0)

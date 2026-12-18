@@ -14,10 +14,12 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
+use crate::block::Direction;
 use crate::files;
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
+use crate::time::Seconds;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -131,7 +133,7 @@ pub const COMMANDS: &[Spec] = &[
         "Skip back by the seek step set in Settings.",
         |block, _, cx| {
             let step = seek_step(cx);
-            block.seek_by(-step, cx);
+            block.seek_by(Seconds(-step.0), cx);
         },
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
@@ -143,7 +145,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.next_frame",
         "Next Frame",
         "Pause and show the next frame.",
-        |block, _, cx| block.step_frame(1.0, cx),
+        |block, _, cx| block.step_frame(Direction::Forward, cx),
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step"])
@@ -154,7 +156,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.previous_frame",
         "Previous Frame",
         "Pause and show the frame before.",
-        |block, _, cx| block.step_frame(-1.0, cx),
+        |block, _, cx| block.step_frame(Direction::Backward, cx),
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step", "back"])
@@ -669,7 +671,7 @@ struct Chapter {
 
 #[derive(Deserialize)]
 struct Seek {
-    time: f64,
+    time: Seconds,
 }
 
 #[derive(Deserialize)]
@@ -738,8 +740,8 @@ fn switch_countdown(switch: Switch, cx: &mut App) {
 }
 
 /// How far the seek commands skip.
-fn seek_step(cx: &App) -> f64 {
-    f64::from(cx.global::<Settings>().seek_step_seconds)
+fn seek_step(cx: &App) -> Seconds {
+    Seconds(f64::from(cx.global::<Settings>().seek_step_seconds))
 }
 
 /// Play the block in front at `speed`.

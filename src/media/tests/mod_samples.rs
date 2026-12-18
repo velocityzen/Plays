@@ -12,6 +12,7 @@ use crate::testing::until;
 use super::audio::Mixer;
 use super::player::Player;
 use super::source::Source;
+use crate::time::Seconds;
 
 #[cfg(target_os = "macos")]
 #[path = "mod_samples+macos.rs"]
@@ -342,7 +343,7 @@ fn shows_sped_up_subtitles_sent_long_before_the_picture_they_show_over() {
     });
     player.select_track(TrackKind::Subtitle, Some(14));
     let at = (start * 25.0).round() / 25.0 + 0.6;
-    player.seek(at);
+    player.seek(Seconds(at));
     until(|| {
         player.tick();
         !subtitle_text(&player).is_empty()
@@ -420,13 +421,13 @@ fn filtered_times(path: &std::path::Path, filters: filters::Filters, hardware: b
         player.queued()
     };
     // The decoder holds the frame after those queued, for the one after it.
-    player.seek(2.0);
+    player.seek(Seconds(2.0));
     let sought = queued(&mut player);
     // Near the keyframe at 1.5 s, which isn't shown first, and not kept
     // from opening or the seek.
-    player.scrub(1.8);
+    player.scrub(Seconds(1.8));
     let scrubbed = queued(&mut player);
-    player.seek(5.5);
+    player.seek(Seconds(5.5));
     player.play();
     let mut last = 0.0;
     let ended = play_until(&mut player, &time, Duration::from_millis(5), |player| {

@@ -4,6 +4,7 @@ use super::tests::showing;
 use crate::media::player::Player;
 use crate::media::source::Source;
 use crate::media::tests::options;
+use crate::time::Seconds;
 
 /// The frame of a 29.97 fps video at `seconds`: the last to start by then.
 fn frame_at(seconds: f64) -> impl Fn(f64) -> bool {
@@ -24,7 +25,7 @@ fn a_player_sought_between_an_mpeg_ts_files_keyframes_shows_the_frame_at_each_ti
     assert_eq!(showing(&mut player, |pts| pts == 0.0).0, 0.0);
     // Its keyframes are 1.5015 s apart.
     for seconds in [1.0, 2.0, 3.0, 4.0, 5.0, 1.49, 6.0, 6.5, 2.9] {
-        player.seek(seconds);
+        player.seek(Seconds(seconds));
         let (picture, clock) = showing(&mut player, frame_at(seconds));
         assert!(
             frame_at(seconds)(picture) && (clock - seconds).abs() < 0.05,

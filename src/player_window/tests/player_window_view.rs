@@ -9,6 +9,7 @@ use super::{TICK_OFTEN, Ticking};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Save, Settings};
 use crate::testing::{self, click, press, view_of, wait_until};
+use crate::time::Seconds;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// With nothing in it changing by itself, a window doesn't tick, however
@@ -57,7 +58,7 @@ fn a_window_with_nothing_changing_in_it_ticks_only_once_something_does(cx: &mut 
     let block = window
         .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
-    block.update(&mut cx, |block, _| block.seek(0.5));
+    block.update(&mut cx, |block, _| block.seek(Seconds(0.5)));
     cx.run_until_parked();
     assert!(ticks(&cx) > paused, "sent to a time, it ticks");
     wait_until(&mut cx, |cx| {

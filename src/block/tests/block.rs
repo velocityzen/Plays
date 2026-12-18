@@ -109,8 +109,8 @@ fn a_file_opened_again_shows_and_syncs_as_it_was_set_to(cx: &mut TestAppContext)
         view.flip_horizontally(cx);
         view.set_aspect_ratio(Some(ASPECT_RATIOS[0]), cx);
         view.set_crop(Some(CROPS[2]), cx);
-        view.set_audio_delay(0.25, cx);
-        view.set_subtitle_delay(-0.5, cx);
+        view.set_audio_delay(Seconds(0.25), cx);
+        view.set_subtitle_delay(Seconds(-0.5), cx);
     });
     let adjusted = set(&block, &cx);
     assert_ne!(adjusted.0, Adjustments::default());
@@ -203,8 +203,8 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
     block.update(&mut cx, |view, cx| {
         view.select_track_number(TrackKind::Audio, Some(2), cx);
         view.select_track_number(TrackKind::Subtitle, Some(2), cx);
-        view.set_audio_delay(0.25, cx);
-        view.set_subtitle_delay(-0.5, cx);
+        view.set_audio_delay(Seconds(0.25), cx);
+        view.set_subtitle_delay(Seconds(-0.5), cx);
     });
     assert_eq!(
         step(1, &mut cx),
@@ -270,7 +270,7 @@ fn play_out_until(
     });
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
-        view.seek_to(duration - 0.2, cx);
+        view.seek_to(Seconds(duration - 0.2), cx);
         view.play();
     });
     (0..100).any(|_| {
@@ -575,10 +575,10 @@ fn leave_both(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
         block.update(cx, |view, cx| {
             if file == "clip-languages.mkv" {
                 assert!(view.select_track_number(TrackKind::Audio, Some(2), cx));
-                view.set_audio_delay(0.2, cx);
+                view.set_audio_delay(Seconds(0.2), cx);
             }
             view.pause();
-            view.seek(1.0);
+            view.seek(Seconds(1.0));
         });
         close_front(cx);
     }
@@ -789,7 +789,7 @@ fn what_a_sound_file_runs_into_is_let_go_of_as_it_moves_away(cx: &mut TestAppCon
         })
     });
     assert!(ran_on, "it ran on");
-    block.update(&mut cx, |view, _| view.seek(0.0));
+    block.update(&mut cx, |view, _| view.seek(Seconds(0.0)));
     block.update(&mut cx, |view, cx| view.background_tick(cx));
     let ran_into = block.read_with(&cx, |view, _| {
         (view.opened_ahead()).map(|(_, player, _)| player.run_into_from().is_some())
@@ -873,7 +873,7 @@ fn a_sound_file_runs_into_the_next_only_as_settings_and_the_block_say(cx: &mut T
 
     // Nor into a file that resumes partway.
     let alone = open_in(window, &["western-tags.wav"], &mut cx);
-    alone.update(&mut cx, |view, _| view.seek(0.1));
+    alone.update(&mut cx, |view, _| view.seek(Seconds(0.1)));
     close_front(&mut cx);
     let block = open_in(window, &BOTH, &mut cx);
     assert_eq!(ahead(&block, &mut cx), None, "it resumes");

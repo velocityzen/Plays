@@ -10,6 +10,7 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::player_window_view::Ticking;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::VideoFit;
+use crate::time::Seconds;
 
 impl PlayerWindow {
     /// Whether a block in this window plays.
@@ -235,7 +236,7 @@ pub fn sync_to(to: &Entity<Block>, cx: &mut App) {
         (to.position(), to.is_playing())
     };
     Blocks::everywhere(cx).each(cx, |view, cx| {
-        view.seek(time);
+        view.seek(Seconds(time));
         if playing {
             view.play();
         } else {

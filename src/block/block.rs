@@ -717,10 +717,10 @@ impl Block {
             (player.subtitle_delay(), player.subtitle_speed()),
         );
         if own.0 == 0.0 {
-            self.playback.set_audio_delay(audio);
+            self.playback.set_audio_delay(Seconds(audio));
         }
         if own.1 == (0.0, Speed::AsTimed) {
-            self.playback.set_subtitle_delay(subtitles);
+            self.playback.set_subtitle_delay(Seconds(subtitles));
             self.playback.set_subtitle_speed(speed);
         }
     }
@@ -840,13 +840,14 @@ impl Block {
             progress::recall(path, in_playlist, cx),
         );
         self.adjustments = kept.picture;
-        self.playback.set_audio_delay(kept.audio_delay);
-        self.playback.set_subtitle_delay(kept.subtitle_delay);
+        self.playback.set_audio_delay(Seconds(kept.audio_delay));
+        self.playback
+            .set_subtitle_delay(Seconds(kept.subtitle_delay));
         self.playback.set_subtitle_speed(kept.subtitle_speed);
         let Some(position) = position else {
             return;
         };
-        self.playback.seek(position);
+        self.playback.seek(Seconds(position));
         self.note_change(format!("Resumed at {}", Seconds(position)), cx);
     }
 

@@ -22,6 +22,7 @@ use crate::media::Picture;
 use crate::media::framing::Framing;
 use crate::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
+use crate::time::Seconds;
 use crate::ui;
 use crate::ui::theme::Theme;
 
@@ -260,7 +261,7 @@ impl BlockView {
             PipEvent::SetPlaying(false) => self.send("block.playback.pause", Value::Null, cx),
             // As far as its button says, from where the block is: it shows
             // them for a file, which has an end, never a live stream.
-            PipEvent::Skip(seconds) => {
+            PipEvent::Skip(Seconds(seconds)) => {
                 let time = (self.block.read(cx).position() + seconds).max(0.);
                 self.send("block.playback.seek", json!({ "time": time }), cx);
             }

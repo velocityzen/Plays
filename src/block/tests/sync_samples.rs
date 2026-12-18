@@ -22,7 +22,7 @@ fn syncs_an_episodes_subtitles_put_off_back_to_its_sound(cx: &mut TestAppContext
     block.update(&mut cx, |view, cx| {
         view.select_track_number(TrackKind::Audio, Some(SOUND), cx);
         view.select_track_number(TrackKind::Subtitle, Some(SUBTITLES), cx);
-        view.set_subtitle_delay(3.0, cx);
+        view.set_subtitle_delay(Seconds(3.0), cx);
     });
     let synced = sync(&mut cx, |_| ()).unwrap();
     assert_eq!(synced["speed"], json!(null));

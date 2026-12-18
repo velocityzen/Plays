@@ -55,6 +55,7 @@ use crate::settings::{ControlsVisibility, FloatOnTop, FullScreen, PanelLook, Sav
 use crate::testing::{
     self, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
+use crate::time::Seconds;
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, LOGO_SCALE, WINDOW_GAP, WINDOW_MIN_SIZE,
     WINDOW_SIZE,
@@ -361,7 +362,7 @@ fn sync_all_puts_every_block_where_the_one_in_front_is_and_steps_them_together(
     for (index, time) in [(0, 1.2), (1, 0.4)] {
         block(index, &cx).update(&mut cx, |view, _| {
             view.pause();
-            view.seek(time);
+            view.seek(Seconds(time));
         });
     }
 
@@ -378,7 +379,7 @@ fn sync_all_puts_every_block_where_the_one_in_front_is_and_steps_them_together(
 
     // The one in front playing: the others go back to it, and play.
     block(1, &cx).update(&mut cx, |view, _| {
-        view.seek(0.2);
+        view.seek(Seconds(0.2));
         view.play();
     });
     click(&mut cx, "block-1");
@@ -1223,7 +1224,7 @@ fn a_file_opened_again_starts_where_it_was_left(cx: &mut TestAppContext) {
             .update(cx, |player_window, _, cx| {
                 player_window.with_active(cx, move |player, _| {
                     player.pause();
-                    player.seek(time);
+                    player.seek(Seconds(time));
                 })
             })
             .unwrap();

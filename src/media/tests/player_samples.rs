@@ -7,6 +7,7 @@ use crate::media::player::PlayerOptions;
 use crate::media::source::Source;
 use crate::media::tests::stepped_options;
 use crate::testing::{changed_since, changes};
+use crate::time::Seconds;
 
 /// Where the frame `player` shows starts, once it has what it waits for
 /// and no seek is on its way, or it failed: however long its threads
@@ -38,10 +39,10 @@ fn seeks_to_its_end_show_its_last_frame(name: &str, last: f64) {
     let end = player.duration().unwrap();
     assert!(last < end, "{last} {end}");
     for to in [end, (last + end) / 2.0, end + 1.0] {
-        player.seek(end - 1.0);
+        player.seek(Seconds(end - 1.0));
         let before = landed(&mut player);
         assert!(before.is_some_and(|pts| pts < last - 0.5), "{before:?}");
-        player.seek(to);
+        player.seek(Seconds(to));
         let shown = landed(&mut player);
         assert!(
             shown.is_some_and(|pts| (pts - last).abs() < 1e-3),
@@ -74,7 +75,7 @@ fn frames_of_4k_video_kept_take_no_more_than_the_bound() {
         ..prefetching()
     };
     let mut player = Player::open(Source::File(path), None, options);
-    player.seek(10.0);
+    player.seek(Seconds(10.0));
     landed(&mut player);
     // Full, of those nearest the playhead.
     let nearest = [10.0 - 1.0 / 60.0, 10.0, 10.0 + 1.0 / 60.0];

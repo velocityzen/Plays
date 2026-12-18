@@ -229,7 +229,7 @@ fn a_live_stream_seeks_back_within_what_its_server_keeps_and_on_to_live() {
     assert!(player.seeks_back());
     assert!(player.behind_live().unwrap() < LIVE_NEAR, "it plays live");
 
-    player.seek(-0.5);
+    player.seek(Seconds(-0.5));
     let back = landed(&mut player);
     assert!(
         (back + 0.5).abs() < 0.1,
@@ -238,7 +238,7 @@ fn a_live_stream_seeks_back_within_what_its_server_keeps_and_on_to_live() {
     assert!(player.behind_live().unwrap() > 0.4);
 
     // No further back than the server keeps: where it lands, it says.
-    player.seek(-100.0);
+    player.seek(Seconds(-100.0));
     let first = landed(&mut player);
     assert!(
         (first + 1.0).abs() < 0.1,
@@ -251,7 +251,7 @@ fn a_live_stream_seeks_back_within_what_its_server_keeps_and_on_to_live() {
     );
 
     // Past the live edge, it's live again.
-    player.seek(100.0);
+    player.seek(Seconds(100.0));
     assert!(player.is_buffering(), "it opens the stream again");
     let live = landed(&mut player);
     assert!((live - opened).abs() < 0.1, "where it opened, not {live}");
@@ -262,7 +262,7 @@ fn a_live_stream_seeks_back_within_what_its_server_keeps_and_on_to_live() {
 fn a_live_stream_paused_behind_live_plays_on_from_where_it_paused() {
     let (_folder, mut player) = playing_live("live-behind", 0, 3);
     let opened = player.frame_pts().unwrap();
-    player.seek(-0.5);
+    player.seek(Seconds(-0.5));
     let back = landed(&mut player);
     player.pause();
     player.play();
@@ -280,7 +280,7 @@ fn a_live_stream_paused_behind_live_plays_on_from_where_it_paused() {
 #[test]
 fn a_live_stream_sent_live_from_behind_is_at_its_edge_again() {
     let (_folder, mut player) = playing_live("live-behind-and-back", 0, 3);
-    player.seek(-0.5);
+    player.seek(Seconds(-0.5));
     landed(&mut player);
     player.go_live();
     landed(&mut player);
@@ -364,7 +364,7 @@ fn a_live_stream_its_server_keeps_nothing_of_seeks_back_as_far_as_is_recorded() 
     let mut player = playing_live_ts_recording(64 * 1024);
     assert!(player.seeks_back());
     played_to(&mut player, 3.0);
-    player.seek(-100.0);
+    player.seek(Seconds(-100.0));
     // Its oldest keyframe kept is the one at 3 seconds, once the test
     // takes long enough to get here.
     let oldest = landed_live(&mut player);
@@ -376,10 +376,10 @@ fn a_live_stream_its_server_keeps_nothing_of_sent_live_near_its_end_plays_once_i
     let mut player = playing_live_ts();
     // Its last keyframe, a second before its end, read.
     played_to(&mut player, 3.0);
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     landed(&mut player);
     // At its newest keyframe, it can't read a second ahead of it.
-    player.seek(100.0);
+    player.seek(Seconds(100.0));
     assert!(player.is_buffering());
     let live = landed_live(&mut player);
     assert!((live - 3.0).abs() < 0.01, "its last keyframe, not {live}");
@@ -412,7 +412,7 @@ fn a_live_stream_its_server_keeps_nothing_of_seeks_back_in_its_recording() {
     );
     played_to(&mut player, 1.5);
 
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     let back = landed(&mut player);
     assert!(
         (back - 0.5).abs() < 0.1,
@@ -421,7 +421,7 @@ fn a_live_stream_its_server_keeps_nothing_of_seeks_back_in_its_recording() {
     assert!(player.behind_live().unwrap() > 0.4);
 
     // No further back than it was recorded: where it lands, it says.
-    player.seek(-100.0);
+    player.seek(Seconds(-100.0));
     let first = landed(&mut player);
     assert!((first - opened).abs() < 0.1, "where it opened, not {first}");
     assert!(
@@ -432,7 +432,7 @@ fn a_live_stream_its_server_keeps_nothing_of_seeks_back_in_its_recording() {
 
     // Past the live edge, it's live again: at the newest keyframe.
     played_to(&mut player, 0.5);
-    player.seek(100.0);
+    player.seek(Seconds(100.0));
     assert!(player.is_buffering());
     let live = landed_live(&mut player);
     assert!(live >= 1.0, "a keyframe a second on or more, not {live}");
@@ -443,7 +443,7 @@ fn a_live_stream_its_server_keeps_nothing_of_seeks_back_in_its_recording() {
 fn a_live_stream_its_server_keeps_nothing_of_pauses_where_it_is() {
     let mut player = playing_live_ts();
     played_to(&mut player, 1.0);
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     let back = landed(&mut player);
     player.pause();
     // While it's paused, the stream goes on, recorded.
@@ -1027,7 +1027,7 @@ fn sought_a_player_has_what_is_due_once_frames_of_the_seek_are_queued() {
     );
     let (mut player, held) = held_all_queued(&path, None, 1.0);
     let queued = player.queued().len();
-    player.seek(0.0);
+    player.seek(Seconds(0.0));
     let due = player.has_what_is_due(FRAME);
     held.open();
     assert_eq!(queued, 10);
@@ -1091,7 +1091,7 @@ fn shown_half_way(path: &Path) -> (String, Vec<(Placement, Option<Line>)>) {
     let info = player.info().unwrap();
     let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
     player.select_track(TrackKind::Subtitle, Some(track));
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     ticked_till(&mut player, |player| {
         !words(player).0.is_empty() || player.error().is_some()
     });
@@ -1262,7 +1262,7 @@ fn plays_and_seeks_hls_of_fragmented_mp4() {
     assert!(!info.live, "{info:?}");
     assert!(info.has_audio, "{info:?}");
     assert!((info.duration.unwrap() - 4.0).abs() < 0.2, "{info:?}");
-    player.seek(2.5);
+    player.seek(Seconds(2.5));
     let landed = landed(&mut player);
     assert!((landed - 2.5).abs() < 0.045, "seek landed on {landed}");
 }
@@ -1301,18 +1301,18 @@ fn a_player_played_out_isnt_once_moved_anywhere() {
     });
     assert!(player.is_known(), "{:?}", player.error());
     let end = player.duration().unwrap();
-    player.seek(end - 0.1);
+    player.seek(Seconds(end - 0.1));
     assert!(played_out(&mut player), "{:?}", player.error());
 
-    player.scrub(end / 2.0);
+    player.scrub(Seconds(end / 2.0));
     assert!(
         !player.has_played_out() && !player.is_buffering(),
         "scrubbed"
     );
-    player.seek(end - 0.1);
+    player.seek(Seconds(end - 0.1));
     player.play();
     assert!(played_out(&mut player), "played out again");
-    player.seek(end);
+    player.seek(Seconds(end));
     assert!(
         !player.has_played_out() && player.is_buffering(),
         "sought to its end"
@@ -1453,7 +1453,7 @@ fn a_step_takes_the_last_frame_by_its_time_once_the_one_after_is_queued() {
 /// a block steps: to its middle.
 fn step_to_frame(player: &mut Player, to: i64) -> f64 {
     let time = (to as f64 + 0.5) / 25.0;
-    player.step_to(time);
+    player.step_to(Seconds(time));
     time
 }
 
@@ -1471,7 +1471,7 @@ fn a_step_ahead_goes_on_to_the_frame_an_exact_seek_shows_without_a_seek() {
     for ahead in [1, 1, 1, 2, 3, 5, 8, 13] {
         let time = step_to_frame(&mut stepped, at + ahead);
         let shown = shown_till_landed(&mut stepped);
-        sought.seek(time);
+        sought.seek(Seconds(time));
         let seek = *shown_till_landed(&mut sought).last().unwrap();
         assert_eq!(shown, [at, seek], "{ahead} on from {at}, as a seek shows");
         assert_eq!(stepped.position(), time, "the clock on its time");
@@ -1872,9 +1872,9 @@ fn between_ticks_a_scrub_shows_what_it_has_decoded_from_when_its_asked_and_a_see
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     let scrubbing = |player: &Player| player.on_screen.lock().scrubbing;
     assert!(!scrubbing(&player));
-    player.scrub(0.5);
+    player.scrub(Seconds(0.5));
     assert!(scrubbing(&player), "no tick yet");
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     assert!(!scrubbing(&player));
 }
 
@@ -1909,7 +1909,7 @@ fn a_seek_is_on_its_way_till_its_frame_shows_and_a_stall_is_none() {
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     landed(&mut player);
     assert!(!player.is_seeking(), "opened, not sought");
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     assert!(player.is_seeking(), "sought, its frame still to come");
     ticked_till(&mut player, |player| !player.is_seeking());
     assert!(player.frame_pts().is_some_and(|pts| pts > 0.9));
@@ -2050,20 +2050,20 @@ fn a_picture_decoded_again_is_the_one_on_screen_or_the_one_on_its_way() {
     };
     land(&mut player);
 
-    player.seek(0.52);
+    player.seek(Seconds(0.52));
     assert_eq!(land(&mut player), (13, Some(13)));
     player.refresh();
     assert!(player.is_seeking(), "decoded again");
     assert_eq!(land(&mut player), (13, Some(13)), "where it was");
 
     // A seek on its way, its frame still to come.
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     player.refresh();
     assert_eq!(land(&mut player), (25, Some(25)), "where it went");
 
     // A step waiting for one.
-    player.seek(0.52);
-    player.step_to(1.2);
+    player.seek(Seconds(0.52));
+    player.step_to(Seconds(1.2));
     player.refresh();
     assert_eq!(land(&mut player), (30, Some(30)), "where it stepped");
 }
@@ -2110,7 +2110,7 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
     assert_eq!(player.seeking_to(), None);
     let near = |to: Option<f64>, time: f64| to.is_some_and(|to| (to - time).abs() < 1e-6);
 
-    player.step_to(0.62);
+    player.step_to(Seconds(0.62));
     assert!(near(player.seeking_to(), 0.62), "it goes on at once");
     assert_eq!(shown_till_landed(&mut player), [0, 15]);
 
@@ -2119,8 +2119,8 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
     let kept = |player: &Player, time: f64| player.shared.joined().has(player.made(), time);
     waited_till(&player, |player| kept(player, 0.82));
     assert!(!kept(&player, 1.62));
-    player.seek(1.62);
-    player.step_to(0.82);
+    player.seek(Seconds(1.62));
+    player.step_to(Seconds(0.82));
     assert!(near(player.seeking_to(), 0.82), "its seek's on its way");
     // That one's frame shows first, for a tick at least.
     decoded_since_seek(&player);
@@ -2131,10 +2131,10 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
 
     // A seek in the meantime lets go of it; neither seek's frame kept.
     player.shared.joined().close();
-    player.seek(1.54);
-    player.step_to(0.42);
+    player.seek(Seconds(1.54));
+    player.step_to(Seconds(0.42));
     player.shared.joined().close();
-    player.seek(1.42);
+    player.seek(Seconds(1.42));
     assert!(near(player.seeking_to(), 1.42));
     assert_eq!(shown_till_landed(&mut player), [20, 35]);
 }
@@ -2143,8 +2143,8 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
 fn a_live_stream_sent_live_lets_go_of_a_step_waiting_for_a_seek() {
     let (_folder, mut player) = playing_live("live-step", 0, 3);
     let opened = player.frame_pts().unwrap();
-    player.seek(-0.5);
-    player.step_to(-0.46);
+    player.seek(Seconds(-0.5));
+    player.step_to(Seconds(-0.46));
     player.go_live();
     let live = landed(&mut player);
     assert!((live - opened).abs() < 0.1, "where it opened, not {live}");
@@ -2174,7 +2174,7 @@ fn files_added_to_a_stream_play_on_its_timeline() {
     let sound = player.add_tracks(tracks, TrackKind::Audio).unwrap();
     player.select_track(TrackKind::Audio, Some(sound));
     let heard_from = |player: &mut Player, time: f64| {
-        player.seek(time);
+        player.seek(Seconds(time));
         let landed = landed(player);
         assert!(
             (landed - time).abs() < 0.045,
@@ -2196,7 +2196,7 @@ fn files_added_to_a_stream_play_on_its_timeline() {
 /// What subtitles `player` shows at `time`, sought to, once those are
 /// `expected`.
 fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) -> Vec<String> {
-    player.seek(time);
+    player.seek(Seconds(time));
     let landed = landed(player);
     assert!(
         (landed - time).abs() < 0.045,
@@ -2261,13 +2261,13 @@ fn a_seek_onto_a_frame_kept_shows_it_at_once_as_an_exact_seek_does() {
 
     for (time, frame) in [(0.2, 5), (0.5, 12), (0.0, 0), (0.53, 13), (0.3, 7)] {
         let serial = player.shared.serial();
-        player.seek(time);
+        player.seek(Seconds(time));
         assert!(!player.is_seeking(), "at {time}, kept");
         assert_eq!(frame_number(&player), Some(frame));
         assert_eq!(player.position(), time);
         assert!(player.shared.serial() > serial, "earlier frames let go of");
         // The picture an exact seek decodes there.
-        sought.seek(time);
+        sought.seek(Seconds(time));
         shown_till_landed(&mut sought);
         assert_eq!(frame_number(&sought), Some(frame));
         assert!(
@@ -2303,7 +2303,7 @@ fn a_seek_onto_a_frame_not_kept_decodes_it() {
         shown_till_landed(&mut player);
     }
     let at_once = |player: &mut Player, time: f64| {
-        player.seek(time);
+        player.seek(Seconds(time));
         let at_once = !player.is_seeking();
         shown_till_landed(player);
         at_once
@@ -2317,7 +2317,7 @@ fn a_seek_onto_a_frame_not_kept_decodes_it() {
 
     // Converted otherwise: those kept look as they did.
     tone.set(crate::media::picture::Tone::all().nth(1).unwrap());
-    player.seek(0.2);
+    player.seek(Seconds(0.2));
     assert!(player.is_seeking(), "tone mapped otherwise");
     // Its own frame's kept as it's decoded, made as they're made now,
     // before it ticks.
@@ -2343,7 +2343,7 @@ fn a_seek_onto_a_frame_not_kept_decodes_it() {
     filters.set(filters::Filters::default());
 
     // Another video track, or the same again: none of those before.
-    player.seek(0.4);
+    player.seek(Seconds(0.4));
     shown_till_landed(&mut player);
     // On to the frame decoded after it, once kept: picked again there,
     // past the one at 0.4.
@@ -2356,7 +2356,7 @@ fn a_seek_onto_a_frame_not_kept_decodes_it() {
     assert!(!at_once(&mut player, 0.4), "kept of another pick");
 
     // Nor once it plays.
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     shown_till_landed(&mut player);
     player.play();
     assert!(player.shared.joined().is_empty(), "let go of as it plays");
@@ -2377,7 +2377,7 @@ fn a_skip_onto_a_frame_kept_lands_where_the_demuxer_does_at_once() {
     let fixture = crate::testing::fixture("clip-one-key.mp4");
     let mut player = Player::open(Source::File(fixture), None, prefetching());
     shown_till_landed(&mut player);
-    player.seek(3.0);
+    player.seek(Seconds(3.0));
     shown_till_landed(&mut player);
     prefetched(&mut player, 0.0, 6.0);
 
@@ -2388,9 +2388,9 @@ fn a_skip_onto_a_frame_kept_lands_where_the_demuxer_does_at_once() {
         (1.5, -0.6, 0.9, 22),
         (3.0, 1.0, 4.0, 100),
     ] {
-        player.seek(from);
+        player.seek(Seconds(from));
         shown_till_landed(&mut player);
-        player.seek_by(by);
+        player.seek_by(Seconds(by));
         assert!(!player.is_seeking(), "{by} from {from}, kept");
         assert!(
             (player.position() - landed).abs() < 1e-9,
@@ -2406,7 +2406,7 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     let fixture = crate::testing::fixture("clip-one-key.mp4");
     let mut player = Player::open(Source::File(fixture), None, prefetching());
     shown_till_landed(&mut player);
-    player.seek(0.4);
+    player.seek(Seconds(0.4));
     shown_till_landed(&mut player);
     ticked_till(&mut player, |player| {
         decoded_around(player).is_some_and(|around| around.time == 0.4)
@@ -2419,7 +2419,7 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     let cache = player.shared.joined();
     let far = 5.7;
     assert!(!cache.has(player.made(), far));
-    player.seek(far);
+    player.seek(Seconds(far));
     assert!(player.is_seeking());
     assert_eq!(player.prefetch.as_ref().unwrap().wanted(), None, "at once");
     // Nor at a tick before it lands, decoding on to it from 0 s.
@@ -2452,13 +2452,13 @@ fn a_seek_onto_the_frame_shown_leaves_it_drawn_and_one_onto_another_retires_it()
     let first = player.frame().unwrap().id();
 
     // Into the frame shown: the same picture, kept as it was decoded.
-    player.seek(0.01);
+    player.seek(Seconds(0.01));
     assert!(!player.is_seeking());
     assert_eq!(player.frame().unwrap().id(), first);
     let retired = player.tick().retired.map(|picture| picture.id());
     assert_ne!(retired, Some(first), "still drawn");
 
-    player.seek(0.2);
+    player.seek(Seconds(0.2));
     assert!(!player.is_seeking());
     let retired = player.tick().retired.map(|picture| picture.id());
     assert_eq!(retired, Some(first));
@@ -2499,10 +2499,10 @@ fn frames_kept_are_its_own_at_its_resolution_limit() {
     let fixture = crate::testing::fixture("clip.mp4");
     let mut whole = Player::open(Source::File(fixture.clone()), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut whole), [0]);
-    whole.seek(1.5);
+    whole.seek(Seconds(1.5));
     shown_till_landed(&mut whole);
     // Into the frame it landed on, kept as it was decoded.
-    whole.seek(1.51);
+    whole.seek(Seconds(1.51));
     assert!(!whole.is_seeking(), "kept");
     assert_eq!(whole.frame().unwrap().size(), (160, 120));
 
@@ -2512,11 +2512,11 @@ fn frames_kept_are_its_own_at_its_resolution_limit() {
     };
     let mut player = Player::open(Source::File(fixture), None, limited);
     assert_eq!(shown_till_landed(&mut player), [0]);
-    player.seek(1.54);
+    player.seek(Seconds(1.54));
     assert!(player.is_seeking(), "none of the other's");
     shown_till_landed(&mut player);
     assert_eq!(player.frame().unwrap().size(), (80, 60));
-    player.seek(0.0);
+    player.seek(Seconds(0.0));
     assert!(!player.is_seeking(), "its own, kept");
     assert_eq!(player.frame().unwrap().size(), (80, 60));
 }
@@ -2611,7 +2611,7 @@ fn a_preview_is_the_frame_an_exact_seek_shows() {
         shown_till_landed(&mut player);
         let previews = player.previews().expect("a file with video");
         for time in [0.5, 1.5, 1.97, 0.0, 1.02] {
-            player.seek(time);
+            player.seek(Seconds(time));
             shown_till_landed(&mut player);
             let Previewed::Exact(preview) = previewed(&previews, time) else {
                 panic!("no picture at {time}, hardware {hardware}");
@@ -2791,7 +2791,7 @@ fn a_file_sought_as_it_opens_shows_the_frame_sought_first() {
     for autoplay in [false, true] {
         let source = Source::File(crate::testing::fixture("clip.mp4"));
         let mut player = Player::open(source, None, stepped(autoplay, false));
-        player.seek(1.5);
+        player.seek(Seconds(1.5));
         let mut first = None;
         ticked_till(&mut player, |player| {
             first = first.or(player.frame_pts());
@@ -2825,7 +2825,7 @@ fn resting_at(fixture: &str, mixer: &Arc<Mixer>, pictures: Duration, time: f64) 
     player.shared.rest_after(REST, pictures);
     shown_till_landed(&mut player);
     searched(&player);
-    player.seek(time);
+    player.seek(Seconds(time));
     let at = *shown_till_landed(&mut player).last().unwrap();
     rested(&mut player);
     (player, at)
@@ -2920,7 +2920,7 @@ fn played_after_resting_its_clock_moves_as_soon_as_awake() {
         Some(awake_mixer.clone()),
         stepped(false, false),
     );
-    awake.seek(1.5);
+    awake.seek(Seconds(1.5));
     shown_till_landed(&mut awake);
     // Playing the frames queued while it wakes: its first step on.
     let rested = steps_till_moved(&mut resting, &mixer);
@@ -2960,19 +2960,19 @@ fn a_seek_skip_or_step_after_resting_shows_its_frame_and_a_speed_change_plays_at
     let mixer = Mixer::patient(48_000);
     let (mut player, at) = resting_at("clip.mp4", &mixer, Duration::from_secs(60), 0.5);
     assert_eq!(at, 12);
-    player.seek(1.2);
+    player.seek(Seconds(1.2));
     assert_eq!(*shown_till_landed(&mut player).last().unwrap(), 30);
     assert!(!player.shared.is_resting());
 
     // A skip lands where it lands awake.
     let path = crate::testing::fixture("clip.mp4");
     let mut awake = Player::open(Source::File(path), None, stepped(false, false));
-    awake.seek(1.2);
+    awake.seek(Seconds(1.2));
     shown_till_landed(&mut awake);
-    awake.seek_by(-0.8);
+    awake.seek_by(Seconds(-0.8));
     let skipped = *shown_till_landed(&mut awake).last().unwrap();
     rested(&mut player);
-    player.seek_by(-0.8);
+    player.seek_by(Seconds(-0.8));
     assert_eq!(*shown_till_landed(&mut player).last().unwrap(), skipped);
 
     // Steps on a frame at a time, past the frames queued as it rested,
@@ -2989,7 +2989,7 @@ fn a_seek_skip_or_step_after_resting_shows_its_frame_and_a_speed_change_plays_at
     assert!(!player.shared.is_resting());
 
     // Faster: still resting till it plays, then twice as fast.
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     shown_till_landed(&mut player);
     rested(&mut player);
     player.set_speed(2.0);
@@ -3055,7 +3055,7 @@ fn paused_where_waking_would_take_too_long_it_never_rests_and_where_its_quick_it
     // a hundred frames from its keyframe takes some.
     player.shared.slow_decoding(TAKING_STEP);
     shown_till_landed(&mut player);
-    player.seek(4.0);
+    player.seek(Seconds(4.0));
     let at = *shown_till_landed(&mut player).last().unwrap();
     // Paused five times as long as it rests after, its decoder looking
     // at the time each half of that.
@@ -3087,7 +3087,7 @@ fn paused_while_its_decoder_is_held_in_the_middle_of_a_packet_it_rests_where_wak
     player.shared.wake_within(Duration::from_secs(1));
     player.shared.slow_decoding(2 * TAKING_STEP);
     shown_till_landed(&mut player);
-    player.seek(4.0);
+    player.seek(Seconds(4.0));
     let at = *shown_till_landed(&mut player).last().unwrap();
     // Held in the middle of the next packet it decodes, past its slowing,
     // as a busy machine holds it, the packets after it decoded at once;
@@ -3115,7 +3115,7 @@ fn playing_held_in_a_packet() -> Player {
     player.shared.wake_within(Duration::from_secs(1));
     player.shared.slow_decoding(2 * TAKING_STEP);
     shown_till_landed(&mut player);
-    player.seek(4.0);
+    player.seek(Seconds(4.0));
     shown_till_landed(&mut player);
     let shown = player.frame_pts().unwrap();
     let ahead = ticked_on(&mut player, Duration::from_secs(1), |player| {
@@ -3180,7 +3180,7 @@ fn several_players_paused_at_once_each_rest_and_play_on_from_their_frame() {
         };
         let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
         player.shared.rest_after(REST, Duration::from_secs(60));
-        player.seek(at);
+        player.seek(Seconds(at));
         let at = *shown_till_landed(&mut player).last().unwrap();
         (player, at)
     })
@@ -3250,7 +3250,7 @@ fn played_out_and_warmed_it_plays_again_from_the_start() {
     );
     player.shared.rest_after(REST, Duration::from_secs(60));
     shown_till_landed(&mut player);
-    player.seek(1.8);
+    player.seek(Seconds(1.8));
     shown_till_landed(&mut player);
     player.play();
     let ended = play_on(&mut player, Some(&mixer), STEP, |player, _| {
@@ -3282,7 +3282,7 @@ fn resting_a_while_longer_it_lets_go_of_the_frames_kept_but_those_queued() {
     player.tick();
     assert_eq!(cache.taker(player.shared.taker()), Some(None), "taken");
     // Decoded again for a seek back onto it.
-    player.step_to(1.46);
+    player.step_to(Seconds(1.46));
     assert_eq!(*shown_till_landed(&mut player).last().unwrap(), 36);
     player.play();
     let (shown, _) = played_for(&mut player, &mixer, 30);
@@ -3345,7 +3345,7 @@ fn rested_and_let_go_its_decoder_sleeps_till_rung() {
     rests_after(&mut player, pictures);
     assert!(cache.is_empty(), "{} kept", cache.len());
     assert_eq!(player.shared.sleeps_at_most(), None, "till rung");
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     let shown = shown_till_landed(&mut player);
     assert!(shown.last().is_some_and(|&frame| frame < at), "{shown:?}");
 }
@@ -3439,13 +3439,13 @@ fn mid(frame: i64) -> f64 {
 fn let_go_at(player: &mut Player, fixture: &Path, frame: i64) {
     let time = mid(frame);
     player.slow_decoding(Duration::ZERO);
-    player.seek(time);
+    player.seek(Seconds(time));
     shown_till_landed(player);
     assert_eq!(frame_number(player), Some(frame));
     assert_eq!(player.position(), time);
     let mut sought = Player::open(Source::File(fixture.into()), None, stepped(false, false));
     shown_till_landed(&mut sought);
-    sought.seek(time);
+    sought.seek(Seconds(time));
     shown_till_landed(&mut sought);
     assert_eq!(frame_number(&sought), Some(frame));
     assert!(pixels(player.frame()) == pixels(sought.frame()));
@@ -3457,7 +3457,7 @@ fn let_go_at(player: &mut Player, fixture: &Path, frame: i64) {
 fn back_and_forth(player: &mut Player, frames: &[i64]) {
     let (mut asked, mut shown) = (Vec::new(), Vec::from_iter(frame_number(player)));
     for &frame in frames {
-        player.scrub(mid(frame));
+        player.scrub(Seconds(mid(frame)));
         asked.push(frame);
         shown_till(player, frame, &mut shown, &asked);
     }
@@ -3498,7 +3498,7 @@ fn a_drag_faster_than_frames_decode_shows_frames_on_its_way_each_where_it_was_th
     player.slow_decoding(Duration::from_millis(8));
     let (mut asked, mut shown) = (Vec::new(), vec![0]);
     for frame in (5..=145).step_by(2) {
-        player.scrub(mid(frame));
+        player.scrub(Seconds(mid(frame)));
         asked.push(frame);
         note_shown(&mut player, Duration::from_millis(8), &mut shown, &asked);
     }
@@ -3521,7 +3521,7 @@ fn a_decoder_waiting_for_its_seek_to_land_is_not_idle() {
     // Held as a busy machine holds it.
     let seek = Arc::new(Gate::working());
     player.shared().hold_seeking(Arc::clone(&seek));
-    player.seek(mid(140));
+    player.seek(Seconds(mid(140)));
     seek.wait_reached(1);
     assert!(player.shared().seek_on_its_way());
     // Rung twice, it waits twice more for its seek.
@@ -3551,7 +3551,7 @@ fn a_decoder_waiting_for_its_file_to_be_read_is_not_idle() {
     // lands held, as a slow disk holds it.
     let read = Arc::new(Gate::working());
     player.shared().hold_reading(30, Arc::clone(&read));
-    player.seek(mid(140));
+    player.seek(Seconds(mid(140)));
     read.wait_reached(1);
     assert!(!player.shared().seek_on_its_way(), "landed");
     assert!(player.shared().demuxing());
@@ -3585,7 +3585,7 @@ fn a_decoder_taking_its_time_while_its_file_is_read_is_not_idle() {
     player.slow_decoding(Duration::from_millis(20));
     let read = Arc::new(Gate::working());
     player.shared().hold_reading(5, Arc::clone(&read));
-    player.seek(mid(140));
+    player.seek(Seconds(mid(140)));
     read.wait_reached(1);
     until(|| player.shared().taking());
     assert!(player.shared().demuxing());
@@ -3602,18 +3602,18 @@ fn far_past_its_keyframe_a_scrub_shows_the_keyframe_while_its_frame_decodes() {
     let fixture = crate::testing::fixture("clip-one-key.mp4");
     let mut player = Player::open(Source::File(fixture.clone()), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
-    player.seek(mid(140));
+    player.seek(Seconds(mid(140)));
     assert_eq!(shown_till_landed(&mut player), [0, 140]);
     // Its one keyframe is at 0: decoding to 2 s takes 0.25 s.
     player.slow_decoding(Duration::from_millis(5));
     let mut shown = vec![140];
-    player.scrub(mid(50));
+    player.scrub(Seconds(mid(50)));
     shown_till(&mut player, 50, &mut shown, &[0, 50]);
     assert_eq!(shown, [140, 0, 50], "the keyframe, then its own");
     // Near the keyframe, its own alone; on from there, decoded on.
-    player.scrub(mid(10));
+    player.scrub(Seconds(mid(10)));
     shown_till(&mut player, 10, &mut shown, &[10]);
-    player.scrub(mid(40));
+    player.scrub(Seconds(mid(40)));
     shown_till(&mut player, 40, &mut shown, &[40]);
     assert_eq!(shown, [140, 0, 50, 10, 40]);
     let_go_at(&mut player, &fixture, 40);
@@ -3630,14 +3630,14 @@ fn a_sound_only_file_scrubs_silently_with_no_picture_and_plays_on_once_let_go() 
     );
     ticked_till(&mut player, |player| !player.is_buffering());
     for time in [0.6, 0.2, 0.8] {
-        player.scrub(time);
+        player.scrub(Seconds(time));
         player.tick();
         assert_eq!(player.position(), time);
         assert!(!player.is_seeking());
         assert_eq!(player.frame_pts(), None);
         assert_eq!(player.stats().queued_audio, 0.0, "silent");
     }
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     player.play();
     let played = play_on(&mut player, Some(&mixer), STEP, |player, _| {
         player.has_started() && player.position() > 0.55
@@ -3671,7 +3671,7 @@ fn held_checking(
         }
     };
     for _ in 0..times {
-        player.seek_by(by);
+        player.seek_by(Seconds(by));
         ticked_on(player, every, |player| {
             note(player);
             false
@@ -3709,7 +3709,7 @@ fn skips_back_pressed_faster_than_they_land_each_show_a_frame_and_add_up() {
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
-    player.seek(mid(49));
+    player.seek(Seconds(mid(49)));
     assert_eq!(shown_till_landed(&mut player).last(), Some(&49));
     // Decoded at 200 frames a second, skipped back about a frame each
     // 20 ms: 1/32 s skips add up to a second back, the middle of its
@@ -3742,7 +3742,7 @@ fn a_sound_only_file_skips_at_once_each_time() {
     let mut player = Player::open(Source::File(fixture), Some(mixer), stepped(false, false));
     ticked_till(&mut player, |player| !player.is_buffering());
     for step in 1..=4 {
-        player.seek_by(0.2);
+        player.seek_by(Seconds(0.2));
         assert!((player.position() - f64::from(step) * 0.2).abs() < 1e-9);
         assert_eq!(player.seeking_to(), None);
     }
@@ -3754,11 +3754,11 @@ fn a_step_pressed_while_skips_wait_steps_on_from_where_they_go_once() {
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
     player.slow_decoding(Duration::from_millis(5));
-    player.seek_by(0.75);
-    player.seek_by(0.75);
+    player.seek_by(Seconds(0.75));
+    player.seek_by(Seconds(0.75));
     let from = player.seeking_to().expect("a skip waiting");
     assert!((from - 1.5).abs() < 1e-9, "{from}");
-    player.step_to(from + 0.04);
+    player.step_to(Seconds(from + 0.04));
     let shown = shown_till_landed(&mut player);
     let at = player.position();
     assert!((at - 1.54).abs() < 1e-9, "at {at}, shown {shown:?}");
@@ -3773,9 +3773,9 @@ fn skips_pressed_while_a_step_waits_go_on_from_it() {
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
     player.slow_decoding(Duration::from_millis(30));
-    player.seek(mid(20));
-    player.step_to(mid(21));
-    player.seek_by(0.48);
+    player.seek(Seconds(mid(20)));
+    player.step_to(Seconds(mid(21)));
+    player.seek_by(Seconds(0.48));
     let to = player.seeking_to().expect("a step waiting");
     assert!((to - mid(33)).abs() < 1e-9, "{to}");
     let shown = shown_till_landed(&mut player);
@@ -3796,11 +3796,11 @@ fn skips_pressed_while_steps_go_on_without_a_seek_wait_for_each_frame() {
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
     player.slow_decoding(Duration::from_millis(30));
-    player.seek(mid(20));
+    player.seek(Seconds(mid(20)));
     assert_eq!(shown_till_landed(&mut player).last(), Some(&20));
-    player.step_to(mid(21));
-    player.step_to(mid(22));
-    player.seek_by(0.48);
+    player.step_to(Seconds(mid(21)));
+    player.step_to(Seconds(mid(22)));
+    player.seek_by(Seconds(0.48));
     let to = player.seeking_to().expect("a step waiting");
     assert!((to - mid(34)).abs() < 1e-9, "{to}");
     let shown = shown_till_landed(&mut player);
@@ -3813,10 +3813,10 @@ fn skips_waiting_go_no_further_than_the_start_or_the_end() {
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
     player.slow_decoding(Duration::from_millis(5));
-    player.seek(mid(30));
-    player.seek_by(-5.0);
+    player.seek(Seconds(mid(30)));
+    player.seek_by(Seconds(-5.0));
     assert_eq!(player.seeking_to(), Some(0.0));
-    player.seek_by(10.0);
+    player.seek_by(Seconds(10.0));
     assert_eq!(player.seeking_to(), player.duration());
     shown_till_landed(&mut player);
     assert_eq!(Some(player.position()), player.duration());
@@ -3833,9 +3833,9 @@ fn skips_back_as_far_as_on_while_a_seek_is_on_its_way_stay_there() {
     // Back first, adding up to a hair behind, as floats do.
     let skips: [&[f64]; 2] = [&[-0.1, -0.1, -0.1, 0.1, 0.1, 0.1], &[0.5, -0.5]];
     for skips in skips {
-        player.seek(mid(40));
+        player.seek(Seconds(mid(40)));
         for &by in skips {
-            player.seek_by(by);
+            player.seek_by(Seconds(by));
         }
         shown_till_landed(&mut player);
         let at = player.position();
@@ -3932,9 +3932,9 @@ fn paused_a_seek_to_its_end_shows_its_last_frame() {
     let end = player.duration().unwrap();
     assert_eq!(end, 2.0);
     for to in [end, 1.99, 1.97, end + 1.0] {
-        player.seek(0.5);
+        player.seek(Seconds(0.5));
         shown_till_landed(&mut player);
-        player.seek(to);
+        player.seek(Seconds(to));
         let shown = shown_till_landed(&mut player);
         assert_eq!(shown.last(), Some(&49), "sought to {to}: {shown:?}");
         assert_eq!(player.position(), to.min(end));
@@ -3950,12 +3950,12 @@ fn a_paused_seek_to_its_end_waits_for_its_frame_queued_as_a_tick_takes_the_frame
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     shown_till_landed(&mut player);
     assert_eq!(frame_number(&player), Some(12));
     let read = Arc::new(Gate::default());
     player.shared().hold_reading(1, Arc::clone(&read));
-    player.seek(2.0);
+    player.seek(Seconds(2.0));
     read.wait_reached(1);
     player.after_taking_frames(move |shared| {
         read.open();
@@ -3983,13 +3983,13 @@ fn a_paused_step_on_to_its_last_frame_waits_for_it_queued_as_a_tick_takes_the_fr
     // Each packet of its picture takes its time, which the test steps only
     // till it lands at frame 40: its decoder is then short of the last.
     player.slow_decoding(2 * TAKING_STEP);
-    player.seek(mid(40));
+    player.seek(Seconds(mid(40)));
     ticked_till(&mut player, |player| {
         !player.is_buffering() && frame_number(player) == Some(40)
     });
     assert!(!player.shared().video_ended());
     // Woken by the step, it takes its time over a packet short of the end.
-    player.step_to(mid(49));
+    player.step_to(Seconds(mid(49)));
     until(|| player.shared().taking());
     player.after_taking_frames(|shared| {
         shared.slow_decoding(Duration::ZERO);
@@ -4015,9 +4015,9 @@ fn paused_a_seek_past_where_its_picture_ends_shows_its_last_frame() {
         let end = player.duration().unwrap();
         assert!(end > 2.01, "{end}");
         for to in [end, 2.01] {
-            player.seek(0.5);
+            player.seek(Seconds(0.5));
             shown_till_landed(&mut player);
-            player.seek(to);
+            player.seek(Seconds(to));
             let shown = shown_till_landed(&mut player);
             assert_eq!(
                 shown.last(),
@@ -4035,7 +4035,7 @@ fn a_scrub_to_its_end_shows_its_last_frame() {
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
     let end = player.duration().unwrap();
-    player.scrub(end);
+    player.scrub(Seconds(end));
     ticked_till(&mut player, |player| {
         frame_number(player) == Some(49) || player.error().is_some()
     });
@@ -4054,7 +4054,7 @@ fn playing_a_seek_to_its_end_plays_it_out() {
     );
     playing(&mut player);
     let end = player.duration().unwrap();
-    player.seek(end);
+    player.seek(Seconds(end));
     let played_out = play_on(&mut player, Some(&mixer), STEP, |player, _| {
         player.has_played_out()
     });
@@ -4073,20 +4073,20 @@ fn a_sound_only_file_sought_to_its_end_is_there_paused_and_plays_out_playing() {
     );
     ticked_till(&mut player, |player| !player.is_buffering());
     let end = player.duration().unwrap();
-    player.seek(end);
+    player.seek(Seconds(end));
     ticked_till(&mut player, |player| {
         !player.is_buffering() && player.seeking_to().is_none()
     });
     assert_eq!(player.position(), end);
     assert_eq!((player.frame_pts(), player.error()), (None, None));
     assert!(!player.has_played_out());
-    player.seek(0.2);
+    player.seek(Seconds(0.2));
     player.play();
     let played = play_on(&mut player, Some(&mixer), STEP, |player, _| {
         player.is_playing() && player.position() > 0.3
     });
     assert!(played, "{:?}", player.error());
-    player.seek(end);
+    player.seek(Seconds(end));
     let played_out = play_on(&mut player, Some(&mixer), STEP, |player, _| {
         player.has_played_out()
     });
@@ -4100,13 +4100,13 @@ fn paused_a_seek_to_the_end_past_where_its_frames_are_damaged_shows_none_before_
     let path = crate::media::tests::made::damaged("clip.mp4", 1.5);
     let mut player = Player::open(Source::File(path.clone()), None, stepped(false, false));
     assert_eq!(shown_till_landed(&mut player), [0]);
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     assert_eq!(shown_till_landed(&mut player).last(), Some(&12));
     let end = player.duration().unwrap();
-    player.seek(end);
+    player.seek(Seconds(end));
     assert_eq!(shown_till_landed(&mut player), [12]);
     assert_eq!(player.position(), end);
-    player.seek(1.22);
+    player.seek(Seconds(1.22));
     assert_eq!(shown_till_landed(&mut player).last(), Some(&30));
     std::fs::remove_file(path).unwrap();
 }
@@ -4271,7 +4271,7 @@ fn kept_awake_its_frames_kept_go_once_paused_as_long_as_resting_would_take() {
     player.shared.rest_after(REST, pictures);
     player.stay_awake(true);
     shown_till_landed(&mut player);
-    player.seek(1.5);
+    player.seek(Seconds(1.5));
     shown_till_landed(&mut player);
     let cache = player.shared.joined();
     assert!(!cache.is_empty(), "kept while paused");
@@ -4283,7 +4283,7 @@ fn kept_awake_its_frames_kept_go_once_paused_as_long_as_resting_would_take() {
     assert_eq!(cache.taker(player.shared.taker()), Some(None), "taken");
     // Paused that long again, with nothing kept since, they go once.
     assert!(!rests_after(&mut player, REST + pictures));
-    player.seek(0.5);
+    player.seek(Seconds(0.5));
     shown_till_landed(&mut player);
     assert!(!cache.is_empty(), "kept after a seek");
 }
@@ -4314,7 +4314,7 @@ fn over_the_budget_the_cache_of_the_player_drawn_latest_keeps_its_frames() {
     assert_eq!(late_cache.usage().1, frame_cache::CACHE_BYTES);
     assert!(!late_cache.is_empty(), "kept");
     assert_eq!(early_cache.usage(), (0, 0), "drawn before");
-    early.seek(1.0);
+    early.seek(Seconds(1.0));
     shown_till_landed(&mut early);
     assert_eq!(early_cache.usage().1, frame_cache::CACHE_BYTES);
     assert!(!early_cache.is_empty(), "kept after its seek");

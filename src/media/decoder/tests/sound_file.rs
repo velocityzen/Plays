@@ -11,6 +11,7 @@ use crate::media::source::Source;
 use crate::media::tests::{mix, mix_until, options, subtitles_at};
 use crate::media::tracks::TrackKind;
 use crate::testing::{fixture, until};
+use crate::time::Seconds;
 
 /// The player of `path` wanting `wanted`, mixed into `mixer`, once its
 /// picture shows.
@@ -32,7 +33,7 @@ fn opened(path: &Path, wanted: Wanted, mixer: &Arc<Mixer>) -> Player {
 
 /// Play `player` from `time`, once its picture's there.
 fn played_from(player: &mut Player, time: f64) {
-    player.seek(time);
+    player.seek(Seconds(time));
     until(|| {
         player.tick();
         player
@@ -109,7 +110,7 @@ fn a_files_sound_plays_with_a_video_without_its_own_on_its_timeline() {
     // Skipped back to the keyframe before where it was asked to: from
     // there, its only one, at the start.
     assert_eq!(heard_from(&mut player, &mixer, 4.0), 0, "past its end");
-    player.seek_by(-1.0);
+    player.seek_by(Seconds(-1.0));
     until(|| {
         player.tick();
         player.frame_pts().is_some_and(|pts| pts < 0.045)

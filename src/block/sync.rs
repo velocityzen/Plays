@@ -15,6 +15,7 @@ use super::Block;
 use crate::media::Source;
 use crate::media::decoder::MediaInfo;
 use crate::media::fitting::{self, Fit, Speed, Unfit};
+use crate::time::Seconds;
 
 /// Why a sync came to nothing, its block closed meanwhile.
 const CLOSED: &str = "its block has closed";
@@ -77,17 +78,19 @@ impl Job {
 
 impl Block {
     /// Hear the sound `step` seconds later (negative: earlier).
-    pub fn shift_audio(&mut self, step: f64, cx: &mut Context<Self>) {
-        self.set_audio_delay(self.playback.local().audio_delay() + step, cx);
+    pub fn shift_audio(&mut self, Seconds(step): Seconds, cx: &mut Context<Self>) {
+        let delay = self.playback.local().audio_delay() + step;
+        self.set_audio_delay(Seconds(delay), cx);
     }
 
     /// Hear the sound `delay` seconds after the picture (negative: before).
-    pub fn set_audio_delay(&mut self, delay: f64, cx: &mut Context<Self>) {
+    pub fn set_audio_delay(&mut self, Seconds(delay): Seconds, cx: &mut Context<Self>) {
         if !self.playback.local().has_audio() {
             self.note("No audio", cx);
             return;
         }
-        self.playback.set_audio_delay(to_milliseconds(delay));
+        self.playback
+            .set_audio_delay(Seconds(to_milliseconds(delay)));
         self.send_cast_changes(cx);
         let note = format!(
             "Audio delay {}",
@@ -97,8 +100,9 @@ impl Block {
     }
 
     /// Show subtitles `step` seconds later (negative: earlier).
-    pub fn shift_subtitles(&mut self, step: f64, cx: &mut Context<Self>) {
-        self.set_subtitle_delay(self.playback.local().subtitle_delay() + step, cx);
+    pub fn shift_subtitles(&mut self, Seconds(step): Seconds, cx: &mut Context<Self>) {
+        let delay = self.playback.local().subtitle_delay() + step;
+        self.set_subtitle_delay(Seconds(delay), cx);
     }
 
     /// Fit the subtitles showing to where people speak in the sound
@@ -193,7 +197,7 @@ impl Block {
     pub fn sync_to(&mut self, fit: Fit, cx: &mut Context<Self>) {
         self.playback.set_subtitle_speed(fit.speed);
         self.playback
-            .set_subtitle_delay(to_milliseconds(fit.offset));
+            .set_subtitle_delay(Seconds(to_milliseconds(fit.offset)));
         self.send_cast_changes(cx);
         let note = format!("Subtitles synced: {}", sync_text(fit.speed, fit.offset));
         self.note_change(note, cx);
@@ -205,16 +209,17 @@ impl Block {
         if self.has_subtitles() {
             self.playback.set_subtitle_speed(Speed::AsTimed);
         }
-        self.set_subtitle_delay(0.0, cx);
+        self.set_subtitle_delay(Seconds(0.0), cx);
     }
 
     /// Show subtitles `delay` seconds after their times (negative: before).
-    pub fn set_subtitle_delay(&mut self, delay: f64, cx: &mut Context<Self>) {
+    pub fn set_subtitle_delay(&mut self, Seconds(delay): Seconds, cx: &mut Context<Self>) {
         if !self.has_subtitles() {
             self.note("No subtitles", cx);
             return;
         }
-        self.playback.set_subtitle_delay(to_milliseconds(delay));
+        self.playback
+            .set_subtitle_delay(Seconds(to_milliseconds(delay)));
         self.send_cast_changes(cx);
         let note = format!(
             "Subtitle delay {}",

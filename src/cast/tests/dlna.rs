@@ -723,12 +723,12 @@ fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
     assert!(tv.wait_for(|state| state.answers_waiting == 1));
     let heard = session.status().expect("a status");
     assert!(
-        heard.state != State::Playing || heard.position == 30.0,
+        heard.state != State::Playing || heard.position == Seconds(30.0),
         "{heard:?}"
     );
     tv.state().answers_held = false;
     let playing = status_until(&mut *session, |status| status.state == State::Playing);
-    assert_eq!(playing.position, 30.0);
+    assert_eq!(playing.position, Seconds(30.0));
 }
 
 /// A TV that won't seek till it plays is sent there once it does: till
@@ -745,7 +745,11 @@ fn a_tv_sent_somewhere_once_it_plays_is_there_till_heard_since() {
     let cleared = Instant::now();
     tv.state().refuse.clear();
     let heard = status_until(&mut *session, |status| {
-        assert_eq!(status.position, 1.0, "where it was sent: {status:?}");
+        assert_eq!(
+            status.position,
+            Seconds(1.0),
+            "where it was sent: {status:?}"
+        );
         heard_since(status, cleared)
     });
     assert_eq!(heard.state, State::Playing);
@@ -781,7 +785,7 @@ fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
         let before = tv.state().received(action).len();
         thread::scope(|scope| {
             let sending = scope.spawn(|| match sought {
-                true => session.seek(20.6),
+                true => session.seek(Seconds(20.6)),
                 false => session.load(&clip(0.0, true)),
             });
             // Sent, its answer held too: what it said of where it was
@@ -791,7 +795,11 @@ fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
             sending.join().unwrap().unwrap();
         });
         status_until(&mut *session, |status| {
-            assert_eq!(status.position, there, "where it was sent: {status:?}");
+            assert_eq!(
+                status.position,
+                Seconds(there),
+                "where it was sent: {status:?}"
+            );
             heard_since(status, sent) && status.state == State::Playing
         });
     }
@@ -805,7 +813,7 @@ fn subtitles_changed_once_sought_go_from_there() {
     let mut session = session_with(&tv);
     session.load(&clip(0.0, true)).unwrap();
     status_until(&mut *session, |status| status.state == State::Playing);
-    session.seek(20.0).unwrap();
+    session.seek(Seconds(20.0)).unwrap();
     let subtitles = Subtitles {
         source: stream_server::SubtitleSource::Track(0),
         webvtt_url: "http://192.0.2.1:8080/cast/subs.vtt".into(),

@@ -33,6 +33,7 @@ mod tracks_view;
 mod visualizer;
 
 pub use block::Block;
+pub use block::playback::Direction;
 pub use block::screenshot;
 use block::{cast, console, console_window, osd, playlist_editing, playlist_window, skip};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};

@@ -11,6 +11,7 @@ use crate::media::clock::Time;
 use crate::media::player::{Player, PlayerOptions};
 use crate::media::source::Source;
 use crate::media::tests::options;
+use crate::time::Seconds;
 
 /// A song whose sound is steady from `STEADY` s and from `STEADY_TOO` s
 /// on, for a few seconds: no millisecond of it there quiet, as `QUIET`
@@ -97,7 +98,7 @@ impl Listener {
     /// Opened paused where the song is steady, its sound queued.
     fn steady() -> Option<Self> {
         let mut listener = Self::open(false)?;
-        listener.player.seek(STEADY);
+        listener.player.seek(Seconds(STEADY));
         listener.landed();
         Some(listener)
     }
@@ -298,7 +299,7 @@ fn changed_right_after_opening_it_starts_at_the_speed_and_never_goes_quiet() {
     };
     let what = "right after opening";
     let opened = listener.now();
-    listener.player.seek(STEADY);
+    listener.player.seek(Seconds(STEADY));
     listener.player.set_speed(2.0);
     let heard = listener.until_heard(opened);
     listener.run(1.0);
@@ -315,7 +316,7 @@ fn changed_right_after_a_seek_it_never_goes_quiet() {
     let what = "right after a seek";
     listener.player.play();
     listener.run(0.5);
-    listener.player.seek(STEADY_TOO);
+    listener.player.seek(Seconds(STEADY_TOO));
     // As soon as it's heard from there.
     let landed = listener.until_heard(listener.now());
     let change = listener.now();

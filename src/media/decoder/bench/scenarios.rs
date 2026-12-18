@@ -29,6 +29,7 @@ use super::preview::{self, Previewed};
 use crate::media::frame_cache::{self, Growth, Sharing};
 use crate::media::player::{Player, PlayerOptions};
 use crate::media::source::Source;
+use crate::time::Seconds;
 
 const MB: f64 = 1024.0 * 1024.0;
 /// The 4K60 AVC clip, as a name for this file.
@@ -218,7 +219,7 @@ fn blocks_on_one_file(
             players.iter().all(landed)
         });
         for (player, &spot) in players.iter_mut().zip(&spots) {
-            player.seek(spot);
+            player.seek(Seconds(spot));
         }
         tick_until(&mut players, Duration::from_secs(20), |players| {
             players.iter().all(landed)
@@ -319,7 +320,7 @@ fn scenario_preview_sweep() {
             preview::hooks::set_from_cache(from_cache);
             let mut players = vec![open(&path, true, false, true)];
             tick_until(&mut players, Duration::from_secs(20), |p| landed(&p[0]));
-            players[0].seek(paused_at);
+            players[0].seek(Seconds(paused_at));
             tick_until(&mut players, Duration::from_secs(20), |p| landed(&p[0]));
             tick_until(&mut players, Duration::from_secs(60), |p| p[0].prefetched());
             let player = &mut players[0];
@@ -418,7 +419,7 @@ fn scenario_seek_storm() {
             let mut took = Vec::new();
             for &spot in &spots {
                 let start = Instant::now();
-                players[0].seek(spot);
+                players[0].seek(Seconds(spot));
                 if tick_until(&mut players, Duration::from_secs(20), |p| landed(&p[0])) {
                     took.push(start.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -529,7 +530,7 @@ fn scenario_playing_blocks_on_one_file() {
 fn playing_blocks(path: &Path, apart: f64) -> (u64, u64, f64, f64, u64) {
     let mut players: Vec<Player> = (0..4).map(|_| open(path, false, false, false)).collect();
     for (k, player) in players.iter_mut().enumerate() {
-        player.seek(10.0 + k as f64 * apart);
+        player.seek(Seconds(10.0 + k as f64 * apart));
     }
     assert!(tick_until(&mut players, Duration::from_secs(20), |p| {
         p.iter().all(landed)
@@ -623,7 +624,7 @@ fn scenario_playing_beside_background() {
                     if Instant::now() >= next_move {
                         for (k, player) in players[playing..].iter_mut().enumerate() {
                             let at = 5.0 + ((f64::from(moves) * 3.0 + k as f64 * 11.0) % 50.0);
-                            player.seek(at);
+                            player.seek(Seconds(at));
                         }
                         moves += 1;
                         next_move += Duration::from_millis(700);

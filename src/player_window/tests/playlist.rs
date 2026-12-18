@@ -14,6 +14,7 @@ use crate::media::source::media_in;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, click, fixture, hover, painted, wait_until};
+use crate::time::Seconds;
 
 /// Have several files opened at once play one after another in a block.
 fn in_turn(cx: &mut VisualTestContext) {
@@ -107,7 +108,7 @@ fn knows_its_folder(block: &Entity<Block>, cx: &mut VisualTestContext) {
 fn near_the_end(block: &Entity<Block>, cx: &mut VisualTestContext) {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
-        view.seek_to(duration - 0.2, cx);
+        view.seek_to(Seconds(duration - 0.2), cx);
     });
     cx.run_until_parked();
 }
@@ -206,7 +207,7 @@ fn a_file_moved_to_its_end_while_paused_stays(cx: &mut TestAppContext) {
     block.update(&mut cx, |view, cx| {
         view.pause();
         let duration = view.duration().expect("its length");
-        view.seek_to(duration, cx);
+        view.seek_to(Seconds(duration), cx);
     });
     testing::play_on(&mut cx, 10);
     assert!(ended(&block, &cx), "it's at its end");

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::TestAppContext;
 
-use super::Playback;
+use super::{Direction, Playback};
 use crate::cast::fake::Call;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
@@ -18,6 +18,7 @@ use crate::media::{Mixer, PlayerOptions, Source};
 use crate::settings::Settings;
 use crate::testing;
 use crate::testing::fixture;
+use crate::time::Seconds;
 
 /// The fixture's frames a second.
 const FPS: f64 = 25.0;
@@ -87,7 +88,7 @@ fn landed_slowed(playback: &mut Playback, time: &Time, slowed: Duration) -> i64 
 
 /// Step `playback` `times` in `direction`, each pressed before the one
 /// before it shows.
-fn step(playback: &mut Playback, direction: f64, times: usize) {
+fn step(playback: &mut Playback, direction: Direction, times: usize) {
     for _ in 0..times {
         assert!(playback.step_frame(direction));
     }
@@ -124,46 +125,46 @@ fn frame_steps_pressed_faster_than_they_show_each_go_a_frame() {
     // its way from there.
     let mut playback = opened("clip-one-key.mp4");
     assert_eq!(landed(&mut playback), 0);
-    step(&mut playback, 1.0, 1);
+    step(&mut playback, Direction::Forward, 1);
     assert_eq!(landed(&mut playback), 1, "one, shown before the next");
-    step(&mut playback, 1.0, 3);
+    step(&mut playback, Direction::Forward, 3);
     assert_eq!(landed(&mut playback), 4, "three before any shows");
-    step(&mut playback, -1.0, 2);
+    step(&mut playback, Direction::Backward, 2);
     assert_eq!(landed(&mut playback), 2, "and back");
-    step(&mut playback, -1.0, 5);
+    step(&mut playback, Direction::Backward, 5);
     assert_eq!(landed(&mut playback), 0, "no further back than the first");
-    step(&mut playback, 1.0, 1);
+    step(&mut playback, Direction::Forward, 1);
     assert_eq!(landed(&mut playback), 1, "and on from there");
 
     // A step before a seek shows goes on from where that goes.
-    playback.seek(2.01);
-    step(&mut playback, 1.0, 1);
+    playback.seek(Seconds(2.01));
+    step(&mut playback, Direction::Forward, 1);
     assert_eq!(landed(&mut playback), 51);
-    playback.seek(2.01);
-    step(&mut playback, -1.0, 2);
+    playback.seek(Seconds(2.01));
+    step(&mut playback, Direction::Backward, 2);
     assert_eq!(landed(&mut playback), 48);
 
     // The last frame, then steps on past it: one back shows the one
     // before, however many went on.
-    playback.seek(5.99);
+    playback.seek(Seconds(5.99));
     assert_eq!(landed(&mut playback), 149);
-    step(&mut playback, 1.0, 1);
+    step(&mut playback, Direction::Forward, 1);
     assert_eq!(landed(&mut playback), 149, "nothing after the last");
-    step(&mut playback, -1.0, 1);
+    step(&mut playback, Direction::Backward, 1);
     assert_eq!(landed(&mut playback), 148);
-    step(&mut playback, 1.0, 1);
+    step(&mut playback, Direction::Forward, 1);
     assert_eq!(landed(&mut playback), 149, "on to the last");
-    step(&mut playback, -1.0, 1);
+    step(&mut playback, Direction::Backward, 1);
     assert_eq!(landed(&mut playback), 148);
-    step(&mut playback, 1.0, 4);
-    step(&mut playback, -1.0, 1);
+    step(&mut playback, Direction::Forward, 4);
+    step(&mut playback, Direction::Backward, 1);
     assert_eq!(landed(&mut playback), 148);
 
     // Sought to its very end, where no frame starts: one back from the
     // frame it shows.
-    playback.seek(10.0);
+    playback.seek(Seconds(10.0));
     let end = landed(&mut playback);
-    step(&mut playback, -1.0, 1);
+    step(&mut playback, Direction::Backward, 1);
     assert_eq!(landed(&mut playback), end - 1, "from {end}");
 }
 
@@ -173,11 +174,11 @@ fn frame_steps_pressed_faster_than_seeks_land_show_a_frame_as_each_lands() {
     // from its keyframe, each waits for the one before to show its frame,
     // and goes on from where the steps waiting go.
     let mut playback = opened("clip-one-key.mp4");
-    playback.seek(0.41);
+    playback.seek(Seconds(0.41));
     assert_eq!(landed(&mut playback), 10);
-    step(&mut playback, -1.0, 3);
+    step(&mut playback, Direction::Backward, 3);
     assert_eq!(shown_till_landed(&mut playback), [10, 9, 7]);
-    step(&mut playback, 1.0, 4);
+    step(&mut playback, Direction::Forward, 4);
     assert_eq!(shown_till_landed(&mut playback), [7, 8, 11]);
 }
 
@@ -190,16 +191,16 @@ fn skips_pressed_faster_than_they_land_are_each_sought_where_they_add_up_to() {
     let slowed = Duration::from_millis(5);
     playback.local().slow_decoding(slowed);
     for times in 1..=3 {
-        playback.seek_by(0.25);
+        playback.seek_by(Seconds(0.25));
         let (_, sought) = playback.seeks();
         assert!((sought - 0.25 * f64::from(times)).abs() < 1e-9, "{sought}");
     }
     assert_eq!(landed_slowed(&mut playback, &time, slowed), 18);
 
     // A frame step after skips waiting goes on from where they go.
-    playback.seek_by(0.25);
-    playback.seek_by(0.25);
-    step(&mut playback, 1.0, 1);
+    playback.seek_by(Seconds(0.25));
+    playback.seek_by(Seconds(0.25));
+    step(&mut playback, Direction::Forward, 1);
     assert_eq!(landed_slowed(&mut playback, &time, slowed), 32);
 }
 
@@ -209,11 +210,11 @@ fn frame_steps_go_a_frame_through_b_frames_and_across_a_gop_both_ways() {
     let mut playback = opened("clip.mp4");
     assert_eq!(landed(&mut playback), 0);
     for frame in 1..=30 {
-        step(&mut playback, 1.0, 1);
+        step(&mut playback, Direction::Forward, 1);
         assert_eq!(landed(&mut playback), frame, "on");
     }
     for frame in (0..30).rev() {
-        step(&mut playback, -1.0, 1);
+        step(&mut playback, Direction::Backward, 1);
         assert_eq!(landed(&mut playback), frame, "back");
     }
 }
@@ -236,7 +237,7 @@ fn a_frame_step_while_playing_pauses_a_frame_on() {
             break (pts * FPS).round() as i64;
         }
     };
-    step(&mut playback, 1.0, 1);
+    step(&mut playback, Direction::Forward, 1);
     assert!(!playback.is_playing());
     assert_eq!(landed(&mut playback), shown + 1);
     let time = (shown as f64 + 1.5) / FPS;
@@ -251,8 +252,8 @@ fn a_frame_step_on_a_sound_only_block_does_nothing() {
         !playback.local().is_buffering()
     });
     let position = playback.local().position();
-    assert!(!playback.step_frame(1.0));
-    assert!(!playback.step_frame(-1.0));
+    assert!(!playback.step_frame(Direction::Forward));
+    assert!(!playback.step_frame(Direction::Backward));
     playback.tick();
     assert_eq!(playback.local().position(), position);
     assert_eq!(playback.local().seeking_to(), None);
@@ -339,9 +340,9 @@ fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
     let from = block.read_with(&cx, |block, _| block.position());
 
     block.update(&mut cx, |block, cx| {
-        block.scrub(0.5, true, cx);
-        block.scrub(1.2, false, cx);
-        block.scrub(0.8, false, cx);
+        block.scrub(Seconds(0.5), true, cx);
+        block.scrub(Seconds(1.2), false, cx);
+        block.scrub(Seconds(0.8), false, cx);
     });
     testing::tick(window, &mut cx);
     // Sent nothing: the device is where it was, as the block shows it, not
@@ -359,7 +360,7 @@ fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
     });
 
     // Let go, it seeks there.
-    block.update(&mut cx, |block, _| block.seek(0.8));
+    block.update(&mut cx, |block, _| block.seek(Seconds(0.8)));
     testing::wait_until(&mut cx, |_| seeks(&fake).last() == Some(&0.8));
 }
 
@@ -392,7 +393,7 @@ fn while_it_casts_each_skip_seeks_the_device_and_nothing_here(cx: &mut TestAppCo
 
     block.update(&mut cx, |block, cx| {
         for _ in 0..3 {
-            block.seek_by(0.2, cx);
+            block.seek_by(Seconds(0.2), cx);
         }
     });
     let there = |fake: &FakeTarget| last_seek(fake).is_some_and(|t| (t - from - 0.6).abs() < 1e-6);
@@ -409,13 +410,13 @@ fn a_frame_step_on_from_the_last_frame_stays_on_it() {
         let mut playback = opened(name);
         assert_eq!(landed(&mut playback), 0, "{name}");
         let end = playback.local().duration().unwrap();
-        playback.seek(end);
+        playback.seek(Seconds(end));
         assert_eq!(landed(&mut playback), 49, "{name} at its end");
         for _ in 0..3 {
-            step(&mut playback, 1.0, 1);
+            step(&mut playback, Direction::Forward, 1);
             assert_eq!(landed(&mut playback), 49, "{name} stepped on");
         }
-        step(&mut playback, -1.0, 1);
+        step(&mut playback, Direction::Backward, 1);
         assert_eq!(landed(&mut playback), 48, "{name} stepped back");
     }
 }

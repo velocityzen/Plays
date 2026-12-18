@@ -42,6 +42,33 @@ fn a_clocks_parts_are_cut_to_whole_seconds_or_rounded_to_places() {
 }
 
 #[test]
+fn a_time_from_outside_is_a_number() {
+    for seconds in [0.0, -2.5, 90.5, f64::MAX] {
+        assert_eq!(Seconds::finite(seconds), Some(Seconds(seconds)));
+        assert_eq!(Seconds::try_from(seconds), Ok(Seconds(seconds)));
+    }
+    for seconds in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(Seconds::finite(seconds), None, "{seconds}");
+        assert_eq!(Seconds::try_from(seconds), Err(NotATime), "{seconds}");
+    }
+}
+
+#[test]
+fn a_time_read_from_outside_is_a_number() {
+    use serde::Deserialize;
+    use serde::de::value::{Error, F64Deserializer};
+
+    let read = |seconds: f64| Seconds::deserialize(F64Deserializer::<Error>::new(seconds)).ok();
+    assert_eq!(read(90.5), Some(Seconds(90.5)));
+    for seconds in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(read(seconds), None, "{seconds}");
+    }
+    let json = |text: &str| serde_json::from_str::<Seconds>(text).ok();
+    assert_eq!(json("12"), Some(Seconds(12.0)), "a whole number");
+    assert_eq!(json("1e400"), None, "past what a number holds");
+}
+
+#[test]
 fn a_time_is_read_as_seconds() {
     assert_eq!("1:02:03.5".parse(), Ok(Seconds(3723.5)));
     assert_eq!("+5".parse::<Seconds>(), Err(NotATime));

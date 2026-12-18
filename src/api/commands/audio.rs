@@ -13,6 +13,7 @@ use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Blocks;
+use crate::time::Seconds;
 
 /// How far the volume commands change a block's volume.
 const VOLUME_STEP: f32 = 0.05;
@@ -160,7 +161,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.audio.earlier",
         "Audio Earlier",
         "Play the block's sound a little earlier than its picture.",
-        |block, _, cx| block.shift_audio(-DELAY_STEP, cx),
+        |block, _, cx| block.shift_audio(Seconds(-DELAY_STEP), cx),
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
     .keys(&["q"])
@@ -169,7 +170,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.audio.later",
         "Audio Later",
         "Play the block's sound a little later than its picture.",
-        |block, _, cx| block.shift_audio(DELAY_STEP, cx),
+        |block, _, cx| block.shift_audio(Seconds(DELAY_STEP), cx),
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
     .keys(&["e"])
@@ -178,7 +179,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.audio.reset_delay",
         "Reset Audio Delay",
         "Play the block's sound with its picture again.",
-        |block, _, cx| block.set_audio_delay(0.0, cx),
+        |block, _, cx| block.set_audio_delay(Seconds(0.0), cx),
     )
     .keywords(&["sync", "offset"])
     .keys(&["ctrl-backspace"])

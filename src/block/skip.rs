@@ -13,6 +13,7 @@ use gpui::{App, Context};
 use super::Block;
 use crate::media::chapters::{self, Chapter, Part};
 use crate::settings::Settings;
+use crate::time::Seconds;
 
 /// How long before its end a video counts down to the next file.
 pub const COUNTDOWN: f64 = 15.;
@@ -211,7 +212,7 @@ impl Block {
     pub fn skip(&mut self, cx: &mut Context<Self>) {
         match self.skip_now(cx) {
             Some(Skip::Past(_, to)) => {
-                self.seek(to);
+                self.seek(Seconds(to));
                 cx.notify();
             }
             Some(Skip::Next { .. }) => self.open_next_episode(cx),

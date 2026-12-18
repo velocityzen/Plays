@@ -6,8 +6,10 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A time, or how long something lasts, in seconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+/// A time, or how long something lasts, in seconds. One read from outside
+/// the app is a number (`finite`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, serde::Deserialize)]
+#[serde(try_from = "f64")]
 pub struct Seconds(pub f64);
 
 /// A time in the parts a clock shows: its fraction of a second in as many
@@ -21,6 +23,11 @@ pub struct Clock {
 }
 
 impl Seconds {
+    /// `seconds`, unless it's NaN or infinite.
+    pub fn finite(seconds: f64) -> Option<Self> {
+        seconds.is_finite().then_some(Self(seconds))
+    }
+
     /// As a clock shows it to `places` places of a second, rounded to
     /// them, or with none cut to whole seconds, as a clock ticks. Before 0,
     /// and what isn't a time, is 0.
@@ -115,6 +122,15 @@ pub struct NotATime;
 impl fmt::Display for NotATime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("not a time, as 90, 90.5, 1:30 or 1:02:03.5")
+    }
+}
+
+/// What `finite` takes.
+impl TryFrom<f64> for Seconds {
+    type Error = NotATime;
+
+    fn try_from(seconds: f64) -> Result<Self, NotATime> {
+        Self::finite(seconds).ok_or(NotATime)
     }
 }
 

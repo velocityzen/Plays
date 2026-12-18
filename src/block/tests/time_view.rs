@@ -7,6 +7,7 @@ use crate::media::chapters::Chapter;
 use crate::settings::{Save, Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, checked, click, fixture, right_click, shows};
 use crate::time;
+use crate::time::Seconds;
 use crate::ui::components::ComponentSize;
 use crate::ui::theme::controls::SLIDER_KNOB;
 use crate::ui::theme::motion::MOUSE_IDLE;
@@ -209,7 +210,7 @@ fn times_drawn(file: &str, precision: TimePrecision, times: &[f64]) -> Vec<(Stri
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.time.precision = precision));
     (times.iter())
         .map(|&time| {
-            block.update(&mut cx, |block, cx| block.seek_to(time, cx));
+            block.update(&mut cx, |block, cx| block.seek_to(Seconds(time), cx));
             cx.run_until_parked();
             testing::hover(&mut cx, "block-0");
             let room = testing::find(&mut cx, "time");

@@ -22,6 +22,7 @@ use crate::media::chapters::{self, Chapter};
 use crate::media::decoder::MediaInfo;
 use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
+use crate::time::Seconds;
 use crate::ui::components::{
     Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };
@@ -563,7 +564,7 @@ impl BlockView {
         let Some(duration) = self.block.read(cx).duration() else {
             return;
         };
-        let time = f64::from(event.value) * duration;
+        let time = Seconds(f64::from(event.value) * duration);
         // The bar shows where the slider is until it plays from there,
         // wherever it plays: dragged, it follows here; let go, it seeks.
         let slide = event.slide;
@@ -573,7 +574,7 @@ impl BlockView {
             Slide::End => block.let_go_of_bar(time, cx),
         });
         if slide == Slide::End {
-            self.send("block.playback.seek", json!({"time": time}), cx);
+            self.send("block.playback.seek", json!({"time": time.0}), cx);
         }
     }
 

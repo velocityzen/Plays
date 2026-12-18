@@ -25,6 +25,7 @@ use super::source::Source;
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::{Track, TrackKind};
 use crate::hooks::Unhooked;
+use crate::time::Seconds;
 
 /// Network streams start (and resume after running dry) once this many
 /// seconds have been read ahead...
@@ -666,7 +667,7 @@ impl Player {
         self.on_screen.lock().stepping = false;
         let resting = self.shared.stir();
         if self.phase.has_ended() {
-            self.seek(0.0);
+            self.seek(Seconds(0.0));
         } else if matches!(self.live, Live::AtEdge { paused: true, .. }) {
             self.catch_up_live();
         } else if resting {
@@ -731,8 +732,8 @@ impl Player {
     }
 
     /// Seek to exactly `time`.
-    pub fn seek(&mut self, time: f64) {
-        self.seek_to(time, SeekMode::Exact);
+    pub fn seek(&mut self, time: Seconds) {
+        self.seek_to(time.0, SeekMode::Exact);
     }
 
     /// Go to exactly `time`, a frame step: on from the frame shown where
@@ -741,7 +742,7 @@ impl Player {
     /// pressed faster than they land each show a frame then, where each
     /// let go of the seek before it and none showed till they stopped.
     /// Another seek lets go of it.
-    pub fn step_to(&mut self, time: f64) {
+    pub fn step_to(&mut self, Seconds(time): Seconds) {
         self.nudge();
         // Skips waiting are where it steps from (`seeking_to`).
         let steps_on = self.steps_on(time);
@@ -817,8 +818,8 @@ impl Player {
     /// than the frame shown. One while a scrub's on its way to its frame
     /// goes once that shows, the latest going. A `seek` once it's let go
     /// plays on from there.
-    pub fn scrub(&mut self, time: f64) {
-        self.seek_to(time, SeekMode::Scrub);
+    pub fn scrub(&mut self, time: Seconds) {
+        self.seek_to(time.0, SeekMode::Scrub);
     }
 
     fn seek_to(&mut self, time: f64, mode: SeekMode) {
@@ -1069,7 +1070,7 @@ impl Player {
         }
         let shown = || self.frame_pts();
         if let Some(time) = self.seeking_to().or_else(shown) {
-            self.seek(time);
+            self.seek(Seconds(time));
         }
     }
 
@@ -1088,7 +1089,7 @@ impl Player {
             // Subtitles start with the packets kept of them, so the picture
             // plays on; the others start at the playhead. Live streams can't
             // seek; theirs starts with the next packet.
-            self.seek(self.position());
+            self.seek(Seconds(self.position()));
         }
     }
 
@@ -1182,7 +1183,7 @@ impl Player {
     /// frame shows: skips pressed faster than they land each show a frame,
     /// where each let go of the seek before it and none showed till they
     /// stopped.
-    pub fn seek_by(&mut self, delta: f64) {
+    pub fn seek_by(&mut self, Seconds(delta): Seconds) {
         let go = self.moving.skip(delta, self.is_seeking());
         self.go(go);
     }
@@ -1228,7 +1229,7 @@ impl Player {
     /// Hear the sound `delay` seconds after the picture (negative: before
     /// it), up to `MAX_AUDIO_DELAY` either way. The sound plays on as it
     /// was; the picture, and the playhead with it, moves against it.
-    pub fn set_audio_delay(&mut self, delay: f64) {
+    pub fn set_audio_delay(&mut self, Seconds(delay): Seconds) {
         if let Some(audio) = self.shared.audio() {
             let delay = delay.clamp(-MAX_AUDIO_DELAY, MAX_AUDIO_DELAY);
             audio.delay.store(delay as f32);
@@ -1246,11 +1247,11 @@ impl Player {
     /// Keep the picture with sound heard elsewhere, now at `time`: as the
     /// audio delay says, eased there, or sought where it's far off or
     /// both are still.
-    pub fn follow(&mut self, time: f64) {
+    pub fn follow(&mut self, Seconds(time): Seconds) {
         let time = time + self.audio_delay();
         let off = (time - self.position()).abs();
         if off > FOLLOW_SEEK || (!self.is_playing() && off > FOLLOW_STILL) {
-            self.seek(time);
+            self.seek(Seconds(time));
         } else {
             self.shared.clock().ease_to(time, self.shared.time().now());
         }
@@ -1264,7 +1265,7 @@ impl Player {
 
     /// Show subtitles `delay` seconds after their times (negative: before),
     /// up to `MAX_SUBTITLE_DELAY` either way.
-    pub fn set_subtitle_delay(&mut self, delay: f64) {
+    pub fn set_subtitle_delay(&mut self, Seconds(delay): Seconds) {
         self.shared.subtitles().delay = delay.clamp(-MAX_SUBTITLE_DELAY, MAX_SUBTITLE_DELAY);
     }
 
@@ -1412,7 +1413,7 @@ impl Player {
             && (!has_audio || self.shared.queued_audio() == 0.0)
         {
             if self.looping && !info.live {
-                self.seek(0.0);
+                self.seek(Seconds(0.0));
             } else {
                 self.phase = Phase::Ended;
                 self.run = Run::Paused;

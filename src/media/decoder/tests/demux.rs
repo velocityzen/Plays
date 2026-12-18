@@ -5,6 +5,7 @@ use crate::media::source::Source;
 use crate::media::tests::made::media;
 use crate::media::tests::{play_until, stepped_options};
 use crate::testing::{changed_since, changes, until};
+use crate::time::Seconds;
 
 fn packet(stream: usize, time: i64, duration: i64) -> Packet {
     let mut packet = Packet::empty();
@@ -774,14 +775,14 @@ fn a_player_whose_seeks_fail_shows_where_it_is_and_plays_on() {
     let mut player = Player::open(Source::File(path), None, options);
     assert_eq!(showing(&mut player, |pts| pts == 0.0), (0.0, 0.0));
 
-    player.seek(5.0);
+    player.seek(Seconds(5.0));
     let (picture, clock) = showing(&mut player, |pts| (pts - 5.0).abs() < 0.02);
     assert!(
         (picture - 5.0).abs() < 0.02 && (clock - 5.0).abs() < 0.02,
         "decoded on to 5 s: {picture} s shown at {clock} s"
     );
 
-    player.seek(1.0);
+    player.seek(Seconds(1.0));
     let (picture, clock) = showing(&mut player, |pts| pts > 5.0);
     assert!(
         picture > 5.0 && (clock - picture).abs() < 0.05,
