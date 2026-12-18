@@ -294,7 +294,8 @@ fn without_a_tests_hooks_a_link_runs_on_its_own_thread_by_the_systems_time(
     executor.advance_clock(Duration::from_secs(3600));
     let before = Instant::now();
     let now = <Unhooked as Hooks>::now(&executor);
-    assert!(before <= now && now <= Instant::now(), "not the executor's");
+    let after = Instant::now();
+    assert!(before <= now && now <= after, "not the executor's");
     let at = before - Duration::from_secs(5);
     let later = now + Duration::from_secs(60);
     assert_eq!(Hooks::heard_at(&mut Unhooked, at, later), at);
@@ -311,27 +312,26 @@ fn without_a_tests_hooks_a_link_runs_on_its_own_thread_by_the_systems_time(
     executor.block_test(task);
 }
 
-/// When a device says it heard where it was, by the system's time, is as
-/// long ago on the test's time, the first time it says so; said again, it
-/// stays where it was, however late; said for later than now, it's now.
+/// When a device says it heard where it was, by the system's time, is
+/// now on the test's time, the first time it says so; said again, it
+/// stays where it was, however late; said anew, it's then.
 #[test]
-fn when_a_device_heard_is_as_long_ago_on_the_tests_time() {
+fn when_a_device_heard_is_now_on_the_tests_time_the_first_time_it_says_so() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     let (mut worker, _) = worker(&fake, &device);
     let now = Instant::now() + Duration::from_secs(3600);
     let heard = Instant::now();
-    let on_test = worker.hooks.heard_at(heard, now);
-    assert!(on_test <= now, "later than now");
+    assert_eq!(worker.hooks.heard_at(heard, now), now);
     let later = now + Duration::from_secs(5);
-    assert_eq!(worker.hooks.heard_at(heard, later), on_test, "moved");
-    let ahead = Instant::now() + Duration::from_secs(7200);
-    assert_eq!(worker.hooks.heard_at(ahead, later), later);
+    assert_eq!(worker.hooks.heard_at(heard, later), now, "moved");
+    let anew = heard + Duration::from_secs(1);
+    assert_eq!(worker.hooks.heard_at(anew, later), later);
 }
 
 /// When a device says when it heard where it was, the link keeps it on
-/// the time it goes by, a test's, as long ago as by the system's, however
-/// far the test moved that time.
+/// the time it goes by, a test's, however far the test moved that time
+/// from the system's.
 #[test]
 fn when_a_device_says_it_heard_is_kept_on_the_links_time() {
     let fake = FakeTarget::default();
@@ -342,11 +342,7 @@ fn when_a_device_says_it_heard_is_kept_on_the_links_time() {
     let now = heard + Duration::from_secs(3600);
     assert_eq!(worker.serve_once(Vec::new(), now), Round::Going);
     let (_, at) = shared.lock().status.expect("heard");
-    assert!(at <= now, "later than now");
-    assert!(
-        at > heard + Duration::from_secs(1800),
-        "on the system's time"
-    );
+    assert_eq!(at, now, "on the system's time");
 }
 
 /// What the block asks between two rounds is done in one: seeks in a row

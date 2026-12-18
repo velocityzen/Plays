@@ -345,7 +345,12 @@ fn a_block_casting_keeps_its_window_ticking_now_and_then(cx: &mut TestAppContext
             .read_with(cx, |player_window, cx| player_window.ticking(cx))
             .unwrap()
     };
-    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.hooks.ticks).unwrap();
+    let ticks = |cx: &VisualTestContext| {
+        window
+            .view()
+            .read_with(cx, |view, _| view.hooks.ticks)
+            .unwrap()
+    };
     wait(&mut cx, "the block to settle, paused", |cx| {
         testing::tick(window, cx);
         ticking(cx) == Ticking::Not

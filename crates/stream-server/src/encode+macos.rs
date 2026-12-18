@@ -284,10 +284,29 @@ fn send(encoder: &mut ffmpeg::encoder::Video, frame: &frame::Video) -> Result<()
     let tagged = unsafe {
         let context = encoder.as_ptr();
         let raw = colors.as_mut_ptr();
-        (*raw).color_primaries = (*context).color_primaries;
-        (*raw).color_trc = (*context).color_trc;
-        (*raw).colorspace = (*context).colorspace;
-        (*raw).color_range = (*context).color_range;
+        // Copied as the C ints they are, not as the Rust enums bound to
+        // them, as ffmpeg-safe reads them.
+        let fields = [
+            (
+                (&raw const (*context).color_primaries).cast::<u32>(),
+                (&raw mut (*raw).color_primaries).cast::<u32>(),
+            ),
+            (
+                (&raw const (*context).color_trc).cast::<u32>(),
+                (&raw mut (*raw).color_trc).cast::<u32>(),
+            ),
+            (
+                (&raw const (*context).colorspace).cast::<u32>(),
+                (&raw mut (*raw).colorspace).cast::<u32>(),
+            ),
+            (
+                (&raw const (*context).color_range).cast::<u32>(),
+                (&raw mut (*raw).color_range).cast::<u32>(),
+            ),
+        ];
+        for (from, to) in fields {
+            to.write(from.read());
+        }
         let pixels = (*frame.as_ptr()).data[3].cast();
         ffi::av_vt_pixbuf_set_attachments(ptr::null_mut(), pixels, raw)
     };

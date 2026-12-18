@@ -1045,7 +1045,12 @@ fn a_window_ticks_now_and_then_while_a_block_waits_but_not_for_one_failed(cx: &m
             .read_with(cx, |player_window, cx| player_window.ticking(cx))
             .unwrap()
     };
-    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.hooks.ticks).unwrap();
+    let ticks = |cx: &VisualTestContext| {
+        window
+            .view()
+            .read_with(cx, |view, _| view.hooks.ticks)
+            .unwrap()
+    };
     let first = |cx: &mut TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
@@ -1155,7 +1160,12 @@ fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_sent_to_another_screen_ticks(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    let ticks = |cx: &VisualTestContext| window.view().read_with(cx, |view, _| view.hooks.ticks).unwrap();
+    let ticks = |cx: &VisualTestContext| {
+        window
+            .view()
+            .read_with(cx, |view, _| view.hooks.ticks)
+            .unwrap()
+    };
     cx.executor()
         .advance_clock(super::player_window_view::TICK_OFTEN * 300);
     cx.run_until_parked();

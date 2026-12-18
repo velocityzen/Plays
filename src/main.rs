@@ -55,8 +55,7 @@ fn main() {
     #[cfg(feature = "smoke")]
     app::smoke::init_logging();
     #[cfg(not(feature = "smoke"))]
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG))
-        .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG)).init();
 
     // One Plays runs: another, started with files, hands them to it and
     // goes, before setting anything up.
