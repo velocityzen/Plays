@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task, WindowHandle};
+use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task};
 
 use self::playback::Playback;
 use super::around::{Around, Step};
@@ -17,6 +17,7 @@ use super::console_window_view::ConsoleWindowView;
 use super::overlays::Overlays;
 use super::playlist::Playlist;
 use super::playlist_window_view::PlaylistWindowView;
+use super::side::Side;
 use crate::api::events::{self, cues};
 use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
@@ -198,9 +199,9 @@ pub struct Block {
     /// The console, while it shows: what keeps it up to date.
     console: Option<Task<()>>,
     /// The console's window of its own, while it's open.
-    console_window: Option<WindowHandle<ConsoleWindowView>>,
+    console_window: Side<ConsoleWindowView>,
     /// Its playlist's window, while it's open.
-    playlist_window: Option<WindowHandle<PlaylistWindowView>>,
+    playlist_window: Side<PlaylistWindowView>,
     /// Picture in Picture, as the view drawing it says.
     picture_in_picture: PictureInPicture,
     /// The output it plays through of its own, picked for it, instead of
@@ -390,8 +391,8 @@ impl Block {
             fit: settings.video_fit,
             upscaling: settings.upscaling,
             console: None,
-            console_window: None,
-            playlist_window: None,
+            console_window: Side::new(),
+            playlist_window: Side::new(),
             picture_in_picture: PictureInPicture::Closed,
             sound: None,
             screen_sound: None,

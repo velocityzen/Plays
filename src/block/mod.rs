@@ -27,6 +27,7 @@ mod playlist;
 mod playlist_selection;
 mod playlist_window_view;
 mod seek_picture;
+mod side;
 mod skip_view;
 mod sound;
 mod time_view;
