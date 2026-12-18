@@ -12,7 +12,7 @@ use gpui::{AnyElement, App, Context, Window, div};
 
 use super::Block;
 use crate::block::block_view::BlockView;
-use crate::ui::theme::Theme;
+use ui::theme::Theme;
 
 impl BlockView {
     /// The block as it's drawn, unless drawing it panicked: then it stops

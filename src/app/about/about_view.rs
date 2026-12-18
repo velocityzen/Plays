@@ -15,13 +15,13 @@ use super::about::{REPOSITORY, copyright, release_date, version};
 use crate::player_window::float_with_players;
 use crate::screens;
 use crate::settings::{IconColor, Settings};
-use crate::ui::APP_ID;
-use crate::ui::components::{Button, Sizable};
-use crate::ui::frame::{framed, title_bar};
-use crate::ui::theme::Theme;
-use crate::ui::theme::about::{ICON, ICON_GLYPH, ICON_GRADIENT, ICON_RADIUS, WINDOW_SIZE};
-use crate::ui::theme::layout::TRAFFIC_LIGHTS;
-use crate::ui::theme::text::TextStyle;
+use ui::APP_ID;
+use ui::components::{Button, Sizable};
+use ui::frame::{framed, title_bar};
+use ui::theme::Theme;
+use ui::theme::about::{ICON, ICON_GLYPH, ICON_GRADIENT, ICON_RADIUS, WINDOW_SIZE};
+use ui::theme::layout::TRAFFIC_LIGHTS;
+use ui::theme::text::TextStyle;
 
 #[cfg(target_os = "macos")]
 #[path = "about_view+macos.rs"]

@@ -22,7 +22,7 @@ use gpui::{
 };
 
 use crate::hooks::Unhooked;
-use crate::ui::theme::layout::WINDOW_GAP;
+use ui::theme::layout::WINDOW_GAP;
 
 /// A screen, as the system names it.
 #[derive(Clone, PartialEq, Eq, Debug)]

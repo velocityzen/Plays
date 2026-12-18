@@ -13,11 +13,9 @@ use gpui::{
 
 use super::block::Block;
 use super::block_view::{BlockView, Hooks as _};
-use crate::ui::components::Panel;
-use crate::ui::theme::layout::{
-    DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET, WINDOW_DRAG_HEIGHT,
-};
-use crate::ui::theme::overlay;
+use ui::components::Panel;
+use ui::theme::layout::{DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET, WINDOW_DRAG_HEIGHT};
+use ui::theme::overlay;
 
 /// A block being dragged onto another's place: which one.
 pub struct DraggedBlock(pub EntityId);

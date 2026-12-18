@@ -59,6 +59,7 @@ network = { path = "crates/network" }
 skipped = { path = "crates/skipped" }
 test-hooks = { path = "crates/test-hooks" }
 subtitles = { path = "crates/subtitles" }
+ui = { path = "crates/ui" }
 
 # Lints for Plays and every crate, each of which takes them with
 # `[lints] workspace = true`. A function over 100 lines is split into
@@ -124,9 +125,10 @@ subtitles = { workspace = true, features = ["gpui"] }
 # Where code tells a test what it does (`src/hooks.rs`), nothing outside
 # tests.
 test-hooks = { workspace = true }
+# The app's components, theme, text field, Markdown and windows' frame.
+ui = { workspace = true }
 # Where people speak in a sound, which subtitles are fitted to.
 earshot = "2"
-unicode-segmentation = "1"
 url = { workspace = true }
 encoding_rs = { workspace = true }
 dlna = { path = "crates/dlna" }
@@ -137,8 +139,6 @@ keychain = { workspace = true }
 # Plays updating itself: the signed feed, deltas, and swapping one in.
 # Without the release tool.
 updater = { path = "crates/updater", default-features = false }
-# Release notes, which are Markdown, for About.
-pulldown-cmark = { version = "0.13", default-features = false }
 
 # The same CoreFoundation and CoreVideo bindings gpui uses, to hand it
 # hardware-decoded frames to draw (`gpui::surface`).
@@ -277,7 +277,7 @@ alsa = "0.11"
 # Scripted runs of the real app, for what headless tests can't reach:
 # `script/smoke` (see CONTRIBUTING.md). Its settings are the defaults,
 # never saved.
-smoke = []
+smoke = ["ui/smoke"]
 
 [build-dependencies]
 ffmpeg-link = { workspace = true }
@@ -289,6 +289,10 @@ ffmpeg-link = { workspace = true }
 skipped = { workspace = true }
 # The hooks at work: a change said is heard, and a count counts.
 test-hooks = { workspace = true, features = ["testing"] }
+# Driving windows as someone at the screen would, and the UI's hooks.
+ui = { workspace = true, features = ["testing"] }
+# The text drawn, a character at a time.
+unicode-segmentation = "1"
 gpui = { workspace = true, features = ["test-support"] }
 # Their fake devices, for casting to them headless.
 dlna = { path = "crates/dlna", features = ["fake"] }

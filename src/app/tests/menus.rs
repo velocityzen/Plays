@@ -16,7 +16,7 @@ use crate::player_window::PlayerWindowHandle;
 use crate::player_window::all;
 use crate::settings::{Save, Settings, SeveralFiles, VideoFit};
 use crate::testing;
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Each action item's name and whether it is checked.
 fn listed(menu: &Menu) -> Vec<(String, bool)> {

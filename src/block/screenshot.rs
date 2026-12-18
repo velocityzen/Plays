@@ -34,7 +34,7 @@ use crate::media::still::{self, Still};
 use crate::media::{Orientation, Picture, Source};
 use crate::settings::{ScreenshotFormat, ScreenshotSettings, Settings, SubtitleStyle};
 use crate::time::{Clock, Seconds};
-use crate::ui::theme::Theme;
+use ui::theme::Theme;
 
 impl Block {
     /// Save the frame showing as a file, in the background, and say where

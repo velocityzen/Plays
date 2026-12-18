@@ -9,10 +9,10 @@ use gpui::{
 };
 
 use crate::media::Source;
-use crate::ui::components::{Button, Icon, Panel, Sizable};
-use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, dialog, radius};
+use ui::components::{Button, Icon, Panel, Sizable};
+use ui::text_input::{Edited, TextInput};
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, dialog, radius};
 
 actions!(open_url, [Confirm, Cancel]);
 

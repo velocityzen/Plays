@@ -21,7 +21,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Commands not run here, and why. They say they tell nothing.
 const NOT_RUN: [(&str, &str); 3] = [

@@ -21,13 +21,13 @@ use crate::app::updates::{self, Found, State};
 use crate::media::ffmpeg_version;
 use crate::settings::Settings;
 use crate::settings::fields::setting;
-use crate::ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
-use crate::ui::focus;
-use crate::ui::markdown;
-use crate::ui::sentence::capitalized;
-use crate::ui::theme::settings::{ABOUT_COLOR, CREDIT_LICENSE_MAX_WIDTH};
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, controls, radius};
+use ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
+use ui::focus;
+use ui::markdown;
+use ui::sentence::capitalized;
+use ui::theme::settings::{ABOUT_COLOR, CREDIT_LICENSE_MAX_WIDTH};
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, controls, radius};
 
 /// The pane's name, which Check for Updates opens Settings at.
 pub const NAME: &str = "About";

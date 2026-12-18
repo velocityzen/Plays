@@ -23,12 +23,12 @@ use crate::media::decoder::MediaInfo;
 use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
 use crate::time::Seconds;
-use crate::ui::components::{
+use crate::{api, hotkeys};
+use ui::components::{
     Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };
-use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
-use crate::ui::theme::{Theme, controls, overlay, panel};
-use crate::{api, hotkeys};
+use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
+use ui::theme::{Theme, controls, overlay, panel};
 
 /// The controls' panel is small: it is short, and has buttons close to its
 /// corners.

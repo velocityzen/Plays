@@ -17,10 +17,10 @@ use crate::media::chapters::Chapter;
 use crate::settings::fields::{self, setting};
 use crate::settings::{Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::time::{self, Seconds};
-use crate::ui::components::{Badge, MenuRow, Panel, Popover};
-use crate::ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, menu, overlay};
+use ui::components::{Badge, MenuRow, Panel, Popover};
+use ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, menu, overlay};
 
 /// Where a file is, for the time under its seek bar.
 pub(super) struct Place {

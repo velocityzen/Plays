@@ -28,7 +28,6 @@ use gpui::{App, BorrowAppContext, Global};
 use updater::{Release, Version};
 
 use crate::settings::Settings;
-use crate::ui;
 pub use moving::Moving;
 
 /// How long after starting Plays first checks.

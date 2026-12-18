@@ -20,7 +20,7 @@ mod toolbar_view;
 use anyhow::{Context as _, Result};
 use gpui::{AnyWindowHandle, App, AppContext, Context, Entity, Pixels, Window, WindowHandle, px};
 
-use crate::ui::theme::layout::TOOLBAR_HEIGHT;
+use ui::theme::layout::TOOLBAR_HEIGHT;
 
 pub use arrangement::Side;
 pub use focus::Toward;

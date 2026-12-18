@@ -59,9 +59,9 @@ use crate::palette::Listing;
 use crate::progress;
 use crate::screens;
 use crate::settings::{Deblocking, OverVideo, Settings, Upscaling, VideoFit};
-use crate::ui::APP_ID;
-use crate::ui::theme;
-use crate::ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
+use ui::APP_ID;
+use ui::theme;
+use ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 
 /// What a window tells what draws it.
 pub enum PlayerWindowEvent {

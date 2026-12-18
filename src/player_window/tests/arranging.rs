@@ -12,7 +12,7 @@ use crate::player_window::focus::Toward;
 use crate::player_window::tests::open;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, wait_until};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// `window`'s blocks, in order.
 fn ids(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<EntityId> {

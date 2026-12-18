@@ -22,7 +22,7 @@ use crate::player_window::tests::open;
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
 use crate::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Every block's mixer in `window`, and the device each plays through: its
 /// own, or the speakers of the screen the window was sent to.

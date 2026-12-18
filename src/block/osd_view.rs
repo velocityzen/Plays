@@ -13,11 +13,10 @@ use super::block::Block;
 use super::block_view::BlockView;
 use super::osd::{Osd, Reel, ReelRow, Roll};
 use crate::app::updates::{self, Notice};
-use crate::ui;
-use crate::ui::components::{Button, ComponentSize, MenuRow, Panel, Sizable};
-use crate::ui::theme::motion::QUICK;
-use crate::ui::theme::player::REEL_FADED;
-use crate::ui::theme::{menu, panel};
+use ui::components::{Button, ComponentSize, MenuRow, Panel, Sizable};
+use ui::theme::motion::QUICK;
+use ui::theme::player::REEL_FADED;
+use ui::theme::{menu, panel};
 
 impl BlockView {
     /// The note showing, below the header and fading as it ends; none once

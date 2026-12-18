@@ -56,12 +56,12 @@ use crate::testing::{
     self, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
 use crate::time::Seconds;
-use crate::ui::theme::layout::{
+use ui::theme::layout::{
     AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, LOGO_SCALE, WINDOW_GAP, WINDOW_MIN_SIZE,
     WINDOW_SIZE,
 };
-use crate::ui::theme::motion::QUICK;
-use crate::ui::theme::{Theme, backdrop};
+use ui::theme::motion::QUICK;
+use ui::theme::{Theme, backdrop};
 
 /// The lines of text drawn in the element tagged `selector`.
 pub(super) fn drawn_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {

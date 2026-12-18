@@ -13,7 +13,7 @@ use updater::{Config, Install, Keys, NotInstalled, Staged, Updater, Url};
 
 use super::{Error, FIRST_CHECK, Found, Source};
 use crate::files::Folder;
-use crate::ui::sentence::capitalized;
+use ui::sentence::capitalized;
 
 /// What `resources/updates.json` says.
 #[derive(Deserialize)]

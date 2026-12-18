@@ -26,7 +26,7 @@ flowchart TB
         end
         pip["Picture in Picture<br/>src/pip, macOS"]
         screens["Screens<br/>src/screens"]
-        ui["Generic components<br/>src/ui"]
+        ui["Generic components<br/>crates/ui"]
     end
 
     subgraph media ["Media engine (src/media)"]
@@ -179,6 +179,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `skipped` | Tests skipped for what a machine lacks |
 | `test-timers` | The timers left in test files, counted so that none is added |
 | `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work |
+| `ui` | Generic components, the theme, the text field, Markdown, the window's frame, the debug gallery, and helpers that drive windows in tests |
 | `screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:
@@ -199,7 +200,6 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `screens/` | Screens; `blackout/`: covering the others |
 | `pip/` | Picture in Picture, macOS |
 | `telemetry/` | The telemetry window of the whole app's state, in debug builds |
-| `ui/` | Generic components, the theme, the window's frame |
 | `testing/` | Helpers for tests |
 
 ## Naming
@@ -208,7 +208,6 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   `<thing>.rs` (`Block`, `PlayerWindow`, `Palette`); what draws it is
   `<thing>_view.rs` (`BlockView`, `PlayerWindowView`, `PaletteView`), and
   each part a view draws is a `<part>_view.rs` of its own.
-- `src/ui` names no feature; `src/ui/tests/generic.rs` checks.
 - `src/audio` names no window. It asks the windows through
   `audio::Windows`, which the app sets. `src/audio/tests/windowless.rs`
   checks.

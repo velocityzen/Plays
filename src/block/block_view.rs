@@ -31,11 +31,10 @@ use crate::media::picture::PictureId;
 use crate::settings::{
     BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency,
 };
-use crate::ui;
-use crate::ui::components::Panel;
-use crate::ui::fade::{Fade, Fades};
-use crate::ui::theme::Theme;
-use crate::ui::theme::motion::LEVEL_FALLOFF;
+use ui::components::Panel;
+use ui::fade::{Fade, Fades};
+use ui::theme::Theme;
+use ui::theme::motion::LEVEL_FALLOFF;
 
 /// What a block's view tells its window. What its controls do, they run
 /// as commands (`send`).

@@ -24,7 +24,13 @@ mod telemetry;
 #[cfg(test)]
 mod testing;
 mod time;
-mod ui;
+
+#[cfg(test)]
+#[path = "tests/desktop_file.rs"]
+mod desktop_file;
+#[cfg(test)]
+#[path = "tests/gpui_shaders.rs"]
+mod gpui_shaders;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

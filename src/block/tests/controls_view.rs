@@ -3,9 +3,9 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 use super::{Control, PRIORITY, by_priority, clearance, fitting, height, row_width};
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, shows};
-use crate::ui::components::ComponentSize;
-use crate::ui::theme::controls::HEIGHT;
-use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
+use ui::components::ComponentSize;
+use ui::theme::controls::HEIGHT;
+use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
 
 #[test]
 fn subtitles_keep_clear_of_the_controls_only_while_they_show() {

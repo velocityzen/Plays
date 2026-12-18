@@ -9,8 +9,8 @@ use super::open;
 use crate::api::{self, Invocation};
 use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, find};
-use crate::ui::double_click;
-use crate::ui::theme::motion::MOUSE_IDLE;
+use ui::double_click;
+use ui::theme::motion::MOUSE_IDLE;
 
 /// How much the controls show: the opacity of the panel under the seek
 /// bar, none where it isn't drawn.

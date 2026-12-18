@@ -21,8 +21,8 @@ use crate::player_window::{PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{OverVideo, Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, click, hover, shows};
-use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
-use crate::ui::theme::motion::MOUSE_IDLE;
+use ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::theme::motion::MOUSE_IDLE;
 
 /// Run `command` as a deferred command does, outside any window's update.
 fn run(cx: &mut VisualTestContext, command: &str) -> Result<Value, Error> {

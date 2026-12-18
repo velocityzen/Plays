@@ -2,7 +2,7 @@ use gpui::{Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, po
 
 use super::shows_over_video;
 use crate::testing::{self, click, find, fixture, painted, shows};
-use crate::ui::theme::layout::{TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
+use ui::theme::layout::{TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
 
 const BUTTONS: [&str; 3] = ["minimize-window", "zoom-window", "close-window"];
 
@@ -154,4 +154,13 @@ fn showing_video_only_there_is_no_toolbar_nor_one_over_the_video_in_full_screen(
     assert!(!at_the_top(&mut cx), "nor in full screen");
     video_only(false, &mut cx);
     assert!(at_the_top(&mut cx), "back");
+}
+
+/// The toolbar ends in Settings' button. macOS has a menu bar instead,
+/// and draws the window's buttons itself.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn the_toolbar_leaves_the_windows_buttons_where_every_windows_are(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    testing::buttons_in_place(&mut cx, "settings", "minimize-window");
 }

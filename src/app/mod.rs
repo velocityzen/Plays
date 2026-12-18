@@ -44,8 +44,8 @@ use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_
 use crate::progress::{self, Progress};
 use crate::screens::{self, blackout};
 use crate::settings::Settings;
-use crate::ui::fade::Fades;
-use crate::ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
+use ui::fade::Fades;
+use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
 /// With `settings` from the app's folder: `opened` brings the URLs the
 /// system asks the app to open; `listener`, if it took the socket, the

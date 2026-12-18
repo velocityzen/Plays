@@ -21,9 +21,9 @@ use crate::testing::{
     self, A_MOMENT, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
 use crate::time::Seconds;
-use crate::ui::double_click;
-use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::theme::motion::MOUSE_IDLE;
+use ui::double_click;
+use ui::theme::layout::WINDOW_SIZE;
+use ui::theme::motion::MOUSE_IDLE;
 
 /// Parts of the header and of the controls.
 const BARS: [&str; 4] = ["block-title", "maximize", "seek", "volume"];

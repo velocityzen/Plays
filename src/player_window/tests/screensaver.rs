@@ -15,7 +15,7 @@ use crate::player_window::tests::open;
 use crate::settings::window::SettingsView;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, click, find, hover, press, shows};
-use crate::ui::theme::screensaver::{RETURN, SPEED};
+use ui::theme::screensaver::{RETURN, SPEED};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);

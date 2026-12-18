@@ -9,9 +9,9 @@ use super::{Pane, SettingsView};
 use crate::progress::{self, KEEP_DAYS};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
-use crate::ui::components::{Segmented, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::PLAYBACK_COLOR;
+use ui::components::{Segmented, Switch};
+use ui::theme::Theme;
+use ui::theme::settings::PLAYBACK_COLOR;
 
 pub(super) struct PlaybackPane;
 

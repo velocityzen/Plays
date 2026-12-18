@@ -11,7 +11,7 @@ pub use subtitles::{
 
 use crate::hotkeys::Hotkeys;
 use crate::media::picture::Tone;
-pub use crate::ui::theme::{PanelLook, ThemeMode};
+pub use ui::theme::{PanelLook, ThemeMode};
 
 pub mod fields;
 pub mod fonts;

@@ -23,13 +23,13 @@ use crate::media::decoder::MediaInfo;
 use crate::media::framing::Framing;
 use crate::media::hdr::ToneMapping;
 use crate::settings::{MusicMode, Rgb, Settings, Transparency, Visualizer};
-use crate::ui::components::{ComponentSize, Icon};
-use crate::ui::theme::panel;
-use crate::ui::theme::player::{
+use ui::components::{ComponentSize, Icon};
+use ui::theme::panel;
+use ui::theme::player::{
     CHECKER_GREYS, CHECKER_SQUARE, COVER_BACKGROUND_SCRIM, COVER_MIN_SIZE, ERROR_MAX_WIDTH,
     NO_COVER_ICON_SCALE, NO_COVER_SCALE, PIP_ICON,
 };
-use crate::ui::theme::{Theme, radius};
+use ui::theme::{Theme, radius};
 
 #[cfg(target_os = "macos")]
 #[path = "content_view+macos.rs"]

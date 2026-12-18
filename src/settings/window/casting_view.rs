@@ -16,10 +16,10 @@ use crate::media::output::DeviceInfo;
 use crate::player_window::all;
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
-use crate::ui::components::{Button, Switch};
-use crate::ui::sentence::capitalized;
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::CASTING_COLOR;
+use ui::components::{Button, Switch};
+use ui::sentence::capitalized;
+use ui::theme::Theme;
+use ui::theme::settings::CASTING_COLOR;
 
 pub(super) struct CastingPane;
 

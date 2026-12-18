@@ -18,7 +18,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::screens::{self, Screen};
 use crate::testing::{self, fixture, wait_until};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// What `invocation` hands back, run as a deferred command is.
 fn query(cx: &mut VisualTestContext, invocation: Invocation) -> Value {

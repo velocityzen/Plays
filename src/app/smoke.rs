@@ -35,10 +35,10 @@ use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Save, Settings};
 use crate::time::Seconds;
 #[cfg(target_os = "macos")]
-use crate::ui::theme::layout::PLAYER_TRAFFIC_LIGHTS;
-use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::theme::layout::PLAYER_TRAFFIC_LIGHTS;
+use ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 #[cfg(target_os = "macos")]
-use crate::ui::traffic_lights;
+use ui::traffic_lights;
 
 #[cfg(target_os = "macos")]
 #[path = "smoke+macos.rs"]

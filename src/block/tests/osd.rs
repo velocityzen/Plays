@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui;
 
 fn reel(count: usize, at: usize, ends: bool) -> Reel {
     let rows = (0..count)
@@ -67,7 +66,7 @@ fn opened(
 /// shows it, then goes too.
 #[gpui::test]
 fn a_note_goes_once_shown_as_long_as_it_lasts(cx: &mut gpui::TestAppContext) {
-    use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
+    use ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 
     let (window, mut cx) = crate::testing::start(cx);
     let block = opened(window, "clip.mp4", &mut cx);
@@ -99,7 +98,7 @@ fn a_note_goes_once_shown_as_long_as_it_lasts(cx: &mut gpui::TestAppContext) {
 /// its own. The block goes by the window's clock, which only the test moves.
 #[gpui::test]
 fn the_block_lets_a_note_go_as_it_draws_once_its_time_is_up(cx: &mut gpui::TestAppContext) {
-    use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
+    use ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 
     let (window, mut cx) = crate::testing::start(cx);
     let block = opened(window, "clip.mp4", &mut cx);

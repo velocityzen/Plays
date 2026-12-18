@@ -1,0 +1,55 @@
+[package]
+name = "ui"
+version = "0.1.0"
+edition = "2024"
+description = "Plays' generic presentation on gpui: components, the theme, the text field, Markdown, the window's frame and its buttons, and the debug gallery"
+license = "MIT"
+publish = false
+
+# `testing`: driving windows in other crates' `#[gpui::test]`s, as someone
+# at the screen would (`testing`), and the hooks those tests have the UI
+# go by: the executor's clock, and fades at once till a test sets them.
+[features]
+testing = ["gpui/test-support", "test-hooks/testing"]
+# Where the window's close button is, for the app's smoke runs to check.
+smoke = []
+
+[dependencies]
+gpui = { workspace = true }
+log = { workspace = true }
+# Markdown, as the About window's and updates' notes are written.
+pulldown-cmark = { version = "0.13", default-features = false }
+serde = { workspace = true }
+test-hooks = { workspace = true }
+# The text field's cursor steps over whole characters.
+unicode-segmentation = "1"
+url = { workspace = true }
+
+# The system's colors, the double-click speed, and the window's own
+# buttons, from AppKit.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSAnimation",
+    "NSAnimationContext",
+    "NSAppearance",
+    "NSButton",
+    "NSColor",
+    "NSColorSpace",
+    "NSControl",
+    "NSEvent",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+] }
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+hegeltest = { workspace = true }
+test-hooks = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

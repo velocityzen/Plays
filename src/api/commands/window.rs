@@ -17,7 +17,7 @@ use crate::palette::{self, Listing};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::{FloatOnTop, OverVideo, Panel, Save, Settings};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(

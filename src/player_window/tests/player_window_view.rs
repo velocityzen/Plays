@@ -1,16 +1,18 @@
 use std::time::Duration;
 
 use gpui::{
-    ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, WindowAppearance, point,
+    ExternalPaths, FileDropEvent, ResizeEdge, TestAppContext, Tiling, VisualTestContext,
+    WindowAppearance, point, px,
 };
 
 use super::super::tests::{in_front, next_frame, open, run_on_block, settle};
 use super::{TICK_OFTEN, Ticking};
-use crate::player_window::{PlayerWindow, PlayerWindowHandle};
+use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{Save, Settings};
 use crate::testing::{self, click, press, view_of, wait_until};
 use crate::time::Seconds;
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::frame::{CORNER, EDGE};
+use ui::theme::layout::WINDOW_SIZE;
 
 /// With nothing in it changing by itself, a window doesn't tick, however
 /// long it waits: empty, or with its block paused. A file opening or a
@@ -305,4 +307,77 @@ fn a_tests_window_view_counts_each_tick_and_move() {
     hooks.ticked();
     hooks.moved_window();
     assert_eq!((hooks.ticks, hooks.window_moves), (2, 1));
+}
+
+#[gpui::test]
+fn a_window_showing_video_only_keeps_its_margin_and_handles_but_draws_no_frame(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    testing::decorated(&mut cx, Tiling::default());
+    let inside = testing::find(&mut cx, "framed-window");
+    let drawn = |cx: &mut VisualTestContext| {
+        testing::draw(cx);
+        let outlines = cx
+            .update(|window, _| window.painted_borders())
+            .into_iter()
+            .filter(|(bounds, ..)| *bounds == inside)
+            .count();
+        let shadows = cx.update(|window, _| window.painted_shadows()).len();
+        let buttons = ["minimize-window", "zoom-window", "close-window"]
+            .into_iter()
+            .filter(|button| testing::shows(cx, button))
+            .count();
+        (outlines, shadows, buttons)
+    };
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    assert_ne!(drawn(&mut cx), (0, 0, 0), "framed");
+
+    video_only(true, &mut cx);
+    assert_eq!(drawn(&mut cx), (0, 0, 0), "nothing of it drawn");
+    assert_eq!(
+        testing::find(&mut cx, "framed-window"),
+        inside,
+        "in its margin still"
+    );
+    assert_eq!(
+        testing::handles_shown(&mut cx),
+        testing::HANDLES,
+        "which resizes it"
+    );
+
+    video_only(false, &mut cx);
+    assert_ne!(drawn(&mut cx), (0, 0, 0), "framed again");
+}
+
+#[gpui::test]
+fn a_handle_takes_the_press_from_the_empty_window_under_it(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    testing::decorated(&mut cx, Tiling::default());
+    let moves = |cx: &mut VisualTestContext| {
+        window
+            .view()
+            .read_with(cx, |view, _| view.window_moves())
+            .unwrap()
+    };
+    // Over the empty window's rounded corner, a drag resizes the window
+    // rather than moving it, as one from the empty window would.
+    let by = point(px(40.), px(40.));
+    testing::drag_from(&mut cx, point(EDGE + px(2.), EDGE + px(2.)), by);
+    cx.run_until_parked();
+    assert_eq!(cx.resized_from(), [ResizeEdge::TopLeft]);
+    assert_eq!(moves(&mut cx), 0);
+    // Past it, and below the toolbar where there's one, it moves.
+    let past = point(CORNER + px(8.), TOOLBAR_SPACE + CORNER + px(8.));
+    testing::drag_from(&mut cx, past, by);
+    cx.run_until_parked();
+    assert_eq!(moves(&mut cx), 1, "past the corner, it moves");
+    assert_eq!(cx.resized_from(), [ResizeEdge::TopLeft]);
 }

@@ -10,9 +10,9 @@ use crate::settings::fields::setting;
 use crate::settings::{
     JPEG_QUALITY_RANGE, ScreenshotFormat, ScreenshotHdr, ScreenshotSettings, Settings, fields,
 };
-use crate::ui::components::{Button, Segmented, Slider, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::SCREENSHOTS_COLOR;
+use ui::components::{Button, Segmented, Slider, Switch};
+use ui::theme::Theme;
+use ui::theme::settings::SCREENSHOTS_COLOR;
 
 pub(super) struct ScreenshotsPane;
 

@@ -23,7 +23,7 @@ use crate::media::tempo::{SPEEDS, speed_text};
 use crate::media::tracks;
 use crate::settings::fields::{self, Field};
 use crate::time::Seconds;
-use crate::ui::sentence::capitalized;
+use ui::sentence::capitalized;
 
 /// One of the things to pick for an argument.
 #[derive(Clone, Debug, PartialEq)]

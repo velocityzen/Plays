@@ -28,11 +28,11 @@ use crate::player_window::float_with_players;
 use crate::screens;
 use crate::settings::VideoFit;
 use crate::settings::fields::FITS;
-use crate::ui::APP_ID;
-use crate::ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
-use crate::ui::frame::{framed, title_bar};
-use crate::ui::theme::Theme;
-use crate::ui::theme::console::{FONT, REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::APP_ID;
+use ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
+use ui::frame::{framed, title_bar};
+use ui::theme::Theme;
+use ui::theme::console::{FONT, REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
 
 pub struct ConsoleWindowView {
     pub(super) block: WeakEntity<Block>,

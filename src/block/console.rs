@@ -15,7 +15,7 @@ use crate::media::player::PlaybackStats;
 use crate::media::raw::Developed;
 use crate::media::{Picture, tracks::TrackKind};
 use crate::time::Seconds;
-use crate::ui::theme::console::REFRESH;
+use ui::theme::console::REFRESH;
 
 /// A line of the console: what it is about, and what is known.
 pub(in crate::block) type Row = (&'static str, String);

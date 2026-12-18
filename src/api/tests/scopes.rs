@@ -19,7 +19,7 @@ use crate::media::tempo::MIN_SPEED;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// What each acts on, as its ids start, from the narrowest, and the end
 /// of its commands' titles.

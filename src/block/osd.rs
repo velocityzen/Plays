@@ -9,8 +9,7 @@ use gpui::{Context, SharedString};
 
 use super::Block;
 use crate::block::tracks::TrackChoice;
-use crate::ui;
-use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
+use ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 
 /// The note over a block on what a shortcut did.
 pub(in crate::block) enum Osd {

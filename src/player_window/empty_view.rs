@@ -19,9 +19,9 @@ use super::screensaver::{Screensaver, measure, note_home, note_room};
 use super::{CONTENT_GROUP, PlayerWindowView, toolbar_space};
 use crate::assets::LOGO;
 use crate::block::move_window_once_dragged;
-use crate::ui::components::Button;
-use crate::ui::theme::Theme;
-use crate::ui::theme::layout::{
+use ui::components::Button;
+use ui::theme::Theme;
+use ui::theme::layout::{
     EMPTY_GAP, EMPTY_WIDTH, LOGO_DROP_OPACITY, LOGO_MAX, LOGO_OPACITY, LOGO_SCALE,
 };
 

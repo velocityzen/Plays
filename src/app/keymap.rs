@@ -11,8 +11,8 @@ use crate::cast::pairing_view;
 use crate::hotkeys::Hotkeys;
 use crate::palette;
 use crate::settings::Settings;
-use crate::ui::components::name_sheet;
-use crate::ui::text_input;
+use ui::components::name_sheet;
+use ui::text_input;
 
 /// The shortcuts in the keymap, to tell when Settings change them.
 struct BoundHotkeys(Hotkeys);

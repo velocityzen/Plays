@@ -23,8 +23,7 @@ use crate::media::framing::Framing;
 use crate::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
 use crate::time::Seconds;
-use crate::ui;
-use crate::ui::theme::Theme;
+use ui::theme::Theme;
 
 /// The least the pump waits for the next frame, due or not.
 const PUMP_LEAST: Duration = Duration::from_millis(2);

@@ -8,9 +8,9 @@ use crate::settings::{Save, Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, checked, click, fixture, right_click, shows};
 use crate::time;
 use crate::time::Seconds;
-use crate::ui::components::ComponentSize;
-use crate::ui::theme::controls::SLIDER_KNOB;
-use crate::ui::theme::motion::MOUSE_IDLE;
+use ui::components::ComponentSize;
+use ui::theme::controls::SLIDER_KNOB;
+use ui::theme::motion::MOUSE_IDLE;
 
 /// A file `position` seconds in of one `duration` long, of a video at 25
 /// frames a second, playing at its speed at `now`.

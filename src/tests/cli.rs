@@ -21,7 +21,7 @@ use crate::api::socket::tests::{Talking, drive, serving, socket, talk};
 use crate::files::permissions_hold_here;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, fixture, wait_until};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 #[cfg(target_os = "macos")]
 #[path = "cli+macos.rs"]

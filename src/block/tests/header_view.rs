@@ -13,7 +13,7 @@ use crate::media::Source;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{ControlsVisibility, FileNames, Save, Settings};
 use crate::testing::{self, fixture};
-use crate::ui::theme::{Theme, backdrop};
+use ui::theme::{Theme, backdrop};
 
 #[gpui::test]
 fn each_button_says_what_it_does_and_its_keys(cx: &mut TestAppContext) {

@@ -399,7 +399,7 @@ impl Global for Looked {}
 /// Tell where each block that has opened is, to those who asked, at most
 /// once every `POSITION_EVERY`, and only once it has moved.
 fn positions(seen: &Seen, cx: &mut App) {
-    let now = crate::ui::now(cx);
+    let now = ui::now(cx);
     let events = cx.global_mut::<Events>();
     if !events.listening.iter().any(|listening| listening.positions) {
         events.told.clear();
@@ -433,7 +433,7 @@ pub fn positions_wanted(cx: &App) -> bool {
 /// The block `id` is at `position` as it ticks: told to those who asked,
 /// as `positions` tells it, once it has opened, as the last look saw.
 pub fn moved(id: Id, position: f64, cx: &mut App) {
-    let now = crate::ui::now(cx);
+    let now = ui::now(cx);
     let Some(events) = cx.try_global::<Events>() else {
         return;
     };

@@ -13,7 +13,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{FileNames, Save, Settings};
 use crate::testing::{self, click, fixture, hover, press, shows};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Run `invocation` as a deferred command does, outside any window's
 /// update, and what it hands back.

@@ -175,8 +175,10 @@ mod tests;
   with no deadline and no sleep. A wait for what never comes holds the
   test: the test runner names it after 60 seconds, and CI stops the run
   after 60 minutes.
-- `crate::testing` clicks, types and finds by debug selector;
-  `api::intercept` and `api::record` note the commands sent.
+- `ui::testing`, which `crate::testing` names again, clicks, types and
+  finds by debug selector. Its `set_up` sets up the UI alone, for
+  `crates/ui`'s tests. `api::intercept` and `api::record` note the
+  commands sent.
 - Run a command with `TestAppContext::update(cx, |cx| api::run(..))`, not
   `VisualTestContext::update`, which holds its window.
 

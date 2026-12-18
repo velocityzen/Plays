@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::api::registry::Spec;
 use crate::api::{Error, Source};
 use crate::settings::Settings;
-use crate::ui::sentence::capitalized;
+use ui::sentence::capitalized;
 
 /// Where the command line goes: on the PATH a terminal has to start with.
 const FOLDER: &str = "/usr/local/bin";
