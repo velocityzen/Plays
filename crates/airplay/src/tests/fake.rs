@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::*;
 use crate::audio::frames;
 use crate::rtp::{CHANNELS, FRAMES_PER_PACKET};
-use crate::{AudioStream, Sender};
+use crate::{AudioStream, Event, Sender};
 
 /// Ask for `GET /info` on a connection of its own, as one that isn't
 /// paired may.
@@ -124,4 +124,36 @@ fn going_away_wakes_every_thread_waiting_on_what_comes() {
     fake.go_away();
     fake.shared.waiting.wait_until(Vec::is_empty);
     stream.stop();
+}
+
+/// A session ended once the sender's on its event connection, before
+/// that's taken, ends as it's taken: the sender hears it went.
+#[test]
+fn a_session_ended_before_its_event_connection_is_taken_ends_as_it_is() {
+    let fake = FakeReceiver::start(Kind::Speaker);
+    fake.state().events_held = true;
+    let (stream, mut events) =
+        AudioStream::connect(&fake.device(), None, &Sender::new("Plays test")).unwrap();
+    fake.end_session();
+    fake.state().events_held = false;
+    assert_eq!(network::events::wait(&mut events), Some(Event::Gone));
+    stream.stop();
+}
+
+/// A session set up after one ended keeps its event connection: it says
+/// something on it, and the sender answers.
+#[test]
+fn a_session_set_up_after_one_ended_keeps_its_event_connection() {
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let sender = Sender::new("Plays test");
+    // Ended before it said anything, so what's answered is the next's.
+    fake.state().events_held = true;
+    let (first, mut events) = AudioStream::connect(&fake.device(), None, &sender).unwrap();
+    fake.end_session();
+    fake.state().events_held = false;
+    assert_eq!(network::events::wait(&mut events), Some(Event::Gone));
+    first.stop();
+    let (next, _events) = AudioStream::connect(&fake.device(), None, &sender).unwrap();
+    assert!(fake.wait_for(|state| state.event_reply == Some(200)));
+    next.stop();
 }

@@ -246,6 +246,9 @@ pub struct State {
     pub closed: usize,
     /// Whether the sender closed the event connection.
     pub events_closed: bool,
+    /// Whether the event connection, once the sender's on it, is held
+    /// untaken while it's set: as a receiver slow to take it.
+    pub events_held: bool,
     /// What it asks for by HTTP Digest: the code it shows, as
     /// `Kind::CodeTv`, or its password, as `Kind::PasswordTv`.
     digest: String,
@@ -301,6 +304,18 @@ impl Waits {
             }
         }
     }
+}
+
+/// The event connection, as the session it's for goes.
+#[derive(Default)]
+enum EventLink {
+    /// Not yet: no session set up, or the sender not on it.
+    #[default]
+    Waiting,
+    Open(TcpStream),
+    /// The session ended: one the sender's on after is closed as it's
+    /// taken.
+    Ended,
 }
 
 /// The event connection's writing half, from its side.
@@ -363,7 +378,7 @@ struct Shared {
     /// Its connections, to close when it goes away.
     streams: Mutex<Vec<TcpStream>>,
     /// The event connection, once the sender's on it.
-    events: Mutex<Option<TcpStream>>,
+    events: Mutex<EventLink>,
     /// What's said on it.
     outbox: Mutex<Option<Outbox>>,
     /// What its threads wait on, to be woken when it goes away.
@@ -476,6 +491,7 @@ impl FakeReceiver {
                 connections: 0,
                 closed: 0,
                 events_closed: false,
+                events_held: false,
                 digest: digest.to_owned(),
                 clock: None,
                 resends: None,
@@ -666,9 +682,12 @@ impl FakeReceiver {
         }
     }
 
-    /// End the session, as a receiver does by closing the event connection.
+    /// End the session, as a receiver does by closing the event
+    /// connection: now, or as it's taken, if the sender's on it already
+    /// and it's not taken yet.
     pub fn end_session(&self) {
-        if let Some(stream) = lock(&self.shared.events).take() {
+        let link = std::mem::replace(&mut *lock(&self.shared.events), EventLink::Ended);
+        if let EventLink::Open(stream) = link {
             let _ = stream.shutdown(Shutdown::Both);
         }
     }
@@ -1265,6 +1284,8 @@ fn talk_back(shared: &Arc<Shared>, keys: Option<Keys>) -> u16 {
     *lock(&shared.outbox) = Some(Outbox::default());
     let waits = Waits::Listener(at);
     shared.wait_on(waits);
+    // A session of its own, not yet ended.
+    *lock(&shared.events) = EventLink::Waiting;
     let shared = Arc::clone(shared);
     thread::spawn(move || {
         let taken = listener.accept();
@@ -1272,11 +1293,21 @@ fn talk_back(shared: &Arc<Shared>, keys: Option<Keys>) -> u16 {
         let Ok((stream, _)) = taken else {
             return;
         };
+        drop((shared.state).wait_until(|state| shared.gone() || !state.events_held));
         if shared.gone() {
             return;
         }
         shared.keep(&stream);
-        *lock(&shared.events) = stream.try_clone().ok();
+        {
+            let mut link = lock(&shared.events);
+            if matches!(*link, EventLink::Ended) {
+                let _ = stream.shutdown(Shutdown::Both);
+                return;
+            }
+            if let Ok(stream) = stream.try_clone() {
+                *link = EventLink::Open(stream);
+            }
+        }
         let Ok(writing) = stream.try_clone() else {
             return;
         };
