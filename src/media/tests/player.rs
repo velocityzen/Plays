@@ -904,8 +904,9 @@ fn played_faster_a_file_plays_out_and_its_sound_is_heard_to_its_end() {
 
 /// A player of `path`, a file no other test plays, playing into `mixer`,
 /// if any, at `speed`, its decode thread held as it's to say all of it is
-/// queued; and the gate it's held at. That's set while the thread is held
-/// once it knows the file, before it reads a packet.
+/// queued, and its search for the files beside its file done; and the
+/// gate it's held at. That's set while the thread is held once it knows
+/// the file, before it reads a packet.
 fn held_all_queued(path: &Path, mixer: Option<&Arc<Mixer>>, speed: f64) -> (Player, Arc<Gate>) {
     let known = Arc::new(Gate::default());
     (crate::media::decoder::HELD_KNOWN.lock().unwrap()).push((path.to_owned(), known.clone()));
@@ -917,7 +918,16 @@ fn held_all_queued(path: &Path, mixer: Option<&Arc<Mixer>>, speed: f64) -> (Play
     player.shared.hold_all_queued(held.clone());
     known.open();
     held.wait_reached(1);
+    searched(&player);
     (player, held)
+}
+
+/// Once the search of `player` for the files beside its file is done, or
+/// a test holds it: it goes on on a thread of its own, which on a busy
+/// machine can lag well behind, and what's due waits for it, as its
+/// decoder wakes to pick its subtitles without it.
+fn searched(player: &Player) {
+    crate::testing::until(|| player.shared.looked_for_files());
 }
 
 /// Play `player` on as `play_on` does, its sound heard as `mixer` mixes
@@ -2767,7 +2777,8 @@ const REST: Duration = Duration::from_millis(200);
 
 /// `fixture` open paused on a time of its own, its sound to `mixer`, its
 /// decoder resting after `REST`, the frames kept going after `pictures`,
-/// and shown at `time`: the frame shown.
+/// its search for the files beside it done, and shown at `time`: the
+/// frame shown.
 fn resting_at(fixture: &str, mixer: &Arc<Mixer>, pictures: Duration, time: f64) -> (Player, i64) {
     let path = crate::testing::fixture(fixture);
     let mut player = Player::open(
@@ -2777,6 +2788,7 @@ fn resting_at(fixture: &str, mixer: &Arc<Mixer>, pictures: Duration, time: f64) 
     );
     player.shared.rest_after(REST, pictures);
     shown_till_landed(&mut player);
+    searched(&player);
     player.seek(time);
     let at = *shown_till_landed(&mut player).last().unwrap();
     rested(&mut player);

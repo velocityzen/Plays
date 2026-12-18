@@ -248,6 +248,8 @@ fn a_share_that_never_answers_holds_up_neither_its_picture_nor_its_own_subtitles
     };
 
     let (mut player, time) = first_frame(&path, french, false);
+    // Its search, on a thread of its own, comes to the share.
+    shut[0].wait_reached(1);
     assert!(
         !player.subtitles_settled(),
         "picked before the file beside was waited for"
