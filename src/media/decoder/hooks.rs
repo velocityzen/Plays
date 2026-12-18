@@ -7,6 +7,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use decoders::decoding::Decoding;
+
 pub(super) use crate::hooks::{Count, Counting, Unhooked, changed};
 
 use super::demux::{Demuxer, Feed};
@@ -105,6 +107,9 @@ pub(super) trait Hooks {
 
     /// A picture was made apart.
     fn made_apart(&self) {}
+
+    /// A second video decoder started, `twin`, given nothing yet.
+    fn twin_starts(&self, _twin: &Decoding) {}
 
     /// The second decoder is to decode a packet, on `time`.
     fn twin_decoding(&self, _time: &Time) {}

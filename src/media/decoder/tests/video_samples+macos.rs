@@ -16,7 +16,7 @@ fn two_decoders_queue_frames_about_twice_as_often_as_one() {
         let (shared, time) = stepped_shared();
         shared.slow_decoding(each);
         let giving = Giving::default();
-        let at_work = || giving.at_work();
+        let at_work = || giving.at_work(&shared);
         let (twinned, steps) = stepping(&shared, &time, each, at_work, || {
             twinned_from(&stream, packets, speed, -100.0, &shared, &giving)
         });

@@ -1138,14 +1138,17 @@ impl VideoDecoder {
         let (parameters, setup) = (&self.parameters, self.setup);
         let twin = self.twin.get_or_insert_with(|| {
             let most = most_ahead(parameters);
-            twin::spawn(
+            let twin = twin::spawn(
                 parameters.clone(),
                 setup,
                 session.shared.clone(),
                 session.name,
                 most,
-            )
-            .ok_or(())
+            );
+            if let Some(twin) = &twin {
+                session.shared.hooks().twin_starts(twin);
+            }
+            twin.ok_or(())
         });
         match twin {
             Ok(twin) if twin.gone() => {

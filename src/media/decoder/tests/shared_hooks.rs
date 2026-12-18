@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+use decoders::decoding::{Decoding, Seen};
 use parking_lot::Mutex;
 
 use super::{Shared, VideoFrame};
@@ -96,6 +98,10 @@ struct Twinning {
     panics: bool,
     /// How many frames came out of it.
     decoded: usize,
+    /// What a test sees of the one started last, for the tests that step
+    /// the time as it decodes, on the GPU of a Mac.
+    #[cfg(target_os = "macos")]
+    seen: Option<Seen>,
 }
 
 /// How making a player's pictures goes.
@@ -250,6 +256,11 @@ impl Hooks for Hooked {
         self.twinning.lock().decoded += 1;
     }
 
+    #[cfg(target_os = "macos")]
+    fn twin_starts(&self, twin: &Decoding) {
+        self.twinning.lock().seen = Some(twin.seen());
+    }
+
     fn picking(&self, time: &Time) {
         let by = *self.picking.lock();
         self.take(time, by);
@@ -393,6 +404,13 @@ impl Shared {
     /// How many frames came out of its second decoder.
     pub fn decoded_twinned(&self) -> usize {
         self.hooks().twinning.lock().decoded
+    }
+
+    /// What a test sees of the second decoder started last, from when it
+    /// started, before it was given anything.
+    #[cfg(target_os = "macos")]
+    pub fn twin_seen(&self) -> Option<Seen> {
+        self.hooks().twinning.lock().seen.clone()
     }
 
     /// How many frames it queued following another player of the file.

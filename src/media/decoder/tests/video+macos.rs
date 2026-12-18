@@ -509,16 +509,18 @@ impl Giving {
     }
 
     /// How many threads are at work, of the decode thread and the second
-    /// decoder's: the one but while it waits for the other, which is
-    /// while it has work.
-    fn at_work(&self) -> usize {
+    /// decoder's of `shared`: the one but while it waits for the other,
+    /// which is while it has work. The second is seen from when it
+    /// starts: given its first packet, it can take the time it's slowed
+    /// by before the decode thread looks at it again.
+    fn at_work(&self, shared: &Shared) -> usize {
         let twin = self.twin.lock().clone();
         let waiting = *self.waiting.lock();
         let parked = match (&twin, waiting) {
             (Some(twin), Some(seen)) => twin.changes() == seen,
             _ => false,
         };
-        let twin_at_work = twin.is_some_and(|twin| twin.at_work());
+        let twin_at_work = shared.twin_seen().is_some_and(|twin| twin.at_work());
         usize::from(!parked) + usize::from(twin_at_work)
     }
 }
@@ -534,6 +536,42 @@ fn played_faster_than_real_time_every_other_run_decodes_on_a_second_decoder_its_
         assert_eq!(queued, (0..50).collect::<Vec<_>>(), "{clip}");
         assert_eq!(twinned, 25, "{clip}: one of its two runs");
     }
+}
+
+/// A test that steps the time once each thread at work waits out the
+/// delay it's slowed by sees a second decoder at work from when it's
+/// given its first packet. It can take its delay before the decode thread
+/// looks at it again, and the time would step on with the decode thread
+/// at work, past none of the decode thread's delay.
+#[test]
+fn a_second_decoder_is_at_work_from_its_first_packet() {
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+    if decoder.decoder.hardware().is_none() {
+        return;
+    }
+    let (shared, time) = stepped_shared();
+    let each = Duration::from_millis(20);
+    shared.slow_decoding(each);
+    running(&shared, 4.0, -10.0);
+    let session = session(&shared);
+    let giving = Giving::default();
+    let counted = || giving.at_work(&shared);
+    let (at_work, _) = stepping(&shared, &time, each, counted, || {
+        let mut queued = Vec::new();
+        for packet in &packets {
+            decoder.decode(packet, &session);
+            // The packet given to the second, before the decode thread
+            // looks at it.
+            if decoder.runs.back().is_some_and(|run| run.twin) {
+                return Some(giving.at_work(&shared));
+            }
+            decoder.pump(&session);
+            take_queued(&decoder, &shared, &mut queued);
+        }
+        None
+    });
+    assert_eq!(at_work, Some(2), "the decode thread and the second");
 }
 
 #[test]
