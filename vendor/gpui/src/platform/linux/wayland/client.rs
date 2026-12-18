@@ -169,12 +169,23 @@ pub struct InProgressOutput {
     scale: Option<i32>,
     position: Option<Point<DevicePixels>>,
     size: Option<Size<DevicePixels>>,
+    /// Plays: whether it's turned a quarter, its mode's width its height.
+    turned: bool,
 }
 
 impl InProgressOutput {
     fn complete(&self) -> Option<Output> {
         if let Some((position, size)) = self.position.zip(self.size) {
             let scale = self.scale.unwrap_or(1);
+            // Plays: as it's seen, turned.
+            let size = if self.turned {
+                Size {
+                    width: size.height,
+                    height: size.width,
+                }
+            } else {
+                size
+            };
             Some(Output {
                 name: self.name.clone(),
                 description: self.description.clone(),
@@ -1088,8 +1099,11 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             wl_output::Event::Scale { factor } => {
                 in_progress_output.scale = Some(factor);
             }
-            wl_output::Event::Geometry { x, y, .. } => {
-                in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)))
+            wl_output::Event::Geometry {
+                x, y, transform, ..
+            } => {
+                in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
+                in_progress_output.turned = turned(transform);
             }
             // Plays: the mode in use, not any the output can take.
             wl_output::Event::Mode {
@@ -1119,6 +1133,19 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             _ => {}
         }
     }
+}
+
+/// Plays: whether an output of `transform` is turned a quarter, flipped or
+/// not, so its mode's width is its height as it's seen. One the protocol
+/// doesn't know yet isn't.
+fn turned(transform: WEnum<wl_output::Transform>) -> bool {
+    use wl_output::Transform;
+    matches!(
+        transform,
+        WEnum::Value(
+            Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+        )
+    )
 }
 
 impl Dispatch<xdg_surface::XdgSurface, ObjectId> for WaylandClientStatePtr {
@@ -2236,3 +2263,8 @@ impl Dispatch<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1, ()>
         }
     }
 }
+
+// Plays
+#[cfg(test)]
+#[path = "tests/client.rs"]
+mod tests;
