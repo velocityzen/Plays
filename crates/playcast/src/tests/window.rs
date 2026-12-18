@@ -1,4 +1,6 @@
-use gpui::{Focusable, TestAppContext, WindowHandle};
+use gpui::{
+    Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point,
+};
 
 use super::*;
 use crate::testing::Scratch;
@@ -60,11 +62,24 @@ fn it_starts_as_kept(cx: &mut TestAppContext) {
         name: "Den".into(),
         sign_in: SignIn::Open,
         password: String::new(),
+        speed: Speed::Limited(4_000_000.0),
     };
     kept.write(&scratch.folder()).unwrap();
     let identity = kept::airplay_identity(&scratch.folder());
     let window = open(&scratch, cx);
     assert_eq!(read(window, cx, |view| view.settings().clone()), kept);
+    let set = read(window, cx, |view| view.network().get());
+    assert_eq!(set.speed, kept.speed);
+    assert!(!set.cut);
+    let slid = window
+        .update(cx, |view, _, cx| view.speed().read(cx).share())
+        .unwrap();
+    assert!((slid - kept.speed.share()).abs() < 1e-9, "{slid}");
+    // What it plays is fetched through the network it shows.
+    assert!(read(window, cx, |view| Arc::ptr_eq(
+        view.network(),
+        view.airplay().unwrap().network()
+    )));
     assert_eq!(id(window, cx), identity.id);
     let at = read(window, cx, |view| view.airplay().unwrap().address());
     assert!(at.ip().is_loopback(), "{at}");
@@ -192,4 +207,165 @@ fn a_sender_forgotten_is_gone_from_what_is_kept(cx: &mut TestAppContext) {
         .update(cx, |view, _, cx| view.forget("Plays", cx))
         .unwrap();
     assert!(kept::airplay_identity(&scratch.folder()).paired.is_empty());
+}
+
+/// Where the element `selector` is: across it at `share`, half way down.
+fn at(cx: &mut VisualTestContext, selector: &'static str, share: f32) -> gpui::Point<gpui::Pixels> {
+    let bounds = cx.debug_bounds(selector).expect(selector);
+    point(
+        bounds.origin.x + bounds.size.width * share,
+        bounds.origin.y + bounds.size.height / 2.,
+    )
+}
+
+/// The speed slid to is the network's as it slides, and kept once it's
+/// let go: it's the network's speed as it starts again.
+#[gpui::test]
+fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let speed = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, _| view.network().get().speed)
+            .unwrap()
+    };
+    assert_eq!(speed(cx), Speed::Unlimited);
+    let none = Modifiers::none();
+    let point = at(cx, "slider", 0.25);
+    cx.simulate_mouse_down(point, MouseButton::Left, none);
+    let Speed::Limited(pressed) = speed(cx) else {
+        panic!("limited once pressed")
+    };
+    assert!(
+        (Speed::Limited(pressed).share() - 0.25).abs() < 0.01,
+        "{pressed}"
+    );
+    let point = at(cx, "slider", 0.5);
+    cx.simulate_mouse_move(point, MouseButton::Left, none);
+    let slid = speed(cx);
+    assert!((slid.share() - 0.5).abs() < 0.01, "{slid:?}");
+    assert_eq!(
+        Settings::read(&scratch.folder()).speed,
+        Speed::Unlimited,
+        "not kept while it slides"
+    );
+    let point = at(cx, "slider", 0.5);
+    cx.simulate_mouse_up(point, MouseButton::Left, none);
+    assert_eq!(Settings::read(&scratch.folder()).speed, slid);
+    // Past its end, it's unlimited.
+    let point = at(cx, "slider", 0.9);
+    cx.simulate_mouse_down(point, MouseButton::Left, none);
+    let point = at(cx, "slider", 1.5);
+    cx.simulate_mouse_move(point, MouseButton::Left, none);
+    let point = at(cx, "slider", 1.5);
+    cx.simulate_mouse_up(point, MouseButton::Left, none);
+    assert_eq!(speed(cx), Speed::Unlimited);
+    assert_eq!(Settings::read(&scratch.folder()).speed, Speed::Unlimited);
+}
+
+/// The cut button cuts the network and connects it again; it starts
+/// connected, cut or not as it was left.
+#[gpui::test]
+fn the_cut_button_cuts_the_network_and_connects_it_again(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let cut = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, _| view.network().get().cut)
+            .unwrap()
+    };
+    assert!(!cut(cx));
+    let point = at(cx, "cut", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    assert!(cut(cx));
+    cx.run_until_parked();
+    let point = at(cx, "cut", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    assert!(!cut(cx));
+    cx.run_until_parked();
+    let point = at(cx, "cut", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    assert!(cut(cx));
+    // Picked as another device, it fetches through the same network.
+    window
+        .update(cx, |view, _, cx| view.pick_device(Device::AppleTv3, cx))
+        .unwrap();
+    assert!(
+        window
+            .update(cx, |view, _, _| Arc::ptr_eq(
+                view.network(),
+                view.airplay().unwrap().network()
+            ))
+            .unwrap()
+    );
+    assert!(cut(cx));
+    let again = open(&scratch, cx);
+    assert!(!read(again, cx, |view| view.network().get().cut));
+}
+
+/// What plays is said as it is: failed, loading, waiting for more,
+/// paused, playing, or at its end.
+#[test]
+fn what_plays_is_said_as_it_is() {
+    let now = Instant::now();
+    let url = url::Url::parse("http://192.0.2.1/video.m3u8").unwrap();
+    let set = crate::speed::Set {
+        speed: Speed::Unlimited,
+        cut: false,
+    };
+    let start = crate::loader::Start::Seconds(10.0);
+    let fresh = crate::loader::Loader::new(
+        crate::fetch::Client::default(),
+        url,
+        start,
+        1.0,
+        None,
+        set,
+        now,
+    )
+    .playback();
+    assert_eq!(state(&fresh, now), "Loading");
+    let mut playing = fresh.clone();
+    playing.duration = Some(60.0);
+    playing.playhead.waiting = false;
+    playing.loaded.add(0.0, 20.0);
+    assert_eq!(state(&playing, now), "Playing");
+    let mut paused = playing.clone();
+    paused.playhead.rate = 0.0;
+    assert_eq!(state(&paused, now), "Paused");
+    let mut waiting = playing.clone();
+    waiting.playhead.position = 20.0;
+    assert_eq!(state(&waiting, now), "Waiting for more");
+    let mut sought = playing.clone();
+    sought.playhead.position = 40.0;
+    assert_eq!(
+        state(&sought, now),
+        "Waiting for more",
+        "past what's loaded"
+    );
+    let mut running_out = playing.clone();
+    running_out.playhead.since = now - Duration::from_secs(10);
+    assert_eq!(
+        state(&running_out, now),
+        "Waiting for more",
+        "at 20 s by now"
+    );
+    let mut ended = playing.clone();
+    ended.loaded.add(20.0, 60.0);
+    ended.to_end = true;
+    ended.playhead.position = 60.0;
+    assert_eq!(state(&ended, now), "Ended");
+    let mut failed = playing;
+    failed.failed = Some(crate::loader::Failed {
+        name: "3.m4s".into(),
+        error: crate::fetch::Error::Status(404),
+    });
+    assert_eq!(state(&failed, now), "Failed");
+    assert_eq!(bytes(999), "999 B");
+    assert_eq!(bytes(1_500), "2 kB");
+    assert_eq!(bytes(2_500_000), "2.5 MB");
 }

@@ -5,8 +5,13 @@
 
 mod airplay;
 mod device;
+mod fetch;
+mod hls;
 mod kept;
+mod loader;
+mod player;
 mod session;
+mod speed;
 #[cfg(test)]
 mod testing;
 mod widgets;

@@ -5,9 +5,14 @@ use airplay::{
     Credentials, Error, Features, Pairing, PasswordPairing, PinPairing, PlaybackState, Record,
     Screen, Sender, VideoSession,
 };
+use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
 
 use super::*;
-use crate::testing::Scratch;
+use crate::fetch;
+use crate::loader::Ranges;
+use crate::speed::{Set, Speed};
+use crate::testing::{Answer, Scratch, Served};
 
 fn settings(device: Device, sign_in: SignIn) -> Settings {
     Settings {
@@ -28,8 +33,97 @@ fn start(
     let (nudge, _) = futures::channel::mpsc::unbounded();
     let session = Shown::new(Session::default(), nudge);
     let at = Ipv4Addr::LOCALHOST.into();
-    let airplay = AirPlay::start(settings, identity, at, folder, Arc::clone(&session)).unwrap();
+    let network = Arc::new(Network::new(Speed::Unlimited));
+    let airplay = AirPlay::start(
+        settings,
+        identity,
+        at,
+        folder,
+        Arc::clone(&session),
+        network,
+    )
+    .unwrap();
     (airplay, session)
+}
+
+/// It, open at loopback, acting as `device`, fetching through `network`;
+/// what it shows, and what's told as that changes.
+struct Playing {
+    airplay: AirPlay,
+    shown: Arc<Shown<Session>>,
+    changed: UnboundedReceiver<()>,
+}
+
+impl Playing {
+    fn start(device: Device, network: Arc<Network>) -> Self {
+        let (nudge, changed) = futures::channel::mpsc::unbounded();
+        let shown = Shown::new(Session::default(), nudge);
+        let settings = settings(device, SignIn::Open);
+        let at = Ipv4Addr::LOCALHOST.into();
+        let airplay = AirPlay::start(
+            &settings,
+            Identity::new(),
+            at,
+            None,
+            Arc::clone(&shown),
+            network,
+        )
+        .unwrap();
+        Self {
+            airplay,
+            shown,
+            changed,
+        }
+    }
+
+    /// What it shows once `done` says so of what plays, as it changes.
+    fn until(&mut self, done: impl Fn(&Playback) -> bool) -> Playback {
+        loop {
+            if let Some(playback) = self.shown.get().playback.filter(&done) {
+                return playback;
+            }
+            futures::executor::block_on(self.changed.next()).expect("still shown");
+        }
+    }
+}
+
+/// How long each segment of the streams served lasts.
+const SEGMENT: f64 = 2.0;
+
+/// A stream of `segments` segments, served at `video.m3u8`, each answered
+/// as `segment` says.
+fn stream(segments: usize, segment: &Answer) -> Served {
+    let served = Served::start();
+    let mut playlist = String::from(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:VOD\n\
+         #EXT-X-MAP:URI=\"init.mp4\"\n",
+    );
+    for at in 0..segments {
+        playlist.push_str(&format!("#EXTINF:{SEGMENT:.3},\n{at}.m4s\n"));
+        served.answer(&format!("{at}.m4s"), segment.clone());
+    }
+    playlist.push_str("#EXT-X-ENDLIST\n");
+    served.answer("video.m3u8", Answer::playlist(&playlist));
+    served.answer("init.mp4", Answer::media(1_000));
+    served
+}
+
+/// What a player shows, as a test makes it: of `duration` seconds, at
+/// `position` and `rate` from `now`, with what's `loaded`.
+fn playback(duration: f64, position: f64, rate: f64, loaded: (f64, f64), now: Instant) -> Playback {
+    let url = Url::parse("http://192.0.2.1/video.m3u8").unwrap();
+    let set = Set {
+        speed: Speed::Unlimited,
+        cut: false,
+    };
+    let start = loader::Start::Seconds(position);
+    let mut playback = Loader::new(Client::default(), url, start, rate, None, set, now).playback();
+    playback.duration = Some(duration);
+    playback.playhead.waiting = false;
+    let mut ranges = Ranges::default();
+    ranges.add(loaded.0, loaded.1);
+    playback.loaded = ranges;
+    playback
 }
 
 /// It as Plays finds it, from what it announces.
@@ -174,28 +268,214 @@ fn an_open_device_lets_any_sender_in() {
     }
 }
 
-/// A sender casts: it shows who, what and from where, and says it's
-/// loading, as it has no picture yet.
+/// A sender casts: it shows who, what and from where; it fetches it from
+/// where it was told, and says it plays it.
 #[test]
-fn a_sender_casts_and_it_waits_for_a_picture() {
+fn a_sender_casts_and_it_plays_what_it_fetches() {
+    let served = stream(10, &Answer::media(100_000));
     for device in [Device::AppleTv4k, Device::AppleTv3] {
-        let (airplay, shown) = start(&settings(device, SignIn::Open), Identity::new(), None);
-        let mut session = connect(&airplay, None).unwrap();
-        let sender = shown.get().sender.unwrap_or_default();
+        let mut playing = Playing::start(device, Arc::new(Network::new(Speed::Unlimited)));
+        let mut session = connect(&playing.airplay, None).unwrap();
+        let sender = playing.shown.get().sender.unwrap_or_default();
         assert!(sender.starts_with("Plays test"), "{device:?}: {sender}");
-        let url = "http://192.0.2.1:8080/stream/master.m3u8";
-        session.play(url, 12.0, Some(60.0), true).unwrap();
-        let told = shown.get();
-        let playing = told.playing().expect("told to play");
-        assert_eq!(playing.url, url, "{device:?}");
-        let position = match playing.position {
+        let url = served.url("video.m3u8");
+        session.play(url.as_str(), 12.0, Some(20.0), true).unwrap();
+        let told = playing.shown.get();
+        let item = told.playing().expect("told to play");
+        assert_eq!(item.url, url.as_str(), "{device:?}");
+        let position = match item.position {
             Start::Seconds(seconds) => seconds,
-            Start::Share(share) => share * 60.0,
+            Start::Share(share) => share * 20.0,
         };
         assert!((position - 12.0).abs() < 0.01, "{device:?}: {position}");
+        let played = playing.until(Playback::ready);
+        assert!(played.position(Instant::now()) >= 12.0, "{device:?}");
         let info = session.playback_info().unwrap();
-        assert_eq!(info.state, PlaybackState::Loading, "{device:?}");
+        assert_eq!(info.state, PlaybackState::Playing, "{device:?}");
+        assert_eq!(info.duration, Some(20.0), "{device:?}");
+        assert!(info.position >= 12.0, "{device:?}: {}", info.position);
+        let asked: Vec<_> = served.asked().into_iter().map(|(path, _)| path).collect();
+        assert!(asked.contains(&"/6.m4s".to_owned()), "from 12 s: {asked:?}");
+        assert!(
+            !asked.contains(&"/5.m4s".to_owned()),
+            "not before: {asked:?}"
+        );
         session.stop();
+        assert_eq!(playing.shown.get().playback, None, "{device:?}");
+    }
+}
+
+/// Paused, it says it's paused; at its end, that it ended.
+#[test]
+fn paused_it_says_so_and_at_its_end_that_it_ended() {
+    let served = stream(5, &Answer::media(10_000));
+    for device in [Device::AppleTv4k, Device::AppleTv3] {
+        let mut playing = Playing::start(device, Arc::new(Network::new(Speed::Unlimited)));
+        let mut session = connect(&playing.airplay, None).unwrap();
+        let url = served.url("video.m3u8");
+        session.play(url.as_str(), 0.0, Some(10.0), false).unwrap();
+        playing.until(|playback| playback.ready() && playback.playhead.rate == 0.0);
+        let info = session.playback_info().unwrap();
+        assert_eq!(info.state, PlaybackState::Paused, "{device:?}");
+        session.seek(10.0).unwrap();
+        playing.until(|playback| playback.to_end && playback.playhead.position == 10.0);
+        let info = session.playback_info().unwrap();
+        assert_eq!(info.state, PlaybackState::Ended, "{device:?}");
+        session.stop();
+    }
+}
+
+/// What can't be fetched fails it, as Plays reads it: in the domain and
+/// with the code of the same failure on Apple's platforms.
+#[test]
+fn what_is_not_there_fails_as_plays_reads_it() {
+    let served = stream(5, &Answer::status(404));
+    for device in [Device::AppleTv4k, Device::AppleTv3] {
+        let mut playing = Playing::start(device, Arc::new(Network::new(Speed::Unlimited)));
+        let mut session = connect(&playing.airplay, None).unwrap();
+        session
+            .play(served.url("video.m3u8").as_str(), 0.0, Some(10.0), true)
+            .unwrap();
+        playing.until(|playback| playback.failed.is_some());
+        let why = match session.playback_info() {
+            Err(Error::Unplayable(why)) => why,
+            other => panic!("{device:?}: {other:?}"),
+        };
+        assert_eq!(why, "NSURLErrorDomain -1100", "{device:?}");
+        session.stop();
+    }
+}
+
+/// On a cut network, nothing comes and it waits; connected again, it
+/// plays.
+#[test]
+fn on_a_cut_network_it_waits_till_it_is_connected_again() {
+    let served = stream(5, &Answer::media(10_000));
+    let network = Arc::new(Network::new(Speed::Unlimited));
+    network.set_cut(true);
+    let mut playing = Playing::start(Device::AppleTv4k, Arc::clone(&network));
+    let mut session = connect(&playing.airplay, None).unwrap();
+    session
+        .play(served.url("video.m3u8").as_str(), 0.0, Some(10.0), true)
+        .unwrap();
+    playing.until(|_| true);
+    let info = session.playback_info().unwrap();
+    assert_eq!(info.state, PlaybackState::Loading);
+    network.set_cut(false);
+    playing.until(Playback::ready);
+    let info = session.playback_info().unwrap();
+    assert_eq!(info.state, PlaybackState::Playing);
+    session.stop();
+}
+
+/// A player shows what it does while it's the last started: one that's
+/// replaced, or stopped, shows nothing more, and is told so.
+#[test]
+fn a_player_no_longer_the_last_shows_nothing() {
+    let (nudge, _) = futures::channel::mpsc::unbounded();
+    let session = Shown::new(Session::default(), nudge);
+    session.change(|session| session.players = 1);
+    let mut show = shows(Arc::clone(&session), 1);
+    let shown = playback(10.0, 0.0, 1.0, (0.0, 10.0), Instant::now());
+    assert!(show(shown.clone()));
+    assert_eq!(session.get().playback, Some(shown.clone()));
+    session.change(|session| {
+        session.players = 2;
+        session.playback = None;
+    });
+    assert!(!show(shown));
+    assert_eq!(session.get().playback, None);
+}
+
+/// What it says of what plays is what an Apple TV says: where it is, how
+/// long it lasts, what's loaded and what may be sought, whether it waits
+/// for more, and, at the end, paused there.
+#[test]
+fn it_says_what_plays_as_an_apple_tv_says_it() {
+    let now = Instant::now();
+    let mut said = Dictionary::new();
+    super::said(&mut said, &playback(60.0, 10.0, 1.0, (0.0, 40.0), now), now);
+    let real = |key: &str| said.get(key).and_then(Value::as_real);
+    let flag = |key: &str| said.get(key).and_then(Value::as_boolean);
+    assert_eq!(real("rate"), Some(1.0));
+    assert_eq!(real("position"), Some(10.0));
+    assert_eq!(real("duration"), Some(60.0));
+    assert_eq!(flag("readyToPlay"), Some(true));
+    assert_eq!(flag("playbackBufferEmpty"), Some(false));
+    assert_eq!(flag("playbackBufferFull"), Some(true), "30 s ahead");
+    assert_eq!(flag("playbackLikelyToKeepUp"), Some(true));
+    let ranges = |key: &str| {
+        let ranges = said.get(key).and_then(Value::as_array).cloned().unwrap();
+        ranges
+            .iter()
+            .map(|range| {
+                let range = range.as_dictionary().unwrap();
+                let at = |key: &str| range.get(key).and_then(Value::as_real).unwrap();
+                (at("start"), at("duration"))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ranges("loadedTimeRanges"), [(0.0, 40.0)]);
+    assert_eq!(ranges("seekableTimeRanges"), [(0.0, 60.0)]);
+    assert_eq!(said.get("error"), None);
+
+    let mut short = playback(60.0, 10.0, 1.0, (0.0, 12.0), now);
+    short.throughput = Some(1.0);
+    short.bitrate = Some(2.0);
+    let mut said = Dictionary::new();
+    super::said(&mut said, &short, now);
+    let flag = |key: &str| said.get(key).and_then(Value::as_boolean);
+    assert_eq!(flag("playbackBufferFull"), Some(false));
+    assert_eq!(
+        flag("playbackLikelyToKeepUp"),
+        Some(false),
+        "2 s ahead, slower"
+    );
+    assert_eq!(flag("playbackBufferEmpty"), Some(false));
+
+    let mut ended = playback(60.0, 60.0, 1.0, (0.0, 60.0), now);
+    ended.to_end = true;
+    let mut said = Dictionary::new();
+    super::said(&mut said, &ended, now);
+    assert_eq!(said.get("rate").and_then(Value::as_real), Some(0.0));
+    assert_eq!(said.get("position").and_then(Value::as_real), Some(60.0));
+}
+
+/// Each way a fetch fails is said with the code of the failure it is on
+/// Apple's platforms, and stops it being ready.
+#[test]
+fn a_failure_is_said_with_its_code() {
+    let now = Instant::now();
+    for (error, code) in [
+        (fetch::Error::Status(404), -1100),
+        (fetch::Error::Status(410), -1011),
+        (fetch::Error::Status(503), -1011),
+        (fetch::Error::Failed("refused".into()), -1004),
+        (fetch::Error::Unreadable("not a playlist".into()), -1017),
+    ] {
+        let mut failed = playback(60.0, 0.0, 1.0, (0.0, 10.0), now);
+        failed.failed = Some(Failed {
+            name: "3.m4s".into(),
+            error: error.clone(),
+        });
+        let mut said = Dictionary::new();
+        super::said(&mut said, &failed, now);
+        let error_said = said.get("error").and_then(Value::as_dictionary).unwrap();
+        let field = |key: &str| error_said.get(key).cloned();
+        assert_eq!(
+            field("domain"),
+            Some("NSURLErrorDomain".into()),
+            "{error:?}"
+        );
+        assert_eq!(
+            field("code").and_then(|code| code.as_signed_integer()),
+            Some(code),
+            "{error:?}"
+        );
+        assert_eq!(
+            said.get("readyToPlay").and_then(Value::as_boolean),
+            Some(false)
+        );
     }
 }
 

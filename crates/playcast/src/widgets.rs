@@ -1,10 +1,11 @@
-//! The window's few controls: a text field, a choice among a few, and a
-//! button, in the window's colors.
+//! The window's few controls: a text field, a choice among a few, a
+//! button and a slider, in the window's colors.
 
 use gpui::{
-    App, Context, Div, ElementId, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    App, Bounds, Context, DispatchPhase, Div, ElementId, EventEmitter, FocusHandle, Focusable,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, canvas, div, px, relative, rgb,
 };
 
 /// The window's colors.
@@ -138,6 +139,131 @@ impl Render for TextField {
             .text_color(color)
             .cursor_text()
             .child(format!("{shown}{caret}"))
+    }
+}
+
+/// A slider, from 0 at its left to 1 at its right: it's dragged, or
+/// pressed where it goes.
+pub struct Slider {
+    share: f64,
+    sliding: bool,
+}
+
+/// Where the slider is, as it slides; `done` once it's let go.
+pub struct Slid {
+    pub share: f64,
+    pub done: bool,
+}
+
+impl EventEmitter<Slid> for Slider {}
+
+impl Slider {
+    pub fn new(share: f64) -> Self {
+        Self {
+            share: share.clamp(0.0, 1.0),
+            sliding: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn share(&self) -> f64 {
+        self.share
+    }
+
+    fn slide(&mut self, share: f64, done: bool, cx: &mut Context<Self>) {
+        self.share = share;
+        self.sliding = !done;
+        cx.emit(Slid { share, done });
+        cx.notify();
+    }
+}
+
+/// The share of `bounds`' width that `at` is across it.
+fn share_at(bounds: Bounds<Pixels>, at: Point<Pixels>) -> f64 {
+    let width = f64::from(bounds.size.width);
+    if width <= 0.0 {
+        return 0.0;
+    }
+    (f64::from(at.x - bounds.origin.x) / width).clamp(0.0, 1.0)
+}
+
+impl Render for Slider {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        let share = self.share as f32;
+        // What's pressed in it slides it, and the mouse drags it while
+        // it's down, in it or not.
+        let listen = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            let pressed = this.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && bounds.contains(&event.position)
+                {
+                    let share = share_at(bounds, event.position);
+                    let _ = pressed.update(cx, |slider, cx| slider.slide(share, false, cx));
+                }
+            });
+            let dragged = this.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && event.pressed_button == Some(MouseButton::Left)
+                {
+                    let share = share_at(bounds, event.position);
+                    let _ = dragged.update(cx, |slider, cx| {
+                        if slider.sliding {
+                            slider.slide(share, false, cx);
+                        }
+                    });
+                }
+            });
+            let let_go = this.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                    let share = share_at(bounds, event.position);
+                    let _ = let_go.update(cx, |slider, cx| {
+                        if slider.sliding {
+                            slider.slide(share, true, cx);
+                        }
+                    });
+                }
+            });
+        };
+        div()
+            .id("slider")
+            .debug_selector(|| "slider".into())
+            .relative()
+            .w_full()
+            .h(px(18.))
+            .cursor_pointer()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(7.))
+                    .h(px(4.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(colors::border()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(7.))
+                    .h(px(4.))
+                    .w(relative(share))
+                    .rounded_full()
+                    .bg(colors::accent()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(relative(share))
+                    .ml(px(-7.))
+                    .size(px(14.))
+                    .rounded_full()
+                    .bg(colors::text()),
+            )
+            .child(canvas(|_, _, _| (), listen).absolute().size_full())
     }
 }
 

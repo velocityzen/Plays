@@ -11,6 +11,7 @@ use airplay::receiver::{Identity, Paired};
 use serde::{Deserialize, Serialize};
 
 use crate::device::{Device, SignIn};
+use crate::speed::Speed;
 
 /// The folder it keeps its files in.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,7 +35,7 @@ impl Folder {
 }
 
 /// What it acts as.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub device: Device,
@@ -43,6 +44,8 @@ pub struct Settings {
     pub sign_in: SignIn,
     /// Its password, when senders sign in with one.
     pub password: String,
+    /// How fast it fetches what it plays.
+    pub speed: Speed,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             name: "PlayCast".into(),
             sign_in: SignIn::Pin,
             password: String::new(),
+            speed: Speed::Unlimited,
         }
     }
 }

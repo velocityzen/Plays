@@ -1,8 +1,10 @@
-//! PlayCast's window: on the left what it acts as, who it is and what
-//! senders do; on the right the video, black till there's a picture.
+//! PlayCast's window: on the left what it acts as, who it is, what
+//! senders do, the network it fetches through and what it fetched; on the
+//! right the video, black till there's a picture.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -13,9 +15,19 @@ use gpui::{
 
 use crate::airplay::{AirPlay, paired_ids};
 use crate::device::{Device, SignIn};
+use crate::fetch::Fetched;
 use crate::kept::{self, Folder, Settings};
+use crate::loader::Playback;
 use crate::session::{Session, Shown};
-use crate::widgets::{TextField, Typed, button, choices, colors};
+use crate::speed::{Network, Speed, rate};
+use crate::widgets::{Slid, Slider, TextField, Typed, button, choices, colors};
+
+/// How often it draws again while something plays, so where it is moves
+/// on.
+const PLAYING_REDRAWN: Duration = Duration::from_millis(250);
+
+/// How many fetches it lists.
+const LISTED: usize = 12;
 
 /// Where it keeps its files, where it takes connections, and whether it's
 /// announced over mDNS: the user's folder, every address, and announced,
@@ -70,8 +82,12 @@ pub struct PlayCast {
     unannounced: Option<String>,
     name: Entity<TextField>,
     password: Entity<TextField>,
+    /// The network what plays is fetched through.
+    network: Arc<Network>,
+    speed: Entity<Slider>,
     nudge: mpsc::UnboundedSender<()>,
     _nudged: Task<()>,
+    _ticks: Task<()>,
 }
 
 impl PlayCast {
@@ -98,16 +114,37 @@ impl PlayCast {
             this.set_password(password, cx);
         })
         .detach();
+        let speed = cx.new(|_| Slider::new(settings.speed.share()));
+        cx.subscribe(&speed, |this, _, slid: &Slid, cx| {
+            this.set_speed(Speed::at(slid.share), slid.done, cx);
+        })
+        .detach();
+        let ticks = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PLAYING_REDRAWN).await;
+                let ticked = this.update(cx, |this, cx| {
+                    if this.plays() {
+                        cx.notify();
+                    }
+                });
+                if ticked.is_err() {
+                    break;
+                }
+            }
+        });
         let mut this = Self {
             session: Shown::new(Session::default(), nudge.clone()),
+            network: Arc::new(Network::new(settings.speed)),
             setup,
             settings,
             airplay: Err(String::new()),
             unannounced: None,
             name,
             password,
+            speed,
             nudge,
             _nudged: redraw,
+            _ticks: ticks,
         };
         this.start();
         this
@@ -123,6 +160,25 @@ impl PlayCast {
     #[cfg(test)]
     pub fn airplay(&self) -> Option<&AirPlay> {
         self.airplay.as_ref().ok()
+    }
+
+    /// The network what plays is fetched through.
+    #[cfg(test)]
+    pub fn network(&self) -> &Arc<Network> {
+        &self.network
+    }
+
+    #[cfg(test)]
+    pub fn speed(&self) -> &Entity<Slider> {
+        &self.speed
+    }
+
+    /// Whether something plays: where it is moves on.
+    fn plays(&self) -> bool {
+        let session = self.session.get();
+        session
+            .playback
+            .is_some_and(|playback| playback.playhead.rate != 0.0 && !playback.playhead.waiting)
     }
 
     /// Go on the network as the settings say, in place of how it was: who
@@ -142,6 +198,7 @@ impl PlayCast {
             self.setup.at,
             self.setup.folder.clone(),
             Arc::clone(&self.session),
+            Arc::clone(&self.network),
         )
         .map_err(|err| format!("could not listen: {err}"));
         self.announce();
@@ -217,6 +274,23 @@ impl PlayCast {
         {
             airplay.change_password(password);
         }
+        cx.notify();
+    }
+
+    /// Fetch at `speed` from now on; kept once it's `done` sliding.
+    pub fn set_speed(&mut self, speed: Speed, done: bool, cx: &mut Context<Self>) {
+        self.network.set_speed(speed);
+        self.settings.speed = speed;
+        if done {
+            self.keep();
+        }
+        cx.notify();
+    }
+
+    /// Cut the network, or connect it again: it's connected again as it
+    /// starts.
+    pub fn set_cut(&mut self, cut: bool, cx: &mut Context<Self>) {
+        self.network.set_cut(cut);
         cx.notify();
     }
 
@@ -334,14 +408,164 @@ impl PlayCast {
         section = section
             .child(row("Sender", session.sender.clone().unwrap_or_else(none)))
             .child(row("Connections", session.connections.to_string()));
-        match session.playing() {
-            Some(item) => section
-                .child(row("URL", item.url.clone()))
-                .child(row("Rate", format!("{}", session.rate)))
-                .child(row("Position", position(item.position)))
-                .child(row("Picture", "Waiting: nothing is fetched yet".to_owned())),
-            None => section.child(row("URL", none())),
+        let Some(item) = session.playing() else {
+            return section.child(row("URL", none()));
+        };
+        section = section
+            .child(row("URL", item.url.clone()))
+            .child(row("Rate", format!("{}", session.rate)));
+        match &session.playback {
+            Some(playback) => played(section, playback, Instant::now()),
+            None => section
+                .child(row("Told", position(item.position)))
+                .child(row("State", "Loading".to_owned())),
         }
+    }
+
+    fn network_section(&self, cx: &mut Context<Self>) -> Div {
+        let set = self.network.get();
+        let cut = set.cut;
+        let speed = match set.cut {
+            true => format!("Cut ({})", set.speed.name()),
+            false => set.speed.name(),
+        };
+        let measured = self
+            .session
+            .get()
+            .playback
+            .and_then(|playback| playback.throughput)
+            .filter(|throughput| throughput.is_finite())
+            .map_or_else(|| "None".to_owned(), rate);
+        section("Network")
+            .child(row("Speed", speed))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(self.speed.clone()))
+                    .child(
+                        button("cut", if cut { "Connect" } else { "Cut" })
+                            .debug_selector(|| "cut".into())
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_cut(!cut, cx))),
+                    ),
+            )
+            .child(row("Throughput", measured))
+    }
+
+    fn fetches_section(&self) -> Div {
+        let session = self.session.get();
+        let section = section("Fetched");
+        let Some(playback) = session.playback else {
+            return section.child(div().text_color(colors::muted()).child("None"));
+        };
+        let fetching = playback.fetching.as_ref().map(|(name, bytes)| {
+            line(
+                format!("{name}…"),
+                String::new(),
+                self::bytes(*bytes),
+                String::new(),
+                String::new(),
+            )
+        });
+        section.children(fetching).children(
+            playback
+                .fetches
+                .iter()
+                .take(LISTED)
+                .map(|fetched| fetch_line(fetched, &playback)),
+        )
+    }
+}
+
+/// What `playback` does at `now`, as it's said.
+fn state(playback: &Playback, now: Instant) -> &'static str {
+    match () {
+        () if playback.failed.is_some() => "Failed",
+        () if playback.loaded.all().is_empty() => "Loading",
+        () if !playback.ready() || playback.empty(now) => "Waiting for more",
+        () if playback.playhead.rate == 0.0 => "Paused",
+        () if playback
+            .duration
+            .is_some_and(|duration| playback.position(now) >= duration) =>
+        {
+            "Ended"
+        }
+        () => "Playing",
+    }
+}
+
+/// What `playback` does at `now`, under `section`.
+fn played(section: Div, playback: &Playback, now: Instant) -> Div {
+    let state = state(playback, now);
+    let at = playback.position(now);
+    let length = playback
+        .duration
+        .map_or_else(|| "?".to_owned(), |duration| format!("{duration:.1} s"));
+    let mut section = section
+        .child(row("State", state.to_owned()))
+        .child(row("Position", format!("{at:.1} of {length}")))
+        .child(row("Ahead", format!("{:.1} s", playback.ahead(now))));
+    if let Some(version) = playback.version.and_then(|at| playback.versions.get(at)) {
+        let mut said = rate(version.bandwidth as f64);
+        if let Some((width, height)) = version.resolution {
+            said = format!("{width}×{height}, {said}");
+        }
+        section = section.child(row("Version", said));
+    } else if let Some(bitrate) = playback.bitrate {
+        section = section.child(row("Bitrate", rate(bitrate)));
+    }
+    match &playback.failed {
+        Some(failed) => section.child(warning(failed.to_string())),
+        None => section,
+    }
+}
+
+/// A fetch, as it's listed: what, of which version, how much, how long
+/// and how fast; or why it failed.
+fn fetch_line(fetched: &Fetched, playback: &Playback) -> Div {
+    let version = fetched
+        .version
+        .and_then(|at| playback.versions.get(at))
+        .map(|version| rate(version.bandwidth as f64))
+        .unwrap_or_default();
+    let took = format!("{:.2} s", fetched.took.as_secs_f64());
+    let speed = match &fetched.failed {
+        Some(why) => why.clone(),
+        None => fetched.throughput().map(rate).unwrap_or_default(),
+    };
+    let line = line(
+        fetched.name.clone(),
+        version,
+        bytes(fetched.bytes),
+        took,
+        speed,
+    );
+    match fetched.failed {
+        Some(_) => line.text_color(colors::warning()),
+        None => line,
+    }
+}
+
+fn line(name: String, version: String, size: String, took: String, speed: String) -> Div {
+    let cell = |width: f32, text: String| div().w(px(width)).flex_none().child(text);
+    div()
+        .flex()
+        .gap_1()
+        .text_xs()
+        .child(div().flex_1().min_w_0().overflow_hidden().child(name))
+        .child(cell(64., version))
+        .child(cell(60., size))
+        .child(cell(44., took))
+        .child(cell(80., speed))
+}
+
+/// `bytes`, in the unit that says it best.
+fn bytes(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => format!("{:.0} kB", bytes as f64 / 1e3),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
     }
 }
 
@@ -361,7 +585,9 @@ impl Render for PlayCast {
             .child(self.device_section(cx))
             .child(self.identity_section())
             .child(self.paired_section(cx))
-            .child(self.session_section());
+            .child(self.session_section())
+            .child(self.network_section(cx))
+            .child(self.fetches_section());
         div()
             .size_full()
             .flex()

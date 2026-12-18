@@ -1,4 +1,5 @@
 use super::*;
+use crate::speed::Speed;
 use crate::testing::Scratch;
 
 fn paired(id: &str, byte: u8) -> Paired {
@@ -17,9 +18,16 @@ fn settings_are_kept_and_read_back() {
         name: "Bedroom".into(),
         sign_in: SignIn::Password,
         password: "hunter2".into(),
+        speed: Speed::Limited(2_500_000.0),
     };
     settings.write(&folder).unwrap();
     assert_eq!(Settings::read(&folder), settings);
+    let unlimited = Settings {
+        speed: Speed::Unlimited,
+        ..settings
+    };
+    unlimited.write(&folder).unwrap();
+    assert_eq!(Settings::read(&folder), unlimited);
 }
 
 #[test]

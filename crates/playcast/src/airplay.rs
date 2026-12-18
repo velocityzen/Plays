@@ -1,23 +1,31 @@
 //! PlayCast as an AirPlay device: the receiver, announced over mDNS as the
 //! device picked, telling the window what senders do, and keeping who
-//! paired with it.
+//! paired with it. What it's told to play, a player fetches, and it says
+//! what that does as an Apple TV says it.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use airplay::receiver::{
     Config, Heard, Identity, Owner, Paired, Received, Receiver, Start, Told, queue_info,
 };
 use network::clock::Clock;
+use network::lock;
 use network::mdns::Announced;
 #[cfg(test)]
 use network::mdns::Service;
-use plist::Dictionary;
+use plist::{Dictionary, Value};
+use url::Url;
 
 use crate::device::{Device, SignIn};
+use crate::fetch::{Client, Error};
 use crate::kept::{self, Folder, Settings};
+use crate::loader::{self, AHEAD, Failed, Loader, Playback};
+use crate::player::Player;
 use crate::session::{Session, Shown};
+use crate::speed::Network;
 
 /// An AirPlay device, on the network till it's dropped.
 pub struct AirPlay {
@@ -29,13 +37,15 @@ pub struct AirPlay {
 impl AirPlay {
     /// Act as `settings` says, taking connections at `at`, as `identity`,
     /// which is kept in `folder` as senders pair. What senders do goes to
-    /// `session`. Not announced till `announce`.
+    /// `session`, and what it plays is fetched through `network`. Not
+    /// announced till `announce`.
     pub fn start(
         settings: &Settings,
         identity: Identity,
         at: IpAddr,
         folder: Option<Folder>,
         session: Arc<Shown<Session>>,
+        network: Arc<Network>,
     ) -> io::Result<Self> {
         let device = settings.device;
         let sign_in = settings.sign_in;
@@ -49,6 +59,10 @@ impl AirPlay {
             folder,
             identity: Mutex::new(identity.clone()),
             session,
+            network,
+            clock: Clock::system(),
+            client: Client::default(),
+            player: Mutex::default(),
         });
         let config = Config {
             kind: device.receiver(sign_in),
@@ -105,6 +119,12 @@ impl AirPlay {
     pub fn change_password(&self, password: &str) {
         self.receiver.change_password(password);
     }
+
+    /// The network what it plays is fetched through.
+    #[cfg(test)]
+    pub fn network(&self) -> &Arc<Network> {
+        &self.owner.network
+    }
 }
 
 impl Drop for AirPlay {
@@ -112,16 +132,22 @@ impl Drop for AirPlay {
         // Off mDNS first, so no sender finds it gone.
         self.announced = None;
         self.receiver.stop();
+        self.owner.stop();
     }
 }
 
 /// The device as the receiver's owner: what it heard goes to the session,
-/// and who paired is kept.
+/// who paired is kept, and what plays is played.
 struct Emulated {
     device: Device,
     folder: Option<Folder>,
     identity: Mutex<Identity>,
     session: Arc<Shown<Session>>,
+    network: Arc<Network>,
+    clock: Clock,
+    client: Client,
+    /// What plays: the sender's id for it and its URL, and its player.
+    player: Mutex<Option<(Option<String>, String, Player)>>,
 }
 
 impl Emulated {
@@ -146,22 +172,181 @@ impl Emulated {
         }
     }
 
-    /// What it says it does with what plays: nothing ready yet, as no
-    /// picture comes till it fetches one.
+    /// What it's told, done: what plays is played, at the rate and from
+    /// where it's told.
+    fn act(&self, told: &Told) {
+        let session = self.session.get();
+        let playing = session
+            .playing()
+            .map(|item| (item.uuid.clone(), item.url.clone()));
+        let mut player = lock(&self.player);
+        let same = match (&*player, &playing) {
+            (Some((uuid, url, _)), Some(playing)) => (uuid, url) == (&playing.0, &playing.1),
+            (None, None) => true,
+            _ => false,
+        };
+        match told {
+            Told::Play { .. } => {}
+            Told::Rate(rate) => {
+                if let Some((_, _, player)) = &*player {
+                    player.set_rate(*rate);
+                }
+                return;
+            }
+            Told::Seek { to, .. } if same => {
+                if let Some((_, _, player)) = &*player {
+                    player.seek(*to);
+                }
+                return;
+            }
+            _ if same => return,
+            _ => {}
+        }
+        *player = None;
+        let Some(item) = session.playing() else {
+            drop(player);
+            self.stop();
+            return;
+        };
+        let players = self.session.change(|session| {
+            session.players += 1;
+            session.playback = None;
+            session.players
+        });
+        let Ok(url) = Url::parse(&item.url) else {
+            log::warn!("told to play what's not a URL: {}", item.url);
+            return;
+        };
+        let start = match item.position {
+            Start::Seconds(seconds) => loader::Start::Seconds(seconds),
+            Start::Share(share) => loader::Start::Share(share),
+        };
+        let now = self.clock.now();
+        let set = self.network.get();
+        let loader = Loader::new(
+            self.client.clone(),
+            url,
+            start,
+            session.rate,
+            None,
+            set,
+            now,
+        );
+        let show = shows(Arc::clone(&self.session), players);
+        let started = Player::start(loader, &self.network, self.clock.clone(), show);
+        *player = Some((item.uuid.clone(), item.url.clone(), started));
+    }
+
+    /// Play nothing.
+    fn stop(&self) {
+        *lock(&self.player) = None;
+        self.session.change(|session| {
+            session.players += 1;
+            session.playback = None;
+        });
+    }
+
+    /// What it says it does with what plays, as `/playback-info` says it:
+    /// nothing at all with nothing to play.
     fn playback(&self) -> Dictionary {
         let session = self.session.get();
         let Some(item) = session.playing() else {
             return Dictionary::new();
         };
         let mut playback = Dictionary::new();
-        playback.insert("readyToPlay".into(), false.into());
-        playback.insert("playbackBufferEmpty".into(), true.into());
-        playback.insert("rate".into(), session.rate.into());
-        if let Start::Seconds(position) = item.position {
-            playback.insert("position".into(), position.into());
+        match &session.playback {
+            Some(played) => said(&mut playback, played, self.clock.now()),
+            None => {
+                playback.insert("rate".into(), session.rate.into());
+                playback.insert("readyToPlay".into(), false.into());
+                playback.insert("playbackBufferEmpty".into(), true.into());
+                if let Start::Seconds(position) = item.position {
+                    playback.insert("position".into(), position.into());
+                }
+            }
         }
         playback
     }
+}
+
+/// What player `players` shows of what it plays, in `session`: what it
+/// does, while it's the last player started.
+fn shows(session: Arc<Shown<Session>>, players: u64) -> impl FnMut(Playback) -> bool {
+    move |playback| {
+        session.change(|session| {
+            let still = session.players == players;
+            if still {
+                session.playback = Some(playback);
+            }
+            still
+        })
+    }
+}
+
+/// What `/playback-info` says of what's `played`, at `now`: where it is,
+/// what's loaded, whether it waits for more, and why it failed. At its
+/// end, it's paused there.
+fn said(playback: &mut Dictionary, played: &Playback, now: Instant) {
+    let mut put = |key: &str, value: Value| {
+        playback.insert(key.into(), value);
+    };
+    let position = played.position(now);
+    let ended = played
+        .duration
+        .is_some_and(|duration| played.to_end && position >= duration);
+    let rate = if ended { 0.0 } else { played.playhead.rate };
+    put("rate", rate.into());
+    put("position", position.into());
+    if let Some(duration) = played.duration {
+        put("duration", duration.into());
+        put("seekableTimeRanges", ranges(&[(0.0, duration)]));
+    }
+    put(
+        "readyToPlay",
+        (played.ready() && played.failed.is_none()).into(),
+    );
+    put("playbackBufferEmpty", played.empty(now).into());
+    let full = played.to_end || played.ahead(now) >= AHEAD;
+    put("playbackBufferFull", full.into());
+    put(
+        "playbackLikelyToKeepUp",
+        played.likely_to_keep_up(now).into(),
+    );
+    put("loadedTimeRanges", ranges(played.loaded.all()));
+    if let Some(failed) = &played.failed {
+        put("error", error(failed));
+    }
+}
+
+/// Time ranges, as an Apple TV says them: where each starts, and how long.
+fn ranges(ranges: &[(f64, f64)]) -> Value {
+    let said = ranges.iter().map(|&(start, end)| {
+        let mut range = Dictionary::new();
+        range.insert("start".into(), start.into());
+        range.insert("duration".into(), (end - start).into());
+        Value::Dictionary(range)
+    });
+    Value::Array(said.collect())
+}
+
+/// A failed fetch, as the player's error says it: its domain and code are
+/// those of what failed the same way on Apple's platforms.
+fn error(failed: &Failed) -> Value {
+    let code: i64 = match failed.error {
+        // NSURLErrorFileDoesNotExist.
+        Error::Status(404) => -1100,
+        // NSURLErrorBadServerResponse.
+        Error::Status(_) => -1011,
+        // NSURLErrorCannotConnectToHost.
+        Error::Failed(_) => -1004,
+        // NSURLErrorCannotParseResponse.
+        Error::Unreadable(_) => -1017,
+    };
+    let mut error = Dictionary::new();
+    error.insert("domain".into(), "NSURLErrorDomain".into());
+    error.insert("code".into(), code.into());
+    error.insert("localizedDescription".into(), failed.to_string().into());
+    Value::Dictionary(error)
 }
 
 impl Owner for Emulated {
@@ -181,6 +366,9 @@ impl Owner for Emulated {
         if is_shown(&heard) {
             self.session.change(|session| session.heard(&heard));
         }
+        if let Heard::Told(told) = &heard {
+            self.act(told);
+        }
     }
 
     fn playback_info(&self) -> Result<Dictionary, u16> {
@@ -193,7 +381,7 @@ impl Owner for Emulated {
                 let playback = self.playback();
                 let session = self.session.get();
                 let item = session.playing().and_then(|item| item.uuid.as_deref());
-                Some(queue_info(item, &playback, false, false))
+                Some(queue_info(item, &playback, true, session.rated))
             }
             told => {
                 self.heard(Heard::Told(told));

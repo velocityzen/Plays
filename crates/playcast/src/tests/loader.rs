@@ -1,0 +1,928 @@
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::speed::Speed;
+use crate::testing::{Answer, Served};
+
+/// How long each segment of the streams served lasts, and how many there
+/// are.
+const SEGMENT: f64 = 2.0;
+const SEGMENTS: usize = 120;
+
+/// The versions served, by their bandwidth, as the stream server lists
+/// them: the cast's own, the heaviest, first, at `video.m3u8`, then
+/// lighter ones under their numbers.
+const VERSIONS: [(u64, &str); 3] = [(6_000_000, ""), (2_500_000, "1/"), (1_000_000, "2/")];
+
+/// A stream served as the stream server serves one: its master playlist,
+/// each version's media playlist of fMP4 segments as big as its bandwidth
+/// says, its init segment, and its subtitles' playlist and cues.
+fn stream() -> Served {
+    let served = Served::start();
+    let mut master = String::from(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+         #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"en\",\
+         DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subs.m3u8\"\n",
+    );
+    for (bandwidth, folder) in VERSIONS {
+        master.push_str(&format!(
+            "#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},CODECS=\"avc1.640028,mp4a.40.2\",\
+             RESOLUTION=1920x1080,FRAME-RATE=24.000,SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n\
+             {folder}video.m3u8\n"
+        ));
+        let playlist = media_playlist(Some("init.mp4"), "m4s");
+        served.answer(&format!("{folder}video.m3u8"), Answer::playlist(&playlist));
+        served.answer(&format!("{folder}init.mp4"), Answer::media(1_000));
+        let segment_of = Answer::media((bandwidth as f64 * SEGMENT / 8.0) as usize);
+        for segment in 0..SEGMENTS {
+            served.answer(&format!("{folder}{segment}.m4s"), segment_of.clone());
+        }
+    }
+    served.answer("master.m3u8", Answer::playlist(&master));
+    let mut subtitles = media_playlist(None, "vtt");
+    subtitles = subtitles.replace("\n0.vtt", "\ns0.vtt");
+    for segment in 1..SEGMENTS {
+        subtitles = subtitles.replace(&format!("\n{segment}.vtt"), &format!("\ns{segment}.vtt"));
+    }
+    served.answer("subs.m3u8", Answer::playlist(&subtitles));
+    for segment in 0..SEGMENTS {
+        served.answer(&format!("s{segment}.vtt"), Answer::playlist("WEBVTT\n"));
+    }
+    served
+}
+
+/// A VOD playlist of `SEGMENTS` segments, named by their number and
+/// `extension`, after `init` if it's given.
+fn media_playlist(init: Option<&str>, extension: &str) -> String {
+    let mut playlist = String::from(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
+         #EXT-X-PLAYLIST-TYPE:VOD\n",
+    );
+    if let Some(init) = init {
+        playlist.push_str(&format!(
+            "#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"{init}\"\n"
+        ));
+    }
+    for segment in 0..SEGMENTS {
+        playlist.push_str(&format!("#EXTINF:{SEGMENT:.3},\n{segment}.{extension}\n"));
+    }
+    playlist.push_str("#EXT-X-ENDLIST\n");
+    playlist
+}
+
+/// A loader of `path` on `served`, played from `start` at `rate` through
+/// a network of `speed`, turned at a time of the test's own.
+struct Run {
+    loader: Loader,
+    now: Instant,
+}
+
+impl Run {
+    fn new(served: &Served, path: &str, start: Start, rate: f64, speed: Speed) -> Self {
+        Self::told(served, path, start, rate, None, speed)
+    }
+
+    /// As `new`, told how long it lasts.
+    fn told(
+        served: &Served,
+        path: &str,
+        start: Start,
+        rate: f64,
+        duration: Option<f64>,
+        speed: Speed,
+    ) -> Self {
+        let now = Instant::now();
+        let set = Set { speed, cut: false };
+        let loader = Loader::new(
+            Client::default(),
+            served.url(path),
+            start,
+            rate,
+            duration,
+            set,
+            now,
+        );
+        Self { loader, now }
+    }
+
+    /// Take its turns for `seconds` of its time.
+    fn go(&mut self, seconds: f64) {
+        let until = self.now + Duration::from_secs_f64(seconds);
+        for _ in 0..1_000_000 {
+            match self.loader.turn(self.now) {
+                Next::Now => {}
+                Next::At(at) if at <= until => self.now = self.now.max(at),
+                Next::At(_) | Next::Told => {
+                    self.now = until;
+                    return;
+                }
+            }
+        }
+        panic!("it took a million turns in {seconds} s");
+    }
+
+    /// Take its turns till `done` holds of what it does, for 10 minutes of
+    /// its time at most: how long it took.
+    fn until(&mut self, mut done: impl FnMut(&Playback, Instant) -> bool) -> f64 {
+        let from = self.now;
+        for _ in 0..1_000_000 {
+            if done(&self.loader.playback(), self.now) {
+                return (self.now - from).as_secs_f64();
+            }
+            match self.loader.turn(self.now) {
+                Next::Now => {}
+                Next::At(at) if at <= from + Duration::from_secs(600) => {
+                    self.now = self.now.max(at)
+                }
+                next => panic!(
+                    "not done in 10 minutes, at {next:?}: {:?}",
+                    self.loader.playback()
+                ),
+            }
+        }
+        panic!("it took a million turns: {:?}", self.loader.playback());
+    }
+
+    fn playback(&self) -> Playback {
+        self.loader.playback()
+    }
+
+    fn network(&mut self, speed: Speed, cut: bool) {
+        self.loader.set_network(self.now, Set { speed, cut });
+    }
+}
+
+/// The version, by its folder in `VERSIONS`, of each segment fetched, in
+/// turn.
+fn segments_fetched(served: &Served) -> Vec<String> {
+    served
+        .asked()
+        .into_iter()
+        .filter(|(path, _)| path.ends_with(".m4s"))
+        .map(|(path, _)| {
+            let path = &path[1..];
+            path[..path.rfind('/').map_or(0, |at| at + 1)].to_owned()
+        })
+        .collect()
+}
+
+/// The number of the segment at `path`.
+fn segment_number(path: &str) -> usize {
+    let name = &path[path.rfind('/').unwrap() + 1..];
+    name.trim_end_matches(".m4s").parse().unwrap()
+}
+
+fn mbit(megabits: f64) -> Speed {
+    Speed::Limited(megabits * 1e6)
+}
+
+#[test]
+fn ranges_loaded_join_where_they_touch() {
+    let mut ranges = Ranges::default();
+    ranges.add(4.0, 6.0);
+    ranges.add(0.0, 2.0);
+    ranges.add(10.0, 12.0);
+    assert_eq!(ranges.all(), [(0.0, 2.0), (4.0, 6.0), (10.0, 12.0)]);
+    ranges.add(2.0, 4.0);
+    assert_eq!(ranges.all(), [(0.0, 6.0), (10.0, 12.0)]);
+    ranges.add(5.0, 11.0);
+    assert_eq!(ranges.all(), [(0.0, 12.0)]);
+    assert_eq!(ranges.end_from(3.0), 12.0);
+    assert_eq!(ranges.end_from(12.0), 12.0);
+    assert_eq!(ranges.end_from(13.0), 13.0);
+}
+
+/// Up a version once the throughput is half again its bandwidth, and only
+/// then; down to the version it keeps up with once what's ahead runs low,
+/// and only then.
+#[test]
+fn a_version_is_picked_by_the_throughput_and_what_is_ahead() {
+    let bandwidths = [1_000_000, 2_500_000, 6_000_000];
+    assert_eq!(pick(&bandwidths, 0, None, 0.0), 0, "nothing measured");
+    assert_eq!(pick(&bandwidths, 0, Some(3_749_999.0), 30.0), 0);
+    assert_eq!(pick(&bandwidths, 0, Some(3_750_000.0), 0.0), 1);
+    assert_eq!(
+        pick(&bandwidths, 0, Some(f64::INFINITY), 0.0),
+        1,
+        "a version at a time"
+    );
+    assert_eq!(
+        pick(&bandwidths, 2, Some(f64::INFINITY), 0.0),
+        2,
+        "the heaviest"
+    );
+    assert_eq!(
+        pick(&bandwidths, 2, Some(3_000_000.0), LOW),
+        2,
+        "enough ahead"
+    );
+    assert_eq!(pick(&bandwidths, 2, Some(3_000_000.0), LOW - 0.1), 1);
+    assert_eq!(
+        pick(&bandwidths, 2, Some(900_000.0), 0.0),
+        0,
+        "none it keeps up with"
+    );
+    assert_eq!(
+        pick(&bandwidths, 1, Some(2_500_000.0), 0.0),
+        1,
+        "it keeps up"
+    );
+}
+
+/// It starts with the lightest version, and settles on the heaviest the
+/// speed keeps well ahead of, keeping about 30 s ahead.
+#[test]
+fn the_version_it_plays_goes_by_the_speed() {
+    let served = stream();
+    for (speed, settled) in [
+        (mbit(1.2), 2),
+        (mbit(5.0), 1),
+        (mbit(20.0), 0),
+        (Speed::Unlimited, 0),
+    ] {
+        let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, speed);
+        run.go(90.0);
+        let playback = run.playback();
+        let version = playback
+            .version
+            .map(|version| playback.versions[version].bandwidth);
+        assert_eq!(version, Some(VERSIONS[settled].0), "{speed:?}");
+        if settled != 2 {
+            let ahead = playback.ahead(run.now);
+            assert!(
+                (AHEAD..=AHEAD + SEGMENT).contains(&ahead),
+                "{speed:?}: {ahead} s ahead"
+            );
+        }
+        assert!(!playback.empty(run.now), "{speed:?}");
+    }
+    let first = segments_fetched(&served)[0].clone();
+    assert_eq!(first, VERSIONS[2].1, "the lightest first");
+}
+
+/// Once the speed drops below what plays, what's ahead runs low, and it
+/// moves down to the version the speed keeps up with, before it runs out.
+#[test]
+fn it_moves_down_when_the_speed_drops() {
+    let served = stream();
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
+    run.go(60.0);
+    assert_eq!(run.playback().version, Some(2), "the heaviest");
+    run.network(mbit(1.5), false);
+    let mut lowest_ahead = f64::MAX;
+    run.until(|playback, now| {
+        lowest_ahead = lowest_ahead.min(playback.ahead(now));
+        playback.versions[playback.version.unwrap()].bandwidth == VERSIONS[2].0
+    });
+    assert!(
+        lowest_ahead > 0.0 && lowest_ahead < LOW,
+        "{lowest_ahead} s ahead at the least"
+    );
+    run.go(30.0);
+    assert!(run.playback().ahead(run.now) > LOW, "it fills again");
+}
+
+/// Once the speed rises well above the next version's bandwidth, it moves
+/// up a version at a time.
+#[test]
+fn it_moves_up_when_the_speed_rises() {
+    let served = stream();
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(1.2));
+    run.go(60.0);
+    assert_eq!(
+        run.playback().version,
+        Some(0),
+        "the lightest, as listed by bandwidth"
+    );
+    run.network(mbit(20.0), false);
+    run.go(60.0);
+    assert_eq!(run.playback().version, Some(2));
+    let mut versions = segments_fetched(&served);
+    versions.dedup();
+    assert_eq!(versions, [VERSIONS[2].1, VERSIONS[1].1, VERSIONS[0].1]);
+    // Each version's init segment comes before its segments.
+    let asked: Vec<_> = served.asked().into_iter().map(|(path, _)| path).collect();
+    for (_, folder) in VERSIONS {
+        let of_it = |path: &String| {
+            path[1..]
+                .strip_prefix(folder)
+                .is_some_and(|name| !name.contains('/'))
+        };
+        let init = asked
+            .iter()
+            .position(|path| of_it(path) && path.ends_with("/init.mp4"));
+        let first = asked
+            .iter()
+            .position(|path| of_it(path) && path.ends_with(".m4s"));
+        assert!(
+            init.zip(first).is_some_and(|(init, first)| init < first),
+            "{folder}: {asked:?}"
+        );
+    }
+}
+
+/// With the network cut, nothing more comes: it plays what it has, and
+/// then says its buffer is empty, till the network's back.
+#[test]
+fn a_cut_network_empties_the_buffer_and_says_so() {
+    let served = stream();
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let asked = served.asked().len();
+    run.network(mbit(20.0), true);
+    let loaded = run.playback().loaded;
+    let took = run.until(|playback, now| playback.empty(now));
+    assert!(
+        (AHEAD - 1.0..=AHEAD + SEGMENT + 1.0).contains(&took),
+        "empty after {took} s"
+    );
+    let position = run.playback().position(run.now);
+    run.go(30.0);
+    let playback = run.playback();
+    assert!(playback.empty(run.now));
+    assert!(playback.playhead.waiting, "it waits for more");
+    assert!(!playback.likely_to_keep_up(run.now));
+    assert_eq!(playback.loaded, loaded, "nothing came");
+    assert_eq!(
+        playback.position(run.now),
+        position,
+        "where what's loaded ends"
+    );
+    assert_eq!(position, loaded.end_from(0.0));
+    assert!(
+        served.asked().len() <= asked + 1,
+        "at most the fetch it was on"
+    );
+
+    run.network(mbit(20.0), false);
+    run.until(|playback, _| !playback.playhead.waiting);
+    assert!(
+        run.playback().ahead(run.now) >= ENOUGH,
+        "plays on with enough"
+    );
+    run.until(|playback, now| !playback.empty(now) && playback.position(now) > position + 1.0);
+    run.until(|playback, now| playback.likely_to_keep_up(now));
+}
+
+/// It waits at the start till enough is loaded, and stays where it is
+/// meanwhile: a file that comes slower than it plays plays on only once
+/// it has enough.
+#[test]
+fn it_waits_where_it_is_till_enough_is_loaded() {
+    let served = Served::start();
+    // 100 s of 100 kB a second, through 50 kB a second.
+    served.answer("film.mp4", Answer::media(10_000_000));
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(5.0),
+        1.0,
+        Some(100.0),
+        mbit(0.4),
+    );
+    let took = run.until(|playback, _| !playback.playhead.waiting);
+    // As it stopped waiting.
+    let playhead = run.playback().playhead;
+    assert_eq!(playhead.position, 5.0, "where it was told");
+    assert!(run.playback().loaded.end_from(5.0) - 5.0 >= ENOUGH);
+    assert!(took >= ENOUGH * 2.0 - 0.5, "at half its speed: {took} s");
+}
+
+/// A seek plays from where it goes, fetching from the segment there; a
+/// seek back to what's loaded fetches none of it again.
+#[test]
+fn a_seek_fetches_from_where_it_goes() {
+    let served = stream();
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let before = served.asked().len();
+    run.loader.seek(run.now, 61.0);
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let playback = run.playback();
+    assert!((playback.position(run.now) - 61.0).abs() < 0.01);
+    let after_seek: Vec<_> = served.asked()[before..]
+        .iter()
+        .filter(|(path, _)| path.ends_with(".m4s"))
+        .map(|(path, _)| segment_number(path))
+        .collect();
+    assert_eq!(after_seek.first(), Some(&30), "from the segment at 60 s");
+    assert!(after_seek.iter().all(|&number| number >= 30));
+    let asked = served.asked().len();
+    let loaded_to = run.playback().loaded.end_from(0.0);
+    run.loader.seek(run.now, 4.0);
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let fetched_again = served.asked()[asked..]
+        .iter()
+        .filter(|(path, _)| path.ends_with(".m4s"))
+        .filter(|(path, _)| (segment_number(path) as f64) * SEGMENT < loaded_to - 0.1)
+        .count();
+    assert_eq!(fetched_again, 0, "what's loaded isn't fetched again");
+    assert!(!run.playback().empty(run.now));
+
+    // Past the end, it's at the end.
+    run.loader.seek(run.now, 10_000.0);
+    let length = SEGMENT * SEGMENTS as f64;
+    assert_eq!(run.playback().playhead.position, length);
+    run.until(|playback, _| playback.to_end);
+}
+
+/// A seek lets go of the segment under way, for where it goes.
+#[test]
+fn a_seek_lets_go_of_the_segment_under_way() {
+    let served = stream();
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(2.0));
+    run.until(|playback, _| {
+        playback
+            .fetching
+            .as_ref()
+            .is_some_and(|(name, bytes)| name.ends_with(".m4s") && *bytes > 0)
+    });
+    let (under_way, _) = run.playback().fetching.unwrap();
+    let before = served.asked().len();
+    run.loader.seek(run.now, 101.0);
+    run.until(|playback, now| playback.ahead(now) >= ENOUGH);
+    let playback = run.playback();
+    assert!(
+        !playback
+            .fetches
+            .iter()
+            .any(|fetched| fetched.name == under_way),
+        "{under_way} let go"
+    );
+    let first = served.asked()[before..]
+        .iter()
+        .find(|(path, _)| path.ends_with(".m4s"))
+        .map(|(path, _)| segment_number(path));
+    assert_eq!(first, Some(50));
+}
+
+/// Paused, it stays where it is, and fetches as far ahead as it keeps.
+#[test]
+fn paused_it_stays_and_fetches_ahead() {
+    let served = stream();
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(10.0),
+        0.0,
+        Speed::Unlimited,
+    );
+    run.go(60.0);
+    let playback = run.playback();
+    assert_eq!(playback.position(run.now), 10.0);
+    assert!(playback.ready());
+    let ahead = playback.ahead(run.now);
+    assert!((AHEAD..=AHEAD + SEGMENT).contains(&ahead), "{ahead}");
+    run.loader.set_rate(run.now, 1.0);
+    run.go(5.0);
+    assert!((run.playback().position(run.now) - 15.0).abs() < 0.01);
+}
+
+/// Told to start at a share of it, as an Apple TV 3 is, it starts there
+/// once it knows how long it is.
+#[test]
+fn a_share_to_start_at_is_of_how_long_it_is() {
+    let served = stream();
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Share(0.5),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, _| playback.ready());
+    let playback = run.playback();
+    assert_eq!(playback.duration, Some(SEGMENT * SEGMENTS as f64));
+    assert_eq!(playback.playhead.position, 120.0);
+    let first = served
+        .asked()
+        .into_iter()
+        .find(|(path, _)| path.ends_with(".m4s"));
+    assert_eq!(first.map(|(path, _)| path).as_deref(), Some("/2/60.m4s"));
+}
+
+/// It reads the subtitles' playlist, and fetches the cues of what it
+/// loads.
+#[test]
+fn it_reads_the_subtitles_and_their_cues() {
+    let served = stream();
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    run.go(1.0);
+    let asked: Vec<_> = served.asked().into_iter().map(|(path, _)| path).collect();
+    assert!(asked.contains(&"/subs.m3u8".to_owned()));
+    let cues = asked.iter().filter(|path| path.ends_with(".vtt")).count();
+    assert!((15..=17).contains(&cues), "{cues} cues for 30 s");
+}
+
+/// A media playlist told to play is its one version.
+#[test]
+fn a_media_playlist_plays_as_its_one_version() {
+    let served = stream();
+    let mut run = Run::new(
+        &served,
+        "1/video.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let playback = run.playback();
+    assert_eq!(playback.versions.len(), 1);
+    let asked: Vec<_> = served.asked().into_iter().map(|(path, _)| path).collect();
+    assert_eq!(asked[..3], ["/1/video.m3u8", "/1/init.mp4", "/1/0.m4s"]);
+    assert!(
+        segments_fetched(&served)
+            .iter()
+            .all(|folder| folder == "1/")
+    );
+}
+
+/// A live window of `count` segments of 2 s from `first`, as the stream
+/// server lists one, and ended or not.
+fn window(first: u64, count: u64, ended: bool) -> String {
+    let mut playlist = format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n\
+         #EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+    );
+    for sequence in first..first + count {
+        playlist.push_str(&format!("#EXTINF:2.000,\n{sequence}.m4s\n"));
+    }
+    if ended {
+        playlist.push_str("#EXT-X-ENDLIST\n");
+    }
+    playlist
+}
+
+/// A live window that moves on keeps its segments' times: what's loaded
+/// stays where it was, what's new comes after it, and what it has isn't
+/// fetched again. A window past a segment missed leaves a target for it.
+#[test]
+fn a_live_window_keeps_its_times_as_it_moves_on() {
+    let served = Served::start();
+    served.answer("live/video.m3u8", Answer::playlist(&window(10, 5, false)));
+    served.answer("live/init.mp4", Answer::media(1_000));
+    for sequence in 10..20 {
+        served.answer(&format!("live/{sequence}.m4s"), Answer::media(50_000));
+    }
+    let mut run = Run::new(
+        &served,
+        "live/video.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, _| playback.loaded.end_from(0.0) >= 10.0);
+    assert_eq!(run.playback().duration, Some(10.0));
+    assert!(!run.playback().to_end);
+
+    served.answer("live/video.m3u8", Answer::playlist(&window(13, 5, false)));
+    run.until(|playback, _| playback.loaded.end_from(0.0) >= 16.0);
+    let playback = run.playback();
+    assert_eq!(playback.loaded.all(), [(0.0, 16.0)]);
+    assert_eq!(playback.duration, Some(16.0));
+    let segments: Vec<_> = served
+        .asked()
+        .into_iter()
+        .map(|(path, _)| path)
+        .filter(|path| path.ends_with(".m4s"))
+        .collect();
+    let wanted: Vec<_> = (10..18).map(|at| format!("/live/{at}.m4s")).collect();
+    assert_eq!(segments, wanted);
+
+    served.answer("live/video.m3u8", Answer::playlist(&window(19, 1, true)));
+    run.until(|playback, _| playback.loaded.all().len() == 2);
+    let playback = run.playback();
+    assert_eq!(playback.loaded.all(), [(0.0, 16.0), (18.0, 20.0)]);
+    assert_eq!(playback.duration, Some(20.0));
+}
+
+/// A seek in a live window that moved on goes to the segment there.
+#[test]
+fn a_seek_in_a_live_window_goes_by_its_times() {
+    let served = Served::start();
+    served.answer("live/video.m3u8", Answer::playlist(&window(10, 5, false)));
+    served.answer("live/init.mp4", Answer::media(1_000));
+    for sequence in 10..25 {
+        served.answer(&format!("live/{sequence}.m4s"), Answer::media(50_000));
+    }
+    let mut run = Run::new(
+        &served,
+        "live/video.m3u8",
+        Start::Seconds(0.0),
+        0.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, _| playback.loaded.end_from(0.0) >= 10.0);
+    // Five segments missed: it's from 20 s.
+    served.answer("live/video.m3u8", Answer::playlist(&window(20, 5, false)));
+    run.until(|playback, _| playback.duration == Some(30.0));
+    let before = served.asked().len();
+    run.loader.seek(run.now, 27.0);
+    run.until(|playback, now| playback.ahead(now) >= 1.0);
+    let first = served.asked()[before..]
+        .iter()
+        .find(|(path, _)| path.ends_with(".m4s"))
+        .map(|(path, _)| path.clone());
+    assert_eq!(first.as_deref(), Some("/live/23.m4s"));
+}
+
+/// Subtitles whose playlist or a cue fails are left: what plays plays on,
+/// and no more cues are fetched.
+#[test]
+fn subtitles_that_fail_are_left_and_it_plays_on() {
+    let served = stream();
+    served.answer("subs.m3u8", Answer::status(404));
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let playback = run.playback();
+    assert_eq!(playback.failed, None);
+    let failed = playback
+        .fetches
+        .iter()
+        .find(|fetched| fetched.name == "subs.m3u8")
+        .and_then(|fetched| fetched.failed.clone());
+    assert_eq!(failed.as_deref(), Some("HTTP 404"));
+    let asked = |served: &Served, name: &str| {
+        served
+            .asked()
+            .iter()
+            .filter(|(path, _)| path == name)
+            .count()
+    };
+    assert_eq!(asked(&served, "/subs.m3u8"), 1, "not fetched again");
+    assert_eq!(asked(&served, "/s0.vtt"), 0);
+
+    let served = stream();
+    served.answer("s1.vtt", Answer::status(503));
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    assert_eq!(run.playback().failed, None);
+    assert_eq!(asked(&served, "/s0.vtt"), 1);
+    assert_eq!(asked(&served, "/s1.vtt"), 1, "not tried again");
+    assert_eq!(asked(&served, "/s2.vtt"), 0, "none after");
+}
+
+/// An MPEG-TS stream's segments, with no init segment, are fetched in
+/// order.
+#[test]
+fn mpeg_ts_segments_are_fetched_in_order() {
+    let served = Served::start();
+    let playlist = media_playlist(None, "ts");
+    served.answer("ts/video.m3u8", Answer::playlist(&playlist));
+    let segment = Answer {
+        kind: "video/mp2t",
+        ..Answer::media(250_000)
+    };
+    for at in 0..SEGMENTS {
+        served.answer(&format!("ts/{at}.ts"), segment.clone());
+    }
+    let mut run = Run::new(
+        &served,
+        "ts/video.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let asked: Vec<_> = served.asked().into_iter().map(|(path, _)| path).collect();
+    let wanted: Vec<_> = std::iter::once("/ts/video.m3u8".to_owned())
+        .chain((0..asked.len() - 1).map(|at| format!("/ts/{at}.ts")))
+        .collect();
+    assert_eq!(asked, wanted);
+    assert!(asked.len() > (AHEAD / SEGMENT) as usize);
+    assert!(run.playback().ready());
+}
+
+/// A file is fetched a range at a time, as far ahead as it keeps; after a
+/// seek, from where it goes.
+#[test]
+fn a_file_is_fetched_by_ranges_and_from_a_seek() {
+    let served = Served::start();
+    // 100 s of 100 kB a second: ranges of 4 s, 400 kB.
+    served.answer("film.mp4", Answer::media(10_000_000));
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(0.0),
+        1.0,
+        Some(100.0),
+        Speed::Unlimited,
+    );
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let playback = run.playback();
+    assert_eq!(playback.duration, Some(100.0));
+    let asked = served.asked();
+    assert_eq!(
+        asked[0],
+        ("/film.mp4".to_owned(), None),
+        "first, to see what it is"
+    );
+    let ranges: Vec<_> = asked[1..]
+        .iter()
+        .map(|(_, range)| range.clone().unwrap())
+        .collect();
+    assert_eq!(ranges[0], "bytes=400000-799999");
+    assert_eq!(ranges.len(), 7, "to 32 s: {ranges:?}");
+    run.go(1.0);
+    assert_eq!(served.asked().len(), 8, "no more while it has 30 s");
+    let ahead = run.playback().ahead(run.now);
+    assert!(ahead <= AHEAD + RANGE_SECONDS, "{ahead} s ahead");
+
+    run.loader.seek(run.now, 60.0);
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    let asked = served.asked();
+    let after: Vec<_> = asked[8..]
+        .iter()
+        .map(|(_, range)| range.clone().unwrap())
+        .collect();
+    assert_eq!(after[0], "bytes=6000000-6399999");
+    assert!(run.playback().position(run.now) >= 60.0);
+
+    // A range under way is let go of for where a seek goes.
+    run.network(mbit(1.0), false);
+    run.until(|playback, _| {
+        playback
+            .fetching
+            .as_ref()
+            .is_some_and(|(_, bytes)| *bytes > 0)
+    });
+    let (under_way, _) = run.playback().fetching.unwrap();
+    let before = served.asked().len();
+    run.loader.seek(run.now, 50.0);
+    run.until(|playback, now| playback.ahead(now) >= ENOUGH);
+    assert!(
+        !run.playback()
+            .fetches
+            .iter()
+            .any(|fetched| fetched.name == under_way),
+        "{under_way} let go"
+    );
+    assert_eq!(
+        served.asked()[before].1.as_deref(),
+        Some("bytes=5000000-5399999")
+    );
+
+    // The last range is to its end.
+    run.network(Speed::Unlimited, false);
+    run.loader.seek(run.now, 97.0);
+    run.until(|playback, _| playback.to_end);
+    let last = served.asked().last().cloned().unwrap();
+    assert_eq!(last.1.as_deref(), Some("bytes=9700000-9999999"));
+}
+
+/// A stream, which says no length, is read as it comes, in one fetch.
+#[test]
+fn a_stream_is_read_as_it_comes() {
+    let served = Served::start();
+    served.answer(
+        "live.ts",
+        Answer {
+            ranged: false,
+            kind: "video/mp2t",
+            ..Answer::media(50_000_000)
+        },
+    );
+    let mut run = Run::new(
+        &served,
+        "live.ts",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    // Of a stream, how many bytes a second is guessed.
+    run.until(|playback, now| playback.ahead(now) >= AHEAD);
+    run.go(5.0);
+    let playback = run.playback();
+    let ahead = playback.ahead(run.now);
+    assert!(ahead < AHEAD + 1.0, "read as it plays: {ahead} s ahead");
+    assert!(!playback.to_end);
+    run.until(|playback, _| playback.to_end);
+    assert_eq!(served.asked(), [("/live.ts".to_owned(), None)]);
+    let playback = run.playback();
+    assert_eq!(playback.failed, None);
+    assert_eq!(playback.fetches[0].bytes, 50_000_000);
+}
+
+/// A segment that's not there fails it for good at once; one the server
+/// can't give now is tried again, and fails it once it's tried as often
+/// as it's tried.
+#[test]
+fn a_segment_that_answers_404_fails_it() {
+    let served = stream();
+    served.answer("2/3.m4s", Answer::status(404));
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(1.2));
+    run.until(|playback, _| playback.failed.is_some());
+    let failed = run.playback().failed.unwrap();
+    assert_eq!(failed.to_string(), "3.m4s: HTTP 404");
+    let tries = served
+        .asked()
+        .iter()
+        .filter(|(path, _)| path == "/2/3.m4s")
+        .count();
+    assert_eq!(tries, 1);
+
+    let served = stream();
+    served.answer("2/3.m4s", Answer::status(503));
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(1.2));
+    run.until(|playback, _| playback.failed.is_some());
+    let tries: Vec<_> = run
+        .playback()
+        .fetches
+        .iter()
+        .filter(|fetched| fetched.name == "3.m4s")
+        .map(|fetched| fetched.started)
+        .collect();
+    assert_eq!(tries.len(), TRIES as usize);
+    assert!(tries.windows(2).all(|tries| tries[0] - tries[1] == RETRY));
+    assert_eq!(
+        run.playback().failed.unwrap().to_string(),
+        "3.m4s: HTTP 503"
+    );
+}
+
+/// Fetches that fail and then come are each tried again as many times:
+/// the tries start again with each that comes.
+#[test]
+fn failures_apart_are_each_tried_again() {
+    let served = stream();
+    let asked = |served: &Served, path: &str| {
+        served
+            .asked()
+            .iter()
+            .filter(|(asked, _)| asked == path)
+            .count()
+    };
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(1.2));
+    for segment in ["2/3.m4s", "2/5.m4s", "2/7.m4s"] {
+        let size = (VERSIONS[2].0 as f64 * SEGMENT / 8.0) as usize;
+        served.answer(segment, Answer::status(503));
+        let path = format!("/{segment}");
+        run.until(|_, _| asked(&served, &path) == TRIES as usize - 1);
+        served.answer(segment, Answer::media(size));
+        run.until(|_, _| asked(&served, &path) == TRIES as usize);
+    }
+    run.until(|playback, _| playback.loaded.end_from(0.0) >= 16.0);
+    assert_eq!(run.playback().failed, None);
+}
+
+/// A playlist that doesn't parse fails it for good.
+#[test]
+fn a_playlist_that_does_not_parse_fails_it() {
+    let served = stream();
+    served.answer(
+        "2/video.m3u8",
+        Answer::playlist("#EXTM3U\n#EXTINF:two,\n0.m4s\n"),
+    );
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, _| playback.failed.is_some());
+    assert_eq!(
+        run.playback().failed.unwrap().to_string(),
+        "video.m3u8: a segment that's not one: #EXTINF:two,"
+    );
+
+    let served = Served::start();
+    served.answer("master.m3u8", Answer::playlist("<html>Not here</html>"));
+    let mut run = Run::new(
+        &served,
+        "master.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, _| playback.failed.is_some());
+    assert_eq!(
+        run.playback().failed.unwrap().to_string(),
+        "master.m3u8: not an HLS playlist"
+    );
+}

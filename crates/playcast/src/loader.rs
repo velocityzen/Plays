@@ -1,0 +1,1194 @@
+//! What a device does with what it's told to play: it fetches it ahead of
+//! where it plays, through the network's limit, and keeps where it is.
+//! HLS is read as an Apple TV reads it: the master playlist's versions,
+//! one picked by the throughput measured, starting with the lightest, then
+//! that version's segments and the subtitles' cues. A file is fetched in
+//! ranges, and a stream read as it comes.
+//!
+//! It goes a turn at a time (`turn`), at the time it's given, and says
+//! when to take the next: a test turns it at its own time, and a player's
+//! thread at the clock's.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::time::{Duration, Instant};
+
+use url::Url;
+
+use crate::fetch::{self, Body, Client, Error, Fetched};
+use crate::hls::{self, Media, Version};
+use crate::speed::{Limit, Set};
+
+/// How far ahead of where it plays it fetches, in seconds.
+pub const AHEAD: f64 = 30.0;
+/// How little it has ahead, in seconds, before it moves to a lighter
+/// version.
+pub const LOW: f64 = 10.0;
+/// How many times the next version's bandwidth the throughput is before
+/// it moves up to it.
+pub const UP: f64 = 1.5;
+/// How much it has ahead, in seconds, before it plays on, once it waited.
+pub const ENOUGH: f64 = 2.0;
+/// How many times a fetch is tried before it fails for good.
+pub const TRIES: u32 = 3;
+/// How long it waits to try a fetch again.
+pub const RETRY: Duration = Duration::from_secs(1);
+/// How many fetches it lists.
+pub const LISTED: usize = 50;
+/// How many of the last fetches of what plays the throughput is measured
+/// over.
+const MEASURED: usize = 3;
+/// How fast a file it's told no length of plays: bytes a second.
+const FILE_RATE: f64 = 1_000_000.0;
+/// How much of a file a range fetches: as long as plays in this many
+/// seconds, within `RANGE_BYTES`.
+const RANGE_SECONDS: f64 = 4.0;
+const RANGE_BYTES: (u64, u64) = (256 * 1024, 16 * 1024 * 1024);
+
+/// Where it's told to start.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Start {
+    Seconds(f64),
+    /// At this share of its length.
+    Share(f64),
+}
+
+/// When to take the next turn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Next {
+    /// At once.
+    Now,
+    /// At this time, or once it's told something.
+    At(Instant),
+    /// Once it's told something: a seek, a rate, or the network set.
+    Told,
+}
+
+/// Where it plays: `position` at `since`, going on at `rate` from there
+/// till what's loaded ends, unless it waits for more.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Playhead {
+    pub position: f64,
+    pub since: Instant,
+    pub rate: f64,
+    /// Whether it waits for more to load before it plays on: as it starts,
+    /// and once what's loaded ran out.
+    pub waiting: bool,
+}
+
+impl Playhead {
+    fn new(position: f64, rate: f64, now: Instant) -> Self {
+        Self {
+            position,
+            since: now,
+            rate,
+            waiting: true,
+        }
+    }
+
+    /// Where it is at `now`, played on to `end` at most.
+    pub fn at(&self, now: Instant, end: f64) -> f64 {
+        if self.waiting || self.rate <= 0.0 {
+            return self.position;
+        }
+        let played = now.saturating_duration_since(self.since).as_secs_f64() * self.rate;
+        (self.position + played).min(end.max(self.position))
+    }
+
+    /// When it reaches `end`, playing on: none if it doesn't.
+    fn reaches(&self, end: f64) -> Option<Instant> {
+        if self.waiting || self.rate <= 0.0 || end <= self.position {
+            return None;
+        }
+        Some(self.since + Duration::from_secs_f64((end - self.position) / self.rate))
+    }
+}
+
+/// What's loaded, in order, none touching: start and end of each.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Ranges(Vec<(f64, f64)>);
+
+/// How near ranges are to be taken as one.
+const TOUCHING: f64 = 1e-3;
+
+impl Ranges {
+    pub fn add(&mut self, start: f64, end: f64) {
+        let mut start = start;
+        let mut end = end;
+        self.0.retain(|&(from, to)| {
+            let apart = to < start - TOUCHING || from > end + TOUCHING;
+            if !apart {
+                start = start.min(from);
+                end = end.max(to);
+            }
+            apart
+        });
+        let at = self.0.partition_point(|&(from, _)| from < start);
+        self.0.insert(at, (start, end));
+    }
+
+    /// Where what's loaded from `at` on ends: `at` if nothing is.
+    pub fn end_from(&self, at: f64) -> f64 {
+        self.0
+            .iter()
+            .find(|&&(from, to)| from <= at + TOUCHING && at < to)
+            .map_or(at, |&(_, to)| to)
+    }
+
+    pub fn all(&self) -> &[(f64, f64)] {
+        &self.0
+    }
+}
+
+/// The version of HLS it fetches next, of versions of `bandwidths` from
+/// the lightest, from `current`: up a version when the `throughput`
+/// measured is well above that one's bandwidth, and down to the heaviest
+/// it keeps up with when what's `ahead` runs low.
+pub fn pick(bandwidths: &[u64], current: usize, throughput: Option<f64>, ahead: f64) -> usize {
+    let Some(throughput) = throughput else {
+        return current;
+    };
+    let bandwidth = |version: usize| bandwidths[version] as f64;
+    if current + 1 < bandwidths.len() && throughput >= bandwidth(current + 1) * UP {
+        return current + 1;
+    }
+    if ahead < LOW && throughput < bandwidth(current) {
+        return (0..current)
+            .rev()
+            .find(|&version| bandwidth(version) <= throughput)
+            .unwrap_or(0);
+    }
+    current
+}
+
+/// Why it stopped: what it fetched, which failed for good.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Failed {
+    pub name: String,
+    pub error: Error,
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.name, self.error)
+    }
+}
+
+/// What it does, as the window and the protocols' status say it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Playback {
+    pub url: Url,
+    pub playhead: Playhead,
+    pub loaded: Ranges,
+    /// How long what plays lasts, once known.
+    pub duration: Option<f64>,
+    /// Whether all of it is loaded to its end: no more is fetched.
+    pub to_end: bool,
+    /// Why it stopped, if a fetch failed for good.
+    pub failed: Option<Failed>,
+    /// The versions HLS offers, and the one fetched now.
+    pub versions: Vec<Version>,
+    pub version: Option<usize>,
+    /// The throughput measured, in bits a second.
+    pub throughput: Option<f64>,
+    /// How many bits a second what plays takes.
+    pub bitrate: Option<f64>,
+    /// The fetch under way: what, and how much of it came.
+    pub fetching: Option<(String, u64)>,
+    /// The last fetches, the latest first.
+    pub fetches: VecDeque<Fetched>,
+}
+
+impl Playback {
+    /// Where it is at `now`.
+    pub fn position(&self, now: Instant) -> f64 {
+        self.playhead.at(now, self.end())
+    }
+
+    /// Whether it has what plays at `now`: it waits for none.
+    pub fn ready(&self) -> bool {
+        self.loaded.end_from(self.playhead.position) > self.playhead.position || self.to_end
+    }
+
+    /// Whether it ran out of what's loaded at `now`, short of the end.
+    pub fn empty(&self, now: Instant) -> bool {
+        !self.to_end && self.position(now) >= self.end()
+    }
+
+    /// How much is loaded ahead of where it is at `now`, in seconds.
+    pub fn ahead(&self, now: Instant) -> f64 {
+        let position = self.position(now);
+        self.loaded.end_from(position) - position
+    }
+
+    /// Whether it's likely to play on without waiting: it has all of it,
+    /// or enough ahead, or a little and the throughput to keep up.
+    pub fn likely_to_keep_up(&self, now: Instant) -> bool {
+        let ahead = self.ahead(now);
+        let keeps_up = matches!(
+            (self.throughput, self.bitrate),
+            (Some(throughput), Some(bitrate)) if throughput >= bitrate
+        );
+        self.to_end || ahead >= LOW || (ahead >= ENOUGH && keeps_up)
+    }
+
+    /// Where what's loaded from where it is ends: as far as it plays on.
+    fn end(&self) -> f64 {
+        let end = self.loaded.end_from(self.playhead.position);
+        match self.duration {
+            Some(duration) if self.to_end => end.max(duration),
+            _ => end,
+        }
+    }
+}
+
+/// What it fetches, as it finds out what it was told to play.
+enum Source {
+    /// Not fetched yet.
+    Unknown,
+    Hls(Box<Hls>),
+    File(File),
+}
+
+struct Hls {
+    versions: Vec<Version>,
+    /// The version fetched now.
+    version: usize,
+    /// Each version's playlist, once read.
+    playlists: Vec<Option<Playlist>>,
+    /// The versions whose init segment is loaded.
+    inits: BTreeSet<usize>,
+    /// The next segment to fetch, by its number in the stream.
+    next: u64,
+    /// The segment the version was last picked for: it's picked once for
+    /// each.
+    picked_for: Option<u64>,
+    subtitles: Option<Subtitles>,
+}
+
+/// A version's playlist, as read last: when, and where its first segment
+/// starts in what plays. That's where the same segment starts in the
+/// playlists read before, so a live window that moves on keeps its times.
+struct Playlist {
+    media: Media,
+    read: Instant,
+    offset: f64,
+}
+
+impl Playlist {
+    /// Where segment `index` starts.
+    fn start(&self, index: usize) -> f64 {
+        self.offset + start_of(&self.media, index)
+    }
+
+    /// Where its last segment ends.
+    fn end(&self) -> f64 {
+        self.offset + self.media.duration()
+    }
+
+    /// The segment playing at `at`: the last if it's past them.
+    fn sequence_at(&self, at: f64) -> Option<u64> {
+        sequence_at(&self.media, at - self.offset)
+    }
+
+    /// Where the segment numbered `sequence` is in it.
+    fn index_of(&self, sequence: u64) -> Option<usize> {
+        let first = self.media.segments.first()?.sequence;
+        let index = usize::try_from(sequence.checked_sub(first)?).ok()?;
+        (index < self.media.segments.len()).then_some(index)
+    }
+}
+
+impl Hls {
+    /// Where the first segment of `media`, a playlist just read, starts:
+    /// where the first of its segments that a playlist read before has
+    /// starts there, less what's before it; else on from the last read,
+    /// a target a segment missed; else at the start.
+    fn offset_of(&self, media: &Media) -> f64 {
+        let known = self.playlists.iter().flatten();
+        for (index, segment) in media.segments.iter().enumerate() {
+            for playlist in known.clone() {
+                if let Some(at) = playlist.index_of(segment.sequence) {
+                    return playlist.start(at) - start_of(media, index);
+                }
+            }
+        }
+        let latest = known.max_by_key(|playlist| playlist.read);
+        match (latest, media.segments.first()) {
+            (Some(latest), Some(first)) => {
+                let last = latest.media.segments.last().map_or(0, |last| last.sequence);
+                let missed = first.sequence.saturating_sub(last + 1);
+                latest.end() + missed as f64 * media.target
+            }
+            _ => 0.0,
+        }
+    }
+}
+
+struct Subtitles {
+    url: Url,
+    playlist: Option<Media>,
+    /// The cues fetched, by their index.
+    fetched: BTreeSet<usize>,
+}
+
+struct File {
+    /// How long it is, in bytes: none for a stream.
+    whole: Option<u64>,
+    /// Whether it's fetched in ranges; a stream is read as it comes.
+    ranged: bool,
+    /// Bytes a second, as it plays.
+    rate: f64,
+    /// Whether it came to its end.
+    ended: bool,
+}
+
+/// A fetch under way.
+struct Fetching {
+    goal: Goal,
+    url: Url,
+    name: String,
+    version: Option<usize>,
+    body: Body,
+    /// What came, kept for what's read: playlists.
+    kept: Vec<u8>,
+    bytes: u64,
+    started: Instant,
+}
+
+/// What a fetch is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Goal {
+    /// What it was told to play, to find out what it is.
+    First,
+    Playlist(usize),
+    Init(usize),
+    Segment {
+        version: usize,
+        sequence: u64,
+    },
+    Subtitles,
+    Cue(usize),
+    /// `bytes` of a file from `from`, or all that comes of a stream.
+    Range {
+        from: u64,
+        bytes: Option<u64>,
+    },
+}
+
+impl Goal {
+    /// Whether it's a fetch of what plays, which measures the throughput.
+    fn measures(self) -> bool {
+        matches!(self, Self::Segment { .. } | Self::Range { .. })
+    }
+}
+
+/// What plays, fetched as a device fetches it.
+pub struct Loader {
+    client: Client,
+    url: Url,
+    start: Start,
+    /// How long it lasts, as the sender said.
+    told_duration: Option<f64>,
+    limit: Limit,
+    playhead: Playhead,
+    loaded: Ranges,
+    source: Source,
+    fetching: Option<Fetching>,
+    /// Tries of the fetch that failed last, and when to try it again.
+    tries: u32,
+    retry_at: Option<Instant>,
+    failed: Option<Failed>,
+    fetches: VecDeque<Fetched>,
+}
+
+impl Loader {
+    /// Play `url` from `start` at `rate`, through the network `set` so.
+    /// `duration` is how long it lasts, if the sender said.
+    pub fn new(
+        client: Client,
+        url: Url,
+        start: Start,
+        rate: f64,
+        duration: Option<f64>,
+        set: Set,
+        now: Instant,
+    ) -> Self {
+        let position = match start {
+            Start::Seconds(seconds) => seconds.max(0.0),
+            Start::Share(_) => 0.0,
+        };
+        Self {
+            client,
+            url,
+            start,
+            told_duration: duration,
+            limit: Limit::new(set, now),
+            playhead: Playhead::new(position, rate, now),
+            loaded: Ranges::default(),
+            source: Source::Unknown,
+            fetching: None,
+            tries: 0,
+            retry_at: None,
+            failed: None,
+            fetches: VecDeque::new(),
+        }
+    }
+
+    /// What it does, as of its last turn.
+    pub fn playback(&self) -> Playback {
+        let (versions, version, bitrate) = match &self.source {
+            Source::Hls(hls) => (
+                hls.versions.clone(),
+                Some(hls.version),
+                Some(hls.versions[hls.version].bandwidth as f64),
+            ),
+            Source::File(file) => (Vec::new(), None, Some(file.rate * 8.0)),
+            Source::Unknown => (Vec::new(), None, None),
+        };
+        Playback {
+            url: self.url.clone(),
+            playhead: self.playhead,
+            loaded: self.loaded.clone(),
+            duration: self.duration(),
+            to_end: self.to_end(),
+            failed: self.failed.clone(),
+            versions,
+            version,
+            throughput: self.throughput(),
+            bitrate,
+            fetching: self
+                .fetching
+                .as_ref()
+                .map(|fetching| (fetching.name.clone(), fetching.bytes)),
+            fetches: self.fetches.clone(),
+        }
+    }
+
+    /// Seek to `to` seconds.
+    pub fn seek(&mut self, now: Instant, to: f64) {
+        self.go_on(now);
+        let to = match self.duration() {
+            Some(duration) => to.clamp(0.0, duration),
+            None => to.max(0.0),
+        };
+        self.playhead.position = to;
+        self.playhead.since = now;
+        self.playhead.waiting = true;
+        match &mut self.source {
+            Source::Hls(hls) => {
+                if let Some(playlist) = &hls.playlists[hls.version] {
+                    hls.next = playlist.sequence_at(to).unwrap_or(hls.next);
+                }
+                // What it fetched for where it was is let go.
+                if self.fetching.as_ref().is_some_and(|fetching| {
+                    matches!(fetching.goal, Goal::Segment { .. } | Goal::Cue(_))
+                }) {
+                    self.fetching = None;
+                }
+            }
+            Source::File(file) if file.ranged => {
+                if self
+                    .fetching
+                    .as_ref()
+                    .is_some_and(|fetching| matches!(fetching.goal, Goal::Range { .. }))
+                {
+                    self.fetching = None;
+                }
+            }
+            // A stream goes on as it comes.
+            Source::File(_) | Source::Unknown => {}
+        }
+        self.go_on(now);
+    }
+
+    /// Play at `rate`: none pauses.
+    pub fn set_rate(&mut self, now: Instant, rate: f64) {
+        self.go_on(now);
+        self.playhead.rate = rate;
+    }
+
+    /// Fetch through the network `set` so from `now`.
+    pub fn set_network(&mut self, now: Instant, set: Set) {
+        self.limit.set(now, set);
+    }
+
+    /// Take the next turn at `now`: fetch a piece, start the next fetch,
+    /// or say how long to wait.
+    pub fn turn(&mut self, now: Instant) -> Next {
+        self.go_on(now);
+        if self.failed.is_some() {
+            return Next::Told;
+        }
+        if let Some(at) = self.retry_at {
+            if at > now {
+                return self.wait(now, Some(at));
+            }
+            self.retry_at = None;
+        }
+        if self.fetching.is_some() {
+            return self.read(now);
+        }
+        match self.next_goal(now) {
+            Ok(goal) => {
+                self.open(now, goal);
+                Next::Now
+            }
+            Err(until) => self.wait(now, until),
+        }
+    }
+
+    /// Play on to `now`: wait where what's loaded runs out, short of the
+    /// end, and play on once enough more is loaded.
+    fn go_on(&mut self, now: Instant) {
+        let end = self.play_end();
+        let at = self.playhead.at(now, end);
+        self.playhead.position = at;
+        self.playhead.since = now;
+        let ahead = self.loaded.end_from(at) - at;
+        let to_end = self.to_end();
+        if self.playhead.waiting {
+            if ahead >= ENOUGH || (to_end && ahead > 0.0) {
+                self.playhead.waiting = false;
+            }
+        } else if at >= end && !to_end {
+            self.playhead.waiting = true;
+        }
+    }
+
+    /// Where it plays on to from where it is.
+    fn play_end(&self) -> f64 {
+        let end = self.loaded.end_from(self.playhead.position);
+        match self.duration() {
+            Some(duration) if self.to_end() => end.max(duration),
+            _ => end,
+        }
+    }
+
+    /// Wait till `until` at the latest, or till told something; and till
+    /// where it plays runs out of what's loaded, which changes what it
+    /// says.
+    fn wait(&self, now: Instant, until: Option<Instant>) -> Next {
+        let runs_out = self
+            .playhead
+            .reaches(self.play_end())
+            .filter(|&at| at > now && !self.to_end());
+        match (until, runs_out) {
+            (Some(until), Some(runs_out)) => Next::At(until.min(runs_out)),
+            (Some(at), None) | (None, Some(at)) => Next::At(at),
+            (None, None) => Next::Told,
+        }
+    }
+
+    /// How long what plays lasts, once known.
+    fn duration(&self) -> Option<f64> {
+        match &self.source {
+            Source::Hls(hls) => hls.playlists[hls.version].as_ref().map(Playlist::end),
+            Source::File(file) => file
+                .whole
+                .map(|whole| whole as f64 / file.rate)
+                .or(self.told_duration),
+            Source::Unknown => self.told_duration,
+        }
+    }
+
+    /// Whether all of it is loaded, to its end.
+    fn to_end(&self) -> bool {
+        match &self.source {
+            Source::Hls(hls) => hls.playlists[hls.version].as_ref().is_some_and(|playlist| {
+                playlist.media.ended
+                    && self.loaded.end_from(self.playhead.position) >= playlist.end() - TOUCHING
+            }),
+            Source::File(file) => {
+                file.ended
+                    || self.duration().is_some_and(|duration| {
+                        self.loaded.end_from(self.playhead.position) >= duration - TOUCHING
+                    })
+            }
+            Source::Unknown => false,
+        }
+    }
+
+    /// The throughput measured over the last fetches of what plays, in
+    /// bits a second: as fast as can be over fetches that took no time.
+    fn throughput(&self) -> Option<f64> {
+        let measured: Vec<_> = self
+            .fetches
+            .iter()
+            .filter(|fetched| fetched.failed.is_none() && fetched.measures)
+            .take(MEASURED)
+            .collect();
+        if measured.is_empty() {
+            return None;
+        }
+        let bytes: u64 = measured.iter().map(|fetched| fetched.bytes).sum();
+        let took: f64 = measured
+            .iter()
+            .map(|fetched| fetched.took.as_secs_f64())
+            .sum();
+        Some(if took > 0.0 {
+            bytes as f64 * 8.0 / took
+        } else {
+            f64::INFINITY
+        })
+    }
+
+    /// What to fetch next, or till when to wait for it.
+    fn next_goal(&mut self, now: Instant) -> Result<Goal, Option<Instant>> {
+        let position = self.playhead.position;
+        let ahead = self.loaded.end_from(position) - position;
+        let throughput = self.throughput();
+        let to_end = self.to_end();
+        // When what's loaded to `end` is less than it keeps ahead.
+        let playhead = self.playhead;
+        let short_at = |end: f64| playhead.reaches(end - AHEAD);
+        match &mut self.source {
+            Source::Unknown => Ok(Goal::First),
+            Source::Hls(hls) => {
+                let Some(playlist) = &hls.playlists[hls.version] else {
+                    return Ok(Goal::Playlist(hls.version));
+                };
+                if let Some(subtitles) = &hls.subtitles
+                    && subtitles.playlist.is_none()
+                {
+                    return Ok(Goal::Subtitles);
+                }
+                // The next segment not loaded.
+                let mut next = None;
+                for (index, segment) in playlist.media.segments.iter().enumerate() {
+                    if segment.sequence < hls.next {
+                        continue;
+                    }
+                    let start = playlist.start(index);
+                    if self.loaded.end_from(start) < start + segment.duration - TOUCHING {
+                        next = Some((index, segment.sequence, start));
+                        break;
+                    }
+                }
+                if let Some(cue) = cue_to_fetch(hls, &self.loaded, position) {
+                    return Ok(Goal::Cue(cue));
+                }
+                if let Some((_, _, start)) = next
+                    && start - position >= AHEAD + TOUCHING
+                {
+                    return Err(short_at(start));
+                }
+                let Some((_, sequence, _)) = next else {
+                    if playlist.media.ended || to_end {
+                        return Err(None);
+                    }
+                    // A playlist that grows is read again a target on.
+                    let again =
+                        playlist.read + Duration::from_secs_f64(playlist.media.target.max(1.0));
+                    if again > now {
+                        return Err(Some(again));
+                    }
+                    return Ok(Goal::Playlist(hls.version));
+                };
+                let bandwidths: Vec<u64> = hls
+                    .versions
+                    .iter()
+                    .map(|version| version.bandwidth)
+                    .collect();
+                let picked = match hls.picked_for {
+                    Some(picked_for) if picked_for == sequence => hls.version,
+                    _ => pick(&bandwidths, hls.version, throughput, ahead),
+                };
+                hls.picked_for = Some(sequence);
+                if picked != hls.version {
+                    log::info!(
+                        "moves from version {} to {}, at {}",
+                        hls.version,
+                        picked,
+                        throughput.map_or_else(|| "?".into(), crate::speed::rate)
+                    );
+                    hls.version = picked;
+                    hls.next = sequence;
+                    if hls.playlists[picked].is_none() {
+                        return Ok(Goal::Playlist(picked));
+                    }
+                }
+                let version = hls.version;
+                let Some(playlist) = &hls.playlists[version] else {
+                    return Ok(Goal::Playlist(version));
+                };
+                if playlist.media.init.is_some() && !hls.inits.contains(&version) {
+                    return Ok(Goal::Init(version));
+                }
+                Ok(Goal::Segment { version, sequence })
+            }
+            // A stream is read as one fetch, which ended.
+            Source::File(file) if !file.ranged || to_end => Err(None),
+            Source::File(_) if ahead >= AHEAD + TOUCHING => Err(short_at(position + ahead)),
+            Source::File(file) => Ok(next_range(file, ((position + ahead) * file.rate) as u64)),
+        }
+    }
+
+    /// Start fetching for `goal`.
+    fn open(&mut self, now: Instant, goal: Goal) {
+        let Some((url, version)) = self.url_of(goal) else {
+            let url = self.url.clone();
+            let err = Error::Unreadable("nothing to fetch".into());
+            self.fail(now, goal, now, &url, None, 0, err);
+            return;
+        };
+        let mut name = fetch::name(&url);
+        let mut range = None;
+        if let Goal::Range {
+            from,
+            bytes: Some(bytes),
+        } = goal
+        {
+            name = format!("{name} {from}–{}", from + bytes);
+            range = Some((from, Some(from + bytes - 1)));
+        }
+        match self.client.open(&url, range) {
+            Ok(body) => {
+                self.fetching = Some(Fetching {
+                    goal,
+                    url,
+                    name,
+                    version,
+                    body,
+                    kept: Vec::new(),
+                    bytes: 0,
+                    started: now,
+                });
+            }
+            Err(err) => self.fail(now, goal, now, &url, version, 0, err),
+        }
+    }
+
+    /// Where `goal` is fetched from, and of which version.
+    fn url_of(&self, goal: Goal) -> Option<(Url, Option<usize>)> {
+        let hls = match &self.source {
+            Source::Hls(hls) => Some(hls),
+            _ => None,
+        };
+        let media = |version: usize| {
+            hls?.playlists[version]
+                .as_ref()
+                .map(|playlist| &playlist.media)
+        };
+        Some(match goal {
+            Goal::First | Goal::Range { .. } => (self.url.clone(), None),
+            Goal::Playlist(version) => (hls?.versions[version].url.clone(), Some(version)),
+            Goal::Init(version) => (media(version)?.init.clone()?, Some(version)),
+            Goal::Segment { version, sequence } => {
+                let segment = media(version)?
+                    .segments
+                    .iter()
+                    .find(|segment| segment.sequence == sequence)?;
+                (segment.url.clone(), Some(version))
+            }
+            Goal::Subtitles => (hls?.subtitles.as_ref()?.url.clone(), None),
+            Goal::Cue(index) => {
+                let playlist = hls?.subtitles.as_ref()?.playlist.as_ref()?;
+                (playlist.segments.get(index)?.url.clone(), None)
+            }
+        })
+    }
+
+    /// Read the next piece of what's fetched, once the network passed the
+    /// last.
+    fn read(&mut self, now: Instant) -> Next {
+        match self.limit.passed_at() {
+            None => return self.wait(now, None),
+            Some(at) if at > now => return self.wait(now, Some(at)),
+            Some(_) => {}
+        }
+        let Some(fetching) = &mut self.fetching else {
+            return Next::Now;
+        };
+        match fetching.goal {
+            Goal::Range {
+                bytes: Some(bytes), ..
+            } if fetching.bytes >= bytes => {
+                let fetching = self.fetching.take().expect("a fetch");
+                self.finish(now, fetching);
+                return Next::Now;
+            }
+            // A stream is read as fast as it plays, once enough is ahead.
+            Goal::Range { bytes: None, .. } => {
+                let position = self.playhead.position;
+                let end = self.loaded.end_from(position);
+                if end - position >= AHEAD + TOUCHING {
+                    let short = self.playhead.reaches(end - AHEAD);
+                    return self.wait(now, short);
+                }
+            }
+            _ => {}
+        }
+        let piece = match self.fetching.as_mut().map(|fetching| fetching.body.piece()) {
+            Some(Ok(piece)) => piece,
+            Some(Err(err)) => {
+                let fetching = self.fetching.take().expect("a fetch");
+                self.fail(
+                    now,
+                    fetching.goal,
+                    fetching.started,
+                    &fetching.url,
+                    fetching.version,
+                    fetching.bytes,
+                    err,
+                );
+                return Next::Now;
+            }
+            None => return Next::Now,
+        };
+        if piece.is_empty() {
+            let fetching = self.fetching.take().expect("a fetch");
+            self.finish(now, fetching);
+        } else {
+            self.took(now, &piece);
+        }
+        Next::Now
+    }
+
+    /// What a piece that came gives.
+    fn took(&mut self, now: Instant, piece: &[u8]) {
+        self.limit.take(now, piece.len());
+        let Some(fetching) = &mut self.fetching else {
+            return;
+        };
+        fetching.bytes += piece.len() as u64;
+        let first = fetching.bytes == piece.len() as u64;
+        match fetching.goal {
+            // Not a playlist: a file, or a stream.
+            Goal::First if first && !is_playlist(fetching, piece) => {
+                let whole = fetching.body.whole;
+                let ranged = fetching.body.ranged && whole.is_some();
+                self.found_file(whole, ranged, piece.len() as u64);
+            }
+            Goal::First | Goal::Playlist(_) | Goal::Subtitles => {
+                fetching.kept.extend_from_slice(piece);
+            }
+            // What comes past the range, as it does of the first fetch,
+            // which asks for none, is let go.
+            Goal::Range { from, bytes } => {
+                let got = bytes.map_or(fetching.bytes, |bytes| fetching.bytes.min(bytes));
+                self.loaded_bytes(from, got);
+            }
+            Goal::Init(_) | Goal::Segment { .. } | Goal::Cue(_) => {}
+        }
+    }
+
+    /// What it was told to play is a file `whole` bytes long, fetched in
+    /// ranges if `ranged`, or a stream; the fetch that found it, `got`
+    /// bytes so far, is its first range, or the stream.
+    fn found_file(&mut self, whole: Option<u64>, ranged: bool, got: u64) {
+        let rate = match (whole, self.told_duration) {
+            (Some(whole), Some(duration)) if duration > 0.0 => whole as f64 / duration,
+            _ => FILE_RATE,
+        };
+        let bytes = whole
+            .map(|whole| range_bytes(rate).min(whole))
+            .filter(|_| ranged);
+        if let Some(fetching) = &mut self.fetching {
+            fetching.goal = Goal::Range { from: 0, bytes };
+            if let Some(bytes) = bytes {
+                fetching.name = format!("{} 0–{bytes}", fetching.name);
+            }
+        }
+        self.source = Source::File(File {
+            whole,
+            ranged,
+            rate,
+            ended: false,
+        });
+        self.start_at_share();
+        self.loaded_bytes(0, bytes.map_or(got, |bytes| got.min(bytes)));
+    }
+
+    /// What `bytes` of a file from `from` load.
+    fn loaded_bytes(&mut self, from: u64, bytes: u64) {
+        if let Source::File(file) = &self.source {
+            let rate = file.rate;
+            self.loaded
+                .add(from as f64 / rate, (from + bytes) as f64 / rate);
+        }
+    }
+
+    /// Start where the share it was told to start at is, once how long it
+    /// is is known.
+    fn start_at_share(&mut self) {
+        if let (Start::Share(share), Some(duration)) = (self.start, self.duration()) {
+            self.playhead.position = share.clamp(0.0, 1.0) * duration;
+            self.start = Start::Seconds(self.playhead.position);
+        }
+    }
+
+    /// What a fetch that came to its end gives.
+    fn finish(&mut self, now: Instant, fetching: Fetching) {
+        let Fetching {
+            goal,
+            url,
+            name,
+            version,
+            kept,
+            bytes,
+            started,
+            ..
+        } = fetching;
+        let read = match goal {
+            Goal::First => self.read_first(now, &url, &kept),
+            Goal::Playlist(version) => self.read_playlist(now, version, &url, &kept),
+            Goal::Subtitles => self.read_subtitles(&url, &kept),
+            Goal::Init(version) => {
+                if let Source::Hls(hls) = &mut self.source {
+                    hls.inits.insert(version);
+                }
+                Ok(())
+            }
+            Goal::Segment { version, sequence } => {
+                if let Source::Hls(hls) = &mut self.source
+                    && let Some(playlist) = &hls.playlists[version]
+                    && let Some(index) = playlist.index_of(sequence)
+                {
+                    let start = playlist.start(index);
+                    let duration = playlist.media.segments[index].duration;
+                    self.loaded.add(start, start + duration);
+                    hls.next = sequence + 1;
+                }
+                Ok(())
+            }
+            Goal::Cue(index) => {
+                if let Source::Hls(hls) = &mut self.source
+                    && let Some(subtitles) = &mut hls.subtitles
+                {
+                    subtitles.fetched.insert(index);
+                }
+                Ok(())
+            }
+            Goal::Range { bytes: None, .. } => {
+                if let Source::File(file) = &mut self.source {
+                    file.ended = true;
+                }
+                Ok(())
+            }
+            Goal::Range { .. } => Ok(()),
+        };
+        if let Err(err) = read {
+            self.fail(now, goal, started, &url, version, bytes, err);
+            return;
+        }
+        self.tries = 0;
+        self.list(Fetched {
+            name,
+            version,
+            bytes,
+            started,
+            took: now.saturating_duration_since(started),
+            failed: None,
+            measures: goal.measures(),
+        });
+        self.go_on(now);
+    }
+
+    /// What it was told to play, read: a master playlist, or a media one,
+    /// played as the one version.
+    fn read_first(&mut self, now: Instant, url: &Url, kept: &[u8]) -> Result<(), Error> {
+        let text = String::from_utf8_lossy(kept);
+        if hls::is_master(&text) {
+            let master =
+                hls::master(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
+            let subtitles = master.subtitles.first().map(|subtitles| Subtitles {
+                url: subtitles.url.clone(),
+                playlist: None,
+                fetched: BTreeSet::new(),
+            });
+            let count = master.versions.len();
+            self.source = Source::Hls(Box::new(Hls {
+                versions: master.versions,
+                version: 0,
+                playlists: std::iter::repeat_with(|| None).take(count).collect(),
+                inits: BTreeSet::new(),
+                next: 0,
+                picked_for: None,
+                subtitles,
+            }));
+            return Ok(());
+        }
+        let media = hls::media(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
+        self.source = Source::Hls(Box::new(Hls {
+            versions: vec![Version {
+                url: url.clone(),
+                bandwidth: 0,
+                codecs: None,
+                resolution: None,
+                frame_rate: None,
+                range: None,
+            }],
+            version: 0,
+            playlists: vec![Some(Playlist {
+                media,
+                read: now,
+                offset: 0.0,
+            })],
+            inits: BTreeSet::new(),
+            next: 0,
+            picked_for: None,
+            subtitles: None,
+        }));
+        self.after_playlist();
+        Ok(())
+    }
+
+    fn read_playlist(
+        &mut self,
+        now: Instant,
+        version: usize,
+        url: &Url,
+        kept: &[u8],
+    ) -> Result<(), Error> {
+        let text = String::from_utf8_lossy(kept);
+        let media = hls::media(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
+        if let Source::Hls(hls) = &mut self.source {
+            let offset = hls.offset_of(&media);
+            hls.playlists[version] = Some(Playlist {
+                media,
+                read: now,
+                offset,
+            });
+        }
+        self.after_playlist();
+        Ok(())
+    }
+
+    /// Once a playlist's read: where it starts, if it was told a share,
+    /// and the segment it starts at.
+    fn after_playlist(&mut self) {
+        self.start_at_share();
+        let position = self.playhead.position;
+        if let Source::Hls(hls) = &mut self.source
+            && let Some(playlist) = &hls.playlists[hls.version]
+            && let Some(sequence) = playlist.sequence_at(position)
+            && sequence > hls.next
+        {
+            hls.next = sequence;
+        }
+    }
+
+    fn read_subtitles(&mut self, url: &Url, kept: &[u8]) -> Result<(), Error> {
+        let text = String::from_utf8_lossy(kept);
+        let media = hls::media(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
+        if let Source::Hls(hls) = &mut self.source
+            && let Some(subtitles) = &mut hls.subtitles
+        {
+            subtitles.playlist = Some(media);
+        }
+        Ok(())
+    }
+
+    /// A fetch for `goal` started at `started` that failed: tried again a
+    /// while later, unless it failed for good, or as many times as it's
+    /// tried. The subtitles that fail are left, and what plays plays on.
+    #[expect(clippy::too_many_arguments, reason = "what's listed of a fetch")]
+    fn fail(
+        &mut self,
+        now: Instant,
+        goal: Goal,
+        started: Instant,
+        url: &Url,
+        version: Option<usize>,
+        bytes: u64,
+        err: Error,
+    ) {
+        let name = fetch::name(url);
+        log::warn!("{name}: {err}");
+        self.list(Fetched {
+            name: name.clone(),
+            version,
+            bytes,
+            started,
+            took: now.saturating_duration_since(started),
+            failed: Some(err.to_string()),
+            measures: false,
+        });
+        if matches!(goal, Goal::Subtitles | Goal::Cue(_)) {
+            if let Source::Hls(hls) = &mut self.source {
+                hls.subtitles = None;
+            }
+            return;
+        }
+        self.tries += 1;
+        if err.for_good() || self.tries >= TRIES {
+            self.failed = Some(Failed { name, error: err });
+        } else {
+            self.retry_at = Some(now + RETRY);
+        }
+    }
+
+    fn list(&mut self, fetched: Fetched) {
+        self.fetches.push_front(fetched);
+        self.fetches.truncate(LISTED);
+    }
+}
+
+/// Whether what `fetching` fetches, which starts with `piece`, is a
+/// playlist: as it says, by its name, or as it starts.
+fn is_playlist(fetching: &Fetching, piece: &[u8]) -> bool {
+    let kind = fetching.body.kind.as_deref().unwrap_or_default();
+    kind.to_ascii_lowercase().contains("mpegurl")
+        || fetching.url.path().ends_with(".m3u8")
+        || piece.starts_with(b"#EXTM3U")
+}
+
+/// The range of `file` to fetch from byte `at`, to its end at most.
+fn next_range(file: &File, at: u64) -> Goal {
+    let left = file
+        .whole
+        .map_or(u64::MAX, |whole| whole.saturating_sub(at));
+    Goal::Range {
+        from: at,
+        bytes: Some(range_bytes(file.rate).min(left)),
+    }
+}
+
+/// How much of a file playing at `rate` bytes a second a range fetches.
+fn range_bytes(rate: f64) -> u64 {
+    ((rate * RANGE_SECONDS) as u64).clamp(RANGE_BYTES.0, RANGE_BYTES.1)
+}
+
+/// Where segment `index` of `media` starts, in seconds.
+fn start_of(media: &Media, index: usize) -> f64 {
+    media.segments[..index]
+        .iter()
+        .fold(0.0, |start, segment| start + segment.duration)
+}
+
+/// The number of the segment of `media` that's playing at `at`: the last
+/// if it's past them.
+fn sequence_at(media: &Media, at: f64) -> Option<u64> {
+    let mut start = 0.0;
+    for segment in &media.segments {
+        if at < start + segment.duration - TOUCHING {
+            return Some(segment.sequence);
+        }
+        start += segment.duration;
+    }
+    media.segments.last().map(|segment| segment.sequence)
+}
+
+/// The next cue to fetch: the first of the subtitles' segments that
+/// starts in what's loaded from where it plays, not fetched yet.
+fn cue_to_fetch(hls: &Hls, loaded: &Ranges, position: f64) -> Option<usize> {
+    let subtitles = hls.subtitles.as_ref()?;
+    let playlist = subtitles.playlist.as_ref()?;
+    let end = loaded.end_from(position);
+    let mut start = 0.0;
+    for (index, cue) in playlist.segments.iter().enumerate() {
+        let cue_end = start + cue.duration;
+        if cue_end > position && start < end && !subtitles.fetched.contains(&index) {
+            return Some(index);
+        }
+        if start >= end {
+            return None;
+        }
+        start = cue_end;
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "tests/loader.rs"]
+mod tests;

@@ -1,12 +1,15 @@
 //! What senders did, as the window shows it: who connected, the PIN shown
-//! while one pairs, and what it was told to play. The receivers' threads
-//! change it, and each change nudges the window to draw it again.
+//! while one pairs, what it was told to play, and what it does with it.
+//! The receivers' and the player's threads change it, and each change
+//! nudges the window to draw it again.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use airplay::receiver::{Heard, Start, Told};
 use futures::channel::mpsc::UnboundedSender;
 use plist::Value;
+
+use crate::loader::Playback;
 
 /// What senders did.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -21,6 +24,13 @@ pub struct Session {
     pub queue: Vec<Item>,
     /// The rate it was told to play at.
     pub rate: f64,
+    /// Whether it was told a rate since it was told what to play.
+    pub rated: bool,
+    /// What it does with what plays, as its player shows it.
+    pub playback: Option<Playback>,
+    /// How many players it started: what one shows is shown while it's
+    /// the last.
+    pub players: u64,
 }
 
 /// What it was told to play.
@@ -78,10 +88,12 @@ impl Session {
                     position: *start,
                 }];
                 self.rate = *rate;
+                self.rated = true;
             }
             Told::Queue { uuid, url, start } => {
                 if self.queue.is_empty() {
                     self.rate = 0.0;
+                    self.rated = false;
                 }
                 self.queue.push(Item {
                     uuid: Some(uuid.clone()),
@@ -93,7 +105,10 @@ impl Session {
                 self.queue
                     .retain(|item| item.uuid.is_none() || item.uuid != *uuid);
             }
-            Told::Rate(rate) => self.rate = *rate,
+            Told::Rate(rate) => {
+                self.rate = *rate;
+                self.rated = true;
+            }
             // Only the item playing goes anywhere.
             Told::Seek { item, to } => {
                 if let Some(playing) = self.queue.first_mut()
@@ -105,6 +120,7 @@ impl Session {
             Told::Stop => {
                 self.queue.clear();
                 self.rate = 0.0;
+                self.rated = false;
             }
             Told::Asked => {}
         }
