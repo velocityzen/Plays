@@ -14,7 +14,7 @@ use crate::media::tests::made::in_own_folder;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::all;
-use crate::settings::{Save, SeveralFiles, VideoFit};
+use crate::settings::{Save, Settings, SeveralFiles, VideoFit};
 use crate::testing;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -2256,7 +2256,9 @@ fn the_menus_list_a_subtitle_file_found_beside_a_file_after_it_shows(cx: &mut Te
         })
         .unwrap();
     testing::wait_until(&mut cx, |cx| front_is(window, Player::is_known, cx));
-    testing::caught_up(&mut cx, testing::STEP);
+    // Started, and ticked as it started, so its record has nothing left to
+    // tell but the subtitle file.
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     held.wait_reached(1);
     let subtitles = |cx: &mut VisualTestContext| menus_shown(cx).tracks[2].clone();
     assert_eq!(subtitles(&mut cx), Vec::<String>::new(), "none found yet");
@@ -2283,7 +2285,11 @@ fn the_menus_follow_a_block_playing_into_another_chapter(cx: &mut TestAppContext
     let chapter = |cx: &mut VisualTestContext| {
         (menus_shown(cx).state("block.playback.go_to_chapter")).clone()
     };
-    assert!(testing::play_until(&mut cx, |cx| chapter(cx) == json!(1)));
+    // Started too, and ticked as it started, so its record tells nothing
+    // more as it plays on in the chapter.
+    assert!(testing::play_until(&mut cx, |cx| {
+        chapter(cx) == json!(1) && testing::all_started(window, 1, cx)
+    }));
 
     let looked = looks(&mut cx);
     testing::play_on(&mut cx, 2);

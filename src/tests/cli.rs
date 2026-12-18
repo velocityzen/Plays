@@ -1045,7 +1045,8 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
                     })
                     .unwrap()
         });
-        // What changed is told now, as the app does every `LOOK_EVERY`.
+        // What changed is told now, as blocks tell it as they tick, and
+        // they don't tick while the clock stands.
         cx.update(api::events::look);
     };
     let ran = plays_stepping(
@@ -1165,7 +1166,8 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
             listening(cx, 1);
             drop_files(window, cx, &files);
             wait_until(cx, |cx| testing::all_started(window, files.len(), cx));
-            // What changed is told now, as the app does every `LOOK_EVERY`.
+            // What changed is told now, as blocks tell it as they tick, and
+            // they don't tick while the clock stands.
             cx.update(api::events::look);
         },
     );

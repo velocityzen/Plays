@@ -17,7 +17,7 @@ use self::playback::Playback;
 use super::console_window_view::ConsoleWindowView;
 use super::playlist::Playlist;
 use super::playlist_window_view::PlaylistWindowView;
-use crate::api::events::cues;
+use crate::api::events::{self, cues};
 use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
 use crate::cast::Device;
@@ -85,7 +85,7 @@ pub enum BlockEvent {
     PictureInPicture(bool),
     /// It was told where to play (`cast_to`): its cast menu has done.
     CastTo,
-    /// What the menus show of it changed by itself, with no command
+    /// What the menus show of it, or events tell of it, changed
     /// (`Block::tell_changes`).
     Changed,
 }
@@ -100,16 +100,47 @@ pub enum PictureInPicture {
     Open,
 }
 
-/// What the menus show of a block that changes by itself, as it last
-/// told of it (`Block::tell_changes`).
+/// A block's change record: what the menus show of it and events tell of
+/// it, but where it is, as it last told of it (`Block::tell_changes`).
 #[derive(Default)]
 struct Told {
     /// What its file holds, held: changed, it is another (`Arc::make_mut`).
     info: Option<Arc<MediaInfo>>,
-    /// The chapter it's in.
-    chapter: Option<usize>,
     /// The device it casts to.
     casting: Option<Device>,
+    playlist: Option<Playlist>,
+    /// The rest of it.
+    shown: Shown,
+}
+
+/// What `Told` has of a block, but what's compared in place.
+#[derive(Default, PartialEq)]
+struct Shown {
+    /// The chapter it's in.
+    chapter: Option<usize>,
+    label: Option<String>,
+    title: SharedString,
+    /// Counts the files opened in it.
+    opening: u64,
+    /// It knows what its file holds.
+    known: bool,
+    failed: Option<String>,
+    /// It plays, and has moved since it was set to.
+    playing: bool,
+    ended: bool,
+    /// Counts the seeks, and where the last went.
+    seeks: (u64, f64),
+    duration: Option<f64>,
+    volume: f32,
+    muted: bool,
+    speed: f64,
+    picture_in_picture: bool,
+    looping: bool,
+    deinterlace: bool,
+    console: bool,
+    console_window: bool,
+    playlist_window: bool,
+    over_video: OverVideo,
 }
 
 pub struct Block {
@@ -191,8 +222,7 @@ pub struct Block {
     /// The speakers of the screen its window follows, which it plays
     /// through unless it has an output of its own.
     screen_sound: Option<AudioDevice>,
-    /// What the menus show of it that changes by itself, as last told
-    /// (`tell_changes`).
+    /// Its change record, as last told (`tell_changes`).
     told: Told,
     /// What a test makes of it: nothing outside tests.
     pub(crate) hooks: Hooked,
@@ -750,8 +780,9 @@ impl Block {
     }
 
     /// Move playback along, as its window draws a frame: frame queues, end
-    /// of file, looping; tell the cues set on it where it is, and whoever
-    /// draws it what changed by itself (`tell_changes`). What it hands
+    /// of file, looping; tell the cues set on it where it is, whoever draws
+    /// it what changed (`tell_changes`), and those listening for it where
+    /// it is (`events::moved`). What it hands
     /// back, the view drawing it takes: the picture it retired, and whether
     /// anything moves.
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) -> Tick {
@@ -759,32 +790,68 @@ impl Block {
         let tick = self.playback.tick();
         self.watch_cues(cx);
         self.tell_changes(cx);
+        if events::positions_wanted(cx) {
+            events::moved(self.id, self.position(), cx);
+        }
         tick
     }
 
-    /// Tell whoever draws it (`BlockEvent::Changed`) if what the menus show
-    /// of it changed by itself since it last told: what its file holds, as
-    /// it opens or its tracks are picked, the chapter it's in, or the device
-    /// it casts to, as a cast starts or ends.
+    /// Tell whoever draws it (`BlockEvent::Changed`) if its change record
+    /// (`Told`) changed since it last told: what the menus show of it or
+    /// events tell of it, but where it is. Whatever changed it, a command
+    /// or the file itself as it opens, reaches a chapter or ends, it is
+    /// told once, at the tick after.
     fn tell_changes(&mut self, cx: &mut Context<Self>) {
         let info = self.playback.local().info();
-        let chapter =
-            (info.as_ref()).and_then(|info| chapters::at(&info.chapters, self.position()));
-        let casting = self.casting();
+        let shown = self.shown(info.as_deref());
         let told = &self.told;
         let same_info = match (&told.info, &info) {
             (Some(told), Some(now)) => Arc::ptr_eq(told, now),
             (told, now) => told.is_none() && now.is_none(),
         };
-        if same_info && told.chapter == chapter && told.casting.as_ref() == casting {
+        let same_casting = told.casting.as_ref() == self.casting();
+        let same_playlist = told.playlist.as_ref() == self.playlist.as_ref();
+        if same_info && same_casting && same_playlist && told.shown == shown {
             return;
         }
+        let playlist = match same_playlist {
+            true => self.told.playlist.take(),
+            false => self.playlist.clone(),
+        };
         self.told = Told {
-            casting: casting.cloned(),
             info,
-            chapter,
+            casting: self.casting().cloned(),
+            playlist,
+            shown,
         };
         cx.emit(BlockEvent::Changed);
+    }
+
+    /// The rest of its change record (`Told`), as it is now.
+    fn shown(&self, info: Option<&MediaInfo>) -> Shown {
+        let player = self.playback.local();
+        Shown {
+            chapter: info.and_then(|info| chapters::at(&info.chapters, self.position())),
+            label: self.label.clone(),
+            title: self.title.clone(),
+            opening: self.playback.openings(),
+            known: player.is_known(),
+            failed: player.error(),
+            playing: self.has_started(),
+            ended: self.has_ended(),
+            seeks: self.playback.seeks(),
+            duration: self.duration(),
+            volume: player.volume(),
+            muted: player.is_muted(),
+            speed: player.speed(),
+            picture_in_picture: self.in_picture_in_picture(),
+            looping: self.is_looping(),
+            deinterlace: self.deinterlaces(),
+            console: self.shows_console(),
+            console_window: self.shows_console_window(),
+            playlist_window: self.shows_playlist_window(),
+            over_video: self.over_video,
+        }
     }
 
     /// Keeps playback moving (frame queues, end of file, looping) while the

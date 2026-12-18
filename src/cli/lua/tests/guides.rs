@@ -236,8 +236,9 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
         listening(cx, 1);
         plays(cx, &path, &["-b", "2", "do", "block.playback.play"]);
-        // Told once it plays, as slow as the machine is to play it, as the
-        // app tells what changed every `LOOK_EVERY`.
+        // Told once it plays, as slow as the machine is to play it: looked
+        // at now, as a block tells what changed as it ticks, and it doesn't
+        // tick while the clock stands.
         let second = |cx: &mut TestAppContext| {
             window
                 .read_with(cx, |player_window, cx| {
@@ -270,8 +271,9 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     let ran = plays_timed(&mut cx, &path, &args, &Clock::stepped(), SECONDS, |cx| {
         listening(cx, 1);
         plays(cx, &path, &["open", "tests/fixtures/tone.m4a"]);
-        // Told once it has opened, as slow as the machine is to open it,
-        // as the app tells what changed every `LOOK_EVERY`.
+        // Told once it has opened, as slow as the machine is to open it:
+        // looked at now, as a block tells what changed as it ticks, and it
+        // doesn't tick while the clock stands.
         wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, cx| {

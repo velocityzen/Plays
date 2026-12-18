@@ -6,6 +6,7 @@
 
 use crate::media::Source;
 
+#[derive(Clone, PartialEq)]
 pub struct Playlist {
     sources: Vec<Source>,
     /// Where the one playing is in it; or, once it's taken out, how many

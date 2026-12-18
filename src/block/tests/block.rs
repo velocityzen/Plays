@@ -880,13 +880,15 @@ fn a_sound_file_runs_into_the_next_only_as_settings_and_the_block_say(cx: &mut T
     assert!(!played_on_to(&block, "western-tags.wav", &mut cx));
 }
 
-/// A block tells whoever draws it when what the menus show of it changes
-/// by itself, as it ticks, once for each change: not while nothing
-/// changes.
+/// A block tells whoever draws it as its change record changes, what the
+/// menus show and events tell of it, as it ticks: once for each change,
+/// whatever made it, and not while nothing changes.
 #[gpui::test]
-fn a_block_tells_once_what_the_menus_show_of_it_changes_by_itself(cx: &mut TestAppContext) {
+fn a_block_tells_once_each_change_to_its_record(cx: &mut TestAppContext) {
     use std::cell::Cell;
     use std::rc::Rc;
+
+    type Change = Box<dyn Fn(&mut Block, &mut Context<Block>)>;
 
     let (window, mut cx) = testing::start(cx);
     window
@@ -907,18 +909,56 @@ fn a_block_tells_once_what_the_menus_show_of_it_changes_by_itself(cx: &mut TestA
             }
         })
     });
+    let ticked = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            testing::tick(window, cx);
+            cx.run_until_parked();
+        }
+    };
 
-    for _ in 0..3 {
-        testing::tick(window, &mut cx);
-        cx.run_until_parked();
-    }
+    ticked(&mut cx);
     assert_eq!(told.get(), 0, "nothing changed");
 
-    block.update(&mut cx, |block, cx| block.go_to_chapter(1, cx));
-    testing::tick(window, &mut cx);
-    testing::tick(window, &mut cx);
-    cx.run_until_parked();
-    assert_eq!(told.get(), 1, "in another chapter, once");
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "in another chapter",
+            Box::new(|block, cx| block.go_to_chapter(1, cx)),
+        ),
+        (
+            "labeled",
+            Box::new(|block, cx| block.set_label(Some("news".into()), cx)),
+        ),
+        ("quieter", Box::new(|block, _| block.set_volume(0.5))),
+        ("muted", Box::new(|block, _| block.set_muted(true))),
+        ("faster", Box::new(|block, cx| block.set_speed(1.5, cx))),
+        ("looping", Box::new(|block, _| block.set_looping(true))),
+        (
+            "deinterlaced or not",
+            Box::new(|block, cx| block.set_deinterlace_quietly(!block.deinterlaces(), cx)),
+        ),
+        (
+            "without notes over its video",
+            Box::new(|block, cx| {
+                let shown = OverVideo {
+                    notes: false,
+                    ..block.over_video()
+                };
+                block.set_over_video(shown, cx);
+            }),
+        ),
+        (
+            "in a playlist",
+            Box::new(|block, cx| {
+                let more = vec![Source::File(fixture("clip.mp4"))];
+                block.add_to_playlist(more, None, cx).detach();
+            }),
+        ),
+    ];
+    for (count, (change, make)) in (1..).zip(changes) {
+        block.update(&mut cx, |block, cx| make(block, cx));
+        ticked(&mut cx);
+        assert_eq!(told.get(), count, "{change}, once");
+    }
 }
 
 /// Without a test's hooks, a block's tick never fails.

@@ -228,7 +228,6 @@ fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     ran.before = ran.last.replace(spec.id);
     events::command_run(&invocation, spec.id, cx);
     let done = run_spec(spec, invocation, cx);
-    events::command_done(cx);
     cx.set_global(Done);
     done
 }

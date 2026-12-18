@@ -4,6 +4,7 @@
 
 pub mod about;
 mod awake;
+mod changes;
 pub mod default_player;
 mod history;
 mod icon;
@@ -166,9 +167,7 @@ fn set_up(
     menus::register(cx);
     keymap::bind_keys(cx);
     keymap::watch_hotkeys(cx);
-    menus::watch_settings(cx);
-    menus::watch_outputs(cx);
-    menus::watch_app(cx);
+    changes::watch(cx);
     follow_over_video_settings(cx);
     Fades::UI.set(cx);
 }

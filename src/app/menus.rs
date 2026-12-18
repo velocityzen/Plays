@@ -3,18 +3,13 @@
 //! and enabled when they can run, as the API says when the menu opens.
 //! Items show their commands' keys, so the keymap sets the menus again
 //! whenever it changes. They look again at what they show, and are set
-//! again if it changed, as each command is done (`api::observe_done`), a
-//! player window changes, closes or comes to the front, the audio
-//! engine's outputs come and go, Settings change, the screens come and go
-//! or a window moves to another or goes full screen, the devices to cast
-//! to come and go, a block changes by itself (`BlockViewEvent::Changed`),
-//! and the files played lately change: as each tells them, never by
-//! looking from time to time. Only where the system shows a menu bar
-//! (`MenuBar`).
+//! again if it changed, as whatever changes tells of it
+//! (`super::changes`), never by looking from time to time. Only where the
+//! system shows a menu bar (`MenuBar`).
 
 use std::collections::BTreeMap;
 
-use gpui::{App, Context, Global, Menu, MenuItem, SystemMenuType, Window};
+use gpui::{App, Global, Menu, MenuItem, SystemMenuType};
 use serde_json::{Value, json};
 
 use super::player_windows;
@@ -23,7 +18,7 @@ use crate::api::{self, Invocation, Run, Source, Spec, Target, front_window};
 use crate::audio::AudioEngine;
 use crate::audio::output_kind;
 use crate::audio::outputs::{self, Output, SYSTEM_DEFAULT};
-use crate::block::{BlockView, BlockViewEvent, cast_to};
+use crate::block::cast_to;
 use crate::cast::{Casting, Device, Protocol, Shows};
 use crate::files;
 use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
@@ -32,11 +27,11 @@ use crate::media::output::DeviceInfo;
 use crate::media::picture::Tone;
 use crate::media::tempo::{SPEEDS, speed_text};
 use crate::media::tracks::TrackKind;
-use crate::player_window::{PlayerWindow, PlayerWindowHandle};
+use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
+use crate::settings::AudioDevice;
 use crate::settings::fields::{DEBLOCKINGS, FITS, UPSCALINGS};
-use crate::settings::{AudioDevice, Settings};
 
 /// Whether the system shows a menu bar: macOS's does. Linux's gpui keeps
 /// the menus, and nothing shows them, so there they aren't made at all.
@@ -660,16 +655,6 @@ fn command_held_now() -> Option<bool> {
     None
 }
 
-/// Check the menus again when Settings change (floating on top, and the
-/// output picked), and the files played lately: if there's a menu bar.
-pub(super) fn watch_settings(cx: &mut App) {
-    if !MenuBar::shown(cx) {
-        return;
-    }
-    cx.observe_global::<Settings>(refresh).detach();
-    recents::observe(cx, refresh);
-}
-
 /// What the menus show of the app: besides this computer's outputs,
 /// Video → Output Device and Audio → Output Device show the screens, the
 /// one the window in front is on, the devices that show video, the
@@ -677,7 +662,7 @@ pub(super) fn watch_settings(cx: &mut App) {
 /// lists the block in front's chapters; and what each command changes,
 /// for the window and block in front, checks its items.
 #[derive(Clone, Default, PartialEq, Debug)]
-struct MenuState {
+pub(super) struct MenuState {
     screens: Vec<Screen>,
     front: Option<u32>,
     devices: Vec<Device>,
@@ -687,7 +672,7 @@ struct MenuState {
     /// The speakers of the screen the window in front follows, if any.
     follows: Option<AudioDevice>,
     /// The output devices connected, as the audio engine lists them.
-    outputs: Vec<DeviceInfo>,
+    pub(super) outputs: Vec<DeviceInfo>,
     /// The block in front's chapters, by name.
     chapters: Vec<String>,
     /// The block in front's video, audio and subtitle tracks, as the
@@ -790,7 +775,7 @@ impl MenuState {
     }
 
     /// The state of `command`, null for none.
-    fn state(&self, command: &str) -> &Value {
+    pub(super) fn state(&self, command: &str) -> &Value {
         self.states.get(command).unwrap_or(&Value::Null)
     }
 
@@ -823,86 +808,12 @@ impl MenuState {
     }
 }
 
-/// Set the menus again when a screen comes or goes; the player windows
-/// tell them of the devices to cast to. Not without a menu bar.
-pub(super) fn watch_outputs(cx: &mut App) {
+/// Set the menus again if what they show changed, as something tells of
+/// a change (`super::changes`). Not without a menu bar.
+pub(super) fn look_again(cx: &mut App) {
     if !MenuBar::shown(cx) {
         return;
     }
-    screens::on_change(cx, refresh).detach();
-}
-
-/// Look again at what the menus show as each command is done, each player
-/// window changes, comes to the front or goes, moves to another screen or
-/// goes full screen, each block changes by itself, and the audio engine's
-/// outputs come and go. Not without a menu bar.
-pub(super) fn watch_app(cx: &mut App) {
-    if !MenuBar::shown(cx) {
-        return;
-    }
-    api::observe_done(cx, refresh).detach();
-    cx.observe_new(
-        |_: &mut PlayerWindow, window: Option<&mut Window>, cx: &mut Context<PlayerWindow>| {
-            cx.observe_self(|_, cx| refresh(cx)).detach();
-            if let Some(window) = window {
-                watch_window(window, cx);
-            }
-        },
-    )
-    .detach();
-    cx.observe_new(|_: &mut BlockView, _, cx: &mut Context<BlockView>| {
-        cx.subscribe_self(|_, event: &BlockViewEvent, cx| {
-            if matches!(event, BlockViewEvent::Changed) {
-                refresh(cx);
-            }
-        })
-        .detach();
-    })
-    .detach();
-    cx.on_window_closed(refresh).detach();
-    cx.observe_global::<AudioEngine>(refresh).detach();
-}
-
-/// Look again as the player window in `window` comes to the front or
-/// leaves it, and as it moves to another screen or goes full screen or
-/// back: not as it moves or is resized on its screen.
-fn watch_window(window: &mut Window, cx: &mut Context<PlayerWindow>) {
-    cx.observe_window_activation(window, |_, _, cx| refresh(cx))
-        .detach();
-    let mut placed = (screens::of(window, cx), window.is_fullscreen());
-    cx.observe_window_bounds(window, move |_, window, cx| {
-        let now = (screens::of(window, cx), window.is_fullscreen());
-        if now != placed {
-            placed = now;
-            refresh(cx);
-        }
-    })
-    .detach();
-}
-
-/// Whether the menus look again once the current event is handled.
-#[derive(Default)]
-struct Looking(bool);
-
-impl Global for Looking {}
-
-/// Set the menus again once the current event is handled, if what they
-/// show has changed: from a window or block, which can't be read while
-/// they're being changed. Once however often it's asked in one event. Not
-/// without a menu bar.
-pub(super) fn refresh(cx: &mut App) {
-    if !MenuBar::shown(cx) || cx.default_global::<Looking>().0 {
-        return;
-    }
-    cx.global_mut::<Looking>().0 = true;
-    cx.defer(|cx| {
-        cx.global_mut::<Looking>().0 = false;
-        look_again(cx);
-    });
-}
-
-/// Set the menus again if what they show changed.
-fn look_again(cx: &mut App) {
     #[cfg(test)]
     {
         cx.default_global::<Looked>().0 += 1;
