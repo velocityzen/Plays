@@ -32,6 +32,11 @@ impl Kept {
         self.0.lock().iter().any(wanted)
     }
 
+    /// Once it's heard what `wanted` is true of, however long that takes.
+    fn waits_to_hear(&self, wanted: impl Fn(&Heard) -> bool) {
+        drop(self.0.wait_until(|heard| heard.iter().any(&wanted)));
+    }
+
     /// The PIN it was last asked to show.
     fn pin(&self) -> String {
         let heard = self.0.lock();
@@ -334,15 +339,18 @@ fn a_receiver_on_every_address_plays_and_stops() {
     assert_eq!(device.pairing(), Pairing::Transient);
     let (session, _events) = VideoSession::connect(&device, None, &sender()).unwrap();
     assert!(receiver.tells_the_time());
+    // Answered as the session goes on, not as it's set up.
+    kept.waits_to_hear(|heard| {
+        matches!(
+            heard,
+            Heard::Clock {
+                answer: Some(_),
+                ..
+            }
+        )
+    });
+    kept.waits_to_hear(|heard| matches!(heard, Heard::EventAnswer { first: true, .. }));
     session.stop();
-    assert!(kept.heard(|heard| matches!(
-        heard,
-        Heard::Clock {
-            answer: Some(_),
-            ..
-        }
-    )));
-    assert!(kept.heard(|heard| matches!(heard, Heard::EventAnswer { first: true, .. })));
 
     let here = (Ipv4Addr::LOCALHOST, receiver.address().port());
     let mut open = TcpStream::connect(here).unwrap();
