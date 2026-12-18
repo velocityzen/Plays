@@ -391,11 +391,15 @@ pub(super) fn settled(player: &mut Player, done: &mut impl FnMut(&mut Player) ->
 /// times: it takes the time a test slowed it by, or it failed, or it
 /// waited twice since, with no work under way in its demux threads. Its
 /// demux thread carrying a seek out, or reading a file on, is work under
-/// way, however long the machine takes: waits for it don't count. A
-/// network stream's reading isn't, as it can wait on the network without
-/// end.
+/// way, however long the machine takes: waits for it don't count, nor
+/// does a slowed thread taking its time meanwhile, as what's read would
+/// come later than it does. A network stream's reading isn't, as it can
+/// wait on the network without end.
 pub(super) fn idle(player: &Player, from: u64) -> bool {
-    player.shared().taking() || player.error().is_some() || player.decoder_idle_waits() >= from + 2
+    let shared = player.shared();
+    (shared.taking() && !shared.demuxing())
+        || player.error().is_some()
+        || player.decoder_idle_waits() >= from + 2
 }
 
 /// Tick `player` till its decoder has looked again at all it has to do,
@@ -3004,10 +3008,11 @@ fn keeps_up_when_frames_are_rarely_consumed() {
         player.frame_pts().is_some()
     });
     // Each time, 24 frames are due: more than the 16 the queue holds. Its
-    // decoder does all it can before each, however long that takes.
+    // decoder does all it can before each, however long that takes, its
+    // demux thread reading the file on meanwhile.
     for _ in 0..11 {
         time.step(Duration::from_millis(400));
-        player.decoder_looked_again();
+        looked_again(&mut player);
         player.tick();
     }
     // Not skipping, 16 of each 24 frames, it'd be a second and a half
