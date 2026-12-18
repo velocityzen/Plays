@@ -2,9 +2,16 @@
 //! picks, what it has queued and kept, and whether its previews look in
 //! its frame cache first.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
 use super::*;
+
+thread_local! {
+    /// What a test does once a tick on this thread next took the frames
+    /// due.
+    static TOOK_FRAMES: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
 
 /// A test's hooks.
 pub(crate) struct Hooked;
@@ -13,12 +20,26 @@ impl Hooks for Hooked {
     fn previews_from_cache() -> bool {
         crate::media::decoder::preview::hooks::from_cache()
     }
+
+    fn took_frames() {
+        if let Some(then) = TOOK_FRAMES.take() {
+            then();
+        }
+    }
 }
 
 impl Player {
     /// What it shares with its decoder threads: its clock, its sound.
     pub(in crate::media) fn shared(&self) -> &Shared {
         &self.shared
+    }
+
+    /// Do `then` with what it shares with its decoder threads once a tick
+    /// on this thread next took the frames due, before the tick sees
+    /// whether it has what it waits for.
+    pub(in crate::media) fn after_taking_frames(&self, then: impl FnOnce(&Shared) + 'static) {
+        let shared = Arc::clone(&self.shared);
+        TOOK_FRAMES.set(Some(Box::new(move || then(&shared))));
     }
 
     /// Rest after `after` paused, the frames kept going after resting

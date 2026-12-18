@@ -1373,7 +1373,14 @@ impl Player {
             return tick;
         }
         let serial = self.shared.serial();
-        let eof = self.shared.eof();
+        // Read before the frames due are taken: a frame queued before its
+        // stream was said to end is taken with them, so a seek doesn't
+        // stop waiting with the frame before it still shown.
+        let ends = Ends {
+            all: self.shared.eof(),
+            video: self.shared.video_ended(),
+        };
+        let eof = ends.all;
         let has_audio = info.has_audio && self.shared.audio().is_some();
         let running = self.is_set_to_play() && !self.phase.is_waiting();
         self.keep_live_edge(running && info.live);
@@ -1382,6 +1389,7 @@ impl Player {
         // its own at once, that one's never seen.
         let waited = self.moving.waits(self.is_seeking());
         let queued_frames = self.next_frame(running, &mut tick);
+        Hooked::took_frames();
         let video_drained = queued_frames == Some(0);
         let current_pts = (self.on_screen.lock().current.as_ref())
             .filter(|f| f.serial == serial)
@@ -1390,7 +1398,7 @@ impl Player {
         if let Phase::Waiting { since, ended } = self.phase {
             // Skips waiting go on from here, waiting again.
             if !self.moving.skips_wait()
-                && self.done_waiting(&info, has_audio, eof, since, current_pts, queued_frames)
+                && self.done_waiting(&info, has_audio, ends, since, current_pts, queued_frames)
             {
                 self.phase = if ended { Phase::Ended } else { Phase::Ready };
                 self.apply_running();
@@ -1474,17 +1482,17 @@ impl Player {
         &self,
         info: &MediaInfo,
         has_audio: bool,
-        eof: bool,
+        ends: Ends,
         since: Instant,
         current_pts: Option<f64>,
         queued_frames: Option<usize>,
     ) -> bool {
         let video_ready = !info.has_video
-            || eof
-            || self.shared.video_ended()
+            || ends.all
+            || ends.video
             || (current_pts.is_some() && (!self.network || queued_frames > Some(0)));
         let audio_ready = !has_audio
-            || eof
+            || ends.all
             || self.shared.audio_ended()
             || if self.network {
                 self.shared.queued_audio() >= STREAM_START_AUDIO_SECONDS
@@ -1492,7 +1500,7 @@ impl Player {
                 self.shared.queued_audio() > 0.0
             };
         let read_ahead_ready = !self.network
-            || eof
+            || ends.all
             || self.shared.read_ahead() >= STREAM_START_SECONDS
             || self.shared.time().now().saturating_duration_since(since) >= STREAM_MAX_WAIT;
         video_ready && audio_ready && read_ahead_ready
@@ -1739,6 +1747,17 @@ impl OnScreen {
     }
 }
 
+/// Which of the streams of the seek shown its decoder said are queued to
+/// their end, as a tick starts.
+#[derive(Clone, Copy)]
+struct Ends {
+    /// Every frame and sample (`Shared::eof`).
+    all: bool,
+    /// Every frame, or none for as far as the demuxer reads ahead
+    /// (`Shared::video_ended`).
+    video: bool,
+}
+
 /// What a tick's moving on to the frame due did.
 struct Ticked {
     /// The frame the last tick left on screen, taken off since.
@@ -1874,6 +1893,10 @@ trait Hooks {
     fn previews_from_cache() -> bool {
         true
     }
+
+    /// A tick took the frames due, and is to see whether it has what it
+    /// waits for.
+    fn took_frames() {}
 }
 
 #[cfg(test)]

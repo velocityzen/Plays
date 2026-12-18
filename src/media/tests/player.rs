@@ -3864,6 +3864,36 @@ fn paused_a_seek_to_its_end_shows_its_last_frame() {
     }
 }
 
+/// A paused seek to its end waits for the frame it shows there, however
+/// late it's queued: queued, and its picture said to end, once a tick
+/// took the frames due, as a busy machine can, it's still waited for,
+/// the frame before it shown, and shows at the next tick.
+#[test]
+fn a_paused_seek_to_its_end_waits_for_its_frame_queued_as_a_tick_takes_the_frames_due() {
+    let fixture = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    player.seek(0.5);
+    shown_till_landed(&mut player);
+    assert_eq!(frame_number(&player), Some(12));
+    let read = Arc::new(Gate::default());
+    player.shared().hold_reading(1, Arc::clone(&read));
+    player.seek(2.0);
+    read.wait_reached(1);
+    player.after_taking_frames(move |shared| {
+        read.open();
+        until(|| shared.video_ended());
+    });
+    player.tick();
+    assert_eq!(frame_number(&player), Some(12));
+    assert!(player.is_buffering(), "landed on the frame before");
+    player.tick();
+    assert_eq!(frame_number(&player), Some(49));
+    assert!(!player.is_buffering());
+    assert_eq!(player.seeking_to(), None);
+    assert_eq!(player.position(), 2.0);
+}
+
 #[test]
 fn paused_a_seek_past_where_its_picture_ends_shows_its_last_frame() {
     // Its picture ends at 2 s, its sound and subtitles at 2.021 s.
