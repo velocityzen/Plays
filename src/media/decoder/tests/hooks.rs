@@ -54,6 +54,7 @@ fn without_a_tests_hooks_decoding_keeps_none_of_their_fields_and_nothing_slows_o
     assert!(crate::testing::Work::current().is_none());
     unhooked.making_apart();
     Hooks::decoding(&unhooked);
+    unhooked.sound_queued();
     unhooked.all_queued();
     unhooked.up();
     unhooked.down();

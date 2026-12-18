@@ -82,9 +82,9 @@ impl Player {
     }
 
     /// Whether its decoder has queued what's due now, or it failed: the
-    /// frame to show, and the sound to hear in the `next` of its time,
-    /// up to half a second of it; or the end of either; or, both ended
-    /// as it plays, its word that all of it is queued. And whether it's
+    /// frame to show, and more sound than it hears in the `next` of its
+    /// time, up to half a second of it; or the end of either; or, both
+    /// ended as it plays, its word that all of it is queued. And whether it's
     /// done looking for the files beside its file. For a test, to move its
     /// time on only once it has, however long the machine takes.
     pub fn has_what_is_due(&self, next: std::time::Duration) -> bool {
@@ -132,9 +132,11 @@ impl Player {
         let queued_until = (shared.frames()).and_then(|frames| frames.back().map(|f| f.pts));
         let video =
             picture_ended || queued_until.is_some_and(|until| until >= shared.clock().now());
-        // As much as plays in it, at its speed.
+        // More than plays in it, at its speed. Its time moved on to hear
+        // all of it, its end not said, it would play out straight after,
+        // or a step later, as soon as its decoder said so.
         let heard = (next.as_secs_f64() * shared.clock().rate().max(1.0)).min(0.5);
-        let audio = sound_ended || shared.queued_audio() >= heard.max(f64::MIN_POSITIVE);
+        let audio = sound_ended || shared.queued_audio() > heard;
         video && audio
     }
 

@@ -69,6 +69,9 @@ pub(super) trait Hooks {
     /// The decode thread's wait ends.
     fn waited(&self) {}
 
+    /// The decode thread is to say all of its sound is queued.
+    fn sound_queued(&self) {}
+
     /// The decode thread is to say all of it is queued.
     fn all_queued(&self) {}
 

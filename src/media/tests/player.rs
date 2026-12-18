@@ -9,7 +9,7 @@ use subtitles::{Placement, Text};
 use super::*;
 use crate::files::test_folder;
 use crate::media::audio::Mixer;
-use crate::media::decoder::{MediaInfo, Prefetch, Previewed};
+use crate::media::decoder::{MediaInfo, Prefetch, Previewed, Shared};
 use crate::media::still::{self, Still};
 use crate::media::tests::{
     caught_up, http, idle, looked_again, made, play_until, settled, step, step_heard,
@@ -908,6 +908,16 @@ fn played_faster_a_file_plays_out_and_its_sound_is_heard_to_its_end() {
 /// gate it's held at. That's set while the thread is held once it knows
 /// the file, before it reads a packet.
 fn held_all_queued(path: &Path, mixer: Option<&Arc<Mixer>>, speed: f64) -> (Player, Arc<Gate>) {
+    held_where(path, mixer, speed, Shared::hold_all_queued)
+}
+
+/// As `held_all_queued`, its decode thread held where `hold` holds it.
+fn held_where(
+    path: &Path,
+    mixer: Option<&Arc<Mixer>>,
+    speed: f64,
+    hold: impl FnOnce(&Shared, Arc<Gate>),
+) -> (Player, Arc<Gate>) {
     let known = Arc::new(Gate::default());
     (crate::media::decoder::HELD_KNOWN.lock().unwrap()).push((path.to_owned(), known.clone()));
     let source = Source::File(path.to_owned());
@@ -915,7 +925,7 @@ fn held_all_queued(path: &Path, mixer: Option<&Arc<Mixer>>, speed: f64) -> (Play
     player.set_speed(speed);
     known.wait_reached(1);
     let held = Arc::new(Gate::default());
-    player.shared.hold_all_queued(held.clone());
+    hold(&player.shared, held.clone());
     known.open();
     held.wait_reached(1);
     searched(&player);
@@ -976,6 +986,32 @@ fn a_file_whose_streams_ended_has_what_is_due_once_its_decoder_says_all_is_queue
         player.has_played_out()
     });
     assert!(played_out);
+}
+
+/// All of its sound queued, but not its decoder's word that it is, a file
+/// playing has what's due for a step that hears less than all of it, not
+/// for one that hears all of it: its time moved on, it would play out
+/// straight after, or a step later, as soon as its decoder said so. Once
+/// said, it has.
+#[test]
+fn a_file_has_what_is_due_to_hear_all_its_sound_once_its_decoder_says_all_of_it_is_queued() {
+    // Its 0.3 s at 96 kHz are 14,400 frames at 48 kHz: as long as a step
+    // of 300 ms.
+    let fixture = crate::testing::fixture("tune.flac");
+    let path = made::in_own_folder(&fixture, "held-sound-queued", &[] as &[(&str, &str)]);
+    let mixer = Mixer::patient(48_000);
+    let (player, held) = held_where(&path, Some(&mixer), 1.0, Shared::hold_sound_queued);
+    let all = Duration::from_millis(300);
+    let (queued, ended) = (player.shared.queued_audio(), player.shared.audio_ended());
+    let less = player.has_what_is_due(all - STEP);
+    let due = player.has_what_is_due(all);
+    held.open();
+    assert_eq!(queued, all.as_secs_f64());
+    assert!(!ended);
+    assert!(less, "it hears less than it has");
+    assert!(!due, "it hears all of it, not said to be all");
+    until(|| player.shared.eof());
+    assert!(player.has_what_is_due(all), "said to be all");
 }
 
 /// Sought, a player has what's due once frames of the seek are queued,

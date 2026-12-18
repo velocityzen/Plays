@@ -810,6 +810,7 @@ impl Shared {
     /// Say every sample of the file for the seek `serial` has been queued:
     /// its sound is over, and what it runs into is heard straight after.
     pub(super) fn set_audio_finished(&self, serial: u64) {
+        self.hooks().sound_queued();
         self.set_audio_ended(serial);
         if let Some(audio) = &self.audio {
             audio.finish(serial);

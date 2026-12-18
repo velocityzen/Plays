@@ -59,6 +59,9 @@ pub(in crate::media::decoder) struct Hooked {
     /// How long picking the subtitles it opens with takes at least, once
     /// it's found they aren't chosen.
     picking: Mutex<Duration>,
+    /// Where a test holds its decode thread as it says all of its sound
+    /// is queued.
+    sound_queued: Mutex<Option<Arc<Gate>>>,
     /// Where a test holds its decode thread as it says all of it is
     /// queued.
     all_queued: Mutex<Option<Arc<Gate>>>,
@@ -171,6 +174,13 @@ impl Hooks for Hooked {
 
     fn waited(&self) {
         self.ended.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn sound_queued(&self) {
+        let gate = self.sound_queued.lock().clone();
+        if let Some(gate) = gate {
+            gate.pass();
+        }
     }
 
     fn all_queued(&self) {
@@ -286,6 +296,12 @@ impl Hooks for Hooked {
 }
 
 impl Shared {
+    /// Hold its decode thread at `gate` as it's to say all of its sound
+    /// is queued, the last of it queued.
+    pub fn hold_sound_queued(&self, gate: Arc<Gate>) {
+        *self.hooks().sound_queued.lock() = Some(gate);
+    }
+
     /// Hold its decode thread at `gate` as it's to say all of it is
     /// queued, each stream ended.
     pub fn hold_all_queued(&self, gate: Arc<Gate>) {
