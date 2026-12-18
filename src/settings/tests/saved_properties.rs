@@ -2,6 +2,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
+use crate::settings::fields;
 use crate::testing::{json, key, keys_in};
 
 /// Fields a settings file might hold: Plays' own, and others, of any value.
