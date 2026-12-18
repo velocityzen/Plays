@@ -9,8 +9,11 @@ mod audio;
 mod bluetooth;
 pub mod outputs;
 mod speakers;
+#[cfg(test)]
+#[path = "tests/windowless.rs"]
+mod windowless;
 
-pub use audio::{AudioEngine, OutputLease, Route};
+pub use audio::{AudioEngine, OutputLease, Route, Windows};
 #[cfg(test)]
 pub(crate) use audio::{Bluetooth, Devices, Local, hooks::BRINGING};
 #[cfg(test)]

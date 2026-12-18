@@ -10,6 +10,7 @@
 
 mod changes;
 mod keys;
+pub mod sources;
 mod tests;
 mod values;
 

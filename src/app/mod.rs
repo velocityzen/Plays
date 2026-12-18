@@ -33,8 +33,8 @@ pub(crate) use windows::{
     players as player_windows, recent as recent_window, step as step_window,
 };
 
-use crate::api::{self, Invocation};
-use crate::audio::AudioEngine;
+use crate::api::{self, Invocation, Target};
+use crate::audio::{self, AudioEngine};
 use crate::cast::{self, AppPairings, Casting, Certificates, Known, Looker, Pairings};
 use crate::files::{self, Folder};
 use crate::media::nudge::Nudge;
@@ -149,6 +149,7 @@ fn set_up(
     let pairings = Arc::new(pairings.saved_by(files::Saver::of(cx)));
     cx.set_global(AppPairings(Arc::clone(&pairings)));
     audio(cx);
+    serve_audio(cx);
     let certificates = Certificates::load(&folder).saved_by(files::Saver::of(cx));
     let known = Known {
         pairings,
@@ -170,6 +171,24 @@ fn set_up(
     changes::watch(cx);
     follow_over_video_settings(cx);
     Fades::UI.set(cx);
+}
+
+/// What the audio engine asks of the windows: the one in front asks for
+/// the PIN an output wants, and each lets go of an output picked no
+/// longer.
+fn serve_audio(cx: &mut App) {
+    cx.set_global(audio::Windows {
+        ask_for_pin: Rc::new(|device, asks, start, cx| {
+            api::in_window_later(Target::default(), cx, move |player_window, _, cx| {
+                player_window.pair_output(device, asks, start, cx);
+            });
+        }),
+        unpick: Rc::new(|id, cx| {
+            for window in cx.windows().into_iter().filter_map(PlayerWindowHandle::of) {
+                let _ = window.update(cx, |player_window, _, cx| player_window.unpick(id, cx));
+            }
+        }),
+    });
 }
 
 /// The theme looks as Settings → Appearance has it, now and whenever

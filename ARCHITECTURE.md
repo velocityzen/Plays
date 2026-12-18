@@ -208,6 +208,9 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   `<thing>_view.rs` (`BlockView`, `PlayerWindowView`, `PaletteView`), and
   each part a view draws is a `<part>_view.rs` of its own.
 - `src/ui` names no feature; `src/ui/tests/generic.rs` checks.
+- `src/audio` names no window. It asks the windows through
+  `audio::Windows`, which the app sets. `src/audio/tests/windowless.rs`
+  checks.
 - Code one OS builds is in `<file>+macos.rs` or `<file>+linux.rs` beside
   the shared file (`mod+linux.rs` for a `mod.rs`), declared with `#[path]`
   under its `cfg`, as `mod os` where each OS has one, else `mod macos` or

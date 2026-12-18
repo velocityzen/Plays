@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::{Condvar, Mutex};
 use std::thread::ThreadId;
 
@@ -261,6 +262,82 @@ fn device_outputs_go_by_whether_to_wait_for_their_devices(cx: &mut TestAppContex
         let desk = desk.output.output.lock();
         assert_eq!(desk.route, Route::Opening("desk".into()), "opened again");
         assert_eq!(desk.wanted.wait_for_device, wait);
+    });
+}
+
+/// What the windows were asked: each output picked no longer, and each
+/// PIN wanted, by its device's name and what it asks for.
+#[derive(Default)]
+struct Asked {
+    unpicked: Vec<String>,
+    pins: Vec<(String, Asks)>,
+}
+
+/// `Windows` that note in `asked` what they're asked.
+fn noting(asked: &Rc<RefCell<Asked>>) -> Windows {
+    let (unpicked, pins) = (Rc::clone(asked), Rc::clone(asked));
+    Windows {
+        ask_for_pin: Rc::new(move |device, asks, _, _| {
+            pins.borrow_mut().pins.push((device.name, asks));
+        }),
+        unpick: Rc::new(move |id, _| unpicked.borrow_mut().unpicked.push(id.into())),
+    }
+}
+
+/// The app's Settings picking device `den`, and an engine that plays
+/// nowhere, with no devices to pair with.
+fn picking_den(cx: &mut App) -> (AudioDevice, Arc<Devices>) {
+    let den = AudioDevice {
+        id: "den".into(),
+        name: "Den".into(),
+    };
+    let mut settings = Settings::default();
+    settings.audio_output.device = Some(den.clone());
+    cx.set_global(settings);
+    AudioEngine::start_silent(cx);
+    let devices = Devices {
+        local: Local {
+            list: Vec::new,
+            is_connected: |_| true,
+            open: none_there,
+            watch: drop,
+        },
+        bluetooth: Bluetooth::NONE,
+        speakers: None,
+    };
+    (den, Arc::new(devices))
+}
+
+/// An output picked no longer is picked in Settings no longer, and the
+/// windows are told, for the blocks playing through it; one wanting its
+/// PIN, or its password, has them ask for it.
+#[gpui::test]
+fn the_windows_are_asked_what_only_they_can_do(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let (den, devices) = picking_den(cx);
+        let asked = Rc::default();
+        cx.set_global(noting(&asked));
+        AudioEngine::unpick("den", cx);
+        assert_eq!(cx.global::<Settings>().audio_output.device, None);
+        AudioEngine::ask_for_pin(den, Asks::Password, devices, cx);
+        let asked = asked.borrow();
+        assert_eq!(asked.unpicked, ["den"]);
+        assert_eq!(asked.pins, [("Den".to_owned(), Asks::Password)]);
+    });
+}
+
+/// Without the app's windows, as an engine of its own, an output picked
+/// no longer is still picked in Settings no longer, and a PIN wanted is
+/// asked of no one.
+#[gpui::test]
+fn without_windows_the_engine_asks_nothing_of_them(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let (den, devices) = picking_den(cx);
+        assert!(!cx.has_global::<Windows>());
+        AudioEngine::unpick("den", cx);
+        assert_eq!(cx.global::<Settings>().audio_output.device, None);
+        // Asked of no one, and nothing fails.
+        AudioEngine::ask_for_pin(den, Asks::Pin, devices, cx);
     });
 }
 

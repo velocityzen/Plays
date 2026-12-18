@@ -9,10 +9,12 @@
 //! opens its devices on a thread of its own, as that can take a while.
 //! AirPlay speakers are outputs like the rest (`speakers.rs`); one that
 //! wants its PIN has a window ask for it, and is played through once
-//! paired. So are Bluetooth headphones and speakers paired with this
+//! paired. The engine names no window: it asks the app's windows what
+//! only they can do through `Windows`, which the app sets. So are Bluetooth headphones and speakers paired with this
 //! computer while they aren't connected (`bluetooth.rs`): picking one
 //! connects it.
 
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Weak};
@@ -26,7 +28,6 @@ use parking_lot::Mutex;
 use super::bluetooth::{self, Paired};
 use super::speakers::Speakers;
 
-use crate::api::{self, Target};
 use crate::cast::AppPairings;
 use crate::cast::pairing::StartPairing;
 use crate::cast::target::{Asks, Error as PairingError, Pairing};
@@ -34,7 +35,6 @@ use crate::hooks::Unhooked;
 use crate::media::clock::Time;
 use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
-use crate::player_window::PlayerWindowHandle;
 use crate::settings::{AudioDevice, AudioOutputSettings, Save, Settings};
 
 /// How often a device that isn't connected is looked for.
@@ -436,6 +436,24 @@ pub struct AudioEngine {
 
 impl Global for AudioEngine {}
 
+/// What the audio engine asks of the app's windows, as only they can: set
+/// by the app as it starts. Without it, nothing is asked of them.
+#[derive(Clone)]
+pub struct Windows {
+    pub ask_for_pin: AskForPin,
+    pub unpick: Unpick,
+}
+
+/// Ask for the PIN or password (`Asks`) that output `AudioDevice` wants,
+/// and pair with it by `StartPairing`.
+pub type AskForPin = Rc<dyn Fn(AudioDevice, Asks, StartPairing, &mut App)>;
+
+/// Output `&str` is picked no longer: the blocks and windows playing
+/// through it play through the app's output.
+pub type Unpick = Rc<dyn Fn(&str, &mut App)>;
+
+impl Global for Windows {}
+
 impl AudioEngine {
     /// Start the audio, play through the output settings ask for, and follow
     /// settings and devices from then on: this computer's outputs, and the
@@ -574,13 +592,14 @@ impl AudioEngine {
     }
 
     /// Output device `device`, among `devices`, wants the PIN it shows, or
-    /// its password, as `asks` says: the window in front asks for it.
+    /// its password, as `asks` says: the windows ask for it.
     fn ask_for_pin(device: AudioDevice, asks: Asks, devices: Arc<Devices>, cx: &mut App) {
+        let Some(windows) = cx.try_global::<Windows>().cloned() else {
+            return;
+        };
         let id = device.id.clone();
         let start: StartPairing = Arc::new(move || devices.pair(&id));
-        api::in_window_later(Target::default(), cx, move |player_window, _, cx| {
-            player_window.pair_output(device, asks, start, cx);
-        });
+        (windows.ask_for_pin)(device, asks, start, cx);
     }
 
     /// An output device that wanted its PIN was paired with: the outputs
@@ -613,9 +632,8 @@ impl AudioEngine {
                 settings.audio_output.device = None
             });
         }
-        let windows = cx.windows().into_iter();
-        for window in windows.filter_map(PlayerWindowHandle::of) {
-            let _ = window.update(cx, |player_window, _, cx| player_window.unpick(id, cx));
+        if let Some(windows) = cx.try_global::<Windows>().cloned() {
+            (windows.unpick)(id, cx);
         }
     }
 

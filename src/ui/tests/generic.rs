@@ -3,7 +3,9 @@
 //! its tests may, driving the app.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::testing::sources::{named, sources};
 
 /// The crate's modules as `main.rs` declares them, but `ui` and `hooks`,
 /// which every module's hooks for tests share.
@@ -15,77 +17,6 @@ fn features(main: &Path) -> Vec<String> {
         .filter(|name| !["ui", "hooks"].contains(name))
         .map(str::to_owned)
         .collect()
-}
-
-/// The source files in `folder` and below, but tests'.
-fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if path.file_name().is_some_and(|name| name != "tests") {
-                sources(&path, found);
-            }
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            found.push(path);
-        }
-    }
-}
-
-/// What `text` names after `crate::`: each name, or each in a `{…}`
-/// group, at its top.
-fn named(text: &str) -> Vec<&str> {
-    let mut names = Vec::new();
-    for (at, _) in text.match_indices("crate::") {
-        let rest = &text[at + "crate::".len()..];
-        if let Some(group) = rest.strip_prefix('{') {
-            let mut depth = 0;
-            let end = group
-                .find(|c| {
-                    match c {
-                        '{' => depth += 1,
-                        '}' if depth == 0 => return true,
-                        '}' => depth -= 1,
-                        _ => {}
-                    }
-                    false
-                })
-                .unwrap_or(group.len());
-            let mut depth = 0;
-            for part in group[..end].split(|c| {
-                match c {
-                    '{' => depth += 1,
-                    '}' => depth -= 1,
-                    ',' if depth == 0 => return true,
-                    _ => {}
-                }
-                false
-            }) {
-                names.push(head(part.trim()));
-            }
-        } else {
-            names.push(head(rest));
-        }
-    }
-    names
-}
-
-/// The name `path` starts with.
-fn head(path: &str) -> &str {
-    let end = path
-        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .unwrap_or(path.len());
-    &path[..end]
-}
-
-#[test]
-fn what_crate_paths_name_is_read_whole_and_in_groups() {
-    assert_eq!(named("use crate::settings::Settings;"), ["settings"]);
-    assert_eq!(
-        named("use crate::{api, block::{self, Block}, ui::theme};"),
-        ["api", "block", "ui"]
-    );
-    assert_eq!(named("crate::ui::theme::Theme::get(window, cx)"), ["ui"]);
-    assert!(named("use super::theme;").is_empty());
 }
 
 #[test]
