@@ -200,7 +200,7 @@ impl Client {
 }
 
 /// The side that keeps a verifier: the receiver.
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 pub struct Server {
     group: Group,
     b: BigUint,
@@ -209,7 +209,7 @@ pub struct Server {
     salt: Vec<u8>,
 }
 
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 impl Server {
     /// For `password`, with `salt`, and the private value `b`.
     pub fn new<D: Digest>(

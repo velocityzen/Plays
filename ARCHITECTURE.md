@@ -162,8 +162,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 
 | Crate | What it is |
 | --- | --- |
-| `chromecast`, `dlna`, `airplay` | Finding and driving Google Cast, UPnP and AirPlay devices |
-| `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS |
+| `chromecast`, `dlna`, `airplay` | Finding and driving Google Cast, UPnP and AirPlay devices; an AirPlay receiver, with `airplay`'s `receiver` feature |
+| `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS found and announced |
 | `stream-server` | Serves media to devices over HTTP: as is, repackaged or re-encoded |
 | `subtitles` | Subtitles read and timed; drawn, with its `gpui` feature |
 | `hdr` | PQ, HLG, tone mapping, Dolby Vision's reshaping, on the CPU and as a prelude for Metal and WGSL shaders |

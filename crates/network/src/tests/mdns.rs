@@ -299,3 +299,86 @@ fn news_of_what_was_found_waits_to_be_read_a_few_at_most() {
     assert_eq!(waiting.len(), crate::events::MOST_WAITING);
     assert_eq!(waiting[0], Found::Removed("0".into()));
 }
+
+/// The tests' own port for mDNS, which no device on the network hears.
+const TESTS_PORT: u16 = 5454;
+
+fn service(instance: &str, txt: &[(&str, &str)]) -> Service {
+    Service {
+        kind: Named::SERVICES[FIRST].into(),
+        instance: instance.into(),
+        port: 7000,
+        txt: txt
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
+    }
+}
+
+#[test]
+fn an_announced_service_is_found_and_gone_once_dropped() {
+    // Another run of the tests at once announces its own.
+    let instance = format!("Announced {}", std::process::id());
+    let (browser, mut found) = Browser::<Named>::start_on(TESTS_PORT).expect("browsing");
+    let announced = Announced::start_on(
+        TESTS_PORT,
+        "announced-test.local.",
+        &[service(&instance, &[("id", &instance)])],
+    )
+    .expect("announced");
+    let added = Found::Added(instance.clone());
+    assert_eq!(
+        crate::events::wait_for(&mut found, |news| *news == added),
+        Some(added)
+    );
+    assert!(browser.devices().contains(&instance));
+
+    drop(announced);
+    let removed = Found::Removed(instance.clone());
+    assert_eq!(
+        crate::events::wait_for(&mut found, |news| *news == removed),
+        Some(removed)
+    );
+    assert!(!browser.devices().contains(&instance));
+}
+
+/// The addresses `daemon` goes on, on every interface it uses.
+fn addresses(daemon: &ServiceDaemon) -> Vec<IpAddr> {
+    let status = daemon.status().expect("asked").recv().expect("answered");
+    let mdns_sd::DaemonStatus::Running(running) = status else {
+        panic!("running")
+    };
+    let joined = running.enabled_intfs().iter();
+    joined
+        .flat_map(|interface| interface.ipv4().into_iter().chain(interface.ipv6()))
+        .flat_map(|membership| membership.addrs().iter().copied())
+        .collect()
+}
+
+/// On a test's port, the browser and what's announced go on this
+/// computer's loopback alone, which no device on the network hears.
+#[test]
+fn on_a_tests_port_mdns_goes_on_loopback_alone() {
+    let (browser, _found) = Browser::<Named>::start_on(TESTS_PORT).expect("browsing");
+    let service = service("Loopback", &[("id", "loopback")]);
+    let announced =
+        Announced::start_on(TESTS_PORT, "loopback-test.local.", &[service]).expect("announced");
+    for daemon in [&browser.daemon, &announced.daemon] {
+        let at = addresses(daemon);
+        assert!(!at.is_empty(), "on loopback");
+        assert!(at.iter().all(IpAddr::is_loopback), "{at:?}");
+    }
+}
+
+#[test]
+fn a_service_with_a_txt_record_mdns_cannot_carry_is_not_announced() {
+    let long = "x".repeat(300);
+    for txt in [[("a=b", "c")], [("long", long.as_str())]] {
+        let announced = Announced::start_on(
+            TESTS_PORT,
+            "refused-test.local.",
+            &[service("Fine", &[("id", "fine")]), service("Refused", &txt)],
+        );
+        assert!(announced.is_err(), "{txt:?}");
+    }
+}

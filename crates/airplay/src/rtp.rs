@@ -102,8 +102,8 @@ pub fn resend(packet: &[u8]) -> Vec<u8> {
     reply
 }
 
-/// The receiver's side, for the fake one.
-#[cfg(any(test, feature = "fake"))]
+/// The receiver's side.
+#[cfg(any(test, feature = "receiver"))]
 pub mod receiver {
     use super::*;
 

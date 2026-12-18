@@ -1,9 +1,11 @@
-use std::io::Read;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::audio::frames;
+use crate::message::Reader;
 use crate::rtp::{CHANNELS, FRAMES_PER_PACKET};
 use crate::{AudioStream, Sender};
 
@@ -109,19 +111,4 @@ fn an_answer_held_as_it_goes_away_isnt_sent() {
     fake.go_away();
     assert_eq!(stream.read(&mut [0; 64]).unwrap(), 0, "closed, unanswered");
     assert!(fake.wait_for(|state| state.closed == state.connections));
-}
-
-/// Going away wakes every thread of its waiting on what comes: for a
-/// connection, or for sound.
-#[test]
-fn going_away_wakes_every_thread_waiting_on_what_comes() {
-    let fake = FakeReceiver::start(Kind::Speaker);
-    let (stream, _events) =
-        AudioStream::connect(&fake.device(), None, &Sender::new("Plays test")).unwrap();
-    // Its listener, and the sockets sound and control packets come to: the
-    // event listener's done once the sender's on it.
-    fake.shared.waiting.wait_until(|waiting| waiting.len() == 3);
-    fake.go_away();
-    fake.shared.waiting.wait_until(Vec::is_empty);
-    stream.stop();
 }

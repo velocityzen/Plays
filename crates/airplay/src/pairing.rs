@@ -490,8 +490,8 @@ impl Verify {
     }
 }
 
-/// The receiver's side, for the fake one.
-#[cfg(any(test, feature = "fake"))]
+/// The receiver's side.
+#[cfg(any(test, feature = "receiver"))]
 pub mod receiver {
     use super::*;
 
@@ -517,17 +517,46 @@ pub mod receiver {
     }
 
     impl Accessory {
+        /// One known as `id`, with a key of its own and none paired.
+        #[cfg(test)]
         pub fn new(id: &str, pin: &str) -> Self {
+            Self::with(id, rand::random(), pin, Vec::new())
+        }
+
+        /// One known as `id`, signing with `key`, with `paired`: each
+        /// sender's id and long-term public key, as kept.
+        pub fn with(id: &str, key: [u8; 32], pin: &str, paired: Vec<(Vec<u8>, [u8; 32])>) -> Self {
             Self {
                 id: id.to_owned(),
-                signing: SigningKey::from_bytes(&rand::random()),
+                signing: SigningKey::from_bytes(&key),
                 pin: pin.to_owned(),
                 transient_pin: TRANSIENT_PIN.to_owned(),
-                paired: Vec::new(),
+                paired,
                 setup: None,
                 session: None,
                 verify: None,
             }
+        }
+
+        /// Its long-term public key.
+        pub fn public_key(&self) -> [u8; 32] {
+            self.signing.verifying_key().to_bytes()
+        }
+
+        /// The PIN it pairs with.
+        pub fn pin(&self) -> &str {
+            &self.pin
+        }
+
+        /// The senders paired with a PIN: each one's id and long-term
+        /// public key, in the order they paired.
+        pub fn pairings(&self) -> Vec<(Vec<u8>, [u8; 32])> {
+            self.paired.clone()
+        }
+
+        /// Forget the sender `id`, which must pair again.
+        pub fn forget(&mut self, id: &[u8]) {
+            self.paired.retain(|(paired, _)| paired != id);
         }
 
         /// Pair with `pin` from now on, as a TV that shows another does.
@@ -542,6 +571,7 @@ pub mod receiver {
         }
 
         /// The ids of the senders paired with a PIN.
+        #[cfg(test)]
         pub fn paired(&self) -> Vec<String> {
             self.paired
                 .iter()

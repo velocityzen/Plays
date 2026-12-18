@@ -86,6 +86,16 @@ impl Browser {
         Ok((Self(browser), found))
     }
 
+    /// As `start`, with mDNS on `port`: a test's.
+    #[cfg(test)]
+    pub(crate) fn start_on(port: u16) -> Result<(Self, Receiver<Found>)> {
+        let (browser, found) = mdns::Browser::start_on(port).map_err(|err| match err {
+            mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
+            mdns::Error::Io(err) => Error::Io(err),
+        })?;
+        Ok((Self(browser), found))
+    }
+
     /// The receivers found so far, by id.
     pub fn devices(&self) -> Vec<Device> {
         self.0.devices()

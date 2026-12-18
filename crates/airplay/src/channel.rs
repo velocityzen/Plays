@@ -37,7 +37,7 @@ impl Keys {
     }
 
     /// The other side's.
-    #[cfg(any(test, feature = "fake"))]
+    #[cfg(any(test, feature = "receiver"))]
     pub fn swapped(self) -> Self {
         Self {
             write: self.read,

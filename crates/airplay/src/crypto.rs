@@ -74,7 +74,7 @@ pub fn cbc_encrypt(key: &[u8; BLOCK], iv: &[u8; BLOCK], data: &mut [u8]) {
 }
 
 /// What [`cbc_encrypt`] encrypted, decrypted in place.
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 pub fn cbc_decrypt(key: &[u8; BLOCK], iv: &[u8; BLOCK], data: &mut [u8]) {
     use aes::cipher::BlockDecrypt;
     let aes = Aes128::new(key.into());
@@ -106,7 +106,7 @@ pub fn base64(bytes: &[u8]) -> String {
 }
 
 /// What `text` holds in base64, padded or not.
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 pub fn unbase64(text: &str) -> Option<Vec<u8>> {
     let digits = text
         .trim_end_matches('=')
