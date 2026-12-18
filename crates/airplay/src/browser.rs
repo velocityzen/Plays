@@ -1,6 +1,7 @@
 //! Finding receivers: mDNS for `_airplay._tcp` and `_raop._tcp`, a
 //! receiver's two records put together by its id. This computer's own
-//! AirPlay Receiver, which macOS has on, is left out.
+//! AirPlay Receiver, which macOS has on, is left out. Another receiver on
+//! this computer, as an Apple TV emulated, is found as any is.
 
 use std::net::IpAddr;
 
@@ -41,14 +42,24 @@ impl Protocol for AirPlay {
 
     fn device(records: &[Option<&Record>]) -> Option<Device> {
         let device = Device::from_records(*records.get(AIRPLAY)?, *records.get(RAOP)?)?;
-        // This computer itself: what plays here would play here again.
-        (!device.is_at(&this_computer())).then_some(device)
+        (!this_computers_own(&device)).then_some(device)
     }
 
     fn claiming(mut device: Device, id: &str) -> Device {
         id.clone_into(&mut device.id);
         device
     }
+}
+
+/// Whether `device` is this computer's own AirPlay Receiver, where what
+/// plays here would play here again: a Mac, or one that says no model, at
+/// one of this computer's addresses.
+fn this_computers_own(device: &Device) -> bool {
+    let a_mac = device.model.is_empty()
+        || ["Mac", "iMac"]
+            .iter()
+            .any(|mac| device.model.starts_with(mac));
+    a_mac && device.is_at(&this_computer())
 }
 
 /// This computer's addresses on its networks, where its own AirPlay
