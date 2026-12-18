@@ -6,6 +6,7 @@ use super::*;
 fn picture(time: f64) -> Picture {
     Picture {
         time,
+        version: None,
         width: 2,
         height: 2,
         bgra: vec![0; 16],
@@ -204,4 +205,70 @@ fn sound_no_speaker_plays_is_let_go_of() {
     screen.follow(Instant::now(), 0.0, true);
     assert_eq!(shown(&screen, 10.0), None);
     assert_eq!(screen.held(), (0, 1));
+}
+
+/// A picture let go of, never shown, as it came too late, is counted as
+/// dropped; one shown isn't, nor what a seek lets go of.
+#[test]
+fn pictures_that_come_too_late_are_dropped() {
+    let buffer = Buffer::new();
+    let screen = Screen::new(Arc::clone(&buffer));
+    let mut out = screen.out(0);
+    for index in 0..10 {
+        assert!(out.picture(picture(f64::from(index))));
+    }
+    drop(out);
+    assert_eq!(shown(&screen, 0.0), Some(0.0));
+    assert_eq!(shown(&screen, 1.0), Some(1.0));
+    assert_eq!(screen.dropped(), 0, "each shown");
+    // 2, 3 and 4 never shown.
+    assert_eq!(shown(&screen, 5.5), Some(5.0));
+    assert_eq!(screen.dropped(), 3);
+    assert_eq!(shown(&screen, 5.9), Some(5.0));
+    assert_eq!(screen.dropped(), 3);
+    buffer.seek(20.0);
+    screen.sought(1);
+    assert_eq!(screen.dropped(), 3, "none for a seek");
+    let mut out = screen.out(1);
+    for index in 20..23 {
+        assert!(out.picture(picture(f64::from(index))));
+    }
+    drop(out);
+    // The first since the seek shows till its time; then 21 is skipped.
+    assert_eq!(shown(&screen, 0.0), Some(20.0));
+    assert_eq!(shown(&screen, 22.0), Some(22.0));
+    assert_eq!(screen.dropped(), 4);
+}
+
+/// The version playing is that of the picture shown; what's decoded is
+/// as the decoder says.
+#[test]
+fn the_version_playing_and_what_is_decoded_are_kept() {
+    use crate::decode::{SoundStream, Streams};
+
+    let screen = Screen::new(Buffer::new());
+    assert_eq!(screen.playing(), None);
+    assert_eq!(screen.streams(), Streams::default());
+    let mut out = screen.out(0);
+    for (time, version) in [(0.0, 0), (1.0, 2)] {
+        let mut picture = picture(time);
+        picture.version = Some(version);
+        assert!(out.picture(picture));
+    }
+    let streams = Streams {
+        video: None,
+        sound: Some(SoundStream {
+            codec: "eac3".into(),
+            channels: 6,
+            rate: 48_000,
+        }),
+    };
+    out.streams(streams.clone());
+    drop(out);
+    assert_eq!(screen.streams(), streams);
+    assert_eq!(screen.playing(), None, "none shown yet");
+    shown(&screen, 0.5);
+    assert_eq!(screen.playing(), Some(0));
+    shown(&screen, 1.0);
+    assert_eq!(screen.playing(), Some(2));
 }

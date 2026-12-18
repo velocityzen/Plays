@@ -9,6 +9,7 @@ mod decode;
 mod decoder;
 mod device;
 mod fetch;
+mod graphs;
 mod hls;
 mod kept;
 mod loader;

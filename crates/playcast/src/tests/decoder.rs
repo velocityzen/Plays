@@ -15,6 +15,8 @@ struct Times {
 
 impl Out for Times {
     fn picture(&mut self, picture: Picture) -> bool {
+        // A file has no versions.
+        assert_eq!(picture.version, None);
         self.pictures.push(picture.time);
         self.pictures.len() < self.most
     }
@@ -54,6 +56,9 @@ fn a_file_decodes_from_what_is_kept() {
     };
     assert_eq!(decoding.file(&mut input, 0.0, &mut times), Ok(false));
     assert!(times.pictures[0].abs() < 1e-6, "{}", times.pictures[0]);
+    let streams = decoding.streams();
+    assert_eq!(streams.video.unwrap().codec, "h264");
+    assert_eq!(streams.sound.unwrap().codec, "aac");
     assert!(
         times
             .pictures

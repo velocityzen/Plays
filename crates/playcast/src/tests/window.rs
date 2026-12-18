@@ -388,6 +388,7 @@ fn the_picture_of_the_moment_is_shown(cx: &mut TestAppContext) {
     for (time, width, light) in [(0.0, 4, hdr), (1.0, 2, Light::Sdr), (2.0, 6, hdr)] {
         assert!(out.picture(Picture {
             time,
+            version: None,
             width,
             height: 2,
             bgra: vec![0; width as usize * 2 * 4],
@@ -436,4 +437,199 @@ fn the_picture_of_the_moment_is_shown(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert_eq!(drawn(cx), None);
+}
+
+#[test]
+fn the_stream_is_said_as_it_is() {
+    let url = url::Url::parse("http://192.0.2.1/0.m3u8").unwrap();
+    let full = Version {
+        url: url.clone(),
+        bandwidth: 8_000_000,
+        codecs: Some("hvc1.2.4.L150.B0,mp4a.40.2".into()),
+        resolution: Some((1920, 1080)),
+        frame_rate: Some(23.976),
+        range: Some("PQ".into()),
+    };
+    assert_eq!(
+        version_said(&full),
+        "1920×1080, 23.976 fps, HDR PQ, hvc1.2.4.L150.B0, mp4a.40.2, 8.0 Mbit/s"
+    );
+    let bare = Version {
+        url,
+        bandwidth: 600_000,
+        codecs: None,
+        resolution: None,
+        frame_rate: None,
+        range: None,
+    };
+    assert_eq!(version_said(&bare), "SDR, 600 kbit/s");
+    let video = VideoStream {
+        codec: "h264".into(),
+        size: Some((1280, 710)),
+        frame_rate: Some(30.0),
+    };
+    assert_eq!(video_said(&video), "h264, 1280×710, 30 fps");
+    let bare_video = VideoStream {
+        codec: "av1".into(),
+        size: None,
+        frame_rate: None,
+    };
+    assert_eq!(video_said(&bare_video), "av1");
+    let sound = |codec: &str, channels, rate| SoundStream {
+        codec: codec.into(),
+        channels,
+        rate,
+    };
+    assert_eq!(
+        sound_said(&sound("eac3", 6, 48_000)),
+        "eac3, 6 channels, 48 kHz"
+    );
+    assert_eq!(
+        sound_said(&sound("aac", 1, 44_100)),
+        "aac, 1 channel, 44.1 kHz"
+    );
+    assert_eq!(fps(29.97), "29.97 fps");
+    assert_eq!(fps(60_000.0 / 1001.0), "59.94 fps");
+    assert_eq!(fps(25.0), "25 fps");
+    assert_eq!(frames(0), "0 frames");
+    assert_eq!(frames(1), "1 frame");
+    assert_eq!(frames(12), "12 frames");
+}
+
+/// What plays an HLS stream of two versions, the second fetched, 12 s
+/// loaded ahead of its start.
+fn two_versions(now: Instant) -> crate::loader::Playback {
+    let url = url::Url::parse("http://192.0.2.1/video.m3u8").unwrap();
+    let mut playback = crate::loader::Loader::new(
+        crate::fetch::Client::default(),
+        url.clone(),
+        crate::loader::Start::Seconds(0.0),
+        1.0,
+        None,
+        crate::speed::Set {
+            speed: Speed::Unlimited,
+            cut: false,
+        },
+        now,
+    )
+    .playback();
+    playback.playhead.waiting = false;
+    playback.loaded.add(0.0, 12.0);
+    playback.throughput = Some(6_000_000.0);
+    playback.versions = [900_000, 3_000_000]
+        .map(|bandwidth| Version {
+            url: url.clone(),
+            bandwidth,
+            codecs: None,
+            resolution: None,
+            frame_rate: None,
+            range: None,
+        })
+        .into();
+    playback.version = Some(1);
+    playback
+}
+
+/// Each tick takes a sample of what plays, as the network is then, and
+/// none while nothing plays.
+#[gpui::test]
+fn each_tick_takes_a_sample_of_what_plays(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let now = Instant::now();
+    let samples = |cx: &mut TestAppContext| {
+        read(window, cx, |view| {
+            view.history().samples().iter().copied().collect::<Vec<_>>()
+        })
+    };
+    window.update(cx, |view, _, cx| view.tick(now, cx)).unwrap();
+    assert!(samples(cx).is_empty());
+
+    window
+        .update(cx, |view, _, cx| {
+            view.session
+                .change(|session| session.playback = Some(two_versions(now)));
+            view.set_speed(Speed::Limited(8_000_000.0), false, cx);
+            view.set_cut(true, cx);
+            view.tick(now, cx);
+        })
+        .unwrap();
+    let [sample] = samples(cx)[..] else {
+        panic!("one sample");
+    };
+    assert_eq!(sample.at, now);
+    assert_eq!(sample.throughput, Some(6_000_000.0));
+    assert_eq!(sample.limit, Some(8_000_000.0));
+    assert!(sample.cut);
+    assert_eq!(sample.ahead, 12.0);
+    assert_eq!(
+        (sample.version, sample.bandwidth),
+        (Some(1), Some(3_000_000.0))
+    );
+
+    // A file's bitrate, where it has no versions.
+    window
+        .update(cx, |view, _, cx| {
+            view.set_speed(Speed::Unlimited, false, cx);
+            view.session.change(|session| {
+                let playback = session.playback.as_mut().unwrap();
+                playback.versions.clear();
+                playback.version = None;
+                playback.bitrate = Some(2_000_000.0);
+            });
+            view.tick(now + Duration::from_secs(1), cx);
+            view.session.change(|session| session.playback = None);
+            view.tick(now + Duration::from_secs(2), cx);
+        })
+        .unwrap();
+    let taken = samples(cx);
+    assert_eq!(taken.len(), 2, "none once nothing plays");
+    assert_eq!(taken[1].limit, None);
+    assert_eq!(
+        (taken[1].version, taken[1].bandwidth),
+        (None, Some(2_000_000.0))
+    );
+}
+
+/// The graphs are drawn once there are samples, and the version of the
+/// picture shown is marked as playing.
+#[gpui::test]
+fn the_graphs_and_the_version_playing_are_drawn(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let drawn = |cx: &mut VisualTestContext| {
+        window.update(cx, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+    };
+    let now = Instant::now();
+    let screen = crate::screen::Screen::new(crate::buffer::Buffer::new());
+    let picture = crate::decode::Picture {
+        time: 0.0,
+        version: Some(1),
+        width: 2,
+        height: 2,
+        bgra: vec![0; 16],
+        light: crate::picture::Light::Sdr,
+    };
+    assert!(crate::decode::Out::picture(&mut screen.out(0), picture));
+    window
+        .update(cx, |view, _, _| {
+            view.session.change(|session| {
+                session.playback = Some(two_versions(now));
+                session.screen = Some(Shared(Arc::clone(&screen)));
+            });
+        })
+        .unwrap();
+    drawn(cx);
+    assert!(cx.debug_bounds("graphs").is_none(), "no samples yet");
+    window.update(cx, |view, _, cx| view.tick(now, cx)).unwrap();
+    // The picture's taken as the video's drawn, after the list.
+    drawn(cx);
+    drawn(cx);
+    assert!(cx.debug_bounds("graphs").is_some());
+    let playing = cx.debug_bounds("playing").expect("one playing");
+    let first = cx.debug_bounds("version-0").unwrap();
+    let second = cx.debug_bounds("version-1").unwrap();
+    assert!(second.contains(&playing.center()) && !first.contains(&playing.center()));
 }

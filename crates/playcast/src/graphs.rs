@@ -1,0 +1,346 @@
+//! Graphs of what a device's player does over the last 2 minutes, on one
+//! time axis: the throughput measured beside the network's speed, the
+//! seconds loaded ahead, and the bandwidth of the version fetched. A line
+//! marks each move between versions, and where the network was cut is
+//! shaded.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    Bounds, Div, Hsla, ParentElement, PathBuilder, Pixels, Styled, Window, canvas, div, fill,
+    point, px,
+};
+
+use crate::speed::rate;
+use crate::widgets::colors;
+
+/// How long the graphs go back.
+pub const KEPT: Duration = Duration::from_secs(120);
+
+/// How tall a graph is.
+const HEIGHT: f32 = 44.;
+
+/// What the player does at a moment.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sample {
+    pub at: Instant,
+    /// The throughput measured, in bits a second.
+    pub throughput: Option<f64>,
+    /// The network's speed, in bits a second: none for no limit.
+    pub limit: Option<f64>,
+    pub cut: bool,
+    /// How much is loaded ahead of where it plays, in seconds.
+    pub ahead: f64,
+    /// The version fetched.
+    pub version: Option<usize>,
+    /// The version's bandwidth, or a file's bitrate, in bits a second.
+    pub bandwidth: Option<f64>,
+}
+
+/// A move between versions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Move {
+    pub at: Instant,
+    pub from: usize,
+    pub to: usize,
+}
+
+/// The samples of the last 2 minutes, the first first.
+#[derive(Default)]
+pub struct History {
+    samples: VecDeque<Sample>,
+}
+
+impl History {
+    /// Keep `sample`, and let go of what's more than 2 minutes before it.
+    pub fn record(&mut self, sample: Sample) {
+        while self
+            .samples
+            .front()
+            .is_some_and(|first| sample.at.saturating_duration_since(first.at) > KEPT)
+        {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+    }
+
+    pub fn samples(&self) -> &VecDeque<Sample> {
+        &self.samples
+    }
+
+    /// Where the version fetched moved.
+    pub fn moves(&self) -> Vec<Move> {
+        self.samples
+            .iter()
+            .zip(self.samples.iter().skip(1))
+            .filter_map(|(before, after)| match (before.version, after.version) {
+                (Some(from), Some(to)) if from != to => Some(Move {
+                    at: after.at,
+                    from,
+                    to,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Where the network was cut: from when, and till when, if it's
+    /// connected again.
+    pub fn cuts(&self) -> Vec<(Instant, Option<Instant>)> {
+        let mut cuts = Vec::new();
+        let mut since = None;
+        for sample in &self.samples {
+            match (sample.cut, since) {
+                (true, None) => since = Some(sample.at),
+                (false, Some(from)) => {
+                    cuts.push((from, Some(sample.at)));
+                    since = None;
+                }
+                _ => {}
+            }
+        }
+        cuts.extend(since.map(|from| (from, None)));
+        cuts
+    }
+
+    /// The graphs of it at `now`.
+    pub fn graphs(&self, now: Instant) -> [Graph; 3] {
+        let line = |value: fn(&Sample) -> Option<f64>| -> Vec<(Instant, Option<f64>)> {
+            self.samples
+                .iter()
+                .map(|sample| (sample.at, value(sample)))
+                .collect()
+        };
+        let last = self.samples.back();
+        let throughput = Graph::new(
+            "Throughput",
+            vec![
+                Line::of(line(|sample| sample.limit), colors::muted(), true),
+                Line::of(line(|sample| sample.throughput), colors::accent(), false),
+            ],
+            last.map(|sample| match (sample.throughput, sample.limit) {
+                (Some(measured), Some(limit)) => {
+                    format!("{}, limit {}", rate(measured), rate(limit))
+                }
+                (Some(measured), None) => rate(measured),
+                (None, Some(limit)) => format!("limit {}", rate(limit)),
+                (None, None) => String::new(),
+            }),
+            rate,
+        );
+        let ahead = Graph::new(
+            "Ahead",
+            vec![Line::of(
+                line(|sample| Some(sample.ahead)),
+                colors::accent(),
+                false,
+            )],
+            last.map(|sample| seconds(sample.ahead)),
+            seconds,
+        );
+        let version = Graph::new(
+            "Version",
+            vec![Line::of(
+                line(|sample| sample.bandwidth),
+                colors::accent(),
+                false,
+            )],
+            last.and_then(|sample| sample.bandwidth).map(rate),
+            rate,
+        );
+        [throughput, ahead, version].map(|graph| graph.at(now, self))
+    }
+}
+
+/// One graph: its title, what it says now, the top of its scale, its
+/// lines, and the marks over them.
+#[derive(Clone)]
+pub struct Graph {
+    pub title: &'static str,
+    pub now: String,
+    pub top: f64,
+    pub said_top: String,
+    lines: Vec<Line>,
+    /// How long ago each move was.
+    moves: Vec<Duration>,
+    /// How long ago each cut began and ended.
+    cuts: Vec<(Duration, Duration)>,
+}
+
+/// A line of values, each at a moment: none where there's none.
+#[derive(Clone)]
+struct Line {
+    values: Vec<(Instant, Option<f64>)>,
+    /// How long ago each value was, once placed.
+    ago: Vec<(Duration, Option<f64>)>,
+    color: Hsla,
+    dashed: bool,
+}
+
+impl Line {
+    fn of(values: Vec<(Instant, Option<f64>)>, color: Hsla, dashed: bool) -> Self {
+        Self {
+            values,
+            ago: Vec::new(),
+            color,
+            dashed,
+        }
+    }
+}
+
+impl Graph {
+    fn new(
+        title: &'static str,
+        lines: Vec<Line>,
+        now: Option<String>,
+        said: fn(f64) -> String,
+    ) -> Self {
+        let largest = lines
+            .iter()
+            .flat_map(|line| line.values.iter().filter_map(|(_, value)| *value))
+            .fold(0.0, f64::max);
+        let top = top(largest);
+        Self {
+            title,
+            now: now.unwrap_or_default(),
+            top,
+            said_top: said(top),
+            lines,
+            moves: Vec::new(),
+            cuts: Vec::new(),
+        }
+    }
+
+    /// Placed at `now`, with `history`'s marks.
+    fn at(mut self, now: Instant, history: &History) -> Self {
+        let ago = |at: Instant| now.saturating_duration_since(at);
+        for line in &mut self.lines {
+            line.ago = line
+                .values
+                .iter()
+                .map(|&(at, value)| (ago(at), value))
+                .collect();
+        }
+        self.moves = history.moves().iter().map(|moved| ago(moved.at)).collect();
+        self.cuts = history
+            .cuts()
+            .iter()
+            .map(|&(from, to)| (ago(from), to.map_or(Duration::ZERO, ago)))
+            .collect();
+        self
+    }
+
+    /// Where a value is, from 0 at the bottom to 1 at the top of its scale.
+    pub fn height_of(&self, value: f64) -> f64 {
+        (value / self.top).clamp(0.0, 1.0)
+    }
+
+    /// Drawn, under its title, what it says now and its scale's top.
+    pub fn view(self) -> Div {
+        let header = div()
+            .flex()
+            .gap_2()
+            .text_xs()
+            .child(div().text_color(colors::muted()).child(self.title))
+            .child(div().flex_1().min_w_0().child(self.now.clone()))
+            .child(
+                div()
+                    .text_color(colors::muted())
+                    .child(format!("to {}", self.said_top)),
+            );
+        let drawn = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| self.paint(bounds, window),
+        )
+        .w_full()
+        .h(px(HEIGHT))
+        .bg(colors::background());
+        div().flex().flex_col().gap_0p5().child(header).child(drawn)
+    }
+
+    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let width = f64::from(bounds.size.width);
+        let height = f64::from(bounds.size.height);
+        let x = |ago: Duration| {
+            let share = 1.0 - ago.as_secs_f64() / KEPT.as_secs_f64();
+            bounds.origin.x + px((share.max(0.0) * width) as f32)
+        };
+        let y = |share: f64| bounds.origin.y + px(((1.0 - share) * height) as f32);
+        for &(from, to) in &self.cuts {
+            let mut shade = colors::warning();
+            shade.a = 0.25;
+            let cut = Bounds::from_corners(
+                point(x(from), bounds.origin.y),
+                point(x(to), bounds.origin.y + bounds.size.height),
+            );
+            window.paint_quad(fill(cut, shade));
+        }
+        for &moved in &self.moves {
+            let mut line = PathBuilder::stroke(px(1.)).dash_array(&[px(2.), px(2.)]);
+            line.move_to(point(x(moved), y(0.0)));
+            line.line_to(point(x(moved), y(1.0)));
+            if let Ok(path) = line.build() {
+                window.paint_path(path, colors::text());
+            }
+        }
+        for line in &self.lines {
+            let mut path = PathBuilder::stroke(px(1.5));
+            if line.dashed {
+                path = path.dash_array(&[px(4.), px(3.)]);
+            }
+            let mut drawn = false;
+            let mut on = false;
+            for &(ago, value) in line.ago.iter().filter(|(ago, _)| *ago <= KEPT) {
+                let Some(value) = value.filter(|value| value.is_finite()) else {
+                    on = false;
+                    continue;
+                };
+                let at = point(x(ago), y(self.height_of(value)));
+                if on {
+                    path.line_to(at);
+                    drawn = true;
+                } else {
+                    path.move_to(at);
+                    on = true;
+                }
+            }
+            if drawn && let Ok(built) = path.build() {
+                window.paint_path(built, line.color);
+            }
+        }
+    }
+}
+
+/// The top of a scale that fits `largest`: 1, 2 or 5 times a power of ten,
+/// the least at or above it. 1 where there's nothing above 0.
+pub fn top(largest: f64) -> f64 {
+    if !largest.is_finite() || largest <= 0.0 {
+        return 1.0;
+    }
+    let power = 10f64.powf(largest.log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|step| step * power)
+        .find(|&top| top >= largest * (1.0 - 1e-9))
+        .unwrap_or(10.0 * power)
+}
+
+fn seconds(seconds: f64) -> String {
+    format!("{seconds:.1} s")
+}
+
+/// Under the graphs: how far back they go.
+pub fn axis() -> Div {
+    div()
+        .flex()
+        .justify_between()
+        .text_xs()
+        .text_color(colors::muted())
+        .child(format!("{} s ago", KEPT.as_secs()))
+        .child("now")
+}
+
+#[cfg(test)]
+#[path = "tests/graphs.rs"]
+mod tests;

@@ -21,6 +21,8 @@ use crate::picture::{Light, Pictures};
 /// A picture, and where it plays.
 pub struct Picture {
     pub time: f64,
+    /// The version of the stream it's of: none for a file.
+    pub version: Option<usize>,
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
@@ -49,6 +51,34 @@ impl Sound {
 pub trait Out {
     fn picture(&mut self, picture: Picture) -> bool;
     fn sound(&mut self, sound: Sound) -> bool;
+    /// What's decoded from now on.
+    fn streams(&mut self, _streams: Streams) {}
+}
+
+/// What's decoded, as the window lists it.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Streams {
+    pub video: Option<VideoStream>,
+    pub sound: Option<SoundStream>,
+}
+
+/// Video decoded.
+#[derive(Clone, PartialEq, Debug)]
+pub struct VideoStream {
+    /// FFmpeg's name for its codec.
+    pub codec: String,
+    /// The size its pictures are coded at.
+    pub size: Option<(u32, u32)>,
+    pub frame_rate: Option<f64>,
+}
+
+/// Sound decoded.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SoundStream {
+    /// FFmpeg's name for its codec.
+    pub codec: String,
+    pub channels: u16,
+    pub rate: u32,
 }
 
 /// A segment that didn't decode, and why.
@@ -70,6 +100,7 @@ const EARLY: f64 = 1e-3;
 
 struct Video {
     index: usize,
+    said: VideoStream,
     decoder: decoders::Decoder,
     time_base: f64,
     frame: frame::Video,
@@ -77,6 +108,7 @@ struct Video {
 
 struct Audio {
     index: usize,
+    said: SoundStream,
     decoder: ffmpeg_next::decoder::Audio,
     time_base: f64,
     decoded: frame::Audio,
@@ -173,7 +205,7 @@ impl Decoding {
             .map_err(|err| format!("it isn't read: {err}"))?;
         let mut input = format::input_from_stream(io, None, None)
             .map_err(|err| format!("it doesn't open: {err}"))?;
-        self.open(&input)?;
+        self.open(&input, out)?;
         let packets: Vec<Packet> = input.packets().map(|(_, packet)| packet).collect();
         let offset = segment.start - self.anchor(&packets).unwrap_or(0.0);
         let mut gave = false;
@@ -195,24 +227,39 @@ impl Decoding {
         Ok(Went::On(gave))
     }
 
-    /// Decoders for `input`'s best video and sound, unless open already.
-    fn open(&mut self, input: &Input) -> Result<(), String> {
+    /// Decoders for `input`'s best video and sound, unless open already:
+    /// `out` is told of what they decode, as they open.
+    fn open(&mut self, input: &Input, out: &mut dyn Out) -> Result<(), String> {
         let video = input.streams().best(media::Type::Video);
         let audio = input.streams().best(media::Type::Audio);
         if video.is_none() && audio.is_none() {
             return Err("it has no video or sound".to_owned());
         }
+        let mut opened = false;
         if self.video.is_none()
             && let Some(stream) = video
         {
             self.video = Some(open_video(&stream)?);
+            opened = true;
         }
         if self.audio.is_none()
             && let Some(stream) = audio
         {
             self.audio = Some(open_audio(&stream)?);
+            opened = true;
+        }
+        if opened {
+            out.streams(self.streams());
         }
         Ok(())
+    }
+
+    /// What its decoders decode.
+    pub fn streams(&self) -> Streams {
+        Streams {
+            video: self.video.as_ref().map(|video| video.said.clone()),
+            sound: self.audio.as_ref().map(|audio| audio.said.clone()),
+        }
     }
 
     /// Where the first of `packets` plays in its stream, in seconds: the
@@ -266,6 +313,7 @@ impl Decoding {
 
     /// The pictures decoded, into `out`.
     fn pictures_out(&mut self, offset: f64, from: f64, out: &mut dyn Out, gave: &mut bool) -> bool {
+        let version = self.version;
         let Some(video) = &mut self.video else {
             return true;
         };
@@ -287,6 +335,7 @@ impl Decoding {
             *gave = true;
             let picture = Picture {
                 time,
+                version,
                 width: made.width,
                 height: made.height,
                 bgra: made.bgra,
@@ -341,7 +390,7 @@ impl Decoding {
         from: f64,
         out: &mut dyn Out,
     ) -> Result<bool, String> {
-        self.open(input)?;
+        self.open(input, out)?;
         let offset = -self.start(input);
         let mut gave = false;
         let mut stopped = false;
@@ -404,8 +453,14 @@ fn open_video(stream: &Stream<'_>) -> Result<Video, String> {
     };
     let decoder = decoders::Decoder::open(decoders::pool::keeping_none(), &parameters, true, setup)
         .map_err(|err| format!("its video doesn't open: {err}"))?;
+    let said = VideoStream {
+        codec: parameters.id().name().to_owned(),
+        size: ffmpeg_safe::coded_size(&parameters),
+        frame_rate: ffmpeg_safe::frame_rate(stream).map(f64::from),
+    };
     Ok(Video {
         index: stream.index(),
+        said,
         decoder,
         time_base: f64::from(time_base),
         frame: frame::Video::empty(),
@@ -420,8 +475,14 @@ fn open_audio(stream: &Stream<'_>) -> Result<Audio, String> {
     let decoder = decoder
         .audio()
         .map_err(|err| format!("its sound doesn't open: {err}"))?;
+    let said = SoundStream {
+        codec: stream.parameters().id().name().to_owned(),
+        channels: decoder.channels(),
+        rate: decoder.rate(),
+    };
     Ok(Audio {
         index: stream.index(),
+        said,
         decoder,
         time_base: f64::from(stream.time_base()),
         decoded: frame::Audio::empty(),

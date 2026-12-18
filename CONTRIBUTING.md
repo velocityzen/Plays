@@ -69,11 +69,12 @@ it first to run your build. Tests and smoke runs take no socket, unless
 `cargo run -p playcast` opens PlayCast (`crates/playcast`), a device to cast
 to: an Apple TV or a TV with AirPlay, picked in its window. Plays finds it
 as the real one, on this computer too. It fetches what Plays sends at the
-speed its slider sets, and its Cut button stops the network. It shows the
-video, with its subtitles, and plays the sound on this computer's speakers.
-It keeps who it is in `playcast` in the config folder. Plays' build leaves it out. On macOS,
-allow it to accept incoming connections when the firewall asks: till then,
-Plays can't reach it.
+speed its slider sets, and its Cut button stops the network. Its graphs
+show the throughput, what is loaded ahead and the version fetched over the
+last 2 minutes. It shows the video, with its subtitles, and plays the sound
+on this computer's speakers. It keeps who it is in `playcast` in the config
+folder. Plays' build leaves it out. On macOS, allow it to accept incoming
+connections when the firewall asks: till then, Plays can't reach it.
 
 ### Bundling, installing, releasing
 

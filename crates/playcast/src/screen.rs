@@ -11,7 +11,7 @@ use std::time::Instant;
 use gpui::RenderImage;
 
 use crate::buffer::Buffer;
-use crate::decode::{Out, Picture, Skipped, Sound};
+use crate::decode::{Out, Picture, Skipped, Sound, Streams};
 use crate::picture::Light;
 
 /// How many pictures it holds, the one shown among them.
@@ -29,6 +29,8 @@ const SOUND_BEHIND: f64 = 1.0;
 #[derive(Clone)]
 pub struct Frame {
     pub time: f64,
+    /// The version of the stream it's of: none for a file.
+    pub version: Option<usize>,
     pub width: u32,
     pub height: u32,
     pub image: Arc<RenderImage>,
@@ -39,6 +41,7 @@ impl Frame {
     fn of(picture: Picture) -> Option<Self> {
         let Picture {
             time,
+            version,
             width,
             height,
             bgra,
@@ -49,6 +52,7 @@ impl Frame {
         let image = RenderImage::new(vec![image::Frame::new(buffer)]);
         Some(Self {
             time,
+            version,
             width,
             height,
             image: Arc::new(image),
@@ -72,6 +76,11 @@ struct State {
     skipped: VecDeque<Skipped>,
     /// How many wait for room.
     waiting: usize,
+    /// What's decoded.
+    streams: Streams,
+    /// How many pictures were let go of, never shown, as they came too
+    /// late.
+    dropped: u64,
 }
 
 /// What a device shows and plays.
@@ -249,6 +258,26 @@ impl Screen {
         self.state().skipped.clone()
     }
 
+    pub fn set_streams(&self, streams: Streams) {
+        self.state().streams = streams;
+    }
+
+    /// What's decoded.
+    pub fn streams(&self) -> Streams {
+        self.state().streams.clone()
+    }
+
+    /// How many pictures were let go of, never shown, as they came too
+    /// late.
+    pub fn dropped(&self) -> u64 {
+        self.state().dropped
+    }
+
+    /// The version of the stream the picture shown is of.
+    pub fn playing(&self) -> Option<usize> {
+        self.state().shown.as_ref().and_then(|shown| shown.version)
+    }
+
     /// Where it plays at `now`: as the sound heard says, played on at
     /// `rate`, else at `position`, as its player says.
     pub fn clock(&self, now: Instant, position: f64, rate: f64) -> f64 {
@@ -284,7 +313,10 @@ impl Screen {
         let mut state = self.state();
         let mut took = false;
         while state.pictures.len() >= 2 && state.pictures[1].time <= clock {
-            state.pictures.pop_front();
+            let gone = state.pictures.pop_front().map(|gone| gone.time);
+            if state.shown.as_ref().map(|shown| shown.time) != gone {
+                state.dropped += 1;
+            }
             took = true;
         }
         if let Some(front) = state.pictures.front()
@@ -388,6 +420,10 @@ impl Out for Decoded<'_> {
 
     fn sound(&mut self, sound: Sound) -> bool {
         self.screen.put_sound(self.seeks, sound)
+    }
+
+    fn streams(&mut self, streams: Streams) {
+        self.screen.set_streams(streams);
     }
 }
 

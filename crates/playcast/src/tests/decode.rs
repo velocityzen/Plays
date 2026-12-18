@@ -12,7 +12,11 @@ const FRAME: f64 = 1001.0 / 24000.0;
 struct Kept {
     /// Each picture's time and size.
     pictures: Vec<(f64, u32, u32)>,
+    /// Each picture's version.
+    versions: Vec<Option<usize>>,
     sounds: Vec<Sound>,
+    /// What it was told is decoded, each time.
+    streams: Vec<Streams>,
 }
 
 impl Out for Kept {
@@ -23,6 +27,7 @@ impl Out for Kept {
         );
         self.pictures
             .push((picture.time, picture.width, picture.height));
+        self.versions.push(picture.version);
         true
     }
 
@@ -30,6 +35,10 @@ impl Out for Kept {
         assert_eq!(sound.rate, 48_000);
         self.sounds.push(sound);
         true
+    }
+
+    fn streams(&mut self, streams: Streams) {
+        self.streams.push(streams);
     }
 }
 
@@ -94,6 +103,24 @@ fn segments_decode_to_pictures_in_order() {
             .iter()
             .all(|&(_, width, height)| (width, height) == (1280, 710))
     );
+    assert!(
+        kept.versions
+            .iter()
+            .all(|&version| version == Some(original))
+    );
+    // Told once, as its decoders open.
+    let [streams] = kept.streams.as_slice() else {
+        panic!("{:?}", kept.streams);
+    };
+    let video = streams.video.as_ref().unwrap();
+    assert_eq!(
+        (video.codec.as_str(), video.size),
+        ("h264", Some((1280, 710)))
+    );
+    assert!((video.frame_rate.unwrap() - 24_000.0 / 1001.0).abs() < 1e-3);
+    let sound = streams.sound.as_ref().unwrap();
+    assert_eq!((sound.codec.as_str(), sound.channels), ("aac", 2));
+    assert_eq!(decoding.streams(), *streams);
     // Its sound starts 83 ms before its video.
     assert!(kept.sounds[0].time.abs() < 0.1, "{}", kept.sounds[0].time);
     sound_in_order(&kept.sounds);
@@ -215,13 +242,14 @@ fn what_is_not_media_is_skipped() {
 /// and not silent.
 #[test]
 fn sound_is_decoded_to_stereo_at_the_speakers_rate() {
+    // Each file, and its sound's codec, channels and rate.
     let files = [
-        "Neon Genesis Evangelion 01.mkv",
-        "Mystery Box Dolby Vision Profile 5.mp4",
-        "DVprofile10.mkv",
-        "4K60p.mov",
+        ("Neon Genesis Evangelion 01.mkv", "ac3", 6, 48_000),
+        ("Mystery Box Dolby Vision Profile 5.mp4", "eac3", 2, 48_000),
+        ("DVprofile10.mkv", "eac3", 6, 48_000),
+        ("4K60p.mov", "aac", 2, 44_100),
     ];
-    for name in files {
+    for (name, codec, channels, rate) in files {
         let Some(path) = ignored(name) else {
             continue;
         };
@@ -231,6 +259,12 @@ fn sound_is_decoded_to_stereo_at_the_speakers_rate() {
             let stream = input.streams().best(media::Type::Audio).unwrap();
             (stream.index(), open_audio(&stream).unwrap())
         };
+        let said = &audio.said;
+        assert_eq!(
+            (said.codec.as_str(), said.channels, said.rate),
+            (codec, channels, rate),
+            "{name}"
+        );
         let mut decoding = Decoding::new(48_000);
         decoding.audio = Some(audio);
         let mut kept = Kept::default();

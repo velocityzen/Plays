@@ -1,6 +1,7 @@
 //! PlayCast's window: on the left what it acts as, who it is, what
-//! senders do, the network it fetches through and what it fetched; on the
-//! right the video, black till there's a picture.
+//! senders do, the network it fetches through, graphs of the last 2
+//! minutes, the stream and what it fetched; on the right the video, black
+//! till there's a picture.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -14,8 +15,11 @@ use gpui::{
 };
 
 use crate::airplay::{AirPlay, paired_ids};
+use crate::decode::{SoundStream, VideoStream};
 use crate::device::{Device, SignIn};
 use crate::fetch::Fetched;
+use crate::graphs::{self, Graph, History, Sample};
+use crate::hls::Version;
 use crate::kept::{self, Folder, Settings};
 use crate::loader::Playback;
 use crate::session::{Session, Shared, Shown};
@@ -24,9 +28,9 @@ use crate::speed::{Network, Speed, rate};
 use crate::video::Video;
 use crate::widgets::{Slid, Slider, TextField, Typed, button, choices, colors};
 
-/// How often it draws again while something plays, so where it is moves
-/// on.
-const PLAYING_REDRAWN: Duration = Duration::from_millis(250);
+/// How often it takes a sample for the graphs, and draws again, while
+/// something plays, so where it is moves on.
+const TICK: Duration = Duration::from_millis(250);
 
 /// How many fetches it lists.
 const LISTED: usize = 12;
@@ -92,6 +96,8 @@ pub struct PlayCast {
     speed: Entity<Slider>,
     /// The rate its sound is decoded at: its speaker's.
     rate: u32,
+    /// What the graphs show.
+    history: History,
     video: Video,
     nudge: mpsc::UnboundedSender<()>,
     _nudged: Task<()>,
@@ -129,12 +135,8 @@ impl PlayCast {
         .detach();
         let ticks = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(PLAYING_REDRAWN).await;
-                let ticked = this.update(cx, |this, cx| {
-                    if this.plays() {
-                        cx.notify();
-                    }
-                });
+                cx.background_executor().timer(TICK).await;
+                let ticked = this.update(cx, |this, cx| this.tick(Instant::now(), cx));
                 if ticked.is_err() {
                     break;
                 }
@@ -148,6 +150,7 @@ impl PlayCast {
             network: Arc::new(Network::new(settings.speed)),
             setup,
             settings,
+            history: History::default(),
             airplay: Err(String::new()),
             unannounced: None,
             name,
@@ -184,12 +187,38 @@ impl PlayCast {
         &self.speed
     }
 
-    /// Whether something plays: where it is moves on.
-    fn plays(&self) -> bool {
-        let session = self.session.get();
-        session
-            .playback
-            .is_some_and(|playback| playback.playhead.rate != 0.0 && !playback.playhead.waiting)
+    /// Take a sample of what plays at `now` for the graphs, and draw it
+    /// again, if something plays.
+    pub fn tick(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(playback) = self.session.get().playback else {
+            return;
+        };
+        let set = self.network.get();
+        self.history.record(Sample {
+            at: now,
+            throughput: playback
+                .throughput
+                .filter(|throughput| throughput.is_finite()),
+            limit: match set.speed {
+                Speed::Limited(bits) => Some(bits),
+                Speed::Unlimited => None,
+            },
+            cut: set.cut,
+            ahead: playback.ahead(now),
+            version: playback.version,
+            bandwidth: playback
+                .version
+                .and_then(|at| playback.versions.get(at))
+                .map(|version| version.bandwidth as f64)
+                .or(playback.bitrate),
+        });
+        cx.notify();
+    }
+
+    /// What the graphs show.
+    #[cfg(test)]
+    pub fn history(&self) -> &History {
+        &self.history
     }
 
     /// Go on the network as the settings say, in place of how it was: who
@@ -469,6 +498,54 @@ impl PlayCast {
             .child(row("Throughput", measured))
     }
 
+    fn graphs_section(&self) -> Option<Div> {
+        if self.history.samples().is_empty() {
+            return None;
+        }
+        let graphs = self.history.graphs(Instant::now());
+        Some(
+            section("Graphs")
+                .debug_selector(|| "graphs".into())
+                .gap_2()
+                .children(graphs.map(Graph::view))
+                .child(graphs::axis()),
+        )
+    }
+
+    /// The stream: its versions, the one playing marked; what's decoded;
+    /// and the pictures dropped.
+    fn stream_section(&self) -> Div {
+        let session = self.session.get();
+        let section = section("Stream");
+        let Some(playback) = &session.playback else {
+            return section.child(div().text_color(colors::muted()).child("None"));
+        };
+        let screen = session.screen.as_ref().map(|Shared(screen)| screen);
+        let playing = screen.and_then(|screen| screen.playing());
+        let streams = screen.map(|screen| screen.streams()).unwrap_or_default();
+        let versions = playback.versions.iter().enumerate().map(|(at, version)| {
+            let shown = playing == Some(at);
+            let mark = div().w(px(12.)).flex_none();
+            let mark = match shown {
+                true => mark.debug_selector(|| "playing".into()).child("▶"),
+                false => mark,
+            };
+            div()
+                .debug_selector(move || format!("version-{at}"))
+                .flex()
+                .gap_1()
+                .text_xs()
+                .when(shown, |line| line.text_color(colors::accent()))
+                .child(mark)
+                .child(div().flex_1().min_w_0().child(version_said(version)))
+        });
+        section
+            .children(versions)
+            .children(streams.video.map(|video| row("Video", video_said(&video))))
+            .children(streams.sound.map(|sound| row("Sound", sound_said(&sound))))
+            .children(screen.map(|screen| row("Dropped", frames(screen.dropped()))))
+    }
+
     fn fetches_section(&self) -> Div {
         let session = self.session.get();
         let mut section = section("Fetched");
@@ -582,6 +659,69 @@ fn line(name: String, version: String, size: String, took: String, speed: String
         .child(cell(80., speed))
 }
 
+/// A version, as the stream list says it: its size, frame rate, light,
+/// codecs and bandwidth.
+fn version_said(version: &Version) -> String {
+    let mut said = Vec::new();
+    if let Some((width, height)) = version.resolution {
+        said.push(format!("{width}×{height}"));
+    }
+    if let Some(rate) = version.frame_rate {
+        said.push(fps(rate));
+    }
+    said.push(match version.range.as_deref() {
+        None | Some("SDR") => "SDR".to_owned(),
+        Some(range) => format!("HDR {range}"),
+    });
+    if let Some(codecs) = &version.codecs {
+        said.push(
+            codecs
+                .split(',')
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    said.push(rate(version.bandwidth as f64));
+    said.join(", ")
+}
+
+/// Video decoded, as it's said: its codec, size and frame rate.
+fn video_said(video: &VideoStream) -> String {
+    let mut said = vec![video.codec.clone()];
+    if let Some((width, height)) = video.size {
+        said.push(format!("{width}×{height}"));
+    }
+    said.extend(video.frame_rate.map(fps));
+    said.join(", ")
+}
+
+/// Sound decoded, as it's said: its codec, channels and rate.
+fn sound_said(sound: &SoundStream) -> String {
+    let channels = match sound.channels {
+        1 => "1 channel".to_owned(),
+        channels => format!("{channels} channels"),
+    };
+    let kilohertz = format!("{:.1}", f64::from(sound.rate) / 1e3);
+    let kilohertz = kilohertz.trim_end_matches(".0");
+    format!("{}, {channels}, {kilohertz} kHz", sound.codec)
+}
+
+/// A frame rate, as it's said: to three places, as many as it needs.
+fn fps(rate: f64) -> String {
+    let said = format!("{rate:.3}");
+    let said = said.trim_end_matches('0').trim_end_matches('.');
+    format!("{said} fps")
+}
+
+/// `count` frames, as it's said.
+fn frames(count: u64) -> String {
+    match count {
+        1 => "1 frame".to_owned(),
+        count => format!("{count} frames"),
+    }
+}
+
 /// `bytes`, in the unit that says it best.
 fn bytes(bytes: u64) -> String {
     match bytes {
@@ -609,6 +749,8 @@ impl Render for PlayCast {
             .child(self.paired_section(cx))
             .child(self.session_section())
             .child(self.network_section(cx))
+            .children(self.graphs_section())
+            .child(self.stream_section())
             .child(self.fetches_section());
         div()
             .size_full()
