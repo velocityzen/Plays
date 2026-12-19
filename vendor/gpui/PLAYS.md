@@ -782,21 +782,23 @@ connector added where two have the same name; on Wayland the output's
 description, with its connector's name unless it has it; `None` elsewhere.
 `Window::fullscreen_on(display)` goes full screen on a display: X11 moves
 the window there first, its middle to the monitor's, as window managers
-put a window full screen on the monitor it is on; Wayland passes the
-output to `xdg_toplevel.set_fullscreen`, which the compositor may ignore;
-macOS, and any other platform, go full screen where the window is. The
-test window moves to the display, and tells of the move once the update
-asking for it is done, as a system would. `Window::set_frame(bounds)`
-moves and sizes a window: on X11 with `_NET_MOVERESIZE_WINDOW` and static
-gravity, so the bounds are the window's own inside its frame; the test
-window takes the bounds; elsewhere it does nothing. The X11 window keeps
-where it was when asked to go full screen, and `window_bounds` gives that
-as `WindowBounds::Fullscreen` until it is out again, as window managers
-say a window is full screen only after they have moved it. The Wayland
-client forgets an output once the compositor removes its global, and
-releases it, so a display unplugged leaves `displays()` too. An output's
-size is its mode in use, not the last of those it lists, and it keeps up
-with changes after its first `done`: a mode, a scale, a place.
+put a window full screen on the monitor it is on (`fullscreen_frame`, in
+`src/platform/linux/x11/window/placing.rs`); Wayland passes the output to
+`xdg_toplevel.set_fullscreen`, which the compositor may ignore; macOS, and
+any other platform, go full screen where the window is. The test window
+moves to the display, and tells of the move once the update asking for it
+is done, as a system would. `Window::set_frame(bounds)` moves and sizes a
+window: on X11 with `_NET_MOVERESIZE_WINDOW` and static gravity
+(`move_resize_data`), so the bounds are the window's own inside its frame;
+the test window takes the bounds; elsewhere it does nothing. The X11
+window keeps where it was when asked to go full screen, and
+`window_bounds` gives that as `WindowBounds::Fullscreen` until it is out
+again, as window managers say a window is full screen only after they have
+moved it. The Wayland client forgets an output once the compositor removes
+its global, and releases it, so a display unplugged leaves `displays()`
+too. An output's size is its mode in use, not the last of those it lists,
+and it keeps up with changes after its first `done`: a mode, a scale, a
+place.
 
 `src/app.rs`, `src/platform.rs`, `src/app/test_context.rs` and every
 platform: `App::on_displays_change` (in `src/app/displays.rs`) runs a

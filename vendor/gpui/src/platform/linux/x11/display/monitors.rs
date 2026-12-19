@@ -104,6 +104,19 @@ impl X11Display {
         Ok(displays.into_iter().map(|(display, _)| display).collect())
     }
 
+    /// A monitor, not primary, of id `id` at `bounds`, for tests of what
+    /// is put on monitors.
+    #[cfg(test)]
+    pub(crate) fn monitor(id: u32, bounds: Bounds<Pixels>) -> Self {
+        Self {
+            id: DisplayId(id),
+            name: None,
+            bounds,
+            uuid: Uuid::nil(),
+            primary: false,
+        }
+    }
+
     /// The primary display of the screen: its primary monitor, or
     /// else its first.
     pub(crate) fn primary(displays: Vec<Self>) -> Option<Self> {
