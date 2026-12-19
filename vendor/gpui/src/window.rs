@@ -2,21 +2,21 @@
 use crate::Inspector;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncApp, AsyncWindowContext, AvailableSpace, Backdrop, BackdropStyle, Background,
-    BehindRegion, Blur, BorderStyle, Bounds, BoxShadow, Capslock, ContentTransform, Context,
-    Corners, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
-    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
-    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext,
-    KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers,
-    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
-    Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, Projection, PromptButton, PromptLevel, Render, RenderImage,
-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels,
-    Scene, Shadow, SharedString, Size, StrikethroughStyle, Style, SubscriberSet, Subscription,
-    SystemWindowTab, SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle,
-    TextStyleRefinement, TransformationMatrix, UnderlineStyle, Upscaling, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations, WindowOptions,
-    WindowParams, WindowTextSystem, point, prelude::*, px, rems, size, transparent_black,
+    AsyncApp, AsyncWindowContext, AvailableSpace, Background, BehindRegion, Blur, BorderStyle,
+    Bounds, BoxShadow, Capslock, ContentTransform, Context, Corners, CursorStyle, Decorations,
+    DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect,
+    Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId,
+    GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
+    Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
+    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    Projection, PromptButton, PromptLevel, Render, RenderImage, RenderImageParams, RenderSvgParams,
+    Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, Shadow, SharedString, Size,
+    StrikethroughStyle, Style, SubscriberSet, Subscription, SystemWindowTab,
+    SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle, TextStyleRefinement,
+    TransformationMatrix, UnderlineStyle, Upscaling, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowOptions, WindowParams, WindowTextSystem,
+    point, prelude::*, px, rems, size, transparent_black,
 };
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
@@ -54,6 +54,8 @@ use util::{ResultExt, measure};
 use uuid::Uuid;
 
 mod prompts;
+// Plays: see `BackdropStyle`.
+mod backdrop;
 // Plays: see `ContentTransform`.
 mod content_transform;
 // Plays: see `Styled::superellipse`.
@@ -2170,23 +2172,6 @@ impl Window {
         ArenaClearNeeded
     }
 
-    /// Plays: a see-through window has the system blur what's behind it, or
-    /// lay glass over it, under backdrops that ask it to, from the frame
-    /// just drawn, which is presented next.
-    fn update_behind_regions(&mut self) {
-        let regions = if self.background_appearance == WindowBackgroundAppearance::Transparent {
-            self.rendered_frame
-                .scene
-                .behind_regions(self.scale_factor())
-        } else {
-            Vec::new()
-        };
-        if self.behind_regions != regions {
-            self.platform_window.set_behind_regions(&regions);
-            self.behind_regions = regions;
-        }
-    }
-
     fn record_entities_accessed(&mut self, cx: &mut App) {
         let mut entities_ref = cx.entities.accessed_entities.borrow_mut();
         let mut entities = mem::take(entities_ref.deref_mut());
@@ -3243,32 +3228,6 @@ impl Window {
         self.brush().quad(quad);
     }
 
-    /// Plays: paint a backdrop for an element of `bounds` and `corner_radii`
-    /// (and `corner_smoothing`, see `Quad::corner_smoothing`), showing what
-    /// is drawn under it as `style` says. See `BackdropStyle`.
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    pub fn paint_backdrop(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        corner_smoothing: f32,
-        style: BackdropStyle,
-    ) {
-        self.invalidator.debug_assert_paint();
-
-        let backdrop = Backdrop::new(
-            bounds,
-            corner_radii,
-            corner_smoothing,
-            style,
-            self.content_mask(),
-            self.element_opacity(),
-            self.scale_factor(),
-        );
-        self.next_frame.scene.insert_primitive(backdrop);
-    }
-
     /// Plays: clear `bounds`, rounded by `corner_radii`, to see through:
     /// what's drawn under it is taken away, as much as it covers each pixel
     /// (and the element's opacity), leaving it clear. In a window whose
@@ -3640,92 +3599,6 @@ impl Window {
                     bottom_left: unscale(radii.bottom_left),
                 };
                 (bounds, radii, unscale(shadow.blur_radius), shadow.color)
-            })
-            .collect()
-    }
-
-    /// Plays: the backdrops the window drew last, for tests: each one's
-    /// element bounds and style, its opacity the element's times the
-    /// style's.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_backdrops(&self) -> Vec<(Bounds<Pixels>, BackdropStyle)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .backdrops
-            .iter()
-            .map(|backdrop| {
-                let shape = backdrop.shape;
-                let bounds = Bounds::new(
-                    point(unscale(shape.origin.x), unscale(shape.origin.y)),
-                    size(unscale(shape.size.width), unscale(shape.size.height)),
-                );
-                let style = BackdropStyle {
-                    blur: unscale(backdrop.blur),
-                    saturation: backdrop.saturation,
-                    brightness: backdrop.brightness,
-                    tint: backdrop.tint,
-                    average: backdrop.average,
-                    refraction: unscale(backdrop.refraction),
-                    edge: unscale(backdrop.edge),
-                    rim: backdrop.rim,
-                    glow: backdrop.glow,
-                    glow_color: backdrop.glow_color,
-                    halo: unscale(backdrop.halo),
-                    opacity: backdrop.opacity,
-                    behind: backdrop.behind(),
-                };
-                (bounds, style)
-            })
-            .collect()
-    }
-
-    /// Plays: where each backdrop the window drew last is, as
-    /// `painted_backdrops` has them, for tests: its element's bounds,
-    /// where it draws, halo and all, and what that's clipped to.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_backdrop_clips(&self) -> Vec<[Bounds<Pixels>; 3]> {
-        let scale_factor = self.scale_factor();
-        let unscale = |bounds: Bounds<ScaledPixels>| {
-            Bounds::new(
-                point(
-                    px(bounds.origin.x.0 / scale_factor),
-                    px(bounds.origin.y.0 / scale_factor),
-                ),
-                size(
-                    px(bounds.size.width.0 / scale_factor),
-                    px(bounds.size.height.0 / scale_factor),
-                ),
-            )
-        };
-        self.rendered_frame
-            .scene
-            .backdrops
-            .iter()
-            .map(|backdrop| {
-                [
-                    unscale(backdrop.shape),
-                    unscale(backdrop.bounds),
-                    unscale(backdrop.content_mask.bounds),
-                ]
-            })
-            .collect()
-    }
-
-    /// Plays: how round each backdrop the window drew last is at its
-    /// corners, as `painted_backdrops` has them, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_backdrop_corners(&self) -> Vec<Corners<Pixels>> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .backdrops
-            .iter()
-            .map(|backdrop| {
-                backdrop
-                    .corner_radii
-                    .map(|radius| px(radius.0 / scale_factor))
             })
             .collect()
     }
