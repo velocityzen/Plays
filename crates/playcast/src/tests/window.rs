@@ -337,6 +337,98 @@ fn how_late_it_answers_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppConte
     assert!(painted_text(cx, "At once"));
 }
 
+/// While what plays has versions, the speed's slider has a mark at each
+/// one's bitrate. Dragged near one, the speed is that bitrate exactly, and
+/// the tip names the version; further, it's where it's dragged. A file
+/// with no versions has a mark at its bitrate; nothing playing, none.
+#[gpui::test]
+fn the_speed_s_slider_marks_each_version_and_lands_on_one_near_it(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    assert!(!shows(cx, "notch-0"), "nothing plays");
+    let plays = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Session)| {
+        window
+            .update(cx, |view, _, cx| {
+                view.session.change(change);
+                cx.notify();
+            })
+            .unwrap();
+    };
+    plays(cx, &|session| {
+        session.playback = Some(two_versions(Instant::now()))
+    });
+    let (low, high) = (
+        Speed::Limited(900_000.0).share() as f32,
+        Speed::Limited(3_000_000.0).share() as f32,
+    );
+    for (notch, share) in [("notch-0", low), ("notch-1", high)] {
+        let x = find(cx, notch).center().x;
+        assert!((x - along(cx, "speed", share).x).abs() < px(1.), "{notch}");
+    }
+    assert!(!shows(cx, "notch-2"));
+
+    let speed = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, _| view.network().get().speed)
+            .unwrap()
+    };
+    let none = Modifiers::none();
+    let near = along(cx, "speed", high) + point(px(4.), px(0.));
+    cx.simulate_mouse_move(near, None, none);
+    let tip = find(cx, "speed-tip");
+    let said: Vec<_> = painted(cx)
+        .into_iter()
+        .filter(|(_, at)| tip.contains(&at.center()))
+        .map(|(text, _)| text)
+        .collect();
+    // Over the row above it, which shows through where it's drawn.
+    assert!(
+        said.iter().any(|said| said == "Version 2, 3.0 Mbit/s"),
+        "{said:?}"
+    );
+    cx.simulate_mouse_down(near, MouseButton::Left, none);
+    assert_eq!(speed(cx), Speed::Limited(3_000_000.0));
+    let far = along(cx, "speed", high) + point(px(10.), px(0.));
+    cx.simulate_mouse_move(far, MouseButton::Left, none);
+    let Speed::Limited(bits) = speed(cx) else {
+        panic!("limited")
+    };
+    assert!(bits > 3_000_000.0, "where it's dragged: {bits}");
+    let near = along(cx, "speed", low) - point(px(5.), px(0.));
+    cx.simulate_mouse_move(near, MouseButton::Left, none);
+    cx.simulate_mouse_up(near, MouseButton::Left, none);
+    assert_eq!(speed(cx), Speed::Limited(900_000.0));
+    assert_eq!(
+        Settings::read(&scratch.folder()).speed,
+        Speed::Limited(900_000.0)
+    );
+
+    // None past either end of the slider.
+    plays(cx, &|session| {
+        let playback = session.playback.as_mut().unwrap();
+        let slowest = playback.versions[0].clone();
+        for (version, bandwidth) in playback.versions.iter_mut().zip([200_000, 900_000_000]) {
+            version.bandwidth = bandwidth;
+        }
+        playback.versions.insert(1, slowest);
+    });
+    assert!(shows(cx, "notch-0"));
+    assert!(!shows(cx, "notch-1"));
+    let x = find(cx, "notch-0").center().x;
+    assert!((x - along(cx, "speed", low).x).abs() < px(1.));
+    plays(cx, &|session| {
+        let playback = session.playback.as_mut().unwrap();
+        playback.versions.clear();
+        playback.bitrate = Some(2_000_000.0);
+    });
+    assert!(shows(cx, "notch-0"));
+    assert!(!shows(cx, "notch-1"));
+    plays(cx, &|session| session.playback = None);
+    assert!(!shows(cx, "notch-0"));
+}
+
 /// A device or sign-in clicked is picked: it starts again as that, and
 /// keeps it.
 #[gpui::test]
@@ -664,6 +756,9 @@ fn the_stream_is_said_as_it_is() {
         range: None,
     };
     assert_eq!(version_said(&bare), "SDR, 600 kbit/s");
+    // As a mark on the speed's slider says them.
+    assert_eq!(mark_said(0, &full), "1920×1080, 8.0 Mbit/s");
+    assert_eq!(mark_said(2, &bare), "Version 3, 600 kbit/s");
     let video = VideoStream {
         codec: "h264".into(),
         size: Some((1280, 710)),

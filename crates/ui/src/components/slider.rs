@@ -52,6 +52,8 @@ pub struct Slider {
     fill: Option<Hsla>,
     /// Where notches are cut across the track, from 0 to 1.
     notches: Vec<f32>,
+    /// How near a notch the mouse lands it on the notch.
+    snap: Option<Pixels>,
     tip: Option<Tip>,
     over_tip: Option<OverTip>,
     size: ComponentSize,
@@ -69,6 +71,7 @@ impl Slider {
             overlay: false,
             fill: None,
             notches: Vec::new(),
+            snap: None,
             tip: None,
             over_tip: None,
             size: ComponentSize::Medium,
@@ -92,6 +95,13 @@ impl Slider {
     /// a chapter starts; they line up with the knob there.
     pub fn notches(mut self, notches: Vec<f32>) -> Self {
         self.notches = notches;
+        self
+    }
+
+    /// Pressed or dragged within `within` of a notch, it's on the notch:
+    /// the knob lands on it, and the tip is of it.
+    pub fn snap(mut self, within: Pixels) -> Self {
+        self.snap = Some(within);
         self
     }
 
@@ -184,6 +194,7 @@ impl RenderOnce for Slider {
         // Tests find a slider by its id, and its knob and tip by names
         // made from it, which only test builds make.
         let selector = self.id.clone();
+        let snap = self.snap.map(|within| (self.notches.clone(), within));
         div()
             .id(self.id)
             .debug_selector(|| selector.to_string())
@@ -230,7 +241,7 @@ impl RenderOnce for Slider {
                         this.child(render_tip(text, over_tip, at, &selector))
                     }),
             )
-            .child(drag_area(inset, dragging, mouse, on_change))
+            .child(drag_area(inset, snap, dragging, mouse, on_change))
             .when(stop.is_some(), |this| this.on_key_down(arrows))
             .key_focus(stop.as_ref(), None, window, cx)
     }
@@ -300,10 +311,30 @@ fn render_tip(
         ))
 }
 
+/// `value` on the notch nearest it within `within`, all from 0 to 1, if
+/// any is: the first of two as near.
+fn snapped(value: f32, notches: &[f32], within: f32) -> f32 {
+    let distance = |notch: f32| (notch - value).abs();
+    notches
+        .iter()
+        .copied()
+        .filter(|&notch| distance(notch) <= within)
+        .reduce(|nearest, notch| {
+            if distance(notch) < distance(nearest) {
+                notch
+            } else {
+                nearest
+            }
+        })
+        .unwrap_or(value)
+}
+
 /// Where the mouse drags the slider: a press on it starts a slide, which
-/// follows the mouse wherever it goes until the button is let go.
+/// follows the mouse wherever it goes until the button is let go. With
+/// `snap`, its notches and how near, a point near a notch is the notch.
 fn drag_area(
     inset: Pixels,
+    snap: Option<(Vec<f32>, Pixels)>,
     dragging: Rc<Cell<bool>>,
     mouse: Option<Entity<Option<f32>>>,
     on_change: ChangeHandler,
@@ -313,19 +344,31 @@ fn drag_area(
         move |bounds, hitbox, window, _| {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
             // Where the knob's center would be under the mouse.
-            let fraction = move |position: Point<Pixels>| -> f32 {
+            let fraction = Rc::new(move |position: Point<Pixels>| -> f32 {
                 let travel = bounds.size.width - inset * 2.;
                 if travel <= px(0.) {
                     return 0.0;
                 }
-                ((position.x - bounds.left() - inset) / travel).clamp(0.0, 1.0)
-            };
+                let value = ((position.x - bounds.left() - inset) / travel).clamp(0.0, 1.0);
+                match &snap {
+                    Some((notches, within)) => snapped(value, notches, *within / travel),
+                    None => value,
+                }
+            });
             if let Some(mouse) = mouse {
-                follow_mouse(mouse, hitbox.clone(), dragging.clone(), fraction, window);
+                let fraction = fraction.clone();
+                follow_mouse(
+                    mouse,
+                    hitbox.clone(),
+                    dragging.clone(),
+                    move |position| fraction(position),
+                    window,
+                );
             }
 
             window.on_mouse_event({
                 let (dragging, on_change) = (dragging.clone(), on_change.clone());
+                let fraction = fraction.clone();
                 move |event: &MouseDownEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble
                         || event.button != MouseButton::Left
@@ -349,6 +392,7 @@ fn drag_area(
 
             window.on_mouse_event({
                 let (dragging, on_change) = (dragging.clone(), on_change.clone());
+                let fraction = fraction.clone();
                 move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble || !dragging.get() {
                         return;

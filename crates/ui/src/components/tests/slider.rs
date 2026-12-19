@@ -249,3 +249,139 @@ fn arrows_move_it_a_step_letting_go_there_as_far_as_its_ends(cx: &mut TestAppCon
     assert_eq!(value(cx), 1., "and no further, nor with a modifier");
     assert_eq!(view.read_with(cx, |kept, _| kept.changes.len()), 6);
 }
+
+/// A point near a notch is the notch: the nearest within how near, the
+/// first of two as near; a point not near one is itself.
+#[test]
+fn a_point_near_a_notch_is_the_notch() {
+    let notches = [0.3, 0.5, 0.7];
+    assert_eq!(super::snapped(0.32, &notches, 0.05), 0.3);
+    assert_eq!(super::snapped(0.28, &notches, 0.05), 0.3);
+    assert_eq!(super::snapped(0.46, &notches, 0.05), 0.5);
+    assert_eq!(super::snapped(0.36, &notches, 0.05), 0.36, "not near");
+    assert_eq!(super::snapped(0.42, &notches, 0.15), 0.5, "the nearer");
+    assert_eq!(super::snapped(0.38, &notches, 0.15), 0.3, "the nearer");
+    assert_eq!(
+        super::snapped(0.5, &[0.25, 0.75], 0.25),
+        0.25,
+        "the first as near"
+    );
+    assert_eq!(
+        super::snapped(0.5, &[0.75], 0.25),
+        0.75,
+        "as near as can be"
+    );
+    assert_eq!(super::snapped(0.3, &[], 0.1), 0.3, "no notch");
+}
+
+/// Two sliders with notches at 0.3 and 0.7, whose tips say where they
+/// are, in hundredths: "snapping", which snaps within 6 px, and "free",
+/// which doesn't. What each was set to, and whether it was let go there;
+/// and whether each is dragged.
+/// Where the notches of `Notched`'s sliders are.
+const NOTCHES: [f32; 2] = [0.3, 0.7];
+
+struct Notched {
+    changes: Vec<(&'static str, f32, bool)>,
+    dragging: [Rc<Cell<bool>>; 2],
+}
+
+impl Render for Notched {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let slider = |id: &'static str, dragging: &Rc<Cell<bool>>, cx: &mut Context<Self>| {
+            Slider::new(id, 0.5, dragging.clone())
+                .notches(NOTCHES.to_vec())
+                // Says whether it's exactly on a notch.
+                .tip(|at| {
+                    let on = if NOTCHES.contains(&at) { " on" } else { "" };
+                    Some(format!("{:.0}{on}", at * 100.).into())
+                })
+                .on_change(cx.listener(move |this, event: &super::SliderEvent, _, cx| {
+                    let end = event.slide == Slide::End;
+                    this.changes.push((id, event.value, end));
+                    cx.notify();
+                }))
+        };
+        let [snapping, free] = self.dragging.clone();
+        let snapping = slider("snapping", &snapping, cx).snap(px(6.));
+        let free = slider("free", &free, cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap_16()
+            .p_4()
+            .child(snapping)
+            .child(free)
+    }
+}
+
+/// Where along the slider `id` its knob's center is at `share`, moved on
+/// by `by`.
+fn along(cx: &mut VisualTestContext, id: &'static str, share: f32, by: Pixels) -> Point<Pixels> {
+    let bounds = find(cx, id);
+    let inset = ComponentSize::Medium.pick(SLIDER_KNOB) / 2.;
+    let travel = bounds.size.width - inset * 2.;
+    point(
+        bounds.left() + inset + travel * share + by,
+        bounds.center().y,
+    )
+}
+
+/// Pressed or dragged within 6 px of a notch, a slider that snaps is on
+/// the notch, and its tip is of it; further, it's where the mouse is. One
+/// that doesn't snap is where the mouse is, however near.
+#[gpui::test]
+fn near_a_notch_one_that_snaps_is_on_it(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let (view, cx) = cx.add_window_view(|_, _| Notched {
+        changes: Vec::new(),
+        dragging: Default::default(),
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let last = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |notched, _| *notched.changes.last().expect("a change"))
+    };
+    let left = Some(MouseButton::Left);
+
+    let at = along(cx, "snapping", 0.3, px(5.));
+    move_to(cx, at, None);
+    assert_eq!(tip(cx, "snapping"), ["30 on"]);
+    let at = along(cx, "snapping", 0.3, px(9.));
+    move_to(cx, at, None);
+    let [said] = &tip(cx, "snapping")[..] else {
+        panic!("one line")
+    };
+    assert!(!said.ends_with("on"), "not near: {said}");
+    let at = along(cx, "snapping", 0.3, px(5.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(last(cx), ("snapping", 0.3, false));
+    let at = along(cx, "snapping", 0.3, px(-9.));
+    move_to(cx, at, left);
+    let (_, value, _) = last(cx);
+    assert!(value < 0.3, "not near: {value}");
+    let at = along(cx, "snapping", 0.7, px(-6.));
+    move_to(cx, at, left);
+    assert_eq!(last(cx), ("snapping", 0.7, false));
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(last(cx), ("snapping", 0.7, true));
+
+    let at = along(cx, "free", 0.3, px(2.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    let (id, value, _) = last(cx);
+    assert_eq!(id, "free");
+    assert!(value > 0.3, "{value}");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+}
+
+/// The lines of text drawn in the tip of the slider `id`.
+fn tip(cx: &mut VisualTestContext, id: &'static str) -> Vec<String> {
+    let tip = find(cx, format!("{id}-tip").leak());
+    painted(cx)
+        .into_iter()
+        .filter(|(_, at)| tip.contains(&at.center()))
+        .map(|(text, _)| text.to_string())
+        .collect()
+}

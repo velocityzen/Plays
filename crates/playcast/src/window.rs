@@ -44,7 +44,7 @@ use crate::loader::{self, Playback};
 use crate::logged::{Line, Logged};
 use crate::session::{Session, Shared, Shown};
 use crate::speaker::{self, Speaker};
-use crate::speed::{Late, Network, Speed, rate};
+use crate::speed::{FASTEST, Late, Network, SLOWEST, Speed, rate};
 use crate::video::Video;
 
 /// How often it takes a sample for the graphs, and draws again, while
@@ -64,6 +64,9 @@ const LEFT_WIDTH: Pixels = px(340.);
 
 /// How wide the right column is, what it plays.
 const RIGHT_WIDTH: Pixels = px(380.);
+
+/// How near a mark on the speed's slider it lands on the mark.
+const SNAP: Pixels = px(6.);
 
 /// How wide a text field is, and the device's dropdown.
 const FIELD_WIDTH: Pixels = px(200.);
@@ -636,14 +639,30 @@ impl PlayCast {
             .filter(|throughput| throughput.is_finite())
             .map_or_else(|| "None".to_owned(), rate);
         let this = cx.entity().downgrade();
+        let marks = Rc::new(self.speed_marks());
         let slider = Slider::new(
             "speed",
             self.settings.speed.share() as f32,
             Rc::clone(&self.dragging),
         )
         .small()
+        .notches(marks.iter().map(|mark| mark.at).collect())
+        .snap(SNAP)
+        .tip({
+            let marks = Rc::clone(&marks);
+            move |at| {
+                Some(
+                    Mark::find(&marks, at)
+                        .map_or_else(|| Speed::at(f64::from(at)).name(), |mark| mark.said.clone())
+                        .into(),
+                )
+            }
+        })
         .on_change(move |slid, _, cx| {
-            let speed = Speed::at(f64::from(slid.value));
+            let speed = Mark::find(&marks, slid.value).map_or_else(
+                || Speed::at(f64::from(slid.value)),
+                |mark| Speed::Limited(mark.bits),
+            );
             let done = slid.slide == Slide::End;
             let _ = this.update(cx, |this, cx| this.set_speed(speed, done, cx));
         });
@@ -672,6 +691,38 @@ impl PlayCast {
             .child(info(theme, "Throughput", measured))
             .child(info(theme, "Answers", late.name()))
             .child(row().child(late_slider))
+    }
+
+    /// The marks on the speed's slider: each version's bitrate in what
+    /// plays, or its own where it has none, as far as the slider goes.
+    fn speed_marks(&self) -> Vec<Mark> {
+        let session = self.session.get();
+        let Some(playback) = &session.playback else {
+            return Vec::new();
+        };
+        let marks: Vec<(f64, String)> = if playback.versions.is_empty() {
+            playback
+                .bitrate
+                .map(|bits| (bits, rate(bits)))
+                .into_iter()
+                .collect()
+        } else {
+            playback
+                .versions
+                .iter()
+                .enumerate()
+                .map(|(at, version)| (version.bandwidth as f64, mark_said(at, version)))
+                .collect()
+        };
+        marks
+            .into_iter()
+            .filter(|&(bits, _)| (SLOWEST..FASTEST).contains(&bits))
+            .map(|(bits, said)| Mark {
+                at: Speed::Limited(bits).share() as f32,
+                bits,
+                said,
+            })
+            .collect()
     }
 
     fn graphs_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
@@ -1127,6 +1178,31 @@ fn line(name: String, version: String, size: String, took: String, speed: String
 
 /// A version, as the stream list says it: its size, frame rate, light,
 /// codecs and bandwidth.
+/// A mark on the speed's slider: where along it, the bits a second it
+/// sets, and what it says.
+struct Mark {
+    at: f32,
+    bits: f64,
+    said: String,
+}
+
+impl Mark {
+    /// The mark at `at`, as the slider lands on it, if one is there.
+    fn find(marks: &[Mark], at: f32) -> Option<&Mark> {
+        marks.iter().find(|mark| mark.at == at)
+    }
+}
+
+/// The version `at` in the list, as a mark says it: its picture's size,
+/// or its number where it says none, and its bitrate.
+fn mark_said(at: usize, version: &Version) -> String {
+    let what = match version.resolution {
+        Some((width, height)) => format!("{width}×{height}"),
+        None => format!("Version {}", at + 1),
+    };
+    format!("{what}, {}", rate(version.bandwidth as f64))
+}
+
 fn version_said(version: &Version) -> String {
     let mut said = Vec::new();
     if let Some((width, height)) = version.resolution {
