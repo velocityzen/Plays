@@ -1,3 +1,6 @@
+//! Plays: each key named as the US layout types it.
+
+use super::super::*;
 use super::*;
 use crate::platform::mac::alone::alone;
 use crate::platform::mac::kTISPropertyInputSourceID;
@@ -64,4 +67,16 @@ fn each_key_is_named_as_the_us_layout_types_it() {
     }
     // The letters, the digits and the eleven symbols' keys.
     assert_eq!(named, 26 + 10 + 11);
+}
+
+/// Keys that type no letter, digit or symbol are not named by the US
+/// layout, but as before: return, tab, space, delete, escape, the arrows,
+/// the keypad's keys and the ISO key beside shift.
+#[test]
+fn other_keys_are_not_named_by_the_us_layout() {
+    for code in [
+        10, 36, 48, 49, 51, 53, 65, 67, 69, 75, 76, 78, 81, 82, 92, 123, 124, 125, 126,
+    ] {
+        assert_eq!(us_key(code), None, "key {code}");
+    }
 }
