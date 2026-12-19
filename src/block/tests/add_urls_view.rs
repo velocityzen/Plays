@@ -5,8 +5,8 @@ use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::testing;
-use crate::ui::text_input;
-use crate::ui::theme::UiFont;
+use ui::text_input;
+use ui::theme::UiFont;
 
 const NOT_A_URL: &str = "That doesn't look like a URL; it should start with https:// or similar";
 

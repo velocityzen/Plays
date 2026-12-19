@@ -10,14 +10,12 @@ use crate::api::{self, Invocation};
 use crate::app::Awake;
 use crate::block::Block;
 use crate::cast::Device;
-use crate::media::tracks::TrackKind;
 use crate::player_window::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::progress::{self, Note};
 use crate::screens;
 use crate::settings::Settings;
-use crate::ui::theme::layout::{
-    AUDIO_WINDOW_SIZE, VIDEO_WINDOW_SIZE, WINDOW_MIN_SIZE, WINDOW_SIZE,
-};
+use media::tracks::TrackKind;
+use ui::theme::layout::{AUDIO_WINDOW_SIZE, VIDEO_WINDOW_SIZE, WINDOW_MIN_SIZE, WINDOW_SIZE};
 
 impl PlayerWindow {
     /// Add `block`, playing here, last among them: arranged by hand,

@@ -13,20 +13,21 @@ use serde_json::json;
 
 use super::open;
 use crate::api::{self, Invocation, Target};
-use crate::block::Block;
 use crate::block::CAST_POLL;
+use crate::block::{Block, Direction};
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::{Load, State};
 use crate::cast::{Casting, Device, Protocol, Shows};
-use crate::media::tests::held_open;
-use crate::media::tests::made::in_own_folder;
-use crate::media::tracks::TrackKind;
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::player_window_view::Ticking;
 use crate::settings::{Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, click, find, hover, painted, press, shows};
+use crate::time::Seconds;
+use media::testing::held_open;
+use media::testing::made::in_own_folder;
+use media::tracks::TrackKind;
 
 #[cfg(target_os = "macos")]
 #[path = "casting+macos.rs"]
@@ -78,7 +79,7 @@ fn say(fake: &FakeTarget, device: &Device, state: State, position: f64) {
     let screen = fake.screen(device);
     let mut screen = screen.lock();
     screen.status.state = state;
-    screen.status.position = position;
+    screen.status.position = Seconds(position);
 }
 
 /// Run until `done`, waiting for `what`: the app's clock moves on a poll
@@ -431,7 +432,7 @@ fn the_slider_and_frame_steps_leave_the_player_here_alone_while_it_casts(cx: &mu
             .any(|call| matches!(call, Call::Seek(_)))
     });
 
-    view.update(&mut cx, |view, cx| view.step_frame(1.0, cx));
+    view.update(&mut cx, |view, cx| view.step_frame(Direction::Forward, cx));
     assert_eq!(
         here(&mut cx),
         before,
@@ -455,14 +456,14 @@ fn delays_reach_the_device_and_stay_with_the_block(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| (view.position() - 1.25).abs() < 1e-9)
     });
 
-    view.update(&mut cx, |view, cx| view.shift_audio(0.05, cx));
+    view.update(&mut cx, |view, cx| view.shift_audio(Seconds(0.05), cx));
     wait(&mut cx, "it to load again", |_| {
         loads(&fake, &tv).len() == 2
     });
     let delayed = loads(&fake, &tv).remove(1);
     assert_ne!(delayed.url, first.url);
     assert!((delayed.start - 1.25).abs() < 0.01, "from where it was");
-    view.update(&mut cx, |view, cx| view.shift_subtitles(0.1, cx));
+    view.update(&mut cx, |view, cx| view.shift_subtitles(Seconds(0.1), cx));
     wait(&mut cx, "it to load again", |_| {
         loads(&fake, &tv).len() == 3
     });
@@ -473,7 +474,7 @@ fn delays_reach_the_device_and_stay_with_the_block(cx: &mut TestAppContext) {
     assert!(stays_here(window, &mut cx).is_empty());
 
     // Synced to a speed too.
-    use crate::media::fitting::{Fit, Speed, speeds};
+    use media::fitting::{Fit, Speed, speeds};
     let speed = speeds()
         .into_iter()
         .find(|speed| {
@@ -501,7 +502,7 @@ fn delays_reach_the_device_and_stay_with_the_block(cx: &mut TestAppContext) {
 fn a_delay_set_before_casting_goes_from_the_first(cx: &mut TestAppContext) {
     let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
     let view = block(window, &cx);
-    view.update(&mut cx, |view, cx| view.shift_audio(0.05, cx));
+    view.update(&mut cx, |view, cx| view.shift_audio(Seconds(0.05), cx));
     let load = cast(window, &mut cx, &fake, &tv);
     assert!(load.segments.is_some(), "{load:?}");
     assert_eq!(loads(&fake, &tv).len(), 1);
@@ -519,7 +520,7 @@ fn a_device_that_takes_only_files_keeps_the_delay_and_adjustments_here(cx: &mut 
     let view = block(window, &cx);
     cast(window, &mut cx, &fake, &tv);
     view.update(&mut cx, |view, cx| {
-        view.shift_audio(0.05, cx);
+        view.shift_audio(Seconds(0.05), cx);
         view.rotate(1, cx);
     });
     wait(&mut cx, "the block to say they stay", |cx| {
@@ -596,7 +597,7 @@ fn picture_in_pictures_buttons_drive_the_device_and_it_isnt_offered(cx: &mut Tes
     wait(&mut cx, "the device to play", |_| {
         calls(&fake, &tv).contains(&Call::Play)
     });
-    pip_button(&mut cx, window, &view, PipEvent::Skip(1.0));
+    pip_button(&mut cx, window, &view, PipEvent::Skip(Seconds(1.0)));
     wait(&mut cx, "the device to seek", |_| {
         calls(&fake, &tv)
             .iter()
@@ -931,8 +932,8 @@ fn a_speaker_gets_the_sound_as_it_is_whatever_the_delay_here(cx: &mut TestAppCon
     let (status, plain) = get(&cast(window, &mut cx, &fake, &kitchen).url);
     assert_eq!(status, 200);
     view.update(&mut cx, |view, cx| {
-        view.shift_audio(-0.5, cx);
-        view.seek_to(1.0, cx);
+        view.shift_audio(Seconds(-0.5), cx);
+        view.seek_to(Seconds(1.0), cx);
     });
     wait(&mut cx, "the speaker to seek", |_| {
         calls(&fake, &kitchen).contains(&Call::Seek(1.0))

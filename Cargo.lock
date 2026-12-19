@@ -4122,6 +4122,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "media"
+version = "0.1.0"
+dependencies = [
+ "airplay",
+ "alsa",
+ "anyhow",
+ "core-foundation 0.10.0",
+ "core-video",
+ "cpal",
+ "decoders",
+ "dirs 5.0.1",
+ "earshot",
+ "encoding_rs",
+ "enhancement",
+ "event-listener 5.4.2",
+ "ffmpeg-link",
+ "ffmpeg-next",
+ "ffmpeg-safe",
+ "file-types",
+ "filters",
+ "futures",
+ "gpui",
+ "hdr",
+ "hegeltest",
+ "image",
+ "libc",
+ "log",
+ "parking_lot",
+ "parking_lot_core",
+ "png",
+ "rayon",
+ "serde",
+ "serde_json",
+ "skipped",
+ "stream-server",
+ "subtitles",
+ "test-hooks",
+ "url",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5102,7 +5143,6 @@ name = "plays"
 version = "0.8.0"
 dependencies = [
  "airplay",
- "alsa",
  "anyhow",
  "ashpd",
  "block2",
@@ -5111,15 +5151,10 @@ dependencies = [
  "completions",
  "core-foundation 0.10.0",
  "core-video",
- "cpal",
  "decoders",
  "dirs 5.0.1",
  "dlna",
- "earshot",
- "encoding_rs",
- "enhancement",
  "env_logger",
- "event-listener 5.4.2",
  "ffmpeg-link",
  "ffmpeg-next",
  "ffmpeg-safe",
@@ -5134,6 +5169,7 @@ dependencies = [
  "keychain",
  "libc",
  "log",
+ "media",
  "metal",
  "mlua",
  "naga",
@@ -5148,18 +5184,17 @@ dependencies = [
  "objc2-io-bluetooth",
  "objc2-quartz-core",
  "parking_lot",
- "parking_lot_core",
  "plist",
  "png",
- "pulldown-cmark",
  "raw-window-handle",
- "rayon",
  "serde",
  "serde_json",
  "skipped",
  "socket2",
  "stream-server",
  "subtitles",
+ "test-hooks",
+ "ui",
  "unicode-segmentation",
  "updater",
  "url",
@@ -7047,6 +7082,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-hooks"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "parking_lot",
+]
+
+[[package]]
 name = "test-timers"
 version = "0.1.0"
 
@@ -7424,6 +7467,23 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hegeltest",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "pulldown-cmark",
+ "raw-window-handle",
+ "serde",
+ "test-hooks",
+ "unicode-segmentation",
+ "url",
 ]
 
 [[package]]

@@ -16,12 +16,12 @@ use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::files::{self, Folder};
-use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use media::output::DeviceInfo;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Commands not run here, and why. They say they tell nothing.
 const NOT_RUN: [(&str, &str); 3] = [

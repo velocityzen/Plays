@@ -18,12 +18,12 @@ use subtitles::{CueContent, Showing};
 
 use super::block::PictureInPicture;
 use super::block_view::{BlockView, BlockViewEvent};
-use crate::media::Picture;
-use crate::media::framing::Framing;
 use crate::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
-use crate::ui;
-use crate::ui::theme::Theme;
+use crate::time::Seconds;
+use media::Picture;
+use media::framing::Framing;
+use ui::theme::Theme;
 
 /// The least the pump waits for the next frame, due or not.
 const PUMP_LEAST: Duration = Duration::from_millis(2);
@@ -260,7 +260,7 @@ impl BlockView {
             PipEvent::SetPlaying(false) => self.send("block.playback.pause", Value::Null, cx),
             // As far as its button says, from where the block is: it shows
             // them for a file, which has an end, never a live stream.
-            PipEvent::Skip(seconds) => {
+            PipEvent::Skip(Seconds(seconds)) => {
                 let time = (self.block.read(cx).position() + seconds).max(0.);
                 self.send("block.playback.seek", json!({ "time": time }), cx);
             }

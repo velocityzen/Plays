@@ -5,7 +5,7 @@ use gpui::Context;
 
 use super::Block;
 use super::osd::{Reel, ReelRow, Roll};
-use crate::media::tempo::{SAME_SPEED, SPEEDS, next_speed, speed_text};
+use media::tempo::{SAME_SPEED, SPEEDS, next_speed, speed_text};
 
 impl Block {
     /// How fast it plays: 1 at its own speed.

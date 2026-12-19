@@ -15,10 +15,10 @@ use super::casting::wait;
 use crate::api::commands::output;
 use crate::api::{self, Invocation};
 use crate::audio::{AudioEngine, BRINGING, Bluetooth, Devices, Local, Paired, Route};
-use crate::media::AudioOutput;
-use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::settings::{AudioDevice, Save, Settings};
 use crate::testing::{self, click, open_settings};
+use media::AudioOutput;
+use media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 
 const HERE: &str = "This computer";
 /// Paired, and connected from the start.

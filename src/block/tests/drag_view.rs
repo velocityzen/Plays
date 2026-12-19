@@ -12,8 +12,8 @@ use crate::player_window::PlayerWindowHandle;
 #[cfg(target_os = "macos")]
 use crate::settings::OverVideo;
 use crate::testing::{self, double_click, drag_from, find, fixture, hold_from, hover};
-use crate::ui::theme::layout::WINDOW_DRAG_HEIGHT;
-use crate::ui::theme::overlay;
+use ui::theme::layout::WINDOW_DRAG_HEIGHT;
+use ui::theme::overlay;
 
 /// Far further than a click goes, and along the header, which only hears
 /// of the mouse moving while it's over it.

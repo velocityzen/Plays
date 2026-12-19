@@ -6,6 +6,7 @@
 use std::sync::Mutex;
 
 use super::*;
+use crate::platform::mac::alone::alone;
 
 /// Held by each test of the app's Services menu, which there's one of.
 static SERVICES: Mutex<()> = Mutex::new(());
@@ -59,6 +60,12 @@ fn services_in(bar: id) -> id {
 
 #[test]
 fn every_menu_bar_built_has_the_services_menu_the_app_has() {
+    if !alone(
+        module_path!(),
+        "every_menu_bar_built_has_the_services_menu_the_app_has",
+    ) {
+        return;
+    }
     let _one = SERVICES.lock().unwrap_or_else(|held| held.into_inner());
     let mut left = bar(true);
     let first = the_apps();
@@ -75,6 +82,12 @@ fn every_menu_bar_built_has_the_services_menu_the_app_has() {
 
 #[test]
 fn a_menu_bar_without_services_leaves_it_for_the_next_with_it() {
+    if !alone(
+        module_path!(),
+        "a_menu_bar_without_services_leaves_it_for_the_next_with_it",
+    ) {
+        return;
+    }
     let _one = SERVICES.lock().unwrap_or_else(|held| held.into_inner());
     let with = bar(true);
     let first = the_apps();

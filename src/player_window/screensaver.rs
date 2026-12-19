@@ -21,8 +21,7 @@ use gpui::{
 
 use super::PlayerWindowView;
 use crate::settings::Settings;
-use crate::ui;
-use crate::ui::theme::screensaver::{COLOR_OPACITY, COLORS, FADE, RETURN, SPEED};
+use ui::theme::screensaver::{COLOR_OPACITY, COLORS, FADE, RETURN, SPEED};
 
 /// Whether the logo rests in its place, bounces about, or flies back.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -187,15 +187,19 @@ mod tests;
   with no deadline and no sleep. A wait for what never comes holds the
   test: the test runner names it after 60 seconds, and CI stops the run
   after 60 minutes.
-- `crate::testing` clicks, types and finds by debug selector;
-  `api::intercept` and `api::record` note the commands sent.
+- `ui::testing`, which `crate::testing` names again, clicks, types and
+  finds by debug selector. Its `set_up` sets up the UI alone, for
+  `crates/ui`'s tests. `api::intercept` and `api::record` note the
+  commands sent.
 - Run a command with `TestAppContext::update(cx, |cx| api::run(..))`, not
   `VisualTestContext::update`, which holds its window.
 
 ### Fixtures
 
 `tests/fixtures` is committed; `script/make-fixtures` makes it again
-(`ffmpeg` with `libx264`), only to change it. Other projects' subtitle
+(`ffmpeg` with `libx264`), only to change it. `media::testing` makes the
+other media tests play with `ffmpeg`, again only when how it's made
+changes (`made`), and serves it over HTTP (`http`). Other projects' subtitle
 files go in `ignore/subtitles`, not committed, skipped when missing:
 
 - FFmpeg's samples (`fate-suite.ffmpeg.org/sub`)

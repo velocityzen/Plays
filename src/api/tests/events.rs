@@ -182,29 +182,34 @@ fn a_command_is_told_before_what_it_changes_and_a_query_isnt(cx: &mut TestAppCon
 #[gpui::test]
 fn looks_only_while_someone_listens(cx: &mut TestAppContext) {
     cx.update(app::set_up_for_tests);
-    let looking = |cx: &mut TestAppContext| {
+    let seen = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             cx.try_global::<Events>()
-                .map(|events| (events.looking, events.seen.is_some()))
+                .map(|events| events.seen.is_some())
         })
     };
-    assert_eq!(looking(cx), None, "no one has listened");
+    let looked = |cx: &mut TestAppContext| cx.update(|cx| cx.default_global::<Looked>().0);
+    assert_eq!(seen(cx), None, "no one has listened");
+    cx.update(look);
+    assert_eq!(looked(cx), 0, "nor looks");
 
     let first = cx.update(|cx| listen(Scope::App, false, cx));
+    assert_eq!(looked(cx), 0, "nothing to tell yet");
     let second = cx.update(|cx| listen(Scope::All, true, cx));
-    assert_eq!(looking(cx), Some((true, true)));
+    assert_eq!(seen(cx), Some(true));
+    assert_eq!(looked(cx), 1, "where blocks are, to start with");
     drop(first);
-    cx.executor().advance_clock(LOOK_EVERY);
-    cx.run_until_parked();
-    assert_eq!(looking(cx), Some((true, true)), "one still listens");
+    cx.update(look);
+    assert_eq!(seen(cx), Some(true), "one still listens");
+    assert_eq!(looked(cx), 2);
 
     drop(second);
-    cx.executor().advance_clock(LOOK_EVERY);
-    cx.run_until_parked();
-    assert_eq!(looking(cx), Some((false, false)), "what it saw is let go");
+    cx.update(look);
+    assert_eq!(seen(cx), Some(false), "what it saw is let go");
+    assert_eq!(looked(cx), 2, "with no one to tell");
 
-    // Listened to again, it looks again, once.
+    // Listened to again, it sees again, once.
     let _again = cx.update(|cx| listen(Scope::App, false, cx));
     let _more = cx.update(|cx| listen(Scope::App, false, cx));
-    assert_eq!(looking(cx), Some((true, true)));
+    assert_eq!(seen(cx), Some(true));
 }

@@ -8,8 +8,8 @@ use gpui::prelude::*;
 use gpui::{Bounds, Path, PathBuilder, Pixels, Point, canvas, point};
 
 use super::history::{History, MINUTE};
-use crate::ui::theme::Theme;
-use crate::ui::theme::telemetry::{GRAPH_LINE, GRAPH_SIZE};
+use ui::theme::Theme;
+use ui::theme::telemetry::{GRAPH_LINE, GRAPH_SIZE};
 
 /// `history`'s minute up to `now`, in the accent color, on the
 /// background a minute takes.

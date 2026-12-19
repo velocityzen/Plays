@@ -18,16 +18,17 @@ use super::graveyard::Graveyard;
 use super::seek_picture::SeekPicture;
 use super::time_view::{Place, behind_label, seek_tip, time_label};
 use super::tracks::has_track_choice;
-use crate::media::chapters::{self, Chapter};
-use crate::media::decoder::MediaInfo;
-use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
-use crate::ui::components::{
+use crate::time::Seconds;
+use crate::{api, hotkeys};
+use media::chapters::{self, Chapter};
+use media::decoder::MediaInfo;
+use media::player::LIVE_NEAR;
+use ui::components::{
     Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };
-use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
-use crate::ui::theme::{Theme, controls, overlay, panel};
-use crate::{api, hotkeys};
+use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
+use ui::theme::{Theme, controls, overlay, panel};
 
 /// The controls' panel is small: it is short, and has buttons close to its
 /// corners.
@@ -563,7 +564,7 @@ impl BlockView {
         let Some(duration) = self.block.read(cx).duration() else {
             return;
         };
-        let time = f64::from(event.value) * duration;
+        let time = Seconds(f64::from(event.value) * duration);
         // The bar shows where the slider is until it plays from there,
         // wherever it plays: dragged, it follows here; let go, it seeks.
         let slide = event.slide;
@@ -573,7 +574,7 @@ impl BlockView {
             Slide::End => block.let_go_of_bar(time, cx),
         });
         if slide == Slide::End {
-            self.send("block.playback.seek", json!({"time": time}), cx);
+            self.send("block.playback.seek", json!({"time": time.0}), cx);
         }
     }
 

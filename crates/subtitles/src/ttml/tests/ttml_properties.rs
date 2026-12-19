@@ -83,19 +83,14 @@ fn paragraphs_one_after_another_show_as_written(tc: TestCase) {
     // Each showing for some time, its words a space apart; one running on
     // into the next of the same words, one cue.
     let mut expected: Vec<(f64, Option<f64>, Vec<String>)> = Vec::new();
-    for (start, end, lasting, words, _) in paragraphs {
+    for (start, end, _, words, _) in paragraphs {
         if start == end {
             continue;
         }
         let words = words.join(" ");
-        // One that says how long it lasts ends that long after it starts,
-        // in seconds.
-        let end = if lasting {
-            f64::from(start) / 1000.0 + f64::from(end - start) / 1000.0
-        } else {
-            f64::from(end) / 1000.0
-        };
-        let (start, end) = (f64::from(start) / 1000.0, Some(end));
+        // One that says how long it lasts ends where it would if it said
+        // its end.
+        let (start, end) = (f64::from(start) / 1000.0, Some(f64::from(end) / 1000.0));
         match expected.last_mut() {
             Some(last) if last.1 == Some(start) && last.2 == [words.as_str()] => last.1 = end,
             _ => expected.push((start, end, vec![words])),

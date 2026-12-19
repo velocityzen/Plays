@@ -2,7 +2,7 @@
 
 use gpui::{Bounds, Corners, DevicePixels, Pixels, black, checkerboard, point, px, rgb, size};
 
-use crate::ui::theme::player::{CHECKER_GREYS, CHECKER_SQUARE};
+use ui::theme::player::{CHECKER_GREYS, CHECKER_SQUARE};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))

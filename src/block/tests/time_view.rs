@@ -3,13 +3,14 @@ use std::time::{Duration, SystemTime};
 use gpui::{Modifiers, MouseExitEvent, Pixels, TestAppContext, VisualTestContext, point, px};
 
 use super::{Place, behind_label, time_label, time_text};
-use crate::media::chapters::Chapter;
 use crate::settings::{Save, Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, checked, click, fixture, right_click, shows};
 use crate::time;
-use crate::ui::components::ComponentSize;
-use crate::ui::theme::controls::SLIDER_KNOB;
-use crate::ui::theme::motion::MOUSE_IDLE;
+use crate::time::Seconds;
+use media::chapters::Chapter;
+use ui::components::ComponentSize;
+use ui::theme::controls::SLIDER_KNOB;
+use ui::theme::motion::MOUSE_IDLE;
 
 /// A file `position` seconds in of one `duration` long, of a video at 25
 /// frames a second, playing at its speed at `now`.
@@ -209,7 +210,7 @@ fn times_drawn(file: &str, precision: TimePrecision, times: &[f64]) -> Vec<(Stri
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.time.precision = precision));
     (times.iter())
         .map(|&time| {
-            block.update(&mut cx, |block, cx| block.seek_to(time, cx));
+            block.update(&mut cx, |block, cx| block.seek_to(Seconds(time), cx));
             cx.run_until_parked();
             testing::hover(&mut cx, "block-0");
             let room = testing::find(&mut cx, "time");

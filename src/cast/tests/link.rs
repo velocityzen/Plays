@@ -9,22 +9,22 @@ use super::*;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
-use crate::media::hdr::{ToneCurve, ToneMapping};
 use crate::testing::fixture;
+use media::hdr::{ToneCurve, ToneMapping};
 
 #[test]
 fn keeps_only_the_last_of_seeks_in_a_row() {
     let kept = coalesce(vec![
-        Command::Seek(1.0),
-        Command::Seek(2.0),
+        Command::Seek(Seconds(1.0)),
+        Command::Seek(Seconds(2.0)),
         Command::Pause,
-        Command::Seek(3.0),
-        Command::Seek(4.0),
+        Command::Seek(Seconds(3.0)),
+        Command::Seek(Seconds(4.0)),
     ]);
     let seeks: Vec<Option<f64>> = kept
         .iter()
         .map(|command| match command {
-            Command::Seek(time) => Some(*time),
+            Command::Seek(time) => Some(time.0),
             _ => None,
         })
         .collect();
@@ -53,10 +53,10 @@ fn keeps_only_the_last_volume_looping_subtitles_and_changes_asked_for() {
         Command::Looping(true),
         changes(0.1),
         volume(0.2, false),
-        Command::Seek(1.0),
+        Command::Seek(Seconds(1.0)),
         subtitles(1.0),
         volume(0.3, false),
-        Command::Seek(2.0),
+        Command::Seek(Seconds(2.0)),
         Command::Play,
         changes(0.2),
         volume(0.4, true),
@@ -70,7 +70,7 @@ fn keeps_only_the_last_volume_looping_subtitles_and_changes_asked_for() {
             Command::Looping(looping) => format!("looping {looping}"),
             Command::Subtitles { start, .. } => format!("subtitles from {start}"),
             Command::Changes { changes, .. } => format!("delay {}", changes.audio_delay),
-            Command::Seek(time) => format!("seek {time}"),
+            Command::Seek(time) => format!("seek {}", time.0),
             Command::Play => "play".into(),
             _ => "other".into(),
         })
@@ -99,7 +99,10 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
     // As heard at the end.
     worker.state = State::Ended;
 
-    let round = worker.serve_once(vec![Command::Seek(1.0), Command::Play], Instant::now());
+    let round = worker.serve_once(
+        vec![Command::Seek(Seconds(1.0)), Command::Play],
+        Instant::now(),
+    );
     assert_eq!(round, Round::Going);
     worker.stop();
     let calls = fake.screen(&device).lock().calls.clone();
@@ -117,13 +120,13 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
         let (mut worker, shared) = worker(&fake, &device);
         fake.screen(&device).lock().status = Status {
             state: State::Paused,
-            position,
+            position: Seconds(position),
             at: None,
-            duration,
+            duration: duration.map(Seconds),
         };
         worker.serve_once(vec![Command::Pause], Instant::now());
         let (status, _) = shared.lock().status.expect("the device heard");
-        (status.position, status.duration)
+        (status.position.0, status.duration.map(|d| d.0))
     };
     assert_eq!(heard(12.5, Some(3600.0)), (12.5, Some(3600.0)));
     assert_eq!(heard(1.7e9, None), (1.7e9, None), "live, where it says");
@@ -231,13 +234,13 @@ fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut Test
     let mut link = linked(cx, &fake, &device, &served());
     cx.run_until_parked();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
-    link.seek(0.25);
+    link.seek(Seconds(0.25));
     cx.run_until_parked();
     assert_eq!(calls(&fake, &device).last(), Some(&Call::Seek(0.25)));
     assert_eq!(link.position(), 0.25);
 
     // The clip is 2 s long.
-    fake.screen(&device).lock().status.position = 0.5;
+    fake.screen(&device).lock().status.position = Seconds(0.5);
     cx.run_until_parked();
     assert_eq!(link.position(), 0.25, "not asked before the poll");
     cx.executor().advance_clock(STATUS_POLL);
@@ -250,6 +253,35 @@ fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut Test
 
     cx.executor().block_test(link.stop().expect("its task"));
     assert_eq!(calls(&fake, &device).last(), Some(&Call::Stop));
+}
+
+/// A device loading what it was given plays where it was asked to, once
+/// it can: told to pause, it doesn't play, as a TV never ready to play
+/// doesn't; told to play, it does.
+#[gpui::test]
+fn a_device_loading_plays_where_it_was_asked_to(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let mut link = linked(cx, &fake, &device, &served());
+    // Once it has done what it was told, it says `state` at the next poll.
+    let says = |state, cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        fake.screen(&device).lock().status.state = state;
+        cx.executor().advance_clock(STATUS_POLL);
+        cx.run_until_parked();
+    };
+    link.pause();
+    says(State::Buffering, cx);
+    assert!(!link.is_playing(), "paused");
+    link.play();
+    says(State::Buffering, cx);
+    assert!(link.is_playing(), "played");
+    assert!(!link.is_moving(), "not yet");
+    // Said to play, it plays, whatever it was asked.
+    link.pause();
+    says(State::Playing, cx);
+    assert!(link.is_playing(), "played from the TV");
+    cx.executor().block_test(link.stop().expect("its task"));
 }
 
 /// A link says a change after each round, so a test waiting for what the
@@ -354,7 +386,7 @@ fn what_is_asked_between_rounds_is_done_in_one(cx: &mut TestAppContext) {
     let mut link = linked(cx, &fake, &device, &served());
     // Within the clip's 2 s.
     for time in [0.5, 1.0, 1.5] {
-        link.seek(time);
+        link.seek(Seconds(time));
     }
     link.pause();
     cx.run_until_parked();

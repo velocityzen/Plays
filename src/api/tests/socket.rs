@@ -35,7 +35,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, wait_until};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// A socket of a test's own, in a folder not made yet, and removed as the
 /// test ends, pass or fail. Short: a socket's path has room for about a
@@ -1205,7 +1205,7 @@ fn a_file_whose_name_isnt_utf8_is_handed_over_whole(cx: &mut TestAppContext) {
         client::hand_over(&path, &[OsString::from_vec(name)]).map_err(said)
     });
     assert_eq!(handed, Ok(()));
-    let opened = files::address(&file);
+    let opened = media::source::address(&file);
     assert!(opened.starts_with("file:///"), "{opened}");
     wait_until(&mut cx, |cx| {
         window

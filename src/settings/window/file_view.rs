@@ -13,12 +13,12 @@ use gpui::{
 use super::SettingsView;
 use super::file::{EXPORT_NAME, Item, export_folder, items, read_copy, write_copy};
 use crate::settings::{Save, Settings};
-use crate::ui::components::{Icon, MenuRow, Panel, Popover};
-use crate::ui::focus;
-use crate::ui::theme::controls;
-use crate::ui::theme::menu;
-use crate::ui::theme::settings::{FILE_COLOR, FILE_MENU_WIDTH, SIDEBAR_ROW_HEIGHT};
-use crate::ui::theme::{Theme, radius};
+use ui::components::{Icon, MenuRow, Panel, Popover};
+use ui::focus;
+use ui::theme::controls;
+use ui::theme::menu;
+use ui::theme::settings::{FILE_COLOR, FILE_MENU_WIDTH, SIDEBAR_ROW_HEIGHT};
+use ui::theme::{Theme, radius};
 
 /// The sidebar's row for the settings file, which opens its menu.
 pub(super) fn file_menu(

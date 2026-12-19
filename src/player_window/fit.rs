@@ -13,8 +13,7 @@ use crate::block::Block;
 use crate::player_window::arrangement::{Axis, Node};
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::settings::Settings;
-use crate::ui;
-use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
+use ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
 
 /// How long files just opened get to say how big their videos are (from a
 /// network drive, it can take a while) before their window is sized for the
@@ -257,7 +256,7 @@ mod screen {
     use gpui::{App, Pixels, Size, Window, size};
 
     use super::SCREEN_MARGIN;
-    use crate::ui::frame;
+    use ui::frame;
 
     /// The most a window's content can be on its screen.
     pub fn room(window: &Window, cx: &App) -> Size<Pixels> {

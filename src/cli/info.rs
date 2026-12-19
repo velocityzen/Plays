@@ -10,10 +10,10 @@ use ffmpeg_next as ffmpeg;
 use serde_json::Value;
 
 use super::{Done, Stop, show};
-use crate::media::Source;
-use crate::media::probe::{Kind, Probe, StreamProbe, VideoProbe};
-use crate::media::tracks::{codec_display_name, language_name};
 use crate::time::Seconds;
+use media::Source;
+use media::probe::{Kind, Probe, StreamProbe, VideoProbe};
+use media::tracks::{codec_display_name, language_name};
 
 /// Print what each of `paths` holds to `out`, as JSON if `json`, saying
 /// why to `err` for those that can't be read. It fails if any can't.

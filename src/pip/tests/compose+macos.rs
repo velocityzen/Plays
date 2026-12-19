@@ -11,10 +11,10 @@ use hegel::generators as gs;
 use metal::{Device, MTLRegion};
 
 use super::*;
-use crate::media::hdr::{self, REFERENCE_WHITE_NITS};
-use crate::media::picture::apply_gamma;
 use crate::pip::os::Buffers;
 use crate::settings::GAMMA_RANGE;
+use media::hdr::{self, REFERENCE_WHITE_NITS};
+use media::picture::apply_gamma;
 
 /// A sample of a Y'CbCr plane, as its container holds it.
 pub(in crate::pip) trait Sample: Copy {

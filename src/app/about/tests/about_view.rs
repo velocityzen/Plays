@@ -1,12 +1,13 @@
 use gpui::{
     Decorations, TestAppContext, Tiling, VisualTestContext, linear_color_stop, linear_gradient,
-    rgb, size,
+    point, rgb, size,
 };
 
 use super::*;
 use crate::settings::{IconColor, Save, Settings, ThemeMode};
 use crate::testing::{self, click, find, open_about, shows};
-use crate::ui::theme::layout::TOOLBAR_HEIGHT;
+use ui::theme::frame::EDGE;
+use ui::theme::layout::TOOLBAR_HEIGHT;
 
 #[gpui::test]
 fn where_the_app_draws_the_decorations_about_has_close_alone_across_its_top(
@@ -65,4 +66,14 @@ fn without_the_bundles_icon_about_draws_it_in_the_color_picked(cx: &mut TestAppC
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.theme = ThemeMode::Dark));
     about.run_until_parked();
     assert!(drawn_in(&mut about, IconColor::Blue), "another setting");
+}
+
+#[gpui::test]
+fn about_keeps_its_size_with_its_buttons_where_every_windows_are(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut about = open_about(&mut cx);
+    testing::decorated(&mut about, Tiling::default());
+    assert_eq!(find(&mut about, "framed-window").origin, point(EDGE, EDGE));
+    assert_eq!(testing::handles_shown(&mut about), [], "no handles");
+    testing::buttons_in_place(&mut about, "title-bar", "close-window");
 }

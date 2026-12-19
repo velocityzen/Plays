@@ -8,7 +8,7 @@ use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Deblocking, Save, Settings, Upscaling, VideoFit};
 use crate::testing::{self, find};
-use crate::ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_SIZE};
+use ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_SIZE};
 
 fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window

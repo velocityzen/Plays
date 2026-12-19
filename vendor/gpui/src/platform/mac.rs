@@ -32,6 +32,10 @@ mod open_type;
 #[cfg(feature = "font-kit")]
 mod text_system;
 
+// Plays: tests that call AppKit or the text input source API run in a
+// process of their own.
+#[cfg(test)]
+mod alone;
 // Plays
 mod editing_keys;
 mod menu_actions;

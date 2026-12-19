@@ -25,10 +25,11 @@ use stream_server::{
 
 use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
 use crate::hooks::{Unhooked, changed};
-use crate::media::decoder::pool;
-use crate::media::hdr::ToneMapping;
-use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
+use crate::time::Seconds;
+use media::decoder::pool;
+use media::hdr::ToneMapping;
+use media::text_encoding;
 
 /// How often the device is asked what it's doing.
 const STATUS_POLL: Duration = Duration::from_millis(500);
@@ -145,7 +146,7 @@ pub enum Phase {
 enum Command {
     Play,
     Pause,
-    Seek(f64),
+    Seek(Seconds),
     Volume {
         volume: f32,
         muted: bool,
@@ -287,20 +288,26 @@ impl Link {
 
     /// Where the device is, and whether it plays: what it last said, moved
     /// on by the time since once it's seen moving; or what was last asked
-    /// of it, until it has done that.
+    /// of it, until it has done that. Loading, it plays where it was asked
+    /// to, once it can: a TV loading what it was given paused, or never
+    /// ready to play it, doesn't play.
     fn shown(&self) -> (f64, bool) {
         let shared = self.shared.lock();
         match shared.status {
             Some((status, at)) if shared.done >= self.sent => {
-                let mut position = status.position;
+                let mut position = status.position.0;
                 if status.state == State::Playing && shared.moving {
                     let since = now(&self.executor).saturating_duration_since(at);
                     position += since.as_secs_f64();
                 }
-                if let Some(duration) = status.duration.or(shared.duration) {
+                if let Some(duration) = status.duration.map(|d| d.0).or(shared.duration) {
                     position = position.min(duration);
                 }
-                let playing = matches!(status.state, State::Playing | State::Buffering);
+                let playing = match status.state {
+                    State::Playing => true,
+                    State::Buffering => self.asked.playing,
+                    State::Paused | State::Ended => false,
+                };
                 (position.max(0.0), playing)
             }
             _ => (self.asked.position, self.asked.playing),
@@ -339,7 +346,7 @@ impl Link {
         let shared = self.shared.lock();
         shared
             .status
-            .and_then(|(status, _)| status.duration)
+            .and_then(|(status, _)| status.duration.map(|d| d.0))
             .or(shared.duration)
     }
 
@@ -375,14 +382,14 @@ impl Link {
         );
     }
 
-    pub fn seek(&mut self, time: f64) {
+    pub fn seek(&mut self, Seconds(time): Seconds) {
         let time = match self.duration() {
             Some(duration) => time.clamp(0.0, duration),
             None => time.max(0.0),
         };
         let playing = self.is_playing();
         self.send(
-            Command::Seek(time),
+            Command::Seek(Seconds(time)),
             Asked {
                 position: time,
                 playing,
@@ -568,7 +575,7 @@ struct Worker {
     state: State,
     /// Where it was first heard playing since it was last told where to
     /// be: it's moving once it's somewhere else.
-    since: Option<f64>,
+    since: Option<Seconds>,
     /// Commands done so far.
     done: u64,
     /// What it tells a test, and asks of it: in one, when the device last
@@ -860,7 +867,7 @@ impl Worker {
 
     /// Play again from the start.
     fn restart(&mut self) -> Result<(), Error> {
-        self.session.seek(0.0)?;
+        self.session.seek(Seconds(0.0))?;
         self.session.play()
     }
 
@@ -944,9 +951,9 @@ fn with_encoding(mut choice: SubtitleChoice) -> SubtitleChoice {
 /// What a device says it's doing, as far as it can be: at a time no media
 /// is, it's at its start, and media longer than any it says nothing of.
 fn in_reason(status: Status) -> Status {
-    let time = |time: f64| (0.0..=LONGEST).contains(&time).then_some(time);
+    let time = |time: Seconds| (0.0..=LONGEST).contains(&time.0).then_some(time);
     Status {
-        position: time(status.position).unwrap_or(0.0),
+        position: time(status.position).unwrap_or_default(),
         duration: status.duration.and_then(time),
         ..status
     }

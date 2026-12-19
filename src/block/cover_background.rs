@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::{Bounds, DevicePixels, ImageId, Pixels, RenderImage, Size, point, px, size};
 use image::{Frame, RgbaImage};
 
-use crate::ui::theme::player::{
+use ui::theme::player::{
     COVER_BACKGROUND_BLUR, COVER_BACKGROUND_SATURATION, COVER_BACKGROUND_SIDE,
 };
 

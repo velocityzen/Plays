@@ -7,15 +7,15 @@ use filters::{Deblock, Filters};
 use gpui::Context;
 
 use super::Block;
-use crate::media::decoder::MediaInfo;
-use crate::media::details::{AudioDetails, VideoDetails};
-use crate::media::fitting::Speed;
-use crate::media::picture::Frame;
-use crate::media::player::PlaybackStats;
-use crate::media::raw::Developed;
-use crate::media::{Picture, tracks::TrackKind};
 use crate::time::Seconds;
-use crate::ui::theme::console::REFRESH;
+use media::decoder::MediaInfo;
+use media::details::{AudioDetails, VideoDetails};
+use media::fitting::Speed;
+use media::picture::Frame;
+use media::player::PlaybackStats;
+use media::raw::Developed;
+use media::{Picture, tracks::TrackKind};
+use ui::theme::console::REFRESH;
 
 /// A line of the console: what it is about, and what is known.
 pub(in crate::block) type Row = (&'static str, String);

@@ -4,8 +4,8 @@
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use crate::block::Block;
-use crate::media::tracks::TrackKind;
 use crate::testing::{self, fixture};
+use media::tracks::TrackKind;
 
 /// A block playing the fixture `name`, in a window of the test's own.
 fn playing(name: &str, cx: &mut TestAppContext) -> (Entity<Block>, VisualTestContext) {

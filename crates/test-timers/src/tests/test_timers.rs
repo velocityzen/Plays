@@ -173,7 +173,7 @@ fn code_after_a_string_or_a_character_is_read_again() {
 #[test]
 fn tests_code_is_in_tests_and_testing_folders_testing_and_fake_files() {
     for path in [
-        "src/media/tests/player.rs",
+        "crates/media/src/tests/player.rs",
         "src/block/tests/block_view.rs",
         "crates/dlna/src/tests/dlna.rs",
         "src/testing/mod.rs",
@@ -184,9 +184,9 @@ fn tests_code_is_in_tests_and_testing_folders_testing_and_fake_files() {
         assert!(is_test_file(path), "{path}");
     }
     for path in [
-        "src/media/clock.rs",
+        "crates/media/src/clock.rs",
         "crates/dlna/src/session.rs",
-        "src/media/tests/notes.txt",
+        "crates/media/src/tests/notes.txt",
         "src/app/smoke.rs",
         "crates/fakery/src/lib.rs",
     ] {

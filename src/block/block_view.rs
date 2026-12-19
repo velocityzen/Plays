@@ -24,18 +24,17 @@ use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
 use crate::api::Run;
 use crate::hooks::Unhooked;
-use crate::media::Picture;
-use crate::media::decoder::MediaInfo;
-use crate::media::framing::Framing;
-use crate::media::picture::PictureId;
 use crate::settings::{
     BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency,
 };
-use crate::ui;
-use crate::ui::components::Panel;
-use crate::ui::fade::{Fade, Fades};
-use crate::ui::theme::Theme;
-use crate::ui::theme::motion::LEVEL_FALLOFF;
+use media::Picture;
+use media::decoder::MediaInfo;
+use media::framing::Framing;
+use media::picture::PictureId;
+use ui::components::Panel;
+use ui::fade::{Fade, Fades};
+use ui::theme::Theme;
+use ui::theme::motion::LEVEL_FALLOFF;
 
 /// What a block's view tells its window. What its controls do, they run
 /// as commands (`send`).

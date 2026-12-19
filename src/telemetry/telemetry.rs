@@ -11,9 +11,9 @@ use stream_server::Load;
 use super::process::{self, Usage};
 use crate::audio::AudioEngine;
 use crate::cast::Casting;
-use crate::media::decoder::pool;
-use crate::media::frame_cache::FrameCache;
-use crate::media::player::PlaybackStats;
+use media::decoder::pool;
+use media::frame_cache::FrameCache;
+use media::player::PlaybackStats;
 
 /// Bytes in a mebibyte.
 pub const MIB: u64 = 1024 * 1024;

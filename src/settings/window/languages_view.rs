@@ -16,16 +16,16 @@ use gpui::{
 use super::SettingsView;
 use super::form::{Group, Row, group, row, set};
 use super::languages::{List, added, down, moved, offered, removed, up};
-use crate::media::tracks::language_name;
 use crate::settings::Settings;
-use crate::ui::components::{
+use media::tracks::language_name;
+use ui::components::{
     Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable as _,
 };
-use crate::ui::focus;
-use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::menu;
-use crate::ui::theme::settings::{LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_WIDTH, MENU_TOP};
-use crate::ui::theme::{Theme, controls, radius};
+use ui::focus;
+use ui::text_input::{Edited, TextInput};
+use ui::theme::menu;
+use ui::theme::settings::{LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_WIDTH, MENU_TOP};
+use ui::theme::{Theme, controls, radius};
 
 actions!(language_menu, [AddFirst, Shut]);
 

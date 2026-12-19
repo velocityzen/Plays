@@ -18,22 +18,22 @@ use super::form::{Group, group, percent_slider, range_slider, row_for, set, swat
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
-use crate::media::Orientation;
-use crate::media::framing::{self, Adjustments, Framing};
 use crate::settings::fields::setting;
 use crate::settings::fonts::installed_fonts;
 use crate::settings::{
     SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle, fields,
 };
-use crate::ui::components::{
+use media::Orientation;
+use media::framing::{self, Adjustments, Framing};
+use ui::components::{
     Button, Card, ComponentSize, Dismiss, MenuFade, MenuRow, Panel, Popover, Segmented, Switch,
 };
-use crate::ui::theme::menu;
-use crate::ui::theme::settings::{
+use ui::theme::menu;
+use ui::theme::settings::{
     FONT_BUTTON_WIDTH, FONT_MENU_WIDTH, MENU_TOP, PREVIEW_PICTURE, PREVIEW_SIZE, PREVIEW_SKY,
     PREVIEW_SUN, PREVIEW_SUN_CENTER, PREVIEW_SUN_SIZE, SUBTITLES_COLOR,
 };
-use crate::ui::theme::{Theme, radius};
+use ui::theme::{Theme, radius};
 
 pub(super) struct SubtitlesPane;
 

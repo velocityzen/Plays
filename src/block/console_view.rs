@@ -8,10 +8,10 @@ use gpui::{App, Div, Hsla, div};
 use super::block::Block;
 use super::block_view::BlockView;
 use super::console::Row;
-use crate::ui::components::Panel;
-use crate::ui::theme::console::{FONT, LABEL_WIDTH, MAX_WIDTH};
-use crate::ui::theme::overlay;
-use crate::ui::theme::panel;
+use ui::components::Panel;
+use ui::theme::console::{FONT, LABEL_WIDTH, MAX_WIDTH};
+use ui::theme::overlay;
+use ui::theme::panel;
 
 impl BlockView {
     pub(super) fn render_console(&self, block: &Block, cx: &App) -> Option<Div> {

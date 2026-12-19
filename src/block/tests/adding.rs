@@ -7,10 +7,10 @@ use serde_json::json;
 use crate::api::{self, Invocation};
 use crate::block::Block;
 use crate::block::osd::Osd;
-use crate::media::added::{Added, AddedKind};
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, fixture};
+use media::added::{Added, AddedKind};
+use media::tracks::TrackKind;
 
 /// The block `window` opens `path` in, once it's open.
 fn opened(window: PlayerWindowHandle, path: PathBuf, cx: &mut VisualTestContext) -> Entity<Block> {
@@ -27,7 +27,7 @@ fn opened(window: PlayerWindowHandle, path: PathBuf, cx: &mut VisualTestContext)
 
 /// The note `block` shows, if any.
 fn noted(block: &Entity<Block>, cx: &TestAppContext) -> Option<String> {
-    block.read_with(cx, |view, _| match &view.osd {
+    block.read_with(cx, |view, _| match view.osd() {
         Some((Osd::Text(text), _)) => Some(text.to_string()),
         _ => None,
     })
@@ -96,7 +96,7 @@ fn open(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) {
     testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().is_known()
-                && view.player().source() == &crate::media::Source::File(path.to_owned())
+                && view.player().source() == &media::Source::File(path.to_owned())
         })
     });
 }

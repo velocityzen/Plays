@@ -1,0 +1,107 @@
+[package]
+name = "media"
+version = "0.1.0"
+edition = "2024"
+description = "Plays' playback engine: FFmpeg decoding on threads of its own, a shared audio mixer and its outputs, clocks, framing, pictures, subtitles and tracks"
+license = "MIT"
+publish = false
+
+# `testing`: the hooks other crates' tests have the engine go by, which
+# its own tests have too, and helpers that make media for them
+# (`testing`). `smoke`: what the app's smoke runs check of Picture in
+# Picture's frames.
+[features]
+testing = [
+    "dep:skipped",
+    "dep:stream-server",
+    "stream-server/testing",
+    "enhancement/testing",
+    "gpui/test-support",
+    "subtitles/testing",
+    "test-hooks/testing",
+]
+smoke = []
+
+[dependencies]
+# Sound made by the hosts' outputs, AirPlay speakers among them.
+airplay = { path = "../airplay" }
+anyhow = { workspace = true }
+cpal = "0.18"
+# Where a live stream's recording is kept.
+dirs = "5"
+# What a window with nothing changing in it waits for: a player changing
+# (`nudge`).
+event-listener = "5"
+futures = "0.3"
+ffmpeg-next = { workspace = true }
+# The formats a folder opens to.
+file-types = { path = "../file-types", default-features = false }
+# Sound reads of what ffmpeg-next reads unsoundly.
+ffmpeg-safe = { workspace = true }
+# Video deinterlaced and deblocked on the GPU.
+filters = { workspace = true }
+# HDR's light and Dolby Vision's reshaping.
+hdr = { workspace = true }
+# Video decoded on the GPU, and the pool of its decoders.
+decoders = { workspace = true }
+# Dolby Vision profile 7's two layers composed.
+enhancement = { workspace = true }
+gpui = { workspace = true }
+# JPEG for screenshots; PNG goes straight through `png`, which can tag HDR.
+image = { workspace = true, features = ["jpeg"] }
+libc = { workspace = true }
+log = { workspace = true }
+parking_lot = { workspace = true }
+png = "0.18"
+# The threads converting pictures on the CPU share out each frame's rows.
+rayon = { workspace = true }
+serde = { workspace = true }
+# Tests that can't run here said, with `testing`.
+skipped = { workspace = true, optional = true }
+# Media made for tests with the `ffmpeg` tool, with `testing`.
+stream-server = { path = "../stream-server", optional = true }
+# Subtitles' cues, ASS scripts, layout and drawing.
+subtitles = { workspace = true, features = ["gpui"] }
+# Where code tells a test what it does, nothing outside tests.
+test-hooks = { workspace = true }
+# Where people speak in a sound, which subtitles are fitted to.
+earshot = "2"
+url = { workspace = true }
+encoding_rs = { workspace = true }
+
+# The same CoreFoundation and CoreVideo bindings gpui uses, to hand it
+# hardware-decoded frames to draw (`gpui::surface`).
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = { workspace = true }
+core-video = { workspace = true }
+
+# What alsa-lib says while the audio outputs are listed, caught rather than
+# printed; the version cpal uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.11"
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }
+
+[dev-dependencies]
+# The fake AirPlay receiver, for sound sent to it headless.
+airplay = { path = "../airplay", features = ["fake"] }
+# A written RPU, and profile 7 files.
+enhancement = { workspace = true, features = ["testing"] }
+gpui = { workspace = true, features = ["test-support"] }
+# The property tests.
+hegeltest = { workspace = true }
+# Profile 5's RPU and HDR10's metadata on frames.
+hdr = { workspace = true, features = ["testing"] }
+# Whether a thread waits on a lock a test holds.
+parking_lot_core = "0.9"
+serde_json = { workspace = true }
+# Tests that can't run here said, listed and, where required, failed.
+skipped = { workspace = true }
+stream-server = { path = "../stream-server", features = ["testing"] }
+# PGS tracks made from bytes.
+subtitles = { workspace = true, features = ["gpui", "testing"] }
+test-hooks = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

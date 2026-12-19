@@ -5,9 +5,9 @@ use serde_json::json;
 
 use super::tests::{pal, playing, sync, timing};
 use super::*;
-use crate::media::fitting::samples::{EPISODE, FRAME_RATE, lines, retimed};
-use crate::media::tracks::TrackKind;
 use crate::testing::ignored;
+use media::testing::episode::{EPISODE, FRAME_RATE, lines, retimed};
+use media::tracks::TrackKind;
 
 /// Its Japanese sound in stereo, and its English subtitles, by number.
 const SOUND: usize = 7;
@@ -22,7 +22,7 @@ fn syncs_an_episodes_subtitles_put_off_back_to_its_sound(cx: &mut TestAppContext
     block.update(&mut cx, |view, cx| {
         view.select_track_number(TrackKind::Audio, Some(SOUND), cx);
         view.select_track_number(TrackKind::Subtitle, Some(SUBTITLES), cx);
-        view.set_subtitle_delay(3.0, cx);
+        view.set_subtitle_delay(Seconds(3.0), cx);
     });
     let synced = sync(&mut cx, |_| ()).unwrap();
     assert_eq!(synced["speed"], json!(null));

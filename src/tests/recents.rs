@@ -48,7 +48,10 @@ fn a_file_whose_name_isnt_utf8_is_noted_whole(cx: &mut TestAppContext) {
         note_file(other, cx);
         let noted = FILES.list(cx);
         assert_eq!(noted, ["file:///media/a%FE.mkv", "file:///media/a%FF.mkv"]);
-        let opened: Vec<_> = noted.iter().map(|file| files::addressed(file)).collect();
+        let opened: Vec<_> = noted
+            .iter()
+            .map(|file| media::source::addressed(file))
+            .collect();
         assert_eq!(opened, [other, one]);
     });
 }

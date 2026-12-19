@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use super::Error;
 use super::spawner::Spawner;
 use super::target::{Asks, Pairing};
-use crate::ui::sentence::capitalized;
+use ui::sentence::capitalized;
 
 /// Starts pairing, having the device show a PIN; waits on the network.
 pub type StartPairing = Arc<dyn Fn() -> Result<Box<dyn Pairing>, Error> + Send + Sync>;

@@ -30,17 +30,17 @@ use crate::recents;
 use crate::settings::Settings;
 use crate::settings::fields;
 use crate::settings::fonts::installed_fonts;
-use crate::ui::components::{Button, ComponentSize, Icon, Panel, Sizable};
-use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::controls;
-use crate::ui::theme::menu;
-use crate::ui::theme::palette::{
+use ui::components::{Button, ComponentSize, Icon, Panel, Sizable};
+use ui::text_input::{Edited, TextInput};
+use ui::theme::controls;
+use ui::theme::menu;
+use ui::theme::palette::{
     FIELD_HEIGHT, FIELD_RADIUS, INSET, KEYCAP_RADIUS, MARGIN, RADIUS, ROW_HEIGHT, ROWS,
     WIDTH as PALETTE_WIDTH,
 };
-use crate::ui::theme::radius;
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, dialog};
+use ui::theme::radius;
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, dialog};
 
 actions!(
     palette,

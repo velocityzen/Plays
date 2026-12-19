@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::{App, Task};
 
-use crate::media::decoder::pool;
-use crate::media::frame_cache::FrameCache;
+use media::decoder::pool;
+use media::frame_cache::FrameCache;
 
 /// The frame cache of every player, each once, however many players
 /// share it.

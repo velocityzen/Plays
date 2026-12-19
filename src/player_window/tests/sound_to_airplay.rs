@@ -18,11 +18,11 @@ use crate::api::{self, Invocation};
 use crate::audio::{AudioEngine, Bluetooth, Devices, Local, Route, Speakers};
 use crate::cast::airplay::AirPlayTarget;
 use crate::cast::{AppPairings, Casting, Protocol};
-use crate::media::AudioOutput;
-use crate::media::output::{OpenError, Playing};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{AudioDevice, Save, Settings};
 use crate::testing::{self, click, open_settings, press, shows};
+use media::AudioOutput;
+use media::output::{OpenError, Playing};
 
 const PIN: &str = "4321";
 const HERE: &str = "This computer";

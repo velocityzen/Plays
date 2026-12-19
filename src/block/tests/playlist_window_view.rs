@@ -14,7 +14,7 @@ use crate::api::{self, Invocation};
 use crate::files::test_folder;
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, click, fixture};
-use crate::ui::theme::playlist::TOP;
+use ui::theme::playlist::TOP;
 
 /// Each row as tests find it.
 const ROWS: [&str; 10] = [
@@ -701,7 +701,7 @@ fn the_urls_pasted_on_it_are_added_and_shown_to_put_right_where_one_wont_do(
 fn its_count_and_buttons_fit_side_by_side_at_its_narrowest(cx: &mut TestAppContext) {
     let files = ["clip.mp4", "clip-subs.mkv", "tone.m4a"];
     let (_cx, _block, mut playlist) = playlist_of(cx, &files);
-    playlist.simulate_resize(crate::ui::theme::playlist::WINDOW_MIN_SIZE);
+    playlist.simulate_resize(ui::theme::playlist::WINDOW_MIN_SIZE);
     let window = testing::find(&mut playlist, "playlist-window");
     let parts = [
         "playlist-count",

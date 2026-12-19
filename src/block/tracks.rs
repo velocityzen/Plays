@@ -2,8 +2,8 @@
 //! list them, and the shortcuts go through them.
 
 use super::Block;
-use crate::media::decoder::MediaInfo;
-use crate::media::tracks::TrackKind;
+use media::decoder::MediaInfo;
+use media::tracks::TrackKind;
 
 impl Block {
     /// What the tracks menu calls each of its file's tracks of `kind`, in

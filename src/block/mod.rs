@@ -7,6 +7,7 @@
 //! block through its `Block`; only its window draws it.
 
 mod add_urls_view;
+mod around;
 #[allow(clippy::module_inception)]
 mod block;
 mod block_view;
@@ -20,11 +21,14 @@ mod drag_view;
 mod graveyard;
 mod header_view;
 mod osd_view;
+mod overlays;
 mod pip;
 mod playlist;
 mod playlist_selection;
 mod playlist_window_view;
+mod routing;
 mod seek_picture;
+mod side;
 mod skip_view;
 mod sound;
 mod time_view;
@@ -33,6 +37,7 @@ mod tracks_view;
 mod visualizer;
 
 pub use block::Block;
+pub use block::playback::Direction;
 pub use block::screenshot;
 use block::{cast, console, console_window, osd, playlist_editing, playlist_window, skip};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};

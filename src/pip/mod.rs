@@ -13,8 +13,9 @@ use gpui::{SharedString, TextSystem, WindowTextSystem};
 use subtitles::CueContent;
 use subtitles::render::Places;
 
-use crate::media::framing::Framing;
 use crate::settings::SubtitleStyle;
+use crate::time::Seconds;
+use media::framing::Framing;
 
 #[cfg(target_os = "macos")]
 #[path = "compose+macos.rs"]
@@ -35,8 +36,8 @@ pub use os::{Pip, supported, system};
 pub enum PipEvent {
     /// Its play or pause button.
     SetPlaying(bool),
-    /// Its skip buttons: seek this many seconds.
-    Skip(f64),
+    /// Its skip buttons: seek this far.
+    Skip(Seconds),
     /// It is showing the video.
     Started,
     /// It closed, or handed the video back.

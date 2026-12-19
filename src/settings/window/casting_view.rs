@@ -5,20 +5,21 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{Context, SharedString, Window, div};
+use gpui::{App, Context, SharedString, Window, div};
 
 use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::audio::{AudioEngine, airplay_id, forget_receiver};
 use crate::cast::target::Asks;
 use crate::cast::{AppPairings, Casting, Device, Looking, Protocol, Shows};
-use crate::media::output::DeviceInfo;
+use crate::player_window::all;
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
-use crate::ui::components::{Button, Switch};
-use crate::ui::sentence::capitalized;
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::CASTING_COLOR;
+use media::output::DeviceInfo;
+use ui::components::{Button, Switch};
+use ui::sentence::capitalized;
+use ui::theme::Theme;
+use ui::theme::settings::CASTING_COLOR;
 
 pub(super) struct CastingPane;
 
@@ -140,9 +141,21 @@ impl Pane for CastingPane {
     }
 }
 
+/// The blocks cast to AirPlay receiver `id` play here again.
+fn cast_here(id: &str, cx: &mut App) {
+    for view in all::views(cx) {
+        view.update(cx, |view, cx| {
+            let cast = view.casting();
+            if cast.is_some_and(|device| device.kind == Protocol::AirPlay && device.id == id) {
+                view.cast_to(None, cx);
+            }
+        });
+    }
+}
+
 /// The AirPlay TVs paired with, each of which can be forgotten, to ask for
 /// its PIN, or its password, again and be played through no longer
-/// (`forget_receiver`).
+/// (`forget_receiver`), nor cast to (`cast_here`).
 fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
     let Some(pairings) = cx
         .try_global::<AppPairings>()
@@ -164,6 +177,7 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
                 Button::new(SharedString::from(format!("forget-{id}")), "Forget").on_click(
                     cx.listener(move |_, _, _, cx| {
                         forget_receiver(&id, cx);
+                        cast_here(&id, cx);
                         cx.notify();
                     }),
                 ),

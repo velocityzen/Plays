@@ -11,10 +11,10 @@ use crate::api::commands::NAMESPACES;
 use crate::hotkeys;
 use crate::settings::Settings;
 use crate::settings::fields::setting;
-use crate::ui::components::{Button, ComponentSize, ControlFrame, Icon, Sizable};
-use crate::ui::focus;
-use crate::ui::theme::settings::{HOTKEY_KEYS_MAX_WIDTH, HOTKEYS_COLOR};
-use crate::ui::theme::{Theme, radius};
+use ui::components::{Button, ComponentSize, ControlFrame, Icon, Sizable};
+use ui::focus;
+use ui::theme::settings::{HOTKEY_KEYS_MAX_WIDTH, HOTKEYS_COLOR};
+use ui::theme::{Theme, radius};
 
 pub(super) struct HotkeysPane;
 

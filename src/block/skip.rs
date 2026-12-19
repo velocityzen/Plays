@@ -11,8 +11,9 @@
 use gpui::{App, Context};
 
 use super::Block;
-use crate::media::chapters::{self, Chapter, Part};
 use crate::settings::Settings;
+use crate::time::Seconds;
+use media::chapters::{self, Chapter, Part};
 
 /// How long before its end a video counts down to the next file.
 pub const COUNTDOWN: f64 = 15.;
@@ -178,7 +179,7 @@ impl Block {
     /// else, if it's a `video`, its next episode in its folder
     /// (`next_episode`).
     fn after(&self, video: bool, cx: &App) -> After {
-        match &self.playlist {
+        match self.around.playlist() {
             Some(playlist) => After::in_playlist(playlist.beside(1).is_some()),
             None => After::in_folder(
                 video && self.next_episode().is_some(),
@@ -196,7 +197,7 @@ impl Block {
             duration: self.duration(),
             video,
             after: self.after(video, cx),
-            stays: self.stays,
+            stays: self.around.stays(),
             countdown: cx.global::<Settings>().next_episode_countdown,
         }
     }
@@ -211,7 +212,7 @@ impl Block {
     pub fn skip(&mut self, cx: &mut Context<Self>) {
         match self.skip_now(cx) {
             Some(Skip::Past(_, to)) => {
-                self.seek(to);
+                self.seek(Seconds(to));
                 cx.notify();
             }
             Some(Skip::Next { .. }) => self.open_next_episode(cx),
@@ -221,7 +222,7 @@ impl Block {
 
     /// Play the next episode, as `after` finds it.
     pub(in crate::block) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
-        if self.playlist.is_some() {
+        if self.around.has_playlist() {
             self.open_neighbor(1, cx);
         } else if let Some(next) = self.next_episode().map(ToOwned::to_owned) {
             self.play_instead(next, cx);
@@ -231,14 +232,14 @@ impl Block {
     /// Whether going on to the next file at its end is called off, for this
     /// file.
     pub fn stays(&self) -> bool {
-        self.stays
+        self.around.stays()
     }
 
     /// Stop at the end of this file rather than go on to the next, or say
     /// nothing goes on.
     pub fn stay(&mut self, cx: &mut Context<Self>) {
         if self.skip_state(cx).goes_on() {
-            self.stays = true;
+            self.around.stay();
             cx.notify();
         } else {
             self.note("Nothing plays next", cx);

@@ -39,13 +39,13 @@ use subtitles::render::{CueLayout, paint_cues, picture_painter};
 use super::ffi::{
     kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_CropSourceToCleanAperture, symbol,
 };
-use crate::media::Orientation;
-use crate::media::dovi::Reshaping;
-use crate::media::framing::Framing;
-use crate::media::hdr::Transfer;
-use crate::media::videotoolbox::{TransferSession, VTSessionSetProperty};
 use crate::pip::Subtitles;
 use crate::pip::compose::{Composer, Layout, Work, Ycc};
+use media::Orientation;
+use media::dovi::Reshaping;
+use media::framing::Framing;
+use media::hdr::Transfer;
+use media::videotoolbox::{TransferSession, VTSessionSetProperty};
 
 /// A buffer's color tag under `key`, if it has one.
 fn tag(buffer: &CVPixelBuffer, key: CVImageBufferKeys) -> Option<CFString> {

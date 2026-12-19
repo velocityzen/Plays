@@ -17,12 +17,12 @@ use super::process;
 use super::telemetry::{Facts, Kept, Line, Section, read, sections};
 use crate::player_window::float_with_players;
 use crate::screens;
-use crate::ui::APP_ID;
-use crate::ui::components::{FormGroup, FormRow, Sizable};
-use crate::ui::frame::{framed, title_bar};
-use crate::ui::theme::Theme;
-use crate::ui::theme::telemetry::{REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
-use crate::ui::theme::text::TextStyle;
+use ui::APP_ID;
+use ui::components::{FormGroup, FormRow, Sizable};
+use ui::frame::{framed, title_bar};
+use ui::theme::Theme;
+use ui::theme::telemetry::{REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::theme::text::TextStyle;
 
 const TITLE: &str = "Telemetry";
 

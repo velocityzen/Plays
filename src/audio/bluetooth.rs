@@ -10,7 +10,9 @@
 //! runs would be. Elsewhere none are listed; on Linux they're connected
 //! from the desktop.
 
-use crate::media::output::DeviceInfo;
+use std::sync::{Mutex, PoisonError};
+
+use media::output::DeviceInfo;
 
 /// What a paired device's output id starts and ends with, around its
 /// address.
@@ -72,13 +74,47 @@ pub fn plays_sound(major: u32, minor: u32) -> bool {
 /// The Bluetooth devices paired with this computer that play sound. Slow,
 /// so not for the UI thread.
 pub fn paired() -> Vec<Paired> {
-    os::paired()
+    FIRST.ask(os::paired)
 }
 
 /// Connect the paired device at `address`. Waits until it is, or it
 /// couldn't be, so not for the UI thread.
 pub fn connect(address: &str) -> Result<(), String> {
-    os::connect(address)
+    FIRST.ask(|| os::connect(address))
+}
+
+/// The first call to Bluetooth has macOS ask the user whether Plays may
+/// use it, and waits for the answer. Another made meanwhile, on another
+/// thread, would have it ask again: the outputs listed again as a device
+/// comes, or a device picked connected, as Plays starts.
+static FIRST: Asking = Asking::new();
+
+/// Calls that ask the user the first time, one at a time till one has
+/// returned, as the user answered.
+struct Asking {
+    /// Whether one has returned.
+    asked: Mutex<bool>,
+}
+
+impl Asking {
+    const fn new() -> Self {
+        Self {
+            asked: Mutex::new(false),
+        }
+    }
+
+    /// `call`, alone if none has returned yet: others wait for it. One that
+    /// panics leaves the next alone in turn.
+    fn ask<T>(&self, call: impl FnOnce() -> T) -> T {
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        if *asked {
+            drop(asked);
+            return call();
+        }
+        let answer = call();
+        *asked = true;
+        answer
+    }
 }
 
 #[cfg(target_os = "macos")]

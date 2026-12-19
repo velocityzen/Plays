@@ -1,8 +1,28 @@
 use ash::{amd, ext, khr, vk};
 use naga::back::spv;
-use std::{ffi, fs, sync::Mutex};
+use std::{
+    ffi, fs,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 use crate::NotSupportedError;
+
+/// Plays: the Vulkan loader looks a device up in its instances' lists of
+/// them, to name an object or find one of the device's functions, under
+/// one lock. It adds a device made, or takes one destroyed, under another,
+/// and fills an instance's list of drivers after the instance is listed,
+/// under none. So one context made or dropped while another names an
+/// object can pull a list from under that look, and the process crashes.
+/// Each takes this lock first, so one waits for the other.
+static LOADER_DEVICES: Mutex<()> = Mutex::new(());
+
+/// Plays: the loader's lists of instances and devices to change or look in
+/// alone (`LOADER_DEVICES`). Nothing it guards is left half done by a panic.
+fn loader_devices() -> MutexGuard<'static, ()> {
+    LOADER_DEVICES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
 
 mod db {
     pub mod intel {
@@ -376,6 +396,8 @@ impl super::Context {
             .map(|ext_prop| ffi::CStr::from_ptr(ext_prop.extension_name.as_ptr()))
             .collect::<Vec<_>>();
 
+        // Plays: till each of its device's functions is looked up.
+        let devices = loader_devices();
         let core_instance = {
             let mut create_flags = vk::InstanceCreateFlags::empty();
 
@@ -701,6 +723,7 @@ impl super::Context {
                 },
             },
         };
+        drop(devices);
 
         let memory_manager = {
             let mem_properties = instance
@@ -827,6 +850,8 @@ impl super::Context {
         let name_info = vk::DebugUtilsObjectNameInfoEXT::default()
             .object_handle(object)
             .object_name(&name_cstr);
+        // Plays
+        let _devices = loader_devices();
         let _ = unsafe {
             self.device
                 .debug_utils
@@ -861,8 +886,15 @@ impl Drop for super::Context {
                     .core
                     .destroy_semaphore(queue.timeline_semaphore, None);
             }
+            // Plays
+            let _devices = loader_devices();
             self.device.core.destroy_device(None);
             self.instance.core.destroy_instance(None);
         }
     }
 }
+
+// Plays
+#[cfg(test)]
+#[path = "tests/init.rs"]
+mod tests;

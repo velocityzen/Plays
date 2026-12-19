@@ -15,12 +15,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, Folder};
-use crate::media::added::Added;
-use crate::media::fitting::Speed;
-use crate::media::framing::Adjustments;
-use crate::media::picking::Picked;
+use crate::files::Folder;
 use crate::settings::Settings;
+use media::added::Added;
+use media::fitting::Speed;
+use media::framing::Adjustments;
+use media::picking::Picked;
 
 /// How long a file's place is kept since it last played.
 pub const KEEP_DAYS: u64 = 30;
@@ -72,8 +72,8 @@ fn is_zero(value: &f64) -> bool {
 mod picture {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use crate::media::Orientation;
-    use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
+    use media::Orientation;
+    use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
 
     #[derive(Default, Serialize, Deserialize)]
     #[serde(default)]
@@ -127,7 +127,7 @@ mod picture {
 mod speed {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use crate::media::fitting::{Speed, speeds};
+    use media::fitting::{Speed, speeds};
 
     #[derive(Serialize, Deserialize)]
     struct Saved {
@@ -206,9 +206,9 @@ fn now() -> u64 {
 }
 
 /// A file's key: its whole path, however it was opened, as
-/// `files::address` has it.
+/// `media::source::address` has it.
 fn key(file: &Path) -> String {
-    files::address(&std::path::absolute(file).unwrap_or_else(|_| file.to_owned()))
+    media::source::address(&std::path::absolute(file).unwrap_or_else(|_| file.to_owned()))
 }
 
 /// Whether `spot` played within `KEEP_DAYS` of `now`.

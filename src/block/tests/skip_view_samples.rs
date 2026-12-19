@@ -8,9 +8,9 @@ use gpui::{Background, TestAppContext, VisualTestContext};
 use super::*;
 use crate::block::playlist::Playlist;
 use crate::block::skip::{After, COUNTDOWN};
-use crate::media::Source;
-use crate::media::chapters::{Chapter, Part};
 use crate::testing::{self, fixture};
+use media::Source;
+use media::chapters::{Chapter, Part};
 
 #[gpui::test]
 fn skipping_plays_the_next_file_while_next_episode_shows(cx: &mut TestAppContext) {

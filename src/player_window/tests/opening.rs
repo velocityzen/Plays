@@ -13,7 +13,7 @@ use crate::player_window::tests::in_front;
 use crate::player_window::tests::playlist::{at, open_in_turn, playing, plays, step};
 use crate::settings::Save;
 use crate::testing::{self, find, fixture};
-use crate::ui::theme::layout::WINDOW_MIN_SIZE;
+use ui::theme::layout::WINDOW_MIN_SIZE;
 
 fn file(name: &str) -> Source {
     Source::File(PathBuf::from(name))

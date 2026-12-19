@@ -22,18 +22,18 @@ use crate::cast::Casting;
 use crate::player_window::float_with_players;
 use crate::screens;
 use crate::settings::Settings;
-use crate::ui::APP_ID;
-use crate::ui::components::{Icon, MenuFade};
-use crate::ui::focus::{self, KeyFocus};
-use crate::ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
-use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::controls::FOCUS_RING;
-use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
-use crate::ui::theme::settings::{
+use ui::APP_ID;
+use ui::components::{Icon, MenuFade};
+use ui::focus::{self, KeyFocus};
+use ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
+use ui::text_input::{Edited, TextInput};
+use ui::theme::controls::FOCUS_RING;
+use ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
+use ui::theme::settings::{
     PANE_GAP, SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
 };
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, radius};
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, radius};
 
 pub struct SettingsView {
     pub(super) focus_handle: FocusHandle,

@@ -4,8 +4,8 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui::{Bounds, Pixels, Window};
 
 use super::{PipEvent, Playback, Subtitles};
-use crate::media::Picture;
-use crate::media::framing::Framing;
+use media::Picture;
+use media::framing::Framing;
 
 /// Picture in Picture isn't there on this system.
 pub fn supported() -> bool {

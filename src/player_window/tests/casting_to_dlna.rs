@@ -13,9 +13,10 @@ use super::open;
 use crate::block::CAST_POLL;
 use crate::cast::dlna::DlnaTarget;
 use crate::cast::{Casting, Shows};
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, press, shows};
+use crate::time::Seconds;
+use media::tracks::TrackKind;
 
 /// The app with a DLNA target that has found `renderer`, and `file` open
 /// in its window, playing or paused.
@@ -95,7 +96,7 @@ fn picking_a_tv_casts_the_front_block_there_from_where_it_is_with_subtitles(
     let view = block(window, &cx);
     view.update(&mut cx, |view, cx| {
         view.select_track(TrackKind::Subtitle, Some(2), cx);
-        view.seek(1.0);
+        view.seek(Seconds(1.0));
     });
 
     cast(&mut cx, &tv);
@@ -313,7 +314,7 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
     let speaker = FakeRenderer::start(Kind::Speaker);
     let (window, mut cx) = start(cx, &speaker, "clip.mp4", false);
     let view = block(window, &cx);
-    view.update(&mut cx, |view, _| view.seek(1.0));
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.0)));
     cast(&mut cx, &speaker);
     let (uri, metadata) = {
         let state = speaker.state();
@@ -366,7 +367,7 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
             assert!(speaker.wait_for(again));
             speaker.state().answers_held = false;
         });
-        view.update(&mut cx, |view, _| view.seek(0.5));
+        view.update(&mut cx, |view, _| view.seek(Seconds(0.5)));
         wait(&mut cx, "it to play it from there", |cx| {
             seen.push(view.read_with(cx, |view, _| view.position()));
             asked(&speaker, "Play") == 2
@@ -524,7 +525,7 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
     let view = block(window, &cx);
     // Between seconds, as a block that plays is: the TV goes to the whole
     // second, as its seek says.
-    view.update(&mut cx, |view, _| view.seek(1.4));
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.4)));
 
     cast(&mut cx, &tv);
     wait(&mut cx, "the TV to play", |_| asked(&tv, "Play") > 0);

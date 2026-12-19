@@ -2,22 +2,21 @@
 use crate::Inspector;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncApp, AsyncWindowContext, AvailableSpace, Backdrop, BackdropStyle, Background,
-    BehindRegion, Blur, BorderStyle, Bounds, BoxShadow, Capslock, ContentTransform, Context,
-    Corners, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
-    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
-    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext,
-    KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers,
-    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
-    Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, Projection, PromptButton, PromptLevel, Render, RenderImage,
-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels,
-    Scene, Shadow, SharedString, Size, StrikethroughStyle, Style, SubscriberSet, Subscription,
-    SystemWindowTab, SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle,
-    TextStyleRefinement, TransformationMatrix, UnderlineStyle, Upscaling, Visualizer,
-    VisualizerShader, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls,
-    WindowDecorations, WindowOptions, WindowParams, WindowTextSystem, point, prelude::*, px, rems,
-    size, transparent_black,
+    AsyncApp, AsyncWindowContext, AvailableSpace, Background, BehindRegion, Blur, BorderStyle,
+    Bounds, BoxShadow, Capslock, ContentTransform, Context, Corners, CursorStyle, Decorations,
+    DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect,
+    Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId,
+    GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
+    Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
+    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    Projection, PromptButton, PromptLevel, Render, RenderImage, RenderImageParams, RenderSvgParams,
+    Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, Shadow, SharedString, Size,
+    StrikethroughStyle, Style, SubscriberSet, Subscription, SystemWindowTab,
+    SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle, TextStyleRefinement,
+    TransformationMatrix, UnderlineStyle, Upscaling, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowOptions, WindowParams, WindowTextSystem,
+    point, prelude::*, px, rems, size, transparent_black,
 };
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
@@ -55,6 +54,23 @@ use util::{ResultExt, measure};
 use uuid::Uuid;
 
 mod prompts;
+// Plays: see `BackdropStyle`.
+mod backdrop;
+// Plays: see `ClipShape`.
+mod clip_shape;
+// Plays: see `ContentTransform`.
+mod content_transform;
+// Plays: see `Window::paint_hole`.
+mod hole;
+// Plays: see `Styled::superellipse`.
+mod superellipse;
+// Plays: see `Upscaling`.
+mod upscaling;
+// Plays: see `Window::paint_video`.
+#[cfg(target_os = "macos")]
+mod video;
+// Plays: see `Visualizer`.
+mod visualizer;
 
 use crate::util::atomic_incr_if_not_zero;
 pub use prompts::*;
@@ -2163,23 +2179,6 @@ impl Window {
         ArenaClearNeeded
     }
 
-    /// Plays: a see-through window has the system blur what's behind it, or
-    /// lay glass over it, under backdrops that ask it to, from the frame
-    /// just drawn, which is presented next.
-    fn update_behind_regions(&mut self) {
-        let regions = if self.background_appearance == WindowBackgroundAppearance::Transparent {
-            self.rendered_frame
-                .scene
-                .behind_regions(self.scale_factor())
-        } else {
-            Vec::new()
-        };
-        if self.behind_regions != regions {
-            self.platform_window.set_behind_regions(&regions);
-            self.behind_regions = regions;
-        }
-    }
-
     fn record_entities_accessed(&mut self, cx: &mut App) {
         let mut entities_ref = cx.entities.accessed_entities.borrow_mut();
         let mut entities = mem::take(entities_ref.deref_mut());
@@ -2657,34 +2656,6 @@ impl Window {
         } else {
             f(self)
         }
-    }
-
-    /// Plays: invoke `f`, whose quads, glyphs, emoji, SVGs and images show
-    /// only within a shape, or (`inverse`) only outside it: closed contours
-    /// of straight `edges`, in window coordinates, filled as libass fills a
-    /// drawing (see `ClipShape`). Within another, it's clipped to both.
-    /// Underlines, shadows, paths and surfaces aren't clipped to it.
-    /// This method should only be called as part of the paint phase of
-    /// element drawing.
-    pub fn with_clip_shape<R>(
-        &mut self,
-        edges: impl IntoIterator<Item = [Point<Pixels>; 2]>,
-        inverse: bool,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.invalidator.debug_assert_paint();
-        let scale_factor = self.scale_factor();
-        let shape = crate::painter::push_clip_shape(
-            &mut self.next_frame.scene,
-            edges,
-            inverse,
-            self.clip_shape,
-            scale_factor,
-        );
-        let outer = std::mem::replace(&mut self.clip_shape, shape);
-        let result = f(self);
-        self.clip_shape = outer;
-        result
     }
 
     /// Plays: invoke `f`, whose glyphs, emoji, SVGs and images are drawn
@@ -3236,197 +3207,11 @@ impl Window {
         self.brush().quad(quad);
     }
 
-    /// Plays: paint a backdrop for an element of `bounds` and `corner_radii`
-    /// (and `corner_smoothing`, see `Quad::corner_smoothing`), showing what
-    /// is drawn under it as `style` says. See `BackdropStyle`.
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    pub fn paint_backdrop(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        corner_smoothing: f32,
-        style: BackdropStyle,
-    ) {
-        self.invalidator.debug_assert_paint();
-
-        let backdrop = Backdrop::new(
-            bounds,
-            corner_radii,
-            corner_smoothing,
-            style,
-            self.content_mask(),
-            self.element_opacity(),
-            self.scale_factor(),
-        );
-        self.next_frame.scene.insert_primitive(backdrop);
-    }
-
-    /// Plays: paint a visualizer over `bounds`, in `color`: a fragment
-    /// shader of its own, which `shader` names, fed what it says. See
-    /// `VisualizerShader`.
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    pub fn paint_visualizer(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        shader: VisualizerShader,
-        color: Hsla,
-    ) {
-        self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let content_mask = self.content_mask();
-        let opacity = self.element_opacity();
-        let (kind, params) = shader.encode(scale_factor);
-        self.next_frame.scene.insert_primitive(Visualizer {
-            order: 0,
-            kind,
-            bounds: bounds.scale(scale_factor),
-            content_mask: content_mask.scale(scale_factor),
-            color: color.opacity(opacity),
-            params,
-        });
-    }
-
-    /// Plays: clear `bounds`, rounded by `corner_radii`, to see through:
-    /// what's drawn under it is taken away, as much as it covers each pixel
-    /// (and the element's opacity), leaving it clear. In a window whose
-    /// background isn't opaque (`set_background_appearance`), what's behind
-    /// the window shows there, and through what's drawn on it as much as
-    /// that is see-through.
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    pub fn paint_hole(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>) {
-        self.invalidator.debug_assert_paint();
-        self.brush().hole(bounds, corner_radii);
-    }
-
-    /// Plays: the holes the window drew last, for tests: each one's
-    /// bounds.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_holes(&self) -> Vec<Bounds<Pixels>> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .holes
-            .iter()
-            .map(|hole| {
-                let bounds = hole.bounds;
-                Bounds::new(
-                    point(
-                        px(bounds.origin.x.0 / scale_factor),
-                        px(bounds.origin.y.0 / scale_factor),
-                    ),
-                    size(
-                        px(bounds.size.width.0 / scale_factor),
-                        px(bounds.size.height.0 / scale_factor),
-                    ),
-                )
-            })
-            .collect()
-    }
-
-    /// Plays: how the window last scaled up the video frames it drew, and
-    /// then the images, for tests, each as it drew them.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_upscalings(&self) -> (Vec<Upscaling>, Vec<Upscaling>) {
-        let scene = &self.rendered_frame.scene;
-        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
-        let surfaces = scene
-            .surfaces
-            .iter()
-            .map(|surface| surface.upscaling)
-            .collect();
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "freebsd")))]
-        let surfaces = Vec::new();
-        let images = scene
-            .polychrome_sprites
-            .iter()
-            .map(|sprite| match sprite.upscaling {
-                1 => Upscaling::Sharp,
-                2 => Upscaling::Nearest,
-                _ => Upscaling::Smooth,
-            })
-            .collect();
-        (surfaces, images)
-    }
-
-    /// Plays: the visualizers the window drew last, for tests: each one's
-    /// bounds, shader and color, its opacity the element's times the
-    /// color's.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_visualizers(&self) -> Vec<(Bounds<Pixels>, VisualizerShader, Hsla)> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .visualizers
-            .iter()
-            .map(|visualizer| {
-                let bounds = visualizer.bounds;
-                let bounds = Bounds::new(
-                    point(
-                        px(bounds.origin.x.0 / scale_factor),
-                        px(bounds.origin.y.0 / scale_factor),
-                    ),
-                    size(
-                        px(bounds.size.width.0 / scale_factor),
-                        px(bounds.size.height.0 / scale_factor),
-                    ),
-                );
-                let shader = VisualizerShader::decode(visualizer.kind, visualizer.params);
-                (bounds, shader, visualizer.color)
-            })
-            .collect()
-    }
-
     /// Plays: the pointer's style where the mouse is, as the window last
     /// drew, for tests: what it gives the platform while it's hovered.
     #[cfg(any(test, feature = "test-support"))]
     pub fn hovered_cursor_style(&self) -> Option<CursorStyle> {
         self.rendered_frame.cursor_style(self)
-    }
-
-    /// Plays: the clip shapes the window drew last, for tests: each one's
-    /// edges, whether it's inverse, how many quads and sprites were clipped
-    /// to it, and which of them it's within, if it is.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_clip_shapes(
-        &self,
-    ) -> Vec<(Vec<[Point<Pixels>; 2]>, bool, usize, Option<usize>)> {
-        let scale_factor = self.scale_factor();
-        let scene = &self.rendered_frame.scene;
-        let glyphs = scene
-            .monochrome_sprites
-            .iter()
-            .map(|sprite| sprite.clip_shape);
-        let images = scene
-            .polychrome_sprites
-            .iter()
-            .map(|sprite| sprite.clip_shape);
-        let quads = scene.quads.iter().map(|quad| quad.clip_shape);
-        let shapes = quads.chain(glyphs).chain(images);
-        let mut clipped = vec![0; scene.clip_shapes.len()];
-        for shape in shapes.filter(|shape| *shape != 0) {
-            clipped[shape as usize - 1] += 1;
-        }
-        let unscale = |point: Point<ScaledPixels>| {
-            crate::point(px(point.x.0 / scale_factor), px(point.y.0 / scale_factor))
-        };
-        scene
-            .clip_shapes
-            .iter()
-            .zip(clipped)
-            .map(|(shape, clipped)| {
-                let edges = &scene.clip_edges[shape.start as usize..][..shape.count as usize];
-                let edges = edges
-                    .iter()
-                    .map(|edge| [unscale(edge.from), unscale(edge.to)])
-                    .collect();
-                let within = (shape.outer as usize).checked_sub(1);
-                (edges, shape.inverse != 0, clipped, within)
-            })
-            .collect()
     }
 
     /// Plays: the projections the window drew last, for tests: each one's
@@ -3717,92 +3502,6 @@ impl Window {
             .collect()
     }
 
-    /// Plays: the backdrops the window drew last, for tests: each one's
-    /// element bounds and style, its opacity the element's times the
-    /// style's.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_backdrops(&self) -> Vec<(Bounds<Pixels>, BackdropStyle)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .backdrops
-            .iter()
-            .map(|backdrop| {
-                let shape = backdrop.shape;
-                let bounds = Bounds::new(
-                    point(unscale(shape.origin.x), unscale(shape.origin.y)),
-                    size(unscale(shape.size.width), unscale(shape.size.height)),
-                );
-                let style = BackdropStyle {
-                    blur: unscale(backdrop.blur),
-                    saturation: backdrop.saturation,
-                    brightness: backdrop.brightness,
-                    tint: backdrop.tint,
-                    average: backdrop.average,
-                    refraction: unscale(backdrop.refraction),
-                    edge: unscale(backdrop.edge),
-                    rim: backdrop.rim,
-                    glow: backdrop.glow,
-                    glow_color: backdrop.glow_color,
-                    halo: unscale(backdrop.halo),
-                    opacity: backdrop.opacity,
-                    behind: backdrop.behind(),
-                };
-                (bounds, style)
-            })
-            .collect()
-    }
-
-    /// Plays: where each backdrop the window drew last is, as
-    /// `painted_backdrops` has them, for tests: its element's bounds,
-    /// where it draws, halo and all, and what that's clipped to.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_backdrop_clips(&self) -> Vec<[Bounds<Pixels>; 3]> {
-        let scale_factor = self.scale_factor();
-        let unscale = |bounds: Bounds<ScaledPixels>| {
-            Bounds::new(
-                point(
-                    px(bounds.origin.x.0 / scale_factor),
-                    px(bounds.origin.y.0 / scale_factor),
-                ),
-                size(
-                    px(bounds.size.width.0 / scale_factor),
-                    px(bounds.size.height.0 / scale_factor),
-                ),
-            )
-        };
-        self.rendered_frame
-            .scene
-            .backdrops
-            .iter()
-            .map(|backdrop| {
-                [
-                    unscale(backdrop.shape),
-                    unscale(backdrop.bounds),
-                    unscale(backdrop.content_mask.bounds),
-                ]
-            })
-            .collect()
-    }
-
-    /// Plays: how round each backdrop the window drew last is at its
-    /// corners, as `painted_backdrops` has them, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_backdrop_corners(&self) -> Vec<Corners<Pixels>> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .backdrops
-            .iter()
-            .map(|backdrop| {
-                backdrop
-                    .corner_radii
-                    .map(|radius| px(radius.0 / scale_factor))
-            })
-            .collect()
-    }
-
     /// Paint the given `Path` into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
@@ -3966,82 +3665,6 @@ impl Window {
         self.paint_image_with_smoothing(bounds, corner_radii, 0., data, frame_index, grayscale)
     }
 
-    /// Plays: like `paint_image`, with the rounded corners as far
-    /// superellipses rather than circular arcs as `corner_smoothing` says,
-    /// from 0 (circular) to 1, the way `PaintQuad::corner_smoothing` draws
-    /// them.
-    pub fn paint_image_with_smoothing(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        corner_smoothing: f32,
-        data: Arc<RenderImage>,
-        frame_index: usize,
-        grayscale: bool,
-    ) -> Result<()> {
-        self.paint_image_with_content(
-            bounds,
-            corner_radii,
-            corner_smoothing,
-            data,
-            frame_index,
-            grayscale,
-            ContentTransform::IDENTITY,
-        )
-    }
-
-    /// Plays: like `paint_image_with_smoothing`, showing the part of the
-    /// image `content` picks, turned or mirrored as it says, in `bounds`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn paint_image_with_content(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        corner_smoothing: f32,
-        data: Arc<RenderImage>,
-        frame_index: usize,
-        grayscale: bool,
-        content: ContentTransform,
-    ) -> Result<()> {
-        self.paint_image_upscaled(
-            bounds,
-            corner_radii,
-            corner_smoothing,
-            data,
-            frame_index,
-            grayscale,
-            content,
-            Upscaling::Smooth,
-        )
-    }
-
-    /// Plays: like `paint_image_with_content`, scaled up as `upscaling`
-    /// says where `bounds` are bigger than the image.
-    #[allow(clippy::too_many_arguments)]
-    pub fn paint_image_upscaled(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        corner_smoothing: f32,
-        data: Arc<RenderImage>,
-        frame_index: usize,
-        grayscale: bool,
-        content: ContentTransform,
-        upscaling: Upscaling,
-    ) -> Result<()> {
-        self.invalidator.debug_assert_paint();
-        self.brush().image(
-            bounds,
-            corner_radii,
-            corner_smoothing,
-            data,
-            frame_index,
-            grayscale,
-            content,
-            upscaling,
-        )
-    }
-
     /// Plays: what puts primitives into the scene as painted now, as a
     /// `ScenePainter` puts them into its own (see `Painter`).
     fn brush(&mut self) -> crate::painter::Brush<'_> {
@@ -4071,103 +3694,6 @@ impl Window {
             ContentTransform::IDENTITY,
             Upscaling::Smooth,
         );
-    }
-
-    /// Plays: like `paint_surface`, showing the part of the surface
-    /// `content` picks, turned or mirrored as it says, in `bounds`, scaled
-    /// up as `upscaling` says where they're bigger than it.
-    #[cfg(target_os = "macos")]
-    pub fn paint_surface_with_content(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        image_buffer: CVPixelBuffer,
-        content: ContentTransform,
-        upscaling: Upscaling,
-    ) {
-        use crate::PaintSurface;
-
-        self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let bounds = bounds.scale(scale_factor);
-        let content_mask = self.content_mask().scale(scale_factor);
-        self.next_frame.scene.insert_primitive(PaintSurface {
-            order: 0,
-            bounds,
-            content_mask,
-            image_buffer,
-            look: crate::SurfaceLook::default(),
-            content,
-            upscaling,
-            video: None,
-        });
-    }
-
-    /// Plays: like `paint_surface_with_content`, `image_buffer` being the
-    /// frame of `video` showing now, drawn as `look` says. Where the window
-    /// can, it draws the video's frames in a layer of its own under what it
-    /// draws, off the main thread, each as it's due, `video.under` under
-    /// them, and leaves a hole here for it; where it can't, it draws
-    /// `image_buffer` here, as a surface (see PLAYS.md).
-    #[cfg(target_os = "macos")]
-    pub fn paint_video(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        image_buffer: CVPixelBuffer,
-        look: crate::SurfaceLook,
-        content: ContentTransform,
-        upscaling: Upscaling,
-        video: crate::Video,
-    ) {
-        use crate::PaintSurface;
-
-        self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let opacity = self.element_opacity();
-        let bounds = bounds.scale(scale_factor);
-        let content_mask = self.content_mask().scale(scale_factor);
-        let video = crate::Video {
-            under: (video.under).map(|under| under.opacity(opacity).scale(scale_factor)),
-            ..video
-        };
-        self.next_frame.scene.insert_primitive(PaintSurface {
-            order: 0,
-            bounds,
-            content_mask,
-            image_buffer,
-            look,
-            content,
-            upscaling,
-            video: Some(video),
-        });
-    }
-
-    /// Plays: the videos the window painted last, for tests: each one's
-    /// bounds, its feed's key and what it's drawn over.
-    #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
-    pub fn painted_videos(&self) -> Vec<(Bounds<Pixels>, usize, Option<Background>)> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .surfaces
-            .iter()
-            .filter_map(|surface| {
-                let video = surface.video.as_ref()?;
-                let bounds = surface.bounds;
-                let bounds = Bounds::new(
-                    point(
-                        px(bounds.origin.x.0 / scale_factor),
-                        px(bounds.origin.y.0 / scale_factor),
-                    ),
-                    size(
-                        px(bounds.size.width.0 / scale_factor),
-                        px(bounds.size.height.0 / scale_factor),
-                    ),
-                );
-                Some((bounds, video.key(), video.under))
-            })
-            .collect()
     }
 
     /// Plays: paint a video frame's planes, converted to RGB with `gamma`
@@ -6150,22 +5676,6 @@ pub struct PaintQuad {
 }
 
 impl PaintQuad {
-    /// Plays: sets how far the rounded corners are superellipses rather than
-    /// circular arcs, from 0 (circular) to 1.
-    pub fn corner_smoothing(self, corner_smoothing: f32) -> Self {
-        PaintQuad {
-            corner_smoothing: corner_smoothing.clamp(0., 1.),
-            ..self
-        }
-    }
-
-    /// Plays: sets the corner radii, with the corners drawn as superellipses
-    /// the way `Styled::superellipse` draws them.
-    pub fn superellipse(self, corner_radii: impl Into<Corners<Pixels>>) -> Self {
-        self.corner_radii(corner_radii)
-            .corner_smoothing(crate::styled::SUPERELLIPSE_SMOOTHING)
-    }
-
     /// Sets the corner radii of the quad.
     pub fn corner_radii(self, corner_radii: impl Into<Corners<Pixels>>) -> Self {
         PaintQuad {

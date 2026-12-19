@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::api::{self, Answer, Error, Invocation};
-use crate::media::fitting::speeds;
-use crate::media::tests::made::media;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, fixture};
+use media::fitting::speeds;
+use media::testing::made::media;
+use media::tracks::TrackKind;
 
 #[test]
 fn says_why_subtitles_didnt_fit_and_how_they_did() {
@@ -202,7 +202,9 @@ fn turns_down_syncing_subtitles_it_has_nothing_to_fit_with(cx: &mut TestAppConte
 fn says_why_subtitles_didnt_fit_and_leaves_them_as_they_were(cx: &mut TestAppContext) {
     let (block, mut cx) = playing(fixture("clip-subs.mkv"), cx);
     show(&block, 1, &mut cx);
-    block.update(&mut cx, |view, cx| view.set_subtitle_delay(0.5, cx));
+    block.update(&mut cx, |view, cx| {
+        view.set_subtitle_delay(Seconds(0.5), cx)
+    });
     // Two lines.
     let why = "too few lines to tell";
     assert_eq!(sync(&mut cx, |_| ()), Err(why.to_owned()));

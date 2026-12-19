@@ -20,19 +20,19 @@ use super::tracks_view::{select_command, track_row};
 use crate::api::Run;
 use crate::api::commands::video;
 use crate::id::Id;
-use crate::media::decoder::MediaInfo;
-use crate::media::fitting::Speed;
-use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::media::tracks::TrackKind;
 use crate::player_window::float_with_players;
 use crate::screens;
 use crate::settings::VideoFit;
 use crate::settings::fields::FITS;
-use crate::ui::APP_ID;
-use crate::ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
-use crate::ui::frame::{framed, title_bar};
-use crate::ui::theme::Theme;
-use crate::ui::theme::console::{FONT, REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use media::decoder::MediaInfo;
+use media::fitting::Speed;
+use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use media::tracks::TrackKind;
+use ui::APP_ID;
+use ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
+use ui::frame::{framed, title_bar};
+use ui::theme::Theme;
+use ui::theme::console::{FONT, REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
 
 pub struct ConsoleWindowView {
     pub(super) block: WeakEntity<Block>,

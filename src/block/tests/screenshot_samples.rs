@@ -5,9 +5,9 @@ use std::fs;
 use gpui::TestAppContext;
 
 use crate::files::test_folder;
-use crate::media::Source;
 use crate::settings::{Save, ScreenshotFormat, Settings};
 use crate::testing;
+use media::Source;
 
 #[gpui::test]
 fn video_with_alpha_is_saved_as_a_png_with_it_whatever_format_is_picked(cx: &mut TestAppContext) {

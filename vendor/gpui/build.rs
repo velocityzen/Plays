@@ -177,6 +177,16 @@ mod macos {
             crate_dir.join("src/window.rs"),
             crate_dir.join("src/platform.rs"),
             crate_dir.join("src/platform/mac/metal_renderer.rs"),
+            // Plays: see `Backdrop`.
+            crate_dir.join("src/scene/backdrop.rs"),
+            crate_dir.join("src/platform/mac/metal_renderer/backdrop.rs"),
+            // Plays: see `ClipShape`.
+            crate_dir.join("src/scene/clip_shape.rs"),
+            // Plays: see `ContentTransform`.
+            crate_dir.join("src/scene/content_transform.rs"),
+            // Plays: see `Visualizer`.
+            crate_dir.join("src/scene/visualizer.rs"),
+            crate_dir.join("src/platform/mac/metal_renderer/visualizer.rs"),
         ];
         for src_path in src_paths {
             println!("cargo:rerun-if-changed={}", src_path.display());

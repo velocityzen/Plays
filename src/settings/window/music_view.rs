@@ -8,9 +8,9 @@ use super::form::{Group, group, row_for, set};
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
-use crate::ui::components::{Segmented, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::MUSIC_MODE_COLOR;
+use ui::components::{Segmented, Switch};
+use ui::theme::Theme;
+use ui::theme::settings::MUSIC_MODE_COLOR;
 
 pub(super) struct MusicPane;
 

@@ -47,8 +47,9 @@ fn a_sample_of_one_paragraph_shows_it_within_the_sample(tc: TestCase) {
     let tag = tc.draw(gs::sampled_from(vec![TAG, ISMV_TAG]));
     let cues = sample(document.as_bytes(), tag, (start, end)).unwrap();
     let offset = if tag == ISMV_TAG { start } else { 0.0 };
+    // It ends where it would if it said its end.
     let from = f64::from(begin) / 1000.0;
-    let till = from + f64::from(length) / 1000.0;
+    let till = f64::from(begin + length) / 1000.0;
     let (from, till) = (
         (from + offset).max(start),
         (till + offset).min(end.unwrap_or(f64::INFINITY)),

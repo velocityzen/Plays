@@ -22,8 +22,8 @@ use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture, press, shows, wait_until};
-use crate::ui::theme::controls;
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::controls;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Open Go to… over the window in front with its keys.
 fn open_go_to(cx: &mut VisualTestContext) {

@@ -18,9 +18,9 @@ use super::block::Block;
 use super::block_view::BlockView;
 use super::osd_view::note_button;
 use super::skip::{Skip, ring, seconds};
-use crate::ui::components::{Button, ComponentSize, Icon, Panel};
-use crate::ui::theme::player::{COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
-use crate::ui::theme::{controls, overlay, panel};
+use ui::components::{Button, ComponentSize, Icon, Panel};
+use ui::theme::player::{COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
+use ui::theme::{controls, overlay, panel};
 
 impl BlockView {
     /// Skip's button, as `skip` is, with the countdown before it while it

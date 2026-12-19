@@ -1,0 +1,120 @@
+//! Cover art kept beside a sound file, as music folders often have it:
+//! `cover.jpg`, `.jpeg`, `.png`, `.tif` or `.tiff`, else `folder.jpg` and
+//! the rest, named in any case. It
+//! shows for a file with no picture of its own: neither cover art in its
+//! tags, FFmpeg's or one it passes over in an MP4's (`cover_tag`), nor
+//! video. Those are looked for, and decoded, on a thread of their own, as
+//! a picture can be large and the folder on a share far away.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread;
+
+use anyhow::{Context as _, Result, anyhow};
+use ffmpeg::{Packet, media};
+use ffmpeg_next as ffmpeg;
+use gpui::RenderImage;
+
+use super::cover_tag;
+use super::video::VideoDecoder;
+use super::{Shared, Source, StreamInfo, open_input};
+use crate::source::is_file;
+
+/// What a cover file can be called, before its extension, the one picked
+/// first first.
+const NAMES: &[&str] = &["cover", "folder"];
+
+/// The extensions a cover file can have, the one picked first first.
+const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
+
+/// Look for the cover of `source`, a file, and show it as `shared`'s,
+/// scaled down to `max_short_side`: in its tags, where it's an MP4
+/// (`mp4`), else beside it. `shared` knows its cover once it has looked,
+/// found or not.
+pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option<u32>, mp4: bool) {
+    let Source::File(file) = source else {
+        shared.found_cover(None);
+        return;
+    };
+    let beside = file.clone();
+    let looking = shared.clone();
+    let spawned = thread::Builder::new()
+        .name("cover file".into())
+        .spawn(move || {
+            let tagged = mp4
+                .then(|| cover_tag::open(&beside, max_short_side))
+                .flatten()
+                .and_then(|opened| {
+                    opened
+                        .inspect_err(|err| {
+                            log::warn!(
+                                "{}: not showing the cover in its tags: {err:#}",
+                                beside.display()
+                            );
+                        })
+                        .ok()
+                });
+            let cover = tagged.or_else(|| {
+                let path = find(&beside)?;
+                open(&path, max_short_side)
+                    .inspect_err(|err| {
+                        log::warn!("{}: not showing it as the cover: {err:#}", path.display())
+                    })
+                    .ok()
+            });
+            looking.found_cover(cover);
+        });
+    if let Err(err) = spawned {
+        log::warn!("{}: not looking for a cover: {err}", file.display());
+        shared.found_cover(None);
+    }
+}
+
+/// The cover file beside `file`, if any: of those, the one whose name comes
+/// first in `NAMES`, then whose extension comes first in `EXTENSIONS`.
+pub(super) fn find(file: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(file.parent()?).ok()?;
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let (stem, extension) = name.to_str()?.rsplit_once('.')?;
+            let named = NAMES
+                .iter()
+                .position(|known| stem.eq_ignore_ascii_case(known))?;
+            let extended = EXTENSIONS
+                .iter()
+                .position(|known| extension.eq_ignore_ascii_case(known))?;
+            Some(((named, extended), entry))
+        })
+        .filter(|(_, entry)| is_file(entry))
+        .map(|(rank, entry)| (rank, entry.path()))
+        .min()
+        .map(|(_, path)| path)
+}
+
+/// The picture in the file at `path`, decoded as cover art in a file's
+/// tags is.
+fn open(path: &Path, max_short_side: Option<u32>) -> Result<Arc<RenderImage>> {
+    let mut input = open_input(&Source::File(path.to_owned()), None, || false)?;
+    let info = input
+        .streams()
+        .best(media::Type::Video)
+        .map(|stream| StreamInfo::of(&stream))
+        .ok_or_else(|| anyhow!("it isn't a picture"))?;
+    let mut decoder = VideoDecoder::new(&info, max_short_side, false)?;
+    let mut packet = Packet::empty();
+    loop {
+        packet.read(&mut input).context("reading it")?;
+        if packet.stream() == info.index {
+            return decoder
+                .decode_still(&packet)
+                .ok_or_else(|| anyhow!("its picture can't be decoded"));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/cover_file.rs"]
+mod tests;

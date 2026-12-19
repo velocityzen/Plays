@@ -8,9 +8,9 @@ use super::form::{Group, group, labeled_slider, row, row_for, set, slide, swatch
 use super::{Pane, SettingsView};
 use crate::settings::fields::{Field, setting};
 use crate::settings::{GAMMA_RANGE, Settings, TRANSPARENCY_COLORS, Transparency, fields};
-use crate::ui::components::{Segmented, Slider, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::VIDEO_COLOR;
+use ui::components::{Segmented, Slider, Switch};
+use ui::theme::Theme;
+use ui::theme::settings::VIDEO_COLOR;
 
 pub(super) struct VideoPane;
 

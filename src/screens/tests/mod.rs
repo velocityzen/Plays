@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{Bounds, TestAppContext, point, px, size};
 
 use super::{beside, connected, next_to, on_change, watch};
-use crate::ui::theme::layout::WINDOW_GAP;
+use ui::theme::layout::WINDOW_GAP;
 
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]

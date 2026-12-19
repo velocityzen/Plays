@@ -8,8 +8,8 @@
 
 use gpui::{AnyWindowHandle, App, Global};
 
+use super::changes;
 use super::history::FocusHistory;
-use super::menus;
 use crate::api;
 use crate::player_window::PlayerWindow;
 
@@ -32,7 +32,7 @@ pub(super) fn number(cx: &mut App) {
             let handle = window.window_handle();
             cx.default_global::<Opened>().0.push(handle);
             // Window → Move Window To has another number.
-            menus::refresh(cx);
+            changes::changed(cx);
         }
     })
     .detach();

@@ -11,12 +11,12 @@ use gpui::{
 };
 
 use crate::hotkeys;
-use crate::media::Source;
-use crate::ui::components::{Button, Icon, Panel};
-use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::playlist::{URLS_ROWS, URLS_TOP};
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, dialog, radius};
+use media::Source;
+use ui::components::{Button, Icon, Panel};
+use ui::text_input::{Edited, TextInput};
+use ui::theme::playlist::{URLS_ROWS, URLS_TOP};
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, dialog, radius};
 
 actions!(add_urls, [Confirm, Cancel]);
 

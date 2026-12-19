@@ -5,11 +5,11 @@ use serde_json::json;
 use super::*;
 use crate::cli::Unanswered;
 use crate::cli::tests::command_line;
-use crate::media::chapters::Chapter;
-use crate::media::probe::tests::everything;
-use crate::media::probe::{AudioProbe, DolbyVision, SubtitleFile, SubtitleProbe};
-use crate::media::raw::Developed;
-use crate::media::tests::http;
+use media::chapters::Chapter;
+use media::probe::{AudioProbe, DolbyVision, SubtitleFile, SubtitleProbe};
+use media::raw::Developed;
+use media::testing::everything;
+use media::testing::http;
 
 /// A stream of `kind`, numbered 0, that says nothing of itself.
 fn bare(kind: Kind) -> StreamProbe {

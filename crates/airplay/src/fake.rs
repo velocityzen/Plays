@@ -176,6 +176,9 @@ pub struct State {
     pub closed: usize,
     /// Whether the sender closed the event connection.
     pub events_closed: bool,
+    /// Whether the event connection, once the sender's on it, is held
+    /// untaken while it's set: as a receiver slow to take it.
+    pub events_held: bool,
     /// Its queue: each item's id, and where it starts. The first plays.
     queue: Vec<(String, f64)>,
     /// Whether it went off the network, which lets go of answers held.
@@ -377,6 +380,13 @@ impl Owner for Fake {
         }
     }
 
+    fn taking_events(&self) {
+        drop(
+            self.state
+                .wait_until(|state| state.gone || !state.events_held),
+        );
+    }
+
     fn takes_queue(&self) -> bool {
         !self.state().no_queue
     }
@@ -436,6 +446,7 @@ impl FakeReceiver {
                 connections: 0,
                 closed: 0,
                 events_closed: false,
+                events_held: false,
                 queue: Vec::new(),
                 gone: false,
             }),

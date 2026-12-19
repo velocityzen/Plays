@@ -4,11 +4,11 @@ use core_video::buffer::CVBufferSetAttachment;
 use subtitles::render::Places;
 
 use super::*;
-use crate::media::framing::{Adjustments, CROPS, Ratio};
-use crate::media::hdr;
-use crate::media::picture::gamma_table;
 use crate::pip::compose::tests::{Sample, bend, chroma, luma, write};
 use crate::settings::SubtitleStyle;
+use media::framing::{Adjustments, CROPS, Ratio};
+use media::hdr;
+use media::picture::gamma_table;
 
 /// How the block frames a picture of `size`, upright, adjusted so.
 fn framing(size: (u32, u32), aspect: Option<Ratio>, crop: Option<Ratio>) -> Framing {
@@ -174,7 +174,7 @@ fn frames_converted_smaller_stay_as_big_as_they_are_until_the_window_opens() {
 }
 
 /// 4:3, as the menus have it.
-const ASPECT_4_3: Ratio = crate::media::framing::ASPECT_RATIOS[1];
+const ASPECT_4_3: Ratio = media::framing::ASPECT_RATIOS[1];
 
 /// A 4 × 4 biplanar buffer of `format`, one luma and one chroma sample
 /// throughout, tagged with `transfer` if it's given.

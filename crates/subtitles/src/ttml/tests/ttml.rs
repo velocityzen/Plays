@@ -205,6 +205,53 @@ fn elements_are_timed_within_their_parents_one_after_another_in_a_sequence() {
     );
 }
 
+/// Times that add up alike are alike, however they're written: a
+/// paragraph timed by its duration, or within a division begun later,
+/// that ends where the next begins doesn't overlap it, and with the same
+/// words the two are one cue. Times that aren't whole nanoseconds show
+/// within half of one of what they say.
+#[test]
+fn times_that_add_up_alike_are_alike() {
+    let line = |words: &str| vec![words.to_owned()];
+    // 1 ms, and 8 ms after it, is past 9 ms in floating point.
+    assert_eq!(
+        shown("<p begin='1ms' dur='8ms'>a</p><p begin='9ms' end='10ms'>a</p>"),
+        [(0.001, Some(0.01), line("a"))]
+    );
+    assert_eq!(
+        shown("<p begin='1ms' dur='8ms'>a</p><p begin='9ms' end='10ms'>b</p>"),
+        [
+            (0.001, Some(0.009), line("a")),
+            (0.009, Some(0.01), line("b"))
+        ]
+    );
+    // Its line break shows with its words, from 9 ms till 11 ms.
+    assert_eq!(
+        shown("<div begin='1ms'><p begin='8ms' end='10ms'>a<br/>b</p></div>"),
+        [(0.009, Some(0.011), line("a\nb"))]
+    );
+    // NTSC's frames: a division's begin, a paragraph's and its duration,
+    // and the next paragraph's begin written as their sum, which floating
+    // point has apart.
+    let document = read(
+        "ttp:frameRate='30' ttp:frameRateMultiplier='1000 1001'",
+        "<body><div begin='1f'><p begin='2f' dur='4f'>a</p></div>\
+         <p begin='7f' end='8f'>b</p></body>",
+    );
+    let cues = words(&document);
+    let texts: Vec<_> = cues.iter().map(|(_, _, texts)| texts.clone()).collect();
+    assert_eq!(texts, [line("a"), line("b")]);
+    assert_eq!(cues[0].1, Some(cues[1].0), "one after the other");
+    let frame = 1001.0 / 30_000.0;
+    for (shown, frames) in [
+        (cues[0].0, 3.0),
+        (cues[1].0, 7.0),
+        (cues[1].1.unwrap(), 8.0),
+    ] {
+        assert!((shown - frames * frame).abs() <= 0.5e-9, "{shown}");
+    }
+}
+
 #[test]
 fn a_span_timed_of_its_own_shows_its_part_of_its_paragraph_while_it_does() {
     let line = |words: &str| vec![words.to_owned()];

@@ -7,6 +7,11 @@ on macOS, and a few small fixes. Plays uses it through `[patch.crates-io]` in it
 Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 `script/gpui-fork diff` shows it all, as a patch to crates.io's.
 
+An addition to one of gpui's files goes in a module of its own beside
+it, named for the addition, such as `src/scene/visualizer.rs` beside
+`src/scene.rs`. The file keeps only the `mod` line and what can't move,
+such as a field or a match arm, so an upgrade merges with few conflicts.
+
 ## What changed
 
 `src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal`,
@@ -30,7 +35,9 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   curves and Dolby Vision's reshaping are Plays' `crates/hdr`'s, a
   dependency without its FFmpeg (`frames`): its prelude for Metal, which `build.rs` compiles `shaders.metal` after, and
   for WGSL, which `blade_renderer.rs` compiles `shaders.wgsl` after. 8-bit
-  surfaces are drawn as before.
+  surfaces are drawn as before. The Metal renderer's side of it, the
+  screen's headroom and what each surface is drawn by, is in
+  `src/platform/mac/metal_renderer/hdr_video.rs`.
 - 10-bit surfaces that carry a `PlaysDolbyVision` attachment (a `CFData`
   that Plays sets) are Dolby Vision profile 5, drawn by a third shader,
   `surface_dovi_fragment`. The attachment holds the frame's reshaping curves
@@ -40,8 +47,9 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 - A one-plane 16-bit surface (`OneComponent16`) that carries a `PlaysRaw`
   attachment (a `CFData` of `RAW_PARAMS_SIZE`, 112 bytes, that Plays sets)
   is ProRes RAW's Bayer mosaic, red's sample at its top left, and counts
-  as HDR. The kernel `raw_develop` develops it as Plays' `src/media/raw.rs`
-  does, by the attachment's parameters, exactly as the shader's
+  as HDR. The kernel `raw_develop` develops it as Plays'
+  `crates/media/src/raw.rs` does, by the attachment's parameters, exactly
+  as the shader's
   `RawParams`: the camera's matrix to BT.2020's light, each color's scale
   and sensor white, the sensor's black, the camera's peak, the picture's
   crop, the mosaic's size and the frame's id. Each pixel is above black,
@@ -51,7 +59,8 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   into an RGBA16Float texture of the picture's light kept by the frame's
   id while it's drawn (`develop_mosaics`), and the texture of a frame no
   longer drawn is used for the next. `surface_raw_fragment` samples it
-  and tone maps like `surface_hdr_fragment`.
+  and tone maps like `surface_hdr_fragment`. The Metal renderer's side of
+  it is in `src/platform/mac/metal_renderer/raw.rs`.
   `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on
   a screen of a given EDR headroom, frame after frame, reads the pixels
   back and says how many mosaics it developed;
@@ -91,9 +100,10 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 - The layer asks for EDR (`wantsExtendedDynamicRangeContent`) only while HDR
   surfaces are on screen, and for 120 frames after, since EDR costs power.
 
-Superellipse corners (`src/styled.rs`, `src/style.rs`, `src/window.rs`,
-`src/scene.rs`, `src/elements/img.rs`, and the quad and image shaders in
-`shaders.metal` and `shaders.wgsl`):
+Superellipse corners (`src/window/superellipse.rs`, hooked into
+`src/styled.rs`, `src/style.rs`, `src/window.rs`, `src/scene.rs` and
+`src/elements/img.rs`; the quad and image shaders in `shaders.metal` and
+`shaders.wgsl`):
 
 - `.superellipse(radius)` rounds corners like `.rounded(radius)`, but as
   superellipses (squircles): the curve starts with no curvature and spreads
@@ -117,9 +127,10 @@ Superellipse corners (`src/styled.rs`, `src/style.rs`, `src/window.rs`,
 - Not smoothed: shadows, the layout of dashes on dashed borders, and
   Windows, whose shaders only have the new fields.
 
-Turned, mirrored and cropped pictures (`src/scene.rs`, `src/window.rs`,
-`build.rs`, the sprite and surface vertex shaders in `shaders.metal`, and
-the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
+Turned, mirrored and cropped pictures (`src/scene/content_transform.rs`
+and `src/window/content_transform.rs`, hooked into `src/scene.rs`,
+`src/window.rs` and `build.rs`; the sprite and surface vertex shaders in
+`shaders.metal`, and the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
 
 - `ContentTransform` says how an image or surface is sampled where it's
   drawn: at the top left corner (`origin`), and what going across and down
@@ -136,9 +147,9 @@ the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
   puts its vectors on 8-byte boundaries, so asserts in `scene.rs` keep
   `PolychromeSprite`'s `content` on one and its size a multiple of 8.
 
-Upscaling (`src/scene.rs`, `src/window.rs`, `src/painter.rs`, both
-renderers and their sprite and surface fragment shaders; Windows draws
-none):
+Upscaling (`src/scene/upscaling.rs` and `src/window/upscaling.rs`, hooked
+into `src/scene.rs` and `src/window.rs`; `src/painter.rs`, both renderers
+and their sprite and surface fragment shaders; Windows draws none):
 
 - `Upscaling` says how a picture drawn bigger than its texture fills the
   screen pixels between texels: `Smooth`, as gpui draws it; `Sharp`, each
@@ -158,9 +169,13 @@ none):
   `OffscreenSurfaces::draw_upscaled` (Metal) and
   `render_offscreen_frames_upscaled` (Blade).
 
-Backdrops (`src/scene.rs`, `src/style.rs`, `src/styled.rs`,
-`src/window.rs`, `build.rs`, both renderers and their shaders; Windows
-draws none):
+Backdrops (`src/scene/backdrop.rs`, `src/window/backdrop.rs`, Metal's
+`src/platform/mac/metal_renderer/backdrop.rs`, Blade's
+`src/platform/blade/blade_renderer/backdrop.rs` and macOS's
+`src/platform/mac/window/behind.rs`, hooked into `src/scene.rs`,
+`src/style.rs`, `src/styled.rs`, `src/window.rs`, `build.rs`, both
+renderers and macOS's window; both renderers' shaders, and Wayland's and
+X11's windows; Windows draws none):
 
 - `.backdrop(BackdropStyle)` (`Style::backdrop`) draws, under an element's
   background and in its shape, what was drawn under it: blurred `blur`
@@ -213,16 +228,18 @@ draws none):
   halo and all, and what that's clipped to, so a test can tell nothing cuts
   a panel's halo short.
 
-Visualizers (`src/scene.rs`, `src/window.rs`, `build.rs`, both renderers
-and their shaders; Windows draws none):
+Visualizers (`src/scene/visualizer.rs`, `src/window/visualizer.rs`, and
+each renderer's `visualizer.rs`, hooked into `src/scene.rs`,
+`src/window.rs`, `build.rs` and both renderers; their shaders; Windows
+draws none):
 
 - `Window::paint_visualizer(bounds, VisualizerShader, color)` paints a
   shader drawn whole on the GPU, as a `Visualizer` primitive: its kind,
   bounds, content mask, color and four parameters (`params`), which
   `VisualizerShader::encode` fills, with the window's scale factor.
   cbindgen writes the Metal header's
-  copy; asserts in `scene.rs` keep `bounds` on an 8-byte boundary and its
-  size 72 bytes, as WGSL lays it out.
+  copy; asserts in `scene/visualizer.rs` keep `bounds` on an 8-byte
+  boundary and its size 72 bytes, as WGSL lays it out.
 - `VisualizerShader::Speaker { level }`: a loudspeaker seen from the
   front, as large as fits in the middle of its bounds: two thin rings in
   the color, blurred over a point, which move out with `level` (0 to 1):
@@ -234,9 +251,10 @@ and their shaders; Windows draws none):
   last frame drew, and `gpui::render_offscreen` draws them too, over its
   quads.
 
-Holes and checkerboards (`src/scene.rs`, `src/window.rs`, `src/painter.rs`,
-`src/color.rs`, `src/style.rs`, `src/test.rs`, both renderers and the
-quad shaders; Windows draws no holes):
+Holes and checkerboards (`src/window/hole.rs` and
+`src/color/checkerboard.rs`, hooked into `src/scene.rs`, `src/window.rs`,
+`src/color.rs`, `src/style.rs` and both renderers; `src/painter.rs`,
+`src/test.rs` and the quad shaders; Windows draws no holes):
 
 - `Window::paint_hole(bounds, corner_radii)` clears what's drawn under it,
   as much as it covers each pixel, as a quad in the scene's `holes`
@@ -256,9 +274,11 @@ quad shaders; Windows draws no holes):
   drew, `painted_scene` has them, and `gpui::render_offscreen_holed`
   draws quads, then holes, then sprites.
 
-Videos in layers of their own (`src/video.rs`, `src/scene.rs`,
-`src/window.rs`, `src/platform/mac/video_layers.rs`, `metal_renderer.rs`,
-`display_link.rs`, `window.rs`, `build.rs`; macOS, not Blade):
+Videos in layers of their own (`src/video.rs`, `src/window/video.rs`,
+`src/platform/mac/video_layers.rs` and Metal's
+`src/platform/mac/metal_renderer/layered_videos.rs`, hooked into
+`src/scene.rs`, `src/window.rs`, the Metal renderer, macOS's `window.rs`
+and `build.rs`; macOS's `display_link.rs`; macOS, not Blade):
 
 - `Window::paint_video(bounds, image_buffer, content, upscaling, video)`
   paints a surface as `paint_surface_with_content` does, carrying a
@@ -315,9 +335,10 @@ fully see-through rounded quad (any rounded element drawn at opacity 0, for
 example while it fades in) came out 0 / 0. The NaN stayed in the
 `RGBA16Float` drawable and showed as dashed arcs and marks.
 
-Clip shapes (`src/scene.rs`, `src/window.rs`, `src/test.rs`, `build.rs`,
-both renderers and their quad and sprite shaders; Windows draws them
-unclipped):
+Clip shapes (`src/scene/clip_shape.rs` and `src/window/clip_shape.rs`,
+hooked into `src/scene.rs`, `src/window.rs` and `build.rs`;
+`src/painter.rs`, `src/test.rs`, both renderers and their quad and sprite
+shaders; Windows draws them unclipped):
 
 - `Window::with_clip_shape(edges, inverse, f)` clips the quads, glyphs,
   emoji, images and SVGs `f` paints to the shape `edges` outline, or

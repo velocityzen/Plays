@@ -1,8 +1,8 @@
 use gpui::{Background, Bounds, ContentTransform, Pixels, Upscaling, Window};
 
-use crate::media::hdr::ToneMapping;
-use crate::media::picture::{Frame, gamma};
-use crate::media::player::Player;
+use media::hdr::ToneMapping;
+use media::picture::{Frame, gamma};
+use media::player::Player;
 
 /// Its frames are drawn as the window draws.
 #[derive(Clone, Copy)]

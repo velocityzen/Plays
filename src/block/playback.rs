@@ -18,14 +18,34 @@ use stream_server::Pick;
 use super::Block;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
 use crate::cast::{Changes, Device, Phase};
-use crate::media::fitting::Speed;
-use crate::media::player::Tick;
-use crate::media::tracks::{Track, TrackKind};
-use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
+use crate::time::Seconds;
+use media::fitting::Speed;
+use media::player::Tick;
+use media::tracks::{Track, TrackKind};
+use media::{Mixer, Picture, Player, PlayerOptions, Source};
 
 /// A picture that followed the sound on a device is taken to be where the
 /// device was when the cast ends, this near, in seconds.
 const END_FOLLOW_SEEK: f64 = 0.25;
+
+/// Which way a frame step goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// To the next frame.
+    Forward,
+    /// To the frame before.
+    Backward,
+}
+
+impl Direction {
+    /// How many frames it goes.
+    fn frames(self) -> f64 {
+        match self {
+            Self::Forward => 1.0,
+            Self::Backward => -1.0,
+        }
+    }
+}
 
 /// The file that plays on after the one here, opened ahead, waiting, its
 /// sound queued, for the sound here to run straight into it as it ends.
@@ -303,8 +323,8 @@ impl Playback {
 
     /// Seek to exactly `time`, here or there: a picture following the
     /// sound goes there too, and waits for the device.
-    pub fn seek(&mut self, time: f64) {
-        self.sought(time);
+    pub fn seek(&mut self, time: Seconds) {
+        self.sought(time.0);
         match &mut self.cast {
             Some(cast) => {
                 cast.link.seek(time);
@@ -325,9 +345,10 @@ impl Playback {
     /// Skip `seconds` forward or back. Here it lands on the nearest
     /// keyframe its way (`Player::seek_by`); a device, or the file just
     /// opened that is going to one, seeks exactly.
-    pub fn seek_by(&mut self, seconds: f64) {
+    pub fn seek_by(&mut self, by: Seconds) {
+        let seconds = by.0;
         if self.casting().is_some() {
-            self.seek(self.position() + seconds);
+            self.seek(Seconds(self.position() + seconds));
         } else {
             // About there: it lands on a keyframe. From where skips
             // waiting for a seek on its way go. A live stream may go back
@@ -341,14 +362,14 @@ impl Playback {
                 time = time.min(duration);
             }
             self.sought(time);
-            self.player.seek_by(seconds);
+            self.player.seek_by(by);
         }
     }
 
     /// The seek slider is pressed at `time`. Here playback holds while
     /// it's dragged (`scrub`), and plays on if it played once it's let go
     /// and seeks there (`seek`).
-    pub fn begin_scrub(&mut self, time: f64) {
+    pub fn begin_scrub(&mut self, time: Seconds) {
         if self.casting().is_none() {
             self.resume_after_scrub = self.player.is_playing();
             self.player.pause();
@@ -359,16 +380,16 @@ impl Playback {
     /// Show `time` as the seek slider is dragged. A device seeks only once
     /// it's let go: it is too far away to follow it. A picture here,
     /// following its sound, shows the way.
-    pub fn scrub(&mut self, time: f64) {
+    pub fn scrub(&mut self, time: Seconds) {
         if self.casting().is_none() || self.casts_sound_only() {
             self.player.scrub(time);
         }
     }
 
-    /// Pause and show the next frame (`1`) or the one before (`-1`).
-    /// Only here: a device can't step through frames, so while the block
-    /// casts nothing happens. Whether it stepped.
-    pub fn step_frame(&mut self, direction: f64) -> bool {
+    /// Pause and show the next frame or the one before, as `direction`
+    /// says. Only here: a device can't step through frames, so while the
+    /// block casts nothing happens. Whether it stepped.
+    pub fn step_frame(&mut self, direction: Direction) -> bool {
         if self.casting().is_some() {
             return false;
         }
@@ -390,10 +411,10 @@ impl Playback {
         // past either end don't pile up.
         let from = (self.player.seeking_to()).unwrap_or(shown + 0.5 * frame);
         let last = (self.player.duration()).map_or(f64::INFINITY, |end| end - 0.5 * frame);
-        let target = (from + direction.signum() * frame).clamp(0.5 * frame, last.max(0.5 * frame));
+        let target = (from + direction.frames() * frame).clamp(0.5 * frame, last.max(0.5 * frame));
         self.player.pause();
         self.sought(target);
-        self.player.step_to(target);
+        self.player.step_to(Seconds(target));
         true
     }
 
@@ -506,7 +527,7 @@ impl Playback {
     /// it): a picture following a device's sound follows it that much
     /// later, and a device playing both is sent it with the block's other
     /// changes (`set_cast_changes`).
-    pub fn set_audio_delay(&mut self, delay: f64) {
+    pub fn set_audio_delay(&mut self, delay: Seconds) {
         self.player.set_audio_delay(delay);
     }
 
@@ -524,7 +545,7 @@ impl Playback {
     /// Show subtitles `delay` seconds after their times (negative:
     /// before), here and, as with the sound's, on a device playing the
     /// picture.
-    pub fn set_subtitle_delay(&mut self, delay: f64) {
+    pub fn set_subtitle_delay(&mut self, delay: Seconds) {
         self.player.set_subtitle_delay(delay);
     }
 
@@ -636,7 +657,7 @@ impl Playback {
         } else if !moving && self.player.is_playing() {
             self.player.pause();
         }
-        self.player.follow(time);
+        self.player.follow(Seconds(time));
     }
 
     /// Play here again, from where the device was, playing if it was; or,
@@ -665,7 +686,7 @@ impl Playback {
         // A picture that followed the sound is there already.
         let there = picture_here && (self.player.position() - position).abs() < END_FOLLOW_SEEK;
         if !self.player.is_live() && !there {
-            self.player.seek(position);
+            self.player.seek(Seconds(position));
         }
         if playing {
             self.player.play();
@@ -691,7 +712,7 @@ impl Playback {
         let cast = self.cast.take()?;
         self.player.stay_awake(false);
         if !self.player.is_live() {
-            self.player.seek(cast.link.position());
+            self.player.seek(Seconds(cast.link.position()));
         }
         cast.link.stop()
     }
@@ -780,7 +801,7 @@ impl Block {
     }
 
     /// Seek to exactly `time`, here or there.
-    pub fn seek(&mut self, time: f64) {
+    pub fn seek(&mut self, time: Seconds) {
         self.playback.seek(time);
     }
 

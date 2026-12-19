@@ -1,3 +1,6 @@
+use std::panic::AssertUnwindSafe;
+use std::sync::TryLockError;
+
 use super::*;
 
 #[cfg(target_os = "macos")]
@@ -65,4 +68,31 @@ fn those_that_play_sound_are_headphones_and_speakers() {
     assert!(!plays_sound(0x04, 0x04), "a microphone");
     assert!(!plays_sound(0x04, 0x09), "a set-top box");
     assert!(!plays_sound(0x01, 0x06), "a computer");
+}
+
+/// Whether a call of `asking` holds the others back now.
+fn holds_back(asking: &Asking) -> bool {
+    matches!(asking.asked.try_lock(), Err(TryLockError::WouldBlock))
+}
+
+/// Till a call has returned, as the user answered macOS asking whether
+/// Plays may use Bluetooth, the others wait for it; then they go along.
+#[test]
+fn calls_wait_for_the_first_to_return() {
+    let asking = Asking::new();
+    assert!(asking.ask(|| holds_back(&asking)), "the first");
+    assert!(!asking.ask(|| holds_back(&asking)), "once it returned");
+    assert!(!holds_back(&asking));
+}
+
+/// A first call that panics returned no answer: the next is alone too.
+#[test]
+fn a_first_call_that_panics_leaves_the_next_alone() {
+    let asking = Asking::new();
+    let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        asking.ask(|| panic!("no answer, for a test"));
+    }));
+    assert!(panicked.is_err());
+    assert!(asking.ask(|| holds_back(&asking)), "the next");
+    assert!(!asking.ask(|| holds_back(&asking)), "once it returned");
 }

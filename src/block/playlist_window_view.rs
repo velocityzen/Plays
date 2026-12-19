@@ -33,22 +33,20 @@ use super::playlist_selection::{Selection, next_after};
 use super::playlist_window;
 use crate::api::{self, Run, Scope};
 use crate::id::Id;
-use crate::media::Source;
 use crate::player_window::float_with_players;
 use crate::screens;
-use crate::ui::APP_ID;
-use crate::ui::components::{
-    Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable,
-};
-use crate::ui::frame::{framed, title_bar};
-use crate::ui::theme::Theme;
-use crate::ui::theme::controls::ICON;
-use crate::ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
-use crate::ui::theme::menu;
-use crate::ui::theme::playlist::{
+use media::Source;
+use ui::APP_ID;
+use ui::components::{Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable};
+use ui::frame::{framed, title_bar};
+use ui::theme::Theme;
+use ui::theme::controls::ICON;
+use ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
+use ui::theme::menu;
+use ui::theme::playlist::{
     FADE_FROM, LIST_PADDING, MENU_WIDTH, NUMBER_SIZE, ROW_HEIGHT, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
-use crate::ui::theme::text::TextStyle;
+use ui::theme::text::TextStyle;
 
 actions!(
     playlist_window,

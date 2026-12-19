@@ -9,8 +9,8 @@ use std::thread::{self, ThreadId};
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
 use gpui::{
-    Bounds, Decorations, Focusable as _, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
-    Tiling, VisualTestContext, point, px, size,
+    Bounds, Decorations, Focusable as _, Pixels, ResizeEdge, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, Tiling, VisualTestContext, point, px, size,
 };
 use parking_lot::Mutex;
 
@@ -24,16 +24,17 @@ use crate::cast::pairings::Said;
 use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
-use crate::media::output::DeviceInfo;
 use crate::screens;
 use crate::settings::window::place::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
 use crate::testing::{
     self, Gate, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
 };
-use crate::ui::theme::controls::FOCUS_RING;
-use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE};
-use crate::ui::theme::settings::{PANE_GAP, SIDEBAR_WIDTH, TITLE_HEIGHT};
+use media::output::DeviceInfo;
+use ui::theme::controls::FOCUS_RING;
+use ui::theme::frame::EDGE;
+use ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE};
+use ui::theme::settings::{PANE_GAP, SIDEBAR_WIDTH, TITLE_HEIGHT};
 
 #[cfg(target_os = "macos")]
 #[path = "settings_view+macos.rs"]
@@ -1563,4 +1564,22 @@ fn a_window_tall_enough_for_the_sidebar_doesnt_scroll_it(cx: &mut TestAppContext
         let tag = Box::leak(format!("pane-{}", pane.name()).into_boxed_str());
         assert!(within(find(&mut settings, tag), panes), "{tag}");
     }
+}
+
+#[gpui::test]
+fn settings_are_resized_by_their_frame_with_their_buttons_where_every_windows_are(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = testing::open_settings(&mut cx);
+    testing::decorated(&mut settings, Tiling::default());
+    assert_eq!(
+        testing::find(&mut settings, "framed-window").origin,
+        point(EDGE, EDGE)
+    );
+    assert_eq!(testing::handles_shown(&mut settings), testing::HANDLES);
+    testing::click(&mut settings, "resize-bottom-right");
+    settings.run_until_parked();
+    assert_eq!(settings.resized_from(), [ResizeEdge::BottomRight]);
+    testing::buttons_in_place(&mut settings, "settings-title", "minimize-window");
 }

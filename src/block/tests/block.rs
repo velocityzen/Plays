@@ -3,12 +3,12 @@ use serde_json::json;
 
 use super::*;
 use crate::api::{self, Invocation, Target};
-use crate::media::framing::{ASPECT_RATIOS, CROPS};
-use crate::media::tests::made::media;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Save;
 use crate::testing::{self, fixture};
+use media::framing::{ASPECT_RATIOS, CROPS};
+use media::testing::made::media;
+use media::tracks::TrackKind;
 
 /// The block `window` has, once it has one and its file has opened.
 pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {
@@ -31,7 +31,7 @@ pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> 
 
 #[gpui::test]
 fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppContext) {
-    use crate::media::tests::{http, stream_media};
+    use media::testing::{http, stream_media};
 
     let (window, mut cx) = testing::start(cx);
     let addr = http::serve_live(stream_media().join("stream.ts"), 4.0);
@@ -109,8 +109,8 @@ fn a_file_opened_again_shows_and_syncs_as_it_was_set_to(cx: &mut TestAppContext)
         view.flip_horizontally(cx);
         view.set_aspect_ratio(Some(ASPECT_RATIOS[0]), cx);
         view.set_crop(Some(CROPS[2]), cx);
-        view.set_audio_delay(0.25, cx);
-        view.set_subtitle_delay(-0.5, cx);
+        view.set_audio_delay(Seconds(0.25), cx);
+        view.set_subtitle_delay(Seconds(-0.5), cx);
     });
     let adjusted = set(&block, &cx);
     assert_ne!(adjusted.0, Adjustments::default());
@@ -203,8 +203,8 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
     block.update(&mut cx, |view, cx| {
         view.select_track_number(TrackKind::Audio, Some(2), cx);
         view.select_track_number(TrackKind::Subtitle, Some(2), cx);
-        view.set_audio_delay(0.25, cx);
-        view.set_subtitle_delay(-0.5, cx);
+        view.set_audio_delay(Seconds(0.25), cx);
+        view.set_subtitle_delay(Seconds(-0.5), cx);
     });
     assert_eq!(
         step(1, &mut cx),
@@ -270,7 +270,7 @@ fn play_out_until(
     });
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
-        view.seek_to(duration - 0.2, cx);
+        view.seek_to(Seconds(duration - 0.2), cx);
         view.play();
     });
     (0..100).any(|_| {
@@ -384,7 +384,7 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![crate::media::tests::forced_media()], cx)
+            player_window.open_paths(vec![media::testing::forced_media()], cx)
         })
         .unwrap();
     let block = opened(window, &mut cx);
@@ -435,7 +435,7 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
     });
     opened(window, &mut cx);
     block.update(&mut cx, |view, cx| {
-        view.play_instead(crate::media::tests::forced_media(), cx)
+        view.play_instead(media::testing::forced_media(), cx)
     });
     testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.shows_subtitles())
@@ -575,10 +575,10 @@ fn leave_both(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
         block.update(cx, |view, cx| {
             if file == "clip-languages.mkv" {
                 assert!(view.select_track_number(TrackKind::Audio, Some(2), cx));
-                view.set_audio_delay(0.2, cx);
+                view.set_audio_delay(Seconds(0.2), cx);
             }
             view.pause();
-            view.seek(1.0);
+            view.seek(Seconds(1.0));
         });
         close_front(cx);
     }
@@ -789,7 +789,7 @@ fn what_a_sound_file_runs_into_is_let_go_of_as_it_moves_away(cx: &mut TestAppCon
         })
     });
     assert!(ran_on, "it ran on");
-    block.update(&mut cx, |view, _| view.seek(0.0));
+    block.update(&mut cx, |view, _| view.seek(Seconds(0.0)));
     block.update(&mut cx, |view, cx| view.background_tick(cx));
     let ran_into = block.read_with(&cx, |view, _| {
         (view.opened_ahead()).map(|(_, player, _)| player.run_into_from().is_some())
@@ -873,20 +873,22 @@ fn a_sound_file_runs_into_the_next_only_as_settings_and_the_block_say(cx: &mut T
 
     // Nor into a file that resumes partway.
     let alone = open_in(window, &["western-tags.wav"], &mut cx);
-    alone.update(&mut cx, |view, _| view.seek(0.1));
+    alone.update(&mut cx, |view, _| view.seek(Seconds(0.1)));
     close_front(&mut cx);
     let block = open_in(window, &BOTH, &mut cx);
     assert_eq!(ahead(&block, &mut cx), None, "it resumes");
     assert!(!played_on_to(&block, "western-tags.wav", &mut cx));
 }
 
-/// A block tells whoever draws it when what the menus show of it changes
-/// by itself, as it ticks, once for each change: not while nothing
-/// changes.
+/// A block tells whoever draws it as its change record changes, what the
+/// menus show and events tell of it, as it ticks: once for each change,
+/// whatever made it, and not while nothing changes.
 #[gpui::test]
-fn a_block_tells_once_what_the_menus_show_of_it_changes_by_itself(cx: &mut TestAppContext) {
+fn a_block_tells_once_each_change_to_its_record(cx: &mut TestAppContext) {
     use std::cell::Cell;
     use std::rc::Rc;
+
+    type Change = Box<dyn Fn(&mut Block, &mut Context<Block>)>;
 
     let (window, mut cx) = testing::start(cx);
     window
@@ -907,18 +909,56 @@ fn a_block_tells_once_what_the_menus_show_of_it_changes_by_itself(cx: &mut TestA
             }
         })
     });
+    let ticked = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            testing::tick(window, cx);
+            cx.run_until_parked();
+        }
+    };
 
-    for _ in 0..3 {
-        testing::tick(window, &mut cx);
-        cx.run_until_parked();
-    }
+    ticked(&mut cx);
     assert_eq!(told.get(), 0, "nothing changed");
 
-    block.update(&mut cx, |block, cx| block.go_to_chapter(1, cx));
-    testing::tick(window, &mut cx);
-    testing::tick(window, &mut cx);
-    cx.run_until_parked();
-    assert_eq!(told.get(), 1, "in another chapter, once");
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "in another chapter",
+            Box::new(|block, cx| block.go_to_chapter(1, cx)),
+        ),
+        (
+            "labeled",
+            Box::new(|block, cx| block.set_label(Some("news".into()), cx)),
+        ),
+        ("quieter", Box::new(|block, _| block.set_volume(0.5))),
+        ("muted", Box::new(|block, _| block.set_muted(true))),
+        ("faster", Box::new(|block, cx| block.set_speed(1.5, cx))),
+        ("looping", Box::new(|block, _| block.set_looping(true))),
+        (
+            "deinterlaced or not",
+            Box::new(|block, cx| block.set_deinterlace_quietly(!block.deinterlaces(), cx)),
+        ),
+        (
+            "without notes over its video",
+            Box::new(|block, cx| {
+                let shown = OverVideo {
+                    notes: false,
+                    ..block.over_video()
+                };
+                block.set_over_video(shown, cx);
+            }),
+        ),
+        (
+            "in a playlist",
+            Box::new(|block, cx| {
+                let more = vec![Source::File(fixture("clip.mp4"))];
+                block.add_to_playlist(more, None, cx).detach();
+            }),
+        ),
+    ];
+    for (count, (change, make)) in (1..).zip(changes) {
+        block.update(&mut cx, |block, cx| make(block, cx));
+        ticked(&mut cx);
+        assert_eq!(told.get(), count, "{change}, once");
+    }
 }
 
 /// Without a test's hooks, a block's tick never fails.

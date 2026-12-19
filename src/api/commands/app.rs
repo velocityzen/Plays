@@ -15,14 +15,14 @@ use crate::api::{self, Error};
 use crate::app::about::{self, AboutView};
 use crate::app::updates;
 use crate::audio::AudioEngine;
-use crate::media::Source;
-use crate::media::ffmpeg_version;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::window::{ABOUT, DEFAULT_PLAYER, SettingsView};
 use crate::settings::{Panel, Save, Settings, SeveralFiles};
-use crate::ui::sentence::capitalized;
-use crate::ui::theme::layout::WINDOW_SIZE;
+use media::Source;
+use media::ffmpeg_version;
+use ui::sentence::capitalized;
+use ui::theme::layout::WINDOW_SIZE;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
@@ -629,7 +629,7 @@ fn copy(text: String, cx: &mut App) -> String {
 #[cfg(debug_assertions)]
 fn show_components(cx: &mut App) {
     let screen = crate::screens::in_use(cx);
-    if crate::ui::gallery::GalleryView::open_window(screen, cx) {
+    if ui::gallery::GalleryView::open_window(screen, cx) {
         crate::player_window::float_with_players(cx);
     }
 }

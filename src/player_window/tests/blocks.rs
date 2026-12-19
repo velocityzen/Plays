@@ -13,7 +13,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{FileNames, Save, Settings};
 use crate::testing::{self, click, fixture, hover, press, shows};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Run `invocation` as a deferred command does, outside any window's
 /// update, and what it hands back.
@@ -449,7 +449,7 @@ fn awake(window: PlayerWindowHandle, cx: &VisualTestContext) -> crate::app::Awak
 #[gpui::test]
 fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
     use crate::app::Awake;
-    use crate::media::decoder::PANICS_IN_DEMUX;
+    use media::decoder::PANICS_IN_DEMUX;
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], true);
     assert_eq!(awake(window, &cx), Awake::Screen);
