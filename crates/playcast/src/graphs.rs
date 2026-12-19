@@ -285,31 +285,45 @@ impl Graph {
             }
         }
         for line in &self.lines {
+            let points = line
+                .ago
+                .iter()
+                .filter(|(ago, _)| *ago <= KEPT)
+                .map(|&(ago, value)| {
+                    let value = value.filter(|value| value.is_finite())?;
+                    Some(point(x(ago), y(self.height_of(value))))
+                });
             let mut path = PathBuilder::stroke(px(1.5));
             if line.limit {
                 path = path.dash_array(&[px(4.), px(3.)]);
             }
-            let mut drawn = false;
-            let mut on = false;
-            for &(ago, value) in line.ago.iter().filter(|(ago, _)| *ago <= KEPT) {
-                let Some(value) = value.filter(|value| value.is_finite()) else {
-                    on = false;
-                    continue;
-                };
-                let at = point(x(ago), y(self.height_of(value)));
-                if on {
+            for run in runs(points) {
+                path.move_to(run[0]);
+                for &at in &run[1..] {
                     path.line_to(at);
-                    drawn = true;
-                } else {
-                    path.move_to(at);
-                    on = true;
                 }
             }
-            if drawn && let Ok(built) = path.build() {
+            if let Ok(built) = path.build() {
                 window.paint_path(built, inks.line(line));
             }
         }
     }
+}
+
+/// The runs of a line's points, broken where it has none. A lone point is
+/// no run: it draws nothing, and lyon can't dash a path that starts with
+/// one.
+fn runs<T>(points: impl IntoIterator<Item = Option<T>>) -> Vec<Vec<T>> {
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    for point in points.into_iter().chain([None]) {
+        match point {
+            Some(point) => run.push(point),
+            None if run.len() > 1 => runs.push(std::mem::take(&mut run)),
+            None => run.clear(),
+        }
+    }
+    runs
 }
 
 /// What a graph's drawn in, from its theme.

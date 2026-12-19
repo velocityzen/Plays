@@ -218,3 +218,62 @@ fn a_graph_is_drawn_in_its_theme_s_colors(cx: &mut gpui::TestAppContext) {
         assert_eq!(inks.moved, theme.text);
     }
 }
+
+/// What draws the graphs of a history at a moment.
+struct Drawn {
+    graphs: [Graph; 3],
+}
+
+impl gpui::Render for Drawn {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let theme = Theme::get(window, cx);
+        div()
+            .w(px(320.))
+            .children(self.graphs.clone().map(|graph| graph.view(&theme)))
+    }
+}
+
+/// A limit's line drawn from a lone point, then a gap, then a run: a
+/// sample taken while the speed's slider passed a limit, the limits before
+/// it gone with time. It's drawn, the lone point as nothing.
+#[gpui::test]
+fn a_limit_s_line_from_a_lone_point_is_drawn(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::window::set_up);
+    let start = Instant::now();
+    let mut history = History::default();
+    for (at, limit) in [
+        (0.0, Some(4_000_000.0)),
+        (1.0, None),
+        (2.0, Some(2_000_000.0)),
+        (3.0, Some(2_000_000.0)),
+        (4.0, Some(3_000_000.0)),
+    ] {
+        let mut sample = sample(start, at, 1.0);
+        sample.limit = limit;
+        history.record(sample);
+    }
+    let graphs = history.graphs(start + Duration::from_secs(5));
+    let window = cx.add_window(|_, _| Drawn { graphs });
+    window.update(cx, |_, window, _| window.refresh()).unwrap();
+    cx.run_until_parked();
+}
+
+/// A line's runs are broken where it has no point; a lone point is none.
+#[test]
+fn a_line_s_runs_are_broken_where_it_has_no_point() {
+    assert_eq!(
+        runs([Some(1), None, Some(2), Some(3), None, Some(4)]),
+        vec![vec![2, 3]]
+    );
+    assert_eq!(
+        runs([Some(1), Some(2), None, None, Some(3), Some(4), Some(5)]),
+        vec![vec![1, 2], vec![3, 4, 5]]
+    );
+    assert_eq!(runs([Some(1), Some(2)]), vec![vec![1, 2]]);
+    assert!(runs([None, Some(1), None]).is_empty());
+    assert!(runs::<u8>([]).is_empty());
+}
