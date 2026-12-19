@@ -500,8 +500,9 @@ hooked into `src/text_system.rs`) rasterizes one at a scale factor as
 coverage (or BGRA for emoji) and where it goes.
 
 Scenes drawn off screen, for subtitles laid over video frames
-(`src/painter.rs`, `src/offscreen.rs` and Blade's
-`src/platform/blade/blade_renderer/offscreen.rs`, hooked into
+(`src/painter.rs`, `src/offscreen.rs`, and each renderer's `offscreen.rs`
+beside it, `src/platform/blade/blade_renderer/offscreen.rs` and
+`src/platform/mac/metal_renderer/offscreen.rs`, hooked into
 `src/window.rs`, `src/text_system/line.rs`, `src/platform.rs` and both
 renderers):
 
