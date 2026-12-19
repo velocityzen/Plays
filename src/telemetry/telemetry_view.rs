@@ -15,6 +15,7 @@ use super::graph_view::graph;
 use super::history::History;
 use super::process;
 use super::telemetry::{Facts, Kept, Line, Section, read, sections};
+use crate::folded;
 use crate::player_window::float_with_players;
 use crate::screens;
 use ui::APP_ID;
@@ -154,13 +155,14 @@ impl TelemetryView {
 impl Render for TelemetryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let groups = self
+        let groups: Vec<FormGroup> = self
             .facts
             .as_ref()
             .map(sections)
             .unwrap_or_default()
             .into_iter()
-            .map(|section| self.group(section, &theme));
+            .map(|section| self.group(section, &theme, cx))
+            .collect();
         let body = div()
             .id("telemetry")
             .debug_selector(|| "telemetry".into())
@@ -188,10 +190,13 @@ impl Render for TelemetryView {
 
 impl TelemetryView {
     /// A section's lines on a card under its heading, each number kept
-    /// with its peak and its graph.
-    fn group(&self, section: Section, theme: &Theme) -> FormGroup {
+    /// with its peak and its graph; folded to its heading as it was left.
+    fn group(&self, section: Section, theme: &Theme, cx: &mut App) -> FormGroup {
         let rows = section.lines.into_iter().map(|line| self.row(line, theme));
-        FormGroup::new().small().title(section.title).children(rows)
+        folded::TELEMETRY
+            .group(section.title, cx)
+            .small()
+            .children(rows)
     }
 
     fn row(&self, line: Line, theme: &Theme) -> FormRow {

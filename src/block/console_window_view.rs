@@ -19,6 +19,7 @@ use super::tracks::{track_choices, track_heading};
 use super::tracks_view::{select_command, track_row};
 use crate::api::Run;
 use crate::api::commands::video;
+use crate::folded;
 use crate::id::Id;
 use crate::player_window::float_with_players;
 use crate::screens;
@@ -108,6 +109,7 @@ impl ConsoleWindowView {
             }
         })
         .detach();
+        folded::observe(cx);
         // What it shows changes as the block plays, which draws nothing
         // here.
         let refresh = cx.spawn(async move |this, cx| {
@@ -233,7 +235,7 @@ impl ConsoleWindowView {
     ) -> FormGroup {
         let (delay, rows): (Vec<Row>, Vec<Row>) =
             rows.into_iter().partition(|&(label, _)| label == DELAY);
-        let mut group = FormGroup::new().title(heading(topic)).child(
+        let mut group = folded::CONSOLE.group(heading(topic), cx).child(
             lines(rows, theme.text_muted)
                 .px_3()
                 .py_2p5()

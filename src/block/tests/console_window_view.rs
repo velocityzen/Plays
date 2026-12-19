@@ -90,6 +90,117 @@ fn says_what_the_console_says_under_a_heading_each(cx: &mut TestAppContext) {
     assert!(!shows_console, "and nothing over the video");
 }
 
+/// The heading of the group under `title`, tagged `fold-TITLE`, and its
+/// rows, as the window drew them last: whether they're there.
+fn open_in_last_frame(cx: &mut VisualTestContext, title: &str) -> bool {
+    let rows = format!("fold-{title}-rows").leak();
+    cx.debug_bounds(rows).is_some()
+}
+
+/// The icon drawn in the heading of the group under `title`.
+fn chevron(cx: &mut VisualTestContext, title: &str) -> SharedString {
+    let heading = testing::find(cx, format!("fold-{title}").leak());
+    ui::testing::icons(cx)
+        .into_iter()
+        .find(|(_, at, _)| heading.contains(&at.center()))
+        .expect("its chevron")
+        .0
+}
+
+/// The console windows open, each with its block.
+fn console_windows(cx: &mut VisualTestContext) -> Vec<(Entity<Block>, VisualTestContext)> {
+    let windows: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter_map(|window| window.downcast::<ConsoleWindowView>())
+        .collect();
+    windows
+        .into_iter()
+        .map(|handle| {
+            let block = handle
+                .read_with(cx, |view, _| view.block.upgrade())
+                .unwrap()
+                .expect("its block");
+            let console = VisualTestContext::from_window(handle.into(), cx);
+            console.run_until_parked();
+            (block, console)
+        })
+        .collect()
+}
+
+/// A click on a group's heading folds it to the heading, its chevron
+/// turned, and the others stay open; the window draws it at once. Closed
+/// and opened again, the window opens with it folded, and a click opens
+/// it again.
+#[gpui::test]
+fn a_group_folds_to_its_heading_and_opens_so_again(cx: &mut TestAppContext) {
+    let (mut player, block, mut console) = console_of(cx, "clip-languages.mkv");
+    let headings = ["File", "Video", "Audio", "Subtitles"];
+    for heading in headings {
+        assert!(open_in_last_frame(&mut console, heading), "{heading}");
+    }
+    assert_eq!(chevron(&mut console, "Video"), "icons/chevron-down.svg");
+    click(&mut console, "fold-Video");
+    console.run_until_parked();
+    assert!(!open_in_last_frame(&mut console, "Video"), "drawn at once");
+    assert!(drawn(&mut console, "Video"), "its heading stays");
+    assert_eq!(chevron(&mut console, "Video"), "icons/chevron-right.svg");
+    let kept = console.update(|_, cx| {
+        (
+            folded::CONSOLE.folded("Video", cx),
+            folded::TELEMETRY.folded("Video", cx),
+        )
+    });
+    assert_eq!(kept, (true, false), "kept as the console's");
+    for heading in ["File", "Audio", "Subtitles"] {
+        assert!(open_in_last_frame(&mut console, heading), "{heading}");
+    }
+
+    run(&mut player, &block, "block.console.window.off", Value::Null);
+    run(&mut player, &block, "block.console.window.on", Value::Null);
+    let [(_, mut console)] = console_windows(&mut player).try_into().ok().unwrap();
+    console.update(|window, _| window.activate_window());
+    assert!(!shows(&mut console, "fold-Video-rows"), "opens folded");
+    assert!(shows(&mut console, "fold-Audio-rows"));
+    click(&mut console, "fold-Video");
+    console.run_until_parked();
+    assert!(open_in_last_frame(&mut console, "Video"));
+}
+
+/// A group folded in one block's console window folds in another's at
+/// once, and opened there, opens in both. The File group, at the top of
+/// each, is in view to click.
+#[gpui::test]
+fn a_group_folded_in_one_console_window_folds_in_every_one(cx: &mut TestAppContext) {
+    let (window, mut player) = testing::start(cx);
+    let files = ["clip-languages.mkv", "clip.mp4"].map(fixture).to_vec();
+    window
+        .update(&mut player, |player_window, _, cx| {
+            player_window.open_paths(files, cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut player, |cx| testing::all_started(window, 2, cx));
+    let blocks = window
+        .read_with(&player, |player_window, _| player_window.players())
+        .unwrap();
+    for block in &blocks {
+        run(&mut player, block, "block.console.window.on", Value::Null);
+    }
+    let [(_, mut one), (_, mut other)] = console_windows(&mut player).try_into().ok().unwrap();
+    let front = |cx: &mut VisualTestContext| cx.update(|window, _| window.activate_window());
+    front(&mut one);
+    click(&mut one, "fold-File");
+    one.run_until_parked();
+    assert!(!open_in_last_frame(&mut one, "File"));
+    assert!(!open_in_last_frame(&mut other, "File"), "at once");
+    assert!(open_in_last_frame(&mut other, "Video"));
+    front(&mut other);
+    click(&mut other, "fold-File");
+    other.run_until_parked();
+    assert!(open_in_last_frame(&mut one, "File"));
+    assert!(open_in_last_frame(&mut other, "File"));
+}
+
 #[gpui::test]
 fn picks_its_tracks_and_adds_files(cx: &mut TestAppContext) {
     let (_, block, mut console) = console_of(cx, "clip-languages.mkv");
