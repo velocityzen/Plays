@@ -335,9 +335,10 @@ fully see-through rounded quad (any rounded element drawn at opacity 0, for
 example while it fades in) came out 0 / 0. The NaN stayed in the
 `RGBA16Float` drawable and showed as dashed arcs and marks.
 
-Clip shapes (`src/scene.rs`, `src/window.rs`, `src/test.rs`, `build.rs`,
-both renderers and their quad and sprite shaders; Windows draws them
-unclipped):
+Clip shapes (`src/scene/clip_shape.rs` and `src/window/clip_shape.rs`,
+hooked into `src/scene.rs`, `src/window.rs` and `build.rs`;
+`src/painter.rs`, `src/test.rs`, both renderers and their quad and sprite
+shaders; Windows draws them unclipped):
 
 - `Window::with_clip_shape(edges, inverse, f)` clips the quads, glyphs,
   emoji, images and SVGs `f` paints to the shape `edges` outline, or

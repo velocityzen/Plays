@@ -180,6 +180,8 @@ mod macos {
             // Plays: see `Backdrop`.
             crate_dir.join("src/scene/backdrop.rs"),
             crate_dir.join("src/platform/mac/metal_renderer/backdrop.rs"),
+            // Plays: see `ClipShape`.
+            crate_dir.join("src/scene/clip_shape.rs"),
             // Plays: see `ContentTransform`.
             crate_dir.join("src/scene/content_transform.rs"),
             // Plays: see `Visualizer`.

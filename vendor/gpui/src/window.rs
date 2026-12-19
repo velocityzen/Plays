@@ -56,6 +56,8 @@ use uuid::Uuid;
 mod prompts;
 // Plays: see `BackdropStyle`.
 mod backdrop;
+// Plays: see `ClipShape`.
+mod clip_shape;
 // Plays: see `ContentTransform`.
 mod content_transform;
 // Plays: see `Window::paint_hole`.
@@ -2656,34 +2658,6 @@ impl Window {
         }
     }
 
-    /// Plays: invoke `f`, whose quads, glyphs, emoji, SVGs and images show
-    /// only within a shape, or (`inverse`) only outside it: closed contours
-    /// of straight `edges`, in window coordinates, filled as libass fills a
-    /// drawing (see `ClipShape`). Within another, it's clipped to both.
-    /// Underlines, shadows, paths and surfaces aren't clipped to it.
-    /// This method should only be called as part of the paint phase of
-    /// element drawing.
-    pub fn with_clip_shape<R>(
-        &mut self,
-        edges: impl IntoIterator<Item = [Point<Pixels>; 2]>,
-        inverse: bool,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.invalidator.debug_assert_paint();
-        let scale_factor = self.scale_factor();
-        let shape = crate::painter::push_clip_shape(
-            &mut self.next_frame.scene,
-            edges,
-            inverse,
-            self.clip_shape,
-            scale_factor,
-        );
-        let outer = std::mem::replace(&mut self.clip_shape, shape);
-        let result = f(self);
-        self.clip_shape = outer;
-        result
-    }
-
     /// Plays: invoke `f`, whose glyphs, emoji, SVGs and images are drawn
     /// through `projection`, in window coordinates, and then the one this
     /// is within, if any (see `Projection`). What else it paints is painted
@@ -3238,48 +3212,6 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn hovered_cursor_style(&self) -> Option<CursorStyle> {
         self.rendered_frame.cursor_style(self)
-    }
-
-    /// Plays: the clip shapes the window drew last, for tests: each one's
-    /// edges, whether it's inverse, how many quads and sprites were clipped
-    /// to it, and which of them it's within, if it is.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_clip_shapes(
-        &self,
-    ) -> Vec<(Vec<[Point<Pixels>; 2]>, bool, usize, Option<usize>)> {
-        let scale_factor = self.scale_factor();
-        let scene = &self.rendered_frame.scene;
-        let glyphs = scene
-            .monochrome_sprites
-            .iter()
-            .map(|sprite| sprite.clip_shape);
-        let images = scene
-            .polychrome_sprites
-            .iter()
-            .map(|sprite| sprite.clip_shape);
-        let quads = scene.quads.iter().map(|quad| quad.clip_shape);
-        let shapes = quads.chain(glyphs).chain(images);
-        let mut clipped = vec![0; scene.clip_shapes.len()];
-        for shape in shapes.filter(|shape| *shape != 0) {
-            clipped[shape as usize - 1] += 1;
-        }
-        let unscale = |point: Point<ScaledPixels>| {
-            crate::point(px(point.x.0 / scale_factor), px(point.y.0 / scale_factor))
-        };
-        scene
-            .clip_shapes
-            .iter()
-            .zip(clipped)
-            .map(|(shape, clipped)| {
-                let edges = &scene.clip_edges[shape.start as usize..][..shape.count as usize];
-                let edges = edges
-                    .iter()
-                    .map(|edge| [unscale(edge.from), unscale(edge.to)])
-                    .collect();
-                let within = (shape.outer as usize).checked_sub(1);
-                (edges, shape.inverse != 0, clipped, within)
-            })
-            .collect()
     }
 
     /// Plays: the projections the window drew last, for tests: each one's
