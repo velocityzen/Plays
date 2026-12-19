@@ -3,18 +3,18 @@ use crate::Inspector;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncApp, AsyncWindowContext, AvailableSpace, Background, BehindRegion, BorderStyle, Bounds,
-    BoxShadow, Capslock, ContentTransform, Context, Corners, CursorStyle, Decorations,
-    DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect,
-    Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId,
-    GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
-    Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
-    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    Projection, PromptButton, PromptLevel, Render, RenderImage, RenderImageParams, RenderSvgParams,
-    Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, Shadow, SharedString, Size,
+    BoxShadow, Capslock, Context, Corners, CursorStyle, Decorations, DevicePixels,
+    DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
+    EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
+    Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
+    KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite,
+    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, Projection,
+    PromptButton, PromptLevel, Render, RenderImage, RenderImageParams, RenderSvgParams, Replay,
+    ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubscriberSet, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle, TextStyleRefinement,
-    TransformationMatrix, UnderlineStyle, Upscaling, WindowAppearance, WindowBackgroundAppearance,
+    TransformationMatrix, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControls, WindowDecorations, WindowOptions, WindowParams, WindowTextSystem,
     point, prelude::*, px, rems, size, transparent_black,
 };
@@ -78,6 +78,9 @@ mod upscaling;
 mod video;
 // Plays: see `Visualizer`.
 mod visualizer;
+// Plays: see `Window::paint_yuv_frame`.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod yuv_frame;
 
 use crate::util::atomic_incr_if_not_zero;
 pub use prompts::*;
@@ -3415,49 +3418,9 @@ impl Window {
         self.paint_surface_with_content(
             bounds,
             image_buffer,
-            ContentTransform::IDENTITY,
-            Upscaling::Smooth,
+            crate::ContentTransform::IDENTITY,
+            crate::Upscaling::Smooth,
         );
-    }
-
-    /// Plays: paint a video frame's planes, converted to RGB with `gamma`
-    /// as they are drawn (see PLAYS.md), HDR tone mapped by Dolby Vision's
-    /// `shot_curve` if given, else by HDR10+'s `scene_curve` if given, else
-    /// by Plays' `tone_curve`, showing the part of it `content` picks,
-    /// turned or mirrored as it says, in `bounds`, scaled up as `upscaling`
-    /// says where they're bigger than it.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    #[allow(clippy::too_many_arguments)]
-    pub fn paint_yuv_frame(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        frame: crate::YuvFrame,
-        gamma: f32,
-        scene_curve: Option<hdr::SceneCurve>,
-        shot_curve: Option<hdr::ShotCurve>,
-        tone_curve: hdr::ToneCurve,
-        content: ContentTransform,
-        upscaling: Upscaling,
-    ) {
-        use crate::PaintSurface;
-
-        self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let bounds = bounds.scale(scale_factor);
-        let content_mask = self.content_mask().scale(scale_factor);
-        self.next_frame.scene.insert_primitive(PaintSurface {
-            order: 0,
-            bounds,
-            content_mask,
-            frame,
-            gamma,
-            scene_curve,
-            shot_curve,
-            tone_curve,
-            content,
-            upscaling,
-        });
     }
 
     /// Removes an image from the sprite atlas.

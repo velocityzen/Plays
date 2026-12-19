@@ -563,7 +563,7 @@ hooked into `src/text_system.rs`):
   handed over, by a hash of them, and says how many were new
 
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
-`src/window.rs`,
+`src/window/yuv_frame.rs`, hooked into `src/window.rs`,
 `src/platform/blade/blade_yuv.rs`, `blade_renderer.rs` and `shaders.wgsl`):
 
 - A `YuvFrame` holds a frame's 4:2:0 planes as the decoder left them: Y,
