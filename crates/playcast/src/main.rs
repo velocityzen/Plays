@@ -22,7 +22,6 @@ mod speed;
 #[cfg(test)]
 mod testing;
 mod video;
-mod widgets;
 mod window;
 
 use gpui::{Application, KeyBinding, Menu, MenuItem, actions};
@@ -53,6 +52,7 @@ fn main() {
         }]);
         // It's the window: closed, it's gone.
         cx.on_window_closed(|cx| cx.quit()).detach();
+        window::set_up(cx);
         window::open(window::Setup::app(), cx);
         cx.activate(true);
     });

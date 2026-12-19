@@ -13,6 +13,7 @@ fn open(scratch: &Scratch, cx: &mut TestAppContext) -> WindowHandle<PlayCast> {
         announces: false,
         sound: false,
     };
+    cx.update(set_up);
     let window = cx.add_window(|window, cx| PlayCast::new(setup, window, cx));
     // In front, as it opens: what leaves a field is told only then.
     window
@@ -38,7 +39,7 @@ fn id(window: WindowHandle<PlayCast>, cx: &mut TestAppContext) -> String {
 fn type_in(
     window: WindowHandle<PlayCast>,
     cx: &mut TestAppContext,
-    field: impl FnOnce(&PlayCast) -> Entity<TextField>,
+    field: impl FnOnce(&PlayCast) -> Entity<TextInput>,
     keys: &str,
 ) {
     window
@@ -72,10 +73,12 @@ fn it_starts_as_kept(cx: &mut TestAppContext) {
     let set = read(window, cx, |view| view.network().get());
     assert_eq!(set.speed, kept.speed);
     assert!(!set.cut);
-    let slid = window
-        .update(cx, |view, _, cx| view.speed().read(cx).share())
-        .unwrap();
-    assert!((slid - kept.speed.share()).abs() < 1e-9, "{slid}");
+    // The slider's knob is where the speed is.
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let knob = cx.debug_bounds("speed-knob").expect("the speed's knob");
+    let kept_at = along(cx, kept.speed.share() as f32);
+    assert!((knob.center().x - kept_at.x).abs() < px(0.5), "{knob:?}");
     // What it plays is fetched through the network it shows.
     assert!(read(window, cx, |view| Arc::ptr_eq(
         view.network(),
@@ -219,6 +222,19 @@ fn at(cx: &mut VisualTestContext, selector: &'static str, share: f32) -> gpui::P
     )
 }
 
+/// Where the speed's slider is at `share`: where its knob's center is
+/// then, which goes from half the knob's width in from its start to as
+/// far in from its end.
+fn along(cx: &mut VisualTestContext, share: f32) -> gpui::Point<gpui::Pixels> {
+    let bounds = cx.debug_bounds("speed").expect("the speed's slider");
+    let knob = cx.debug_bounds("speed-knob").expect("the speed's knob");
+    let inset = knob.size.width / 2.;
+    point(
+        bounds.origin.x + inset + (bounds.size.width - inset * 2.) * share,
+        bounds.origin.y + bounds.size.height / 2.,
+    )
+}
+
 /// The speed slid to is the network's as it slides, and kept once it's
 /// let go: it's the network's speed as it starts again.
 #[gpui::test]
@@ -234,7 +250,7 @@ fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
     };
     assert_eq!(speed(cx), Speed::Unlimited);
     let none = Modifiers::none();
-    let point = at(cx, "slider", 0.25);
+    let point = along(cx, 0.25);
     cx.simulate_mouse_down(point, MouseButton::Left, none);
     let Speed::Limited(pressed) = speed(cx) else {
         panic!("limited once pressed")
@@ -243,7 +259,7 @@ fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
         (Speed::Limited(pressed).share() - 0.25).abs() < 0.01,
         "{pressed}"
     );
-    let point = at(cx, "slider", 0.5);
+    let point = along(cx, 0.5);
     cx.simulate_mouse_move(point, MouseButton::Left, none);
     let slid = speed(cx);
     assert!((slid.share() - 0.5).abs() < 0.01, "{slid:?}");
@@ -252,18 +268,61 @@ fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
         Speed::Unlimited,
         "not kept while it slides"
     );
-    let point = at(cx, "slider", 0.5);
+    let point = along(cx, 0.5);
     cx.simulate_mouse_up(point, MouseButton::Left, none);
     assert_eq!(Settings::read(&scratch.folder()).speed, slid);
     // Past its end, it's unlimited.
-    let point = at(cx, "slider", 0.9);
+    let point = along(cx, 0.9);
     cx.simulate_mouse_down(point, MouseButton::Left, none);
-    let point = at(cx, "slider", 1.5);
+    let point = at(cx, "speed", 1.5);
     cx.simulate_mouse_move(point, MouseButton::Left, none);
-    let point = at(cx, "slider", 1.5);
+    let point = at(cx, "speed", 1.5);
     cx.simulate_mouse_up(point, MouseButton::Left, none);
     assert_eq!(speed(cx), Speed::Unlimited);
     assert_eq!(Settings::read(&scratch.folder()).speed, Speed::Unlimited);
+}
+
+/// A device or sign-in clicked is picked: it starts again as that, and
+/// keeps it.
+#[gpui::test]
+fn what_is_clicked_is_picked(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let point = at(cx, "device-2", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    assert_eq!(Settings::read(&scratch.folder()).device, Device::ALL[2]);
+    cx.run_until_parked();
+    let point = at(cx, "sign-in-Open", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    let kept = Settings::read(&scratch.folder());
+    assert_eq!((kept.device, kept.sign_in), (Device::ALL[2], SignIn::Open));
+}
+
+/// Tab and ⇧Tab go through the window's controls, from a field to the
+/// next and back again; Tab with a command doesn't.
+#[gpui::test]
+fn tab_goes_through_the_controls(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let in_name = |cx: &mut TestAppContext| {
+        window
+            .update(cx, |view, window, cx| {
+                view.name.focus_handle(cx).is_focused(window)
+            })
+            .unwrap()
+    };
+    type_in(window, cx, |view| view.name.clone(), "secondary-tab");
+    assert!(in_name(cx), "a command with Tab stays");
+    type_in(window, cx, |view| view.name.clone(), "tab");
+    assert!(!in_name(cx), "Tab goes on");
+    cx.simulate_keystrokes(window.into(), "shift-tab");
+    window.update(cx, |_, window, _| window.refresh()).unwrap();
+    cx.run_until_parked();
+    assert!(in_name(cx), "⇧Tab comes back");
+    // Left by Tab, the name was given as it was.
+    assert_eq!(Settings::read(&scratch.folder()).name, "PlayCast");
 }
 
 /// The cut button cuts the network and connects it again; it starts
@@ -306,6 +365,40 @@ fn the_cut_button_cuts_the_network_and_connects_it_again(cx: &mut TestAppContext
     assert!(cut(cx));
     let again = open(&scratch, cx);
     assert!(!read(again, cx, |view| view.network().get().cut));
+}
+
+/// Each state's badge is in its color: green playing, red failed, gray
+/// paused or ended, and orange loading or waiting.
+#[test]
+fn each_state_s_badge_is_in_its_color() {
+    use ui::theme::system::light::{GRAY, GREEN, ORANGE, RED};
+    for (state, color) in [
+        ("Playing", GREEN),
+        ("Failed", RED),
+        ("Paused", GRAY),
+        ("Ended", GRAY),
+        ("Loading", ORANGE),
+        ("Waiting for more", ORANGE),
+    ] {
+        assert_eq!(state_color(state), color, "{state}");
+    }
+}
+
+/// How far through it is and how much is loaded ahead are shares of how
+/// long it is and of the most it loads; how far through is none where how
+/// long it is isn't known, or is nothing.
+#[test]
+fn how_far_through_and_how_much_is_loaded_are_shares() {
+    let now = Instant::now();
+    let mut playback = two_versions(now);
+    assert_eq!(through(&playback, now), None);
+    assert!((loaded(&playback, now) - 12.0 / 30.0).abs() < 1e-9);
+    playback.duration = Some(24.0);
+    let later = now + Duration::from_secs(6);
+    assert_eq!(through(&playback, later), Some(0.25));
+    assert!((loaded(&playback, later) - 6.0 / 30.0).abs() < 1e-9);
+    playback.duration = Some(0.0);
+    assert_eq!(through(&playback, later), None);
 }
 
 /// What plays is said as it is: failed, loading, waiting for more,

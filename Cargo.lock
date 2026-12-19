@@ -5134,6 +5134,7 @@ dependencies = [
  "skipped",
  "stream-server",
  "subtitles",
+ "ui",
  "ureq",
  "url",
 ]

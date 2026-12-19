@@ -11,9 +11,9 @@ use gpui::{
     Bounds, Div, Hsla, ParentElement, PathBuilder, Pixels, Styled, Window, canvas, div, fill,
     point, px,
 };
+use ui::theme::Theme;
 
 use crate::speed::rate;
-use crate::widgets::colors;
 
 /// How long the graphs go back.
 pub const KEPT: Duration = Duration::from_secs(120);
@@ -116,8 +116,8 @@ impl History {
         let throughput = Graph::new(
             "Throughput",
             vec![
-                Line::of(line(|sample| sample.limit), colors::muted(), true),
-                Line::of(line(|sample| sample.throughput), colors::accent(), false),
+                Line::limit(line(|sample| sample.limit)),
+                Line::of(line(|sample| sample.throughput)),
             ],
             last.map(|sample| match (sample.throughput, sample.limit) {
                 (Some(measured), Some(limit)) => {
@@ -131,21 +131,13 @@ impl History {
         );
         let ahead = Graph::new(
             "Ahead",
-            vec![Line::of(
-                line(|sample| Some(sample.ahead)),
-                colors::accent(),
-                false,
-            )],
+            vec![Line::of(line(|sample| Some(sample.ahead)))],
             last.map(|sample| seconds(sample.ahead)),
             seconds,
         );
         let version = Graph::new(
             "Version",
-            vec![Line::of(
-                line(|sample| sample.bandwidth),
-                colors::accent(),
-                false,
-            )],
+            vec![Line::of(line(|sample| sample.bandwidth))],
             last.and_then(|sample| sample.bandwidth).map(rate),
             rate,
         );
@@ -174,17 +166,24 @@ struct Line {
     values: Vec<(Instant, Option<f64>)>,
     /// How long ago each value was, once placed.
     ago: Vec<(Duration, Option<f64>)>,
-    color: Hsla,
-    dashed: bool,
+    /// Whether it's a limit, which is dashed in the theme's dim color:
+    /// others are whole, in its accent.
+    limit: bool,
 }
 
 impl Line {
-    fn of(values: Vec<(Instant, Option<f64>)>, color: Hsla, dashed: bool) -> Self {
+    fn of(values: Vec<(Instant, Option<f64>)>) -> Self {
         Self {
             values,
             ago: Vec::new(),
-            color,
-            dashed,
+            limit: false,
+        }
+    }
+
+    fn limit(values: Vec<(Instant, Option<f64>)>) -> Self {
+        Self {
+            limit: true,
+            ..Self::of(values)
         }
     }
 }
@@ -236,30 +235,32 @@ impl Graph {
         (value / self.top).clamp(0.0, 1.0)
     }
 
-    /// Drawn, under its title, what it says now and its scale's top.
-    pub fn view(self) -> Div {
+    /// Drawn in `theme`'s colors, under its title, what it says now and
+    /// its scale's top.
+    pub fn view(self, theme: &Theme) -> Div {
         let header = div()
             .flex()
             .gap_2()
             .text_xs()
-            .child(div().text_color(colors::muted()).child(self.title))
+            .child(div().text_color(theme.text_muted).child(self.title))
             .child(div().flex_1().min_w_0().child(self.now.clone()))
             .child(
                 div()
-                    .text_color(colors::muted())
+                    .text_color(theme.text_muted)
                     .child(format!("to {}", self.said_top)),
             );
+        let inks = Inks::of(theme);
         let drawn = canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| self.paint(bounds, window),
+            move |bounds, (), window, _| self.paint(bounds, &inks, window),
         )
         .w_full()
         .h(px(HEIGHT))
-        .bg(colors::background());
+        .bg(theme.background);
         div().flex().flex_col().gap_0p5().child(header).child(drawn)
     }
 
-    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+    fn paint(&self, bounds: Bounds<Pixels>, inks: &Inks, window: &mut Window) {
         let width = f64::from(bounds.size.width);
         let height = f64::from(bounds.size.height);
         let x = |ago: Duration| {
@@ -268,8 +269,7 @@ impl Graph {
         };
         let y = |share: f64| bounds.origin.y + px(((1.0 - share) * height) as f32);
         for &(from, to) in &self.cuts {
-            let mut shade = colors::warning();
-            shade.a = 0.25;
+            let shade = inks.cut;
             let cut = Bounds::from_corners(
                 point(x(from), bounds.origin.y),
                 point(x(to), bounds.origin.y + bounds.size.height),
@@ -281,12 +281,12 @@ impl Graph {
             line.move_to(point(x(moved), y(0.0)));
             line.line_to(point(x(moved), y(1.0)));
             if let Ok(path) = line.build() {
-                window.paint_path(path, colors::text());
+                window.paint_path(path, inks.moved);
             }
         }
         for line in &self.lines {
             let mut path = PathBuilder::stroke(px(1.5));
-            if line.dashed {
+            if line.limit {
                 path = path.dash_array(&[px(4.), px(3.)]);
             }
             let mut drawn = false;
@@ -306,8 +306,38 @@ impl Graph {
                 }
             }
             if drawn && let Ok(built) = path.build() {
-                window.paint_path(built, line.color);
+                window.paint_path(built, inks.line(line));
             }
+        }
+    }
+}
+
+/// What a graph's drawn in, from its theme.
+pub struct Inks {
+    /// A limit's line.
+    pub limit: Hsla,
+    /// Any other line.
+    pub value: Hsla,
+    /// Where the network was cut: the color of what's wrong, faint.
+    pub cut: Hsla,
+    /// The line that marks a move between versions.
+    pub moved: Hsla,
+}
+
+impl Inks {
+    pub fn of(theme: &Theme) -> Self {
+        Self {
+            limit: theme.text_muted,
+            value: theme.accent,
+            cut: theme.danger.opacity(0.25),
+            moved: theme.text,
+        }
+    }
+
+    fn line(&self, line: &Line) -> Hsla {
+        match line.limit {
+            true => self.limit,
+            false => self.value,
         }
     }
 }
@@ -331,12 +361,12 @@ fn seconds(seconds: f64) -> String {
 }
 
 /// Under the graphs: how far back they go.
-pub fn axis() -> Div {
+pub fn axis(theme: &Theme) -> Div {
     div()
         .flex()
         .justify_between()
         .text_xs()
-        .text_color(colors::muted())
+        .text_color(theme.text_muted)
         .child(format!("{} s ago", KEPT.as_secs()))
         .child("now")
 }

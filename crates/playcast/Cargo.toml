@@ -46,6 +46,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # The subtitles' WebVTT, read.
 subtitles = { workspace = true }
+# Its window, drawn with Plays' components and theme.
+ui = { workspace = true }
 # Fetching what it plays over plain HTTP, as a device does.
 ureq = { version = "3", default-features = false }
 url = { workspace = true }

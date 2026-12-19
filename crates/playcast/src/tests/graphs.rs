@@ -192,3 +192,29 @@ fn marks_are_placed_by_how_long_ago_they_were() {
         ]
     );
 }
+
+/// A graph's drawn in its theme's colors, light or dark: a limit in the
+/// dim color, other lines in the accent, where the network was cut in the
+/// color of what's wrong, faint, and a move between versions in the
+/// text's color.
+#[gpui::test]
+fn a_graph_is_drawn_in_its_theme_s_colors(cx: &mut gpui::TestAppContext) {
+    use ui::theme::{Look, Theme, ThemeMode};
+    cx.update(crate::window::set_up);
+    let cx = cx.add_empty_window();
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let theme = cx.update(|window, cx| {
+            Look {
+                mode,
+                ..Look::default()
+            }
+            .set(cx);
+            Theme::get(window, cx)
+        });
+        let inks = Inks::of(&theme);
+        assert_eq!(inks.line(&Line::limit(Vec::new())), theme.text_muted);
+        assert_eq!(inks.line(&Line::of(Vec::new())), theme.accent);
+        assert_eq!(inks.cut, theme.danger.opacity(0.25));
+        assert_eq!(inks.moved, theme.text);
+    }
+}
