@@ -25,6 +25,8 @@ decoders = { workspace = true }
 # Where it keeps who it is and what it acts as.
 dirs = "5"
 env_logger = "0.11"
+# How late each answer to a sender comes, when it's set to answer late.
+fastrand = "2"
 # What it fetches, demuxed and decoded, with the workspace's FFmpeg.
 ffmpeg-next = { workspace = true }
 ffmpeg-safe = { workspace = true }

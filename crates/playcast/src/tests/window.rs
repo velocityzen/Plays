@@ -68,6 +68,7 @@ fn it_starts_as_kept(cx: &mut TestAppContext) {
         sign_in: SignIn::Open,
         password: String::new(),
         speed: Speed::Limited(4_000_000.0),
+        late: Late::at(0.25),
     };
     kept.write(&scratch.folder()).unwrap();
     let identity = kept::airplay_identity(&scratch.folder());
@@ -80,7 +81,11 @@ fn it_starts_as_kept(cx: &mut TestAppContext) {
     let cx = &mut VisualTestContext::from_window(window.into(), cx);
     cx.run_until_parked();
     let knob = cx.debug_bounds("speed-knob").expect("the speed's knob");
-    let kept_at = along(cx, kept.speed.share() as f32);
+    let kept_at = along(cx, "speed", kept.speed.share() as f32);
+    assert!((knob.center().x - kept_at.x).abs() < px(0.5), "{knob:?}");
+    assert_eq!(read(window, cx, |view| view.network().late()), kept.late);
+    let knob = cx.debug_bounds("late-knob").expect("the late's knob");
+    let kept_at = along(cx, "late", kept.late.share() as f32);
     assert!((knob.center().x - kept_at.x).abs() < px(0.5), "{knob:?}");
     // What it plays is fetched through the network it shows.
     assert!(read(window, cx, |view| Arc::ptr_eq(
@@ -225,12 +230,19 @@ fn at(cx: &mut VisualTestContext, selector: &'static str, share: f32) -> gpui::P
     )
 }
 
-/// Where the speed's slider is at `share`: where its knob's center is
+/// Where the slider `slider` is at `share`: where its knob's center is
 /// then, which goes from half the knob's width in from its start to as
 /// far in from its end.
-fn along(cx: &mut VisualTestContext, share: f32) -> gpui::Point<gpui::Pixels> {
-    let bounds = cx.debug_bounds("speed").expect("the speed's slider");
-    let knob = cx.debug_bounds("speed-knob").expect("the speed's knob");
+fn along(
+    cx: &mut VisualTestContext,
+    slider: &'static str,
+    share: f32,
+) -> gpui::Point<gpui::Pixels> {
+    let bounds = cx.debug_bounds(slider).expect(slider);
+    // Selectors are looked up as static strings: one a test leaks is all.
+    let knob = cx
+        .debug_bounds(format!("{slider}-knob").leak())
+        .expect("its knob");
     let inset = knob.size.width / 2.;
     point(
         bounds.origin.x + inset + (bounds.size.width - inset * 2.) * share,
@@ -253,7 +265,7 @@ fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
     };
     assert_eq!(speed(cx), Speed::Unlimited);
     let none = Modifiers::none();
-    let point = along(cx, 0.25);
+    let point = along(cx, "speed", 0.25);
     cx.simulate_mouse_down(point, MouseButton::Left, none);
     let Speed::Limited(pressed) = speed(cx) else {
         panic!("limited once pressed")
@@ -262,7 +274,7 @@ fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
         (Speed::Limited(pressed).share() - 0.25).abs() < 0.01,
         "{pressed}"
     );
-    let point = along(cx, 0.5);
+    let point = along(cx, "speed", 0.5);
     cx.simulate_mouse_move(point, MouseButton::Left, none);
     let slid = speed(cx);
     assert!((slid.share() - 0.5).abs() < 0.01, "{slid:?}");
@@ -271,11 +283,11 @@ fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
         Speed::Unlimited,
         "not kept while it slides"
     );
-    let point = along(cx, 0.5);
+    let point = along(cx, "speed", 0.5);
     cx.simulate_mouse_up(point, MouseButton::Left, none);
     assert_eq!(Settings::read(&scratch.folder()).speed, slid);
     // Past its end, it's unlimited.
-    let point = along(cx, 0.9);
+    let point = along(cx, "speed", 0.9);
     cx.simulate_mouse_down(point, MouseButton::Left, none);
     let point = at(cx, "speed", 1.5);
     cx.simulate_mouse_move(point, MouseButton::Left, none);
@@ -283,6 +295,46 @@ fn the_speed_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(point, MouseButton::Left, none);
     assert_eq!(speed(cx), Speed::Unlimited);
     assert_eq!(Settings::read(&scratch.folder()).speed, Speed::Unlimited);
+}
+
+/// How late it answers, slid to, is the network's as it slides, and is
+/// said; it's kept once let go. Slid past its start, it answers at once.
+#[gpui::test]
+fn how_late_it_answers_slid_to_is_set_and_kept_once_let_go(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let late = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, _| view.network().late())
+            .unwrap()
+    };
+    assert_eq!(late(cx), Late::default());
+    assert!(painted_text(cx, "At once"));
+    let none = Modifiers::none();
+    let point = along(cx, "late", 0.25);
+    cx.simulate_mouse_down(point, MouseButton::Left, none);
+    assert_eq!(late(cx), Late::at(0.25));
+    let point = along(cx, "late", 0.5);
+    cx.simulate_mouse_move(point, MouseButton::Left, none);
+    assert_eq!(late(cx), Late::at(0.5));
+    assert!(painted_text(cx, "Up to 1000 ms"));
+    assert_eq!(
+        Settings::read(&scratch.folder()).late,
+        Late::default(),
+        "not kept while it slides"
+    );
+    cx.simulate_mouse_up(point, MouseButton::Left, none);
+    assert_eq!(Settings::read(&scratch.folder()).late, Late::at(0.5));
+    // Past its start, it answers at once.
+    cx.simulate_mouse_down(point, MouseButton::Left, none);
+    let point = at(cx, "late", -0.5);
+    cx.simulate_mouse_move(point, MouseButton::Left, none);
+    cx.simulate_mouse_up(point, MouseButton::Left, none);
+    assert_eq!(late(cx), Late::default());
+    assert_eq!(Settings::read(&scratch.folder()).late, Late::default());
+    assert!(painted_text(cx, "At once"));
 }
 
 /// A device or sign-in clicked is picked: it starts again as that, and

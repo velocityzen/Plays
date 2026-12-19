@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use airplay::{
     Credentials, Error, Features, Pairing, PasswordPairing, PinPairing, PlaybackState, Record,
@@ -12,7 +13,7 @@ use super::*;
 use crate::fetch;
 use crate::loader::Ranges;
 use crate::speaker::RATE;
-use crate::speed::{Set, Speed};
+use crate::speed::{Late, Set, Speed};
 use crate::testing::{Answer, Scratch, Served};
 
 fn settings(device: Device, sign_in: SignIn) -> Settings {
@@ -501,6 +502,57 @@ fn a_tv_with_airplay_built_in_says_its_screen_before_pairing() {
         None,
     );
     assert_eq!(Screen::ask(&found(&apple_tv)), None);
+}
+
+/// It as the receiver's owner, as an Apple TV, its answers as late as
+/// `network` says, by `clock`, each as late as a seed of 7 picks.
+fn emulated(network: Arc<Network>, clock: Clock) -> Emulated {
+    let (nudge, _) = futures::channel::mpsc::unbounded();
+    Emulated {
+        device: Device::AppleTv4k,
+        folder: None,
+        identity: Mutex::new(Identity::new()),
+        session: Shown::new(Session::default(), nudge),
+        network,
+        rate: RATE,
+        clock,
+        client: Client::default(),
+        player: Mutex::default(),
+        random: Mutex::new(fastrand::Rng::with_seed(7)),
+    }
+}
+
+/// Set to answer late, each answer waits as late as is picked for it, by
+/// its clock; set to answer at once, it doesn't wait.
+#[test]
+fn set_to_answer_late_each_answer_waits_as_late_as_is_picked() {
+    let clock = Clock::stepped(Instant::now());
+    let network = Arc::new(Network::new(Speed::Unlimited));
+    let emulated = Arc::new(emulated(Arc::clone(&network), clock.clone()));
+    let asked = Received {
+        method: "GET".into(),
+        uri: "/playback-info".into(),
+        headers: Vec::new(),
+        body: Vec::new(),
+        sealed: false,
+    };
+    // At once, with the clock never stepped.
+    assert_eq!(emulated.deliver(&asked), Delivery::Whole);
+    let late = Late::at(0.5);
+    network.set_late(late);
+    let mut random = fastrand::Rng::with_seed(7);
+    let _at_once = late.pick(&mut random);
+    let picked = late.pick(&mut random);
+    assert!(picked > Duration::from_millis(1), "{picked:?}");
+    let answering = std::thread::spawn({
+        let emulated = Arc::clone(&emulated);
+        move || emulated.deliver(&asked)
+    });
+    clock.until_waiting(1);
+    clock.step(picked - Duration::from_millis(1));
+    assert_eq!(clock.waiting(), 1, "not yet");
+    clock.step(Duration::from_millis(1));
+    assert_eq!(answering.join().unwrap(), Delivery::Whole);
 }
 
 /// Dropped, it's off the network.

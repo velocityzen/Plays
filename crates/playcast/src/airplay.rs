@@ -1,7 +1,7 @@
 //! PlayCast as an AirPlay device: the receiver, announced over mDNS as the
 //! device picked, telling the window what senders do, and keeping who
 //! paired with it. What it's told to play, a player fetches, and it says
-//! what that does as an Apple TV says it.
+//! what that does as an Apple TV says it, as late as the network says.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use airplay::receiver::{
-    Config, Heard, Identity, Owner, Paired, Received, Receiver, Start, Told, queue_info,
+    Config, Delivery, Heard, Identity, Owner, Paired, Received, Receiver, Start, Told, queue_info,
 };
 use network::clock::Clock;
 use network::lock;
@@ -65,6 +65,7 @@ impl AirPlay {
             clock: Clock::system(),
             client: Client::default(),
             player: Mutex::default(),
+            random: Mutex::new(fastrand::Rng::new()),
         });
         let config = Config {
             kind: device.receiver(sign_in),
@@ -152,6 +153,8 @@ struct Emulated {
     client: Client,
     /// What plays: the sender's id for it and its URL, and its player.
     player: Mutex<Option<(Option<String>, String, Player)>>,
+    /// What picks how late each answer comes.
+    random: Mutex<fastrand::Rng>,
 }
 
 impl Emulated {
@@ -404,6 +407,13 @@ impl Owner for Emulated {
 
     fn info(&self) -> Option<Dictionary> {
         self.device.info()
+    }
+
+    /// Each answer comes as late as the network says, by its clock.
+    fn deliver(&self, _request: &Received) -> Delivery {
+        let late = self.network.late().pick(&mut lock(&self.random));
+        self.clock.sleep_until(self.clock.now() + late);
+        Delivery::Whole
     }
 }
 

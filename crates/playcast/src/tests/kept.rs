@@ -19,6 +19,7 @@ fn settings_are_kept_and_read_back() {
         sign_in: SignIn::Password,
         password: "hunter2".into(),
         speed: Speed::Limited(2_500_000.0),
+        late: Late::at(0.4),
     };
     settings.write(&folder).unwrap();
     assert_eq!(Settings::read(&folder), settings);

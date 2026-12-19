@@ -44,7 +44,7 @@ use crate::loader::{self, Playback};
 use crate::logged::{Line, Logged};
 use crate::session::{Session, Shared, Shown};
 use crate::speaker::{self, Speaker};
-use crate::speed::{Network, Speed, rate};
+use crate::speed::{Late, Network, Speed, rate};
 use crate::video::Video;
 
 /// How often it takes a sample for the graphs, and draws again, while
@@ -170,6 +170,8 @@ pub struct PlayCast {
     network: Arc<Network>,
     /// Whether the speed's slider is dragged.
     dragging: Rc<Cell<bool>>,
+    /// Whether the slider of how late it answers is dragged.
+    late_dragging: Rc<Cell<bool>>,
     /// Whether the menu of devices is open.
     device_menu: MenuFade,
     /// The groups folded, and whether the log shows.
@@ -233,11 +235,13 @@ impl PlayCast {
             }
         });
         let speaker = if setup.sound { Speaker::open() } else { None };
+        let network = Network::new(settings.speed);
+        network.set_late(settings.late);
         let mut this = Self {
             rate: speaker.as_ref().map_or(speaker::RATE, Speaker::rate),
             video: Video::new(speaker),
             session: Shown::new(Session::default(), nudge.clone()),
-            network: Arc::new(Network::new(settings.speed)),
+            network: Arc::new(network),
             setup,
             settings,
             history: History::default(),
@@ -247,6 +251,7 @@ impl PlayCast {
             name,
             password,
             dragging: Rc::default(),
+            late_dragging: Rc::default(),
             device_menu: MenuFade::default(),
             log_slide: Fade::new(layout.log),
             layout,
@@ -414,6 +419,17 @@ impl PlayCast {
     pub fn set_speed(&mut self, speed: Speed, done: bool, cx: &mut Context<Self>) {
         self.network.set_speed(speed);
         self.settings.speed = speed;
+        if done {
+            self.keep();
+        }
+        cx.notify();
+    }
+
+    /// Answer senders as late as `late` says from now on; kept once it's
+    /// `done` sliding.
+    pub fn set_late(&mut self, late: Late, done: bool, cx: &mut Context<Self>) {
+        self.network.set_late(late);
+        self.settings.late = late;
         if done {
             self.keep();
         }
@@ -631,6 +647,15 @@ impl PlayCast {
         let cut = Button::new("cut", if cut { "Connect" } else { "Cut" })
             .small()
             .on_click(cx.listener(move |this, _, _, cx| this.set_cut(!cut, cx)));
+        let late = self.settings.late;
+        let this = cx.entity().downgrade();
+        let late_slider = Slider::new("late", late.share() as f32, Rc::clone(&self.late_dragging))
+            .small()
+            .on_change(move |slid, _, cx| {
+                let late = Late::at(f64::from(slid.value));
+                let done = slid.slide == Slide::End;
+                let _ = this.update(cx, |this, cx| this.set_late(late, done, cx));
+            });
         self.group("Network", cx)
             .child(info(theme, "Speed", speed))
             .child(
@@ -642,6 +667,8 @@ impl PlayCast {
                     .child(cut),
             )
             .child(info(theme, "Throughput", measured))
+            .child(info(theme, "Answers", late.name()))
+            .child(row().child(late_slider))
     }
 
     fn graphs_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {

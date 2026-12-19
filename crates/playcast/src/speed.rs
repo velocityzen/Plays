@@ -1,6 +1,7 @@
 //! The network's speed, as the slider sets it, and the limit every fetch
 //! goes through: bytes pass at that speed, and none while the network is
-//! cut.
+//! cut. And how late answers to senders come, as a device slow to answer
+//! is: each a random time late, up to the most its slider sets.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -59,6 +60,49 @@ pub fn rate(bits: f64) -> String {
         format!("{:.1} Mbit/s", bits / 1e6)
     } else {
         format!("{:.0} kbit/s", bits / 1e3)
+    }
+}
+
+/// The latest the slider sets an answer to a sender to come.
+pub const LATEST: Duration = Duration::from_secs(2);
+
+/// How late each answer to a sender comes: a random time from none up to
+/// the most, in milliseconds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Late(u32);
+
+impl Late {
+    /// At `share` of the slider: from none at 0 to `LATEST` at 1, in
+    /// steps of 10 ms.
+    pub fn at(share: f64) -> Self {
+        let steps = LATEST.as_millis() as f64 / 10.0;
+        Self((share.clamp(0.0, 1.0) * steps).round() as u32 * 10)
+    }
+
+    /// Where it is on the slider.
+    pub fn share(self) -> f64 {
+        (f64::from(self.0) / LATEST.as_millis() as f64).clamp(0.0, 1.0)
+    }
+
+    /// The latest an answer comes.
+    #[cfg(test)]
+    pub fn most(self) -> Duration {
+        Duration::from_millis(self.0.into())
+    }
+
+    /// As the slider says it.
+    pub fn name(self) -> String {
+        match self.0 {
+            0 => "At once".into(),
+            ms => format!("Up to {ms} ms"),
+        }
+    }
+
+    /// How late one answer comes, as `random` picks: from none up to the
+    /// most, each as likely.
+    pub fn pick(self, random: &mut fastrand::Rng) -> Duration {
+        Duration::from_millis(random.u64(0..=u64::from(self.0)))
     }
 }
 
@@ -132,6 +176,7 @@ pub struct Network {
 
 struct State {
     set: Set,
+    late: Late,
     told: Vec<Told>,
 }
 
@@ -143,6 +188,7 @@ impl Network {
         Self {
             state: Mutex::new(State {
                 set: Set { speed, cut: false },
+                late: Late::default(),
                 told: Vec::new(),
             }),
         }
@@ -160,6 +206,15 @@ impl Network {
     /// Cut it, or connect it again.
     pub fn set_cut(&self, cut: bool) {
         self.change(|set| set.cut = cut);
+    }
+
+    /// How late answers to senders come.
+    pub fn late(&self) -> Late {
+        lock(&self.state).late
+    }
+
+    pub fn set_late(&self, late: Late) {
+        lock(&self.state).late = late;
     }
 
     /// Tell `to` what it's set to, now and as it changes, while it

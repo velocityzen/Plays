@@ -13,7 +13,7 @@ use airplay::receiver::{Identity, Paired};
 use serde::{Deserialize, Serialize};
 
 use crate::device::{Device, SignIn};
-use crate::speed::Speed;
+use crate::speed::{Late, Speed};
 
 /// The folder it keeps its files in.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -48,6 +48,8 @@ pub struct Settings {
     pub password: String,
     /// How fast it fetches what it plays.
     pub speed: Speed,
+    /// How late it answers senders.
+    pub late: Late,
 }
 
 impl Default for Settings {
@@ -58,6 +60,7 @@ impl Default for Settings {
             sign_in: SignIn::Pin,
             password: String::new(),
             speed: Speed::Unlimited,
+            late: Late::default(),
         }
     }
 }
