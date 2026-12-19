@@ -68,6 +68,8 @@ mod content_transform;
 mod hole;
 // Plays: see `Window::is_moving`.
 mod moving;
+// Plays: see `Window::set_on_top`.
+mod on_top;
 // Plays: see `Window::painted_text`.
 #[cfg(any(test, feature = "test-support"))]
 mod painted_text;
@@ -4099,24 +4101,6 @@ impl Window {
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();
-    }
-
-    /// Plays: keep the window above other apps' windows, or put it back
-    /// among them. On macOS it drops back while it is full screen, and
-    /// comes up again after; Wayland has no way to do it.
-    pub fn set_on_top(&self, on_top: bool) {
-        self.platform_window.set_on_top(on_top);
-    }
-
-    /// Plays: whether the window is above other apps' windows now.
-    pub fn is_on_top(&self) -> bool {
-        self.platform_window.is_on_top()
-    }
-
-    /// Plays: whether Mission Control shows the window, and ⌘` goes to it
-    /// among the app's windows, floating or not (macOS; elsewhere always).
-    pub fn is_in_mission_control(&self) -> bool {
-        self.platform_window.is_in_mission_control()
     }
 
     /// Plays: how the window goes full screen from now on

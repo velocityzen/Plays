@@ -714,18 +714,21 @@ the files the system drags in, whose paths are gpui's own to set, so a
 test can drop them on a window with `FileDropEvent`, as the system does.
 
 `src/platform.rs`, `src/window.rs`, and the macOS, X11 and test windows:
-`Window::set_on_top` keeps a window above other apps' windows, or puts it
-back among them, and `Window::is_on_top` says whether it is there now. On
-macOS it sets the window's level to floating, and the window delegate
-drops it to normal while the window is full screen and raises it again
-after. macOS leaves a window above the normal level out of Mission
-Control and ⌘`'s round of the app's windows, and won't let it go full
-screen, unless it asks, so a floating window asks for all three in its
-collection behavior (managed, taking part in the round, and, resizable,
-full screen primary); `Window::is_in_mission_control` says whether it
-has them, by its level and collection behavior (always elsewhere). On X11 it asks the window manager for `_NET_WM_STATE_ABOVE` and
-reads it back from `_NET_WM_STATE`. The test window keeps the flag;
-Wayland has no protocol for it, so there it does nothing.
+`Window::set_on_top` (in `src/window/on_top.rs`) keeps a window above
+other apps' windows, or puts it back among them, and `Window::is_on_top`
+says whether it is there now. On macOS it sets the window's level to
+floating, and the window delegate drops it to normal while the window is
+full screen and raises it again after. macOS leaves a window above the
+normal level out of Mission Control and ⌘`'s round of the app's windows,
+and won't let it go full screen, unless it asks, so a floating window asks
+for all three in its collection behavior (managed, taking part in the
+round, and, resizable, full screen primary, `floating_behavior`, in
+`src/platform/mac/window/on_top.rs`); `Window::is_in_mission_control` says
+whether it has them, by its level and collection behavior
+(`in_mission_control`; always elsewhere). On X11 it asks the window
+manager for `_NET_WM_STATE_ABOVE` and reads it back from `_NET_WM_STATE`.
+The test window keeps the flag; Wayland has no protocol for it, so there
+it does nothing.
 
 `src/platform.rs`, `src/window.rs` and the X11 window:
 `WindowOptions::keep_position` opens a window where its bounds say and

@@ -1,5 +1,9 @@
 // Plays: see `Behind`.
 mod behind;
+// Plays: see `floating_behavior`.
+mod on_top;
+pub(super) use on_top::NSFloatingWindowLevel;
+use on_top::{floating_behavior, in_mission_control, on_top_level};
 
 use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
 use crate::{
@@ -73,9 +77,6 @@ const NSWindowStyleMaskNonactivatingPanel: NSWindowStyleMask =
     NSWindowStyleMask::from_bits_retain(1 << 7);
 #[allow(non_upper_case_globals)]
 pub(super) const NSNormalWindowLevel: NSInteger = 0;
-// Plays: windows kept on top.
-#[allow(non_upper_case_globals)]
-pub(super) const NSFloatingWindowLevel: NSInteger = 3;
 #[allow(non_upper_case_globals)]
 const NSPopUpWindowLevel: NSInteger = 101;
 #[allow(non_upper_case_globals)]
@@ -1528,11 +1529,7 @@ impl PlatformWindow for MacWindow {
                     }
                     let full_screen =
                         covering || style.contains(NSWindowStyleMask::NSFullScreenWindowMask);
-                    window.setLevel_(if on_top && !full_screen {
-                        NSFloatingWindowLevel
-                    } else {
-                        NSNormalWindowLevel
-                    });
+                    window.setLevel_(on_top_level(on_top, full_screen));
                 }
             })
             .detach();
@@ -1551,12 +1548,7 @@ impl PlatformWindow for MacWindow {
         // SAFETY: the window is alive as long as this, on the main thread.
         let (level, behavior): (NSInteger, NSWindowCollectionBehavior) =
             unsafe { (msg_send![window, level], window.collectionBehavior()) };
-        let asked = NSWindowCollectionBehavior::NSWindowCollectionBehaviorManaged
-            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorParticipatesInCycle;
-        let left_out = NSWindowCollectionBehavior::NSWindowCollectionBehaviorTransient
-            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorStationary;
-        let normal = level == NSNormalWindowLevel && !behavior.intersects(left_out);
-        normal || behavior.contains(asked)
+        in_mission_control(level, behavior)
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -3101,25 +3093,4 @@ extern "C" fn toggle_tab_bar(this: &Object, _sel: Sel, _id: id) {
             window_state.lock().toggle_tab_bar_callback = Some(callback);
         }
     }
-}
-
-/// Plays: the collection behavior of a window raised above the normal
-/// level, from the one it has. macOS gives a window at the normal level a
-/// place in Mission Control and in ⌘`'s round of the app's windows, and
-/// lets it go full screen, but one above it none of these unless it asks:
-/// it asks to be managed (so neither transient nor stationary), to take
-/// part in the round, and, `resizable`, to go full screen.
-fn floating_behavior(
-    behavior: NSWindowCollectionBehavior,
-    resizable: bool,
-) -> NSWindowCollectionBehavior {
-    let left_out = NSWindowCollectionBehavior::NSWindowCollectionBehaviorTransient
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorStationary;
-    let mut behavior = (behavior - left_out)
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorManaged
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorParticipatesInCycle;
-    if resizable {
-        behavior |= NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenPrimary;
-    }
-    behavior
 }
