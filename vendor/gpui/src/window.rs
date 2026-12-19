@@ -1505,16 +1505,6 @@ impl Window {
         self.handle
     }
 
-    /// Plays: what's dragged in this window, if it's a `T`: none while
-    /// something's dragged in another. For a window laid out for a drag
-    /// over it, as an element's `drag_over` styles apply only as it paints.
-    pub fn active_drag_value<'a, T: 'static>(&self, cx: &'a App) -> Option<&'a T> {
-        cx.active_drag
-            .as_ref()
-            .filter(|drag| drag.window == self.handle.window_id())
-            .and_then(|drag| drag.value.downcast_ref::<T>())
-    }
-
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {

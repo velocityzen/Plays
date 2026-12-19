@@ -894,7 +894,8 @@ closed window in front as none.
 where the mouse was pressed, not where it had got to as the drag began, so
 what's dragged moves with the mouse from where it was rather than lagging
 the threshold. `App::active_drag_value` reads what's being dragged, as a
-`T`, so the element it was dragged from can show its place empty.
+`T`, so the element it was dragged from can show its place empty
+(`src/app/drag_value.rs`, hooked into `src/app.rs`).
 
 `src/app.rs`, `src/elements/div.rs` and `src/window.rs`: a drag belongs to
 the window it's dragged in (`AnyDrag::window`), files the system drags in
@@ -903,10 +904,11 @@ window drew the app's one drag where its own mouse was last, so one drawing
 as something was dragged in another, as a playing one does, showed it too.
 `Window::painted_quads` (test builds only) gives each quad drawn, its
 bounds and background, so a test can tell what lit up.
-`Window::active_drag_value` reads what's dragged in that window, as a
-`T`, so a view can lay itself out for a drag over it, as `drag_over`
-styles are only painted with. Files the system drags out of a window draw
-it again, as nothing else would once the mouse has left it.
+`Window::active_drag_value` (`src/app/drag_value.rs` too) reads what's
+dragged in that window, as a `T`, so a view can lay itself out for a
+drag over it, as `drag_over` styles are only painted with. Files the
+system drags out of a window draw it again, as nothing else would once
+the mouse has left it.
 `Window::run_next_frame` (test builds only) does what a window asked to do
 next frame, as the test platform never asks for one, so a test can tell
 it animates. `Window::painted_paths` (test builds only) gives each path

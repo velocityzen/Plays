@@ -50,6 +50,8 @@ use crate::{
 
 mod async_context;
 mod context;
+// Plays: see `App::active_drag_value`.
+mod drag_value;
 mod entity_map;
 #[cfg(any(test, feature = "test-support"))]
 mod test_context;
@@ -2084,14 +2086,6 @@ impl App {
     /// Is there currently something being dragged?
     pub fn has_active_drag(&self) -> bool {
         self.active_drag.is_some()
-    }
-
-    /// Plays: what's being dragged, if it's a `T`: for the element it was
-    /// dragged from to show it gone while it is.
-    pub fn active_drag_value<T: 'static>(&self) -> Option<&T> {
-        self.active_drag
-            .as_ref()
-            .and_then(|drag| drag.value.downcast_ref::<T>())
     }
 
     /// Gets the cursor style of the currently active drag operation.
