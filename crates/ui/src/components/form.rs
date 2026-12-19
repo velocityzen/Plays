@@ -115,13 +115,27 @@ impl RenderOnce for FormGroup {
             }) => {
                 let stop = focus::stop(id.clone(), window, cx);
                 let selector = id.to_string();
+                // Dim till the mouse is over it, which lights it as it
+                // does a button. Text takes its color as it's laid out,
+                // before a hover's style, so whether it's over it is kept.
+                let over = window.use_keyed_state(
+                    SharedString::from(format!("{selector}-over")),
+                    cx,
+                    |_, _| false,
+                );
+                let color = if *over.read(cx) {
+                    theme.text
+                } else {
+                    theme.text_muted
+                };
+                let lit = theme.surface_hover;
                 let chevron = Icon::new(if open {
                     "chevron-down"
                 } else {
                     "chevron-right"
                 })
                 .size(self.size.pick(BUTTON_ICON))
-                .color(theme.text_muted);
+                .color(color);
                 let heading = text(div())
                     .id(id)
                     .debug_selector({
@@ -132,7 +146,17 @@ impl RenderOnce for FormGroup {
                     .items_center()
                     .gap_1()
                     .px_1()
+                    .py_0p5()
+                    .rounded(self.size.pick(radius::CONTROL))
+                    .text_color(color)
                     .cursor_pointer()
+                    .hover(move |style| style.bg(lit))
+                    .on_hover(move |&now, _, cx| {
+                        over.update(cx, |over, cx| {
+                            *over = now;
+                            cx.notify();
+                        });
+                    })
                     .on_click(move |_, window, cx| on_toggle(&!open, window, cx))
                     .child(chevron)
                     .children(self.title)

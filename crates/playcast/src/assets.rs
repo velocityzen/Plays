@@ -1,5 +1,6 @@
-//! The icons of Plays' that the ui crate's components draw in PlayCast's
-//! window, compiled in: the chevrons of the device's dropdown.
+//! The icons of Plays' that PlayCast's window draws, compiled in: the
+//! chevrons of the device's dropdown, and those of the groups' and the
+//! log's headings.
 
 use std::borrow::Cow;
 
@@ -7,10 +8,24 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: &[(&str, &[u8])] = &[(
-    "icons/chevron-up-down.svg",
-    include_bytes!("../../../assets/icons/chevron-up-down.svg"),
-)];
+const ICONS: &[(&str, &[u8])] = &[
+    (
+        "icons/chevron-up-down.svg",
+        include_bytes!("../../../assets/icons/chevron-up-down.svg"),
+    ),
+    (
+        "icons/chevron-down.svg",
+        include_bytes!("../../../assets/icons/chevron-down.svg"),
+    ),
+    (
+        "icons/chevron-right.svg",
+        include_bytes!("../../../assets/icons/chevron-right.svg"),
+    ),
+    (
+        "icons/chevron-up.svg",
+        include_bytes!("../../../assets/icons/chevron-up.svg"),
+    ),
+];
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {

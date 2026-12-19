@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Bounds, Context, Decorations, Entity, FocusHandle, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ResizeEdge,
-    ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext, Tiling, VisualTestContext, Window,
-    div, point, px,
+    AnyView, App, Bounds, Context, Decorations, Entity, FocusHandle, Hsla, KeyDownEvent,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    ResizeEdge, ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext, Tiling,
+    VisualTestContext, Window, div, point, px,
 };
 
 use crate::components::name_sheet;
@@ -92,6 +92,13 @@ pub fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
 pub fn painted(cx: &mut VisualTestContext) -> Vec<(SharedString, Bounds<Pixels>)> {
     draw(cx);
     cx.update(|window, _| window.painted_text())
+}
+
+/// Each icon drawn, by its path, as `icons/{name}.svg`, where, and in what
+/// color: one the app's assets don't have too, which shows nothing.
+pub fn icons(cx: &mut VisualTestContext) -> Vec<(SharedString, Bounds<Pixels>, Hsla)> {
+    draw(cx);
+    cx.update(|window, _| window.painted_svgs())
 }
 
 /// What the tooltip of the element tagged `selector` says, a line each,

@@ -2,7 +2,7 @@ use gpui::{
     Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point,
 };
 
-use ui::testing::{click, draw, fade_over, find, painted, shows};
+use ui::testing::{click, draw, fade_over, find, hover, icons, painted, shows};
 
 use super::*;
 use crate::testing::Scratch;
@@ -932,6 +932,72 @@ fn each_group_folds_to_its_heading(cx: &mut TestAppContext) {
     assert!(folded.contains("Network"), "{folded:?}");
 }
 
+/// Every icon it draws is one it has: the chevrons of its groups and its
+/// log, open and folded, and of the device's dropdown.
+#[gpui::test]
+fn every_icon_it_draws_is_one_it_has(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let mut drawn = std::collections::BTreeSet::new();
+    let mut look = |cx: &mut VisualTestContext| {
+        drawn.extend(icons(cx).into_iter().map(|(path, _, _)| path));
+    };
+    look(cx);
+    click(cx, "fold-Identity");
+    click(cx, "log-toggle");
+    look(cx);
+    let expected = [
+        "icons/chevron-down.svg",
+        "icons/chevron-right.svg",
+        "icons/chevron-up.svg",
+        "icons/chevron-up-down.svg",
+    ];
+    assert_eq!(drawn, expected.map(SharedString::from).into());
+    for path in drawn {
+        let had = gpui::AssetSource::load(&crate::assets::Assets, &path).unwrap();
+        assert!(had.is_some(), "{path} isn't one it has");
+    }
+}
+
+/// The log's heading, dim, lights under the mouse, as a group's does:
+/// its chevron and title then in the text's color.
+#[gpui::test]
+fn the_log_s_heading_lights_under_the_mouse(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let (dim, text, lit) = cx.update(|window, cx| {
+        let theme = Theme::get(window, cx);
+        (theme.text_muted, theme.text, theme.surface_hover)
+    });
+    // The color of its chevron and title, and whether it's lit.
+    let looks = |cx: &mut VisualTestContext| {
+        let heading = find(cx, "log-toggle");
+        let chevron = icons(cx)
+            .into_iter()
+            .find(|(_, at, _)| heading.contains(&at.center()))
+            .expect("its chevron")
+            .2;
+        let title = cx
+            .update(|window, _| window.painted_text_colors())
+            .into_iter()
+            .find(|(said, _)| said == "Log")
+            .expect("its title")
+            .1;
+        let quads = cx.update(|window, _| window.painted_quads());
+        let lit = quads
+            .iter()
+            .any(|&(at, background)| background == lit.into() && heading.contains(&at.center()));
+        (chevron, title, lit)
+    };
+    assert_eq!(looks(cx), (dim, dim, false));
+    hover(cx, "log-toggle");
+    assert_eq!(looks(cx), (text, text, true));
+    hover(cx, "fold-Device");
+    assert_eq!(looks(cx), (dim, dim, false));
+}
+
 /// It opens laid out as it was kept: the groups folded stay so, and the
 /// log stays out of view.
 #[gpui::test]
@@ -1060,8 +1126,10 @@ fn the_log_slides_out_of_view_and_back(cx: &mut TestAppContext) {
     assert!(!shows(cx, "log-body"));
     let video = find(cx, "video");
     assert_eq!(video.bottom(), px(720.) - LOG_HEADING, "{video:?}");
+    // Its heading stays, at the window's bottom.
     let heading = find(cx, "log-toggle");
-    assert_eq!(heading.bottom(), px(720.), "{heading:?}");
+    let middle = px(720.) - LOG_HEADING / 2.;
+    assert!((heading.center().y - middle).abs() <= px(1.), "{heading:?}");
     assert!(!Layout::read(&scratch.folder()).log);
 
     log_lines(

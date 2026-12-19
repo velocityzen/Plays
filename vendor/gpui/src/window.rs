@@ -788,6 +788,9 @@ pub(crate) struct Frame {
     /// Plays: the color each line in `painted_text` starts in.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text_colors: Vec<Hsla>,
+    /// Plays: each SVG drawn, where, and in what color, drawn or not.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) painted_svgs: Vec<(SharedString, Bounds<Pixels>, Hsla)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -843,6 +846,8 @@ impl Frame {
             painted_text_baselines: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             painted_text_colors: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_svgs: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -876,6 +881,7 @@ impl Frame {
             self.painted_text_clips.clear();
             self.painted_text_baselines.clear();
             self.painted_text_colors.clear();
+            self.painted_svgs.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3378,6 +3384,14 @@ impl Window {
             .collect()
     }
 
+    /// Plays: each SVG the window drew last, by its path, where, and in
+    /// what color, for tests: one its assets don't have too, which draws
+    /// nothing.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_svgs(&self) -> Vec<(SharedString, Bounds<Pixels>, Hsla)> {
+        self.rendered_frame.painted_svgs.clone()
+    }
+
     /// Plays: does what the window asked to do next frame, as the platform
     /// would, for tests, as the test platform never asks for a frame:
     /// whether it asked anything.
@@ -3597,6 +3611,12 @@ impl Window {
         cx: &App,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
+
+        // Plays: what's drawn, for tests to read.
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame
+            .painted_svgs
+            .push((path.clone(), bounds, color));
 
         let element_opacity = self.element_opacity();
         let scale_factor = self.scale_factor();

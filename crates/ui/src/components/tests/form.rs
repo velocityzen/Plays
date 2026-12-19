@@ -1,11 +1,15 @@
 //! A form's groups and rows in each size.
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, Pixels, TestAppContext, VisualTestContext, Window, div};
+use gpui::{
+    Background, Bounds, Context, Hsla, Modifiers, Pixels, SharedString, TestAppContext,
+    VisualTestContext, Window, div, point, px,
+};
 
 use super::{FormGroup, FormRow};
 use crate::components::{ComponentSize, Sizable};
-use crate::testing::{click, open_tabbed, painted, press, shows, tab_to};
+use crate::testing::{click, draw, find, hover, icons, open_tabbed, painted, press, shows, tab_to};
+use crate::theme::Theme;
 
 /// A group of one row in each size: small, medium as asked, and medium as
 /// none is asked.
@@ -145,6 +149,68 @@ fn a_folded_group_shows_only_its_heading(cx: &mut TestAppContext) {
     assert!(painted(cx).iter().all(|(painted, _)| painted != "Label"));
     // Its heading is where it was open.
     assert_eq!(text(cx, "Heading"), open_heading);
+}
+
+/// The chevron its heading draws, and in what color.
+fn chevron(cx: &mut VisualTestContext) -> (SharedString, Hsla) {
+    let heading = find(cx, "fold");
+    let (path, _, color) = icons(cx)
+        .into_iter()
+        .find(|(_, at, _)| heading.contains(&at.center()))
+        .expect("a chevron in its heading");
+    (path, color)
+}
+
+/// The color its title is drawn in.
+fn title(cx: &mut VisualTestContext) -> Hsla {
+    draw(cx);
+    let colors = cx.update(|window, _| window.painted_text_colors());
+    colors
+        .into_iter()
+        .find(|(text, _)| text == "Heading")
+        .expect("its title")
+        .1
+}
+
+/// Whether its heading is lit, as a button the mouse is over.
+fn lit(cx: &mut VisualTestContext) -> bool {
+    let heading = find(cx, "fold");
+    cx.update(|window, cx| {
+        let lit = Background::from(Theme::get(window, cx).surface_hover);
+        window
+            .painted_quads()
+            .iter()
+            .any(|&(at, background)| background == lit && heading.contains(&at.center()))
+    })
+}
+
+/// Its heading says whether it's open, a chevron down, or closed, one to
+/// the right, dim; the mouse over it lights it as it does a button, and
+/// turns its chevron and title the text's color.
+#[gpui::test]
+fn its_heading_says_whether_it_s_open_and_lights_under_the_mouse(cx: &mut TestAppContext) {
+    let (view, cx) = folding(true, cx);
+    let (dim, text) = cx.update(|window, cx| {
+        let theme = Theme::get(window, cx);
+        (theme.text_muted, theme.text)
+    });
+    assert_eq!(chevron(cx), ("icons/chevron-down.svg".into(), dim));
+    assert_eq!(title(cx), dim);
+    assert!(!lit(cx));
+    hover(cx, "fold");
+    assert!(lit(cx));
+    assert_eq!(chevron(cx), ("icons/chevron-down.svg".into(), text));
+    assert_eq!(title(cx), text);
+    // Off it, it's dim again.
+    let off = find(cx, "fold").bottom_left() + point(px(0.), px(200.));
+    cx.simulate_mouse_move(off, None, Modifiers::none());
+    assert!(!lit(cx));
+    assert_eq!(title(cx), dim);
+    view.update(cx, |view, cx| {
+        view.open = false;
+        cx.notify();
+    });
+    assert_eq!(chevron(cx), ("icons/chevron-right.svg".into(), dim));
 }
 
 #[gpui::test]

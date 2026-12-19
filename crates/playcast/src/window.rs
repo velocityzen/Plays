@@ -182,6 +182,8 @@ pub struct PlayCast {
     log_scroll: UniformListScrollHandle,
     /// How far the log's lines are slid up into view.
     log_slide: Fade,
+    /// Whether the mouse is over the log's heading, which lights it.
+    log_over: bool,
     /// The rate its sound is decoded at: its speaker's.
     rate: u32,
     /// What the graphs show.
@@ -258,6 +260,7 @@ impl PlayCast {
             log_lines: Rc::default(),
             log_changes: None,
             log_scroll: UniformListScrollHandle::new(),
+            log_over: false,
             nudge,
             _nudged: redraw,
             _ticks: ticks,
@@ -863,25 +866,38 @@ impl PlayCast {
         };
         let (errors, warnings) = (count(Level::Error), count(Level::Warn));
         let stop = focus::stop("log-toggle", window, cx);
+        // Dim till the mouse is over it, which lights it, as a group's.
+        let color = if self.log_over {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        let lit = theme.surface_hover;
         let chevron = Icon::new(if self.layout.log {
             "chevron-down"
         } else {
             "chevron-up"
         })
         .size(ComponentSize::Small.pick(BUTTON_ICON))
-        .color(theme.text_muted);
+        .color(color);
         let toggle = div()
             .id("log-toggle")
             .debug_selector(|| "log-toggle".into())
-            .h_full()
             .flex()
             .items_center()
             .gap_1()
             .px_1()
+            .py_0p5()
+            .rounded(ComponentSize::Small.pick(radius::CONTROL))
             .cursor_pointer()
+            .hover(move |style| style.bg(lit))
+            .on_hover(cx.listener(|this, &over, _, cx| {
+                this.log_over = over;
+                cx.notify();
+            }))
             .on_click(cx.listener(|this, _, _, cx| this.show_log(!this.layout.log, cx)))
             .child(chevron)
-            .child(div().text_label().child("Log"))
+            .child(div().text_label().text_color(color).child("Log"))
             .child(
                 div()
                     .text_xs()
