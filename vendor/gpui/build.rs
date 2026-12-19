@@ -177,6 +177,8 @@ mod macos {
             crate_dir.join("src/window.rs"),
             crate_dir.join("src/platform.rs"),
             crate_dir.join("src/platform/mac/metal_renderer.rs"),
+            // Plays: see `ContentTransform`.
+            crate_dir.join("src/scene/content_transform.rs"),
             // Plays: see `Visualizer`.
             crate_dir.join("src/scene/visualizer.rs"),
             crate_dir.join("src/platform/mac/metal_renderer/visualizer.rs"),

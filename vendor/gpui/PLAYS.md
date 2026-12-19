@@ -127,9 +127,10 @@ Superellipse corners (`src/window/superellipse.rs`, hooked into
 - Not smoothed: shadows, the layout of dashes on dashed borders, and
   Windows, whose shaders only have the new fields.
 
-Turned, mirrored and cropped pictures (`src/scene.rs`, `src/window.rs`,
-`build.rs`, the sprite and surface vertex shaders in `shaders.metal`, and
-the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
+Turned, mirrored and cropped pictures (`src/scene/content_transform.rs`
+and `src/window/content_transform.rs`, hooked into `src/scene.rs`,
+`src/window.rs` and `build.rs`; the sprite and surface vertex shaders in
+`shaders.metal`, and the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
 
 - `ContentTransform` says how an image or surface is sampled where it's
   drawn: at the top left corner (`origin`), and what going across and down
