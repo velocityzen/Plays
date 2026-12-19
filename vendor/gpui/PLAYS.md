@@ -615,20 +615,22 @@ mark (`setState:`), for the output device picked in the Audio menu. Other
 platforms keep the flag and show nothing.
 
 `src/app.rs` and `src/platform/app_menu.rs`: the app can say whether menu
-items are enabled (`App::validate_menu_actions_with`), which
-`App::is_menu_action_enabled` asks first. Plays' keys and menus all
-dispatch one action, which carries the command to run, and a globally
-handled action is otherwise always available; the validator asks Plays'
-API whether that command can run now.
+items are enabled (`App::validate_menu_actions_with`, in
+`src/app/menus.rs`), which `App::is_menu_action_enabled` asks first.
+Plays' keys and menus all dispatch one action, which carries the command
+to run, and a globally handled action is otherwise always available; the
+validator asks Plays' API whether that command can run now.
 
-`src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
-menus set while the menu bar is open are set as it closes
-(`App::set_menus` keeps the last; `Platform::on_app_menu_tracking`, on
-macOS the main menu's `NSMenuDidBeginTrackingNotification` and
+`src/app.rs`, `src/platform/app_menu.rs` and
+`src/platform/mac/platform.rs`: menus set while the menu bar is open are
+set as it closes (`App::set_menus` keeps the last, and
+`App::app_menu_tracking`, in `src/app/menus.rs`, sets it;
+`Platform::on_app_menu_tracking`, on macOS the main menu's
+`NSMenuDidBeginTrackingNotification` and
 `NSMenuDidEndTrackingNotification`), as setting the main menu closes it
 under the pointer, losing the click. Test support: the test platform keeps
-the menus set, for `App::get_menus`, and `TestAppContext::simulate_app_menu`
-opens and closes the menu bar.
+the menus set, for `App::get_menus`, and
+`TestAppContext::simulate_app_menu` opens and closes the menu bar.
 
 `src/platform/mac/menu_actions.rs` and `src/platform/mac/platform.rs`: the
 actions of the menu bar's items and the Dock menu's are kept apart, each
@@ -653,15 +655,16 @@ of Plays' takes AppKit 0.7 ms, telling it's the same 5 µs
 `Clone` and `PartialEq`, an action compared as it says (`partial_eq`).
 Test support: `TestAppContext::menus_set` counts the menu bars set.
 
-`src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
-a menu item's key equivalent runs it only where one of its action's key
-bindings would in the key window (`App::is_menu_key_enabled`, asked
-through `Platform::on_validate_app_menu_key`; on macOS where a key down,
-the menu bar closed, has an item with a key equivalent checked), so a key
-goes to the window it's pressed in: arrows to Settings, About or the Open
-dialog rather than seeking the player behind. A window with no key
-context, or none of the app's, has only the bindings for no context in
-particular. Test support: `TestAppContext::menu_key_enabled`.
+`src/app.rs`, `src/platform/app_menu.rs` and
+`src/platform/mac/platform.rs`: a menu item's key equivalent runs it only
+where one of its action's key bindings would in the key window
+(`App::is_menu_key_enabled`, in `src/app/menus.rs`, asked through
+`Platform::on_validate_app_menu_key`; on macOS where a key down, the menu
+bar closed, has an item with a key equivalent checked), so a key goes to
+the window it's pressed in: arrows to Settings, About or the Open dialog
+rather than seeking the player behind. A window with no key context, or
+none of the app's, has only the bindings for no context in particular.
+Test support: `TestAppContext::menu_key_enabled`.
 
 `src/platform/keystroke.rs`, `src/platform/mac/events.rs` and
 `src/platform/linux/platform.rs`: a key without cmd or ctrl (super on
