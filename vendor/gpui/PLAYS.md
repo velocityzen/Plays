@@ -806,7 +806,8 @@ before, whatever it was given. `floating_size` decides, and its tests are
 gpui's own, which cargo doesn't run, gpui being outside Plays' workspace.
 
 Rounded windows where the app draws their decorations (`src/platform.rs`,
-`src/window.rs`, `src/platform/linux/wayland/window.rs`,
+`src/window/client_decorations.rs`, hooked into `src/window.rs`,
+`src/platform/linux/wayland/window.rs`,
 `src/platform/blade/blade_renderer.rs` and `shaders.wgsl`,
 `src/platform/test/window.rs`, `src/app/test_context.rs`):
 
