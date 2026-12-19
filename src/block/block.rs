@@ -17,6 +17,7 @@ use super::console_window_view::ConsoleWindowView;
 use super::overlays::Overlays;
 use super::playlist::Playlist;
 use super::playlist_window_view::PlaylistWindowView;
+use super::routing::Routing;
 use super::side::Side;
 use crate::api::events::{self, cues};
 use crate::api::{self, Invocation, Run};
@@ -204,13 +205,8 @@ pub struct Block {
     playlist_window: Side<PlaylistWindowView>,
     /// Picture in Picture, as the view drawing it says.
     picture_in_picture: PictureInPicture,
-    /// The output it plays through of its own, picked for it, instead of
-    /// its window's: the app's, or a screen's speakers. It takes it along
-    /// to another window, and lets go of it as it closes.
-    sound: Option<OutputLease>,
-    /// The speakers of the screen its window follows, which it plays
-    /// through unless it has an output of its own.
-    screen_sound: Option<AudioDevice>,
+    /// Where its sound goes: an output of its own, or its window's.
+    routing: Routing,
     /// Its change record, as last told (`tell_changes`).
     told: Told,
     /// What a test makes of it: nothing outside tests.
@@ -394,8 +390,7 @@ impl Block {
             console_window: Side::new(),
             playlist_window: Side::new(),
             picture_in_picture: PictureInPicture::Closed,
-            sound: None,
-            screen_sound: None,
+            routing: Routing::new(),
             told: Told::default(),
             hooks: Hooked::default(),
         }
@@ -873,25 +868,23 @@ impl Block {
         own: Option<OutputLease>,
         screen: Option<AudioDevice>,
     ) {
-        let mixer = own.as_ref().map(|own| own.mixer().clone()).or(mixer);
+        let mixer = self.routing.route(mixer, own, screen);
         self.playback.set_mixer(mixer);
-        self.screen_sound = screen;
-        self.sound = own;
     }
 
     /// The output it plays through of its own, if any.
     pub fn sound_device(&self) -> Option<&AudioDevice> {
-        self.sound.as_ref().map(OutputLease::device)
+        self.routing.own()
     }
 
     /// The speakers of the screen its window follows, if they're known.
     pub(super) fn screen_sound(&self) -> Option<&AudioDevice> {
-        self.screen_sound.as_ref()
+        self.routing.screen()
     }
 
     /// Let go of the output it plays through of its own, as it closes.
     pub fn let_go_of_sound(&mut self) {
-        self.sound = None;
+        self.routing.let_go_of_own();
     }
 
     /// The panels it shows over its video.

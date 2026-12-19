@@ -371,7 +371,7 @@ impl Block {
     pub(in crate::block) fn plays_elsewhere(&self, cx: &App) -> bool {
         let app = cx.global::<Settings>().audio_output.device.as_ref();
         self.casting().is_some()
-            || self.sound.is_some()
+            || self.sound_device().is_some()
             || app.is_some_and(|device| output_kind(&device.id).is_some())
     }
 }
