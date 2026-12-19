@@ -1,16 +1,18 @@
-//! Plays: video frames' planes in textures of their own (see PLAYS.md),
-//! uploaded once for each frame while it is on screen, and the parameters
-//! `fs_yuv` converts them with.
+//! Plays: video frames' planes drawn with blade (see PLAYS.md), in
+//! textures of their own, uploaded once for each frame while it is on
+//! screen, the parameters `fs_yuv` converts them with as it draws them,
+//! and ProRes RAW's mosaics, developed once for each frame as they are
+//! uploaded.
 
-use crate::{PaintSurface, RAW_PARAMS_SIZE, YuvFrame, YuvLayout, YuvTransfer};
-use blade_graphics as gpu;
+use crate::{PaintSurface, RAW_PARAMS_SIZE, Scene, YuvFrame, YuvLayout, YuvTransfer};
+use blade_graphics::{self as gpu, ShaderData as _};
 use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
 use hdr::{GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
 use std::sync::Arc;
 
-use super::blade_renderer::PodBounds;
+use super::{BladeRenderer, GlobalParams, PodBounds};
 
 /// Matches `YuvParams` in shaders.wgsl.
 #[repr(C)]
@@ -120,7 +122,7 @@ pub(super) struct YuvTextures {
 
 /// What a mosaic's picture is developed into: its light, relative to SDR
 /// white.
-pub(super) const DEVELOPED_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
+const DEVELOPED_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
 
 /// How a plane's samples go in a texture: 8-bit ones as they are, 16-bit
 /// ones as their two bytes in two channels (blade has no 16-bit unorm
@@ -151,7 +153,7 @@ impl YuvTextures {
     /// Upload the frames in `surfaces` that aren't yet, with copies on
     /// `encoder` before the frame's render pass; hand back the ProRes RAW
     /// frames among them, to develop before it.
-    pub(super) fn prepare(
+    fn prepare(
         &mut self,
         surfaces: &[PaintSurface],
         encoder: &mut gpu::CommandEncoder,
@@ -283,7 +285,7 @@ impl YuvTextures {
 
     /// The views of frame `id`'s Y, Cb and Cr planes; Cb and Cr are the same
     /// when they are interleaved in one, and a mosaic's picture.
-    pub(super) fn views(&self, id: u64) -> Option<[gpu::TextureView; 3]> {
+    fn views(&self, id: u64) -> Option<[gpu::TextureView; 3]> {
         let planes = &self.frames.get(&id)?.planes;
         let view = |index: usize| planes[index.min(planes.len() - 1)].view;
         Some([view(0), view(1), view(2)])
@@ -332,3 +334,165 @@ impl YuvTextures {
         self.upload_belt.destroy(&self.gpu);
     }
 }
+
+/// A video frame's planes and how to convert them.
+#[derive(blade_macros::ShaderData)]
+struct ShaderYuvData {
+    globals: GlobalParams,
+    yuv_params: YuvParams,
+    t_yuv_y: gpu::TextureView,
+    t_yuv_cb: gpu::TextureView,
+    t_yuv_cr: gpu::TextureView,
+    s_yuv: gpu::Sampler,
+}
+
+/// What draws video frames' planes and ProRes RAW's pictures, and what
+/// develops those from their mosaics.
+pub(super) struct YuvPipelines {
+    /// Converts a frame's planes as it draws them.
+    planes: gpu::RenderPipeline,
+    /// Draws a ProRes RAW frame's picture, developed from its mosaic.
+    raw: gpu::RenderPipeline,
+    /// Develops a mosaic into its picture.
+    develop: gpu::RenderPipeline,
+}
+
+impl YuvPipelines {
+    /// The pipelines, from `shader`, drawing into `color_targets`.
+    pub(super) fn new(
+        gpu: &gpu::Context,
+        shader: &gpu::Shader,
+        color_targets: &[gpu::ColorTargetState],
+    ) -> Self {
+        let drawing = |name, fragment| {
+            gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name,
+                data_layouts: &[&ShaderYuvData::layout()],
+                vertex: shader.at("vs_yuv"),
+                vertex_fetches: &[],
+                primitive: gpu::PrimitiveState {
+                    topology: gpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                fragment: Some(shader.at(fragment)),
+                color_targets,
+                multisample_state: gpu::MultisampleState::default(),
+            })
+        };
+        Self {
+            planes: drawing("yuv", "fs_yuv"),
+            raw: drawing("yuv-raw", "fs_yuv_raw"),
+            develop: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name: "yuv-raw-develop",
+                data_layouts: &[&ShaderYuvData::layout()],
+                vertex: shader.at("vs_raw_develop"),
+                vertex_fetches: &[],
+                primitive: gpu::PrimitiveState {
+                    topology: gpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                fragment: Some(shader.at("fs_raw_develop")),
+                color_targets: &[gpu::ColorTargetState {
+                    format: DEVELOPED_FORMAT,
+                    blend: None,
+                    write_mask: gpu::ColorWrites::default(),
+                }],
+                multisample_state: gpu::MultisampleState::default(),
+            }),
+        }
+    }
+
+    pub(super) fn destroy(&mut self, gpu: &gpu::Context) {
+        gpu.destroy_render_pipeline(&mut self.planes);
+        gpu.destroy_render_pipeline(&mut self.raw);
+        gpu.destroy_render_pipeline(&mut self.develop);
+    }
+}
+
+impl BladeRenderer {
+    /// Upload the frames `scene` draws that aren't yet, before its render
+    /// pass, and develop the ProRes RAW frames among them.
+    pub(super) fn upload_frames(&mut self, scene: &Scene) {
+        let developing = self.yuv.prepare(&scene.surfaces, &mut self.command_encoder);
+        self.develop_mosaics(scene, &developing);
+    }
+
+    /// Develop the ProRes RAW frames `developing`, just uploaded, each into
+    /// its picture's texture, once, however often it's drawn.
+    fn develop_mosaics(&mut self, scene: &Scene, developing: &[u64]) {
+        for &id in developing {
+            let Some(surface) = scene.surfaces.iter().find(|s| s.frame.id() == id) else {
+                continue;
+            };
+            let Some([mosaic, developed, _]) = self.yuv.views(id) else {
+                continue;
+            };
+            if let mut pass = self.command_encoder.render(
+                "develop mosaic",
+                gpu::RenderTargetSet {
+                    colors: &[gpu::RenderTarget {
+                        view: developed,
+                        init_op: gpu::InitOp::DontCare,
+                        finish_op: gpu::FinishOp::Store,
+                    }],
+                    depth_stencil: None,
+                },
+            ) {
+                let mut encoder = pass.with(&self.pipelines.yuv.develop);
+                encoder.bind(
+                    0,
+                    &ShaderYuvData {
+                        globals: GlobalParams::zeroed(),
+                        yuv_params: YuvParams::new(surface),
+                        t_yuv_y: mosaic,
+                        t_yuv_cb: mosaic,
+                        t_yuv_cr: mosaic,
+                        s_yuv: self.atlas_sampler,
+                    },
+                );
+                encoder.draw(0, 3, 0, 1);
+            }
+        }
+    }
+}
+
+/// Draw the frames of `surfaces` uploaded to `textures` in `pass`, a
+/// ProRes RAW frame's developed picture by its pipeline of `pipelines`,
+/// and another's planes by theirs, converted as they are drawn.
+pub(super) fn draw(
+    surfaces: &[PaintSurface],
+    pass: &mut gpu::RenderCommandEncoder,
+    pipelines: &YuvPipelines,
+    textures: &YuvTextures,
+    globals: GlobalParams,
+    sampler: gpu::Sampler,
+) {
+    for surface in surfaces {
+        let Some([t_yuv_y, t_yuv_cb, t_yuv_cr]) = textures.views(surface.frame.id()) else {
+            continue;
+        };
+        let mut encoder = pass.with(if surface.frame.raw().is_some() {
+            &pipelines.raw
+        } else {
+            &pipelines.planes
+        });
+        encoder.bind(
+            0,
+            &ShaderYuvData {
+                globals,
+                yuv_params: YuvParams::new(surface),
+                t_yuv_y,
+                t_yuv_cb,
+                t_yuv_cr,
+                s_yuv: sampler,
+            },
+        );
+        encoder.draw(0, 4, 0, 1);
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/yuv.rs"]
+mod tests;

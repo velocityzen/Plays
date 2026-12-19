@@ -9,9 +9,10 @@ mod blur;
 mod offscreen;
 // Plays: see `Visualizer`.
 mod visualizer;
-
+// Plays: see `YuvTextures`.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-use super::blade_yuv::{DEVELOPED_FORMAT, YuvParams, YuvTextures};
+mod yuv;
+
 use super::{BladeAtlas, BladeContext};
 use crate::{
     Backdrop, Background, Bounds, ClipEdge, ClipShape, Corners, DevicePixels, GpuSpecs,
@@ -27,6 +28,8 @@ use bytemuck::{Pod, Zeroable};
 use media::core_video::CVMetalTextureCache;
 pub(crate) use offscreen::BladeOffscreen;
 use std::sync::Arc;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+use yuv::{YuvParams, YuvPipelines, YuvTextures};
 
 const MAX_FRAME_TIME_MS: u32 = 10000;
 
@@ -139,18 +142,6 @@ struct ShaderSurfacesData {
     s_surface: gpu::Sampler,
 }
 
-/// Plays: a video frame's planes and how to convert them.
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-#[derive(blade_macros::ShaderData)]
-struct ShaderYuvData {
-    globals: GlobalParams,
-    yuv_params: YuvParams,
-    t_yuv_y: gpu::TextureView,
-    t_yuv_cb: gpu::TextureView,
-    t_yuv_cr: gpu::TextureView,
-    s_yuv: gpu::Sampler,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[repr(C)]
 struct PathSprite {
@@ -175,14 +166,9 @@ struct BladePipelines {
     mono_sprites: gpu::RenderPipeline,
     poly_sprites: gpu::RenderPipeline,
     surfaces: gpu::RenderPipeline,
-    /// Plays: video frames' planes.
+    /// Plays: video frames' planes, and ProRes RAW's mosaics.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    yuv: gpu::RenderPipeline,
-    /// Plays: ProRes RAW's mosaics, developed as they're drawn.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    yuv_raw: gpu::RenderPipeline,
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    yuv_raw_develop: gpu::RenderPipeline,
+    yuv: YuvPipelines,
     /// Plays: halves what's under backdrops, a level at a time.
     backdrop_pass: gpu::RenderPipeline,
     /// Plays: draws backdrops from those levels.
@@ -379,54 +365,7 @@ impl BladePipelines {
                 multisample_state: gpu::MultisampleState::default(),
             }),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            yuv: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "yuv",
-                data_layouts: &[&ShaderYuvData::layout()],
-                vertex: shader.at("vs_yuv"),
-                vertex_fetches: &[],
-                primitive: gpu::PrimitiveState {
-                    topology: gpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                fragment: Some(shader.at("fs_yuv")),
-                color_targets,
-                multisample_state: gpu::MultisampleState::default(),
-            }),
-            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            yuv_raw: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "yuv-raw",
-                data_layouts: &[&ShaderYuvData::layout()],
-                vertex: shader.at("vs_yuv"),
-                vertex_fetches: &[],
-                primitive: gpu::PrimitiveState {
-                    topology: gpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                fragment: Some(shader.at("fs_yuv_raw")),
-                color_targets,
-                multisample_state: gpu::MultisampleState::default(),
-            }),
-            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            yuv_raw_develop: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "yuv-raw-develop",
-                data_layouts: &[&ShaderYuvData::layout()],
-                vertex: shader.at("vs_raw_develop"),
-                vertex_fetches: &[],
-                primitive: gpu::PrimitiveState {
-                    topology: gpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                fragment: Some(shader.at("fs_raw_develop")),
-                color_targets: &[gpu::ColorTargetState {
-                    format: DEVELOPED_FORMAT,
-                    blend: None,
-                    write_mask: gpu::ColorWrites::default(),
-                }],
-                multisample_state: gpu::MultisampleState::default(),
-            }),
+            yuv: YuvPipelines::new(gpu, &shader, color_targets),
             backdrop_pass: backdrop::pass_pipeline(gpu, &shader),
             backdrops: backdrop::pipeline(gpu, &shader, color_targets),
             blur_pass: blur::pass_pipeline(gpu, &shader, surface_info.format),
@@ -447,10 +386,7 @@ impl BladePipelines {
         gpu.destroy_render_pipeline(&mut self.poly_sprites);
         gpu.destroy_render_pipeline(&mut self.surfaces);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        gpu.destroy_render_pipeline(&mut self.yuv);
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        gpu.destroy_render_pipeline(&mut self.yuv_raw);
-        gpu.destroy_render_pipeline(&mut self.yuv_raw_develop);
+        self.yuv.destroy(gpu);
         gpu.destroy_render_pipeline(&mut self.backdrop_pass);
         gpu.destroy_render_pipeline(&mut self.backdrops);
         gpu.destroy_render_pipeline(&mut self.visualizers);
@@ -888,51 +824,9 @@ impl BladeRenderer {
         self.command_encoder.start();
         self.atlas.before_frame(&mut self.command_encoder);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        {
-            let developing = self.yuv.prepare(&scene.surfaces, &mut self.command_encoder);
-            self.develop_mosaics(scene, &developing);
-        }
+        self.upload_frames(scene);
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         let _ = scene;
-    }
-
-    /// Plays: develop the ProRes RAW frames `developing`, just uploaded,
-    /// each into its picture's texture, once, however often it's drawn.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    fn develop_mosaics(&mut self, scene: &Scene, developing: &[u64]) {
-        for &id in developing {
-            let Some(surface) = scene.surfaces.iter().find(|s| s.frame.id() == id) else {
-                continue;
-            };
-            let Some([mosaic, developed, _]) = self.yuv.views(id) else {
-                continue;
-            };
-            if let mut pass = self.command_encoder.render(
-                "develop mosaic",
-                gpu::RenderTargetSet {
-                    colors: &[gpu::RenderTarget {
-                        view: developed,
-                        init_op: gpu::InitOp::DontCare,
-                        finish_op: gpu::FinishOp::Store,
-                    }],
-                    depth_stencil: None,
-                },
-            ) {
-                let mut encoder = pass.with(&self.pipelines.yuv_raw_develop);
-                encoder.bind(
-                    0,
-                    &ShaderYuvData {
-                        globals: GlobalParams::zeroed(),
-                        yuv_params: YuvParams::new(surface),
-                        t_yuv_y: mosaic,
-                        t_yuv_cb: mosaic,
-                        t_yuv_cr: mosaic,
-                        s_yuv: self.atlas_sampler,
-                    },
-                );
-                encoder.draw(0, 3, 0, 1);
-            }
-        }
     }
 
     /// Plays: draw `scene` into `target`, a window's frame or a texture.
@@ -1194,32 +1088,14 @@ impl BladeRenderer {
                 // Plays: video frames' planes, converted as they are drawn,
                 // and ProRes RAW's pictures, developed as they're uploaded.
                 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-                PrimitiveBatch::Surfaces(surfaces) => {
-                    for surface in surfaces {
-                        let Some([t_yuv_y, t_yuv_cb, t_yuv_cr]) =
-                            self.yuv.views(surface.frame.id())
-                        else {
-                            continue;
-                        };
-                        let mut encoder = pass.with(if surface.frame.raw().is_some() {
-                            &self.pipelines.yuv_raw
-                        } else {
-                            &self.pipelines.yuv
-                        });
-                        encoder.bind(
-                            0,
-                            &ShaderYuvData {
-                                globals,
-                                yuv_params: YuvParams::new(surface),
-                                t_yuv_y,
-                                t_yuv_cb,
-                                t_yuv_cr,
-                                s_yuv: self.atlas_sampler,
-                            },
-                        );
-                        encoder.draw(0, 4, 0, 1);
-                    }
-                }
+                PrimitiveBatch::Surfaces(surfaces) => yuv::draw(
+                    surfaces,
+                    &mut pass,
+                    &self.pipelines.yuv,
+                    &self.yuv,
+                    globals,
+                    self.atlas_sampler,
+                ),
                 // Plays: what's drawn so far is copied and halved, then the
                 // backdrops drawn from it.
                 PrimitiveBatch::Backdrops(backdrops) => {

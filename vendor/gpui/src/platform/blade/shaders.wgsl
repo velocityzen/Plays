@@ -1560,7 +1560,7 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
 
 // --- Plays: video frames' planes, converted as they are drawn (see PLAYS.md) --- //
 
-// Matches YuvParams in blade_yuv.rs.
+// Matches YuvParams in blade_renderer/yuv.rs.
 struct YuvParams {
     bounds: Bounds,
     content_mask: Bounds,
