@@ -64,6 +64,9 @@ mod clip_shape;
 mod content_transform;
 // Plays: see `Window::paint_hole`.
 mod hole;
+// Plays: see `Window::painted_text`.
+#[cfg(any(test, feature = "test-support"))]
+mod painted_text;
 // Plays: see `Styled::superellipse`.
 mod superellipse;
 // Plays: see `Projection`.
@@ -780,18 +783,9 @@ pub(crate) struct Frame {
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
-    /// Plays: each line of text drawn, and where.
+    /// Plays: each line of text drawn (see `Window::painted_text`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text: Vec<(SharedString, Bounds<Pixels>)>,
-    /// Plays: what each line in `painted_text` was clipped to.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text_clips: Vec<Bounds<Pixels>>,
-    /// Plays: where the baseline of each line in `painted_text` is.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text_baselines: Vec<Pixels>,
-    /// Plays: the color each line in `painted_text` starts in.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text_colors: Vec<Hsla>,
+    pub(crate) painted_text: painted_text::PaintedText,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -840,13 +834,7 @@ impl Frame {
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
-            painted_text: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            painted_text_clips: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            painted_text_baselines: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            painted_text_colors: Vec::new(),
+            painted_text: Default::default(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -877,9 +865,6 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.painted_text.clear();
-            self.painted_text_clips.clear();
-            self.painted_text_baselines.clear();
-            self.painted_text_colors.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3115,52 +3100,6 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn hovered_cursor_style(&self) -> Option<CursorStyle> {
         self.rendered_frame.cursor_style(self)
-    }
-
-    /// Plays: each line of text the window drew last, for tests, with the
-    /// bounds of its line: after any truncation, as it reads on screen.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
-        self.rendered_frame.painted_text.clone()
-    }
-
-    /// Plays: each line of text the window drew last, as `painted_text`
-    /// has them, with what it was clipped to, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text_clips(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
-        let frame = &self.rendered_frame;
-        frame
-            .painted_text
-            .iter()
-            .zip(&frame.painted_text_clips)
-            .map(|((text, _), clip)| (text.clone(), *clip))
-            .collect()
-    }
-
-    /// Plays: each line of text the window drew last, as `painted_text`
-    /// has them, with where its first row's baseline is, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text_baselines(&self) -> Vec<(SharedString, Pixels)> {
-        let frame = &self.rendered_frame;
-        frame
-            .painted_text
-            .iter()
-            .zip(&frame.painted_text_baselines)
-            .map(|((text, _), baseline)| (text.clone(), *baseline))
-            .collect()
-    }
-
-    /// Plays: each line of text the window drew last, as `painted_text`
-    /// has them, with the color it starts in, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text_colors(&self) -> Vec<(SharedString, Hsla)> {
-        let frame = &self.rendered_frame;
-        frame
-            .painted_text
-            .iter()
-            .zip(&frame.painted_text_colors)
-            .map(|((text, _), color)| (text.clone(), *color))
-            .collect()
     }
 
     /// Plays: does what the window asked to do next frame, as the platform
