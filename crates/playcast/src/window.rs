@@ -39,7 +39,7 @@ use crate::device::{Device, SignIn};
 use crate::fetch::Fetched;
 use crate::graphs::{self, History, Sample};
 use crate::hls::Version;
-use crate::kept::{self, Folder, Layout, Settings};
+use crate::kept::{self, Folder, Layout, Pane, Settings};
 use crate::loader::{self, Playback};
 use crate::logged::{Line, Logged};
 use crate::session::{Session, Shared, Shown};
@@ -84,6 +84,10 @@ const METER_WIDTH: Pixels = px(64.);
 /// down out of view.
 const LOG_HEADING: Pixels = px(30.);
 const LOG_HEIGHT: Pixels = px(200.);
+
+/// How tall the bar along the window's bottom is, with the buttons that
+/// show and hide the panels.
+const STATUS_BAR: Pixels = px(28.);
 
 /// How wide a log line's time is, its level, and what logged it at most.
 const LOG_TIME_WIDTH: Pixels = px(64.);
@@ -177,14 +181,14 @@ pub struct PlayCast {
     late_dragging: Rc<Cell<bool>>,
     /// Whether the menu of devices is open.
     device_menu: MenuFade,
-    /// The groups folded, and whether the log shows.
+    /// The groups folded, and which panels show.
     layout: Layout,
+    /// How far each panel, in `Pane::ALL`'s order, is slid into view.
+    slides: [Fade; 3],
     /// The lines the log shows, as of how many changes of what's logged.
     log_lines: Rc<Vec<Line>>,
     log_changes: Option<u64>,
     log_scroll: UniformListScrollHandle,
-    /// How far the log's lines are slid up into view.
-    log_slide: Fade,
     /// Whether the mouse is over the log's heading, which lights it.
     log_over: bool,
     /// The rate its sound is decoded at: its speaker's.
@@ -258,7 +262,7 @@ impl PlayCast {
             dragging: Rc::default(),
             late_dragging: Rc::default(),
             device_menu: MenuFade::default(),
-            log_slide: Fade::new(layout.log),
+            slides: Pane::ALL.map(|pane| Fade::new(layout.shows(pane))),
             layout,
             log_lines: Rc::default(),
             log_changes: None,
@@ -849,16 +853,24 @@ impl PlayCast {
         }
     }
 
-    /// Slide the log's lines up into view, or down out of it, and keep
-    /// that.
-    pub fn show_log(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if shown == self.layout.log {
+    /// Slide `pane` into view, or out of it, and keep that.
+    pub fn show(&mut self, pane: Pane, shown: bool, cx: &mut Context<Self>) {
+        if !self.layout.show(pane, shown) {
             return;
         }
-        self.layout.log = shown;
-        self.log_slide.show(shown, ui::now(cx), Fades::get(cx));
+        self.slides[pane as usize].show(shown, ui::now(cx), Fades::get(cx));
         self.keep_layout();
         cx.notify();
+    }
+
+    /// Show `pane` if it's hidden, or hide it.
+    fn toggle(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        self.show(pane, !self.layout.shows(pane), cx);
+    }
+
+    /// How far `pane` is slid into view, from none to all of it.
+    fn slid(&self, pane: Pane, now: Instant) -> f32 {
+        self.slides[pane as usize].at(now)
     }
 
     /// Keep how the window's laid out, as it's changed.
@@ -874,11 +886,7 @@ impl PlayCast {
     /// slid up into view as far as they are.
     fn log_panel(&mut self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.sync_log();
-        let now = ui::now(cx);
-        let shown = self.log_slide.at(now);
-        if self.log_slide.fading(now) {
-            window.request_animation_frame();
-        }
+        let shown = self.slid(Pane::Log, ui::now(cx));
         div()
             .debug_selector(|| "log".into())
             .flex_none()
@@ -946,7 +954,7 @@ impl PlayCast {
                 this.log_over = over;
                 cx.notify();
             }))
-            .on_click(cx.listener(|this, _, _, cx| this.show_log(!this.layout.log, cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle(Pane::Log, cx)))
             .child(chevron)
             .child(div().text_label().text_color(color).child("Log"))
             .child(
@@ -1354,6 +1362,10 @@ fn counted(count: usize, what: &str) -> String {
 impl Render for PlayCast {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
+        let now = ui::now(cx);
+        if self.slides.iter().any(|slide| slide.fading(now)) {
+            window.request_animation_frame();
+        }
         let center = div()
             .debug_selector(|| "center-column".into())
             .flex_1()
@@ -1367,16 +1379,27 @@ impl Render for PlayCast {
                     .render(&self.session.get(), Instant::now(), window),
             )
             .child(self.log_panel(&theme, window, cx));
-        let left = column("left", LEFT_WIDTH)
-            .child(self.device_section(cx))
-            .child(self.identity_section(&theme, cx))
-            .child(self.paired_section(&theme, cx))
-            .child(self.network_section(&theme, cx));
-        let right = column("right", RIGHT_WIDTH)
-            .child(self.session_section(&theme, cx))
-            .children(self.graphs_section(&theme, cx))
-            .child(self.stream_section(&theme, cx))
-            .child(self.fetches_section(&theme, cx));
+        let left = (self.slid(Pane::Left, now) > 0.).then(|| {
+            column("left", LEFT_WIDTH)
+                .child(self.device_section(cx))
+                .child(self.identity_section(&theme, cx))
+                .child(self.paired_section(&theme, cx))
+                .child(self.network_section(&theme, cx))
+        });
+        let right = (self.slid(Pane::Right, now) > 0.).then(|| {
+            column("right", RIGHT_WIDTH)
+                .child(self.session_section(&theme, cx))
+                .children(self.graphs_section(&theme, cx))
+                .child(self.stream_section(&theme, cx))
+                .child(self.fetches_section(&theme, cx))
+        });
+        let panes = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .children(left.map(|left| slid(Pane::Left, self.slid(Pane::Left, now), left)))
+            .child(center)
+            .children(right.map(|right| slid(Pane::Right, self.slid(Pane::Right, now), right)));
         div()
             .key_context("PlayCast")
             .track_focus(&self.focus)
@@ -1389,10 +1412,67 @@ impl Render for PlayCast {
             .text_color(theme.text)
             .font_family(theme.font.clone())
             .text_sm()
-            .child(left)
-            .child(center)
-            .child(right)
+            .flex_col()
+            .child(panes)
+            .child(self.status_bar(&theme, cx))
     }
+}
+
+impl PlayCast {
+    /// The bar along the window's bottom: at its start the button that
+    /// shows and hides the left column, and at its end the log's and the
+    /// right column's. Each is lit while its panel shows.
+    fn status_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let button = |pane: Pane| {
+            let (id, icon, said) = match pane {
+                Pane::Left => ("show-left", "panel-left", "the left column"),
+                Pane::Log => ("show-log", "panel-bottom", "the log"),
+                Pane::Right => ("show-right", "panel-right", "the right column"),
+            };
+            let shown = self.layout.shows(pane);
+            let does = if shown { "Hide" } else { "Show" };
+            Button::icon(id, icon)
+                .small()
+                .selected(shown)
+                .tooltip(format!("{does} {said}"))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle(pane, cx)))
+        };
+        div()
+            .debug_selector(|| "status-bar".into())
+            .h(STATUS_BAR)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(button(Pane::Left))
+            .child(div().flex_1())
+            .child(button(Pane::Log))
+            .child(button(Pane::Right))
+    }
+}
+
+/// A column beside the video, `shown` of it slid into view: the rest is
+/// out past the window's edge on its side, which cuts it.
+fn slid(pane: Pane, shown: f32, column: gpui::Stateful<Div>) -> Div {
+    let (id, width) = match pane {
+        Pane::Left => ("left-panel", LEFT_WIDTH),
+        _ => ("right-panel", RIGHT_WIDTH),
+    };
+    let column = column.absolute().top_0();
+    let column = match pane {
+        Pane::Left => column.right_0(),
+        _ => column.left_0(),
+    };
+    div()
+        .debug_selector(move || id.into())
+        .relative()
+        .w(width * shown)
+        .h_full()
+        .flex_none()
+        .child(column)
 }
 
 /// A column beside the video, `width` wide, its groups one under another,

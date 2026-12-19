@@ -62,12 +62,34 @@ fn a_layout_is_kept_and_read_back() {
     let layout = Layout {
         folded: ["Identity".to_owned(), "Paired senders".to_owned()].into(),
         log: false,
+        left: false,
+        right: true,
     };
     layout.write(&folder).unwrap();
     assert_eq!(Layout::read(&folder), layout);
 }
 
-/// Not kept, or broken, every group is open and the log shows.
+/// A panel shown or hidden says so, and whether that changed it; the
+/// others are as they were.
+#[test]
+fn a_panel_is_shown_or_hidden() {
+    for pane in Pane::ALL {
+        let mut layout = Layout::default();
+        assert!(layout.shows(pane), "{pane:?}");
+        assert!(!layout.show(pane, true), "already shown");
+        assert!(layout.show(pane, false));
+        assert!(!layout.shows(pane), "{pane:?}");
+        assert!(!layout.show(pane, false), "already hidden");
+        let others = Pane::ALL.into_iter().filter(|&other| other != pane);
+        for other in others {
+            assert!(layout.shows(other), "{other:?} with {pane:?} hidden");
+        }
+        assert!(layout.show(pane, true));
+        assert_eq!(layout, Layout::default());
+    }
+}
+
+/// Not kept, or broken, every group is open and every panel shows.
 #[test]
 fn a_layout_not_kept_or_broken_is_all_open() {
     let scratch = Scratch::new();
@@ -75,6 +97,8 @@ fn a_layout_not_kept_or_broken_is_all_open() {
     let open = Layout {
         folded: BTreeSet::new(),
         log: true,
+        left: true,
+        right: true,
     };
     assert_eq!(Layout::read(&folder), open);
     fs::create_dir_all(&scratch.0).unwrap();

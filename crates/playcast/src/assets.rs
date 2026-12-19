@@ -1,6 +1,6 @@
-//! The icons of Plays' that PlayCast's window draws, compiled in: the
-//! chevrons of the device's dropdown, and those of the groups' and the
-//! log's headings.
+//! The icons PlayCast's window draws, compiled in: Plays' chevrons, of the
+//! device's dropdown and of the groups' and the log's headings; and its
+//! own, of the panels the status bar's buttons show and hide.
 
 use std::borrow::Cow;
 
@@ -24,6 +24,18 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/chevron-up.svg",
         include_bytes!("../../../assets/icons/chevron-up.svg"),
+    ),
+    (
+        "icons/panel-left.svg",
+        include_bytes!("../assets/icons/panel-left.svg"),
+    ),
+    (
+        "icons/panel-bottom.svg",
+        include_bytes!("../assets/icons/panel-bottom.svg"),
+    ),
+    (
+        "icons/panel-right.svg",
+        include_bytes!("../assets/icons/panel-right.svg"),
     ),
 ];
 

@@ -1,11 +1,13 @@
 use super::*;
 
-/// The chevrons are there, as the window draws them; a path of no icon
-/// is none.
+/// The chevrons and the panels are there, as the window draws them; a
+/// path of no icon is none.
 #[test]
-fn the_chevrons_are_there() {
-    let chevrons = Assets.load("icons/chevron-up-down.svg").unwrap().unwrap();
-    assert!(chevrons.starts_with(b"<svg"), "an SVG");
+fn the_chevrons_and_panels_are_there() {
+    for path in ["icons/chevron-up-down.svg", "icons/panel-left.svg"] {
+        let icon = Assets.load(path).unwrap().unwrap();
+        assert!(icon.starts_with(b"<svg"), "{path} an SVG");
+    }
     assert!(Assets.load("icons/none.svg").unwrap().is_none());
     assert_eq!(
         Assets.list("icons/").unwrap(),
@@ -14,6 +16,9 @@ fn the_chevrons_are_there() {
             "icons/chevron-down.svg",
             "icons/chevron-right.svg",
             "icons/chevron-up.svg",
+            "icons/panel-left.svg",
+            "icons/panel-bottom.svg",
+            "icons/panel-right.svg",
         ]
         .map(SharedString::from)
     );

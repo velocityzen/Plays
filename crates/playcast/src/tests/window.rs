@@ -970,11 +970,11 @@ fn the_video_fits_in_its_column(cx: &mut TestAppContext) {
     let video = cx.debug_bounds("video").unwrap();
     assert_eq!(video.left(), LEFT_WIDTH, "{video:?}");
     assert_eq!(video.right(), px(1100.) - RIGHT_WIDTH, "{video:?}");
-    // Over the log.
+    // Over the log and the status bar.
     assert_eq!(video.top(), px(0.), "{video:?}");
     assert_eq!(
         video.bottom(),
-        px(720.) - LOG_HEADING - LOG_HEIGHT,
+        px(720.) - STATUS_BAR - LOG_HEADING - LOG_HEIGHT,
         "{video:?}"
     );
     let right = cx.debug_bounds("right-column").unwrap();
@@ -1047,6 +1047,9 @@ fn every_icon_it_draws_is_one_it_has(cx: &mut TestAppContext) {
         "icons/chevron-right.svg",
         "icons/chevron-up.svg",
         "icons/chevron-up-down.svg",
+        "icons/panel-bottom.svg",
+        "icons/panel-left.svg",
+        "icons/panel-right.svg",
     ];
     assert_eq!(drawn, expected.map(SharedString::from).into());
     for path in drawn {
@@ -1093,25 +1096,194 @@ fn the_log_s_heading_lights_under_the_mouse(cx: &mut TestAppContext) {
     assert_eq!(looks(cx), (dim, dim, false));
 }
 
-/// It opens laid out as it was kept: the groups folded stay so, and the
-/// log stays out of view.
+/// It opens laid out as it was kept: the panels hidden stay out of view,
+/// and the groups folded stay so, there once their column shows.
 #[gpui::test]
 fn it_opens_laid_out_as_kept(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let kept = Layout {
         folded: ["Identity".to_owned(), "Fetched".to_owned()].into(),
         log: false,
+        left: true,
+        right: false,
     };
     kept.write(&scratch.folder()).unwrap();
     let window = open(&scratch, cx);
     let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    assert!(shows(cx, "log-toggle"));
+    assert!(!shows(cx, "log-body"));
+    assert!(shows(cx, "left-column"));
+    assert!(!shows(cx, "right-column"));
+    assert!(!shows(cx, "fold-Session"), "its groups with it");
+    click(cx, "show-right");
     for title in GROUPS {
         let rows = tag(format!("fold-{title}-rows"));
         let folded = kept.folded.contains(title);
         assert_eq!(shows(cx, rows), !folded, "{title}");
     }
-    assert!(shows(cx, "log-toggle"));
+}
+
+/// Hidden, a column leaves the video its room.
+fn laid_out(cx: &mut VisualTestContext) -> (bool, bool, Bounds<Pixels>) {
+    (
+        shows(cx, "left-column"),
+        shows(cx, "right-column"),
+        find(cx, "center-column"),
+    )
+}
+
+/// The status bar's buttons slide each panel out of view and back, and
+/// it's kept: the left column's at its start, the log's and the right
+/// column's at its end. The log's does what its heading does.
+#[gpui::test]
+fn the_status_bar_s_buttons_slide_each_panel_out_and_back(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    let bar = find(cx, "status-bar");
+    assert_eq!(bar.bottom(), px(720.));
+    assert_eq!(bar.size.height, STATUS_BAR);
+    assert!(find(cx, "show-left").center().x < find(cx, "center-column").left());
+    let ends = [find(cx, "show-log"), find(cx, "show-right")];
+    assert!(ends[0].right() <= ends[1].left());
+    assert!(ends[1].right() > find(cx, "center-column").right());
+    for button in ["show-left", "show-log", "show-right"] {
+        assert!(bar.contains(&find(cx, button).center()), "{button}");
+    }
+    let (left, right, video) = laid_out(cx);
+    assert!(left && right);
+    assert_eq!(video.left(), LEFT_WIDTH);
+    assert_eq!(video.size.width, px(1100.) - LEFT_WIDTH - RIGHT_WIDTH);
+    assert_eq!(video.bottom(), px(720.) - STATUS_BAR);
+
+    click(cx, "show-left");
+    let (left, right, video) = laid_out(cx);
+    assert!(!left && right);
+    assert_eq!(video.left(), px(0.));
+    assert_eq!(video.size.width, px(1100.) - RIGHT_WIDTH);
+    let kept = Layout::read(&scratch.folder());
+    assert!(!kept.left && kept.right && kept.log);
+
+    click(cx, "show-right");
+    let (_, right, video) = laid_out(cx);
+    assert!(!right);
+    assert_eq!(video.size.width, px(1100.));
+    assert!(!Layout::read(&scratch.folder()).right);
+
+    click(cx, "show-log");
     assert!(!shows(cx, "log-body"));
+    assert!(!Layout::read(&scratch.folder()).log);
+    click(cx, "log-toggle");
+    assert!(shows(cx, "log-body"), "as its heading does");
+
+    click(cx, "show-left");
+    click(cx, "show-right");
+    let (left, right, video) = laid_out(cx);
+    assert!(left && right);
+    assert_eq!(video.size.width, px(1100.) - LEFT_WIDTH - RIGHT_WIDTH);
+    assert_eq!(Layout::read(&scratch.folder()), Layout::default());
+}
+
+/// A column slides by the UI's fades, out past the window's edge on its
+/// side: part of the way partway, and gone once they're done.
+/// The window asks for a frame at a time as they slide, and none after.
+#[gpui::test]
+fn the_columns_slide_as_the_ui_fades(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    fade_over(cx, Duration::from_secs(1));
+    click(cx, "show-left");
+    click(cx, "show-right");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    for (side, width) in [("left", LEFT_WIDTH), ("right", RIGHT_WIDTH)] {
+        let slid = find(cx, format!("{side}-panel").leak());
+        assert!(
+            slid.size.width > px(0.) && slid.size.width < width,
+            "{side}: {slid:?}"
+        );
+        // Out past its edge, the column as wide as it is.
+        let column = find(cx, format!("{side}-column").leak());
+        assert_eq!(column.size.width, width, "{side}");
+        match side {
+            "left" => assert_eq!(column.right(), slid.right()),
+            _ => assert_eq!(column.left(), slid.left()),
+        }
+    }
+    let video = find(cx, "center-column");
+    assert_eq!(video.left(), find(cx, "left-panel").right());
+    assert!(next_frame(cx), "a frame at a time");
+
+    cx.executor().advance_clock(Duration::from_millis(600));
+    assert!(!shows(cx, "left-panel"));
+    assert!(!shows(cx, "right-panel"));
+    assert_eq!(find(cx, "center-column").size.width, px(1100.));
+    next_frame(cx);
+    draw(cx);
+    assert!(!next_frame(cx), "none once they're done");
+}
+
+/// The frame the window asked for, as it draws it: whether it asked.
+fn next_frame(cx: &mut VisualTestContext) -> bool {
+    let asked = cx.update(|window, cx| window.run_next_frame(cx));
+    cx.run_until_parked();
+    asked
+}
+
+/// A panel's button shows its icon in the accent color while the panel
+/// shows, and says what a click does.
+#[gpui::test]
+fn a_panel_s_button_is_lit_while_it_shows(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let accent = cx.update(|window, cx| Theme::get(window, cx).accent);
+    let lit = |cx: &mut VisualTestContext, icon: &str| {
+        let path = format!("icons/{icon}.svg");
+        let (_, _, color) = icons(cx)
+            .into_iter()
+            .find(|(drawn, _, _)| *drawn == path)
+            .expect("its icon");
+        color == accent
+    };
+    let panels = ["panel-left", "panel-bottom", "panel-right"];
+    for (button, icon) in ["show-left", "show-log", "show-right"]
+        .into_iter()
+        .zip(panels)
+    {
+        assert!(lit(cx, icon), "{icon}");
+        click(cx, button);
+        assert!(!lit(cx, icon), "{icon} hidden");
+        let others = panels.into_iter().filter(|&other| other != icon);
+        for other in others {
+            assert!(lit(cx, other), "{other} with {icon} hidden");
+        }
+        click(cx, button);
+    }
+
+    assert_eq!(said(cx, "show-left"), ["Hide the left column"]);
+    assert_eq!(said(cx, "show-log"), ["Hide the log"]);
+    click(cx, "show-right");
+    assert_eq!(said(cx, "show-right"), ["Show the right column"]);
+}
+
+/// What the tooltip of the button tagged `button` says, once the mouse
+/// comes to rest on it from the video.
+fn said(cx: &mut VisualTestContext, button: &'static str) -> Vec<String> {
+    let away = find(cx, "center-column").center();
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    cx.run_until_parked();
+    hover(cx, button);
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    cx.run_until_parked();
+    let tooltip = find(cx, "tooltip");
+    painted(cx)
+        .into_iter()
+        .filter(|(_, at)| tooltip.contains(&at.center()))
+        .map(|(text, _)| text.to_string())
+        .collect()
 }
 
 /// A line logged at `ms` milliseconds, at `level`, saying `text`.
@@ -1220,10 +1392,14 @@ fn the_log_slides_out_of_view_and_back(cx: &mut TestAppContext) {
     click(cx, "log-toggle");
     assert!(!shows(cx, "log-body"));
     let video = find(cx, "video");
-    assert_eq!(video.bottom(), px(720.) - LOG_HEADING, "{video:?}");
-    // Its heading stays, at the window's bottom.
+    assert_eq!(
+        video.bottom(),
+        px(720.) - STATUS_BAR - LOG_HEADING,
+        "{video:?}"
+    );
+    // Its heading stays, over the status bar at the window's bottom.
     let heading = find(cx, "log-toggle");
-    let middle = px(720.) - LOG_HEADING / 2.;
+    let middle = px(720.) - STATUS_BAR - LOG_HEADING / 2.;
     assert!((heading.center().y - middle).abs() <= px(1.), "{heading:?}");
     assert!(!Layout::read(&scratch.folder()).log);
 
@@ -1238,7 +1414,7 @@ fn the_log_slides_out_of_view_and_back(cx: &mut TestAppContext) {
     assert!(painted_text(cx, "while hidden"));
     assert_eq!(
         find(cx, "video").bottom(),
-        px(720.) - LOG_HEADING - LOG_HEIGHT
+        px(720.) - STATUS_BAR - LOG_HEADING - LOG_HEIGHT
     );
     assert!(Layout::read(&scratch.folder()).log);
 }

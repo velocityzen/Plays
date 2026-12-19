@@ -88,6 +88,9 @@ impl Settings {
 pub struct Layout {
     pub folded: BTreeSet<String>,
     pub log: bool,
+    /// Whether the columns beside the video show.
+    pub left: bool,
+    pub right: bool,
 }
 
 impl Default for Layout {
@@ -95,13 +98,47 @@ impl Default for Layout {
         Self {
             folded: BTreeSet::new(),
             log: true,
+            left: true,
+            right: true,
         }
     }
 }
 
+/// A panel of the window's, which can be hidden: a column beside the
+/// video, or the log under it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pane {
+    Left,
+    Log,
+    Right,
+}
+
+impl Pane {
+    pub const ALL: [Self; 3] = [Self::Left, Self::Log, Self::Right];
+}
+
 impl Layout {
-    /// As kept in `folder`; every group open and the log shown where none
-    /// is, or it can't be read.
+    /// Whether `pane` shows.
+    pub fn shows(&self, pane: Pane) -> bool {
+        match pane {
+            Pane::Left => self.left,
+            Pane::Log => self.log,
+            Pane::Right => self.right,
+        }
+    }
+
+    /// Show `pane`, or hide it; whether that changed it.
+    pub fn show(&mut self, pane: Pane, shown: bool) -> bool {
+        let at = match pane {
+            Pane::Left => &mut self.left,
+            Pane::Log => &mut self.log,
+            Pane::Right => &mut self.right,
+        };
+        std::mem::replace(at, shown) != shown
+    }
+
+    /// As kept in `folder`; every group open and every panel shown where
+    /// none is, or it can't be read.
     pub fn read(folder: &Folder) -> Self {
         read(folder, LAYOUT).unwrap_or_default()
     }
