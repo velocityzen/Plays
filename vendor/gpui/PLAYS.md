@@ -971,13 +971,14 @@ warns about otherwise.
 
 `src/platform/linux/platform.rs`, `wayland/clipboard.rs` and
 `wayland/client.rs`: a read of the clipboard or of files dropped gives up
-once nothing has come for 2 seconds (`READ_FD_WAIT`), as X11's clipboard
-does after 4, where an owner that never answered hung the app. A clipboard
-read that gives up goes on on the event loop (`LateRead`), and its offer
-isn't asked again till it ends, so what the owner sends late is what the
-next read gets; a new selection drops it. An offer whose read failed isn't
-read again. `read_fd` reads through its own descriptor, which a `File`
-made from its number closed a second time.
+once nothing has come for 2 seconds (`READ_FD_WAIT`, in
+`platform/fd_read.rs`), as X11's clipboard does after 4, where an owner
+that never answered hung the app. A clipboard read that gives up goes on
+on the event loop (`LateRead`), and its offer isn't asked again till it
+ends, so what the owner sends late is what the next read gets; a new
+selection drops it. An offer whose read failed isn't read again. `read_fd`
+reads through its own descriptor, which a `File` made from its number
+closed a second time.
 
 `src/platform/mac/metal_atlas.rs`: removing an image's tile takes its key
 out of the atlas whether its texture goes or not, as Blade's does. Its key
