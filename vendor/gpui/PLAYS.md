@@ -100,9 +100,10 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
 - The layer asks for EDR (`wantsExtendedDynamicRangeContent`) only while HDR
   surfaces are on screen, and for 120 frames after, since EDR costs power.
 
-Superellipse corners (`src/styled.rs`, `src/style.rs`, `src/window.rs`,
-`src/scene.rs`, `src/elements/img.rs`, and the quad and image shaders in
-`shaders.metal` and `shaders.wgsl`):
+Superellipse corners (`src/window/superellipse.rs`, hooked into
+`src/styled.rs`, `src/style.rs`, `src/window.rs`, `src/scene.rs` and
+`src/elements/img.rs`; the quad and image shaders in `shaders.metal` and
+`shaders.wgsl`):
 
 - `.superellipse(radius)` rounds corners like `.rounded(radius)`, but as
   superellipses (squircles): the curve starts with no curvature and spreads
