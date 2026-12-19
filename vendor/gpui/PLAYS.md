@@ -767,15 +767,16 @@ style.
 
 `src/platform.rs`, `src/window.rs`, and the X11, Wayland and test
 platforms: on X11 a display is a RandR monitor rather than an X screen,
-which spans every monitor. Its id is the atom of the monitor's name, its
-bounds are where it is on the screen (as windows' are), and a window's
-display is the monitor with its middle; the screen as a whole is a display
-only where RandR lists no monitors. A window asked to open on a monitor
-opens on the main screen. `PlatformDisplay::name` gives a display's name:
-on X11 the product name in the EDID of the monitor's first output, or else
-the monitor's own (its connector's), with the connector added where two
-have the same name; on Wayland the output's description, with its
-connector's name unless it has it; `None` elsewhere.
+which spans every monitor (`X11Display::all`, in
+`src/platform/linux/x11/display/monitors.rs`). Its id is the atom of the
+monitor's name, its bounds are where it is on the screen (as windows'
+are), and a window's display is the monitor with its middle; the screen as
+a whole is a display only where RandR lists no monitors. A window asked to
+open on a monitor opens on the main screen. `PlatformDisplay::name` gives
+a display's name: on X11 the product name in the EDID of the monitor's
+first output, or else the monitor's own (its connector's), with the
+connector added where two have the same name; on Wayland the output's
+description, with its connector's name unless it has it; `None` elsewhere.
 `Window::fullscreen_on(display)` goes full screen on a display: X11 moves
 the window there first, its middle to the monitor's, as window managers
 put a window full screen on the monitor it is on; Wayland passes the
