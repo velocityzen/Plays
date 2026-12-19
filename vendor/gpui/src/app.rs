@@ -50,11 +50,13 @@ use crate::{
 
 mod async_context;
 mod context;
+// Plays: see `App::on_displays_change`.
+mod displays;
 // Plays: see `App::active_drag_value`.
 mod drag_value;
+mod entity_map;
 // Plays: see `App::is_menu_action_enabled`.
 mod menus;
-mod entity_map;
 #[cfg(any(test, feature = "test-support"))]
 mod test_context;
 
@@ -707,18 +709,7 @@ impl App {
 
         // Plays: the displays changed: one connected, disconnected, moved
         // or resized.
-        platform.on_displays_change(Box::new({
-            let app = Rc::downgrade(&app);
-            move || {
-                if let Some(app) = app.upgrade() {
-                    app.borrow_mut().update(|cx| {
-                        cx.displays_observers
-                            .clone()
-                            .retain(&(), move |callback| (callback)(cx));
-                    });
-                }
-            }
-        }));
+        displays::hear_displays_change(platform.as_ref(), &app);
 
         platform.on_quit(Box::new({
             let cx = app.clone();
@@ -772,23 +763,6 @@ impl App {
         F: 'static + FnMut(&mut App),
     {
         let (subscription, activate) = self.keyboard_layout_observers.insert(
-            (),
-            Box::new(move |cx| {
-                callback(cx);
-                true
-            }),
-        );
-        activate();
-        subscription
-    }
-
-    /// Plays: invokes a handler when the displays change: one is connected
-    /// or disconnected, or moves or changes size, as the system says.
-    pub fn on_displays_change<F>(&self, mut callback: F) -> Subscription
-    where
-        F: 'static + FnMut(&mut App),
-    {
-        let (subscription, activate) = self.displays_observers.insert(
             (),
             Box::new(move |cx| {
                 callback(cx);
