@@ -871,10 +871,11 @@ window's look is light till a test changes it
 (`VisualTestContext::simulate_appearance`), and the window is told, as a
 system tells it; it was always light, and told nothing.
 
-`src/platform/mac/metal_renderer.rs` and `src/platform/mac/window.rs`: the
-renderer asks the layer for drawables on a thread of its own, and a frame
-waits for one at most 50 ms. With every drawable holding a frame the
-screen hasn't taken, `nextDrawable` blocks until it takes one: up to a
+`src/platform/mac/metal_renderer/drawables.rs`, hooked into
+`metal_renderer.rs`, and `src/platform/mac/window.rs`: the renderer asks
+the layer for drawables on a thread of its own, and a frame waits for
+one at most 50 ms. With every drawable holding a frame the screen
+hasn't taken, `nextDrawable` blocks until it takes one: up to a
 second for a window just gone under another, before macOS says it is
 covered and gpui stops drawing it, as Plays' window does when it pauses
 and floats only while playing. A frame with no drawable in time is left
