@@ -57,7 +57,8 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
   into an RGBA16Float texture of the picture's light kept by the frame's
   id while it's drawn (`develop_mosaics`), and the texture of a frame no
   longer drawn is used for the next. `surface_raw_fragment` samples it
-  and tone maps like `surface_hdr_fragment`.
+  and tone maps like `surface_hdr_fragment`. The Metal renderer's side of
+  it is in `src/platform/mac/metal_renderer/raw.rs`.
   `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on
   a screen of a given EDR headroom, frame after frame, reads the pixels
   back and says how many mosaics it developed;

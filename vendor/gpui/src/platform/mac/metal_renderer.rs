@@ -1,3 +1,5 @@
+// Plays: ProRes RAW, see `raw.rs`.
+mod raw;
 // Plays: see `Visualizer`.
 mod visualizer;
 
@@ -34,7 +36,7 @@ use core_video::{
     pixel_buffer::{
         CVPixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
         kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
-        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_OneComponent16,
+        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
     },
 };
 use foreign_types::{ForeignType, ForeignTypeRef};
@@ -79,10 +81,6 @@ const EDR_LINGER_FRAMES: u32 = 120;
 /// Plays: the pixel buffer attachment (`CFData`) that holds a Dolby Vision
 /// frame's reshaping, as `DoviParams` in shaders.metal. Plays sets it.
 const DOLBY_VISION_ATTACHMENT: &str = "PlaysDolbyVision";
-/// Plays: the pixel buffer attachment (`CFData`) that makes a 16-bit
-/// one-plane buffer ProRes RAW's mosaic, with how to develop it, as
-/// `RawParams` in shaders.metal. Plays sets it.
-const RAW_ATTACHMENT: &str = "PlaysRaw";
 /// Plays: the pixel buffer attachment (`CFNumber`) with the brightest an HDR
 /// surface's video gets, in nits, which tone mapping reaches the headroom
 /// at; unknown without it. Plays sets it.
@@ -167,7 +165,7 @@ pub(crate) struct MetalRenderer {
     /// Plays: develops ProRes RAW's mosaics, once a frame.
     raw_develop_pipeline_state: metal::ComputePipelineState,
     /// Plays: the ProRes RAW frames last drawn, developed.
-    developed: Vec<Developed>,
+    developed: Vec<raw::Developed>,
     /// Plays: how many mosaics it has developed, for tests.
     mosaics_developed: usize,
     /// Plays: halves what's under backdrops, a level at a time.
@@ -438,13 +436,7 @@ impl MetalRenderer {
             "surface_raw_fragment",
             DRAWABLE_FORMAT,
         );
-        let raw_develop_pipeline_state = device
-            .new_compute_pipeline_state_with_function(
-                &library
-                    .get_function("raw_develop", None)
-                    .expect("error locating raw_develop"),
-            )
-            .expect("could not create raw_develop's pipeline state");
+        let raw_develop_pipeline_state = raw::develop_pipeline_state(&device, &library);
 
         let backdrop_pass_pipeline_state = build_backdrop_pass_pipeline_state(&device, &library);
         let backdrops_pipeline_state = build_pipeline_state(
@@ -1661,91 +1653,6 @@ impl MetalRenderer {
         true
     }
 
-    /// Plays: develop the ProRes RAW frames `scene` draws that aren't yet,
-    /// each into a texture, in a command buffer of their own ahead of the
-    /// frame's, and forget those it doesn't, their textures used again.
-    fn develop_mosaics(&mut self, scene: &Scene) {
-        for developed in &mut self.developed {
-            developed.drawn = false;
-        }
-        let mut developing: Vec<(u64, (u32, u32), CFData, &CVPixelBuffer)> = Vec::new();
-        // Plays: a video a layer of its own draws is drawn here only under
-        // backdrops.
-        let backdrops = !scene.backdrops.is_empty();
-        for surface in &scene.surfaces {
-            if self.layered(surface) && !backdrops {
-                continue;
-            }
-            let Some(raw) = raw_params(&surface.image_buffer) else {
-                continue;
-            };
-            let (id, size) = crate::yuv_frame::raw_frame(raw.bytes());
-            if let Some(developed) = self.developed.iter_mut().find(|d| d.id == id) {
-                developed.drawn = true;
-            } else if size.0 > 0 && size.1 > 0 && !developing.iter().any(|(other, ..)| *other == id)
-            {
-                developing.push((id, size, raw, &surface.image_buffer));
-            }
-        }
-        if !developing.is_empty() {
-            let command_buffer = self.command_queue.new_command_buffer();
-            let encoder = command_buffer.new_compute_command_encoder();
-            encoder.set_compute_pipeline_state(&self.raw_develop_pipeline_state);
-            let mut mosaics = Vec::new();
-            for (id, size, raw, buffer) in developing {
-                // The texture of a frame no longer drawn, or a new one.
-                let index = match (self.developed.iter())
-                    .position(|developed| !developed.drawn && developed.size == size)
-                {
-                    Some(index) => index,
-                    None => {
-                        let texture = developed_texture(&self.device, size);
-                        self.developed.push(Developed {
-                            id,
-                            size,
-                            texture,
-                            drawn: true,
-                        });
-                        self.developed.len() - 1
-                    }
-                };
-                let developed = &mut self.developed[index];
-                developed.id = id;
-                developed.drawn = true;
-                let mosaic = self
-                    .core_video_texture_cache
-                    .create_texture_from_image(
-                        buffer.as_concrete_TypeRef(),
-                        None,
-                        MTLPixelFormat::R16Unorm,
-                        buffer.get_width(),
-                        buffer.get_height(),
-                        0,
-                    )
-                    .unwrap();
-                encoder.set_texture(0, unsafe {
-                    let texture = CVMetalTextureGetTexture(mosaic.as_concrete_TypeRef());
-                    Some(metal::TextureRef::from_ptr(texture as *mut _))
-                });
-                encoder.set_texture(1, Some(&developed.texture));
-                let bytes = raw.bytes();
-                encoder.set_bytes(0, bytes.len() as u64, bytes.as_ptr() as *const _);
-                let each = metal::MTLSize::new(16, 16, 1);
-                let groups = metal::MTLSize::new(
-                    u64::from(size.0.div_ceil(16)),
-                    u64::from(size.1.div_ceil(16)),
-                    1,
-                );
-                encoder.dispatch_thread_groups(groups, each);
-                mosaics.push(mosaic);
-                self.mosaics_developed += 1;
-            }
-            encoder.end_encoding();
-            command_buffer.commit();
-        }
-        self.developed.retain(|developed| developed.drawn);
-    }
-
     fn draw_surfaces(
         &mut self,
         surfaces: &[PaintSurface],
@@ -1773,15 +1680,12 @@ impl MetalRenderer {
 
             // Plays: 10-bit surfaces are HDR video (see PLAYS.md), as is
             // ProRes RAW's mosaic, drawn as `develop_mosaics` developed it.
-            let raw = raw_params(&surface.image_buffer);
+            let raw = raw::params(&surface.image_buffer);
             let developed = match &raw {
-                Some(raw) => {
-                    let (id, _) = crate::yuv_frame::raw_frame(raw.bytes());
-                    match self.developed.iter().find(|developed| developed.id == id) {
-                        Some(developed) => Some(developed.texture.clone()),
-                        None => continue,
-                    }
-                }
+                Some(raw) => match self.developed_picture(raw) {
+                    Some(picture) => Some(picture),
+                    None => continue,
+                },
                 None => None,
             };
             let hdr = is_hdr(&surface.image_buffer);
@@ -3000,28 +2904,6 @@ impl ShapePipelineStates {
     }
 }
 
-/// Plays: a ProRes RAW frame, developed into a texture of its picture's
-/// linear light, relative to SDR white.
-struct Developed {
-    /// The frame's, as its parameters say.
-    id: u64,
-    size: (u32, u32),
-    texture: metal::Texture,
-    /// Whether the frame being drawn draws it.
-    drawn: bool,
-}
-
-/// Plays: a texture for a ProRes RAW picture of `size` to develop into.
-fn developed_texture(device: &metal::Device, size: (u32, u32)) -> metal::Texture {
-    let descriptor = metal::TextureDescriptor::new();
-    descriptor.set_width(u64::from(size.0));
-    descriptor.set_height(u64::from(size.1));
-    descriptor.set_pixel_format(MTLPixelFormat::RGBA16Float);
-    descriptor.set_storage_mode(metal::MTLStorageMode::Private);
-    descriptor.set_usage(metal::MTLTextureUsage::ShaderRead | metal::MTLTextureUsage::ShaderWrite);
-    device.new_texture(&descriptor)
-}
-
 #[repr(C)]
 enum SurfaceInputIndex {
     Vertices = 0,
@@ -3042,18 +2924,7 @@ pub(crate) fn is_hdr(buffer: &CVPixelBuffer) -> bool {
     let format = buffer.get_pixel_format();
     format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
         || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
-        || raw_params(buffer).is_some()
-}
-
-/// Plays: how to develop a surface that's ProRes RAW's mosaic, which
-/// `raw_develop` takes as it is: one plane of 16-bit samples, and
-/// parameters of `RawParams`' size, the things that can be checked here.
-fn raw_params(buffer: &CVPixelBuffer) -> Option<CFData> {
-    if buffer.get_pixel_format() != kCVPixelFormatType_OneComponent16 || buffer.is_planar() {
-        return None;
-    }
-    attached_data(buffer, RAW_ATTACHMENT)
-        .filter(|data| data.len() == crate::RAW_PARAMS_SIZE as isize)
+        || raw::params(buffer).is_some()
 }
 
 /// Plays: a Dolby Vision surface's reshaping, which `surface_dovi_fragment`
