@@ -852,10 +852,11 @@ window with the mouse while its button is down, as its title bar does
 (`performWindowDragWithEvent` with the event being handled, once it is
 done); the test window has nowhere to move, where it panicked, and
 counts the moves asked of it (`VisualTestContext::moves`).
-`Window::is_moving` says that a window follows the mouse in this way. A
-press, a release, or a move with the left button up ends it. The system
-can keep the release, so a press or a move with the button up is taken
-as a release there first. `Window::press_moved_window` says that the last
+`Window::is_moving` says that a window follows the mouse in this way
+(`src/window/moving.rs`, hooked into `src/window.rs`). A press, a
+release, or a move with the left button up ends it. The system can keep
+the release, so a press or a move with the button up is taken as a
+release there first. `Window::press_moved_window` says that the last
 press moved the window, and that press is not a click (`div.rs`). On
 macOS, gpui stops its made-up drag events (`synthetic_drag`) once the
 window moves. With `WindowOptions::moved_by_title_bar` off, the view

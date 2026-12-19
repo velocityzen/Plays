@@ -66,6 +66,8 @@ mod clip_shape;
 mod content_transform;
 // Plays: see `Window::paint_hole`.
 mod hole;
+// Plays: see `Window::is_moving`.
+mod moving;
 // Plays: see `Window::painted_text`.
 #[cfg(any(test, feature = "test-support"))]
 mod painted_text;
@@ -1903,26 +1905,9 @@ impl Window {
     ///
     /// Events may not be received during a move operation.
     pub fn start_window_move(&mut self) {
-        self.moving = true;
-        self.press_moved_window = true;
-        self.refresh();
+        // Plays: see `is_moving`.
+        self.start_moving();
         self.platform_window.start_window_move()
-    }
-
-    /// Plays: whether the window follows the mouse, as `start_window_move`
-    /// asked, till its left button is up. The system may keep the release
-    /// to itself, so a press, or the mouse moving with the button up, ends
-    /// it too, as if let go there. What the mouse seems to be over
-    /// meanwhile, it isn't over: the system has the mouse.
-    pub fn is_moving(&self) -> bool {
-        self.moving
-    }
-
-    /// Plays: whether the mouse's last press moved the window
-    /// (`start_window_move`), till it's pressed again. Its release is no
-    /// click.
-    pub fn press_moved_window(&self) -> bool {
-        self.press_moved_window
     }
 
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
@@ -3720,42 +3705,8 @@ impl Window {
     /// Dispatch a mouse or keyboard event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-        // Plays: a move is over once the left button is up, or pressed
-        // again, and drawn again for what the mouse is over then. The
-        // system may keep the release to itself: the mouse moving with the
-        // button up, or pressed again, says it was let go, and the window
-        // hears of that first.
-        if self.moving {
-            let kept = match &event {
-                PlatformInput::MouseMove(mouse_move)
-                    if mouse_move.pressed_button != Some(MouseButton::Left) =>
-                {
-                    Some((mouse_move.position, mouse_move.modifiers))
-                }
-                PlatformInput::MouseDown(mouse_down) => {
-                    Some((mouse_down.position, mouse_down.modifiers))
-                }
-                _ => None,
-            };
-            if kept.is_some() || matches!(event, PlatformInput::MouseUp(_)) {
-                self.moving = false;
-                self.refresh();
-            }
-            if let Some((position, modifiers)) = kept {
-                self.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position,
-                        modifiers,
-                        click_count: 1,
-                    }),
-                    cx,
-                );
-            }
-        }
-        if matches!(event, PlatformInput::MouseDown(_)) {
-            self.press_moved_window = false;
-        }
+        // Plays: see `is_moving`.
+        self.end_move(&event, cx);
 
         self.last_input_timestamp.set(cx.background_executor().now());
         // Plays: presented for a second after input (`PRESENT_AFTER_INPUT`).
