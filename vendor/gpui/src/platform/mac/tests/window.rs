@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform::mac::alone::alone;
 use crate::{Bounds, Corners, point, px, size};
 
 fn region(corner_radii: Corners<Pixels>) -> BehindRegion {
@@ -78,6 +79,9 @@ fn glass() -> Option<&'static Class> {
 
 #[test]
 fn a_glass_view_is_the_systems_clear_glass() {
+    if !alone(module_path!(), "a_glass_view_is_the_systems_clear_glass") {
+        return;
+    }
     let Some(class) = glass() else { return };
     unsafe {
         let view = new_glass_view(class);
@@ -90,6 +94,12 @@ fn a_glass_view_is_the_systems_clear_glass() {
 
 #[test]
 fn views_behind_follow_their_regions_under_the_content_and_go_with_them() {
+    if !alone(
+        module_path!(),
+        "views_behind_follow_their_regions_under_the_content_and_go_with_them",
+    ) {
+        return;
+    }
     let Some(class) = glass() else { return };
     unsafe {
         let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
@@ -161,6 +171,12 @@ fn views_behind_follow_their_regions_under_the_content_and_go_with_them() {
 
 #[test]
 fn a_region_blurred_gets_a_blur_and_one_under_glass_the_systems_glass() {
+    if !alone(
+        module_path!(),
+        "a_region_blurred_gets_a_blur_and_one_under_glass_the_systems_glass",
+    ) {
+        return;
+    }
     unsafe {
         let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
         let content: id = msg_send![class!(NSView), alloc];

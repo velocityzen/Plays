@@ -10,6 +10,7 @@ use objc::declare::ClassDecl;
 use objc::runtime::{Class, Object, Sel};
 
 use super::*;
+use crate::platform::mac::alone::alone;
 
 const COMMAND: NSEventModifierFlags = NSEventModifierFlags::NSCommandKeyMask;
 
@@ -110,6 +111,12 @@ fn the_editing_keys_are_a_c_v_and_x_with_command_alone() {
 
 #[test]
 fn an_editing_key_is_done_in_the_text_view_that_has_the_keys() {
+    if !alone(
+        module_path!(),
+        "an_editing_key_is_done_in_the_text_view_that_has_the_keys",
+    ) {
+        return;
+    }
     unsafe {
         let text = recording();
         for characters in ["a", "c", "v", "x"] {
@@ -122,6 +129,9 @@ fn an_editing_key_is_done_in_the_text_view_that_has_the_keys() {
 
 #[test]
 fn any_other_key_or_view_is_left_alone() {
+    if !alone(module_path!(), "any_other_key_or_view_is_left_alone") {
+        return;
+    }
     unsafe {
         let text = recording();
         // Let go of, typed alone, or another key: the event goes on.

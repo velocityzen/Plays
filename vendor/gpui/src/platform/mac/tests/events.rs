@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform::mac::alone::alone;
 use crate::platform::mac::kTISPropertyInputSourceID;
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, TCFType};
@@ -45,34 +46,12 @@ fn us_types(code: CGKeyCode, modifiers: u32) -> String {
     }
 }
 
-/// The environment variable a test is run with in a process of its own.
-const ALONE: &str = "GPUI_TEST_ALONE";
-
-/// Whether this is the process of its own that the test `name`, in this
-/// module, runs in. If not, the test is run in one, alone, and must pass
-/// there. The text input source API aborts the process when two threads
-/// call it at once, as gpui's `test_clipboard` does as it builds a
-/// `MacPlatform`.
-fn alone(name: &str) -> bool {
-    if std::env::var_os(ALONE).is_some() {
-        return true;
-    }
-    let (_, module) = module_path!().split_once("::").unwrap();
-    let name = format!("{module}::{name}");
-    let run = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name.as_str(), "--exact", "--test-threads=1"])
-        .env(ALONE, "1")
-        .output()
-        .unwrap();
-    let output = String::from_utf8_lossy(&run.stdout);
-    assert!(run.status.success(), "{name}, alone:\n{output}");
-    assert!(output.contains("1 passed"), "{name} didn't run:\n{output}");
-    false
-}
-
 #[test]
 fn each_key_is_named_as_the_us_layout_types_it() {
-    if !alone("each_key_is_named_as_the_us_layout_types_it") {
+    if !alone(
+        module_path!(),
+        "each_key_is_named_as_the_us_layout_types_it",
+    ) {
         return;
     }
     let mut named = 0;
