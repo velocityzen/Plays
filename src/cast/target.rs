@@ -232,7 +232,8 @@ pub struct Status {
     pub state: State,
     /// Where it is in the media.
     pub position: Seconds,
-    /// When it was there, where it says; otherwise it was when asked.
+    /// When it was there, where it says; otherwise it was there as it
+    /// answered.
     pub at: Option<Instant>,
     /// How long the media is, when the device says.
     pub duration: Option<Seconds>,

@@ -36,6 +36,8 @@ pub struct Screen {
     pub gone: bool,
     /// What it plays, as the stream server is to serve it.
     pub profile: Profile,
+    /// How many times it was asked what it's doing.
+    pub asked: u32,
 }
 
 /// Each device, and its side.
@@ -67,6 +69,7 @@ impl FakeTarget {
             },
             gone: false,
             profile: Profile::default(),
+            asked: 0,
         };
         devices.push((device.clone(), Arc::new(Mutex::new(screen))));
         device
@@ -186,7 +189,8 @@ impl Session for FakeSession {
     }
 
     fn status(&mut self) -> Result<Status, Error> {
-        let screen = self.screen.lock();
+        let mut screen = self.screen.lock();
+        screen.asked += 1;
         if screen.gone {
             Err(Error::Gone)
         } else {

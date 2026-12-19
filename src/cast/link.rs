@@ -34,6 +34,11 @@ use media::text_encoding;
 /// How often the device is asked what it's doing.
 const STATUS_POLL: Duration = Duration::from_millis(500);
 
+/// How far behind where it's shown a device playing on can say it is, and
+/// be taken to be late in saying so: it says where it was as it was asked,
+/// some while before its answer came. Further behind, it fell behind.
+const LATE: Duration = Duration::from_secs(2);
+
 /// The furthest a device is taken to be in its media, or to say it lasts,
 /// in seconds: a hundred years, past a live stream's time since 1970.
 const LONGEST: f64 = 100.0 * 365.25 * 24.0 * 60.0 * 60.0;
@@ -537,12 +542,33 @@ async fn run(
         while let Ok(command) = commands.try_recv() {
             batch.push(command);
         }
-        let round = worker.serve_once(batch, now(executor));
+        let round = worker.serve_once(batch, || now(executor));
         changed();
         if round == Round::Over {
             return;
         }
     }
+}
+
+/// What a device says, `heard` at the time with it, against what it said
+/// `before`, where it was seen playing on both times: where it was shown
+/// moving on from before, if it's now behind that by no more than `LATE`,
+/// as late in saying so; else what it says now.
+fn late_or_not(before: Option<(Status, Instant)>, heard: (Status, Instant)) -> (Status, Instant) {
+    let (status, at) = heard;
+    let Some((was, was_at)) = before else {
+        return heard;
+    };
+    let shown = was.position.0 + at.saturating_duration_since(was_at).as_secs_f64();
+    let behind = shown - status.position.0;
+    if behind > 0.0 && behind <= LATE.as_secs_f64() {
+        let status = Status {
+            position: was.position,
+            ..status
+        };
+        return (status, was_at);
+    }
+    heard
 }
 
 /// The time now, by `executor`'s clock: in a test, the time the test moves
@@ -684,8 +710,9 @@ impl Worker {
     }
 
     /// A round: do `commands`, what the block asked since the last, and ask
-    /// the device what it's doing, heard `now` where it doesn't say when.
-    fn serve_once(&mut self, commands: Vec<Command>, now: Instant) -> Round {
+    /// the device what it's doing, heard as it answers, by `now`, where it
+    /// doesn't say when.
+    fn serve_once(&mut self, commands: Vec<Command>, now: impl Fn() -> Instant) -> Round {
         self.done += commands.len() as u64;
         for command in coalesce(commands) {
             if matches!(
@@ -714,6 +741,8 @@ impl Worker {
             }
             Err(over) => return self.over(over),
         };
+        // Not as the round began: an answer may take a while to come.
+        let heard = now();
         self.state = status.state;
         if status.state == State::Ended && self.looping && !self.load.live {
             self.since = None;
@@ -729,9 +758,10 @@ impl Worker {
         if status.state != State::Playing {
             self.since = None;
         }
-        let at = status.at.map_or(now, |at| self.hooks.heard_at(at, now));
+        let at = status.at.map_or(heard, |at| self.hooks.heard_at(at, heard));
         let mut shared = self.shared.lock();
-        shared.status = Some((status, at));
+        let before = shared.status.filter(|_| shared.moving && moving);
+        shared.status = Some(late_or_not(before, (status, at)));
         shared.moving = moving;
         shared.done = self.done;
         Round::Going

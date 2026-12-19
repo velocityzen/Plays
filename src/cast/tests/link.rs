@@ -101,7 +101,7 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
 
     let round = worker.serve_once(
         vec![Command::Seek(Seconds(1.0)), Command::Play],
-        Instant::now(),
+        Instant::now,
     );
     assert_eq!(round, Round::Going);
     worker.stop();
@@ -124,7 +124,7 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
             at: None,
             duration: duration.map(Seconds),
         };
-        worker.serve_once(vec![Command::Pause], Instant::now());
+        worker.serve_once(vec![Command::Pause], Instant::now);
         let (status, _) = shared.lock().status.expect("the device heard");
         (status.position.0, status.duration.map(|d| d.0))
     };
@@ -284,6 +284,32 @@ fn a_device_loading_plays_where_it_was_asked_to(cx: &mut TestAppContext) {
     cx.executor().block_test(link.stop().expect("its task"));
 }
 
+/// A device playing on that says it's a little behind where it's shown
+/// moving on is late in saying so: where it's shown doesn't go back, and
+/// moves on from there.
+#[gpui::test]
+fn a_device_late_in_saying_where_it_plays_is_not_shown_going_back(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let mut link = linked(cx, &fake, &device, &served());
+    cx.run_until_parked();
+    link.seek(Seconds(0.25));
+    cx.run_until_parked();
+    fake.screen(&device).lock().status.position = Seconds(0.5);
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 0.5);
+    // Shown at 1 s by the next poll, it says 0.75 s.
+    fake.screen(&device).lock().status.position = Seconds(0.75);
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 1.0);
+    cx.executor().advance_clock(STATUS_POLL / 2);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 1.25);
+    cx.executor().block_test(link.stop().expect("its task"));
+}
+
 /// A link says a change after each round, so a test waiting for what the
 /// device says looks again then.
 #[gpui::test]
@@ -372,9 +398,63 @@ fn when_a_device_says_it_heard_is_kept_on_the_links_time() {
     let heard = Instant::now();
     fake.screen(&device).lock().status.at = Some(heard);
     let now = heard + Duration::from_secs(3600);
-    assert_eq!(worker.serve_once(Vec::new(), now), Round::Going);
+    assert_eq!(worker.serve_once(Vec::new(), move || now), Round::Going);
     let (_, at) = shared.lock().status.expect("heard");
     assert_eq!(at, now, "on the system's time");
+}
+
+/// What a device says is heard as it answers, not as the round began:
+/// an answer that takes a while says where it was by then.
+#[test]
+fn what_a_device_says_is_heard_as_it_answers() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut worker, shared) = worker(&fake, &device);
+    let start = Instant::now();
+    // A second goes by each time it's asked.
+    let clock = || start + Duration::from_secs(u64::from(fake.screen(&device).lock().asked));
+    let asked = fake.screen(&device).lock().asked;
+    assert_eq!(worker.serve_once(Vec::new(), clock), Round::Going);
+    let (_, at) = shared.lock().status.expect("heard");
+    assert_eq!(at, start + Duration::from_secs(u64::from(asked + 1)));
+}
+
+/// Where a device playing on is taken to be, round by round: where it was
+/// shown moving on from, while it says it's behind that by no more than
+/// `LATE`, late in saying so; where it says, once it's ahead, or further
+/// behind, or not playing.
+#[test]
+fn a_device_playing_on_is_taken_to_be_late_by_no_more_than_late() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut worker, shared) = worker(&fake, &device);
+    let start = Instant::now();
+    // Where it's taken to be, and since when, once it says it's at
+    // `position` `after` seconds.
+    let mut says = |state, position: f64, after: f64| {
+        fake.screen(&device).lock().status = Status {
+            state,
+            position: Seconds(position),
+            at: None,
+            duration: Some(Seconds(3600.0)),
+        };
+        let heard = start + Duration::from_secs_f64(after);
+        worker.serve_once(Vec::new(), move || heard);
+        let (status, at) = shared.lock().status.expect("heard");
+        (status.position.0, at.duration_since(start).as_secs_f64())
+    };
+    assert_eq!(says(State::Playing, 10.0, 0.0), (10.0, 0.0));
+    // Not yet seen moving, it's where it says.
+    assert_eq!(says(State::Playing, 10.25, 0.5), (10.25, 0.5), "moving");
+    assert_eq!(says(State::Playing, 10.5, 1.0), (10.25, 0.5), "late");
+    assert_eq!(says(State::Playing, 11.75, 1.5), (11.75, 1.5), "ahead");
+    assert_eq!(
+        says(State::Playing, 10.25, 2.0),
+        (11.75, 1.5),
+        "as late as can be"
+    );
+    assert_eq!(says(State::Playing, 10.5, 2.5), (10.5, 2.5), "fell behind");
+    assert_eq!(says(State::Paused, 10.25, 3.0), (10.25, 3.0), "paused");
 }
 
 /// What the block asks between two rounds is done in one: seeks in a row
