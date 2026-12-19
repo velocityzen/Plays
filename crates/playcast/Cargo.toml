@@ -16,6 +16,8 @@ name = "PlayCast"
 path = "src/main.rs"
 
 [dependencies]
+# Which version of HLS to fetch, as dash.js picks it.
+abr = { path = "../abr" }
 # The AirPlay receiver it acts as, which tells it what senders do.
 airplay = { path = "../airplay", features = ["receiver"] }
 # Its sound, played through the default output.

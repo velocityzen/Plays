@@ -192,45 +192,10 @@ fn ranges_loaded_join_where_they_touch() {
     assert_eq!(ranges.end_from(13.0), 13.0);
 }
 
-/// Up a version once the throughput is half again its bandwidth, and only
-/// then; down to the version it keeps up with once what's ahead runs low,
-/// and only then.
-#[test]
-fn a_version_is_picked_by_the_throughput_and_what_is_ahead() {
-    let bandwidths = [1_000_000, 2_500_000, 6_000_000];
-    assert_eq!(pick(&bandwidths, 0, None, 0.0), 0, "nothing measured");
-    assert_eq!(pick(&bandwidths, 0, Some(3_749_999.0), 30.0), 0);
-    assert_eq!(pick(&bandwidths, 0, Some(3_750_000.0), 0.0), 1);
-    assert_eq!(
-        pick(&bandwidths, 0, Some(f64::INFINITY), 0.0),
-        1,
-        "a version at a time"
-    );
-    assert_eq!(
-        pick(&bandwidths, 2, Some(f64::INFINITY), 0.0),
-        2,
-        "the heaviest"
-    );
-    assert_eq!(
-        pick(&bandwidths, 2, Some(3_000_000.0), LOW),
-        2,
-        "enough ahead"
-    );
-    assert_eq!(pick(&bandwidths, 2, Some(3_000_000.0), LOW - 0.1), 1);
-    assert_eq!(
-        pick(&bandwidths, 2, Some(900_000.0), 0.0),
-        0,
-        "none it keeps up with"
-    );
-    assert_eq!(
-        pick(&bandwidths, 1, Some(2_500_000.0), 0.0),
-        1,
-        "it keeps up"
-    );
-}
-
-/// It starts with the lightest version, and settles on the heaviest the
-/// speed keeps well ahead of, keeping about 30 s ahead.
+/// It starts with the heaviest version within 1 Mbit/s, here the
+/// lightest, and settles on the heaviest within 90% of the speed. At the
+/// heaviest version, it keeps about 30 s ahead. At a lighter one, it waits
+/// with less ahead, as BOLA says, rather than fill up on it.
 #[test]
 fn the_version_it_plays_goes_by_the_speed() {
     let served = stream();
@@ -247,12 +212,18 @@ fn the_version_it_plays_goes_by_the_speed() {
             .version
             .map(|version| playback.versions[version].bandwidth);
         assert_eq!(version, Some(VERSIONS[settled].0), "{speed:?}");
-        if settled != 2 {
-            let ahead = playback.ahead(run.now);
-            assert!(
+        let ahead = playback.ahead(run.now);
+        match settled {
+            0 => assert!(
                 (AHEAD..=AHEAD + SEGMENT).contains(&ahead),
                 "{speed:?}: {ahead} s ahead"
-            );
+            ),
+            1 => assert!(
+                (abr::BOLA_FROM..AHEAD - SEGMENT).contains(&ahead),
+                "{speed:?}: {ahead} s ahead"
+            ),
+            // It keeps up, but slowly fills.
+            _ => {}
         }
         assert!(!playback.empty(run.now), "{speed:?}");
     }
@@ -260,10 +231,53 @@ fn the_version_it_plays_goes_by_the_speed() {
     assert_eq!(first, VERSIONS[2].1, "the lightest first");
 }
 
-/// Once the speed drops below what plays, what's ahead runs low, and it
-/// moves down to the version the speed keeps up with, before it runs out.
+/// It starts at the heaviest version within 1 Mbit/s, which need not be
+/// the lightest, and fetches nothing of the lightest.
 #[test]
-fn it_moves_down_when_the_speed_drops() {
+fn it_starts_at_the_heaviest_version_within_1_mbit() {
+    let served = stream();
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\n2/video.m3u8\n\
+                  #EXT-X-STREAM-INF:BANDWIDTH=900000\n1/video.m3u8\n\
+                  #EXT-X-STREAM-INF:BANDWIDTH=6000000\nvideo.m3u8\n";
+    served.answer("three.m3u8", Answer::playlist(master));
+    let mut run = Run::new(&served, "three.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
+    run.until(|_, _| !segments_fetched(&served).is_empty());
+    assert_eq!(segments_fetched(&served)[0], VERSIONS[1].1);
+    let lightest = format!("/{}", VERSIONS[2].1);
+    assert!(
+        !served
+            .asked()
+            .iter()
+            .any(|(path, _)| path.starts_with(&lightest)),
+        "{:?}",
+        served.asked()
+    );
+}
+
+/// Versions it can't pick between, as one of no bandwidth, play the first
+/// and stay.
+#[test]
+fn versions_it_cannot_pick_between_play_the_first() {
+    let served = stream();
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=0\n2/video.m3u8\n\
+                  #EXT-X-STREAM-INF:BANDWIDTH=6000000\nvideo.m3u8\n";
+    served.answer("odd.m3u8", Answer::playlist(master));
+    let mut run = Run::new(&served, "odd.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
+    run.go(60.0);
+    let playback = run.playback();
+    assert_eq!(playback.version, Some(0));
+    assert!(playback.ahead(run.now) >= AHEAD, "it plays on");
+    let mut versions = segments_fetched(&served);
+    versions.dedup();
+    assert_eq!(versions, [VERSIONS[2].1]);
+}
+
+/// Once the speed drops below what plays, the segment under way comes too
+/// slowly to play on with. Well before what's ahead runs low, it's
+/// dropped and fetched again in the version the speed keeps up with, and
+/// what's ahead never runs out.
+#[test]
+fn a_slow_segment_is_dropped_for_a_lighter_version_when_the_speed_drops() {
     let served = stream();
     let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
     run.go(60.0);
@@ -272,18 +286,64 @@ fn it_moves_down_when_the_speed_drops() {
     let mut lowest_ahead = f64::MAX;
     run.until(|playback, now| {
         lowest_ahead = lowest_ahead.min(playback.ahead(now));
-        playback.versions[playback.version.unwrap()].bandwidth == VERSIONS[2].0
+        playback.version == Some(0)
     });
     assert!(
-        lowest_ahead > 0.0 && lowest_ahead < LOW,
+        lowest_ahead > abr::BOLA_FROM,
         "{lowest_ahead} s ahead at the least"
     );
-    run.go(30.0);
-    assert!(run.playback().ahead(run.now) > LOW, "it fills again");
+    let dropped: Vec<_> = run
+        .playback()
+        .fetches
+        .iter()
+        .filter(|fetched| fetched.failed.as_deref() == Some(DROPPED))
+        .map(|fetched| fetched.name.clone())
+        .collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    let until = run.now + Duration::from_secs(60);
+    run.until(|playback, now| {
+        lowest_ahead = lowest_ahead.min(playback.ahead(now));
+        now >= until
+    });
+    assert!(lowest_ahead > 0.0, "{lowest_ahead} s ahead at the least");
+    // The next segment fetched is the one dropped, in the lighter version.
+    let segments: Vec<_> = served
+        .asked()
+        .into_iter()
+        .map(|(path, _)| path)
+        .filter(|path| path.ends_with(".m4s"))
+        .collect();
+    let at = segments.iter().position(|path| path[1..] == dropped[0]);
+    let again = format!("/{}{}", VERSIONS[2].1, dropped[0]);
+    assert_eq!(
+        at.and_then(|at| segments.get(at + 1)),
+        Some(&again),
+        "{segments:?}"
+    );
 }
 
-/// Once the speed rises well above the next version's bandwidth, it moves
-/// up a version at a time.
+/// A seek doesn't move it to another version by itself: with nothing
+/// ahead, the first segment after it is asked in the version it played,
+/// as dash.js waits for 2 segments before it caps the version by what is
+/// ahead.
+#[test]
+fn after_a_seek_it_asks_in_the_version_it_played() {
+    let served = stream();
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
+    run.go(60.0);
+    assert_eq!(run.playback().version, Some(2), "the heaviest");
+    let before = served.asked().len();
+    run.loader.seek(run.now, 150.0);
+    run.until(|playback, now| playback.ahead(now) >= SEGMENT);
+    let first = served.asked()[before..]
+        .iter()
+        .map(|(path, _)| path.clone())
+        .find(|path| path.ends_with(".m4s"));
+    assert_eq!(first.as_deref(), Some("/75.m4s"));
+}
+
+/// Once the speed rises, it moves up as the throughput's estimate does,
+/// which rises slowly: through the middle version to the heaviest.
 #[test]
 fn it_moves_up_when_the_speed_rises() {
     let served = stream();

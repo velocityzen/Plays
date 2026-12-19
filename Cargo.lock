@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "abr"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5113,6 +5120,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "playcast"
 version = "0.1.0"
 dependencies = [
+ "abr",
  "airplay",
  "cpal",
  "decoders",

@@ -1,9 +1,10 @@
 //! What a device does with what it's told to play: it fetches it ahead of
 //! where it plays, through the network's limit, and keeps where it is.
 //! HLS is read as an Apple TV reads it: the master playlist's versions,
-//! one picked by the throughput measured, starting with the lightest, then
-//! that version's segments and the subtitles' cues. A file is fetched in
-//! ranges, and a stream read as it comes.
+//! then the picked version's segments and the subtitles' cues. The
+//! version is picked as dash.js picks it, by the `abr` crate, and a
+//! segment that comes too slowly is dropped for a lighter version. A file
+//! is fetched in ranges, and a stream read as it comes.
 //!
 //! It goes a turn at a time (`turn`), at the time it's given, and says
 //! when to take the next: a test turns it at its own time, and a player's
@@ -17,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use abr::{Abr, Throughput};
 use url::Url;
 
 use crate::buffer::{self, Buffer};
@@ -26,12 +28,9 @@ use crate::speed::{Limit, Set};
 
 /// How far ahead of where it plays it fetches, in seconds.
 pub const AHEAD: f64 = 30.0;
-/// How little it has ahead, in seconds, before it moves to a lighter
-/// version.
-pub const LOW: f64 = 10.0;
-/// How many times the next version's bandwidth the throughput is before
-/// it moves up to it.
-pub const UP: f64 = 1.5;
+/// How much it has ahead, in seconds, to be likely to play on without
+/// waiting, whatever the throughput.
+pub const LIKELY: f64 = 10.0;
 /// How much it has ahead, in seconds, before it plays on, once it waited.
 pub const ENOUGH: f64 = 2.0;
 /// How many times a fetch is tried before it fails for good.
@@ -40,9 +39,8 @@ pub const TRIES: u32 = 3;
 pub const RETRY: Duration = Duration::from_secs(1);
 /// How many fetches it lists.
 pub const LISTED: usize = 50;
-/// How many of the last fetches of what plays the throughput is measured
-/// over.
-const MEASURED: usize = 3;
+/// What it lists of a segment it dropped for a lighter version.
+pub const DROPPED: &str = "dropped, too slow";
 /// How far behind where it plays it keeps what it loaded, in seconds.
 pub const BEHIND: f64 = 60.0;
 /// How fast a file it's told no length of plays: bytes a second.
@@ -163,27 +161,6 @@ impl Ranges {
     }
 }
 
-/// The version of HLS it fetches next, of versions of `bandwidths` from
-/// the lightest, from `current`: up a version when the `throughput`
-/// measured is well above that one's bandwidth, and down to the heaviest
-/// it keeps up with when what's `ahead` runs low.
-pub fn pick(bandwidths: &[u64], current: usize, throughput: Option<f64>, ahead: f64) -> usize {
-    let Some(throughput) = throughput else {
-        return current;
-    };
-    let bandwidth = |version: usize| bandwidths[version] as f64;
-    if current + 1 < bandwidths.len() && throughput >= bandwidth(current + 1) * UP {
-        return current + 1;
-    }
-    if ahead < LOW && throughput < bandwidth(current) {
-        return (0..current)
-            .rev()
-            .find(|&version| bandwidth(version) <= throughput)
-            .unwrap_or(0);
-    }
-    current
-}
-
 /// Why it stopped: what it fetched, which failed for good.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Failed {
@@ -212,7 +189,7 @@ pub struct Playback {
     /// The versions HLS offers, and the one fetched now.
     pub versions: Vec<Version>,
     pub version: Option<usize>,
-    /// The throughput measured, in bits a second.
+    /// The throughput, in bits a second, as dash.js estimates it.
     pub throughput: Option<f64>,
     /// How many bits a second what plays takes.
     pub bitrate: Option<f64>,
@@ -252,7 +229,7 @@ impl Playback {
             (self.throughput, self.bitrate),
             (Some(throughput), Some(bitrate)) if throughput >= bitrate
         );
-        self.to_end || ahead >= LOW || (ahead >= ENOUGH && keeps_up)
+        self.to_end || ahead >= LIKELY || (ahead >= ENOUGH && keeps_up)
     }
 
     /// Where what's loaded from where it is ends: as far as it plays on.
@@ -283,9 +260,9 @@ struct Hls {
     inits: BTreeMap<usize, Arc<Vec<u8>>>,
     /// The next segment to fetch, by its number in the stream.
     next: u64,
-    /// The segment the version was last picked for: it's picked once for
-    /// each.
-    picked_for: Option<u64>,
+    /// What picks the version: none with versions it can't pick between,
+    /// as a media playlist's one.
+    abr: Option<Abr>,
     subtitles: Option<Subtitles>,
 }
 
@@ -385,6 +362,8 @@ struct Fetching {
     kept: Vec<u8>,
     bytes: u64,
     started: Instant,
+    /// Each piece as it came, which measures the throughput.
+    measured: abr::Fetch,
 }
 
 /// What a fetch is for.
@@ -432,6 +411,8 @@ pub struct Loader {
     retry_at: Option<Instant>,
     failed: Option<Failed>,
     fetches: VecDeque<Fetched>,
+    /// How fast what plays comes.
+    throughput: Throughput,
     buffer: Arc<Buffer>,
 }
 
@@ -465,6 +446,7 @@ impl Loader {
             retry_at: None,
             failed: None,
             fetches: VecDeque::new(),
+            throughput: Throughput::default(),
             buffer: {
                 let buffer = Buffer::new();
                 if position > 0.0 {
@@ -500,7 +482,7 @@ impl Loader {
             failed: self.failed.clone(),
             versions,
             version,
-            throughput: self.throughput(),
+            throughput: self.throughput.average(),
             bitrate,
             fetching: self
                 .fetching
@@ -525,6 +507,9 @@ impl Loader {
             Source::Hls(hls) => {
                 if let Some(playlist) = &hls.playlists[hls.version] {
                     hls.next = playlist.sequence_at(to).unwrap_or(hls.next);
+                }
+                if let Some(abr) = &mut hls.abr {
+                    abr.seeked();
                 }
                 // What it fetched for where it was is let go.
                 if self.fetching.as_ref().is_some_and(|fetching| {
@@ -690,36 +675,16 @@ impl Loader {
         }
     }
 
-    /// The throughput measured over the last fetches of what plays, in
-    /// bits a second: as fast as can be over fetches that took no time.
-    fn throughput(&self) -> Option<f64> {
-        let measured: Vec<_> = self
-            .fetches
-            .iter()
-            .filter(|fetched| fetched.failed.is_none() && fetched.measures)
-            .take(MEASURED)
-            .collect();
-        if measured.is_empty() {
-            return None;
-        }
-        let bytes: u64 = measured.iter().map(|fetched| fetched.bytes).sum();
-        let took: f64 = measured
-            .iter()
-            .map(|fetched| fetched.took.as_secs_f64())
-            .sum();
-        Some(if took > 0.0 {
-            bytes as f64 * 8.0 / took
-        } else {
-            f64::INFINITY
-        })
-    }
-
     /// What to fetch next, or till when to wait for it.
     fn next_goal(&mut self, now: Instant) -> Result<Goal, Option<Instant>> {
         let position = self.playhead.position;
         let ahead = self.loaded.end_from(position) - position;
-        let throughput = self.throughput();
         let to_end = self.to_end();
+        let buffer = abr::Buffer {
+            ahead,
+            ended: to_end,
+        };
+        let throughput = &self.throughput;
         // When what's loaded to `end` is less than it keeps ahead.
         let playhead = self.playhead;
         let short_at = |end: f64| playhead.reaches(end - AHEAD);
@@ -755,7 +720,7 @@ impl Loader {
                 {
                     return Err(short_at(start));
                 }
-                let Some((_, sequence, _)) = next else {
+                let Some((index, sequence, _)) = next else {
                     if playlist.media.ended || to_end {
                         return Err(None);
                     }
@@ -767,27 +732,29 @@ impl Loader {
                     }
                     return Ok(Goal::Playlist(hls.version));
                 };
-                let bandwidths: Vec<u64> = hls
-                    .versions
-                    .iter()
-                    .map(|version| version.bandwidth)
-                    .collect();
-                let picked = match hls.picked_for {
-                    Some(picked_for) if picked_for == sequence => hls.version,
-                    _ => pick(&bandwidths, hls.version, throughput, ahead),
-                };
-                hls.picked_for = Some(sequence);
-                if picked != hls.version {
-                    log::info!(
-                        "moves from version {} to {}, at {}",
-                        hls.version,
-                        picked,
-                        throughput.map_or_else(|| "?".into(), crate::speed::rate)
-                    );
-                    hls.version = picked;
-                    hls.next = sequence;
-                    if hls.playlists[picked].is_none() {
-                        return Ok(Goal::Playlist(picked));
+                let duration = playlist.media.segments[index].duration;
+                // It picks before each fetch for the segment, as dash.js does:
+                // again once the version moved to has its playlist.
+                if let Some(abr) = &mut hls.abr {
+                    let pick = abr.pick(now, buffer, duration, throughput);
+                    if pick.version != hls.version {
+                        log::info!(
+                            "moves from version {} to {}{}, at {}",
+                            hls.version,
+                            pick.version,
+                            pick.by
+                                .map(|rule| format!(" by {rule}"))
+                                .unwrap_or_default(),
+                            throughput
+                                .average()
+                                .map_or_else(|| "?".into(), crate::speed::rate)
+                        );
+                        hls.version = pick.version;
+                        hls.next = sequence;
+                    }
+                    // It waits, as BOLA says, and picks again.
+                    if !pick.wait.is_zero() {
+                        return Err(Some(now + pick.wait));
                     }
                 }
                 let version = hls.version;
@@ -835,6 +802,7 @@ impl Loader {
                     url,
                     name,
                     version,
+                    measured: abr::Fetch::new(now, body.whole),
                     body,
                     kept: Vec::new(),
                     bytes: 0,
@@ -938,6 +906,7 @@ impl Loader {
             return;
         };
         fetching.bytes += piece.len() as u64;
+        fetching.measured.piece(now, piece.len() as u64);
         let first = fetching.bytes == piece.len() as u64;
         match fetching.goal {
             // Not a playlist: a file, or a stream.
@@ -965,6 +934,61 @@ impl Loader {
                 fetching.kept.extend_from_slice(piece);
             }
         }
+        self.drop_if_slow(now);
+    }
+
+    /// Drop the segment under way when it comes too slowly to play on
+    /// with, as dash.js does, and fetch it again in a lighter version.
+    fn drop_if_slow(&mut self, now: Instant) {
+        let position = self.playhead.position;
+        let buffer = abr::Buffer {
+            ahead: self.loaded.end_from(position) - position,
+            ended: self.to_end(),
+        };
+        let Some(fetching) = &self.fetching else {
+            return;
+        };
+        let Goal::Segment { version, sequence } = fetching.goal else {
+            return;
+        };
+        let Source::Hls(hls) = &mut self.source else {
+            return;
+        };
+        let Some(duration) = hls.playlists[version].as_ref().and_then(|playlist| {
+            let index = playlist.index_of(sequence)?;
+            Some(playlist.media.segments[index].duration)
+        }) else {
+            return;
+        };
+        let Some(abr) = &mut hls.abr else {
+            return;
+        };
+        let segment = abr::Segment {
+            version,
+            number: sequence,
+            duration,
+        };
+        let Some(to) = abr.abandon(now, segment, &fetching.measured, buffer) else {
+            return;
+        };
+        log::info!(
+            "drops {} of version {version} for version {to}, coming at {}",
+            fetching.name,
+            fetching
+                .measured
+                .sample()
+                .map_or_else(|| "?".into(), |sample| crate::speed::rate(sample.rate))
+        );
+        // The next pick moves to the version it dropped it for.
+        let fetching = self.fetching.take().expect("a fetch");
+        self.list(Fetched {
+            name: fetching.name,
+            version: fetching.version,
+            bytes: fetching.bytes,
+            started: fetching.started,
+            took: now.saturating_duration_since(fetching.started),
+            failed: Some(DROPPED.into()),
+        });
     }
 
     /// What it was told to play is a file `whole` bytes long, fetched in
@@ -1030,8 +1054,15 @@ impl Loader {
             kept,
             bytes,
             started,
+            measured,
             ..
         } = fetching;
+        // What was ahead before it came.
+        let position = self.playhead.position;
+        let before = abr::Buffer {
+            ahead: self.loaded.end_from(position) - position,
+            ended: self.to_end(),
+        };
         let read = match goal {
             Goal::First => self.read_first(now, &url, &kept),
             Goal::Playlist(version) => self.read_playlist(now, version, &url, &kept),
@@ -1050,6 +1081,14 @@ impl Loader {
                     let start = playlist.start(index);
                     let duration = playlist.media.segments[index].duration;
                     let last = playlist.media.ended && index + 1 == playlist.media.segments.len();
+                    if let Some(abr) = &mut hls.abr {
+                        let segment = abr::Segment {
+                            version,
+                            number: sequence,
+                            duration,
+                        };
+                        abr.fetched(now, segment, &measured, before);
+                    }
                     self.loaded.add(start, start + duration);
                     hls.next = sequence + 1;
                     self.buffer.put_segment(buffer::Segment {
@@ -1087,6 +1126,11 @@ impl Loader {
             return;
         }
         self.tries = 0;
+        if goal.measures()
+            && let Some(sample) = measured.sample()
+        {
+            self.throughput.add(sample);
+        }
         self.list(Fetched {
             name,
             version,
@@ -1094,7 +1138,6 @@ impl Loader {
             started,
             took: now.saturating_duration_since(started),
             failed: None,
-            measures: goal.measures(),
         });
         self.go_on(now);
     }
@@ -1112,13 +1155,19 @@ impl Loader {
                 fetched: BTreeSet::new(),
             });
             let count = master.versions.len();
+            let bandwidths: Vec<u64> = master
+                .versions
+                .iter()
+                .map(|version| version.bandwidth)
+                .collect();
+            let abr = Abr::new(&bandwidths);
             self.source = Source::Hls(Box::new(Hls {
                 versions: master.versions,
-                version: 0,
+                version: abr.as_ref().map_or(0, Abr::version),
+                abr,
                 playlists: std::iter::repeat_with(|| None).take(count).collect(),
                 inits: BTreeMap::new(),
                 next: 0,
-                picked_for: None,
                 subtitles,
             }));
             return Ok(());
@@ -1141,7 +1190,7 @@ impl Loader {
             })],
             inits: BTreeMap::new(),
             next: 0,
-            picked_for: None,
+            abr: None,
             subtitles: None,
         }));
         self.after_playlist();
@@ -1217,7 +1266,6 @@ impl Loader {
             started,
             took: now.saturating_duration_since(started),
             failed: Some(err.to_string()),
-            measures: false,
         });
         if matches!(goal, Goal::Subtitles | Goal::Cue(_)) {
             if let Source::Hls(hls) = &mut self.source {

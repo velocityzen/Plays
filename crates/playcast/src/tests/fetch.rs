@@ -118,7 +118,6 @@ fn a_fetch_is_named_by_its_file_and_measured_by_its_time() {
         started: Instant::now(),
         took,
         failed: None,
-        measures: true,
     };
     assert_eq!(
         fetched(Duration::from_secs(2)).throughput(),

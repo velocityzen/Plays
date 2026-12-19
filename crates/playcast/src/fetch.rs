@@ -138,8 +138,6 @@ pub struct Fetched {
     pub took: Duration,
     /// Why it failed, if it did.
     pub failed: Option<String>,
-    /// Whether it's of what plays, which the throughput is measured by.
-    pub measures: bool,
 }
 
 impl Fetched {
