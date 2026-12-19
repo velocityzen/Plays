@@ -118,7 +118,13 @@ impl X11Display {
     /// or else the one it covers most of, or else the first.
     pub(crate) fn of(displays: Vec<Self>, bounds: Bounds<Pixels>) -> Option<Self> {
         let center = bounds.center();
+        // A display the window does not meet, it covers none of. What they
+        // have in common then has a width or a height less than none, and
+        // where both are, the two times each other are more than none.
         let area = |display: &Self| {
+            if !display.bounds.intersects(&bounds) {
+                return 0.;
+            }
             let common = display.bounds.intersect(&bounds);
             f32::from(common.size.width) * f32::from(common.size.height)
         };

@@ -101,6 +101,20 @@ fn a_window_on_no_display_is_on_the_first() {
     assert_eq!(on(Vec::new(), 400., 200.), None);
 }
 
+/// A window on no display, up and to the left of both, is on the first,
+/// not the one farthest from it; and so is one only touching a display's
+/// side.
+#[test]
+fn a_window_off_every_display_or_touching_one_is_on_the_first() {
+    let up_left = Bounds::new(point(px(-700.), px(-400.)), size(px(200.), px(100.)));
+    assert_eq!(id(X11Display::of(side_by_side(), up_left)), Some(1));
+    assert_eq!(
+        on(side_by_side(), 2000., 200.),
+        Some(1),
+        "touching the second"
+    );
+}
+
 /// An EDID of 128 bytes, with `descriptors` in its four descriptors'
 /// places, each 18 bytes, and the rest left as nothing.
 fn edid(descriptors: &[[u8; 18]]) -> Vec<u8> {
