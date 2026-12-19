@@ -35,7 +35,9 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
   curves and Dolby Vision's reshaping are Plays' `crates/hdr`'s, a
   dependency without its FFmpeg (`frames`): its prelude for Metal, which `build.rs` compiles `shaders.metal` after, and
   for WGSL, which `blade_renderer.rs` compiles `shaders.wgsl` after. 8-bit
-  surfaces are drawn as before.
+  surfaces are drawn as before. The Metal renderer's side of it, the
+  screen's headroom and what each surface is drawn by, is in
+  `src/platform/mac/metal_renderer/hdr_video.rs`.
 - 10-bit surfaces that carry a `PlaysDolbyVision` attachment (a `CFData`
   that Plays sets) are Dolby Vision profile 5, drawn by a third shader,
   `surface_dovi_fragment`. The attachment holds the frame's reshaping curves

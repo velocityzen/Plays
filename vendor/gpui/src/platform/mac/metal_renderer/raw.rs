@@ -11,7 +11,8 @@ use core_video::{
 use foreign_types::ForeignTypeRef;
 use metal::MTLPixelFormat;
 
-use super::{MetalRenderer, attached_data};
+use super::MetalRenderer;
+use super::hdr_video::attached_data;
 use crate::Scene;
 
 /// Plays: the pixel buffer attachment (`CFData`) that makes a 16-bit
