@@ -58,6 +58,8 @@ mod prompts;
 mod backdrop;
 // Plays: see `ContentTransform`.
 mod content_transform;
+// Plays: see `Window::paint_hole`.
+mod hole;
 // Plays: see `Styled::superellipse`.
 mod superellipse;
 // Plays: see `Upscaling`.
@@ -3226,44 +3228,6 @@ impl Window {
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
         self.brush().quad(quad);
-    }
-
-    /// Plays: clear `bounds`, rounded by `corner_radii`, to see through:
-    /// what's drawn under it is taken away, as much as it covers each pixel
-    /// (and the element's opacity), leaving it clear. In a window whose
-    /// background isn't opaque (`set_background_appearance`), what's behind
-    /// the window shows there, and through what's drawn on it as much as
-    /// that is see-through.
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    pub fn paint_hole(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>) {
-        self.invalidator.debug_assert_paint();
-        self.brush().hole(bounds, corner_radii);
-    }
-
-    /// Plays: the holes the window drew last, for tests: each one's
-    /// bounds.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_holes(&self) -> Vec<Bounds<Pixels>> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .holes
-            .iter()
-            .map(|hole| {
-                let bounds = hole.bounds;
-                Bounds::new(
-                    point(
-                        px(bounds.origin.x.0 / scale_factor),
-                        px(bounds.origin.y.0 / scale_factor),
-                    ),
-                    size(
-                        px(bounds.size.width.0 / scale_factor),
-                        px(bounds.size.height.0 / scale_factor),
-                    ),
-                )
-            })
-            .collect()
     }
 
     /// Plays: the pointer's style where the mouse is, as the window last

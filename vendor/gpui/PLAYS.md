@@ -251,9 +251,10 @@ draws none):
   last frame drew, and `gpui::render_offscreen` draws them too, over its
   quads.
 
-Holes and checkerboards (`src/scene.rs`, `src/window.rs`, `src/painter.rs`,
-`src/color.rs`, `src/style.rs`, `src/test.rs`, both renderers and the
-quad shaders; Windows draws no holes):
+Holes and checkerboards (`src/window/hole.rs` and
+`src/color/checkerboard.rs`, hooked into `src/scene.rs`, `src/window.rs`,
+`src/color.rs`, `src/style.rs` and both renderers; `src/painter.rs`,
+`src/test.rs` and the quad shaders; Windows draws no holes):
 
 - `Window::paint_hole(bounds, corner_radii)` clears what's drawn under it,
   as much as it covers each pixel, as a quad in the scene's `holes`

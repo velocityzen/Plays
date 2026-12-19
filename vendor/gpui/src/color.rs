@@ -1,4 +1,6 @@
-use crate::Pixels;
+// Plays: see `checkerboard`.
+mod checkerboard;
+
 use anyhow::{Context as _, bail};
 use schemars::{JsonSchema, json_schema};
 use serde::{
@@ -10,6 +12,8 @@ use std::{
     fmt::{self, Display, Formatter},
     hash::{Hash, Hasher},
 };
+
+pub use checkerboard::checkerboard;
 
 /// Convert an RGB hex color code number to a color type
 pub fn rgb(hex: u32) -> Rgba {
@@ -759,18 +763,6 @@ pub fn pattern_slash(color: Hsla, width: f32, interval: f32) -> Background {
     }
 }
 
-/// Plays: a checkerboard of squares `square` wide, `even` in its top left
-/// corner and every other square from it, `odd` in the rest, as what's
-/// see-through is shown over.
-pub fn checkerboard(even: impl Into<Hsla>, odd: impl Into<Hsla>, square: Pixels) -> Background {
-    Background {
-        tag: BackgroundTag::Checkerboard,
-        gradient_angle_or_pattern_height: square.0,
-        colors: [linear_color_stop(even, 0.), linear_color_stop(odd, 1.)],
-        ..Default::default()
-    }
-}
-
 /// Creates a solid background color.
 pub fn solid_background(color: impl Into<Hsla>) -> Background {
     Background {
@@ -859,17 +851,6 @@ impl Background {
             BackgroundTag::PatternSlash => self.solid.is_transparent(),
             BackgroundTag::Checkerboard => self.colors.iter().all(|c| c.color.is_transparent()),
         }
-    }
-
-    /// Plays: the background as it's drawn `scale_factor` device pixels to
-    /// a pixel: a checkerboard's squares as wide in device pixels as they
-    /// are in pixels.
-    pub(crate) fn scale(&self, scale_factor: f32) -> Self {
-        let mut background = *self;
-        if background.tag == BackgroundTag::Checkerboard {
-            background.gradient_angle_or_pattern_height *= scale_factor;
-        }
-        background
     }
 }
 
