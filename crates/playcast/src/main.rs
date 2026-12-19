@@ -4,6 +4,7 @@
 //! do and what it plays.
 
 mod airplay;
+mod assets;
 mod buffer;
 mod decode;
 mod decoder;
@@ -38,7 +39,7 @@ const LOG: &str = concat!(env!("CARGO_CRATE_NAME"), "=info,airplay=info");
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG)).init();
-    Application::new().run(|cx| {
+    Application::new().with_assets(assets::Assets).run(|cx| {
         cx.on_action(|_: &Quit, cx| cx.quit());
         let quit = if cfg!(target_os = "macos") {
             "cmd-q"

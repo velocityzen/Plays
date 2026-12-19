@@ -290,6 +290,9 @@ fn what_is_clicked_is_picked(cx: &mut TestAppContext) {
     let window = open(&scratch, cx);
     let cx = &mut VisualTestContext::from_window(window.into(), cx);
     cx.run_until_parked();
+    let point = at(cx, "device", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
     let point = at(cx, "device-2", 0.5);
     cx.simulate_click(point, Modifiers::none());
     assert_eq!(Settings::read(&scratch.folder()).device, Device::ALL[2]);
@@ -298,6 +301,56 @@ fn what_is_clicked_is_picked(cx: &mut TestAppContext) {
     cx.simulate_click(point, Modifiers::none());
     let kept = Settings::read(&scratch.folder());
     assert_eq!((kept.device, kept.sign_in), (Device::ALL[2], SignIn::Open));
+}
+
+/// The device is picked from its dropdown: one clicked in it is picked,
+/// and it closes. A click outside it, or Escape, closes it and picks
+/// nothing.
+#[gpui::test]
+fn the_device_is_picked_from_its_dropdown(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let open = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, _| view.device_menu_open())
+            .unwrap()
+    };
+    let device = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, _| view.settings().device)
+            .unwrap()
+    };
+    let drop_down = |cx: &mut VisualTestContext| {
+        let point = at(cx, "device", 0.5);
+        cx.simulate_click(point, Modifiers::none());
+        cx.run_until_parked();
+        assert!(open(cx));
+    };
+    assert!(!open(cx));
+    assert!(
+        cx.debug_bounds("device-2").is_none(),
+        "no menu till it's opened"
+    );
+    drop_down(cx);
+    let point = at(cx, "device-2", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!open(cx));
+    assert_eq!(device(cx), Device::ALL[2]);
+    assert_eq!(Settings::read(&scratch.folder()).device, Device::ALL[2]);
+    assert!(cx.debug_bounds("device-2").is_none(), "closed");
+
+    drop_down(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(!open(cx));
+    drop_down(cx);
+    let point = at(cx, "video", 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!open(cx));
+    assert_eq!(device(cx), Device::ALL[2]);
 }
 
 /// Tab and ⇧Tab go through the window's controls, from a field to the
@@ -765,6 +818,8 @@ fn the_video_fits_in_its_column(cx: &mut TestAppContext) {
             .is_some()
     );
     let video = cx.debug_bounds("video").unwrap();
-    assert_eq!(video.size.width, px(1100. - 380.), "{video:?}");
-    assert_eq!(video.right(), px(1100.));
+    assert_eq!(video.left(), LEFT_WIDTH, "{video:?}");
+    assert_eq!(video.right(), px(1100.) - RIGHT_WIDTH, "{video:?}");
+    let right = cx.debug_bounds("right-column").unwrap();
+    assert_eq!(right.right(), px(1100.), "{right:?}");
 }

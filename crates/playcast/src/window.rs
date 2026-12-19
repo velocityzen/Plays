@@ -1,7 +1,8 @@
-//! PlayCast's window: on the left what it acts as, who it is, what
-//! senders do, the network it fetches through, graphs of the last 2
-//! minutes, the stream and what it fetched; on the right the video, black
-//! till there's a picture.
+//! PlayCast's window, in three columns. On the left, what it acts as, who
+//! it is, the senders paired with it, and the network it fetches through.
+//! In the center, the video, black till there's a picture. On the right,
+//! what senders do, graphs of the last 2 minutes, the stream and what it
+//! fetched.
 
 use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr};
@@ -12,16 +13,17 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Focusable, IntoElement, KeyBinding,
-    KeyDownEvent, ParentElement, Pixels, Render, Styled, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    App, AppContext, Bounds, Context, Corner, Div, Entity, FocusHandle, Focusable, IntoElement,
+    KeyBinding, KeyDownEvent, ParentElement, Pixels, Render, Styled, Task, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, actions, div, point, prelude::*, px, size,
 };
 use ui::components::{
-    Badge, Button, FormGroup, FormRow, MenuRow, Meter, Segmented, Sizable, Slide, Slider,
+    Badge, Button, ComponentSize, FormGroup, FormRow, MenuFade, MenuRow, Meter, Panel, Popover,
+    Segmented, Sizable, Slide, Slider,
 };
 use ui::focus;
 use ui::text_input::{self, TextInput};
-use ui::theme::{Theme, UiFont, pick_ui_font, refresh_system_colors, system};
+use ui::theme::{Theme, UiFont, controls, menu, pick_ui_font, refresh_system_colors, system};
 
 use crate::airplay::{AirPlay, paired_ids};
 use crate::decode::{SoundStream, VideoStream};
@@ -43,8 +45,22 @@ const TICK: Duration = Duration::from_millis(250);
 /// How many fetches it lists.
 const LISTED: usize = 12;
 
-/// How wide a text field is.
+/// How wide the window is as it opens, and how tall; and how small it
+/// can be: room for both side columns and some video between them.
+const WINDOW_SIZE: (f32, f32) = (1440., 820.);
+const WINDOW_MIN_SIZE: (f32, f32) = (1040., 480.);
+
+/// How wide the left column is, what it acts as and on what network.
+const LEFT_WIDTH: Pixels = px(340.);
+
+/// How wide the right column is, what it plays.
+const RIGHT_WIDTH: Pixels = px(380.);
+
+/// How wide a text field is, and the device's dropdown.
 const FIELD_WIDTH: Pixels = px(200.);
+
+/// How wide the device's menu is.
+const DEVICE_MENU_WIDTH: Pixels = px(280.);
 
 /// How wide a value is at most, which leaves its label room.
 const VALUE_WIDTH: Pixels = px(220.);
@@ -95,7 +111,7 @@ impl Setup {
 
 /// Open the window.
 pub fn open(setup: Setup, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+    let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -103,7 +119,7 @@ pub fn open(setup: Setup, cx: &mut App) {
                 title: Some("PlayCast".into()),
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(720.), px(480.))),
+            window_min_size: Some(size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1))),
             app_id: Some("playcast".into()),
             focus: true,
             ..Default::default()
@@ -132,6 +148,8 @@ pub struct PlayCast {
     network: Arc<Network>,
     /// Whether the speed's slider is dragged.
     dragging: Rc<Cell<bool>>,
+    /// Whether the menu of devices is open.
+    device_menu: MenuFade,
     /// The rate its sound is decoded at: its speaker's.
     rate: u32,
     /// What the graphs show.
@@ -197,6 +215,7 @@ impl PlayCast {
             name,
             password,
             dragging: Rc::default(),
+            device_menu: MenuFade::default(),
             nudge,
             _nudged: redraw,
             _ticks: ticks,
@@ -387,19 +406,63 @@ impl PlayCast {
             .child(input.clone())
     }
 
-    fn device_section(&self, cx: &mut Context<Self>) -> FormGroup {
-        let this = cx.entity().downgrade();
-        let devices = Device::ALL.into_iter().enumerate().map(|(at, device)| {
-            let this = this.clone();
+    /// Whether the menu of devices is open.
+    #[cfg(test)]
+    pub fn device_menu_open(&self) -> bool {
+        self.device_menu.is_open()
+    }
+
+    /// The button that says the device it acts as, which opens the menu of
+    /// them.
+    fn device_picker(&self, cx: &mut Context<Self>) -> Popover {
+        let button = Button::new("device", self.settings.device.name())
+            .icon_right("chevron-up-down")
+            .small()
+            .w(FIELD_WIDTH)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.device_menu.set_open(true, cx);
+                cx.notify();
+            }));
+        let below = ComponentSize::Small.pick(controls::HEIGHT) + menu::GAP;
+        let picker = Popover::new("device-backdrop", button)
+            .anchor(Corner::TopRight, point(FIELD_WIDTH, below))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.device_menu.set_open(false, cx);
+                cx.notify();
+            }));
+        match self.device_menu.drawn(cx) {
+            true => picker.menu(self.device_menu(cx), self.device_menu),
+            false => picker,
+        }
+    }
+
+    /// Every device it can act as, with its model, the one it acts as
+    /// checked: one clicked is picked, and the menu closes.
+    fn device_menu(&self, cx: &mut Context<Self>) -> Panel {
+        let rows = Device::ALL.into_iter().enumerate().map(|(at, device)| {
             MenuRow::new(("device", at), device.name())
                 .checked(device == self.settings.device)
                 .detail(device.model())
                 .small()
-                .on_click(move |_, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.pick_device(device, cx));
-                })
+                .mx_1()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.device_menu.set_open(false, cx);
+                    this.pick_device(device, cx);
+                    cx.notify();
+                }))
         });
-        let devices: Vec<_> = devices.collect();
+        Panel::new()
+            .occlude()
+            .small()
+            .w(DEVICE_MENU_WIDTH)
+            .max_h(menu::MAX_HEIGHT)
+            .scrollable()
+            .py(menu::PADDING)
+            .children(rows.collect::<Vec<_>>())
+    }
+
+    fn device_section(&self, cx: &mut Context<Self>) -> FormGroup {
+        let this = cx.entity().downgrade();
         let sign_ins = SignIn::ALL.map(|sign_in| (sign_in, sign_in.name()));
         let sign_in = Segmented::new("sign-in", &sign_ins, self.settings.sign_in)
             .small()
@@ -410,7 +473,7 @@ impl PlayCast {
             .then(|| FormRow::new("Password", self.field(&self.password, cx)).small());
         group("Device")
             .child(FormRow::new("Name", self.field(&self.name, cx)).small())
-            .child(div().p_1().flex().flex_col().children(devices))
+            .child(FormRow::new("Device", self.device_picker(cx)).small())
             .child(FormRow::new("Sign-in", sign_in).small())
             .children(password)
     }
@@ -868,21 +931,13 @@ fn bytes(bytes: u64) -> String {
 impl Render for PlayCast {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let left = div()
-            .id("left")
-            .w(px(380.))
-            .h_full()
-            .flex_none()
-            .overflow_y_scroll()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let left = column("left", LEFT_WIDTH)
             .child(self.device_section(cx))
             .child(self.identity_section(&theme))
             .child(self.paired_section(&theme, cx))
+            .child(self.network_section(&theme, cx));
+        let right = column("right", RIGHT_WIDTH)
             .child(self.session_section(&theme))
-            .child(self.network_section(&theme, cx))
             .children(self.graphs_section(&theme))
             .child(self.stream_section(&theme))
             .child(self.fetches_section(&theme));
@@ -903,7 +958,24 @@ impl Render for PlayCast {
                 self.video
                     .render(&self.session.get(), Instant::now(), window),
             )
+            .child(right)
     }
+}
+
+/// A column beside the video, `width` wide, its groups one under another,
+/// scrolled where they're taller than the window.
+fn column(id: &'static str, width: Pixels) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || format!("{id}-column"))
+        .w(width)
+        .h_full()
+        .flex_none()
+        .overflow_y_scroll()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_4()
 }
 
 /// A group of the left column's, under `title`.

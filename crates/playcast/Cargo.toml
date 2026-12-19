@@ -58,6 +58,8 @@ ffmpeg-link = { workspace = true }
 [dev-dependencies]
 # The window, headless.
 gpui = { workspace = true, features = ["test-support"] }
+# Menus that open and close at once, by the tests' clock.
+ui = { workspace = true, features = ["testing"] }
 # A clock the tests step.
 network = { workspace = true, features = ["mdns", "testing"] }
 # Tests that can't run here said: a file not in `ignore/`, or no encoder.
