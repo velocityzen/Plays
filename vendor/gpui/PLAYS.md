@@ -368,9 +368,11 @@ shaders; Windows draws them unclipped):
   `render_offscreen_clipped` draws quads, and glyphs and images of white
   tiles, clipped to shapes each within the last, off screen, on Metal.
 
-Projections (`src/scene.rs`, `src/window.rs`, `src/text_system/line.rs`,
-`src/test.rs`, `build.rs`, both renderers and their sprite shaders;
-Windows' only have the new fields and draw sprites as they are):
+Projections (`src/scene/projection.rs` and `src/window/projection.rs`,
+hooked into `src/scene.rs`, `src/window.rs` and `build.rs`;
+`src/painter.rs`, `src/text_system/line.rs`, `src/test.rs`, both renderers
+and their sprite shaders; Windows' only have the new fields and draw
+sprites as they are):
 
 - `Window::with_projection(projection, f)` draws the glyphs, emoji, SVGs
   and images `f` paints through `projection`, then through the one it's

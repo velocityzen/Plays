@@ -64,6 +64,8 @@ mod content_transform;
 mod hole;
 // Plays: see `Styled::superellipse`.
 mod superellipse;
+// Plays: see `Projection`.
+mod projection;
 // Plays: see `Upscaling`.
 mod upscaling;
 // Plays: see `Window::paint_video`.
@@ -2658,30 +2660,6 @@ impl Window {
         }
     }
 
-    /// Plays: invoke `f`, whose glyphs, emoji, SVGs and images are drawn
-    /// through `projection`, in window coordinates, and then the one this
-    /// is within, if any (see `Projection`). What else it paints is painted
-    /// as it is. This method should only be called as part of the paint
-    /// phase of element drawing.
-    pub fn with_projection<R>(
-        &mut self,
-        projection: Projection,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.invalidator.debug_assert_paint();
-        let scale_factor = self.scale_factor();
-        let within = crate::painter::push_projection(
-            &mut self.next_frame.scene,
-            self.projection,
-            projection,
-            scale_factor,
-        );
-        let outer = std::mem::replace(&mut self.projection, within);
-        let result = f(self);
-        self.projection = outer;
-        result
-    }
-
     /// Plays: invoke `f`, all it paints drawn apart, blurred as `blur` says,
     /// in window coordinates, and laid over what's under it once, within
     /// the content mask and clip shape it's painted within, which don't
@@ -2751,12 +2729,6 @@ impl Window {
         self.content_mask_stack.pop();
         self.next_frame.scene.pop_blur();
         result
-    }
-
-    /// Plays: glyphs and images painted now are drawn through a
-    /// `Projection`, and may show other than where they're painted.
-    pub fn projected(&self) -> bool {
-        self.projection.0 != 0
     }
 
     /// Updates the global element offset relative to the current offset. This is used to implement
@@ -3214,27 +3186,6 @@ impl Window {
         self.rendered_frame.cursor_style(self)
     }
 
-    /// Plays: the projections the window drew last, for tests: each one's
-    /// matrix, in logical pixels, and its floor.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_projections(&self) -> Vec<([[f32; 3]; 3], f32)> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .projections
-            .iter()
-            .map(|projection| {
-                let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = projection.rows;
-                let matrix = [
-                    [a, b, c / scale_factor],
-                    [d, e, f / scale_factor],
-                    [g * scale_factor, h * scale_factor, i],
-                ];
-                (matrix, projection.least)
-            })
-            .collect()
-    }
-
     /// Plays: the blurs the window drew last, shapes' that blur too, for
     /// tests: where each is drawn, grown by as far as it reaches, in
     /// logical pixels, its blur, and how many quads and sprites are drawn
@@ -3300,34 +3251,6 @@ impl Window {
                     0
                 };
                 (bounds, grown, blur, at(layer.order), cut)
-            })
-            .collect()
-    }
-
-    /// Plays: the glyphs and images the window drew last, for tests: each
-    /// one's bounds, and which of its projections it's drawn through, if
-    /// any.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_sprites(&self) -> Vec<(Bounds<Pixels>, Option<usize>)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        let scene = &self.rendered_frame.scene;
-        let glyphs = scene
-            .monochrome_sprites
-            .iter()
-            .map(|sprite| (sprite.bounds, sprite.projection));
-        let images = scene
-            .polychrome_sprites
-            .iter()
-            .map(|sprite| (sprite.bounds, sprite.projection));
-        glyphs
-            .chain(images)
-            .map(|(bounds, projection)| {
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                (bounds, (projection as usize).checked_sub(1))
             })
             .collect()
     }
