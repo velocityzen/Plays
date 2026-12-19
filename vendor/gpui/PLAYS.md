@@ -274,9 +274,11 @@ Holes and checkerboards (`src/window/hole.rs` and
   drew, `painted_scene` has them, and `gpui::render_offscreen_holed`
   draws quads, then holes, then sprites.
 
-Videos in layers of their own (`src/video.rs`, `src/scene.rs`,
-`src/window.rs`, `src/platform/mac/video_layers.rs`, `metal_renderer.rs`,
-`display_link.rs`, `window.rs`, `build.rs`; macOS, not Blade):
+Videos in layers of their own (`src/video.rs`, `src/window/video.rs`,
+`src/platform/mac/video_layers.rs` and Metal's
+`src/platform/mac/metal_renderer/layered_videos.rs`, hooked into
+`src/scene.rs`, `src/window.rs`, the Metal renderer, macOS's `window.rs`
+and `build.rs`; macOS's `display_link.rs`; macOS, not Blade):
 
 - `Window::paint_video(bounds, image_buffer, content, upscaling, video)`
   paints a surface as `paint_surface_with_content` does, carrying a
