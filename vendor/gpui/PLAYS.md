@@ -170,10 +170,12 @@ and their sprite and surface fragment shaders; Windows draws none):
   `render_offscreen_frames_upscaled` (Blade).
 
 Backdrops (`src/scene/backdrop.rs`, `src/window/backdrop.rs`, Metal's
-`src/platform/mac/metal_renderer/backdrop.rs` and Blade's
-`src/platform/blade/blade_renderer/backdrop.rs`, hooked into `src/scene.rs`,
-`src/style.rs`, `src/styled.rs`, `src/window.rs`, `build.rs` and both
-renderers; both renderers' shaders; Windows draws none):
+`src/platform/mac/metal_renderer/backdrop.rs`, Blade's
+`src/platform/blade/blade_renderer/backdrop.rs` and macOS's
+`src/platform/mac/window/behind.rs`, hooked into `src/scene.rs`,
+`src/style.rs`, `src/styled.rs`, `src/window.rs`, `build.rs`, both
+renderers and macOS's window; both renderers' shaders, and Wayland's and
+X11's windows; Windows draws none):
 
 - `.backdrop(BackdropStyle)` (`Style::backdrop`) draws, under an element's
   background and in its shape, what was drawn under it: blurred `blur`

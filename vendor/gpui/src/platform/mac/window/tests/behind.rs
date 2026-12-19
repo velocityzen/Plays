@@ -1,6 +1,8 @@
+use cocoa::foundation::NSArray;
+
 use super::*;
 use crate::platform::mac::alone::alone;
-use crate::{Bounds, Corners, point, px, size};
+use crate::{Bounds, Corners, Pixels, point, px, size};
 
 fn region(corner_radii: Corners<Pixels>) -> BehindRegion {
     BehindRegion {
