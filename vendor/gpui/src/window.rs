@@ -71,6 +71,9 @@ mod moving;
 // Plays: see `Window::painted_text`.
 #[cfg(any(test, feature = "test-support"))]
 mod painted_text;
+// Plays: see `Window::painted_quads`.
+#[cfg(any(test, feature = "test-support"))]
+mod test_frames;
 // Plays: see `Styled::superellipse`.
 mod superellipse;
 // Plays: see `Projection`.
@@ -3059,61 +3062,6 @@ impl Window {
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
         self.brush().quad(quad);
-    }
-
-    /// Plays: does what the window asked to do next frame, as the platform
-    /// would, for tests, as the test platform never asks for a frame:
-    /// whether it asked anything.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn run_next_frame(&mut self, cx: &mut App) -> bool {
-        let callbacks = self.next_frame_callbacks.take();
-        let asked = !callbacks.is_empty();
-        for callback in callbacks {
-            callback(self, cx);
-        }
-        asked
-    }
-
-    /// Plays: the paths the window drew last, for tests: each one's bounds
-    /// and color.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_paths(&self) -> Vec<(Bounds<Pixels>, Background)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .paths
-            .iter()
-            .map(|path| {
-                let bounds = path.bounds;
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                (bounds, path.color)
-            })
-            .collect()
-    }
-
-    /// Plays: the quads the window drew last, for tests: each one's bounds
-    /// and background.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_quads(&self) -> Vec<(Bounds<Pixels>, Background)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .quads
-            .iter()
-            .map(|quad| {
-                let bounds = quad.bounds;
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                (bounds, quad.background)
-            })
-            .collect()
     }
 
     /// Paint the given `Path` into the scene for the next frame at the current z-index.

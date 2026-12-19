@@ -902,17 +902,19 @@ the window it's dragged in (`AnyDrag::window`), files the system drags in
 too, and only that window draws it or lights up where it would drop. Every
 window drew the app's one drag where its own mouse was last, so one drawing
 as something was dragged in another, as a playing one does, showed it too.
-`Window::painted_quads` (test builds only) gives each quad drawn, its
-bounds and background, so a test can tell what lit up.
+`Window::painted_quads` (test builds only, `src/window/test_frames.rs`,
+hooked into `src/window.rs`) gives each quad drawn, its bounds and
+background, so a test can tell what lit up.
 `Window::active_drag_value` (`src/app/drag_value.rs` too) reads what's
 dragged in that window, as a `T`, so a view can lay itself out for a
 drag over it, as `drag_over` styles are only painted with. Files the
 system drags out of a window draw it again, as nothing else would once
 the mouse has left it.
-`Window::run_next_frame` (test builds only) does what a window asked to do
-next frame, as the test platform never asks for one, so a test can tell
-it animates. `Window::painted_paths` (test builds only) gives each path
-drawn, its bounds and color, as `painted_quads` does each quad.
+`Window::run_next_frame` (test builds only, `test_frames.rs` too) does
+what a window asked to do next frame, as the test platform never asks
+for one, so a test can tell it animates. `Window::painted_paths` (test
+builds only, `test_frames.rs` too) gives each path drawn, its bounds and
+color, as `painted_quads` does each quad.
 
 `src/elements/div.rs`: how far a box scrolls counts its border as well as
 its padding, so a bordered box scrolls to its last pixels, where it
