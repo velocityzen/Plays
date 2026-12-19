@@ -61,10 +61,13 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
   longer drawn is used for the next. `surface_raw_fragment` samples it
   and tone maps like `surface_hdr_fragment`. The Metal renderer's side of
   it is in `src/platform/mac/metal_renderer/raw.rs`.
-  `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on
-  a screen of a given EDR headroom, frame after frame, reads the pixels
-  back and says how many mosaics it developed;
-  `gpui::render_offscreen_surfaces` draws once.
+  `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on a
+  screen of a given EDR headroom, frame after frame, reads the pixels back
+  and says how many mosaics it developed;
+  `gpui::render_offscreen_surfaces` draws once. These and the other
+  `gpui::render_offscreen*` helpers are in `src/test/render_offscreen.rs`,
+  and draw on Metal from
+  `src/platform/mac/metal_renderer/render_offscreen.rs`.
 - An HDR surface's `PlaysPeak` attachment (a `CFNumber`, nits) is the
   brightest its video gets: tone mapping reaches the headroom there.
   Without it, BT.2390's and ST 2094-10's curves take 1,000 nits, and
