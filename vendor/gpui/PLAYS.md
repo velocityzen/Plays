@@ -398,11 +398,12 @@ sprites as they are):
   `render_offscreen_projected` draws sprites through one off screen, on
   Metal.
 
-Blurs and shapes (`src/scene/blur.rs`, `src/window/blur.rs` and Metal's
-`src/platform/mac/metal_renderer/blur.rs`, hooked into `src/scene.rs`,
-`src/window.rs`, the Metal renderer and `build.rs`; `src/bounds_tree.rs`,
-`src/painter.rs`, `src/test.rs`, Blade's renderer and both renderers'
-shaders; Windows draws what's in one as it is):
+Blurs and shapes (`src/scene/blur.rs`, `src/window/blur.rs`, Metal's
+`src/platform/mac/metal_renderer/blur.rs` and Blade's
+`src/platform/blade/blade_renderer/blur.rs`, hooked into `src/scene.rs`,
+`src/window.rs`, both renderers and `build.rs`; `src/bounds_tree.rs`,
+`src/painter.rs`, `src/test.rs` and both renderers' shaders; Windows
+draws what's in one as it is):
 
 - `Window::with_blur(blur, f)` draws what `f` paints alone, blurred as
   libass blurs: a Gaussian of `Blur::sigma` across and down, cut at three

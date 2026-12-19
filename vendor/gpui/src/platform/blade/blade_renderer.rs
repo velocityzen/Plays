@@ -3,6 +3,8 @@
 
 // Plays: see `Backdrop`.
 mod backdrop;
+// Plays: see `BlurLayer`.
+mod blur;
 // Plays: see `Visualizer`.
 mod visualizer;
 
@@ -10,13 +12,14 @@ mod visualizer;
 use super::blade_yuv::{DEVELOPED_FORMAT, YuvParams, YuvTextures};
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    Backdrop, Background, BlurLayer, Bounds, ClipEdge, ClipShape, Corners, DevicePixels, GpuSpecs,
+    Backdrop, Background, Bounds, ClipEdge, ClipShape, Corners, DevicePixels, GpuSpecs,
     MonochromeSprite, Path, PlatformAtlas, Point, PolychromeSprite, PrimitiveBatch,
     ProjectionMatrix, Quad, ScaledPixels, Scene, Shadow, Size, Underline, Visualizer,
 };
 use backdrop::{BackdropPassParams, BackdropTextures};
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
+use blur::{Blending, BlurLayParams, BlurPassParams, BlurTextures, GrowPassParams};
 use bytemuck::{Pod, Zeroable};
 #[cfg(target_os = "macos")]
 use media::core_video::CVMetalTextureCache;
@@ -145,120 +148,6 @@ struct ShaderYuvData {
     s_yuv: gpu::Sampler,
 }
 
-/// Plays: what a blur's pass makes, as in shaders.wgsl: its region of the
-/// viewport (left, top, right and bottom), how far apart its taps are
-/// across and down, how many each way of the middle, and their weights
-/// from the middle out, four to a vector.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct BlurPassParams {
-    region: [f32; 4],
-    step: [f32; 2],
-    taps: u32,
-    pad: u32,
-    weights: [[f32; 4]; 17],
-}
-
-#[derive(blade_macros::ShaderData)]
-struct ShaderBlurPassData {
-    globals: GlobalParams,
-    blur_pass: BlurPassParams,
-    t_blur_source: gpu::TextureView,
-}
-
-/// Plays: where a blur's laid, as in shaders.wgsl, and the clip shape it's
-/// laid within.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct BlurLayParams {
-    region: [f32; 4],
-    clip_shape: u32,
-    pad: [u32; 3],
-}
-
-#[derive(blade_macros::ShaderData)]
-struct ShaderBlurLayData {
-    globals: GlobalParams,
-    blur_lay: BlurLayParams,
-    t_blur_source: gpu::TextureView,
-    b_clip_shapes: gpu::BufferPiece,
-    b_clip_edges: gpu::BufferPiece,
-    b_clip_bands: gpu::BufferPiece,
-}
-
-/// Plays: what a shape's pass grows, as in shaders.wgsl: its region of the
-/// viewport (left, top, right and bottom), and how far it grows it across
-/// and down.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GrowPassParams {
-    region: [f32; 4],
-    grown: [f32; 2],
-    pad: [f32; 2],
-}
-
-#[derive(blade_macros::ShaderData)]
-struct ShaderGrowPassData {
-    globals: GlobalParams,
-    grow_pass: GrowPassParams,
-    t_blur_source: gpu::TextureView,
-}
-
-/// Plays: how quads and sprites are drawn: over what's drawn, as one
-/// shape, the most of them and it kept, or cutting one out, taking away as
-/// much of it as they cover.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Blending {
-    Over,
-    Most,
-    Cut,
-}
-
-/// Plays: what's drawn in a blur, and room to blur it, for a size.
-struct BlurTextures {
-    size: gpu::Extent,
-    textures: [(gpu::Texture, gpu::TextureView); 2],
-}
-
-impl BlurTextures {
-    fn new(gpu: &gpu::Context, format: gpu::TextureFormat, size: gpu::Extent) -> Self {
-        let texture = || {
-            let texture = gpu.create_texture(gpu::TextureDesc {
-                name: "blur",
-                format,
-                size,
-                array_layer_count: 1,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: gpu::TextureDimension::D2,
-                usage: gpu::TextureUsage::RESOURCE | gpu::TextureUsage::TARGET,
-                external: None,
-            });
-            let view = gpu.create_texture_view(
-                texture,
-                gpu::TextureViewDesc {
-                    name: "blur",
-                    format,
-                    dimension: gpu::ViewDimension::D2,
-                    subresources: &Default::default(),
-                },
-            );
-            (texture, view)
-        };
-        Self {
-            size,
-            textures: [texture(), texture()],
-        }
-    }
-
-    fn destroy(&self, gpu: &gpu::Context) {
-        for (texture, view) in self.textures {
-            gpu.destroy_texture_view(view);
-            gpu.destroy_texture(texture);
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[repr(C)]
 struct PathSprite {
@@ -349,57 +238,7 @@ impl BladePipelines {
             write_mask: gpu::ColorWrites::default(),
         }];
         // Plays: quads and sprites as one shape, or cutting one out.
-        let shaped_kinds = [
-            (ShaderQuadsData::layout(), "vs_quad", "fs_quad"),
-            (
-                ShaderMonoSpritesData::layout(),
-                "vs_mono_sprite",
-                "fs_mono_sprite",
-            ),
-            (
-                ShaderPolySpritesData::layout(),
-                "vs_poly_sprite",
-                "fs_poly_sprite",
-            ),
-        ];
-        let shaped = |name, operation, src_factor, dst_factor| {
-            let component = gpu::BlendComponent {
-                src_factor,
-                dst_factor,
-                operation,
-            };
-            let color_targets = &[gpu::ColorTargetState {
-                format: surface_info.format,
-                blend: Some(gpu::BlendState {
-                    color: component,
-                    alpha: component,
-                }),
-                write_mask: gpu::ColorWrites::default(),
-            }];
-            shaped_kinds.each_ref().map(|(layout, vertex, fragment)| {
-                gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                    name,
-                    data_layouts: &[layout],
-                    vertex: shader.at(vertex),
-                    vertex_fetches: &[],
-                    primitive: gpu::PrimitiveState {
-                        topology: gpu::PrimitiveTopology::TriangleStrip,
-                        ..Default::default()
-                    },
-                    depth_stencil: None,
-                    fragment: Some(shader.at(fragment)),
-                    color_targets,
-                    multisample_state: gpu::MultisampleState::default(),
-                })
-            })
-        };
-        let (one, zero, unseen) = (
-            gpu::BlendFactor::One,
-            gpu::BlendFactor::Zero,
-            gpu::BlendFactor::OneMinusSrcAlpha,
-        );
-        let shape_most = shaped("shape-most", gpu::BlendOperation::Max, one, one);
-        let shape_cut = shaped("shape-cut", gpu::BlendOperation::Add, zero, unseen);
+        let (shape_most, shape_cut) = blur::shape_pipelines(gpu, &shader, surface_info.format);
 
         Self {
             quads: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
@@ -587,77 +426,11 @@ impl BladePipelines {
             }),
             backdrop_pass: backdrop::pass_pipeline(gpu, &shader),
             backdrops: backdrop::pipeline(gpu, &shader, color_targets),
-            blur_pass: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "blur-pass",
-                data_layouts: &[&ShaderBlurPassData::layout()],
-                vertex: shader.at("vs_blur_pass"),
-                vertex_fetches: &[],
-                primitive: gpu::PrimitiveState {
-                    topology: gpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                fragment: Some(shader.at("fs_blur_pass")),
-                color_targets: &[gpu::ColorTargetState {
-                    format: surface_info.format,
-                    blend: None,
-                    write_mask: gpu::ColorWrites::default(),
-                }],
-                multisample_state: gpu::MultisampleState::default(),
-            }),
-            blur_lay: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "blur-lay",
-                data_layouts: &[&ShaderBlurLayData::layout()],
-                vertex: shader.at("vs_blur_lay"),
-                vertex_fetches: &[],
-                primitive: gpu::PrimitiveState {
-                    topology: gpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                fragment: Some(shader.at("fs_blur_lay")),
-                color_targets: &[gpu::ColorTargetState {
-                    format: surface_info.format,
-                    blend: Some(gpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: gpu::ColorWrites::default(),
-                }],
-                multisample_state: gpu::MultisampleState::default(),
-            }),
+            blur_pass: blur::pass_pipeline(gpu, &shader, surface_info.format),
+            blur_lay: blur::lay_pipeline(gpu, &shader, surface_info.format),
             shape_most,
             shape_cut,
-            grow_pass: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "grow-pass",
-                data_layouts: &[&ShaderGrowPassData::layout()],
-                vertex: shader.at("vs_grow_pass"),
-                vertex_fetches: &[],
-                primitive: gpu::PrimitiveState {
-                    topology: gpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                fragment: Some(shader.at("fs_grow_pass")),
-                color_targets: &[gpu::ColorTargetState {
-                    format: surface_info.format,
-                    blend: None,
-                    write_mask: gpu::ColorWrites::default(),
-                }],
-                multisample_state: gpu::MultisampleState::default(),
-            }),
-        }
-    }
-
-    /// Plays: the pipeline quads (`kind` 0), glyphs (1) or images (2) are
-    /// drawn with, `over` what's drawn or as a shape's.
-    fn blended<'a>(
-        &'a self,
-        over: &'a gpu::RenderPipeline,
-        kind: usize,
-        blending: Blending,
-    ) -> &'a gpu::RenderPipeline {
-        match blending {
-            Blending::Over => over,
-            Blending::Most => &self.shape_most[kind],
-            Blending::Cut => &self.shape_cut[kind],
+            grow_pass: blur::grow_pipeline(gpu, &shader, surface_info.format),
         }
     }
 
@@ -1091,138 +864,6 @@ impl BladeRenderer {
         if let Some(textures) = self.blur_textures.take() {
             textures.destroy(&self.gpu);
         }
-    }
-
-    /// Plays: what's drawn in a blur, and room to blur it, made for the
-    /// frame's size.
-    fn blur_textures(&mut self) -> Option<[(gpu::Texture, gpu::TextureView); 2]> {
-        let size = self.surface_config.size;
-        if size.width == 0 || size.height == 0 {
-            return None;
-        }
-        if self
-            .blur_textures
-            .as_ref()
-            .is_some_and(|textures| textures.size != size)
-            && let Some(textures) = self.blur_textures.take()
-        {
-            textures.destroy(&self.gpu);
-        }
-        if self.blur_textures.is_none() {
-            let textures = BlurTextures::new(&self.gpu, self.target_info.format, size);
-            for (texture, _) in textures.textures {
-                self.command_encoder.init_texture(texture);
-            }
-            self.blur_textures = Some(textures);
-        }
-        self.blur_textures
-            .as_ref()
-            .map(|textures| textures.textures)
-    }
-
-    /// Plays: grow the shape drawn in the first of `textures` as `layer`
-    /// says, a pass at a time from one into the other, over its region;
-    /// hand back which has it. What isn't a shape is left as it is.
-    fn grow(
-        &mut self,
-        layer: &BlurLayer,
-        textures: &[(gpu::Texture, gpu::TextureView); 2],
-        globals: GlobalParams,
-    ) -> usize {
-        let [width, height] = globals.viewport_size;
-        let (Some(grown), Some(region)) = (layer.grown, layer.region(Size { width, height }))
-        else {
-            return 0;
-        };
-        let (passes, each) = grown.passes();
-        let params = GrowPassParams {
-            region,
-            grown: each,
-            pad: [0.; 2],
-        };
-        let mut at = 0;
-        for _ in 0..passes {
-            if let mut pass = self.command_encoder.render(
-                "grow pass",
-                gpu::RenderTargetSet {
-                    colors: &[gpu::RenderTarget {
-                        view: textures[1 - at].1,
-                        init_op: gpu::InitOp::Load,
-                        finish_op: gpu::FinishOp::Store,
-                    }],
-                    depth_stencil: None,
-                },
-            ) {
-                let mut encoder = pass.with(&self.pipelines.grow_pass);
-                encoder.bind(
-                    0,
-                    &ShaderGrowPassData {
-                        globals,
-                        grow_pass: params,
-                        t_blur_source: textures[at].1,
-                    },
-                );
-                encoder.draw(0, 4, 0, 1);
-            }
-            at = 1 - at;
-        }
-        at
-    }
-
-    /// Plays: blur what's drawn in `textures[at]` as `layer` says, a kernel
-    /// at a time from one into the other, across then down, over its
-    /// region; hand back which has it.
-    fn blur(
-        &mut self,
-        layer: &BlurLayer,
-        textures: &[(gpu::Texture, gpu::TextureView); 2],
-        at: usize,
-        globals: GlobalParams,
-    ) -> usize {
-        let [width, height] = globals.viewport_size;
-        let Some(region) = layer.region(Size { width, height }) else {
-            return at;
-        };
-        let mut at = at;
-        for (axis, sigma) in layer.blur.sigma.into_iter().enumerate() {
-            layer.blur.kernels(sigma, |kernel| {
-                let mut params = BlurPassParams {
-                    region,
-                    step: [0.; 2],
-                    taps: kernel.taps,
-                    pad: 0,
-                    weights: [[0.; 4]; 17],
-                };
-                params.step[axis] = kernel.spacing as f32;
-                for (tap, weight) in kernel.weights.iter().enumerate() {
-                    params.weights[tap / 4][tap % 4] = *weight;
-                }
-                if let mut pass = self.command_encoder.render(
-                    "blur pass",
-                    gpu::RenderTargetSet {
-                        colors: &[gpu::RenderTarget {
-                            view: textures[1 - at].1,
-                            init_op: gpu::InitOp::Load,
-                            finish_op: gpu::FinishOp::Store,
-                        }],
-                        depth_stencil: None,
-                    },
-                ) {
-                    let mut encoder = pass.with(&self.pipelines.blur_pass);
-                    encoder.bind(
-                        0,
-                        &ShaderBlurPassData {
-                            globals,
-                            blur_pass: params,
-                            t_blur_source: textures[at].1,
-                        },
-                    );
-                    encoder.draw(0, 4, 0, 1);
-                }
-                at = 1 - at;
-            });
-        }
-        at
     }
 
     pub fn draw(&mut self, scene: &Scene) {
@@ -1677,26 +1318,16 @@ impl BladeRenderer {
                             depth_stencil: None,
                         },
                     );
-                    let [width, height] = globals.viewport_size;
-                    let laid = layer.laid(Size { width, height });
-                    if let (Some(blurred), Some(region)) = (blurred, laid) {
-                        let mut encoder = pass.with(&self.pipelines.blur_lay);
-                        encoder.bind(
-                            0,
-                            &ShaderBlurLayData {
-                                globals,
-                                blur_lay: BlurLayParams {
-                                    region,
-                                    clip_shape: layer.clip_shape,
-                                    pad: [0; 3],
-                                },
-                                t_blur_source: blurred,
-                                b_clip_shapes,
-                                b_clip_edges,
-                                b_clip_bands,
-                            },
+                    if let Some(blurred) = blurred {
+                        let clip_shapes = [b_clip_shapes, b_clip_edges, b_clip_bands];
+                        blur::lay(
+                            &mut pass,
+                            &self.pipelines.blur_lay,
+                            layer,
+                            blurred,
+                            globals,
+                            clip_shapes,
                         );
-                        encoder.draw(0, 4, 0, 1);
                     }
                 }
                 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
