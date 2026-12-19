@@ -177,6 +177,9 @@ mod macos {
             crate_dir.join("src/window.rs"),
             crate_dir.join("src/platform.rs"),
             crate_dir.join("src/platform/mac/metal_renderer.rs"),
+            // Plays: see `Visualizer`.
+            crate_dir.join("src/scene/visualizer.rs"),
+            crate_dir.join("src/platform/mac/metal_renderer/visualizer.rs"),
         ];
         for src_path in src_paths {
             println!("cargo:rerun-if-changed={}", src_path.display());

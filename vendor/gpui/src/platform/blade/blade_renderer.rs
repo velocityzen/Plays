@@ -1,6 +1,9 @@
 // Doing `if let` gives you nice scoping with passes/encoders
 #![allow(irrefutable_let_patterns)]
 
+// Plays: see `Visualizer`.
+mod visualizer;
+
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use super::blade_yuv::{DEVELOPED_FORMAT, YuvParams, YuvTextures};
 use super::{BladeAtlas, BladeContext};
@@ -71,13 +74,6 @@ struct ShaderQuadsData {
 struct ShaderShadowsData {
     globals: GlobalParams,
     b_shadows: gpu::BufferPiece,
-}
-
-/// Plays: see `Visualizer`.
-#[derive(blade_macros::ShaderData)]
-struct ShaderVisualizersData {
-    globals: GlobalParams,
-    b_visualizers: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -526,20 +522,7 @@ impl BladePipelines {
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
             }),
-            visualizers: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "visualizers",
-                data_layouts: &[&ShaderVisualizersData::layout()],
-                vertex: shader.at("vs_visualizer"),
-                vertex_fetches: &[],
-                primitive: gpu::PrimitiveState {
-                    topology: gpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                fragment: Some(shader.at("fs_visualizer")),
-                color_targets,
-                multisample_state: gpu::MultisampleState::default(),
-            }),
+            visualizers: visualizer::pipeline(gpu, &shader, color_targets),
             shadows: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                 name: "shadows",
                 data_layouts: &[&ShaderShadowsData::layout()],
@@ -1670,19 +1653,14 @@ impl BladeRenderer {
                     );
                     encoder.draw(0, 4, 0, holes.len() as u32);
                 }
-                PrimitiveBatch::Visualizers(visualizers) => {
-                    let instance_buf =
-                        unsafe { self.instance_belt.alloc_typed(visualizers, &self.gpu) };
-                    let mut encoder = pass.with(&self.pipelines.visualizers);
-                    encoder.bind(
-                        0,
-                        &ShaderVisualizersData {
-                            globals,
-                            b_visualizers: instance_buf,
-                        },
-                    );
-                    encoder.draw(0, 4, 0, visualizers.len() as u32);
-                }
+                PrimitiveBatch::Visualizers(visualizers) => visualizer::draw(
+                    visualizers,
+                    &mut pass,
+                    &self.pipelines.visualizers,
+                    &mut self.instance_belt,
+                    &self.gpu,
+                    globals,
+                ),
                 PrimitiveBatch::Shadows(shadows) => {
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(shadows, &self.gpu) };

@@ -7,6 +7,11 @@ on macOS, and a few small fixes. Plays uses it through `[patch.crates-io]` in it
 Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 `script/gpui-fork diff` shows it all, as a patch to crates.io's.
 
+An addition to one of gpui's files goes in a module of its own beside
+it, named for the addition, such as `src/scene/visualizer.rs` beside
+`src/scene.rs`. The file keeps only the `mod` line and what can't move,
+such as a field or a match arm, so an upgrade merges with few conflicts.
+
 ## What changed
 
 `src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal`,
@@ -214,16 +219,18 @@ draws none):
   halo and all, and what that's clipped to, so a test can tell nothing cuts
   a panel's halo short.
 
-Visualizers (`src/scene.rs`, `src/window.rs`, `build.rs`, both renderers
-and their shaders; Windows draws none):
+Visualizers (`src/scene/visualizer.rs`, `src/window/visualizer.rs`, and
+each renderer's `visualizer.rs`, hooked into `src/scene.rs`,
+`src/window.rs`, `build.rs` and both renderers; their shaders; Windows
+draws none):
 
 - `Window::paint_visualizer(bounds, VisualizerShader, color)` paints a
   shader drawn whole on the GPU, as a `Visualizer` primitive: its kind,
   bounds, content mask, color and four parameters (`params`), which
   `VisualizerShader::encode` fills, with the window's scale factor.
   cbindgen writes the Metal header's
-  copy; asserts in `scene.rs` keep `bounds` on an 8-byte boundary and its
-  size 72 bytes, as WGSL lays it out.
+  copy; asserts in `scene/visualizer.rs` keep `bounds` on an 8-byte
+  boundary and its size 72 bytes, as WGSL lays it out.
 - `VisualizerShader::Speaker { level }`: a loudspeaker seen from the
   front, as large as fits in the middle of its bounds: two thin rings in
   the color, blurred over a point, which move out with `level` (0 to 1):

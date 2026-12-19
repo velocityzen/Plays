@@ -1,9 +1,12 @@
+// Plays: see `Visualizer`.
+mod visualizer;
+
 use super::metal_atlas::MetalAtlas;
 use crate::{
     AtlasTextureId, BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ContentMask,
     ContentTransform, DevicePixels, MonochromeSprite, PaintSurface, Path, PlatformAtlas, Point,
     PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Surface, Underline,
-    Visualizer, backdrop_level_region, backdrop_level_size, point, size,
+    backdrop_level_region, backdrop_level_size, point, size,
 };
 use hdr::{GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
 use anyhow::Result;
@@ -378,14 +381,7 @@ impl MetalRenderer {
             DRAWABLE_FORMAT,
         );
         // Plays: see `Visualizer`.
-        let visualizers_pipeline_state = build_pipeline_state(
-            &device,
-            &library,
-            "visualizers",
-            "visualizer_vertex",
-            "visualizer_fragment",
-            DRAWABLE_FORMAT,
-        );
+        let visualizers_pipeline_state = visualizer::pipeline_state(&device, &library);
         let underlines_pipeline_state = build_pipeline_state(
             &device,
             &library,
@@ -1255,67 +1251,6 @@ impl MetalRenderer {
             0,
             6,
             shadows.len() as u64,
-        );
-        *instance_offset = next_offset;
-        true
-    }
-
-    /// Plays: see `Visualizer`.
-    fn draw_visualizers(
-        &self,
-        visualizers: &[Visualizer],
-        instance_buffer: &mut InstanceBuffer,
-        instance_offset: &mut usize,
-        viewport_size: Size<DevicePixels>,
-        command_encoder: &metal::RenderCommandEncoderRef,
-    ) -> bool {
-        if visualizers.is_empty() {
-            return true;
-        }
-        align_offset(instance_offset);
-
-        command_encoder.set_render_pipeline_state(&self.visualizers_pipeline_state);
-        command_encoder.set_vertex_buffer(
-            VisualizerInputIndex::Vertices as u64,
-            Some(&self.unit_vertices),
-            0,
-        );
-        command_encoder.set_vertex_buffer(
-            VisualizerInputIndex::Visualizers as u64,
-            Some(&instance_buffer.metal_buffer),
-            *instance_offset as u64,
-        );
-        command_encoder.set_fragment_buffer(
-            VisualizerInputIndex::Visualizers as u64,
-            Some(&instance_buffer.metal_buffer),
-            *instance_offset as u64,
-        );
-        command_encoder.set_vertex_bytes(
-            VisualizerInputIndex::ViewportSize as u64,
-            mem::size_of_val(&viewport_size) as u64,
-            &viewport_size as *const Size<DevicePixels> as *const _,
-        );
-
-        let visualizer_bytes_len = mem::size_of_val(visualizers);
-        let next_offset = *instance_offset + visualizer_bytes_len;
-        if next_offset > instance_buffer.size {
-            return false;
-        }
-        let buffer_contents =
-            unsafe { (instance_buffer.metal_buffer.contents() as *mut u8).add(*instance_offset) };
-        unsafe {
-            ptr::copy_nonoverlapping(
-                visualizers.as_ptr() as *const u8,
-                buffer_contents,
-                visualizer_bytes_len,
-            );
-        }
-
-        command_encoder.draw_primitives_instanced(
-            metal::MTLPrimitiveType::Triangle,
-            0,
-            6,
-            visualizers.len() as u64,
         );
         *instance_offset = next_offset;
         true
@@ -2877,14 +2812,6 @@ enum QuadInputIndex {
     ClipBands = 5,
 }
 
-/// Plays: see `Visualizer`.
-#[repr(C)]
-enum VisualizerInputIndex {
-    Vertices = 0,
-    Visualizers = 1,
-    ViewportSize = 2,
-}
-
 #[repr(C)]
 enum UnderlineInputIndex {
     Vertices = 0,
@@ -3576,7 +3503,7 @@ pub fn render_offscreen(
     }
     for (bounds, shader, color) in visualizers {
         let (kind, params) = shader.encode(1.);
-        scene.insert_primitive(Visualizer {
+        scene.insert_primitive(crate::Visualizer {
             order: 0,
             kind,
             bounds: bounds.scale(1.),
