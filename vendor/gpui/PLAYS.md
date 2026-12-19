@@ -780,9 +780,10 @@ a display's name: on X11 the product name in the EDID of the monitor's
 first output, or else the monitor's own (its connector's), with the
 connector added where two have the same name; on Wayland the output's
 description, with its connector's name unless it has it; `None` elsewhere.
-`Window::fullscreen_on(display)` goes full screen on a display: X11 moves
-the window there first, its middle to the monitor's, as window managers
-put a window full screen on the monitor it is on (`fullscreen_frame`, in
+`Window::fullscreen_on(display)` (in `src/window/fullscreen.rs`, with
+`Window::set_frame`) goes full screen on a display: X11 moves the window
+there first, its middle to the monitor's, as window managers put a window
+full screen on the monitor it is on (`fullscreen_frame`, in
 `src/platform/linux/x11/window/placing.rs`); Wayland passes the output to
 `xdg_toplevel.set_fullscreen`, which the compositor may ignore; macOS, and
 any other platform, go full screen where the window is. The test window
