@@ -147,9 +147,9 @@ and `src/window/content_transform.rs`, hooked into `src/scene.rs`,
   puts its vectors on 8-byte boundaries, so asserts in `scene.rs` keep
   `PolychromeSprite`'s `content` on one and its size a multiple of 8.
 
-Upscaling (`src/scene.rs`, `src/window.rs`, `src/painter.rs`, both
-renderers and their sprite and surface fragment shaders; Windows draws
-none):
+Upscaling (`src/scene/upscaling.rs` and `src/window/upscaling.rs`, hooked
+into `src/scene.rs` and `src/window.rs`; `src/painter.rs`, both renderers
+and their sprite and surface fragment shaders; Windows draws none):
 
 - `Upscaling` says how a picture drawn bigger than its texture fills the
   screen pixels between texels: `Smooth`, as gpui draws it; `Sharp`, each
