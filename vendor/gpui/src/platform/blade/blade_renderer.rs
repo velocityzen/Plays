@@ -9,15 +9,17 @@ mod blur;
 mod offscreen;
 // Plays: see `Visualizer`.
 mod visualizer;
+// Plays: see `BladeRenderer::set_window_shape`.
+mod window_shape;
 // Plays: see `YuvTextures`.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod yuv;
 
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    Backdrop, Background, Bounds, ClipEdge, ClipShape, Corners, DevicePixels, GpuSpecs,
-    MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch, ProjectionMatrix, Quad,
-    ScaledPixels, Scene, Shadow, Size, Underline, Visualizer,
+    Backdrop, Background, Bounds, ClipEdge, ClipShape, DevicePixels, GpuSpecs, MonochromeSprite,
+    Path, Point, PolychromeSprite, PrimitiveBatch, ProjectionMatrix, Quad, ScaledPixels, Scene,
+    Shadow, Size, Underline, Visualizer,
 };
 use backdrop::{BackdropPassParams, BackdropTextures};
 use blade_graphics as gpu;
@@ -639,25 +641,6 @@ impl BladeRenderer {
                 textures.destroy(&self.gpu);
             }
         }
-    }
-
-    /// Plays: clip what's drawn on the window to `shape` with `radii`, in
-    /// device pixels, where the app draws its own decorations with rounded
-    /// corners; zero radii clip nothing. Shadows aren't clipped, so the
-    /// window's own shows under its corners.
-    pub fn set_window_shape(&mut self, shape: Bounds<ScaledPixels>, radii: Corners<ScaledPixels>) {
-        self.window_shape = [
-            shape.origin.x.0,
-            shape.origin.y.0,
-            shape.size.width.0,
-            shape.size.height.0,
-        ];
-        self.window_radii = [
-            radii.top_left.0,
-            radii.top_right.0,
-            radii.bottom_right.0,
-            radii.bottom_left.0,
-        ];
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {
