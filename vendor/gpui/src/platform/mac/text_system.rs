@@ -178,16 +178,7 @@ impl PlatformTextSystem for MacTextSystem {
         let lock = self.0.read();
         let font = &lock.fonts[font_id.0];
         let os2 = font.load_font_table(u32::from_be_bytes(*b"OS/2"))?;
-        let at = |offset: usize| {
-            os2.get(offset..offset + 2)
-                .map(|bytes| i16::from_be_bytes([bytes[0], bytes[1]]))
-        };
-        let (ascent, descent) = (at(74)?, at(76)?);
-        if i32::from(ascent) + i32::from(descent) == 0 {
-            return None;
-        }
-        let em = font.metrics().units_per_em as f32;
-        Some([f32::from(ascent) / em, f32::from(descent) / em])
+        crate::win_metrics_from_os2(&os2, font.metrics().units_per_em)
     }
 
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {

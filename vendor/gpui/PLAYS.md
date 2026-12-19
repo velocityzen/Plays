@@ -529,11 +529,13 @@ renderers):
 `TextSystem::font_id` (`src/text_system.rs`) is public, so Plays can tell
 whether a font a subtitle file names is installed: it fails for one that
 isn't, where `resolve_font` falls back to another.
-`TextSystem::underline_position` and `underline_thickness` read a font's
-underline from its metrics, where subtitles draw theirs.
-`TextSystem::win_metrics` reads a font's OS/2 win ascent and descent, as
-subtitles are sized by them: `PlatformTextSystem::win_metrics` on macOS,
-none elsewhere.
+`TextSystem::underline_position` and `underline_thickness`
+(`src/text_system/subtitle_metrics.rs`, hooked into `src/text_system.rs`)
+read a font's underline from its metrics, where subtitles draw theirs.
+`TextSystem::win_metrics`, there too, reads a font's OS/2 win ascent and
+descent once for each font, as subtitles are sized by them:
+`PlatformTextSystem::win_metrics` (`src/platform.rs`) on macOS, read with
+`win_metrics_from_os2`, none elsewhere.
 
 `src/platform/mac/text_system.rs`: a font whose features turn `kern` off
 is laid out with a kern of 0 (`kCTKernAttributeName`), as CoreText kerns
