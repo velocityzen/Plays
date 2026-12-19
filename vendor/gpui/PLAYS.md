@@ -548,8 +548,9 @@ on Apple's scale (`css_weight`, in
 Medium at 530 and a weight of 500 found the Regular.
 
 Fonts added from bytes of their own (`Cow::Owned`), as subtitles bring
-them (`src/platform/mac/text_system.rs`, and
-`src/text_system/added_fonts.rs`, hooked into `src/text_system.rs`):
+them (`src/platform/mac/text_system/embedded.rs`, hooked into
+`src/platform/mac/text_system.rs`, and `src/text_system/added_fonts.rs`,
+hooked into `src/text_system.rs`):
 
 - each font of a collection is added, copied out of it once; a font of a
   PostScript name already added isn't again
