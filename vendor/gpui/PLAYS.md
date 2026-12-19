@@ -744,20 +744,22 @@ where they are inside it, and opened there again, crept down and right. macOS al
 where they are asked to; Wayland lets the compositor place them.
 
 `src/platform.rs`, `src/window.rs`, and the macOS and test windows:
-`Window::set_fullscreen_style` picks how `toggle_fullscreen` goes full
-screen on macOS. `FullscreenStyle::OwnSpace` is macOS's own full screen, in
-a Space of its own. With `FullscreenStyle::OverDisplay` the window covers
-its display's whole frame instead, in the Space it is in, at once. While
-it does, it can't be moved or resized, has no shadow or traffic lights,
-and stays at the normal level. While it is key, the app's presentation
-options auto-hide the menu bar and Dock; the window delegate restores them
-when it isn't key. Going back restores the window's frame, style, shadow,
-level and the app's presentation options. `is_fullscreen` is true either
-way, and `window_bounds` gives the bounds from before. One full screen
-already leaves the way it came. A window covering a display that goes
-away, which macOS moves to another, covers that one instead; going back,
-a frame on no screen any more is centered on the window's screen, as much
-of it as fits. A window leaving its own Space is full screen until macOS
+`Window::set_fullscreen_style` (in `src/window/fullscreen.rs`) picks how
+`toggle_fullscreen` goes full screen on macOS. `FullscreenStyle::OwnSpace`
+is macOS's own full screen, in a Space of its own. With
+`FullscreenStyle::OverDisplay` the window covers its display's whole frame
+instead, in the Space it is in, at once (`toggle_covering`, in
+`src/platform/mac/window/covering.rs`). While it does, it can't be moved
+or resized, has no shadow or traffic lights, and stays at the normal
+level. While it is key, the app's presentation options auto-hide the menu
+bar and Dock; the window delegate restores them when it isn't key. Going
+back restores the window's frame, style, shadow, level and the app's
+presentation options. `is_fullscreen` is true either way, and
+`window_bounds` gives the bounds from before. One full screen already
+leaves the way it came. A window covering a display that goes away, which
+macOS moves to another, covers that one instead; going back, a frame on no
+screen any more is centered on the window's screen, as much of it as fits
+(`on_screens`). A window leaving its own Space is full screen until macOS
 says it has left (`windowDidExitFullScreen:`), then says it moved: macOS
 puts it back in the Space it came from at the end, and one moved to
 another display before that was in neither. The test window keeps the

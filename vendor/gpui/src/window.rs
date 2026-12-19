@@ -66,6 +66,8 @@ mod clip_shape;
 mod content_transform;
 // Plays: see `Window::paint_hole`.
 mod hole;
+// Plays: see `Window::set_fullscreen_style`.
+mod fullscreen;
 // Plays: see `Window::is_moving`.
 mod moving;
 // Plays: see `Window::set_on_top`.
@@ -4101,18 +4103,6 @@ impl Window {
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();
-    }
-
-    /// Plays: how the window goes full screen from now on
-    /// (`toggle_fullscreen`); one full screen now leaves the way it came.
-    /// Only macOS has a choice.
-    pub fn set_fullscreen_style(&self, style: crate::FullscreenStyle) {
-        self.platform_window.set_fullscreen_style(style);
-    }
-
-    /// Plays: how the window goes full screen.
-    pub fn fullscreen_style(&self) -> crate::FullscreenStyle {
-        self.platform_window.fullscreen_style()
     }
 
     /// Plays: go full screen on `display` rather than where the window is.
