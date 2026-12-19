@@ -3,20 +3,36 @@
 //! slider with its value beside it.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, SharedString, Window, div};
+use gpui::{AnyElement, App, ElementId, SharedString, Window, div};
 
-use super::{Card, ComponentSize, Sizable, Slider};
+use super::{Card, ComponentSize, Icon, Sizable, Slider};
+use crate::focus::{self, KeyFocus};
 use crate::theme::Theme;
+use crate::theme::controls::BUTTON_ICON;
+use crate::theme::radius;
 use crate::theme::settings::{SLIDER_VALUE_WIDTH, SLIDER_WIDTH};
 use crate::theme::text::TextStyle;
 
 /// Rows on one card, a hairline between each, under an optional heading.
-/// Small, its heading and its card's corners are smaller.
+/// Small, its heading and its card's corners are smaller. Foldable, its
+/// heading opens and closes it.
 #[derive(IntoElement, Default)]
 pub struct FormGroup {
     title: Option<SharedString>,
     rows: Vec<AnyElement>,
     size: ComponentSize,
+    fold: Option<Fold>,
+}
+
+/// What's told whether a group is to be open.
+type ToggleHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+
+/// What opens and closes a group: its heading, as it's named for tests,
+/// whether it's open, and what's told whether it's to be.
+struct Fold {
+    id: ElementId,
+    open: bool,
+    on_toggle: ToggleHandler,
 }
 
 impl FormGroup {
@@ -27,6 +43,24 @@ impl FormGroup {
     /// The heading above its card.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Its heading, `id`, opens and closes it, a chevron before it saying
+    /// which it does: closed, only its heading shows. A click on the
+    /// heading, or Space or Return on it, tells `on_toggle` whether it's to
+    /// be open. Tests find its rows as `{id}-rows`.
+    pub fn foldable(
+        mut self,
+        id: impl Into<ElementId>,
+        open: bool,
+        on_toggle: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.fold = Some(Fold {
+            id: id.into(),
+            open,
+            on_toggle: Box::new(on_toggle),
+        });
         self
     }
 }
@@ -55,25 +89,71 @@ impl RenderOnce for FormGroup {
                 .child(row)
         });
         let small = self.size == ComponentSize::Small;
+        let text = |heading: gpui::Div| {
+            if small {
+                heading.text_label()
+            } else {
+                heading.text_heading()
+            }
+        };
+        let open = self.fold.as_ref().is_none_or(|fold| fold.open);
+        let rows = Card::new()
+            .with_size(self.size)
+            .flex()
+            .flex_col()
+            .children(rows);
+        let (heading, rows) = match self.fold {
+            None => (
+                self.title
+                    .map(|title| text(div().px_1().child(title)).into_any_element()),
+                rows.into_any_element(),
+            ),
+            Some(Fold {
+                id,
+                open,
+                on_toggle,
+            }) => {
+                let stop = focus::stop(id.clone(), window, cx);
+                let selector = id.to_string();
+                let chevron = Icon::new(if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                })
+                .size(self.size.pick(BUTTON_ICON))
+                .color(theme.text_muted);
+                let heading = text(div())
+                    .id(id)
+                    .debug_selector({
+                        let selector = selector.clone();
+                        move || selector
+                    })
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1()
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| on_toggle(&!open, window, cx))
+                    .child(chevron)
+                    .children(self.title)
+                    .key_focus(
+                        stop.as_ref(),
+                        Some(self.size.pick(radius::CONTROL)),
+                        window,
+                        cx,
+                    );
+                let rows = div()
+                    .debug_selector(move || format!("{selector}-rows"))
+                    .child(rows);
+                (Some(heading.into_any_element()), rows.into_any_element())
+            }
+        };
         div()
             .flex()
             .flex_col()
             .map(|this| if small { this.gap_1p5() } else { this.gap_2() })
-            .when_some(self.title, |this, title| {
-                let heading = div().px_1().child(title);
-                this.child(if small {
-                    heading.text_label()
-                } else {
-                    heading.text_heading()
-                })
-            })
-            .child(
-                Card::new()
-                    .with_size(self.size)
-                    .flex()
-                    .flex_col()
-                    .children(rows),
-            )
+            .children(heading)
+            .when(open, |this| this.child(rows))
     }
 }
 

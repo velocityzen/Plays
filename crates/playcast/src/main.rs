@@ -14,6 +14,7 @@ mod graphs;
 mod hls;
 mod kept;
 mod loader;
+mod logged;
 mod picture;
 mod player;
 mod screen;
@@ -38,7 +39,7 @@ const NAME: &str = "PlayCast";
 const LOG: &str = concat!(env!("CARGO_CRATE_NAME"), "=info,airplay=info");
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG)).init();
+    let logged = logged::init(LOG);
     Application::new().with_assets(assets::Assets).run(|cx| {
         cx.on_action(|_: &Quit, cx| cx.quit());
         let quit = if cfg!(target_os = "macos") {
@@ -54,7 +55,7 @@ fn main() {
         // It's the window: closed, it's gone.
         cx.on_window_closed(|cx| cx.quit()).detach();
         window::set_up(cx);
-        window::open(window::Setup::app(), cx);
+        window::open(window::Setup::app(logged), cx);
         cx.activate(true);
     });
 }

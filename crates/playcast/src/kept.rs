@@ -1,7 +1,9 @@
 //! What PlayCast keeps between runs, in `playcast` in the user's config
-//! folder: what it acts as, and who it is to the senders that paired with
-//! it, so a restart does not ask them to pair again.
+//! folder: what it acts as, who it is to the senders that paired with it,
+//! so a restart does not ask them to pair again, and how its window is
+//! laid out.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -62,6 +64,7 @@ impl Default for Settings {
 
 const SETTINGS: &str = "settings.json";
 const AIRPLAY: &str = "airplay.json";
+const LAYOUT: &str = "layout.json";
 
 impl Settings {
     /// As kept in `folder`; the defaults where none are, or they can't be
@@ -72,6 +75,36 @@ impl Settings {
 
     pub fn write(&self, folder: &Folder) -> io::Result<()> {
         write(folder, SETTINGS, self)
+    }
+}
+
+/// How its window is laid out: the groups folded to their headings, by
+/// their headings, and whether the log shows.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub folded: BTreeSet<String>,
+    pub log: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            folded: BTreeSet::new(),
+            log: true,
+        }
+    }
+}
+
+impl Layout {
+    /// As kept in `folder`; every group open and the log shown where none
+    /// is, or it can't be read.
+    pub fn read(folder: &Folder) -> Self {
+        read(folder, LAYOUT).unwrap_or_default()
+    }
+
+    pub fn write(&self, folder: &Folder) -> io::Result<()> {
+        write(folder, LAYOUT, self)
     }
 }
 

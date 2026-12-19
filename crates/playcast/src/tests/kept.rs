@@ -55,6 +55,35 @@ fn settings_kept_in_part_keep_that_part() {
 }
 
 #[test]
+fn a_layout_is_kept_and_read_back() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let layout = Layout {
+        folded: ["Identity".to_owned(), "Paired senders".to_owned()].into(),
+        log: false,
+    };
+    layout.write(&folder).unwrap();
+    assert_eq!(Layout::read(&folder), layout);
+}
+
+/// Not kept, or broken, every group is open and the log shows.
+#[test]
+fn a_layout_not_kept_or_broken_is_all_open() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let open = Layout {
+        folded: BTreeSet::new(),
+        log: true,
+    };
+    assert_eq!(Layout::read(&folder), open);
+    fs::create_dir_all(&scratch.0).unwrap();
+    for broken in ["", "{", "[]", r#"{"folded": "Device"}"#] {
+        fs::write(scratch.file(LAYOUT), broken).unwrap();
+        assert_eq!(Layout::read(&folder), open, "{broken}");
+    }
+}
+
+#[test]
 fn an_identity_and_its_pairings_are_kept_and_read_back() {
     let scratch = Scratch::new();
     let folder = scratch.folder();

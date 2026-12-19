@@ -86,9 +86,7 @@ impl Video {
             .debug_selector(|| "video".into())
             .relative()
             .flex_1()
-            // As wide as the window leaves it, not as its picture.
-            .min_w_0()
-            .h_full()
+            .w_full()
             .bg(gpui::black());
         let picture = self.shown.as_ref().map(|shown| {
             img(Arc::clone(&shown.image))

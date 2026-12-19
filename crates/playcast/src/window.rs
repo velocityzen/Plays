@@ -1,8 +1,9 @@
 //! PlayCast's window, in three columns. On the left, what it acts as, who
 //! it is, the senders paired with it, and the network it fetches through.
-//! In the center, the video, black till there's a picture. On the right,
-//! what senders do, graphs of the last 2 minutes, the stream and what it
-//! fetched.
+//! In the center, the video, black till there's a picture, and under it
+//! the log, which slides down out of view and up again. On the right, what
+//! senders do, graphs of the last 2 minutes, the stream and what it
+//! fetched. Each group of a column folds to its heading.
 
 use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr};
@@ -13,17 +14,24 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    App, AppContext, Bounds, Context, Corner, Div, Entity, FocusHandle, Focusable, IntoElement,
-    KeyBinding, KeyDownEvent, ParentElement, Pixels, Render, Styled, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, div, point, prelude::*, px, size,
+    App, AppContext, Bounds, ClipboardItem, Context, Corner, Div, Entity, FocusHandle, Focusable,
+    Hsla, IntoElement, KeyBinding, KeyDownEvent, ParentElement, Pixels, Render, ScrollStrategy,
+    SharedString, Styled, Task, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
+    WindowOptions, actions, div, point, prelude::*, px, size, uniform_list,
 };
+use log::Level;
 use ui::components::{
-    Badge, Button, ComponentSize, FormGroup, FormRow, MenuFade, MenuRow, Meter, Panel, Popover,
-    Segmented, Sizable, Slide, Slider,
+    Badge, Button, ComponentSize, FormGroup, FormRow, Icon, MenuFade, MenuRow, Meter, Panel,
+    Popover, Segmented, Sizable, Slide, Slider,
 };
-use ui::focus;
+use ui::fade::{Fade, Fades};
+use ui::focus::{self, KeyFocus};
 use ui::text_input::{self, TextInput};
-use ui::theme::{Theme, UiFont, controls, menu, pick_ui_font, refresh_system_colors, system};
+use ui::theme::controls::BUTTON_ICON;
+use ui::theme::text::TextStyle;
+use ui::theme::{
+    Theme, UiFont, controls, menu, pick_ui_font, radius, refresh_system_colors, system,
+};
 
 use crate::airplay::{AirPlay, paired_ids};
 use crate::decode::{SoundStream, VideoStream};
@@ -31,8 +39,9 @@ use crate::device::{Device, SignIn};
 use crate::fetch::Fetched;
 use crate::graphs::{self, History, Sample};
 use crate::hls::Version;
-use crate::kept::{self, Folder, Settings};
+use crate::kept::{self, Folder, Layout, Settings};
 use crate::loader::{self, Playback};
+use crate::logged::{Line, Logged};
 use crate::session::{Session, Shared, Shown};
 use crate::speaker::{self, Speaker};
 use crate::speed::{Network, Speed, rate};
@@ -68,6 +77,16 @@ const VALUE_WIDTH: Pixels = px(220.);
 /// How wide a meter is before what it measures.
 const METER_WIDTH: Pixels = px(64.);
 
+/// How tall the log's heading is, which stays, and its lines, which slide
+/// down out of view.
+const LOG_HEADING: Pixels = px(30.);
+const LOG_HEIGHT: Pixels = px(200.);
+
+/// How wide a log line's time is, its level, and what logged it at most.
+const LOG_TIME_WIDTH: Pixels = px(64.);
+const LOG_LEVEL_WIDTH: Pixels = px(40.);
+const LOG_TARGET_WIDTH: Pixels = px(160.);
+
 /// What a text field's in, where Return and Escape leave it.
 const FIELD: &str = "PlayCastField";
 
@@ -95,16 +114,19 @@ pub struct Setup {
     pub announces: bool,
     /// Whether it plays sound through the default output.
     pub sound: bool,
+    /// What's logged, for the log.
+    pub logged: Arc<Logged>,
 }
 
 impl Setup {
-    /// The app's.
-    pub fn app() -> Self {
+    /// The app's, its log showing what's `logged`.
+    pub fn app(logged: Arc<Logged>) -> Self {
         Self {
             folder: Folder::user(),
             at: Ipv4Addr::UNSPECIFIED.into(),
             announces: true,
             sound: true,
+            logged,
         }
     }
 }
@@ -150,6 +172,14 @@ pub struct PlayCast {
     dragging: Rc<Cell<bool>>,
     /// Whether the menu of devices is open.
     device_menu: MenuFade,
+    /// The groups folded, and whether the log shows.
+    layout: Layout,
+    /// The lines the log shows, as of how many changes of what's logged.
+    log_lines: Rc<Vec<Line>>,
+    log_changes: Option<u64>,
+    log_scroll: UniformListScrollHandle,
+    /// How far the log's lines are slid up into view.
+    log_slide: Fade,
     /// The rate its sound is decoded at: its speaker's.
     rate: u32,
     /// What the graphs show.
@@ -167,7 +197,9 @@ impl PlayCast {
             .as_ref()
             .map(Settings::read)
             .unwrap_or_default();
+        let layout = setup.folder.as_ref().map(Layout::read).unwrap_or_default();
         let (nudge, mut nudged) = mpsc::unbounded();
+        setup.logged.watch(nudge.clone());
         let redraw = cx.spawn(async move |this, cx| {
             while nudged.next().await.is_some() {
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -216,6 +248,11 @@ impl PlayCast {
             password,
             dragging: Rc::default(),
             device_menu: MenuFade::default(),
+            log_slide: Fade::new(layout.log),
+            layout,
+            log_lines: Rc::default(),
+            log_changes: None,
+            log_scroll: UniformListScrollHandle::new(),
             nudge,
             _nudged: redraw,
             _ticks: ticks,
@@ -471,20 +508,21 @@ impl PlayCast {
             });
         let password = (self.settings.sign_in == SignIn::Password)
             .then(|| FormRow::new("Password", self.field(&self.password, cx)).small());
-        group("Device")
+        self.group("Device", cx)
             .child(FormRow::new("Name", self.field(&self.name, cx)).small())
             .child(FormRow::new("Device", self.device_picker(cx)).small())
             .child(FormRow::new("Sign-in", sign_in).small())
             .children(password)
     }
 
-    fn identity_section(&self, theme: &Theme) -> FormGroup {
+    fn identity_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
         let device = format!(
             "{} ({})",
             self.settings.device.name(),
             self.settings.device.model()
         );
-        let mut group = group("Identity")
+        let mut group = self
+            .group("Identity", cx)
             .child(info(theme, "Name", self.settings.name.clone()))
             .child(info(theme, "Device", device));
         match &self.airplay {
@@ -510,7 +548,7 @@ impl PlayCast {
             .as_ref()
             .map(|airplay| paired_ids(&airplay.identity()))
             .unwrap_or_default();
-        let group = group("Paired senders");
+        let group = self.group("Paired senders", cx);
         if ids.is_empty() {
             return group.child(note(theme, "None"));
         }
@@ -523,9 +561,9 @@ impl PlayCast {
         }))
     }
 
-    fn session_section(&self, theme: &Theme) -> FormGroup {
+    fn session_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
         let session = self.session.get();
-        let mut group = group("Session");
+        let mut group = self.group("Session", cx);
         if let Some(pin) = &session.pin {
             let pin = div()
                 .text_size(px(32.))
@@ -593,7 +631,7 @@ impl PlayCast {
         let cut = Button::new("cut", if cut { "Connect" } else { "Cut" })
             .small()
             .on_click(cx.listener(move |this, _, _, cx| this.set_cut(!cut, cx)));
-        group("Network")
+        self.group("Network", cx)
             .child(info(theme, "Speed", speed))
             .child(
                 row()
@@ -606,12 +644,13 @@ impl PlayCast {
             .child(info(theme, "Throughput", measured))
     }
 
-    fn graphs_section(&self, theme: &Theme) -> Option<Div> {
+    fn graphs_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         if self.history.samples().is_empty() {
             return None;
         }
         let graphs = self.history.graphs(Instant::now());
-        let group = group("Graphs")
+        let group = self
+            .group("Graphs", cx)
             .children(graphs.map(|graph| row().child(graph.view(theme))))
             .child(row().child(graphs::axis(theme)));
         Some(div().debug_selector(|| "graphs".into()).child(group))
@@ -619,9 +658,9 @@ impl PlayCast {
 
     /// The stream: its versions, the one playing marked; what's decoded;
     /// and the pictures dropped.
-    fn stream_section(&self, theme: &Theme) -> FormGroup {
+    fn stream_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
         let session = self.session.get();
-        let group = group("Stream");
+        let group = self.group("Stream", cx);
         let Some(playback) = &session.playback else {
             return group.child(note(theme, "None"));
         };
@@ -666,9 +705,9 @@ impl PlayCast {
             .children(screen.map(|screen| info(theme, "Dropped", frames(screen.dropped()))))
     }
 
-    fn fetches_section(&self, theme: &Theme) -> FormGroup {
+    fn fetches_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
         let session = self.session.get();
-        let mut group = group("Fetched");
+        let mut group = self.group("Fetched", cx);
         if let Some(Shared(screen)) = &session.screen {
             group = group.children(screen.skipped().iter().map(|skipped| {
                 warning(
@@ -702,6 +741,193 @@ impl PlayCast {
                 .children(fetching)
                 .children(fetched),
         )
+    }
+
+    /// A group of a column's, under `title`, which folds to it.
+    fn group(&self, title: &'static str, cx: &mut Context<Self>) -> FormGroup {
+        let this = cx.entity().downgrade();
+        FormGroup::new().title(title).small().foldable(
+            SharedString::from(format!("fold-{title}")),
+            !self.layout.folded.contains(title),
+            move |&open, _, cx| {
+                let _ = this.update(cx, |this, cx| this.fold(title, open, cx));
+            },
+        )
+    }
+
+    /// Fold the group under `title` to its heading, or open it, and keep
+    /// that.
+    pub fn fold(&mut self, title: &str, open: bool, cx: &mut Context<Self>) {
+        let changed = match open {
+            true => self.layout.folded.remove(title),
+            false => self.layout.folded.insert(title.to_owned()),
+        };
+        if changed {
+            self.keep_layout();
+            cx.notify();
+        }
+    }
+
+    /// Slide the log's lines up into view, or down out of it, and keep
+    /// that.
+    pub fn show_log(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if shown == self.layout.log {
+            return;
+        }
+        self.layout.log = shown;
+        self.log_slide.show(shown, ui::now(cx), Fades::get(cx));
+        self.keep_layout();
+        cx.notify();
+    }
+
+    /// Keep how the window's laid out, as it's changed.
+    fn keep_layout(&self) {
+        if let Some(folder) = &self.setup.folder
+            && let Err(err) = self.layout.write(folder)
+        {
+            log::warn!("could not keep PlayCast's layout: {err}");
+        }
+    }
+
+    /// The log, under the video: its heading, which stays, and its lines,
+    /// slid up into view as far as they are.
+    fn log_panel(&mut self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.sync_log();
+        let now = ui::now(cx);
+        let shown = self.log_slide.at(now);
+        if self.log_slide.fading(now) {
+            window.request_animation_frame();
+        }
+        div()
+            .debug_selector(|| "log".into())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .child(self.log_heading(theme, window, cx))
+            .children((shown > 0.).then(|| self.log_body(theme, shown)))
+    }
+
+    /// Take the lines logged, if they changed: the newest come into view,
+    /// unless the log's scrolled up from them.
+    fn sync_log(&mut self) {
+        let since = self.log_changes.unwrap_or(u64::MAX);
+        let Some((changes, lines)) = self.setup.logged.since(since) else {
+            return;
+        };
+        let scrolled = self.log_scroll.0.borrow().base_handle.clone();
+        let at_end = -scrolled.offset().y >= scrolled.max_offset().height - px(1.);
+        self.log_changes = Some(changes);
+        self.log_lines = Rc::new(lines);
+        if at_end && let Some(last) = self.log_lines.len().checked_sub(1) {
+            self.log_scroll.scroll_to_item(last, ScrollStrategy::Bottom);
+        }
+    }
+
+    /// The log's heading: a click on its title slides the lines down out
+    /// of view, or up into it. It says how many there are, and how many
+    /// are errors and warnings, with Copy and Clear.
+    fn log_heading(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let count = |level| {
+            self.log_lines
+                .iter()
+                .filter(|line| line.level == level)
+                .count()
+        };
+        let (errors, warnings) = (count(Level::Error), count(Level::Warn));
+        let stop = focus::stop("log-toggle", window, cx);
+        let chevron = Icon::new(if self.layout.log {
+            "chevron-down"
+        } else {
+            "chevron-up"
+        })
+        .size(ComponentSize::Small.pick(BUTTON_ICON))
+        .color(theme.text_muted);
+        let toggle = div()
+            .id("log-toggle")
+            .debug_selector(|| "log-toggle".into())
+            .h_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.show_log(!this.layout.log, cx)))
+            .child(chevron)
+            .child(div().text_label().child("Log"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(counted(self.log_lines.len(), "line")),
+            )
+            .key_focus(
+                stop.as_ref(),
+                Some(ComponentSize::Small.pick(radius::CONTROL)),
+                window,
+                cx,
+            );
+        let tally = |said: String, color: Hsla| div().text_xs().text_color(color).child(said);
+        let empty = self.log_lines.is_empty();
+        div()
+            .h(LOG_HEADING)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(toggle)
+            .when(errors > 0, |this| {
+                this.child(tally(counted(errors, "error"), theme.danger))
+            })
+            .when(warnings > 0, |this| {
+                this.child(tally(counted(warnings, "warning"), warning_color()))
+            })
+            .child(div().flex_1())
+            .child(
+                Button::new("log-copy", "Copy")
+                    .small()
+                    .disabled(empty)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let copied: Vec<String> = this.log_lines.iter().map(Line::said).collect();
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.join("\n")));
+                    })),
+            )
+            .child(
+                Button::new("log-clear", "Clear")
+                    .small()
+                    .disabled(empty)
+                    .on_click(cx.listener(|this, _, _, _| this.setup.logged.clear())),
+            )
+    }
+
+    /// The log's lines, `shown` of the way up into view: the newest last,
+    /// each on a line of its own.
+    fn log_body(&self, theme: &Theme, shown: f32) -> Div {
+        let colors = LogColors {
+            text: theme.text,
+            muted: theme.text_muted,
+            error: theme.danger,
+            warning: warning_color(),
+        };
+        let lines = Rc::clone(&self.log_lines);
+        let list = match lines.is_empty() {
+            true => note(theme, "Nothing logged").into_any_element(),
+            false => uniform_list("log-lines", lines.len(), move |range, _, _| {
+                range.map(|at| log_line(&lines[at], at, colors)).collect()
+            })
+            .track_scroll(self.log_scroll.clone())
+            .size_full()
+            .into_any_element(),
+        };
+        div()
+            .debug_selector(|| "log-body".into())
+            .h(LOG_HEIGHT * shown)
+            .flex_none()
+            .overflow_hidden()
+            .child(div().h(LOG_HEIGHT).py_1().child(list))
     }
 
     /// A key the window has, as no control took it: Tab and ⇧Tab go
@@ -928,19 +1154,110 @@ fn bytes(bytes: u64) -> String {
     }
 }
 
+/// The colors of a log line's parts: its text, its time and what logged
+/// it, and its level where it's an error or a warning.
+#[derive(Clone, Copy)]
+struct LogColors {
+    text: Hsla,
+    muted: Hsla,
+    error: Hsla,
+    warning: Hsla,
+}
+
+/// The line `at` of the log, on one line: when, how bad, what logged it,
+/// and what it said, cut short where it doesn't fit.
+fn log_line(line: &Line, at: usize, colors: LogColors) -> Div {
+    let level = match line.level {
+        Level::Error => colors.error,
+        Level::Warn => colors.warning,
+        Level::Info => colors.text,
+        Level::Debug | Level::Trace => colors.muted,
+    };
+    div()
+        .debug_selector(move || format!("log-line-{at}"))
+        .flex()
+        .gap_2()
+        .px_3()
+        .text_xs()
+        .whitespace_nowrap()
+        .child(
+            div()
+                .flex_none()
+                .w(LOG_TIME_WIDTH)
+                .text_right()
+                .text_color(colors.muted)
+                .text_figures_even()
+                .child(format!("{:.3}", line.at.as_secs_f64())),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(LOG_LEVEL_WIDTH)
+                .text_color(level)
+                .child(line.level.as_str()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .max_w(LOG_TARGET_WIDTH)
+                .truncate()
+                .text_color(colors.muted)
+                .child(line.target.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(colors.text)
+                .child(one_line(&line.text)),
+        )
+}
+
+/// What a warning's said in.
+fn warning_color() -> Hsla {
+    gpui::rgb(system::light::ORANGE).into()
+}
+
+/// `text` on one line, its lines one after another.
+fn one_line(text: &str) -> String {
+    text.lines().collect::<Vec<_>>().join(" ")
+}
+
+/// `count` of `what`, as it's said: "1 error", "2 errors".
+fn counted(count: usize, what: &str) -> String {
+    match count {
+        1 => format!("1 {what}"),
+        _ => format!("{count} {what}s"),
+    }
+}
+
 impl Render for PlayCast {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
+        let center = div()
+            .debug_selector(|| "center-column".into())
+            .flex_1()
+            // As wide as the window leaves it, not as its picture.
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                self.video
+                    .render(&self.session.get(), Instant::now(), window),
+            )
+            .child(self.log_panel(&theme, window, cx));
         let left = column("left", LEFT_WIDTH)
             .child(self.device_section(cx))
-            .child(self.identity_section(&theme))
+            .child(self.identity_section(&theme, cx))
             .child(self.paired_section(&theme, cx))
             .child(self.network_section(&theme, cx));
         let right = column("right", RIGHT_WIDTH)
-            .child(self.session_section(&theme))
-            .children(self.graphs_section(&theme))
-            .child(self.stream_section(&theme))
-            .child(self.fetches_section(&theme));
+            .child(self.session_section(&theme, cx))
+            .children(self.graphs_section(&theme, cx))
+            .child(self.stream_section(&theme, cx))
+            .child(self.fetches_section(&theme, cx));
         div()
             .key_context("PlayCast")
             .track_focus(&self.focus)
@@ -954,10 +1271,7 @@ impl Render for PlayCast {
             .font_family(theme.font.clone())
             .text_sm()
             .child(left)
-            .child(
-                self.video
-                    .render(&self.session.get(), Instant::now(), window),
-            )
+            .child(center)
             .child(right)
     }
 }
@@ -976,11 +1290,6 @@ fn column(id: &'static str, width: Pixels) -> gpui::Stateful<Div> {
         .flex()
         .flex_col()
         .gap_4()
-}
-
-/// A group of the left column's, under `title`.
-fn group(title: &'static str) -> FormGroup {
-    FormGroup::new().title(title).small()
 }
 
 /// A row of a group's that isn't a form's: as much room around it.

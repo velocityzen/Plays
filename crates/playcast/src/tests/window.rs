@@ -2,6 +2,8 @@ use gpui::{
     Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point,
 };
 
+use ui::testing::{click, draw, fade_over, find, painted, shows};
+
 use super::*;
 use crate::testing::Scratch;
 
@@ -12,6 +14,7 @@ fn open(scratch: &Scratch, cx: &mut TestAppContext) -> WindowHandle<PlayCast> {
         at: Ipv4Addr::LOCALHOST.into(),
         announces: false,
         sound: false,
+        logged: Arc::default(),
     };
     cx.update(set_up);
     let window = cx.add_window(|window, cx| PlayCast::new(setup, window, cx));
@@ -820,6 +823,286 @@ fn the_video_fits_in_its_column(cx: &mut TestAppContext) {
     let video = cx.debug_bounds("video").unwrap();
     assert_eq!(video.left(), LEFT_WIDTH, "{video:?}");
     assert_eq!(video.right(), px(1100.) - RIGHT_WIDTH, "{video:?}");
+    // Over the log.
+    assert_eq!(video.top(), px(0.), "{video:?}");
+    assert_eq!(
+        video.bottom(),
+        px(720.) - LOG_HEADING - LOG_HEIGHT,
+        "{video:?}"
+    );
     let right = cx.debug_bounds("right-column").unwrap();
     assert_eq!(right.right(), px(1100.), "{right:?}");
+}
+
+/// The groups that show with nothing playing, by their headings: the left
+/// column's, then the right's.
+const GROUPS: [&str; 7] = [
+    "Device",
+    "Identity",
+    "Paired senders",
+    "Network",
+    "Session",
+    "Stream",
+    "Fetched",
+];
+
+/// A tag made of `text`, as tests find what's drawn by.
+fn tag(text: String) -> &'static str {
+    text.leak()
+}
+
+/// Each group folds to its heading, and opens again, a click on its
+/// heading at a time; what's folded is kept.
+#[gpui::test]
+fn each_group_folds_to_its_heading(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    for title in GROUPS {
+        let heading = tag(format!("fold-{title}"));
+        let rows = tag(format!("fold-{title}-rows"));
+        assert!(shows(cx, rows), "{title} starts open");
+        click(cx, heading);
+        assert!(shows(cx, heading), "{title}'s heading stays");
+        assert!(!shows(cx, rows), "{title} folds");
+    }
+    let folded = Layout::read(&scratch.folder()).folded;
+    assert_eq!(folded, GROUPS.map(String::from).into());
+    // Folded, what's in a group is gone with it.
+    assert!(!shows(cx, "device"));
+    assert!(!shows(cx, "speed"));
+
+    click(cx, "fold-Device");
+    assert!(shows(cx, "fold-Device-rows"));
+    assert!(shows(cx, "device"));
+    let folded = Layout::read(&scratch.folder()).folded;
+    assert!(!folded.contains("Device"), "{folded:?}");
+    assert!(folded.contains("Network"), "{folded:?}");
+}
+
+/// It opens laid out as it was kept: the groups folded stay so, and the
+/// log stays out of view.
+#[gpui::test]
+fn it_opens_laid_out_as_kept(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let kept = Layout {
+        folded: ["Identity".to_owned(), "Fetched".to_owned()].into(),
+        log: false,
+    };
+    kept.write(&scratch.folder()).unwrap();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    for title in GROUPS {
+        let rows = tag(format!("fold-{title}-rows"));
+        let folded = kept.folded.contains(title);
+        assert_eq!(shows(cx, rows), !folded, "{title}");
+    }
+    assert!(shows(cx, "log-toggle"));
+    assert!(!shows(cx, "log-body"));
+}
+
+/// A line logged at `ms` milliseconds, at `level`, saying `text`.
+fn logged_line(ms: u64, level: log::Level, text: &str) -> Line {
+    Line {
+        at: Duration::from_millis(ms),
+        level,
+        target: "PlayCast::loader".into(),
+        text: text.to_owned().into(),
+    }
+}
+
+/// Log `lines`, and draw the window.
+fn log_lines(
+    window: WindowHandle<PlayCast>,
+    cx: &mut VisualTestContext,
+    lines: impl IntoIterator<Item = Line>,
+) {
+    window
+        .update(cx, |view, _, _| {
+            for line in lines {
+                view.setup.logged.push(line);
+            }
+        })
+        .unwrap();
+    draw(cx);
+}
+
+/// `count` lines, each saying which it is, from `from` on.
+fn numbered(from: u64, count: u64) -> impl Iterator<Item = Line> {
+    (from..from + count).map(|at| logged_line(at, log::Level::Info, &format!("line {at}")))
+}
+
+/// Whether the text `text` is painted.
+fn painted_text(cx: &mut VisualTestContext, text: &str) -> bool {
+    painted(cx).iter().any(|(painted, _)| painted == text)
+}
+
+/// What's logged shows in the log, the newest in view, and the heading
+/// says how many lines there are.
+#[gpui::test]
+fn what_is_logged_shows_the_newest_in_view(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    assert!(painted_text(cx, "Nothing logged"));
+    assert!(painted_text(cx, "0 lines"));
+    log_lines(window, cx, numbered(0, 1));
+    assert!(painted_text(cx, "line 0"));
+    assert!(painted_text(cx, "1 line"));
+    log_lines(window, cx, numbered(1, 99));
+    assert!(shows(cx, "log-line-99"));
+    assert!(painted_text(cx, "line 99"));
+    assert!(!shows(cx, "log-line-0"), "the first is out of view");
+    assert!(painted_text(cx, "100 lines"));
+    assert!(!painted_text(cx, "Nothing logged"));
+}
+
+/// Scroll the log by `by` pixels: up, toward its first lines, if more
+/// than 0.
+fn scroll_log(cx: &mut VisualTestContext, by: f32) {
+    let at = find(cx, "log-body").center();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    draw(cx);
+}
+
+/// Scrolled up from the newest lines, the log stays where it is as more
+/// come; scrolled back to them, it follows them again.
+#[gpui::test]
+fn scrolled_up_the_log_stays_where_it_is(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    log_lines(window, cx, numbered(0, 100));
+    scroll_log(cx, 100_000.);
+    assert!(shows(cx, "log-line-0"));
+    log_lines(window, cx, numbered(100, 1));
+    assert!(shows(cx, "log-line-0"), "it stays");
+    assert!(!shows(cx, "log-line-100"));
+    scroll_log(cx, -100_000.);
+    assert!(shows(cx, "log-line-100"));
+    log_lines(window, cx, numbered(101, 1));
+    assert!(shows(cx, "log-line-101"), "it follows");
+    assert!(!shows(cx, "log-line-0"));
+}
+
+/// A click on the log's heading slides its lines down out of view, and
+/// the video takes their room; another slides them back up, with what was
+/// logged meanwhile. Each is kept.
+#[gpui::test]
+fn the_log_slides_out_of_view_and_back(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    log_lines(window, cx, numbered(0, 1));
+    assert_eq!(find(cx, "log-body").size.height, LOG_HEIGHT);
+
+    click(cx, "log-toggle");
+    assert!(!shows(cx, "log-body"));
+    let video = find(cx, "video");
+    assert_eq!(video.bottom(), px(720.) - LOG_HEADING, "{video:?}");
+    let heading = find(cx, "log-toggle");
+    assert_eq!(heading.bottom(), px(720.), "{heading:?}");
+    assert!(!Layout::read(&scratch.folder()).log);
+
+    log_lines(
+        window,
+        cx,
+        [logged_line(5, log::Level::Info, "while hidden")],
+    );
+    assert!(painted_text(cx, "2 lines"), "the heading counts on");
+    click(cx, "log-toggle");
+    assert_eq!(find(cx, "log-body").size.height, LOG_HEIGHT);
+    assert!(painted_text(cx, "while hidden"));
+    assert_eq!(
+        find(cx, "video").bottom(),
+        px(720.) - LOG_HEADING - LOG_HEIGHT
+    );
+    assert!(Layout::read(&scratch.folder()).log);
+}
+
+/// The log's lines slide by the UI's fades: part of the way partway, and
+/// gone once they're done.
+#[gpui::test]
+fn the_log_slides_as_the_ui_fades(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    fade_over(cx, Duration::from_secs(1));
+    click(cx, "log-toggle");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    let partway = find(cx, "log-body").size.height;
+    assert!(
+        partway > px(0.) && partway < LOG_HEIGHT,
+        "{partway:?} of {LOG_HEIGHT:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(600));
+    assert!(!shows(cx, "log-body"));
+}
+
+/// Copy copies every line as it was logged, each on a line of its own;
+/// Clear lets them go. With none, neither does anything.
+#[gpui::test]
+fn copy_copies_the_lines_and_clear_clears_them(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let lines = [
+        logged_line(1, log::Level::Info, "fetched main.m3u8"),
+        logged_line(2, log::Level::Error, "could not decode\nframe 12"),
+    ];
+    log_lines(window, cx, lines.clone());
+    click(cx, "log-copy");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let said = format!("{}\n{}", lines[0].said(), lines[1].said());
+    assert_eq!(copied.as_deref(), Some(said.as_str()));
+
+    click(cx, "log-clear");
+    assert!(!shows(cx, "log-line-0"));
+    assert!(painted_text(cx, "Nothing logged"));
+    assert!(painted_text(cx, "0 lines"));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    click(cx, "log-copy");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("before"), "nothing to copy");
+}
+
+/// The heading says how many errors and warnings there are, where there
+/// are any; a line of many lines shows on one.
+#[gpui::test]
+fn errors_and_warnings_are_counted(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    log_lines(window, cx, numbered(0, 2));
+    assert!(
+        !painted(cx)
+            .iter()
+            .any(|(painted, _)| painted.contains("error"))
+    );
+    assert!(
+        !painted(cx)
+            .iter()
+            .any(|(painted, _)| painted.contains("warning"))
+    );
+    log_lines(
+        window,
+        cx,
+        [
+            logged_line(2, log::Level::Error, "could not decode\nframe 12"),
+            logged_line(3, log::Level::Error, "lost the sender"),
+            logged_line(4, log::Level::Warn, "slow"),
+        ],
+    );
+    assert!(painted_text(cx, "2 errors"));
+    assert!(painted_text(cx, "1 warning"));
+    assert!(painted_text(cx, "could not decode frame 12"));
 }
