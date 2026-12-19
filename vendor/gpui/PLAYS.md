@@ -491,11 +491,13 @@ a test can tell; `Window::painted_text_clips`, what each was clipped to;
 `Window::painted_text_colors`, the color it starts in.
 
 Text drawn into memory, for Plays' screenshots with subtitles:
-`WrappedLine::glyphs` (`src/text_system/line.rs`) lists the glyphs `paint`
-would draw, where, and in what color, the same way `paint_line` places
-them; `TextSystem::rasterize_line_glyph` (`src/text_system.rs`) rasterizes
-one at a scale factor as `Window::paint_glyph` or `paint_emoji` would, into
-a `GlyphRaster` of coverage (or BGRA for emoji) and where it goes.
+`WrappedLine::glyphs` (`src/text_system/line/glyphs.rs`, hooked into
+`src/text_system/line.rs`) lists the glyphs `paint` would draw, where, and
+in what color, the same way `paint_line` places them;
+`TextSystem::rasterize_line_glyph` (`src/text_system/glyph_raster.rs`,
+hooked into `src/text_system.rs`) rasterizes one at a scale factor as
+`Window::paint_glyph` or `paint_emoji` would, into a `GlyphRaster` of
+coverage (or BGRA for emoji) and where it goes.
 
 Scenes drawn off screen, for subtitles laid over video frames
 (`src/painter.rs`, `src/offscreen.rs`, `src/window.rs`,
