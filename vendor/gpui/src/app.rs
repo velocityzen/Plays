@@ -1897,17 +1897,6 @@ impl App {
                 .contains_key(&action.as_any().type_id())
     }
 
-    /// Plays: how long a tooltip takes to fade in as it shows, and out
-    /// once it goes, from as far as it got; none (at once) unless set.
-    pub fn set_tooltip_fades(&mut self, fade_in: Duration, fade_out: Duration) {
-        self.tooltip_fades = (fade_in, fade_out);
-    }
-
-    /// Plays: how long a tooltip takes to fade in, and out, as set.
-    pub fn tooltip_fades(&self) -> (Duration, Duration) {
-        self.tooltip_fades
-    }
-
     /// Plays: say whether the menu bar's items can run now: `validate`
     /// answers for the actions it knows, `None` for those it leaves to
     /// [`Self::is_action_available`]. An action handled globally is
