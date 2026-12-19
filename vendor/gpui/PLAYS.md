@@ -480,12 +480,13 @@ them, and panicked.
 a cluster of characters starts (`unicode-segmentation`, a dependency now,
 not a dev-dependency), as long as fits with its suffix as drawn. It added
 up each character's width alone, which cut joined letters (Arabic) and
-emoji made of several too early, and could cut a letter from its mark or
-a family emoji to one person. The line is laid out whole once, each
-cluster as wide as its glyphs; the cut so found is laid out with its suffix
-and moved back while it doesn't fit, or on while the next does. A wrapper
-keeps these widths for up to 1024 lines (`Cuts`), so a line is laid out
-again only for a cut not yet tried.
+emoji made of several too early, and could cut a letter from its mark or a
+family emoji to one person. The line is laid out whole once, each cluster
+as wide as its glyphs; the cut so found is laid out with its suffix and
+moved back while it doesn't fit, or on while the next does. A wrapper
+keeps these widths for up to 1024 lines (`Cuts`, in
+`src/text_system/line_wrapper/cuts.rs`), so a line is laid out again only
+for a cut not yet tried.
 `Window::painted_text` (test builds only, `src/window/painted_text.rs`,
 hooked into `src/window.rs` and `src/elements/text.rs`) lists each line
 of text the window drew last, as it reads once truncated, and where, so
