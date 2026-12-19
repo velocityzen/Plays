@@ -25,11 +25,11 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 
 use crate::{
-    AnyWindowHandle, BehindRegion, Bounds, Corners, Decorations, DisplayId, Globals, GpuSpecs,
-    Modifiers, Output, Pixels, PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, ResizeEdge, ScaledPixels, Size, Tiling, WaylandClientStatePtr,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
-    WindowDecorations, WindowParams, px, size,
+    AnyWindowHandle, BehindRegion, Bounds, Decorations, DisplayId, Globals, GpuSpecs, Modifiers,
+    Output, Pixels, PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, ResizeEdge, Size, Tiling, WaylandClientStatePtr, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
+    WindowParams, px, size,
 };
 use crate::{
     Capslock,
@@ -40,6 +40,9 @@ use crate::{
     },
 };
 use crate::{WindowKind, scene::Scene};
+
+// Plays: see `WaylandWindowState::window_shape`.
+mod window_shape;
 
 #[derive(Default)]
 pub(crate) struct Callbacks {
@@ -227,23 +230,6 @@ impl WaylandWindowState {
             WindowDecorations::Server => px(0.0),
             WindowDecorations::Client => self.client_inset.unwrap_or(px(0.0)),
         }
-    }
-
-    /// Plays: the window's rounded rectangle, within its inset, and its
-    /// corners' radii, in device pixels, where the app draws its own
-    /// decorations. See `window_shape`.
-    fn window_shape(&self) -> (Bounds<ScaledPixels>, Corners<ScaledPixels>) {
-        let radius = match self.decorations {
-            WindowDecorations::Server => px(0.0),
-            WindowDecorations::Client => self.client_corner_radius,
-        };
-        window_shape(
-            self.bounds.size,
-            self.inset(),
-            self.tiling,
-            radius,
-            self.scale,
-        )
     }
 }
 
@@ -1316,29 +1302,6 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
-}
-
-// Plays: the rectangle within `inset` of a surface of `size`, on its sides
-// that aren't tiled, and `radius` for each corner neither side by which is,
-// scaled by `scale`.
-fn window_shape(
-    size: Size<Pixels>,
-    inset: Pixels,
-    tiling: Tiling,
-    radius: Pixels,
-    scale: f32,
-) -> (Bounds<ScaledPixels>, Corners<ScaledPixels>) {
-    let shape = inset_by_tiling(Bounds::new(Point::default(), size), inset, tiling);
-    let round = |tiled: bool, beside: bool| {
-        if tiled || beside { px(0.0) } else { radius }
-    };
-    let radii = Corners {
-        top_left: round(tiling.top, tiling.left),
-        top_right: round(tiling.top, tiling.right),
-        bottom_right: round(tiling.bottom, tiling.right),
-        bottom_left: round(tiling.bottom, tiling.left),
-    };
-    (shape.scale(scale), radii.scale(scale))
 }
 
 // Plays
