@@ -106,6 +106,10 @@ pub struct Decoder {
     on_gpu: frame::Video,
     /// Tells it from other decoders, to the pool.
     id: u64,
+    /// The GPU declined it or failed on it since it opened, for tests: a
+    /// VM's VideoToolbox refuses a session now and then, as either.
+    #[cfg(test)]
+    refused: bool,
 }
 
 impl Decoder {
@@ -137,6 +141,8 @@ impl Decoder {
             discard: Discard::Default,
             on_gpu: frame::Video::empty(),
             id: pool::new_id(),
+            #[cfg(test)]
+            refused: false,
         })
     }
 
@@ -151,6 +157,12 @@ impl Decoder {
     pub(crate) fn pretend_on(&mut self, decoder: Pooled, hardware: Hardware) {
         self.decoder = decoder;
         self.hardware = Some(hardware);
+    }
+
+    /// Whether the GPU declined it or failed on it since it opened.
+    #[cfg(test)]
+    pub(crate) fn refused(&self) -> bool {
+        self.refused
     }
 
     /// Whether it takes each packet's base layer alone: HEVC of more than
@@ -324,6 +336,10 @@ impl Decoder {
         if let Some(Hardware { api, .. }) = self.hardware {
             log::info!("{api} declined this video; decoding in software");
         }
+        #[cfg(test)]
+        {
+            self.refused = true;
+        }
         self.decoder.spoil();
         self.hardware = None;
         self.stale = false;
@@ -343,6 +359,10 @@ impl Decoder {
     pub fn give_up_gpu(&mut self) -> bool {
         if self.hardware.is_none() {
             return false;
+        }
+        #[cfg(test)]
+        {
+            self.refused = true;
         }
         // The one that failed isn't kept for reuse.
         self.decoder.spoil();
@@ -444,6 +464,10 @@ impl Decoder {
         let Some(Hardware { api, only }) = self.hardware else {
             return false;
         };
+        #[cfg(test)]
+        {
+            self.refused = true;
+        }
         self.errors += 1;
         self.decoder.spoil();
         let at_once = only || ffmpeg_safe::Described::of(self.parameters.id()).intra_only;

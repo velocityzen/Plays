@@ -116,7 +116,10 @@ fn a_gpu_frame_copied_into_the_last_ones_memory_is_as_one_copied_into_new(tc: Te
         let Some(frames) = frames else {
             static SAID: Once = Once::new();
             SAID.call_once(|| {
-                skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+                skipped::skip(
+                    skipped::Need::Gpu,
+                    "no GPU here decoded H.264: there's none, or it refused",
+                );
             });
             return;
         };

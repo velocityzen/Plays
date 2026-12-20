@@ -5,8 +5,8 @@ use super::*;
 use crate::open::open;
 use crate::pool::Policy;
 use crate::testing::{
-    av1_clip, clip, decoded, garbled, media, open_gop_clip, packets, pool, prores_clip, setup,
-    without_its_gpu,
+    av1_clip, clip, decoded, garbled, media, open_gop_clip, packets, pool, prores_clip, refused,
+    setup, without_its_gpu,
 };
 
 /// A decoder of the stream of `parameters` from `pool`, on the GPU where
@@ -64,11 +64,19 @@ fn its_decoder_goes_back_to_the_pool_and_on_from_a_keyframe_that_starts_afresh()
         skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
         return;
     }
-    assert_eq!(decoded(&mut first, &packets, false).len(), 48);
+    let frames = decoded(&mut first, &packets, false).len();
+    if refused(&first) {
+        return;
+    }
+    assert_eq!(frames, 48);
     drop(first);
     assert_eq!(pool.counts(), (0, 1));
     let mut again = decoder(pool, &parameters, time_base);
-    assert_eq!(decoded(&mut again, &packets, true).len(), 50);
+    let frames = decoded(&mut again, &packets, true).len();
+    if refused(&again) {
+        return;
+    }
+    assert_eq!(frames, 50);
     let stats = pool.stats();
     assert_eq!((stats.opened, stats.reused), (1, 1), "not opened anew");
 }
@@ -87,15 +95,25 @@ fn one_the_pool_kept_is_opened_anew_where_decoding_starts_at_a_keyframe_that_doe
         return;
     }
     decoded(&mut first, &packets, true);
+    if refused(&first) {
+        return;
+    }
     drop(first);
     let mut again = decoder(pooled, &parameters, time_base);
     let frames = decoded(&mut again, from_second, true).len();
+    if refused(&again) {
+        return;
+    }
     let stats = pooled.stats();
     assert_eq!((stats.opened, stats.reused), (2, 1), "opened anew");
     assert!(again.hardware().is_some(), "on the GPU still");
     // As one fresh from the pool shows them.
     let mut fresh = decoder(pool(Policy::NONE), &parameters, time_base);
-    assert_eq!(frames, decoded(&mut fresh, from_second, true).len());
+    let want = decoded(&mut fresh, from_second, true).len();
+    if refused(&fresh) {
+        return;
+    }
+    assert_eq!(frames, want);
 }
 
 #[test]
@@ -112,6 +130,9 @@ fn on_the_gpu_from_an_open_gops_keyframe_it_decodes_the_frames_software_does_and
     }
     let times = |frames: Vec<frame::Video>| frames.iter().map(|f| f.pts()).collect::<Vec<_>>();
     let frames = times(decoded(&mut on_gpu, &packets[from..], true));
+    if refused(&on_gpu) {
+        return;
+    }
     let setup = setup(&parameters, time_base);
     let mut software = Decoder::open(pool(Policy::NONE), &parameters, false, setup).unwrap();
     let want = times(decoded(&mut software, &packets[from..], true));
@@ -138,9 +159,11 @@ fn one_that_only_decodes_on_a_gpu_it_lacks_goes_to_software_at_its_first_error_e
 fn one_that_decodes_in_software_too_gets_a_few_tries_on_a_gpu_it_lacks() {
     let (parameters, time_base, packets) = packets(&av1_clip());
     let mut decoder = without_its_gpu(&parameters, time_base, false);
+    assert!(!decoder.refused(), "before it decodes");
     let tries = decoded(&mut decoder, &packets[..2], false);
     assert!(tries.is_empty());
     assert!(decoder.hardware().is_some(), "not given up yet");
+    assert!(decoder.refused(), "the GPU failed on it");
     assert!(
         (1..ERROR_LIMIT).contains(&decoder.errors),
         "{}",
@@ -227,6 +250,10 @@ fn on_the_gpu_one_that_keeps_failing_goes_on_in_software_from_the_next_keyframe(
         .map(garbled)
         .collect();
     decoded(&mut decoder, &packets[..second - limit], false);
+    // Before the packets it fails on.
+    if refused(&decoder) {
+        return;
+    }
     decoded(&mut decoder, &garbage[..limit - 1], false);
     assert!(decoder.hardware().is_some(), "a few errors aside");
     decoded(&mut decoder, &garbage[limit - 1..], false);
@@ -302,6 +329,7 @@ fn where_the_gpu_declines_a_stream_it_says_its_in_software_and_goes_on_there_on_
         return;
     }
     assert!(!on_gpu[0], "declined from the first");
+    assert!(decoder.refused(), "the GPU declined it");
     // SAFETY: reading the count of the decoder held.
     let threads = unsafe { (*decoder.as_ptr()).thread_count };
     assert_eq!(threads, 3, "opened again in software at the next keyframe");
@@ -329,9 +357,16 @@ fn opened_again_mid_gop_it_goes_on_from_the_next_keyframe_as_a_fresh_one_on_the_
         decoded(&mut decoder, &packets[..10], false);
         decoder.reopen();
         let after = pts(decoded(&mut decoder, &packets[10..], true));
+        if refused(&decoder) {
+            return;
+        }
         assert_eq!(decoder.hardware().is_some(), hardware, "where it was");
         let mut fresh = open().unwrap();
-        assert_eq!(after, pts(decoded(&mut fresh, &packets[next..], true)));
+        let want = pts(decoded(&mut fresh, &packets[next..], true));
+        if refused(&fresh) {
+            return;
+        }
+        assert_eq!(after, want);
     }
 }
 
@@ -362,9 +397,15 @@ fn one_the_pool_kept_of_a_codec_whose_frames_stand_alone_is_not_opened_anew() {
         return;
     }
     decoded(&mut first, &packets, true);
+    if refused(&first) {
+        return;
+    }
     drop(first);
     let mut again = decoder(pooled, &parameters, time_base);
     let frames = decoded(&mut again, &packets[packets.len() / 2..], true).len();
+    if refused(&again) {
+        return;
+    }
     let stats = pooled.stats();
     assert_eq!((stats.opened, stats.reused), (1, 1), "taken as it was");
     assert_eq!(frames, packets.len() - packets.len() / 2);

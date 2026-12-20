@@ -233,7 +233,10 @@ fn one_that_decodes_on_the_gpu_alone_stops_once_its_decoder_goes_on_in_software(
 #[test]
 fn on_the_gpu_its_frames_stay_there_or_come_to_memory_and_count_as_playback_as_asked() {
     let (parameters, time_base, packets) = packets(&clip());
-    for (in_memory, playing) in [(false, false), (true, true)] {
+    // Playback counted where its frames stay on the GPU: a frame there says
+    // the GPU took the stream, which a VM's VideoToolbox refuses now and
+    // then, as one in memory doesn't.
+    for (in_memory, playing) in [(false, true), (true, false)] {
         let options = Options {
             in_memory,
             playing,
@@ -257,7 +260,10 @@ fn on_the_gpu_its_frames_stay_there_or_come_to_memory_and_count_as_playback_as_a
             panic!("a frame");
         };
         if !is_hardware_frame(&frame) && !in_memory {
-            skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+            skipped::skip(
+                skipped::Need::Gpu,
+                "no GPU here decoded H.264: there's none, or it refused",
+            );
             return;
         }
         assert_eq!(is_hardware_frame(&frame), !in_memory);
