@@ -12,6 +12,10 @@ use crate::testing::Gate;
 /// The paths asked for, in order.
 pub type Asked = Arc<Mutex<Vec<String>>>;
 
+/// What a test makes to serve at a path, in place of the file there:
+/// `None` for the file.
+type Made = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+
 /// How each response pauses halfway through, like a congested
 /// connection's, its ranges not offered: till its client goes, or till
 /// the test opens a gate.
@@ -31,25 +35,38 @@ pub fn serve(dir: PathBuf, stall: Option<Duration>) -> SocketAddr {
 
 /// As `serve`, noting each path asked for.
 pub fn serve_noting(dir: PathBuf, stall: Option<Duration>) -> (SocketAddr, Asked) {
-    let (addr, asked, _) = serve_all(dir, stall.map(|_| Stall::TillGone));
+    let (addr, asked, _) = serve_all(dir, stall.map(|_| Stall::TillGone), None);
     (addr, asked)
+}
+
+/// As `serve`, what `made` makes for a path served in place of the file
+/// there, as a live stream's playlists change.
+pub fn serve_made(
+    dir: PathBuf,
+    made: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static,
+) -> SocketAddr {
+    serve_all(dir, None, Some(Arc::new(made))).0
 }
 
 /// As `serve`, each response paused halfway through till the gate it
 /// gives is opened.
 pub fn serve_stalling(dir: PathBuf) -> (SocketAddr, Arc<Gate>) {
     let gate = Arc::new(Gate::default());
-    let (addr, _, _) = serve_all(dir, Some(Stall::Till(gate.clone())));
+    let (addr, _, _) = serve_all(dir, Some(Stall::Till(gate.clone())), None);
     (addr, gate)
 }
 
 /// As `serve`, holding a request unanswered when told to (`Hold`).
 pub fn serve_holding(dir: PathBuf) -> (SocketAddr, Arc<Hold>) {
-    let (addr, _, hold) = serve_all(dir, None);
+    let (addr, _, hold) = serve_all(dir, None, None);
     (addr, hold)
 }
 
-fn serve_all(dir: PathBuf, stall: Option<Stall>) -> (SocketAddr, Asked, Arc<Hold>) {
+fn serve_all(
+    dir: PathBuf,
+    stall: Option<Stall>,
+    made: Option<Made>,
+) -> (SocketAddr, Asked, Arc<Hold>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let (asked, hold) = (Asked::default(), Arc::new(Hold::default()));
@@ -58,8 +75,10 @@ fn serve_all(dir: PathBuf, stall: Option<Stall>) -> (SocketAddr, Asked, Arc<Hold
         for stream in listener.incoming().flatten() {
             let dir = dir.clone();
             let (noting, holding) = (noting.clone(), holding.clone());
-            let stall = stall.clone();
-            std::thread::spawn(move || respond(stream, &dir, stall, &noting, &holding));
+            let (stall, made) = (stall.clone(), made.clone());
+            std::thread::spawn(move || {
+                respond(stream, &dir, stall, made.as_ref(), &noting, &holding);
+            });
         }
     });
     (addr, asked, hold)
@@ -147,7 +166,14 @@ fn stream_live(mut stream: TcpStream, file: &Path, seconds: f64, time: &Time) {
     let _ = reader.read(&mut [0; 1]);
 }
 
-fn respond(mut stream: TcpStream, dir: &Path, stall: Option<Stall>, asked: &Asked, hold: &Hold) {
+fn respond(
+    mut stream: TcpStream,
+    dir: &Path,
+    stall: Option<Stall>,
+    made: Option<&Made>,
+    asked: &Asked,
+    hold: &Hold,
+) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut request = String::new();
     if reader.read_line(&mut request).is_err() {
@@ -174,7 +200,9 @@ fn respond(mut stream: TcpStream, dir: &Path, stall: Option<Stall>, asked: &Aske
         let _ = reader.read(&mut [0; 1]);
         return;
     }
-    let Ok(body) = std::fs::read(dir.join(path.trim_start_matches('/'))) else {
+    let body = made.and_then(|made| made(path));
+    let body = body.or_else(|| std::fs::read(dir.join(path.trim_start_matches('/'))).ok());
+    let Some(body) = body else {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;

@@ -1,6 +1,6 @@
 //! An HLS media playlist: the segments of one version or rendition of a
 //! stream, each with its address, its bytes and how long it plays, and the
-//! playlist cut to start at one of them.
+//! playlist cut to start at one of them and to end.
 
 use url::Url;
 
@@ -28,7 +28,8 @@ pub(super) struct Segment {
     pub range: Option<(u64, u64)>,
     /// How long it plays, in seconds, as the playlist says.
     pub duration: f64,
-    /// When it starts, in seconds after the playlist's first segment.
+    /// When it starts, in seconds after the playlist's first segment, or
+    /// on the timeline of a live stream's playlist read before (`place`).
     pub start: f64,
     /// Its tags but its key and map, as written for FFmpeg, and its address.
     lines: Vec<String>,
@@ -59,6 +60,10 @@ impl Segment {
             && next.map == self.map
     }
 }
+
+/// How many segments from the end of a live stream's playlist it starts,
+/// as FFmpeg starts one.
+const LIVE_START: usize = 3;
 
 /// A media playlist, as it lists its segments.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,8 +168,9 @@ impl MediaPlaylist {
         Some(list)
     }
 
-    /// The playlist as FFmpeg reads it, from segment `first` on: each
-    /// segment keeps its sequence number, its key and its map.
+    /// The playlist as FFmpeg reads it, from segment `first` on, as a
+    /// list that ends: each segment keeps its sequence number, its key and
+    /// its map. Of a live stream, FFmpeg reads the segments listed now.
     pub fn cut(&self, first: usize) -> String {
         let mut text = String::from("#EXTM3U\n");
         for line in &self.header {
@@ -207,9 +213,7 @@ impl MediaPlaylist {
                 text.push('\n');
             }
         }
-        if self.ended {
-            text.push_str("#EXT-X-ENDLIST\n");
-        }
+        text.push_str("#EXT-X-ENDLIST\n");
         text
     }
 
@@ -231,14 +235,69 @@ impl MediaPlaylist {
     }
 
     /// Segment `at` of `from`, another version's playlist, as a segment of
-    /// this one: the same, as versions are cut alike, or else the one
-    /// playing when it starts; the last past either's end.
+    /// this one. Of a live stream, the one with the same number, as FFmpeg
+    /// matches them. Else the same, as versions are cut and numbered alike,
+    /// or else the one playing when it starts. The last past either's end.
     pub fn segment_like(&self, from: &MediaPlaylist, at: usize) -> usize {
+        if !(self.ended && from.ended) {
+            return self.numbered(from.sequence_of(at));
+        }
         let last = self.segments.len().saturating_sub(1);
-        if from.segments.len() == self.segments.len() {
+        if from.segments.len() == self.segments.len() && from.sequence == self.sequence {
             return at.min(last);
         }
         (from.segments.get(at)).map_or(last, |segment| self.at(segment.start))
+    }
+
+    /// The media sequence number of segment `at`.
+    pub fn sequence_of(&self, at: usize) -> u64 {
+        self.sequence.saturating_add(at as u64)
+    }
+
+    /// The segment numbered `sequence`: the first if it is no longer
+    /// listed, the last if it is not listed yet.
+    pub fn numbered(&self, sequence: u64) -> usize {
+        let at = sequence.saturating_sub(self.sequence);
+        let last = self.segments.len().saturating_sub(1);
+        usize::try_from(at).map_or(last, |at| at.min(last))
+    }
+
+    /// Whether it lists the segment numbered `sequence`, or only segments
+    /// after it.
+    pub fn reaches(&self, sequence: u64) -> bool {
+        sequence < self.sequence_of(self.segments.len())
+    }
+
+    /// The segment it starts playing at: a live stream's third from the
+    /// end, as FFmpeg's, and the first of one that ends.
+    pub fn start(&self) -> usize {
+        if self.ended {
+            0
+        } else {
+            self.segments.len().saturating_sub(LIVE_START)
+        }
+    }
+
+    /// Moved onto the timeline of `by`, read before of it or of another
+    /// version or rendition numbered alike: a segment both list, by number,
+    /// starts where it does in `by`. With none, its first follows `by`'s
+    /// last, as many segments on as their numbers say, each as long as
+    /// `by`'s last.
+    pub fn place(&mut self, by: &MediaPlaylist) {
+        let shared = self.segments.iter().enumerate().find_map(|(at, segment)| {
+            let there = self.sequence_of(at).checked_sub(by.sequence)?;
+            let there = by.segments.get(usize::try_from(there).ok()?)?;
+            Some(there.start - segment.start)
+        });
+        let shift = shared.or_else(|| {
+            let (first, last) = (self.segments.first()?, by.segments.last()?);
+            let last_number = by.sequence_of(by.segments.len() - 1);
+            let on = self.sequence as f64 - last_number as f64;
+            Some(last.start + on * last.duration - first.start)
+        });
+        for segment in &mut self.segments {
+            segment.start += shift.unwrap_or(0.0);
+        }
     }
 }
 

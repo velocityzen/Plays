@@ -12,7 +12,8 @@ use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, ffi, format};
 
 use super::{
-    FILE_PROTOCOLS, NETWORK_PROTOCOLS, input_file, input_file_with, input_stream, network_options,
+    FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
+    network_options,
 };
 use crate::tag;
 
@@ -410,4 +411,22 @@ fn a_stream_whose_server_is_gone_between_segments_ends_after_the_first() {
     assert!(input.packets().next().is_none(), "nothing more");
     input.seek(0, ..).expect("a seek to the start");
     assert!(input.packets().next().is_none(), "nothing from the start");
+}
+
+#[test]
+fn an_input_made_to_say_no_length_says_none_of_any_stream() {
+    crate::init().unwrap();
+    let mut input = input_file(&fixture("clip.mp4")).unwrap();
+    assert!(input.duration() > 0);
+    assert!(input.streams().all(|stream| stream.duration() > 0));
+    forget_length(&mut input);
+    assert_eq!(input.duration(), ffi::AV_NOPTS_VALUE);
+    assert!(input.streams().count() > 1);
+    assert!(
+        input
+            .streams()
+            .all(|stream| stream.duration() == ffi::AV_NOPTS_VALUE)
+    );
+    forget_length(&mut input);
+    assert_eq!(input.duration(), ffi::AV_NOPTS_VALUE, "again, as before");
 }

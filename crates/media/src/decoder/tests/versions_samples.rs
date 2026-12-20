@@ -2,7 +2,8 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -25,6 +26,82 @@ fn served() -> Option<SocketAddr> {
     let hls = master.parent()?.parent()?.to_path_buf();
     ffmpeg::init().unwrap();
     Some(http::serve(hls, None))
+}
+
+/// Apple's stream served live from `time`'s now, as `served` serves it.
+/// Its server lists `window` segments of each playlist. The last it lists
+/// is its third at first, then one more every 6 s of `time`, up to its
+/// fifth, the last. Then it lists none more, or ends the list if `ends`.
+fn served_live(time: &Time, window: usize, ends: bool) -> Option<SocketAddr> {
+    served_live_behind(time, window, ends, 0)
+}
+
+/// As `served_live`, its sound's playlist `behind` segments behind the
+/// others'.
+fn served_live_behind(time: &Time, window: usize, ends: bool, behind: usize) -> Option<SocketAddr> {
+    served_live_as(time, window, ends, behind, |_| true)
+}
+
+/// As `served_live_behind`, answering nothing for a playlist where
+/// `answers`, given its path, says not to.
+fn served_live_as(
+    time: &Time,
+    window: usize,
+    ends: bool,
+    behind: usize,
+    answers: impl Fn(&str) -> bool + Send + Sync + 'static,
+) -> Option<SocketAddr> {
+    let master = testing::ignored("hls/apple-bipbop-fmp4/master.m3u8")?;
+    let hls = master.parent()?.parent()?.to_path_buf();
+    ffmpeg::init().unwrap();
+    let (time, began, files) = (time.clone(), time.now(), hls.clone());
+    Some(http::serve_made(hls, move |path| {
+        let path = path.trim_start_matches('/');
+        if !path.ends_with(".m3u8") || path.ends_with("master.m3u8") {
+            return None;
+        }
+        if !answers(path) {
+            return Some(Vec::new());
+        }
+        let text = std::fs::read_to_string(files.join(path)).ok()?;
+        let elapsed = time.now().saturating_duration_since(began).as_secs_f64();
+        let behind = if path.contains("/a1/") { behind } else { 0 };
+        let last = (3 + (elapsed / 6.0) as usize).saturating_sub(behind).min(5);
+        let first = last.saturating_sub(window);
+        Some(live(&text, first..last, ends && last == 5).into_bytes())
+    }))
+}
+
+/// The playlist `text`, which ends, as a live stream's server lists it:
+/// its segments in `listed`, numbered from 1 as Apple's are, and its end
+/// if `ends`.
+fn live(text: &str, listed: std::ops::Range<usize>, ends: bool) -> String {
+    let lines: Vec<&str> = (text.lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && *line != "#EXT-X-ENDLIST")
+        .collect();
+    let first = (lines.iter())
+        .position(|line| line.starts_with("#EXTINF"))
+        .unwrap();
+    let mut live = String::new();
+    for line in &lines[..first] {
+        if !line.starts_with("#EXT-X-PLAYLIST-TYPE") && !line.starts_with("#EXT-X-MEDIA-SEQUENCE") {
+            live += &format!("{line}\n");
+        }
+    }
+    live += &format!("#EXT-X-MEDIA-SEQUENCE:{}\n", listed.start + 1);
+    let (mut segments, mut segment) = (Vec::new(), String::new());
+    for line in &lines[first..] {
+        segment += &format!("{line}\n");
+        if !line.starts_with('#') {
+            segments.push(std::mem::take(&mut segment));
+        }
+    }
+    live += &segments[listed].concat();
+    if ends {
+        live += "#EXT-X-ENDLIST\n";
+    }
+    live
 }
 
 /// The address of `path` on `server`.
@@ -97,11 +174,16 @@ impl Link for Slowed {
 }
 
 /// What fetches Apple's stream: `ahead` seconds always read ahead, each
-/// segment as fast as `rate` says.
+/// segment as fast as `rate` says. A wait for a live stream's server
+/// steps its time on to the wait's end.
 struct Rig {
     fetching: Arc<Fetching>,
     network: Arc<Throttled>,
     stopped: Arc<AtomicBool>,
+    /// How many times it waited.
+    waited: Arc<AtomicUsize>,
+    /// How many waits it stops after.
+    most_waits: Arc<AtomicUsize>,
 }
 
 impl Rig {
@@ -111,19 +193,44 @@ impl Rig {
         ahead: f64,
         rate: impl Fn(&str, Option<u64>) -> f64 + Send + Sync + 'static,
     ) -> Self {
-        let time = Time::stepped(Instant::now());
+        Self::on(Time::stepped(Instant::now()), bitrates, start, ahead, rate)
+    }
+
+    /// As `new`, on `time`.
+    fn on(
+        time: Time,
+        bitrates: Vec<u64>,
+        start: usize,
+        ahead: f64,
+        rate: impl Fn(&str, Option<u64>) -> f64 + Send + Sync + 'static,
+    ) -> Self {
         let network = Arc::new(Throttled {
             time: time.clone(),
             rate: Box::new(rate),
             asked: Mutex::new(Vec::new()),
         });
         let stopped = Arc::new(AtomicBool::new(false));
+        let waited = Arc::new(AtomicUsize::new(0));
+        let most_waits = Arc::new(AtomicUsize::new(usize::MAX));
         let stops = Arc::clone(&stopped);
+        let (steps, waits, most, stopping) = (
+            time.clone(),
+            Arc::clone(&waited),
+            Arc::clone(&most_waits),
+            Arc::clone(&stopped),
+        );
         let fetching = Arc::new(Fetching {
             network: Arc::clone(&network) as Arc<dyn Network>,
             time,
             ahead: Arc::new(move || ahead),
             stop: Arc::new(move || stops.load(Ordering::Relaxed)),
+            wait: Arc::new(move |until: Instant| {
+                steps.step_to(until.max(steps.now()));
+                let waited = waits.fetch_add(1, Ordering::Relaxed) + 1;
+                if waited >= most.load(Ordering::Relaxed) {
+                    stopping.store(true, Ordering::Relaxed);
+                }
+            }),
             control: Mutex::new(Control::new(bitrates, start).unwrap()),
             name: "test".to_owned(),
         });
@@ -131,7 +238,14 @@ impl Rig {
             fetching,
             network,
             stopped,
+            waited,
+            most_waits,
         }
+    }
+
+    /// How many times it waited for a live stream's server.
+    fn waited(&self) -> usize {
+        self.waited.load(Ordering::Relaxed)
     }
 
     /// `ladder`, opened as it fetches.
@@ -184,6 +298,17 @@ struct Played {
 
 /// Read `feed` to its end, or `most` packets.
 fn play(feed: &mut Versions, most: usize) -> Played {
+    let (played, err) = play_to(feed, most);
+    assert!(
+        matches!(err, None | Some(ffmpeg::Error::Eof)),
+        "read failed: {err:?}"
+    );
+    played
+}
+
+/// Read `feed` to its end, or till it fails, or `most` packets: what it
+/// read, and how it failed.
+fn play_to(feed: &mut Versions, most: usize) -> (Played, Option<ffmpeg::Error>) {
     let kinds: Vec<media::Type> = feed
         .splice
         .streams()
@@ -200,8 +325,7 @@ fn play(feed: &mut Versions, most: usize) -> Played {
     for _ in 0..most {
         let packet = match feed.read() {
             Ok(packet) => packet,
-            Err(ffmpeg::Error::Eof) => break,
-            Err(err) => panic!("read failed: {err}"),
+            Err(err) => return (played, Some(err)),
         };
         let index = packet.stream();
         let Some(start) = packet.pts() else {
@@ -219,7 +343,7 @@ fn play(feed: &mut Versions, most: usize) -> Played {
             _ => {}
         }
     }
-    played
+    (played, None)
 }
 
 /// Where each of `reads` starts, in order.
@@ -622,4 +746,345 @@ fn told_to_stop_it_reads_no_more() {
         .any(|read| read.is_err());
     assert!(ended, "it reads what it has, then ends");
     assert_eq!(rig.network.asked.lock().len(), asked, "fetching no more");
+}
+
+/// Where each of `reads` from `from` seconds and before `to` starts,
+/// counted from where the first starts.
+fn starts_within(reads: &[Read], from: f64, to: f64) -> Vec<f64> {
+    let starts = starts(reads);
+    let zero = starts[0];
+    (starts.into_iter())
+        .filter(|&start| start >= zero + from - 1e-3 && start < zero + to - 1e-3)
+        .collect()
+}
+
+/// Whether `reads` are those of `whole` from `from` seconds on, counted
+/// from where its first starts, as `the_same`.
+fn the_same_after(reads: &[Read], whole: &[Read], from: f64) -> bool {
+    the_same(reads, whole, starts(whole)[0] + from - 1e-3)
+}
+
+/// The index and time base of `feed`'s picture.
+fn picture(feed: &Versions) -> (usize, f64) {
+    let streams = feed.splice.streams();
+    let index = (streams.iter())
+        .position(|stream| stream.medium == media::Type::Video)
+        .unwrap();
+    (index, f64::from(streams[index].time_base))
+}
+
+#[test]
+fn a_live_stream_plays_on_as_its_server_lists_more() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 2, true) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time.clone(), bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let began = time.now();
+    let mut feed = rig.open(ladder);
+    assert!(
+        feed.input.duration() <= 0,
+        "no length, as a live input says"
+    );
+    assert!(
+        (feed.input.streams()).all(|stream| super::super::demux::stream_end(&stream).is_none()),
+        "nor any stream"
+    );
+    let played = play(&mut feed, usize::MAX);
+    assert!(
+        the_same_after(&played.video, &whole.video, 6.0),
+        "from its second segment, the third from the end of the two listed, each once"
+    );
+    assert!(the_same_after(&played.sound, &whole.sound, 5.99));
+    assert!(rig.waited() >= 2, "for its server to list more");
+    let waited = time.now().saturating_duration_since(began);
+    assert!(
+        waited >= Duration::from_secs(12),
+        "till it listed its fifth: {waited:?}"
+    );
+    assert_eq!(feed.reading.lock().version, 1);
+}
+
+#[test]
+fn a_live_stream_moves_down_to_the_version_numbered_alike() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 2, true) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time, bitrates(&ladder), 1, 8.0, |_, _| 1e6);
+    let mut feed = rig.open(ladder);
+    let played = play(&mut feed, usize::MAX);
+    assert_eq!(feed.reading.lock().version, 0);
+    assert!(rig.asked("v4/main.mp4", Some(V4[1])), "started in v4");
+    assert!(!rig.asked("v4/main.mp4", Some(V4[2])), "not on in v4");
+    assert!(
+        rig.asked("v2/main.mp4", Some(V2[2])),
+        "on in v2, numbered alike"
+    );
+    assert!(!rig.asked("v2/main.mp4", Some(V2[1])));
+    assert!(the_same_after(&played.video, &whole.video, 6.0));
+    assert!(the_same_after(&played.sound, &whole.sound, 5.99));
+    assert!(!rig.fixed());
+}
+
+#[test]
+fn a_live_stream_whose_server_lists_no_more_waits_till_stopped() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 2, false) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time, bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    rig.most_waits.store(20, Ordering::Relaxed);
+    let mut feed = rig.open(ladder);
+    let (played, err) = play_to(&mut feed, usize::MAX);
+    assert!(matches!(err, Some(ffmpeg::Error::Exit)), "{err:?}");
+    assert_eq!(rig.waited(), 20, "waiting on till stopped");
+    assert!(
+        the_same_after(&played.video, &whole.video, 6.0),
+        "all it listed"
+    );
+}
+
+#[test]
+fn a_live_stream_behind_what_its_server_keeps_goes_on_from_the_first_it_lists() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 1, true) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time.clone(), bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let mut feed = rig.open(ladder);
+    time.step(Duration::from_secs(12));
+    let played = play(&mut feed, usize::MAX);
+    let mut kept = starts_within(&whole.video, 12.0, 18.0);
+    kept.extend(starts_within(&whole.video, 24.0, 30.0));
+    assert_eq!(
+        starts(&played.video),
+        kept,
+        "its third segment, then its fifth: its fourth is gone"
+    );
+}
+
+#[test]
+fn a_live_stream_goes_live_three_segments_from_the_end() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 3, false) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time.clone(), bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let mut feed = rig.open(ladder);
+    let played = play(&mut feed, 30);
+    assert_eq!(
+        starts(&played.video)[0],
+        starts(&whole.video)[0],
+        "from its first"
+    );
+    time.step(Duration::from_secs(12));
+    let first = picture(&feed);
+    let landing = feed.go_live(Some(first), "test");
+    let third = starts_within(&whole.video, 12.0, 18.0)[0];
+    assert_eq!(landing.keyframe, Some(third), "at its third of five");
+    assert!(landing.error.is_none());
+}
+
+#[test]
+fn a_stream_that_ends_does_not_go_live() {
+    let Some(server) = served() else { return };
+    let ladder = ladder(server);
+    let rig = Rig::new(bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let mut feed = rig.open(ladder);
+    let first = picture(&feed);
+    let landing = feed.go_live(Some(first), "test");
+    assert_eq!(landing.keyframe, None);
+    assert!(landing.packets.is_empty(), "nothing read");
+    let played = play(&mut feed, usize::MAX);
+    assert_eq!(played.video.len(), 900, "it plays on from where it was");
+}
+
+#[test]
+fn a_seek_back_in_a_live_stream_opens_where_its_server_lists_it_or_nearest() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 3, true) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time, bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let mut feed = rig.open(ladder);
+    let played = play(&mut feed, usize::MAX);
+    assert!(the_same(&played.video, &whole.video, 0.0));
+    let third = starts_within(&whole.video, 12.0, 18.0)[0];
+    let zero = starts(&whole.video)[0];
+    for seconds in [13.0, 2.0] {
+        let target = ((zero + seconds) * AV_TIME_BASE) as i64;
+        feed.seek_before(target, None).unwrap();
+        let after = play(&mut feed, 40);
+        assert_eq!(
+            starts(&after.video)[0],
+            third,
+            "{seconds} s: at its third, the first its server still lists"
+        );
+    }
+}
+
+#[test]
+fn a_live_stream_plays_its_sound_to_its_end_after_its_picture_ends() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live_behind(&time, 2, true, 1) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time, bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let mut feed = rig.open(ladder);
+    let played = play(&mut feed, usize::MAX);
+    assert!(the_same_after(&played.video, &whole.video, 6.0));
+    assert!(
+        the_same_after(&played.sound, &whole.sound, 5.99),
+        "to its end, listed 6 s after the picture's"
+    );
+}
+
+#[test]
+fn a_live_stream_starts_three_segments_from_the_end_of_what_its_server_lists() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 5, false) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time.clone(), bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    rig.most_waits.store(1, Ordering::Relaxed);
+    time.step(Duration::from_secs(12));
+    let mut feed = rig.open(ladder);
+    let (played, err) = play_to(&mut feed, usize::MAX);
+    assert!(matches!(err, Some(ffmpeg::Error::Exit)), "{err:?}");
+    assert!(
+        the_same_after(&played.video, &whole.video, 12.0),
+        "from its third of the five listed, each once"
+    );
+}
+
+#[test]
+fn a_seek_in_a_live_stream_opened_past_its_first_segment_lands_where_asked() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 5, false) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time.clone(), bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    time.step(Duration::from_secs(12));
+    let mut feed = rig.open(ladder);
+    play(&mut feed, 30);
+    let zero = starts(&whole.video)[0];
+    feed.seek_before(((zero + 19.0) * AV_TIME_BASE) as i64, None)
+        .unwrap();
+    let after = play(&mut feed, 40);
+    let fourth = starts_within(&whole.video, 18.0, 24.0)[0];
+    assert_eq!(starts(&after.video)[0], fourth, "19 s: in its fourth");
+}
+
+#[test]
+fn a_seek_in_a_live_stream_past_what_its_input_lists_opens_where_its_server_lists_it() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 2, false) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time.clone(), bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let mut feed = rig.open(ladder);
+    play(&mut feed, 30);
+    time.step(Duration::from_secs(12));
+    let zero = starts(&whole.video)[0];
+    feed.seek_before(((zero + 25.0) * AV_TIME_BASE) as i64, None)
+        .unwrap();
+    let after = play(&mut feed, 40);
+    let fifth = starts_within(&whole.video, 24.0, 30.0)[0];
+    assert_eq!(
+        starts(&after.video)[0],
+        fifth,
+        "25 s: in its fifth, listed after it opened"
+    );
+}
+
+#[test]
+fn going_live_reads_its_playlist_again_however_young() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live(&time, 3, false) else {
+        return;
+    };
+    let whole = whole(served().unwrap());
+    let ladder = ladder(server);
+    let rig = Rig::on(time.clone(), bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    time.step(Duration::from_secs(5));
+    let mut feed = rig.open(ladder);
+    play(&mut feed, 30);
+    time.step(Duration::from_secs(1));
+    let first = picture(&feed);
+    let landing = feed.go_live(Some(first), "test");
+    let second = starts_within(&whole.video, 6.0, 12.0)[0];
+    assert_eq!(
+        landing.keyframe,
+        Some(second),
+        "at its second, the first of three its server listed after its playlist was read"
+    );
+}
+
+/// Apple's stream served live, as `served_live` serves it, two segments
+/// at a time: its picture's playlist, once read, answers nothing again,
+/// and stops what reads it first if `stops` is set by then.
+fn served_live_once(time: &Time, stops: &Arc<OnceLock<Arc<AtomicBool>>>) -> Option<SocketAddr> {
+    let (stops, read) = (Arc::clone(stops), AtomicBool::new(false));
+    served_live_as(time, 2, false, 0, move |path| {
+        if !path.contains("/v4/") || !read.swap(true, Ordering::Relaxed) {
+            return true;
+        }
+        if let Some(stopped) = stops.get() {
+            stopped.store(true, Ordering::Relaxed);
+        }
+        false
+    })
+}
+
+#[test]
+fn stopped_as_its_playlist_is_read_again_a_live_stream_stops_and_does_not_end() {
+    let time = Time::stepped(Instant::now());
+    let stops = Arc::default();
+    let Some(server) = served_live_once(&time, &stops) else {
+        return;
+    };
+    let ladder = ladder(server);
+    let rig = Rig::on(time, bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    stops.set(Arc::clone(&rig.stopped)).unwrap();
+    let mut feed = rig.open(ladder);
+    let (played, err) = play_to(&mut feed, usize::MAX);
+    assert!(matches!(err, Some(ffmpeg::Error::Exit)), "stopped: {err:?}");
+    assert_eq!(rig.waited(), 1, "read again after a wait");
+    assert!(!played.video.is_empty(), "what it listed first");
+}
+
+#[test]
+fn a_live_stream_whose_playlist_will_not_read_again_ends() {
+    let time = Time::stepped(Instant::now());
+    let Some(server) = served_live_once(&time, &Arc::default()) else {
+        return;
+    };
+    let ladder = ladder(server);
+    let rig = Rig::on(time, bitrates(&ladder), 1, 8.0, |_, _| 100e6);
+    let mut feed = rig.open(ladder);
+    let (played, err) = play_to(&mut feed, usize::MAX);
+    assert!(matches!(err, Some(ffmpeg::Error::Eof)), "ended: {err:?}");
+    assert_eq!(rig.waited(), 1);
+    assert!(!played.video.is_empty(), "what it listed first");
 }

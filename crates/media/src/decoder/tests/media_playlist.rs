@@ -171,12 +171,14 @@ c.ts
 http://example.com/v2/b.ts
 #EXTINF:10,
 http://example.com/v2/c.ts
+#EXT-X-ENDLIST
 "
     );
     assert_eq!(
         list.cut(2),
         "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:2\n#EXT-X-DISCONTINUITY-SEQUENCE:4\n\
-         #EXTINF:10,\nhttp://example.com/v2/c.ts\n"
+         #EXTINF:10,\nhttp://example.com/v2/c.ts\n#EXT-X-ENDLIST\n",
+        "a live list ends where it is now"
     );
 }
 
@@ -305,4 +307,102 @@ fn a_segment_of_a_version_cut_otherwise_is_the_one_playing_as_it_starts() {
     let like: Vec<usize> = (0..8).map(|at| six.segment_like(&four, at)).collect();
     assert_eq!(like, [0, 0, 1, 2, 2, 3, 4, 4]);
     assert_eq!(six.segment_like(&four, 9), 4, "past its end, the last");
+}
+
+/// A live playlist of `count` segments, each `seconds` long, the first
+/// numbered `sequence`.
+fn live(sequence: u64, count: usize, seconds: f64) -> MediaPlaylist {
+    lasting(sequence, &vec![seconds; count])
+}
+
+/// A live playlist whose segments, the first numbered `sequence`, last
+/// `lengths`.
+fn lasting(sequence: u64, lengths: &[f64]) -> MediaPlaylist {
+    let mut text = format!("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{sequence}\n");
+    for (number, seconds) in (sequence..).zip(lengths) {
+        text += &format!("#EXTINF:{seconds},\n{number}.ts\n");
+    }
+    MediaPlaylist::parse(&text, &base()).unwrap()
+}
+
+#[test]
+fn a_segment_is_found_by_its_number_or_the_nearest_listed() {
+    let list = live(10, 4, 6.0);
+    assert_eq!(list.sequence_of(0), 10);
+    assert_eq!(list.sequence_of(3), 13);
+    assert_eq!(list.numbered(12), 2);
+    assert_eq!(list.numbered(7), 0, "gone from the list: the first");
+    assert_eq!(list.numbered(20), 3, "not listed yet: the last");
+    assert_eq!(list.numbered(u64::MAX), 3);
+    assert!(list.reaches(13) && list.reaches(2), "listed, or gone");
+    assert!(!list.reaches(14), "not listed yet");
+}
+
+#[test]
+fn a_live_stream_starts_three_segments_from_the_end() {
+    assert_eq!(live(10, 6, 6.0).start(), 3);
+    assert_eq!(live(10, 3, 6.0).start(), 0);
+    assert_eq!(live(10, 2, 6.0).start(), 0, "fewer: the first");
+    assert_eq!(cut_in(6.0, 6).start(), 0, "one that ends: the first");
+}
+
+#[test]
+fn a_live_list_read_again_keeps_the_timeline_of_the_one_before() {
+    let before = live(10, 4, 6.0);
+    let mut again = live(12, 4, 6.0);
+    again.place(&before);
+    let starts: Vec<f64> = again.segments.iter().map(|segment| segment.start).collect();
+    assert_eq!(starts, [12.0, 18.0, 24.0, 30.0], "12 starts where it did");
+    let mut later = live(20, 2, 4.0);
+    later.place(&again);
+    assert_eq!(
+        later.segments[0].start, 60.0,
+        "with none alike, 20 starts five segments after 15 did"
+    );
+    let mut earlier = live(2, 2, 6.0);
+    earlier.place(&before);
+    assert_eq!(earlier.segments[0].start, -48.0, "before, as far before");
+}
+
+#[test]
+fn a_live_list_read_again_is_placed_by_a_segment_both_list_whatever_their_lengths() {
+    let before = lasting(10, &[6.0, 6.0, 6.0, 2.0]);
+    let mut again = lasting(12, &[6.0, 2.0, 4.0]);
+    again.place(&before);
+    let starts: Vec<f64> = again.segments.iter().map(|segment| segment.start).collect();
+    assert_eq!(starts, [12.0, 18.0, 20.0], "12 starts where it did before");
+}
+
+#[test]
+fn a_segment_of_another_live_version_is_the_one_numbered_alike() {
+    let (one, other) = (live(10, 4, 6.0), live(12, 4, 6.0));
+    assert_eq!(other.segment_like(&one, 3), 1, "13 is its second");
+    assert_eq!(other.segment_like(&one, 0), 0, "10 is gone: its first");
+    assert_eq!(
+        one.segment_like(&other, 3),
+        3,
+        "15 is not listed yet: its last"
+    );
+    let ended = cut_in(6.0, 20);
+    assert_eq!(
+        ended.segment_like(&one, 1),
+        11,
+        "11 of a list numbered from 0"
+    );
+}
+
+#[test]
+fn a_segment_of_another_version_that_ends_numbered_otherwise_is_the_one_playing_then() {
+    let ended = |sequence| {
+        let mut list = live(sequence, 4, 6.0);
+        list.ended = true;
+        list
+    };
+    let one = ended(10);
+    let mut other = ended(12);
+    other.place(&one);
+    assert_eq!(other.segment_like(&one, 2), 0, "12 starts it, at 12 s");
+    assert_eq!(other.segment_like(&one, 3), 1);
+    assert_eq!(other.segment_like(&one, 0), 0, "before it: its first");
+    assert_eq!(one.segment_like(&other, 3), 3, "after it: its last");
 }

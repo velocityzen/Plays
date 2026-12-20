@@ -159,6 +159,7 @@ impl Rig {
             time,
             ahead: Arc::new(move || *reads.lock()),
             stop: Arc::new(move || stops.load(Ordering::Relaxed)),
+            wait: Arc::new(|_| {}),
             control: Mutex::new(Control::new(BITRATES.to_vec(), start).unwrap()),
             name: "test".to_owned(),
         });
@@ -243,7 +244,7 @@ fn listed(path: &str, text: &str, first: usize) -> Listed {
 }
 
 #[test]
-fn each_rendition_goes_on_after_the_last_segment_it_read_or_from_its_last() {
+fn each_rendition_goes_on_after_the_last_segment_it_read() {
     let lists = vec![
         listed("v1.m3u8", &listing("v1", 6.0), 0),
         listed("a.m3u8", &listing("a", 6.0), 0),
@@ -251,7 +252,35 @@ fn each_rendition_goes_on_after_the_last_segment_it_read_or_from_its_last() {
     ];
     let mut reading = Reading::new(1, lists, false);
     reading.reached = vec![3, 2, SEGMENTS];
-    assert_eq!(reading.renditions_on(), [2, SEGMENTS - 1]);
+    assert_eq!(
+        reading.renditions_on(),
+        [2, SEGMENTS as u64],
+        "by number: one past the end opens at the last"
+    );
+}
+
+#[test]
+fn a_rendition_none_of_which_was_read_is_told_apart() {
+    let lists = vec![
+        listed("v1.m3u8", &listing("v1", 6.0), 1),
+        listed("a.m3u8", &listing("a", 6.0), 1),
+        listed("s.m3u8", &listing("s", 6.0), 2),
+    ];
+    let mut reading = Reading::new(1, lists, false);
+    assert_eq!(reading.renditions_read(), [false, false]);
+    reading.reached = vec![3, 2, 2];
+    assert_eq!(reading.renditions_read(), [true, false]);
+}
+
+#[test]
+fn a_wait_ends_when_its_time_comes_or_when_it_is_stopped() {
+    let time = Time::stepped(Instant::now());
+    let past = time.now();
+    time.step(Duration::from_secs(1));
+    wait_until(&time, past, &|| false);
+    let later = time.now() + Duration::from_secs(60);
+    wait_until(&time, later, &|| true);
+    assert!(time.now() < later, "stopped, it waits no longer");
 }
 
 #[test]

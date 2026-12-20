@@ -535,7 +535,7 @@ pub(super) enum Feeding {
     /// From its recording, while a thread of its own records it with the
     /// recorder: a live stream.
     Recorded(timeshift::Recorder),
-    /// In the versions it switches between: an HLS stream that ends.
+    /// In the versions it switches between: an HLS stream.
     Switched(Switching),
     /// As it was opened, and opened again for a seek that fails.
     Opened,

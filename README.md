@@ -34,7 +34,7 @@ GPU-accelerated UI framework of Zed.
 - Gapless: sound files in a playlist play with no gap between them
 - Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream
   and seek back in it
-- An HLS stream that ends plays in the versions its network keeps up
+- An HLS stream, live or not, plays in the versions its network keeps up
   with, picked as dash.js picks them, within the resolution limit
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - The keys 1 to 9 seek to 10% to 90% of the file

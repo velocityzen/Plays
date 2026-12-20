@@ -9,6 +9,7 @@
 
 use std::io::{self, Cursor, Read};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use abr::{Abr, Buffer, Fetch, Throughput};
 use ffmpeg_next as ffmpeg;
@@ -24,6 +25,10 @@ pub(super) type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
 /// How much of a segment is read at once, at most: a piece, as the abr
 /// crate times a fetch.
 const PIECE: usize = 64 * 1024;
+
+/// How often a wait for a live stream's server to list more looks whether
+/// it is still wanted, as FFmpeg's does.
+const WAIT_STEP: Duration = Duration::from_millis(100);
 
 /// The network segments are fetched over.
 pub(super) trait Network: Send + Sync {
@@ -157,12 +162,21 @@ impl Reading {
         }
     }
 
-    /// The segment each rendition goes on from in the input that follows:
-    /// the one after the last it started to read, or its last.
-    pub fn renditions_on(&self) -> Vec<usize> {
+    /// The number of the segment each rendition goes on from in the input
+    /// that follows: the one after the last it started to read.
+    pub fn renditions_on(&self) -> Vec<u64> {
         (self.lists.iter().zip(&self.reached))
             .skip(1)
-            .map(|(list, &reached)| reached.min(list.playlist.segments.len().saturating_sub(1)))
+            .map(|(list, &reached)| list.playlist.sequence_of(reached))
+            .collect()
+    }
+
+    /// Whether it read any of each rendition: FFmpeg reads none of one
+    /// whose streams it does not need.
+    pub fn renditions_read(&self) -> Vec<bool> {
+        (self.lists.iter().zip(&self.reached))
+            .skip(1)
+            .map(|(list, &reached)| reached > list.first)
             .collect()
     }
 }
@@ -191,6 +205,9 @@ pub(super) struct Fetching {
     /// How many seconds are read ahead of where it plays.
     pub ahead: Arc<dyn Fn() -> f64 + Send + Sync>,
     pub stop: Stop,
+    /// Wait till then, or till `stop` says to: for a live stream's server
+    /// to list more.
+    pub wait: Arc<dyn Fn(Instant) + Send + Sync>,
     pub control: Mutex<Control>,
     /// What it plays, for the log.
     pub name: String,
@@ -202,6 +219,17 @@ impl Fetching {
             ahead: (self.ahead)(),
             ended: false,
         }
+    }
+}
+
+/// Wait on `time` till `until`, or till `stop` says to.
+pub(super) fn wait_until(time: &Time, until: Instant, stop: &dyn Fn() -> bool) {
+    loop {
+        let left = until.saturating_duration_since(time.now());
+        if left.is_zero() || stop() {
+            return;
+        }
+        std::thread::sleep(left.min(WAIT_STEP));
     }
 }
 

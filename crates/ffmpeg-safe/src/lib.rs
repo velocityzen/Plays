@@ -24,7 +24,8 @@ pub use captions::{CaptionPacket, caption_parameters};
 pub use colors::{Colors, Tags, is_rgb};
 pub use init::init;
 pub use input::{
-    FILE_PROTOCOLS, NETWORK_PROTOCOLS, input_file, input_file_with, input_stream, network_options,
+    FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
+    network_options,
 };
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};
