@@ -82,7 +82,10 @@ fn sdr_deeper_than_8_bits_is_as_bright() {
             width_and_colors(&made).1
         };
         let (eight, ten) = (made(Pixel::YUV420P, 1), made(Pixel::YUV420P10LE, 4));
-        let near = eight.iter().zip(ten).all(|(a, b)| (a - b).abs() < 1.0);
+        // A step apart at most: 8-bit samples shown at their size take
+        // FFmpeg's fast path, which on x86-64 (SSSE3) rounds some a step
+        // down. 10-bit ones read wrong are many steps off.
+        let near = eight.iter().zip(ten).all(|(a, b)| (a - b).abs() <= 1.0);
         assert!(near, "{luma}: {ten:?}, not {eight:?}");
     }
 }
