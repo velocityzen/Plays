@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use super::{BladeRenderer, GlobalParams, PodBounds};
 
-/// Matches `YuvParams` in shaders.wgsl.
+/// Matches `YuvParams` in `shaders/yuv.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct YuvParams {

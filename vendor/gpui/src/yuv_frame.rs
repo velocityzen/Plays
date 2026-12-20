@@ -23,7 +23,7 @@ pub enum YuvLayout {
 }
 
 /// How many bytes a mosaic's parameters are (`YuvFrame::mosaic`): Plays'
-/// `raw::Development` packed, as shaders.wgsl's `YuvParams` and
+/// `raw::Development` packed, as `shaders/yuv.wgsl`'s `YuvParams` and
 /// `shaders/raw.metal`'s `RawParams` have it, 32-bit words: the camera's
 /// matrix (three rows of four), each color's scale and black, each color's
 /// sensor white and the camera's peak, the picture's left, top, width and

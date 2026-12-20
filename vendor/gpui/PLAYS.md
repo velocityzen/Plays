@@ -584,7 +584,7 @@ hooked into `src/text_system.rs`):
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
 `src/window/yuv_frame.rs`, hooked into `src/window.rs`,
 `src/platform/blade/blade_renderer/yuv.rs`, hooked into `blade_renderer.rs`,
-and `shaders.wgsl`):
+and `src/platform/blade/shaders/yuv.wgsl`):
 
 - A `YuvFrame` holds a frame's 4:2:0 planes as the decoder left them: Y,
   then Cb and Cr apart (`yuv420p`) or interleaved (`nv12`, `p010`), 8 or
