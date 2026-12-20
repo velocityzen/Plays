@@ -68,7 +68,8 @@ files in their place; `build.rs` writes the WGSL so put together to
   id while it's drawn (`develop_mosaics`), and the texture of a frame no
   longer drawn is used for the next. `surface_raw_fragment` samples it
   and tone maps like `surface_hdr_fragment`. The Metal renderer's side of
-  it is in `src/platform/mac/metal_renderer/raw.rs`.
+  it is in `src/platform/mac/metal_renderer/raw.rs`, and its shaders in
+  `src/platform/mac/shaders/raw.metal`.
   `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on a
   screen of a given EDR headroom, frame after frame, reads the pixels back
   and says how many mosaics it developed;
@@ -621,7 +622,8 @@ and `shaders.wgsl`):
   it as Metal's `raw_develop` does, reading each sample's two bytes with
   `textureLoad`, into an Rgba16Float texture kept with its planes
   (`develop_mosaics`); `fs_yuv_raw` samples that, then fits and encodes
-  the light as `fs_yuv` does (`yuv_hdr_encoded`).
+  the light as `fs_yuv` does (`yuv_hdr_encoded`). Both are in
+  `src/platform/blade/shaders/raw.wgsl`.
   `gpui::render_offscreen_frames` (test support) draws frames off screen
   with the blade renderer and reads the pixels back, or says why there's
   no GPU to.
