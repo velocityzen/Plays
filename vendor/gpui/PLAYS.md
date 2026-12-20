@@ -185,7 +185,8 @@ Backdrops (`src/scene/backdrop.rs`, `src/window/backdrop.rs`, Metal's
 `src/platform/blade/blade_renderer/backdrop.rs` and macOS's
 `src/platform/mac/window/behind.rs`, hooked into `src/scene.rs`,
 `src/style.rs`, `src/styled.rs`, `src/window.rs`, `build.rs`, both
-renderers and macOS's window; both renderers' shaders, and Wayland's and
+renderers and macOS's window; both renderers' shaders, in
+`shaders/backdrop.metal` and `shaders/backdrop.wgsl`, and Wayland's and
 X11's windows; Windows draws none):
 
 - `.backdrop(BackdropStyle)` (`Style::backdrop`) draws, under an element's
