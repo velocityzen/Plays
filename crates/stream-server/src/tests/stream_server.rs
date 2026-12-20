@@ -1195,6 +1195,9 @@ fn serves_a_file_that_never_says_how_long_it_is_as_the_device_plays_it() {
         let (video, _) = probe(&segment.body, "ts");
         assert!(close(video.unwrap().first(), 10.0 + f64::from(number)));
     }
+    // Its last segment is served before its job ends, and the playlist
+    // ends once the job does.
+    assert_eq!(live.until_holding(), None, "ended past its last segment");
     assert!(get(&playlist).text().ends_with("#EXT-X-ENDLIST\n"));
     assert_eq!(get(&sibling(&cast.url(), "12.ts")).status, 500);
 }
