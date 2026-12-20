@@ -384,7 +384,8 @@ shaders; Windows draws them unclipped):
 Projections (`src/scene/projection.rs` and `src/window/projection.rs`,
 hooked into `src/scene.rs`, `src/window.rs` and `build.rs`;
 `src/painter.rs`, `src/text_system/line.rs`, `src/test.rs`, both renderers
-and their sprite shaders; Windows' only have the new fields and draw
+and their sprite shaders, whose own are in `shaders/projection.metal` and
+`shaders/projection.wgsl`; Windows' only have the new fields and draw
 sprites as they are):
 
 - `Window::with_projection(projection, f)` draws the glyphs, emoji, SVGs
