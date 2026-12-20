@@ -50,7 +50,13 @@ use crate::{
 
 mod async_context;
 mod context;
+// Plays: see `App::on_displays_change`.
+mod displays;
+// Plays: see `App::active_drag_value`.
+mod drag_value;
 mod entity_map;
+// Plays: see `App::is_menu_action_enabled`.
+mod menus;
 #[cfg(any(test, feature = "test-support"))]
 mod test_context;
 
@@ -703,18 +709,7 @@ impl App {
 
         // Plays: the displays changed: one connected, disconnected, moved
         // or resized.
-        platform.on_displays_change(Box::new({
-            let app = Rc::downgrade(&app);
-            move || {
-                if let Some(app) = app.upgrade() {
-                    app.borrow_mut().update(|cx| {
-                        cx.displays_observers
-                            .clone()
-                            .retain(&(), move |callback| (callback)(cx));
-                    });
-                }
-            }
-        }));
+        displays::hear_displays_change(platform.as_ref(), &app);
 
         platform.on_quit(Box::new({
             let cx = app.clone();
@@ -768,23 +763,6 @@ impl App {
         F: 'static + FnMut(&mut App),
     {
         let (subscription, activate) = self.keyboard_layout_observers.insert(
-            (),
-            Box::new(move |cx| {
-                callback(cx);
-                true
-            }),
-        );
-        activate();
-        subscription
-    }
-
-    /// Plays: invokes a handler when the displays change: one is connected
-    /// or disconnected, or moves or changes size, as the system says.
-    pub fn on_displays_change<F>(&self, mut callback: F) -> Subscription
-    where
-        F: 'static + FnMut(&mut App),
-    {
-        let (subscription, activate) = self.displays_observers.insert(
             (),
             Box::new(move |cx| {
                 callback(cx);
@@ -1895,67 +1873,6 @@ impl App {
                 .contains_key(&action.as_any().type_id())
     }
 
-    /// Plays: how long a tooltip takes to fade in as it shows, and out
-    /// once it goes, from as far as it got; none (at once) unless set.
-    pub fn set_tooltip_fades(&mut self, fade_in: Duration, fade_out: Duration) {
-        self.tooltip_fades = (fade_in, fade_out);
-    }
-
-    /// Plays: how long a tooltip takes to fade in, and out, as set.
-    pub fn tooltip_fades(&self) -> (Duration, Duration) {
-        self.tooltip_fades
-    }
-
-    /// Plays: say whether the menu bar's items can run now: `validate`
-    /// answers for the actions it knows, `None` for those it leaves to
-    /// [`Self::is_action_available`]. An action handled globally is
-    /// otherwise always available, whatever it would act on.
-    pub fn validate_menu_actions_with(
-        &mut self,
-        validate: impl Fn(&dyn Action, &mut Self) -> Option<bool> + 'static,
-    ) {
-        self.menu_validator = Some(Rc::new(validate));
-    }
-
-    /// Plays: whether a menu item for `action` is enabled: as the validator
-    /// given [`Self::validate_menu_actions_with`] says, else whether the
-    /// action is available.
-    pub fn is_menu_action_enabled(&mut self, action: &dyn Action) -> bool {
-        let answer = self
-            .menu_validator
-            .clone()
-            .and_then(|validate| validate(action, self));
-        answer.unwrap_or_else(|| self.is_action_available(action))
-    }
-
-    /// Plays: whether a menu item for `action` runs for its key equivalent,
-    /// pressed in the key window: as [`Self::is_menu_action_enabled`]
-    /// says, where one of the action's key bindings would run it there,
-    /// so that a key goes to the window it's pressed in, as another
-    /// window's arrows do. A window with no key context, or none of the
-    /// app's, as the Open dialog, has only those for no context in
-    /// particular.
-    pub fn is_menu_key_enabled(&mut self, action: &dyn Action) -> bool {
-        if !self.is_menu_action_enabled(action) {
-            return false;
-        }
-        let contexts = self
-            .active_window()
-            .and_then(|window| {
-                window
-                    .update(self, |_, window, _| window.context_stack())
-                    .ok()
-            })
-            .unwrap_or_default();
-        let keymap = self.keymap.borrow();
-        keymap.bindings_for_action(action).any(|binding| {
-            let (found, _) = keymap.bindings_for_input(binding.keystrokes(), &contexts);
-            found
-                .first()
-                .is_some_and(|found| found.action().partial_eq(action))
-        })
-    }
-
     /// Sets the menu bar for this application. This will replace any existing menu bar.
     /// Plays: while the menu bar is open, once it closes, as setting it
     /// would close it under the pointer; and not again as it is, the same
@@ -1969,15 +1886,6 @@ impl App {
         if self.app_menu_open {
             self.pending_menus = Some(menus);
         } else {
-            self.platform.set_menus(menus, &self.keymap.borrow());
-        }
-    }
-
-    /// Plays: the menu bar opened, or closed, and is set to the menus last
-    /// set while it was open.
-    pub(crate) fn app_menu_tracking(&mut self, open: bool) {
-        self.app_menu_open = open;
-        if !open && let Some(menus) = self.pending_menus.take() {
             self.platform.set_menus(menus, &self.keymap.borrow());
         }
     }
@@ -2084,14 +1992,6 @@ impl App {
     /// Is there currently something being dragged?
     pub fn has_active_drag(&self) -> bool {
         self.active_drag.is_some()
-    }
-
-    /// Plays: what's being dragged, if it's a `T`: for the element it was
-    /// dragged from to show it gone while it is.
-    pub fn active_drag_value<T: 'static>(&self) -> Option<&T> {
-        self.active_drag
-            .as_ref()
-            .and_then(|drag| drag.value.downcast_ref::<T>())
     }
 
     /// Gets the cursor style of the currently active drag operation.

@@ -7,9 +7,7 @@ use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
 use crate::testing::made::kept;
 use crate::testing::until;
-use crate::tests::macos::{
-    SurfaceRgb, attached_peak, block_differences, decoded_first_frame_of, first_frame,
-};
+use crate::tests::macos::{SurfaceRgb, block_differences, decoded_first_frame_of, first_frame};
 use crate::tests::options;
 use crate::time::Seconds;
 
@@ -263,8 +261,6 @@ fn save_still(still: &crate::still::Still, png: &std::path::Path) {
 /// mapping of the software one shows. The pictures are saved as PNGs next
 /// to the generated test media.
 #[test]
-#[ignore = "its model of the GPU's shader maps tones by Plays' curve, where the app maps \
-            Dolby Vision's by its own curve for the shot: 15 levels apart"]
 fn dolby_vision_surfaces_match_software() {
     for path in dolby_vision_samples(&RESHAPED) {
         dolby_vision_surfaces_of(&path);
@@ -317,8 +313,8 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
         };
         let cpu = crate::still::shown(&software, false).unwrap();
 
-        let gpu = dovi_surface_to_sdr(surface.buffer(), &dovi_params(surface.buffer()));
-        let from_software = dovi_surface_to_sdr(uploaded.buffer(), &dovi_params(uploaded.buffer()));
+        let gpu = dovi_surface_to_sdr(&surface);
+        let from_software = dovi_surface_to_sdr(uploaded);
         let (width, height) = (gpu.width, gpu.height);
         assert_eq!(
             (cpu.width as usize, cpu.height as usize),
@@ -357,8 +353,11 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
             eprintln!(
                 "{file} at {time}s, {what}: {mean:.2} levels apart on average, {p90:.2} at the 90th percentile"
             );
+            // The model does each of the shader's steps, so it comes within
+            // a tenth of a level. Without the shot's saturation, the
+            // sample's picture is nearly a level apart.
             assert!(
-                mean < 1.5 && p90 < 3.0,
+                mean < 0.5 && p90 < 1.0,
                 "{file} at {time}s, {what}: colors differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile"
             );
         }
@@ -389,15 +388,26 @@ fn dovi_params(buffer: &core_video::pixel_buffer::CVPixelBuffer) -> ::hdr::Shade
     }
 }
 
-/// RGB (0-255) of a Dolby Vision surface as gpui's `surface_dovi_fragment`
-/// computes it for an SDR screen, with the frame's reshaping `params`.
-fn dovi_surface_to_sdr(
-    buffer: &core_video::pixel_buffer::CVPixelBuffer,
-    params: &::hdr::ShaderParams,
-) -> SurfaceRgb {
+/// RGB (0-255) of a Dolby Vision `surface` as gpui's
+/// `surface_dovi_fragment` computes it for an SDR screen: reshaped by the
+/// frame's reshaping, then tone mapped by the curve for its shot and its
+/// trims, from its RPU, as the app hands them to gpui to draw it with.
+fn dovi_surface_to_sdr(surface: &crate::picture::Frame) -> SurfaceRgb {
     use core_video::pixel_buffer::kCVPixelBufferLock_ReadOnly;
 
-    use ::hdr::{REFERENCE_WHITE_NITS, bt2020_to_bt709, srgb_encode, tone_map};
+    use ::hdr::{
+        GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, ToneMapping, bt2020_to_bt709, srgb_encode,
+    };
+
+    let buffer = surface.buffer();
+    let params = dovi_params(buffer);
+    let (_, look) = surface.for_drawing(ToneMapping::default());
+    // Fitted to an SDR screen, its white Dolby's 100 nits, as the
+    // renderer fits it under a headroom of 1.
+    let shot = look
+        .shot_curve
+        .expect("its shot's curve, from its RPU")
+        .fitted(GRADED_WHITE_NITS);
 
     let (width, height) = (buffer.get_width(), buffer.get_height());
     assert_eq!(buffer.lock_base_address(kCVPixelBufferLock_ReadOnly), 0);
@@ -415,7 +425,6 @@ fn dovi_surface_to_sdr(
         (samples, stride)
     };
     let ((luma, luma_stride), (chroma, chroma_stride)) = (plane(0), plane(1));
-    let peak = attached_peak(buffer).map(|nits| nits / REFERENCE_WHITE_NITS);
     let mut rgb = Vec::with_capacity(width * height * 3);
     for y in 0..height {
         for x in 0..width {
@@ -425,10 +434,40 @@ fn dovi_surface_to_sdr(
             let light = params
                 .light(samples)
                 .map(|nits| nits / REFERENCE_WHITE_NITS);
-            let mapped = tone_map(bt2020_to_bt709(light), 1.0, peak);
+            let mapped = shot_tone_map(bt2020_to_bt709(light), &shot);
             rgb.extend(mapped.map(|v| f64::from(srgb_encode(v.clamp(0.0, 1.0)) * 255.0)));
         }
     }
     buffer.unlock_base_address(kCVPixelBufferLock_ReadOnly);
     SurfaceRgb { width, height, rgb }
+}
+
+/// BT.709 light relative to SDR white, tone mapped by `shot` as gpui's
+/// `shot_tone_map` does: the brightest channel through the shot's curve
+/// and trims, the others scaled with it, then the colors' saturation (ST
+/// 2094-10's equation 9), no more than the screen's peak.
+fn shot_tone_map(rgb: [f32; 3], shot: &::hdr::ShotFit) -> [f32; 3] {
+    use ::hdr::BT709_LUMA;
+
+    let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+    if brightest <= 0.0 {
+        return rgb;
+    }
+    let fitted = rgb.map(|c| c * shot.light(brightest) / brightest);
+    let [.., chroma, gain] = shot.trims;
+    if gain == 0.0 {
+        return fitted;
+    }
+    let luminance: f32 = (0..3).map(|c| fitted[c] * BT709_LUMA[c]).sum();
+    if luminance <= 0.0 {
+        return fitted;
+    }
+    fitted.map(|c| {
+        let ratio = (1.0 + chroma) * c / luminance;
+        if ratio > 0.0 {
+            (c * ratio.powf(gain)).min(shot.peak_light)
+        } else {
+            c
+        }
+    })
 }

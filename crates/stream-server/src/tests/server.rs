@@ -327,10 +327,9 @@ fn listens_where_each_device_reaches_it_alone() {
     assert_eq!(server.listening(), []);
 }
 
-/// Cast to a device on a network, the server listens at this computer's
-/// address there alone, not at its own (loopback), nor any other.
-#[test]
-fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
+/// This computer's address on a network the tests can listen on, if it
+/// has one; skipped, saying why, if not.
+fn network_address() -> Option<IpAddr> {
     let Some(address) = if_addrs::get_if_addrs()
         .unwrap()
         .into_iter()
@@ -338,7 +337,7 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
         .map(|interface| interface.ip())
     else {
         skipped::skip(skipped::Need::Network, "no address but this computer's own");
-        return;
+        return None;
     };
     // Where this computer doesn't let the tests on the local network, as
     // macOS may not, there's no listening there.
@@ -347,8 +346,13 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
             skipped::Need::Network,
             &format!("can't listen at {address}: {err}"),
         );
-        return;
+        return None;
     }
+    Some(address)
+}
+
+/// A server, and its cast of the clip to a device at `address`.
+fn cast_to(address: IpAddr) -> (Server, Cast) {
     let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
     let cast = server
         .add(
@@ -356,6 +360,14 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
             SocketAddr::new(address, 0),
         )
         .unwrap();
+    (server, cast)
+}
+
+/// That `server` listens for `cast`, to a device at `address`, there
+/// alone: its one listener is bound to `address`, as the system says. So
+/// it takes connections to that address alone, none to this computer's
+/// own (loopback), where something else may listen at the same port.
+fn listened_at_alone(server: &Server, cast: &Cast, address: IpAddr) {
     let listening = server.listening();
     let [at] = listening[..] else {
         panic!("{listening:?}");
@@ -363,13 +375,33 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
     assert_eq!(at.ip(), address);
     assert!(cast.url().contains(&format!("/{at}/")), "{cast:?}");
     assert!(TcpStream::connect(at).is_ok());
-    for elsewhere in [
-        IpAddr::from(Ipv4Addr::LOCALHOST),
-        Ipv6Addr::LOCALHOST.into(),
-    ] {
-        let elsewhere = SocketAddr::new(elsewhere, at.port());
-        assert!(TcpStream::connect(elsewhere).is_err(), "{elsewhere}");
-    }
+}
+
+/// Cast to a device on a network, the server listens at this computer's
+/// address there alone, not at its own (loopback), nor any other.
+#[test]
+fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
+    let Some(address) = network_address() else {
+        return;
+    };
+    let (server, cast) = cast_to(address);
+    listened_at_alone(&server, &cast, address);
+    server.remove(&cast);
+}
+
+/// Something else listening at this computer's own address (loopback), at
+/// the port the server took on a network, as another program may, isn't
+/// taken for the server.
+#[test]
+fn another_listening_at_loopback_at_the_port_taken_on_a_network_isnt_the_server() {
+    let Some(address) = network_address() else {
+        return;
+    };
+    let (server, cast) = cast_to(address);
+    let port = port_of(&server).unwrap();
+    let _other = TcpListener::bind(local(port));
+    assert!(listened_at(port), "nothing at {}", local(port));
+    listened_at_alone(&server, &cast, address);
     server.remove(&cast);
 }
 

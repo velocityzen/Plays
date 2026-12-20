@@ -29,9 +29,7 @@ use core_text::{
     string_attributes::{kCTFontAttributeName, kCTKernAttributeName},
 };
 use font_kit::{
-    error::SelectionError,
     family_handle::FamilyHandle,
-    file_type::FileType,
     font::Font as FontKitFont,
     handle::Handle,
     metrics::Metrics,
@@ -48,6 +46,12 @@ use smallvec::SmallVec;
 use std::{borrow::Cow, char, convert::TryFrom, sync::Arc};
 
 use super::open_type::apply_features_and_fallbacks;
+// Plays: see `css_weight`.
+mod css_weight;
+use css_weight::css_weight;
+// Plays: see `Embedded`.
+mod embedded;
+use embedded::Embedded;
 
 #[allow(non_upper_case_globals)]
 const kCGImageAlphaOnly: u32 = 7;
@@ -178,16 +182,7 @@ impl PlatformTextSystem for MacTextSystem {
         let lock = self.0.read();
         let font = &lock.fonts[font_id.0];
         let os2 = font.load_font_table(u32::from_be_bytes(*b"OS/2"))?;
-        let at = |offset: usize| {
-            os2.get(offset..offset + 2)
-                .map(|bytes| i16::from_be_bytes([bytes[0], bytes[1]]))
-        };
-        let (ascent, descent) = (at(74)?, at(76)?);
-        if i32::from(ascent) + i32::from(descent) == 0 {
-            return None;
-        }
-        let em = font.metrics().units_per_em as f32;
-        Some([f32::from(ascent) / em, f32::from(descent) / em])
+        crate::win_metrics_from_os2(&os2, font.metrics().units_per_em)
     }
 
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
@@ -241,77 +236,6 @@ impl MacTextSystemState {
         }
         self.memory_source.add_fonts(handles.into_iter())?;
         Ok(())
-    }
-
-    /// Plays: the fonts `bytes` holds, each of a collection on its own,
-    /// those not added yet (by PostScript name), noted by their names; the
-    /// fonts found for those names are forgotten, to be found again.
-    fn add_owned(&mut self, bytes: Arc<Vec<u8>>) -> Result<()> {
-        let count = match FontKitFont::analyze_bytes(bytes.clone())? {
-            FileType::Single => 1,
-            FileType::Collection(count) => count,
-        };
-        for index in 0..count {
-            let font = FontKitFont::from_bytes(bytes.clone(), index)?;
-            let Some(postscript_name) = font.postscript_name() else {
-                continue;
-            };
-            if self
-                .memory_source
-                .select_by_postscript_name(&postscript_name)
-                .is_ok()
-            {
-                continue;
-            }
-            // A collection's font is copied out of it as it loads: added
-            // so, it isn't each time it loads again.
-            let handle = match font.copy_font_data() {
-                Some(data) => Handle::from_memory(data, 0),
-                None => Handle::from_memory(bytes.clone(), index),
-            };
-            let (families, names) = names(&font, postscript_name);
-            let named = |family: &str| {
-                families
-                    .iter()
-                    .chain(&names)
-                    .any(|name| name.eq_ignore_ascii_case(family))
-            };
-            self.font_selections.retain(|font, _| !named(&font.family));
-            self.font_ids_by_font_key
-                .retain(|key, _| !named(&key.font_family));
-            self.memory_source.add_font(handle.clone())?;
-            self.embedded.push(Embedded {
-                families,
-                names,
-                handle,
-            });
-        }
-        Ok(())
-    }
-
-    /// Plays: the fonts added from bytes of their own of family `name`, in
-    /// any case, else the first of that full or PostScript name, as libass
-    /// finds fonts.
-    fn embedded_family(&self, name: &str) -> Result<FamilyHandle, SelectionError> {
-        let of = |names: &[String]| names.iter().any(|known| known.eq_ignore_ascii_case(name));
-        let mut fonts: Vec<Handle> = self
-            .embedded
-            .iter()
-            .filter(|font| of(&font.families))
-            .map(|font| font.handle.clone())
-            .collect();
-        if fonts.is_empty() {
-            fonts.extend(
-                self.embedded
-                    .iter()
-                    .find(|font| of(&font.names))
-                    .map(|font| font.handle.clone()),
-            );
-        }
-        if fonts.is_empty() {
-            return Err(SelectionError::NotFound);
-        }
-        Ok(FamilyHandle::from_font_handles(fonts.into_iter()))
     }
 
     fn load_family(
@@ -725,96 +649,6 @@ impl<'a> StringIndexConverter<'a> {
         }
         self.utf8_ix = self.text.len();
     }
-}
-
-/// Plays: a font added from bytes of its own, by the names libass finds
-/// it by.
-struct Embedded {
-    families: SmallVec<[String; 2]>,
-    /// Its full names, then its PostScript name.
-    names: SmallVec<[String; 2]>,
-    handle: Handle,
-}
-
-/// Plays: the CSS weight of a font Core Text weighs `core_text`, on the
-/// scale Apple's own weights are on (`NSFontWeight`), as Core Text weighs
-/// a font from its OS/2 weight: font-kit's put a Medium at 530, and a
-/// weight of 500 asked for found the Regular.
-fn css_weight(core_text: f64) -> FontkitWeight {
-    const APPLE: [(f64, f64); 10] = [
-        (-0.8, 100.0),
-        (-0.6, 200.0),
-        (-0.4, 300.0),
-        (0.0, 400.0),
-        (0.23, 500.0),
-        (0.3, 600.0),
-        (0.4, 700.0),
-        (0.56, 800.0),
-        (0.62, 900.0),
-        (1.0, 1000.0),
-    ];
-    let weight = match APPLE.iter().position(|&(at, _)| core_text <= at) {
-        Some(0) => APPLE[0].1,
-        Some(above) => {
-            let ((low, from), (high, to)) = (APPLE[above - 1], APPLE[above]);
-            from + (to - from) * (core_text - low) / (high - low)
-        }
-        None => APPLE[APPLE.len() - 1].1,
-    };
-    FontkitWeight(weight as f32)
-}
-
-/// Plays: the families and the full names of `font` as libass finds it by
-/// them, in its Microsoft name records, else Core Text's family; its
-/// `postscript_name` after the full names.
-fn names(
-    font: &FontKitFont,
-    postscript_name: String,
-) -> (SmallVec<[String; 2]>, SmallVec<[String; 2]>) {
-    const NAME: u32 = u32::from_be_bytes(*b"name");
-    const MICROSOFT: usize = 3;
-    const FAMILY: usize = 1;
-    const FULL: usize = 4;
-    let (mut families, mut names) = (SmallVec::new(), SmallVec::new());
-    if let Some(table) = font.load_font_table(NAME) {
-        let read = |at: usize| {
-            table
-                .get(at..at + 2)
-                .map(|bytes| usize::from(u16::from_be_bytes([bytes[0], bytes[1]])))
-        };
-        let (count, strings) = (read(2).unwrap_or(0), read(4).unwrap_or(0));
-        for record in (6..).step_by(12).take(count) {
-            let field = |at: usize| read(record + 2 * at);
-            let (Some(platform), Some(id), Some(length), Some(offset)) =
-                (field(0), field(3), field(4), field(5))
-            else {
-                break;
-            };
-            let at = strings + offset;
-            let Some(text) = table.get(at..at + length) else {
-                continue;
-            };
-            let list = match (platform, id) {
-                (MICROSOFT, FAMILY) => &mut families,
-                (MICROSOFT, FULL) => &mut names,
-                _ => continue,
-            };
-            let units = text
-                .chunks_exact(2)
-                .map(|unit| u16::from_be_bytes([unit[0], unit[1]]));
-            let name: String = char::decode_utf16(units)
-                .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect();
-            if !name.is_empty() && !list.contains(&name) {
-                list.push(name);
-            }
-        }
-    }
-    if families.is_empty() {
-        families.push(font.family_name());
-    }
-    names.push(postscript_name);
-    (families, names)
 }
 
 impl From<Metrics> for FontMetrics {

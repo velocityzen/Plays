@@ -65,6 +65,16 @@ fn a_cover_of_one_color_makes_a_background_more_colorful() {
     assert!(expected[2] - expected[0] > 60.);
 }
 
+/// A cover of one color makes one color all over, however many of its
+/// texels each of the background's reads: here 2 or 3 of its rows.
+#[test]
+fn a_cover_of_one_color_makes_one_color_all_over_however_much_each_texel_reads() {
+    let blurred = blur(&cover(2, 193, |_, _| [51, 197, 236, 255])).unwrap();
+    let (size, texels) = texels(&blurred);
+    assert_eq!(size, (1, 96));
+    assert!(texels.iter().all(|&texel| texel == texels[0]), "{texels:?}");
+}
+
 #[test]
 fn a_colorful_cover_is_kept_within_what_a_texel_holds() {
     let blurred = blur(&cover(8, 8, |_, _| [0, 0, 255, 255])).unwrap();

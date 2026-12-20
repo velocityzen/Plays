@@ -1,5 +1,12 @@
 // Plays: see `Behind`.
 mod behind;
+// Plays: see `floating_behavior`.
+mod on_top;
+pub(super) use on_top::NSFloatingWindowLevel;
+use on_top::{floating_behavior, in_mission_control, on_top_level};
+// Plays: see `Covering`.
+mod covering;
+use covering::{COVERING_PRESENTATION, Covering, toggle_covering};
 
 use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
 use crate::{
@@ -73,9 +80,6 @@ const NSWindowStyleMaskNonactivatingPanel: NSWindowStyleMask =
     NSWindowStyleMask::from_bits_retain(1 << 7);
 #[allow(non_upper_case_globals)]
 pub(super) const NSNormalWindowLevel: NSInteger = 0;
-// Plays: windows kept on top.
-#[allow(non_upper_case_globals)]
-pub(super) const NSFloatingWindowLevel: NSInteger = 3;
 #[allow(non_upper_case_globals)]
 const NSPopUpWindowLevel: NSInteger = 101;
 #[allow(non_upper_case_globals)]
@@ -1528,11 +1532,7 @@ impl PlatformWindow for MacWindow {
                     }
                     let full_screen =
                         covering || style.contains(NSWindowStyleMask::NSFullScreenWindowMask);
-                    window.setLevel_(if on_top && !full_screen {
-                        NSFloatingWindowLevel
-                    } else {
-                        NSNormalWindowLevel
-                    });
+                    window.setLevel_(on_top_level(on_top, full_screen));
                 }
             })
             .detach();
@@ -1551,12 +1551,7 @@ impl PlatformWindow for MacWindow {
         // SAFETY: the window is alive as long as this, on the main thread.
         let (level, behavior): (NSInteger, NSWindowCollectionBehavior) =
             unsafe { (msg_send![window, level], window.collectionBehavior()) };
-        let asked = NSWindowCollectionBehavior::NSWindowCollectionBehaviorManaged
-            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorParticipatesInCycle;
-        let left_out = NSWindowCollectionBehavior::NSWindowCollectionBehaviorTransient
-            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorStationary;
-        let normal = level == NSNormalWindowLevel && !behavior.intersects(left_out);
-        normal || behavior.contains(asked)
+        in_mission_control(level, behavior)
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -2198,120 +2193,6 @@ extern "C" fn window_did_change_occlusion_state(this: &Object, _: Sel, _: id) {
 extern "C" fn window_did_resize(this: &Object, _: Sel, _: id) {
     let window_state = unsafe { get_window_state(this) };
     window_state.as_ref().lock().move_traffic_light();
-}
-
-/// Plays: a window covering its display, full screen in the Space it is
-/// in, and what it was before.
-struct Covering {
-    frame: NSRect,
-    style: NSWindowStyleMask,
-    has_shadow: BOOL,
-    movable: BOOL,
-    /// The app's presentation options before, which come back whenever the
-    /// window isn't key.
-    presentation: NSUInteger,
-}
-
-/// Plays: the menu bar and Dock out of the way of a window covering its
-/// display, there again when the mouse goes to them: auto-hide each.
-const COVERING_PRESENTATION: NSUInteger = (1 << 0) | (1 << 2);
-
-/// Plays: cover the window's display with it, or put it back as it was.
-/// Outside any lock: AppKit calls back into the window as its frame changes.
-unsafe fn toggle_covering(state: &Arc<Mutex<MacWindowState>>) {
-    unsafe {
-        let mut lock = state.lock();
-        let window = lock.native_window;
-        let app = NSApplication::sharedApplication(nil);
-        if let Some(was) = lock.covering.take() {
-            let on_top = lock.on_top;
-            drop(lock);
-            let _: () = msg_send![app, setPresentationOptions: was.presentation];
-            window.setStyleMask_(was.style);
-            let _: () = msg_send![window, setHasShadow: was.has_shadow];
-            let _: () = msg_send![window, setMovable: was.movable];
-            show_window_buttons(window, true);
-            window.setFrame_display_(on_a_screen(was.frame, window), YES);
-            if on_top {
-                window.setLevel_(NSFloatingWindowLevel);
-            }
-            return;
-        }
-        let screen = window.screen();
-        if screen == nil {
-            return;
-        }
-        let style = window.styleMask();
-        lock.fullscreen_restore_bounds = lock.bounds();
-        lock.covering = Some(Covering {
-            frame: NSWindow::frame(window),
-            style,
-            has_shadow: msg_send![window, hasShadow],
-            movable: msg_send![window, isMovable],
-            presentation: msg_send![app, presentationOptions],
-        });
-        drop(lock);
-        window.setLevel_(NSNormalWindowLevel);
-        if window.isKeyWindow() == YES {
-            let _: () = msg_send![app, setPresentationOptions: COVERING_PRESENTATION];
-        }
-        window.setStyleMask_(style & !NSWindowStyleMask::NSResizableWindowMask);
-        let _: () = msg_send![window, setHasShadow: NO];
-        let _: () = msg_send![window, setMovable: NO];
-        show_window_buttons(window, false);
-        window.setFrame_display_(NSScreen::frame(screen), YES);
-    }
-}
-
-/// Plays: `frame` if any of it is on a screen; or else, as its screen has
-/// gone, centered on `window`'s screen, as much of it as fits.
-unsafe fn on_a_screen(frame: NSRect, window: id) -> NSRect {
-    let overlaps = |screen: NSRect| {
-        frame.origin.x < screen.origin.x + screen.size.width
-            && screen.origin.x < frame.origin.x + frame.size.width
-            && frame.origin.y < screen.origin.y + screen.size.height
-            && screen.origin.y < frame.origin.y + frame.size.height
-    };
-    unsafe {
-        use cocoa::foundation::NSArray;
-        let screens = NSScreen::screens(nil);
-        if (0..NSArray::count(screens)).any(|i| overlaps(NSScreen::frame(screens.objectAtIndex(i))))
-        {
-            return frame;
-        }
-        let screen = window.screen();
-        if screen == nil {
-            return frame;
-        }
-        let area = NSScreen::visibleFrame(screen);
-        let (width, height) = (
-            frame.size.width.min(area.size.width),
-            frame.size.height.min(area.size.height),
-        );
-        NSRect::new(
-            NSPoint::new(
-                area.origin.x + (area.size.width - width) / 2.,
-                area.origin.y + (area.size.height - height) / 2.,
-            ),
-            NSSize::new(width, height),
-        )
-    }
-}
-
-/// Plays: show or hide the traffic lights.
-unsafe fn show_window_buttons(window: id, show: bool) {
-    for kind in [
-        NSWindowButton::NSWindowCloseButton,
-        NSWindowButton::NSWindowMiniaturizeButton,
-        NSWindowButton::NSWindowZoomButton,
-    ] {
-        unsafe {
-            let button = window.standardWindowButton_(kind);
-            if button != nil {
-                let _: () = msg_send![button, setHidden: if show { NO } else { YES }];
-            }
-        }
-    }
 }
 
 extern "C" fn window_will_enter_fullscreen(this: &Object, _: Sel, _: id) {
@@ -3101,25 +2982,4 @@ extern "C" fn toggle_tab_bar(this: &Object, _sel: Sel, _id: id) {
             window_state.lock().toggle_tab_bar_callback = Some(callback);
         }
     }
-}
-
-/// Plays: the collection behavior of a window raised above the normal
-/// level, from the one it has. macOS gives a window at the normal level a
-/// place in Mission Control and in ⌘`'s round of the app's windows, and
-/// lets it go full screen, but one above it none of these unless it asks:
-/// it asks to be managed (so neither transient nor stationary), to take
-/// part in the round, and, `resizable`, to go full screen.
-fn floating_behavior(
-    behavior: NSWindowCollectionBehavior,
-    resizable: bool,
-) -> NSWindowCollectionBehavior {
-    let left_out = NSWindowCollectionBehavior::NSWindowCollectionBehaviorTransient
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorStationary;
-    let mut behavior = (behavior - left_out)
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorManaged
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorParticipatesInCycle;
-    if resizable {
-        behavior |= NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenPrimary;
-    }
-    behavior
 }

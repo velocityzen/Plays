@@ -14,9 +14,9 @@ use crate::{
 /// What's under backdrops is halved into half floats.
 const BACKDROP_LEVEL_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
 
-/// What a pass halving what's under backdrops makes, as in shaders.wgsl:
-/// its region of the viewport, and a texel of its source, a texel of its
-/// own, and its size in texels.
+/// What a pass halving what's under backdrops makes, as in
+/// `shaders/backdrop.wgsl`: its region of the viewport, and a texel of
+/// its source, a texel of its own, and its size in texels.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct BackdropPassParams {

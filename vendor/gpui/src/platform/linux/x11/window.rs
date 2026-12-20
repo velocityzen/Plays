@@ -35,6 +35,10 @@ use std::{
 
 use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
 
+// Plays: see `fullscreen_frame`.
+mod placing;
+use placing::{fullscreen_frame, move_resize_data};
+
 x11rb::atom_manager! {
     pub XcbAtoms: AtomsCookie {
         XA_ATOM,
@@ -1497,9 +1501,7 @@ impl PlatformWindow for X11Window {
         self.0.state.borrow().fullscreen
     }
 
-    // Plays: window managers put a window full screen on the monitor it is
-    // on, so it moves there first, its middle to the monitor's, as big as
-    // it is or as fits.
+    // Plays: moved to the monitor first, see `fullscreen_frame`.
     fn fullscreen_on(&self, display: DisplayId) {
         if self.is_fullscreen() {
             return;
@@ -1510,13 +1512,8 @@ impl PlatformWindow for X11Window {
             let displays = X11Display::all(&self.0.xcb, state.scale_factor, state.x_screen_index);
             (displays, state.bounds)
         };
-        let on = X11Display::of(displays.clone(), bounds).map(|on| on.id());
-        if on != Some(display)
-            && let Some(there) = displays.iter().find(|found| found.id() == display)
-        {
-            let room = there.bounds();
-            let size = bounds.size.min(&room.size);
-            self.set_frame(Bounds::centered_at(room.center(), size));
+        if let Some(frame) = fullscreen_frame(displays, bounds, display) {
+            self.set_frame(frame);
         }
         let state = self.0.state.borrow();
         self.set_wm_hints(
@@ -1528,25 +1525,14 @@ impl PlatformWindow for X11Window {
         .log_err();
     }
 
-    // Plays: asked of the window manager, the window itself at `bounds`
-    // rather than its frame (static gravity), as `bounds` has it.
+    // Plays: asked of the window manager, see `move_resize_data`.
     fn set_frame(&self, bounds: Bounds<Pixels>) {
-        const STATIC_GRAVITY: u32 = 10;
-        const X_Y_WIDTH_HEIGHT: u32 = 0xf << 8;
-        const FROM_APPLICATION: u32 = 1 << 12;
         let state = self.0.state.borrow();
-        let bounds = bounds.scale(state.scale_factor);
         let message = ClientMessageEvent::new(
             32,
             self.0.x_window,
             state.atoms._NET_MOVERESIZE_WINDOW,
-            [
-                STATIC_GRAVITY | X_Y_WIDTH_HEIGHT | FROM_APPLICATION,
-                bounds.origin.x.0.round() as i32 as u32,
-                bounds.origin.y.0.round() as i32 as u32,
-                bounds.size.width.0.round() as u32,
-                bounds.size.height.0.round() as u32,
-            ],
+            move_resize_data(bounds, state.scale_factor),
         );
         check_reply(
             || "X11 SendEvent to move a window failed.",

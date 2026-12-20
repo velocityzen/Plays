@@ -4,17 +4,21 @@
 //! them, both Metal's and WGSL's, which are the hdr crate's prelude's
 //! alone.
 
-use std::fs;
 use std::path::Path;
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
-/// The fork's shader at `path`, from its folder.
+/// How gpui's build script puts the shaders' `#include` lines in place.
+#[path = "../../vendor/gpui/build/includes.rs"]
+mod includes;
+
+/// The fork's shader at `path`, from its folder, with the files its
+/// `#include` lines name in their place, as gpui's build puts them.
 fn shader(path: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("vendor/gpui/src")
         .join(path);
-    fs::read_to_string(&path).unwrap()
+    includes::expand(&path)
 }
 
 /// Valid as Blade, gpui's renderer there, takes them, after the hdr

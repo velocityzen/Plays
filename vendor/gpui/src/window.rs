@@ -2,19 +2,19 @@
 use crate::Inspector;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncApp, AsyncWindowContext, AvailableSpace, Background, BehindRegion, Blur, BorderStyle,
-    Bounds, BoxShadow, Capslock, ContentTransform, Context, Corners, CursorStyle, Decorations,
-    DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect,
-    Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId,
-    GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
-    Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
-    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    Projection, PromptButton, PromptLevel, Render, RenderImage, RenderImageParams, RenderSvgParams,
-    Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, Shadow, SharedString, Size,
+    AsyncApp, AsyncWindowContext, AvailableSpace, Background, BehindRegion, BorderStyle, Bounds,
+    BoxShadow, Capslock, Context, Corners, CursorStyle, Decorations, DevicePixels,
+    DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
+    EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
+    Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
+    KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite,
+    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, Projection,
+    PromptButton, PromptLevel, Render, RenderImage, RenderImageParams, RenderSvgParams, Replay,
+    ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubscriberSet, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle, TextStyleRefinement,
-    TransformationMatrix, UnderlineStyle, Upscaling, WindowAppearance, WindowBackgroundAppearance,
+    TransformationMatrix, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControls, WindowDecorations, WindowOptions, WindowParams, WindowTextSystem,
     point, prelude::*, px, rems, size, transparent_black,
 };
@@ -56,14 +56,38 @@ use uuid::Uuid;
 mod prompts;
 // Plays: see `BackdropStyle`.
 mod backdrop;
+// Plays: see `Blur`.
+mod blur;
+// Plays: see `Window::set_client_corner_radius`.
+mod client_decorations;
 // Plays: see `ClipShape`.
 mod clip_shape;
 // Plays: see `ContentTransform`.
 mod content_transform;
 // Plays: see `Window::paint_hole`.
 mod hole;
+// Plays: see `Window::set_fullscreen_style`.
+mod fullscreen;
+// Plays: see `Window::is_moving`.
+mod moving;
+// Plays: see `Window::set_on_top`.
+mod on_top;
+// Plays: see `Window::painted_svgs`.
+#[cfg(any(test, feature = "test-support"))]
+mod painted_svgs;
+// Plays: see `Window::painted_text`.
+#[cfg(any(test, feature = "test-support"))]
+mod painted_text;
+// Plays: see `Window::painted_quads`.
+#[cfg(any(test, feature = "test-support"))]
+mod test_frames;
 // Plays: see `Styled::superellipse`.
 mod superellipse;
+// Plays: see `Projection`.
+mod projection;
+// Plays: see `TooltipFade`.
+mod tooltips;
+use tooltips::{TooltipFade, anchored_tooltip_bounds};
 // Plays: see `Upscaling`.
 mod upscaling;
 // Plays: see `Window::paint_video`.
@@ -71,39 +95,18 @@ mod upscaling;
 mod video;
 // Plays: see `Visualizer`.
 mod visualizer;
+// Plays: see `Window::paint_yuv_frame`.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod yuv_frame;
 
 use crate::util::atomic_incr_if_not_zero;
 pub use prompts::*;
 
 pub(crate) const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1536.), px(864.));
 
-/// Plays: how far a tooltip keeps from the element it's for, under or over
-/// it, and from the window's sides.
-const TOOLTIP_GAP: Pixels = px(8.);
 /// How long an active window presents each frame after input, so the
 /// display doesn't lower its refresh rate.
 const PRESENT_AFTER_INPUT: Duration = Duration::from_secs(1);
-
-/// Plays: where a tooltip of `size` goes for the element at `anchor`:
-/// centered under it, or over it where there's no room under it but is
-/// over it, kept `TOOLTIP_GAP` from it and inside the window across.
-fn anchored_tooltip_bounds(
-    anchor: Bounds<Pixels>,
-    size: Size<Pixels>,
-    window: Bounds<Pixels>,
-) -> Bounds<Pixels> {
-    let below = anchor.bottom() + TOOLTIP_GAP;
-    let above = anchor.top() - TOOLTIP_GAP - size.height;
-    let y = if below + size.height > window.bottom() && above >= window.top() {
-        above
-    } else {
-        below
-    };
-    let x = anchor.center().x - size.width / 2.;
-    let most = window.right() - TOOLTIP_GAP - size.width;
-    let x = cmp::max(window.left() + TOOLTIP_GAP, cmp::min(x, most));
-    Bounds::new(point(x, y), size)
-}
 
 /// Represents the two different phases when dispatching events.
 #[derive(Default, Copy, Clone, Debug, Eq, PartialEq)]
@@ -713,35 +716,6 @@ pub(crate) struct TooltipBounds {
     bounds: Bounds<Pixels>,
 }
 
-/// Plays: the tooltip last shown, fading in as it shows and out once it
-/// goes, where it was, as the app's `tooltip_fades` said as it set off.
-struct TooltipFade {
-    view: AnyView,
-    bounds: Bounds<Pixels>,
-    /// Whether it's fading in or out, from how far in it was as it set off
-    /// that way, and when, and how long all the way would take.
-    shown: bool,
-    from: f32,
-    since: Instant,
-    over: Duration,
-}
-
-impl TooltipFade {
-    /// How far in it is at `now`, from 0 (gone) to 1.
-    fn opacity(&self, now: Instant) -> f32 {
-        let step = if self.over.is_zero() {
-            1.
-        } else {
-            now.saturating_duration_since(self.since).as_secs_f32() / self.over.as_secs_f32()
-        };
-        if self.shown {
-            (self.from + step).min(1.)
-        } else {
-            (self.from - step).max(0.)
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct TooltipRequest {
     id: TooltipId,
@@ -776,21 +750,12 @@ pub(crate) struct Frame {
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
-    /// Plays: each line of text drawn, and where.
+    /// Plays: each line of text drawn (see `Window::painted_text`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text: Vec<(SharedString, Bounds<Pixels>)>,
-    /// Plays: what each line in `painted_text` was clipped to.
+    pub(crate) painted_text: painted_text::PaintedText,
+    /// Plays: each SVG drawn (see `Window::painted_svgs`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text_clips: Vec<Bounds<Pixels>>,
-    /// Plays: where the baseline of each line in `painted_text` is.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text_baselines: Vec<Pixels>,
-    /// Plays: the color each line in `painted_text` starts in.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text_colors: Vec<Hsla>,
-    /// Plays: each SVG drawn, where, and in what color, drawn or not.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_svgs: Vec<(SharedString, Bounds<Pixels>, Hsla)>,
+    pub(crate) painted_svgs: painted_svgs::PaintedSvgs,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -839,15 +804,9 @@ impl Frame {
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
-            painted_text: Vec::new(),
+            painted_text: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
-            painted_text_clips: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            painted_text_baselines: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            painted_text_colors: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            painted_svgs: Vec::new(),
+            painted_svgs: Default::default(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -878,9 +837,6 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.painted_text.clear();
-            self.painted_text_clips.clear();
-            self.painted_text_baselines.clear();
-            self.painted_text_colors.clear();
             self.painted_svgs.clear();
         }
 
@@ -1515,16 +1471,6 @@ impl Window {
         self.handle
     }
 
-    /// Plays: what's dragged in this window, if it's a `T`: none while
-    /// something's dragged in another. For a window laid out for a drag
-    /// over it, as an element's `drag_over` styles apply only as it paints.
-    pub fn active_drag_value<'a, T: 'static>(&self, cx: &'a App) -> Option<&'a T> {
-        cx.active_drag
-            .as_ref()
-            .filter(|drag| drag.window == self.handle.window_id())
-            .and_then(|drag| drag.value.downcast_ref::<T>())
-    }
-
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
@@ -1915,26 +1861,9 @@ impl Window {
     ///
     /// Events may not be received during a move operation.
     pub fn start_window_move(&mut self) {
-        self.moving = true;
-        self.press_moved_window = true;
-        self.refresh();
+        // Plays: see `is_moving`.
+        self.start_moving();
         self.platform_window.start_window_move()
-    }
-
-    /// Plays: whether the window follows the mouse, as `start_window_move`
-    /// asked, till its left button is up. The system may keep the release
-    /// to itself, so a press, or the mouse moving with the button up, ends
-    /// it too, as if let go there. What the mouse seems to be over
-    /// meanwhile, it isn't over: the system has the mouse.
-    pub fn is_moving(&self) -> bool {
-        self.moving
-    }
-
-    /// Plays: whether the mouse's last press moved the window
-    /// (`start_window_move`), till it's pressed again. Its release is no
-    /// click.
-    pub fn press_moved_window(&self) -> bool {
-        self.press_moved_window
     }
 
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
@@ -1946,20 +1875,6 @@ impl Window {
     /// Returns the client_inset value by [`Self::set_client_inset`].
     pub fn client_inset(&self) -> Option<Pixels> {
         self.client_inset
-    }
-
-    /// Plays: when using client side decorations, round the window's
-    /// corners within its inset by `radius`, where neither side by a corner
-    /// is tiled: what's drawn on it is clipped to them, its shadows aren't
-    /// (Wayland).
-    pub fn set_client_corner_radius(&mut self, radius: Pixels) {
-        self.client_corner_radius = Some(radius);
-        self.platform_window.set_client_corner_radius(radius);
-    }
-
-    /// Plays: the radius given by [`Self::set_client_corner_radius`].
-    pub fn client_corner_radius(&self) -> Option<Pixels> {
-        self.client_corner_radius
     }
 
     /// Returns whether the title bar window controls need to be rendered by the application (Wayland and X11)
@@ -2296,52 +2211,6 @@ impl Window {
 
     /// Plays: the tooltip showing, and how far in it is, fading in as it
     /// shows; once it goes, it fades out where it was, taking nothing.
-    fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<(AnyElement, f32)> {
-        let (fades, now) = (cx.tooltip_fades, cx.background_executor().now());
-        let element = match self.prepaint_requested_tooltip(cx) {
-            Some((element, view, bounds)) => {
-                // Shown already, it carries on fading in; not, it sets off.
-                let (from, since, over) = match &self.tooltip_fade {
-                    Some(fade) if fade.shown => (fade.from, fade.since, fade.over),
-                    _ => (0., now, fades.0),
-                };
-                self.tooltip_fade = Some(TooltipFade {
-                    view,
-                    bounds,
-                    shown: true,
-                    from,
-                    since,
-                    over,
-                });
-                element
-            }
-            None => {
-                let fade = self.tooltip_fade.as_mut()?;
-                if fade.shown {
-                    fade.from = fade.opacity(now);
-                    fade.shown = false;
-                    fade.since = now;
-                    fade.over = fades.1;
-                }
-                if fade.opacity(now) == 0. {
-                    self.tooltip_fade = None;
-                    return None;
-                }
-                let (view, origin) = (fade.view.clone(), fade.bounds.origin);
-                let mut element = view.into_any();
-                element.layout_as_root(AvailableSpace::min_size(), self, cx);
-                self.with_absolute_element_offset(origin, |window| element.prepaint(window, cx));
-                element
-            }
-        };
-        let fade = self.tooltip_fade.as_ref()?;
-        let opacity = fade.opacity(now);
-        if opacity < 1. || !fade.shown {
-            self.on_next_frame(|window, _| window.refresh());
-        }
-        Some((element, opacity))
-    }
-
     fn prepaint_requested_tooltip(
         &mut self,
         cx: &mut App,
@@ -2662,107 +2531,6 @@ impl Window {
         } else {
             f(self)
         }
-    }
-
-    /// Plays: invoke `f`, whose glyphs, emoji, SVGs and images are drawn
-    /// through `projection`, in window coordinates, and then the one this
-    /// is within, if any (see `Projection`). What else it paints is painted
-    /// as it is. This method should only be called as part of the paint
-    /// phase of element drawing.
-    pub fn with_projection<R>(
-        &mut self,
-        projection: Projection,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.invalidator.debug_assert_paint();
-        let scale_factor = self.scale_factor();
-        let within = crate::painter::push_projection(
-            &mut self.next_frame.scene,
-            self.projection,
-            projection,
-            scale_factor,
-        );
-        let outer = std::mem::replace(&mut self.projection, within);
-        let result = f(self);
-        self.projection = outer;
-        result
-    }
-
-    /// Plays: invoke `f`, all it paints drawn apart, blurred as `blur` says,
-    /// in window coordinates, and laid over what's under it once, within
-    /// the content mask and clip shape it's painted within, which don't
-    /// clip what `f` paints. Within another blur, it's blurred with that
-    /// one only. Windows draws it as it is. This method should only be
-    /// called as part of the paint phase of element drawing.
-    pub fn with_blur<R>(&mut self, blur: Blur, f: impl FnOnce(&mut Self) -> R) -> R {
-        self.with_effect(blur, None, f)
-    }
-
-    /// Plays: invoke `paint` twice. All it paints first (`cutting` false)
-    /// is drawn apart as one shape, each pixel the most of what's painted
-    /// over it, its color premultiplied; grown by an ellipse `grown` wide
-    /// across and down, each pixel the most of those within it, those just
-    /// past its edge as far as it reaches them. All it paints then
-    /// (`cutting` true) cuts that out as far as it covers it. The shape's
-    /// then blurred as `blur` says and laid over what's under it once, as
-    /// `with_blur` lays it. Within another blur, it's drawn as it is and
-    /// what cuts it out is left out; Windows draws it as it is too (see
-    /// `draws_shapes`). Quads and sprites are drawn as one shape; other
-    /// primitives are drawn over what's under them as ever. This method
-    /// should only be called as part of the paint phase of element drawing.
-    pub fn with_shape(
-        &mut self,
-        grown: [Pixels; 2],
-        blur: Blur,
-        mut paint: impl FnMut(&mut Self, bool),
-    ) {
-        self.with_effect(blur, Some(grown), |window| {
-            paint(window, false);
-            window.next_frame.scene.cut_shape();
-            paint(window, true);
-        });
-    }
-
-    /// Plays: whether `with_shape` grows and cuts out what's in it, and
-    /// `with_blur` blurs it: not on Windows, which draws what's in them as
-    /// it is, and nothing that cuts it out.
-    pub fn draws_shapes(&self) -> bool {
-        cfg!(not(target_os = "windows"))
-    }
-
-    /// Plays: `with_blur`, or `with_shape` if it's `grown`.
-    fn with_effect<R>(
-        &mut self,
-        blur: Blur,
-        grown: Option<[Pixels; 2]>,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.invalidator.debug_assert_paint();
-        let (content_mask, scale_factor) = (self.content_mask(), self.scale_factor());
-        crate::painter::push_effect(
-            &mut self.next_frame.scene,
-            blur,
-            grown,
-            &content_mask,
-            self.clip_shape,
-            scale_factor,
-        );
-        let all = ContentMask {
-            bounds: Bounds::new(Point::default(), self.viewport_size),
-        };
-        self.content_mask_stack.push(all);
-        let clip_shape = std::mem::replace(&mut self.clip_shape, 0);
-        let result = f(self);
-        self.clip_shape = clip_shape;
-        self.content_mask_stack.pop();
-        self.next_frame.scene.pop_blur();
-        result
-    }
-
-    /// Plays: glyphs and images painted now are drawn through a
-    /// `Projection`, and may show other than where they're painted.
-    pub fn projected(&self) -> bool {
-        self.projection.0 != 0
     }
 
     /// Updates the global element offset relative to the current offset. This is used to implement
@@ -3213,309 +2981,6 @@ impl Window {
         self.brush().quad(quad);
     }
 
-    /// Plays: the pointer's style where the mouse is, as the window last
-    /// drew, for tests: what it gives the platform while it's hovered.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn hovered_cursor_style(&self) -> Option<CursorStyle> {
-        self.rendered_frame.cursor_style(self)
-    }
-
-    /// Plays: the projections the window drew last, for tests: each one's
-    /// matrix, in logical pixels, and its floor.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_projections(&self) -> Vec<([[f32; 3]; 3], f32)> {
-        let scale_factor = self.scale_factor();
-        self.rendered_frame
-            .scene
-            .projections
-            .iter()
-            .map(|projection| {
-                let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = projection.rows;
-                let matrix = [
-                    [a, b, c / scale_factor],
-                    [d, e, f / scale_factor],
-                    [g * scale_factor, h * scale_factor, i],
-                ];
-                (matrix, projection.least)
-            })
-            .collect()
-    }
-
-    /// Plays: the blurs the window drew last, shapes' that blur too, for
-    /// tests: where each is drawn, grown by as far as it reaches, in
-    /// logical pixels, its blur, and how many quads and sprites are drawn
-    /// in it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_blurs(&self) -> Vec<(Bounds<Pixels>, Blur, usize)> {
-        self.painted_effects()
-            .into_iter()
-            .filter(|(_, grown, blur, ..)| grown.is_none() || *blur != Blur::default())
-            .map(|(bounds, _, blur, drawn, _)| (bounds, blur, drawn))
-            .collect()
-    }
-
-    /// Plays: the shapes the window drew last (see `with_shape`), for
-    /// tests: where each is drawn, grown by as far as it and its blur
-    /// reach, how far it's grown, in logical pixels, its blur, and how many
-    /// quads and sprites are drawn in it, and cut it out.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_shapes(&self) -> Vec<(Bounds<Pixels>, [Pixels; 2], Blur, usize, usize)> {
-        self.painted_effects()
-            .into_iter()
-            .filter_map(|(bounds, grown, blur, drawn, cut)| {
-                Some((bounds, grown?, blur, drawn, cut))
-            })
-            .collect()
-    }
-
-    /// Plays: each blur and shape the window drew last, as
-    /// `painted_shapes` gives them.
-    #[cfg(any(test, feature = "test-support"))]
-    #[allow(clippy::type_complexity)]
-    fn painted_effects(&self) -> Vec<(Bounds<Pixels>, Option<[Pixels; 2]>, Blur, usize, usize)> {
-        let scale_factor = self.scale_factor();
-        let scene = &self.rendered_frame.scene;
-        let quads = scene.quads.iter().map(|quad| quad.order);
-        let glyphs = scene.monochrome_sprites.iter().map(|sprite| sprite.order);
-        let images = scene.polychrome_sprites.iter().map(|sprite| sprite.order);
-        let orders: Vec<_> = quads.chain(glyphs).chain(images).collect();
-        let at = |order| orders.iter().filter(|at| **at == order).count();
-        scene
-            .blurs
-            .iter()
-            .map(|layer| {
-                let bounds = layer.bounds;
-                let bounds = Bounds::new(
-                    crate::point(
-                        px(bounds.origin.x.0 / scale_factor),
-                        px(bounds.origin.y.0 / scale_factor),
-                    ),
-                    crate::size(
-                        px(bounds.size.width.0 / scale_factor),
-                        px(bounds.size.height.0 / scale_factor),
-                    ),
-                );
-                let grown = (layer.grown).map(|grown| grown.0.map(|by| px(by / scale_factor)));
-                let blur = Blur {
-                    sigma: layer.blur.sigma.map(|sigma| sigma / scale_factor),
-                    ..layer.blur
-                };
-                let cut = if grown.is_some() {
-                    at(layer.order + 1)
-                } else {
-                    0
-                };
-                (bounds, grown, blur, at(layer.order), cut)
-            })
-            .collect()
-    }
-
-    /// Plays: the glyphs and images the window drew last, for tests: each
-    /// one's bounds, and which of its projections it's drawn through, if
-    /// any.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_sprites(&self) -> Vec<(Bounds<Pixels>, Option<usize>)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        let scene = &self.rendered_frame.scene;
-        let glyphs = scene
-            .monochrome_sprites
-            .iter()
-            .map(|sprite| (sprite.bounds, sprite.projection));
-        let images = scene
-            .polychrome_sprites
-            .iter()
-            .map(|sprite| (sprite.bounds, sprite.projection));
-        glyphs
-            .chain(images)
-            .map(|(bounds, projection)| {
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                (bounds, (projection as usize).checked_sub(1))
-            })
-            .collect()
-    }
-
-    /// Plays: each line of text the window drew last, for tests, with the
-    /// bounds of its line: after any truncation, as it reads on screen.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
-        self.rendered_frame.painted_text.clone()
-    }
-
-    /// Plays: each line of text the window drew last, as `painted_text`
-    /// has them, with what it was clipped to, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text_clips(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
-        let frame = &self.rendered_frame;
-        frame
-            .painted_text
-            .iter()
-            .zip(&frame.painted_text_clips)
-            .map(|((text, _), clip)| (text.clone(), *clip))
-            .collect()
-    }
-
-    /// Plays: each line of text the window drew last, as `painted_text`
-    /// has them, with where its first row's baseline is, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text_baselines(&self) -> Vec<(SharedString, Pixels)> {
-        let frame = &self.rendered_frame;
-        frame
-            .painted_text
-            .iter()
-            .zip(&frame.painted_text_baselines)
-            .map(|((text, _), baseline)| (text.clone(), *baseline))
-            .collect()
-    }
-
-    /// Plays: each line of text the window drew last, as `painted_text`
-    /// has them, with the color it starts in, for tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_text_colors(&self) -> Vec<(SharedString, Hsla)> {
-        let frame = &self.rendered_frame;
-        frame
-            .painted_text
-            .iter()
-            .zip(&frame.painted_text_colors)
-            .map(|((text, _), color)| (text.clone(), *color))
-            .collect()
-    }
-
-    /// Plays: each SVG the window drew last, by its path, where, and in
-    /// what color, for tests: one its assets don't have too, which draws
-    /// nothing.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_svgs(&self) -> Vec<(SharedString, Bounds<Pixels>, Hsla)> {
-        self.rendered_frame.painted_svgs.clone()
-    }
-
-    /// Plays: does what the window asked to do next frame, as the platform
-    /// would, for tests, as the test platform never asks for a frame:
-    /// whether it asked anything.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn run_next_frame(&mut self, cx: &mut App) -> bool {
-        let callbacks = self.next_frame_callbacks.take();
-        let asked = !callbacks.is_empty();
-        for callback in callbacks {
-            callback(self, cx);
-        }
-        asked
-    }
-
-    /// Plays: the paths the window drew last, for tests: each one's bounds
-    /// and color.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_paths(&self) -> Vec<(Bounds<Pixels>, Background)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .paths
-            .iter()
-            .map(|path| {
-                let bounds = path.bounds;
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                (bounds, path.color)
-            })
-            .collect()
-    }
-
-    /// Plays: the quads the window drew last, for tests: each one's bounds
-    /// and background.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_quads(&self) -> Vec<(Bounds<Pixels>, Background)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .quads
-            .iter()
-            .map(|quad| {
-                let bounds = quad.bounds;
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                (bounds, quad.background)
-            })
-            .collect()
-    }
-
-    /// Plays: the quads with a border the window drew last, for tests: each
-    /// one's bounds, its borders' widths and color, and its corners' radii.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_borders(&self) -> Vec<(Bounds<Pixels>, Edges<Pixels>, Hsla, Corners<Pixels>)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .quads
-            .iter()
-            .filter(|quad| {
-                let widths = quad.border_widths;
-                [widths.top, widths.right, widths.bottom, widths.left]
-                    .iter()
-                    .any(|width| width.0 > 0.)
-            })
-            .map(|quad| {
-                let bounds = quad.bounds;
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                let widths = quad.border_widths;
-                let widths = Edges {
-                    top: unscale(widths.top),
-                    right: unscale(widths.right),
-                    bottom: unscale(widths.bottom),
-                    left: unscale(widths.left),
-                };
-                let radii = quad.corner_radii;
-                let radii = Corners {
-                    top_left: unscale(radii.top_left),
-                    top_right: unscale(radii.top_right),
-                    bottom_right: unscale(radii.bottom_right),
-                    bottom_left: unscale(radii.bottom_left),
-                };
-                (bounds, widths, quad.border_color, radii)
-            })
-            .collect()
-    }
-
-    /// Plays: the shadows the window drew last, for tests: each one's
-    /// bounds, corners' radii, blur and color.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_shadows(&self) -> Vec<(Bounds<Pixels>, Corners<Pixels>, Pixels, Hsla)> {
-        let scale_factor = self.scale_factor();
-        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
-        self.rendered_frame
-            .scene
-            .shadows
-            .iter()
-            .map(|shadow| {
-                let bounds = shadow.bounds;
-                let bounds = Bounds::new(
-                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
-                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
-                );
-                let radii = shadow.corner_radii;
-                let radii = Corners {
-                    top_left: unscale(radii.top_left),
-                    top_right: unscale(radii.top_right),
-                    bottom_right: unscale(radii.bottom_right),
-                    bottom_left: unscale(radii.bottom_left),
-                };
-                (bounds, radii, unscale(shadow.blur_radius), shadow.color)
-            })
-            .collect()
-    }
-
     /// Paint the given `Path` into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
@@ -3614,9 +3079,7 @@ impl Window {
 
         // Plays: what's drawn, for tests to read.
         #[cfg(any(test, feature = "test-support"))]
-        self.next_frame
-            .painted_svgs
-            .push((path.clone(), bounds, color));
+        self.note_painted_svg(&path, bounds, color);
 
         let element_opacity = self.element_opacity();
         let scale_factor = self.scale_factor();
@@ -3711,49 +3174,9 @@ impl Window {
         self.paint_surface_with_content(
             bounds,
             image_buffer,
-            ContentTransform::IDENTITY,
-            Upscaling::Smooth,
+            crate::ContentTransform::IDENTITY,
+            crate::Upscaling::Smooth,
         );
-    }
-
-    /// Plays: paint a video frame's planes, converted to RGB with `gamma`
-    /// as they are drawn (see PLAYS.md), HDR tone mapped by Dolby Vision's
-    /// `shot_curve` if given, else by HDR10+'s `scene_curve` if given, else
-    /// by Plays' `tone_curve`, showing the part of it `content` picks,
-    /// turned or mirrored as it says, in `bounds`, scaled up as `upscaling`
-    /// says where they're bigger than it.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    #[allow(clippy::too_many_arguments)]
-    pub fn paint_yuv_frame(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        frame: crate::YuvFrame,
-        gamma: f32,
-        scene_curve: Option<hdr::SceneCurve>,
-        shot_curve: Option<hdr::ShotCurve>,
-        tone_curve: hdr::ToneCurve,
-        content: ContentTransform,
-        upscaling: Upscaling,
-    ) {
-        use crate::PaintSurface;
-
-        self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let bounds = bounds.scale(scale_factor);
-        let content_mask = self.content_mask().scale(scale_factor);
-        self.next_frame.scene.insert_primitive(PaintSurface {
-            order: 0,
-            bounds,
-            content_mask,
-            frame,
-            gamma,
-            scene_curve,
-            shot_curve,
-            tone_curve,
-            content,
-            upscaling,
-        });
     }
 
     /// Removes an image from the sprite atlas.
@@ -4141,42 +3564,8 @@ impl Window {
     /// Dispatch a mouse or keyboard event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-        // Plays: a move is over once the left button is up, or pressed
-        // again, and drawn again for what the mouse is over then. The
-        // system may keep the release to itself: the mouse moving with the
-        // button up, or pressed again, says it was let go, and the window
-        // hears of that first.
-        if self.moving {
-            let kept = match &event {
-                PlatformInput::MouseMove(mouse_move)
-                    if mouse_move.pressed_button != Some(MouseButton::Left) =>
-                {
-                    Some((mouse_move.position, mouse_move.modifiers))
-                }
-                PlatformInput::MouseDown(mouse_down) => {
-                    Some((mouse_down.position, mouse_down.modifiers))
-                }
-                _ => None,
-            };
-            if kept.is_some() || matches!(event, PlatformInput::MouseUp(_)) {
-                self.moving = false;
-                self.refresh();
-            }
-            if let Some((position, modifiers)) = kept {
-                self.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position,
-                        modifiers,
-                        click_count: 1,
-                    }),
-                    cx,
-                );
-            }
-        }
-        if matches!(event, PlatformInput::MouseDown(_)) {
-            self.press_moved_window = false;
-        }
+        // Plays: see `is_moving`.
+        self.end_move(&event, cx);
 
         self.last_input_timestamp.set(cx.background_executor().now());
         // Plays: presented for a second after input (`PRESENT_AFTER_INPUT`).
@@ -4727,52 +4116,6 @@ impl Window {
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();
-    }
-
-    /// Plays: keep the window above other apps' windows, or put it back
-    /// among them. On macOS it drops back while it is full screen, and
-    /// comes up again after; Wayland has no way to do it.
-    pub fn set_on_top(&self, on_top: bool) {
-        self.platform_window.set_on_top(on_top);
-    }
-
-    /// Plays: whether the window is above other apps' windows now.
-    pub fn is_on_top(&self) -> bool {
-        self.platform_window.is_on_top()
-    }
-
-    /// Plays: whether Mission Control shows the window, and ⌘` goes to it
-    /// among the app's windows, floating or not (macOS; elsewhere always).
-    pub fn is_in_mission_control(&self) -> bool {
-        self.platform_window.is_in_mission_control()
-    }
-
-    /// Plays: how the window goes full screen from now on
-    /// (`toggle_fullscreen`); one full screen now leaves the way it came.
-    /// Only macOS has a choice.
-    pub fn set_fullscreen_style(&self, style: crate::FullscreenStyle) {
-        self.platform_window.set_fullscreen_style(style);
-    }
-
-    /// Plays: how the window goes full screen.
-    pub fn fullscreen_style(&self) -> crate::FullscreenStyle {
-        self.platform_window.fullscreen_style()
-    }
-
-    /// Plays: go full screen on `display` rather than where the window is.
-    /// On X11 the window moves there first, as window managers put a window
-    /// full screen on the monitor it is on; on Wayland the compositor is
-    /// asked for that output, and may keep it where it is. macOS goes full
-    /// screen where the window is, so move it there first.
-    pub fn fullscreen_on(&self, display: DisplayId) {
-        self.platform_window.fullscreen_on(display);
-    }
-
-    /// Plays: move the window to `bounds`, at that size, in the terms of
-    /// `window_bounds`. Only X11 lets apps place their windows; elsewhere
-    /// this does nothing.
-    pub fn set_frame(&self, bounds: Bounds<Pixels>) {
-        self.platform_window.set_frame(bounds);
     }
 
     /// Updates the IME panel position suggestions for languages like japanese, chinese.

@@ -494,23 +494,7 @@ impl TextLayout {
             .log_err();
             // Plays: what's drawn, for tests to read.
             #[cfg(any(test, feature = "test-support"))]
-            {
-                window.next_frame.painted_text.push((
-                    line.text.clone(),
-                    Bounds::new(line_origin, line.size(line_height)),
-                ));
-                let clip = window.content_mask().bounds;
-                window.next_frame.painted_text_clips.push(clip);
-                // As `paint_line` puts it.
-                let layout = &line.layout.unwrapped_layout;
-                let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
-                window
-                    .next_frame
-                    .painted_text_baselines
-                    .push(line_origin.y + padding_top + layout.ascent);
-                let color = line.decoration_runs.first().map(|run| run.color);
-                (window.next_frame.painted_text_colors).push(color.unwrap_or(text_style.color));
-            }
+            window.note_painted_line(line, line_origin, line_height, text_style.color);
             line_origin.y += line.size(line_height).height;
         }
     }

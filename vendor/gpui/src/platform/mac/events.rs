@@ -17,6 +17,10 @@ use core_graphics::event::CGKeyCode;
 use objc::{msg_send, sel, sel_impl};
 use std::{borrow::Cow, ffi::c_void};
 
+// Plays: see `us_key`.
+mod us_layout;
+use us_layout::us_key;
+
 const BACKSPACE_KEY: u16 = 0x7f;
 const SPACE_KEY: u16 = b' ' as u16;
 const ENTER_KEY: u16 = 0x0d;
@@ -481,61 +485,6 @@ unsafe fn parse_keystroke(native_event: id) -> Keystroke {
     }
 }
 
-/// Plays: the key at `code` as the US layout types it, and with shift:
-/// the letters, digits and symbols, which other layouts move about.
-pub(crate) fn us_key(code: CGKeyCode) -> Option<(&'static str, &'static str)> {
-    Some(match code {
-        0 => ("a", "A"),
-        1 => ("s", "S"),
-        2 => ("d", "D"),
-        3 => ("f", "F"),
-        4 => ("h", "H"),
-        5 => ("g", "G"),
-        6 => ("z", "Z"),
-        7 => ("x", "X"),
-        8 => ("c", "C"),
-        9 => ("v", "V"),
-        11 => ("b", "B"),
-        12 => ("q", "Q"),
-        13 => ("w", "W"),
-        14 => ("e", "E"),
-        15 => ("r", "R"),
-        16 => ("y", "Y"),
-        17 => ("t", "T"),
-        18 => ("1", "!"),
-        19 => ("2", "@"),
-        20 => ("3", "#"),
-        21 => ("4", "$"),
-        22 => ("6", "^"),
-        23 => ("5", "%"),
-        24 => ("=", "+"),
-        25 => ("9", "("),
-        26 => ("7", "&"),
-        27 => ("-", "_"),
-        28 => ("8", "*"),
-        29 => ("0", ")"),
-        30 => ("]", "}"),
-        31 => ("o", "O"),
-        32 => ("u", "U"),
-        33 => ("[", "{"),
-        34 => ("i", "I"),
-        35 => ("p", "P"),
-        37 => ("l", "L"),
-        38 => ("j", "J"),
-        39 => ("'", "\""),
-        40 => ("k", "K"),
-        41 => (";", ":"),
-        42 => ("\\", "|"),
-        43 => (",", "<"),
-        44 => ("/", "?"),
-        45 => ("n", "N"),
-        46 => ("m", "M"),
-        47 => (".", ">"),
-        50 => ("`", "~"),
-        _ => return None,
-    })
-}
-
 fn always_use_command_layout() -> bool {
     if chars_for_modified_key(0, NO_MOD).is_ascii() {
         return false;
@@ -612,8 +561,3 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
     }
     String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
 }
-
-// Plays
-#[cfg(test)]
-#[path = "tests/events.rs"]
-mod tests;

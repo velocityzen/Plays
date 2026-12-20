@@ -17,7 +17,7 @@ use crate::Scene;
 
 /// Plays: the pixel buffer attachment (`CFData`) that makes a 16-bit
 /// one-plane buffer ProRes RAW's mosaic, with how to develop it, as
-/// `RawParams` in shaders.metal. Plays sets it.
+/// `RawParams` in `shaders/raw.metal`. Plays sets it.
 const RAW_ATTACHMENT: &str = "PlaysRaw";
 
 /// Plays: how to develop a surface that's ProRes RAW's mosaic, which

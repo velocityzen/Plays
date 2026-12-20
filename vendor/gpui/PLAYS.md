@@ -12,6 +12,14 @@ it, named for the addition, such as `src/scene/visualizer.rs` beside
 `src/scene.rs`. The file keeps only the `mod` line and what can't move,
 such as a field or a match arm, so an upgrade merges with few conflicts.
 
+An addition's shaders go in a file of their own in `shaders/`, beside
+`shaders.metal` or `shaders.wgsl`, named for it, such as
+`src/platform/mac/shaders/visualizer.metal`, which an `#include` line at
+the end of the shaders names. Metal's compiler reads those lines. For
+WGSL, and for Metal compiled at runtime, `build/includes.rs` puts the
+files in their place; `build.rs` writes the WGSL so put together to
+`OUT_DIR`, and Blade compiles it from there.
+
 ## What changed
 
 `src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal`,
@@ -37,7 +45,8 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
   for WGSL, which `blade_renderer.rs` compiles `shaders.wgsl` after. 8-bit
   surfaces are drawn as before. The Metal renderer's side of it, the
   screen's headroom and what each surface is drawn by, is in
-  `src/platform/mac/metal_renderer/hdr_video.rs`.
+  `src/platform/mac/metal_renderer/hdr_video.rs`, and its shaders, with
+  Dolby Vision's, in `src/platform/mac/shaders/hdr_video.metal`.
 - 10-bit surfaces that carry a `PlaysDolbyVision` attachment (a `CFData`
   that Plays sets) are Dolby Vision profile 5, drawn by a third shader,
   `surface_dovi_fragment`. The attachment holds the frame's reshaping curves
@@ -60,11 +69,15 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
   id while it's drawn (`develop_mosaics`), and the texture of a frame no
   longer drawn is used for the next. `surface_raw_fragment` samples it
   and tone maps like `surface_hdr_fragment`. The Metal renderer's side of
-  it is in `src/platform/mac/metal_renderer/raw.rs`.
-  `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on
-  a screen of a given EDR headroom, frame after frame, reads the pixels
-  back and says how many mosaics it developed;
-  `gpui::render_offscreen_surfaces` draws once.
+  it is in `src/platform/mac/metal_renderer/raw.rs`, and its shaders in
+  `src/platform/mac/shaders/raw.metal`.
+  `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on a
+  screen of a given EDR headroom, frame after frame, reads the pixels back
+  and says how many mosaics it developed;
+  `gpui::render_offscreen_surfaces` draws once. These and the other
+  `gpui::render_offscreen*` helpers are in `src/test/render_offscreen.rs`,
+  and draw on Metal from
+  `src/platform/mac/metal_renderer/render_offscreen.rs`.
 - An HDR surface's `PlaysPeak` attachment (a `CFNumber`, nits) is the
   brightest its video gets: tone mapping reaches the headroom there.
   Without it, BT.2390's and ST 2094-10's curves take 1,000 nits, and
@@ -94,7 +107,8 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
   and Plays' own: the brightest channel's PQ signal through ST 2094-10's
   curve, the trims, then saturation.
 - Every surface is drawn with its `gamma`, 1 by default. It bends the
-  encoded signal between black and SDR white, `signal^(1/gamma)`; for HDR,
+  encoded signal between black and SDR white, `signal^(1/gamma)`
+  (`apply_gamma`, in `src/platform/mac/shaders/gamma.metal`); for HDR,
   tone mapping leaves room so highlights still end under the headroom:
   `bent_headroom` works that room out before the shader gets it.
 - The layer asks for EDR (`wantsExtendedDynamicRangeContent`) only while HDR
@@ -103,7 +117,8 @@ such as a field or a match arm, so an upgrade merges with few conflicts.
 Superellipse corners (`src/window/superellipse.rs`, hooked into
 `src/styled.rs`, `src/style.rs`, `src/window.rs`, `src/scene.rs` and
 `src/elements/img.rs`; the quad and image shaders in `shaders.metal` and
-`shaders.wgsl`):
+`shaders.wgsl`, and their own in `shaders/superellipse.metal` and
+`shaders/superellipse.wgsl`):
 
 - `.superellipse(radius)` rounds corners like `.rounded(radius)`, but as
   superellipses (squircles): the curve starts with no curvature and spreads
@@ -130,7 +145,9 @@ Superellipse corners (`src/window/superellipse.rs`, hooked into
 Turned, mirrored and cropped pictures (`src/scene/content_transform.rs`
 and `src/window/content_transform.rs`, hooked into `src/scene.rs`,
 `src/window.rs` and `build.rs`; the sprite and surface vertex shaders in
-`shaders.metal`, and the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
+`shaders.metal`, and the sprite ones in `shaders.wgsl` and `shaders.hlsl`,
+and their own in `shaders/content_transform.metal` and
+`shaders/content_transform.wgsl`):
 
 - `ContentTransform` says how an image or surface is sampled where it's
   drawn: at the top left corner (`origin`), and what going across and down
@@ -149,7 +166,9 @@ and `src/window/content_transform.rs`, hooked into `src/scene.rs`,
 
 Upscaling (`src/scene/upscaling.rs` and `src/window/upscaling.rs`, hooked
 into `src/scene.rs` and `src/window.rs`; `src/painter.rs`, both renderers
-and their sprite and surface fragment shaders; Windows draws none):
+and their sprite and surface fragment shaders, whose own are in
+`shaders/upscaling.metal` and `shaders/upscaling.wgsl`; Windows draws
+none):
 
 - `Upscaling` says how a picture drawn bigger than its texture fills the
   screen pixels between texels: `Smooth`, as gpui draws it; `Sharp`, each
@@ -174,7 +193,8 @@ Backdrops (`src/scene/backdrop.rs`, `src/window/backdrop.rs`, Metal's
 `src/platform/blade/blade_renderer/backdrop.rs` and macOS's
 `src/platform/mac/window/behind.rs`, hooked into `src/scene.rs`,
 `src/style.rs`, `src/styled.rs`, `src/window.rs`, `build.rs`, both
-renderers and macOS's window; both renderers' shaders, and Wayland's and
+renderers and macOS's window; both renderers' shaders, in
+`shaders/backdrop.metal` and `shaders/backdrop.wgsl`, and Wayland's and
 X11's windows; Windows draws none):
 
 - `.backdrop(BackdropStyle)` (`Style::backdrop`) draws, under an element's
@@ -230,8 +250,9 @@ X11's windows; Windows draws none):
 
 Visualizers (`src/scene/visualizer.rs`, `src/window/visualizer.rs`, and
 each renderer's `visualizer.rs`, hooked into `src/scene.rs`,
-`src/window.rs`, `build.rs` and both renderers; their shaders; Windows
-draws none):
+`src/window.rs`, `build.rs` and both renderers; their shaders, in
+`shaders/visualizer.metal` and `shaders/visualizer.wgsl`; Windows draws
+none):
 
 - `Window::paint_visualizer(bounds, VisualizerShader, color)` paints a
   shader drawn whole on the GPU, as a `Visualizer` primitive: its kind,
@@ -338,7 +359,8 @@ example while it fades in) came out 0 / 0. The NaN stayed in the
 Clip shapes (`src/scene/clip_shape.rs` and `src/window/clip_shape.rs`,
 hooked into `src/scene.rs`, `src/window.rs` and `build.rs`;
 `src/painter.rs`, `src/test.rs`, both renderers and their quad and sprite
-shaders; Windows draws them unclipped):
+shaders, whose own are in `shaders/clip_shape.metal` and
+`shaders/clip_shape.wgsl`; Windows draws them unclipped):
 
 - `Window::with_clip_shape(edges, inverse, f)` clips the quads, glyphs,
   emoji, images and SVGs `f` paints to the shape `edges` outline, or
@@ -368,9 +390,12 @@ shaders; Windows draws them unclipped):
   `render_offscreen_clipped` draws quads, and glyphs and images of white
   tiles, clipped to shapes each within the last, off screen, on Metal.
 
-Projections (`src/scene.rs`, `src/window.rs`, `src/text_system/line.rs`,
-`src/test.rs`, `build.rs`, both renderers and their sprite shaders;
-Windows' only have the new fields and draw sprites as they are):
+Projections (`src/scene/projection.rs` and `src/window/projection.rs`,
+hooked into `src/scene.rs`, `src/window.rs` and `build.rs`;
+`src/painter.rs`, `src/text_system/line.rs`, `src/test.rs`, both renderers
+and their sprite shaders, whose own are in `shaders/projection.metal` and
+`shaders/projection.wgsl`; Windows' only have the new fields and draw
+sprites as they are):
 
 - `Window::with_projection(projection, f)` draws the glyphs, emoji, SVGs
   and images `f` paints through `projection`, then through the one it's
@@ -396,9 +421,13 @@ Windows' only have the new fields and draw sprites as they are):
   `render_offscreen_projected` draws sprites through one off screen, on
   Metal.
 
-Blurs and shapes (`src/scene.rs`, `src/window.rs`, `src/bounds_tree.rs`,
-`src/test.rs`, `build.rs`, both renderers and their shaders; Windows draws
-what's in one as it is):
+Blurs and shapes (`src/scene/blur.rs`, `src/window/blur.rs`, Metal's
+`src/platform/mac/metal_renderer/blur.rs` and Blade's
+`src/platform/blade/blade_renderer/blur.rs`, hooked into `src/scene.rs`,
+`src/window.rs`, both renderers and `build.rs`; `src/bounds_tree.rs`,
+`src/painter.rs`, `src/test.rs` and both renderers' shaders, whose own are
+in `shaders/blur.metal` and `shaders/blur.wgsl`; Windows draws what's in
+one as it is):
 
 - `Window::with_blur(blur, f)` draws what `f` paints alone, blurred as
   libass blurs: a Gaussian of `Blur::sigma` across and down, cut at three
@@ -472,30 +501,38 @@ them, and panicked.
 a cluster of characters starts (`unicode-segmentation`, a dependency now,
 not a dev-dependency), as long as fits with its suffix as drawn. It added
 up each character's width alone, which cut joined letters (Arabic) and
-emoji made of several too early, and could cut a letter from its mark or
-a family emoji to one person. The line is laid out whole once, each
-cluster as wide as its glyphs; the cut so found is laid out with its suffix
-and moved back while it doesn't fit, or on while the next does. A wrapper
-keeps these widths for up to 1024 lines (`Cuts`), so a line is laid out
-again only for a cut not yet tried.
-`Window::painted_text` (test builds only, `src/window.rs`) lists each line
+emoji made of several too early, and could cut a letter from its mark or a
+family emoji to one person. The line is laid out whole once, each cluster
+as wide as its glyphs; the cut so found is laid out with its suffix and
+moved back while it doesn't fit, or on while the next does. A wrapper
+keeps these widths for up to 1024 lines (`Cuts`, in
+`src/text_system/line_wrapper/cuts.rs`), so a line is laid out again only
+for a cut not yet tried.
+`Window::painted_text` (test builds only, `src/window/painted_text.rs`,
+hooked into `src/window.rs` and `src/elements/text.rs`) lists each line
 of text the window drew last, as it reads once truncated, and where, so
 a test can tell; `Window::painted_text_clips`, what each was clipped to;
 `Window::painted_text_baselines`, where its baseline is;
 `Window::painted_text_colors`, the color it starts in.
-`Window::painted_svgs` lists each SVG drawn last, by its path, where and
-in what color, one the assets don't have too.
+`Window::painted_svgs` (test builds only, `src/window/painted_svgs.rs`,
+hooked into `src/window.rs`) lists each SVG drawn last, by its path, where
+and in what color, one the assets don't have too.
 
 Text drawn into memory, for Plays' screenshots with subtitles:
-`WrappedLine::glyphs` (`src/text_system/line.rs`) lists the glyphs `paint`
-would draw, where, and in what color, the same way `paint_line` places
-them; `TextSystem::rasterize_line_glyph` (`src/text_system.rs`) rasterizes
-one at a scale factor as `Window::paint_glyph` or `paint_emoji` would, into
-a `GlyphRaster` of coverage (or BGRA for emoji) and where it goes.
+`WrappedLine::glyphs` (`src/text_system/line/glyphs.rs`, hooked into
+`src/text_system/line.rs`) lists the glyphs `paint` would draw, where, and
+in what color, the same way `paint_line` places them;
+`TextSystem::rasterize_line_glyph` (`src/text_system/glyph_raster.rs`,
+hooked into `src/text_system.rs`) rasterizes one at a scale factor as
+`Window::paint_glyph` or `paint_emoji` would, into a `GlyphRaster` of
+coverage (or BGRA for emoji) and where it goes.
 
 Scenes drawn off screen, for subtitles laid over video frames
-(`src/painter.rs`, `src/offscreen.rs`, `src/window.rs`,
-`src/text_system/line.rs`, `src/platform.rs`, both renderers):
+(`src/painter.rs`, `src/offscreen.rs`, and each renderer's `offscreen.rs`
+beside it, `src/platform/blade/blade_renderer/offscreen.rs` and
+`src/platform/mac/metal_renderer/offscreen.rs`, hooked into
+`src/window.rs`, `src/text_system/line.rs`, `src/platform.rs` and both
+renderers):
 
 - `Painter` paints quads, underlines, glyphs and images, in content masks,
   clip shapes, projections and blurs. `Window` and `ScenePainter` both
@@ -520,11 +557,13 @@ Scenes drawn off screen, for subtitles laid over video frames
 `TextSystem::font_id` (`src/text_system.rs`) is public, so Plays can tell
 whether a font a subtitle file names is installed: it fails for one that
 isn't, where `resolve_font` falls back to another.
-`TextSystem::underline_position` and `underline_thickness` read a font's
-underline from its metrics, where subtitles draw theirs.
-`TextSystem::win_metrics` reads a font's OS/2 win ascent and descent, as
-subtitles are sized by them: `PlatformTextSystem::win_metrics` on macOS,
-none elsewhere.
+`TextSystem::underline_position` and `underline_thickness`
+(`src/text_system/subtitle_metrics.rs`, hooked into `src/text_system.rs`)
+read a font's underline from its metrics, where subtitles draw theirs.
+`TextSystem::win_metrics`, there too, reads a font's OS/2 win ascent and
+descent once for each font, as subtitles are sized by them:
+`PlatformTextSystem::win_metrics` (`src/platform.rs`) on macOS, read with
+`win_metrics_from_os2`, none elsewhere.
 
 `src/platform/mac/text_system.rs`: a font whose features turn `kern` off
 is laid out with a kern of 0 (`kCTKernAttributeName`), as CoreText kerns
@@ -532,11 +571,14 @@ whatever its features say. A glyph's raster bounds are its bounds at the
 size it's drawn at (`raster_bounds`), not font-kit's scaled from the size
 its font was loaded at: the system font's outlines change with its size,
 and a large glyph's side was cut off. Fonts are matched by their weights
-on Apple's scale (`css_weight`), where font-kit's put a Medium at 530 and
-a weight of 500 found the Regular.
+on Apple's scale (`css_weight`, in
+`src/platform/mac/text_system/css_weight.rs`), where font-kit's put a
+Medium at 530 and a weight of 500 found the Regular.
 
 Fonts added from bytes of their own (`Cow::Owned`), as subtitles bring
-them (`src/platform/mac/text_system.rs`, `src/text_system.rs`):
+them (`src/platform/mac/text_system/embedded.rs`, hooked into
+`src/platform/mac/text_system.rs`, and `src/text_system/added_fonts.rs`,
+hooked into `src/text_system.rs`):
 
 - each font of a collection is added, copied out of it once; a font of a
   PostScript name already added isn't again
@@ -549,8 +591,9 @@ them (`src/platform/mac/text_system.rs`, `src/text_system.rs`):
   handed over, by a hash of them, and says how many were new
 
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
-`src/window.rs`,
-`src/platform/blade/blade_yuv.rs`, `blade_renderer.rs` and `shaders.wgsl`):
+`src/window/yuv_frame.rs`, hooked into `src/window.rs`,
+`src/platform/blade/blade_renderer/yuv.rs`, hooked into `blade_renderer.rs`,
+and `src/platform/blade/shaders/yuv.wgsl`):
 
 - A `YuvFrame` holds a frame's 4:2:0 planes as the decoder left them: Y,
   then Cb and Cr apart (`yuv420p`) or interleaved (`nv12`, `p010`), 8 or
@@ -589,7 +632,8 @@ Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
   it as Metal's `raw_develop` does, reading each sample's two bytes with
   `textureLoad`, into an Rgba16Float texture kept with its planes
   (`develop_mosaics`); `fs_yuv_raw` samples that, then fits and encodes
-  the light as `fs_yuv` does (`yuv_hdr_encoded`).
+  the light as `fs_yuv` does (`yuv_hdr_encoded`). Both are in
+  `src/platform/blade/shaders/raw.wgsl`.
   `gpui::render_offscreen_frames` (test support) draws frames off screen
   with the blade renderer and reads the pixels back, or says why there's
   no GPU to.
@@ -600,20 +644,22 @@ mark (`setState:`), for the output device picked in the Audio menu. Other
 platforms keep the flag and show nothing.
 
 `src/app.rs` and `src/platform/app_menu.rs`: the app can say whether menu
-items are enabled (`App::validate_menu_actions_with`), which
-`App::is_menu_action_enabled` asks first. Plays' keys and menus all
-dispatch one action, which carries the command to run, and a globally
-handled action is otherwise always available; the validator asks Plays'
-API whether that command can run now.
+items are enabled (`App::validate_menu_actions_with`, in
+`src/app/menus.rs`), which `App::is_menu_action_enabled` asks first.
+Plays' keys and menus all dispatch one action, which carries the command
+to run, and a globally handled action is otherwise always available; the
+validator asks Plays' API whether that command can run now.
 
-`src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
-menus set while the menu bar is open are set as it closes
-(`App::set_menus` keeps the last; `Platform::on_app_menu_tracking`, on
-macOS the main menu's `NSMenuDidBeginTrackingNotification` and
+`src/app.rs`, `src/platform/app_menu.rs` and
+`src/platform/mac/platform.rs`: menus set while the menu bar is open are
+set as it closes (`App::set_menus` keeps the last, and
+`App::app_menu_tracking`, in `src/app/menus.rs`, sets it;
+`Platform::on_app_menu_tracking`, on macOS the main menu's
+`NSMenuDidBeginTrackingNotification` and
 `NSMenuDidEndTrackingNotification`), as setting the main menu closes it
 under the pointer, losing the click. Test support: the test platform keeps
-the menus set, for `App::get_menus`, and `TestAppContext::simulate_app_menu`
-opens and closes the menu bar.
+the menus set, for `App::get_menus`, and
+`TestAppContext::simulate_app_menu` opens and closes the menu bar.
 
 `src/platform/mac/menu_actions.rs` and `src/platform/mac/platform.rs`: the
 actions of the menu bar's items and the Dock menu's are kept apart, each
@@ -638,27 +684,29 @@ of Plays' takes AppKit 0.7 ms, telling it's the same 5 µs
 `Clone` and `PartialEq`, an action compared as it says (`partial_eq`).
 Test support: `TestAppContext::menus_set` counts the menu bars set.
 
-`src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
-a menu item's key equivalent runs it only where one of its action's key
-bindings would in the key window (`App::is_menu_key_enabled`, asked
-through `Platform::on_validate_app_menu_key`; on macOS where a key down,
-the menu bar closed, has an item with a key equivalent checked), so a key
-goes to the window it's pressed in: arrows to Settings, About or the Open
-dialog rather than seeking the player behind. A window with no key
-context, or none of the app's, has only the bindings for no context in
-particular. Test support: `TestAppContext::menu_key_enabled`.
+`src/app.rs`, `src/platform/app_menu.rs` and
+`src/platform/mac/platform.rs`: a menu item's key equivalent runs it only
+where one of its action's key bindings would in the key window
+(`App::is_menu_key_enabled`, in `src/app/menus.rs`, asked through
+`Platform::on_validate_app_menu_key`; on macOS where a key down, the menu
+bar closed, has an item with a key equivalent checked), so a key goes to
+the window it's pressed in: arrows to Settings, About or the Open dialog
+rather than seeking the player behind. A window with no key context, or
+none of the app's, has only the bindings for no context in particular.
+Test support: `TestAppContext::menu_key_enabled`.
 
 `src/platform/keystroke.rs`, `src/platform/mac/events.rs` and
 `src/platform/linux/platform.rs`: a key without cmd or ctrl (super on
 Linux) is named by where it is on the keyboard, as the US layout names it
-(`us_key`), whatever layout is on, and a keystroke matches a binding by
-that key alone, not also by the character it types (`key_char`, still
-what text input gets). With the Russian layout on, the US `` ` `` key types
-`]`, and matched a `]` binding too. Keys with cmd or ctrl are read as
-before: on macOS through a non-Latin layout's cmd layer, on Linux through
-the US table where the layout types something not ASCII. Linux's table,
-`guess_ascii` before, now has the digits, `-` and `=`, and shift with `,`
-and `.` the right way round.
+(`us_key`, on macOS in `src/platform/mac/events/us_layout.rs`), whatever
+layout is on, and a keystroke matches a binding by that key alone, not
+also by the character it types (`key_char`, still what text input gets).
+With the Russian layout on, the US `` ` `` key types `]`, and matched a
+`]` binding too. Keys with cmd or ctrl are read as before: on macOS
+through a non-Latin layout's cmd layer, on Linux through the US table
+where the layout types something not ASCII. Linux's table, `guess_ascii`
+before, now has the digits, `-` and `=`, and shift with `,` and `.` the
+right way round.
 
 `src/keymap/context.rs`: a binding's context that holds of an empty
 context, such as `!Recording`, holds in a window that sets no context, as
@@ -695,18 +743,21 @@ the files the system drags in, whose paths are gpui's own to set, so a
 test can drop them on a window with `FileDropEvent`, as the system does.
 
 `src/platform.rs`, `src/window.rs`, and the macOS, X11 and test windows:
-`Window::set_on_top` keeps a window above other apps' windows, or puts it
-back among them, and `Window::is_on_top` says whether it is there now. On
-macOS it sets the window's level to floating, and the window delegate
-drops it to normal while the window is full screen and raises it again
-after. macOS leaves a window above the normal level out of Mission
-Control and ⌘`'s round of the app's windows, and won't let it go full
-screen, unless it asks, so a floating window asks for all three in its
-collection behavior (managed, taking part in the round, and, resizable,
-full screen primary); `Window::is_in_mission_control` says whether it
-has them, by its level and collection behavior (always elsewhere). On X11 it asks the window manager for `_NET_WM_STATE_ABOVE` and
-reads it back from `_NET_WM_STATE`. The test window keeps the flag;
-Wayland has no protocol for it, so there it does nothing.
+`Window::set_on_top` (in `src/window/on_top.rs`) keeps a window above
+other apps' windows, or puts it back among them, and `Window::is_on_top`
+says whether it is there now. On macOS it sets the window's level to
+floating, and the window delegate drops it to normal while the window is
+full screen and raises it again after. macOS leaves a window above the
+normal level out of Mission Control and ⌘`'s round of the app's windows,
+and won't let it go full screen, unless it asks, so a floating window asks
+for all three in its collection behavior (managed, taking part in the
+round, and, resizable, full screen primary, `floating_behavior`, in
+`src/platform/mac/window/on_top.rs`); `Window::is_in_mission_control` says
+whether it has them, by its level and collection behavior
+(`in_mission_control`; always elsewhere). On X11 it asks the window
+manager for `_NET_WM_STATE_ABOVE` and reads it back from `_NET_WM_STATE`.
+The test window keeps the flag; Wayland has no protocol for it, so there
+it does nothing.
 
 `src/platform.rs`, `src/window.rs` and the X11 window:
 `WindowOptions::keep_position` opens a window where its bounds say and
@@ -722,20 +773,22 @@ where they are inside it, and opened there again, crept down and right. macOS al
 where they are asked to; Wayland lets the compositor place them.
 
 `src/platform.rs`, `src/window.rs`, and the macOS and test windows:
-`Window::set_fullscreen_style` picks how `toggle_fullscreen` goes full
-screen on macOS. `FullscreenStyle::OwnSpace` is macOS's own full screen, in
-a Space of its own. With `FullscreenStyle::OverDisplay` the window covers
-its display's whole frame instead, in the Space it is in, at once. While
-it does, it can't be moved or resized, has no shadow or traffic lights,
-and stays at the normal level. While it is key, the app's presentation
-options auto-hide the menu bar and Dock; the window delegate restores them
-when it isn't key. Going back restores the window's frame, style, shadow,
-level and the app's presentation options. `is_fullscreen` is true either
-way, and `window_bounds` gives the bounds from before. One full screen
-already leaves the way it came. A window covering a display that goes
-away, which macOS moves to another, covers that one instead; going back,
-a frame on no screen any more is centered on the window's screen, as much
-of it as fits. A window leaving its own Space is full screen until macOS
+`Window::set_fullscreen_style` (in `src/window/fullscreen.rs`) picks how
+`toggle_fullscreen` goes full screen on macOS. `FullscreenStyle::OwnSpace`
+is macOS's own full screen, in a Space of its own. With
+`FullscreenStyle::OverDisplay` the window covers its display's whole frame
+instead, in the Space it is in, at once (`toggle_covering`, in
+`src/platform/mac/window/covering.rs`). While it does, it can't be moved
+or resized, has no shadow or traffic lights, and stays at the normal
+level. While it is key, the app's presentation options auto-hide the menu
+bar and Dock; the window delegate restores them when it isn't key. Going
+back restores the window's frame, style, shadow, level and the app's
+presentation options. `is_fullscreen` is true either way, and
+`window_bounds` gives the bounds from before. One full screen already
+leaves the way it came. A window covering a display that goes away, which
+macOS moves to another, covers that one instead; going back, a frame on no
+screen any more is centered on the window's screen, as much of it as fits
+(`on_screens`). A window leaving its own Space is full screen until macOS
 says it has left (`windowDidExitFullScreen:`), then says it moved: macOS
 puts it back in the Space it came from at the end, and one moved to
 another display before that was in neither. The test window keeps the
@@ -743,44 +796,49 @@ style.
 
 `src/platform.rs`, `src/window.rs`, and the X11, Wayland and test
 platforms: on X11 a display is a RandR monitor rather than an X screen,
-which spans every monitor. Its id is the atom of the monitor's name, its
-bounds are where it is on the screen (as windows' are), and a window's
-display is the monitor with its middle; the screen as a whole is a display
-only where RandR lists no monitors. A window asked to open on a monitor
-opens on the main screen. `PlatformDisplay::name` gives a display's name:
-on X11 the product name in the EDID of the monitor's first output, or else
-the monitor's own (its connector's), with the connector added where two
-have the same name; on Wayland the output's description, with its
-connector's name unless it has it; `None` elsewhere.
-`Window::fullscreen_on(display)` goes full screen on a display: X11 moves
-the window there first, its middle to the monitor's, as window managers
-put a window full screen on the monitor it is on; Wayland passes the
-output to `xdg_toplevel.set_fullscreen`, which the compositor may ignore;
-macOS, and any other platform, go full screen where the window is. The
-test window moves to the display, and tells of the move once the update
-asking for it is done, as a system would. `Window::set_frame(bounds)`
-moves and sizes a window: on X11 with `_NET_MOVERESIZE_WINDOW` and static
-gravity, so the bounds are the window's own inside its frame; the test
-window takes the bounds; elsewhere it does nothing. The X11 window keeps
-where it was when asked to go full screen, and `window_bounds` gives that
-as `WindowBounds::Fullscreen` until it is out again, as window managers
-say a window is full screen only after they have moved it. The Wayland
-client forgets an output once the compositor removes its global, and
-releases it, so a display unplugged leaves `displays()` too. An output's
-size is its mode in use, not the last of those it lists, and it keeps up
-with changes after its first `done`: a mode, a scale, a place.
+which spans every monitor (`X11Display::all`, in
+`src/platform/linux/x11/display/monitors.rs`). Its id is the atom of the
+monitor's name, its bounds are where it is on the screen (as windows'
+are), and a window's display is the monitor with its middle; the screen as
+a whole is a display only where RandR lists no monitors. A window asked to
+open on a monitor opens on the main screen. `PlatformDisplay::name` gives
+a display's name: on X11 the product name in the EDID of the monitor's
+first output, or else the monitor's own (its connector's), with the
+connector added where two have the same name; on Wayland the output's
+description, with its connector's name unless it has it; `None` elsewhere.
+`Window::fullscreen_on(display)` (in `src/window/fullscreen.rs`, with
+`Window::set_frame`) goes full screen on a display: X11 moves the window
+there first, its middle to the monitor's, as window managers put a window
+full screen on the monitor it is on (`fullscreen_frame`, in
+`src/platform/linux/x11/window/placing.rs`); Wayland passes the output to
+`xdg_toplevel.set_fullscreen`, which the compositor may ignore; macOS, and
+any other platform, go full screen where the window is. The test window
+moves to the display, and tells of the move once the update asking for it
+is done, as a system would. `Window::set_frame(bounds)` moves and sizes a
+window: on X11 with `_NET_MOVERESIZE_WINDOW` and static gravity
+(`move_resize_data`), so the bounds are the window's own inside its frame;
+the test window takes the bounds; elsewhere it does nothing. The X11
+window keeps where it was when asked to go full screen, and
+`window_bounds` gives that as `WindowBounds::Fullscreen` until it is out
+again, as window managers say a window is full screen only after they have
+moved it. The Wayland client forgets an output once the compositor removes
+its global, and releases it, so a display unplugged leaves `displays()`
+too. An output's size is its mode in use, not the last of those it lists,
+and it keeps up with changes after its first `done`: a mode, a scale, a
+place.
 
 `src/app.rs`, `src/platform.rs`, `src/app/test_context.rs` and every
-platform: `App::on_displays_change` runs a callback, in an update of its
-own, whenever the displays change: one connected or disconnected, moved or
-resized. macOS hears `NSApplicationDidChangeScreenParametersNotification`;
-X11 RandR's screen, CRTC and output notifications on every screen, and the
-root window configured anew, as `xrandr --setmonitor` does, once for each
-batch of events; Wayland each output's `done`, and its global removed
-(wlroots' compositors, Sway's, put every output at 0, 0 in `wl_output`, so
-there a move changes no bounds); Windows a window's `WM_DISPLAYCHANGE`, so
-only while one is open; the test platform `TestAppContext::add_display`
-and `remove_display`.
+platform: `App::on_displays_change` (in `src/app/displays.rs`) runs a
+callback, in an update of its own, whenever the displays change: one
+connected or disconnected, moved or resized. macOS hears
+`NSApplicationDidChangeScreenParametersNotification`; X11 RandR's screen,
+CRTC and output notifications on every screen, and the root window
+configured anew, as `xrandr --setmonitor` does, once for each batch of
+events; Wayland each output's `done`, and its global removed (wlroots'
+compositors, Sway's, put every output at 0, 0 in `wl_output`, so there a
+move changes no bounds); Windows a window's `WM_DISPLAYCHANGE`, so only
+while one is open; the test platform `TestAppContext::add_display` and
+`remove_display`.
 
 `src/platform/linux/wayland/window.rs`: a window leaving full screen takes
 back the size it had before when the compositor gives it no size: Weston
@@ -791,8 +849,11 @@ before, whatever it was given. `floating_size` decides, and its tests are
 gpui's own, which cargo doesn't run, gpui being outside Plays' workspace.
 
 Rounded windows where the app draws their decorations (`src/platform.rs`,
-`src/window.rs`, `src/platform/linux/wayland/window.rs`,
-`src/platform/blade/blade_renderer.rs` and `shaders.wgsl`,
+`src/window/client_decorations.rs`, hooked into `src/window.rs`,
+`src/platform/linux/wayland/window/window_shape.rs`, hooked into
+`src/platform/linux/wayland/window.rs`,
+`src/platform/blade/blade_renderer/window_shape.rs`, hooked into
+`blade_renderer.rs`, and `src/platform/blade/shaders/window_shape.wgsl`,
 `src/platform/test/window.rs`, `src/app/test_context.rs`):
 
 - `Window::set_client_corner_radius` rounds the corners of a window whose
@@ -834,10 +895,11 @@ window with the mouse while its button is down, as its title bar does
 (`performWindowDragWithEvent` with the event being handled, once it is
 done); the test window has nowhere to move, where it panicked, and
 counts the moves asked of it (`VisualTestContext::moves`).
-`Window::is_moving` says that a window follows the mouse in this way. A
-press, a release, or a move with the left button up ends it. The system
-can keep the release, so a press or a move with the button up is taken
-as a release there first. `Window::press_moved_window` says that the last
+`Window::is_moving` says that a window follows the mouse in this way
+(`src/window/moving.rs`, hooked into `src/window.rs`). A press, a
+release, or a move with the left button up ends it. The system can keep
+the release, so a press or a move with the button up is taken as a
+release there first. `Window::press_moved_window` says that the last
 press moved the window, and that press is not a click (`div.rs`). On
 macOS, gpui stops its made-up drag events (`synthetic_drag`) once the
 window moves. With `WindowOptions::moved_by_title_bar` off, the view
@@ -852,10 +914,11 @@ window's look is light till a test changes it
 (`VisualTestContext::simulate_appearance`), and the window is told, as a
 system tells it; it was always light, and told nothing.
 
-`src/platform/mac/metal_renderer.rs` and `src/platform/mac/window.rs`: the
-renderer asks the layer for drawables on a thread of its own, and a frame
-waits for one at most 50 ms. With every drawable holding a frame the
-screen hasn't taken, `nextDrawable` blocks until it takes one: up to a
+`src/platform/mac/metal_renderer/drawables.rs`, hooked into
+`metal_renderer.rs`, and `src/platform/mac/window.rs`: the renderer asks
+the layer for drawables on a thread of its own, and a frame waits for
+one at most 50 ms. With every drawable holding a frame the screen
+hasn't taken, `nextDrawable` blocks until it takes one: up to a
 second for a window just gone under another, before macOS says it is
 covered and gpui stops drawing it, as Plays' window does when it pauses
 and floats only while playing. A frame with no drawable in time is left
@@ -874,23 +937,27 @@ closed window in front as none.
 where the mouse was pressed, not where it had got to as the drag began, so
 what's dragged moves with the mouse from where it was rather than lagging
 the threshold. `App::active_drag_value` reads what's being dragged, as a
-`T`, so the element it was dragged from can show its place empty.
+`T`, so the element it was dragged from can show its place empty
+(`src/app/drag_value.rs`, hooked into `src/app.rs`).
 
 `src/app.rs`, `src/elements/div.rs` and `src/window.rs`: a drag belongs to
 the window it's dragged in (`AnyDrag::window`), files the system drags in
 too, and only that window draws it or lights up where it would drop. Every
 window drew the app's one drag where its own mouse was last, so one drawing
 as something was dragged in another, as a playing one does, showed it too.
-`Window::painted_quads` (test builds only) gives each quad drawn, its
-bounds and background, so a test can tell what lit up.
-`Window::active_drag_value` reads what's dragged in that window, as a
-`T`, so a view can lay itself out for a drag over it, as `drag_over`
-styles are only painted with. Files the system drags out of a window draw
-it again, as nothing else would once the mouse has left it.
-`Window::run_next_frame` (test builds only) does what a window asked to do
-next frame, as the test platform never asks for one, so a test can tell
-it animates. `Window::painted_paths` (test builds only) gives each path
-drawn, its bounds and color, as `painted_quads` does each quad.
+`Window::painted_quads` (test builds only, `src/window/test_frames.rs`,
+hooked into `src/window.rs`) gives each quad drawn, its bounds and
+background, so a test can tell what lit up.
+`Window::active_drag_value` (`src/app/drag_value.rs` too) reads what's
+dragged in that window, as a `T`, so a view can lay itself out for a
+drag over it, as `drag_over` styles are only painted with. Files the
+system drags out of a window draw it again, as nothing else would once
+the mouse has left it.
+`Window::run_next_frame` (test builds only, `test_frames.rs` too) does
+what a window asked to do next frame, as the test platform never asks
+for one, so a test can tell it animates. `Window::painted_paths` (test
+builds only, `test_frames.rs` too) gives each path drawn, its bounds and
+color, as `painted_quads` does each quad.
 
 `src/elements/div.rs`: how far a box scrolls counts its border as well as
 its padding, so a bordered box scrolls to its last pixels, where it
@@ -906,9 +973,9 @@ mouse, wherever on it the mouse is: `register_tooltip_mouse_handlers`
 takes the div's bounds, which `AnyTooltip::anchor` (`src/app.rs`) carries,
 and `src/window.rs` centers it `TOOLTIP_GAP` (8 px) under them, or over
 them with no room under them, and as far inside the window's sides
-(`anchored_tooltip_bounds`). Text's tooltips (`src/elements/text.rs`) have
-no anchor, and go by the mouse, as before. A click keeps a tooltip still
-waiting from showing, as it takes one away
+(`anchored_tooltip_bounds`, in `src/window/tooltips.rs`). Text's tooltips
+(`src/elements/text.rs`) have no anchor, and go by the mouse, as before. A
+click keeps a tooltip still waiting from showing, as it takes one away
 (`clear_active_tooltip_if_not_hoverable`).
 
 `src/elements/div.rs`: Return or Space clicks the div focused only if it
@@ -916,11 +983,12 @@ was pressed there too (`InteractiveElementState::key_pressed`), where it
 clicked whatever was focused as the key was let go; so the Return that
 picks from a menu doesn't click the button the focus goes back to.
 
-`src/window.rs`, `src/app.rs`: a tooltip fades in as it shows, and out
-where it was once it goes, taking nothing meanwhile (`TooltipFade`), over
-the times `App::set_tooltip_fades` sets each way, from as far as it got
-and at the pace it set off at; with none set, it shows and goes at once,
-as before. It goes by the executor's clock, as a test moves it.
+`src/window/tooltips.rs`, hooked into `src/window.rs` and `src/app.rs`: a
+tooltip fades in as it shows, and out where it was once it goes, taking
+nothing meanwhile (`TooltipFade`), over the times `App::set_tooltip_fades`
+sets each way, from as far as it got and at the pace it set off at; with
+none set, it shows and goes at once, as before. It goes by the executor's
+clock, as a test moves it.
 
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.
@@ -946,13 +1014,14 @@ warns about otherwise.
 
 `src/platform/linux/platform.rs`, `wayland/clipboard.rs` and
 `wayland/client.rs`: a read of the clipboard or of files dropped gives up
-once nothing has come for 2 seconds (`READ_FD_WAIT`), as X11's clipboard
-does after 4, where an owner that never answered hung the app. A clipboard
-read that gives up goes on on the event loop (`LateRead`), and its offer
-isn't asked again till it ends, so what the owner sends late is what the
-next read gets; a new selection drops it. An offer whose read failed isn't
-read again. `read_fd` reads through its own descriptor, which a `File`
-made from its number closed a second time.
+once nothing has come for 2 seconds (`READ_FD_WAIT`, in
+`platform/fd_read.rs`), as X11's clipboard does after 4, where an owner
+that never answered hung the app. A clipboard read that gives up goes on
+on the event loop (`LateRead`, in `wayland/clipboard/late_read.rs`), and
+its offer isn't asked again till it ends, so what the owner sends late is
+what the next read gets; a new selection drops it. An offer whose read
+failed isn't read again. `read_fd` reads through its own descriptor, which
+a `File` made from its number closed a second time.
 
 `src/platform/mac/metal_atlas.rs`: removing an image's tile takes its key
 out of the atlas whether its texture goes or not, as Blade's does. Its key
