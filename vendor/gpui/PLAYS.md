@@ -163,7 +163,9 @@ and `src/window/content_transform.rs`, hooked into `src/scene.rs`,
 
 Upscaling (`src/scene/upscaling.rs` and `src/window/upscaling.rs`, hooked
 into `src/scene.rs` and `src/window.rs`; `src/painter.rs`, both renderers
-and their sprite and surface fragment shaders; Windows draws none):
+and their sprite and surface fragment shaders, whose own are in
+`shaders/upscaling.metal` and `shaders/upscaling.wgsl`; Windows draws
+none):
 
 - `Upscaling` says how a picture drawn bigger than its texture fills the
   screen pixels between texels: `Smooth`, as gpui draws it; `Sharp`, each

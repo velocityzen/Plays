@@ -35,6 +35,9 @@ Projected project(float2 position, uint projection,
                   Bounds_ScaledPixels clip_bounds,
                   constant Size_DevicePixels *viewport_size);
 float clip_filled(float left);
+float2 upscaled_position(float2 position, float2 texels, float2 moved,
+                         uint upscaling);
+float2 upscaled_in(texture2d<float> texture, float2 position, uint upscaling);
 float corner_dash_velocity(float dv1, float dv2);
 float dash_alpha(float t, float period, float length, float dash_velocity,
                  float antialias_threshold);
@@ -776,31 +779,6 @@ struct PolychromeSpriteFragmentInput {
   uint sprite_id [[flat]];
 };
 
-// Plays: where a picture's texture, `texels` big, is sampled through a
-// linear filter to scale it up as `upscaling` says (gpui's `Upscaling`):
-// at `position` itself, mixing the texels around it smoothly (0); at the
-// middle of the texel it falls in, for nearest (2); there too for sharp
-// (1), but over the screen pixel about a texel's edge, mixing the texels
-// either side of it. `moved` is how far `position` moves from one screen
-// pixel to the next. Along a side drawn no bigger than the texture, it's
-// mixed smoothly however it's scaled up.
-float2 upscaled_position(float2 position, float2 texels, float2 moved,
-                         uint upscaling) {
-  float2 texel = position * texels;
-  float2 per_pixel = max(moved * texels, float2(1e-6));
-  float2 nearest = (floor(texel) + 0.5) / texels;
-  float2 edge = floor(texel + 0.5);
-  float2 sharp = (edge + clamp((texel - edge) / per_pixel, -0.5, 0.5)) / texels;
-  float2 upscaled = upscaling == 2 ? nearest : upscaling == 1 ? sharp : position;
-  return select(position, upscaled, per_pixel < 1.0);
-}
-
-// Plays: `upscaled_position` for a fragment at `position` in `texture`.
-float2 upscaled_in(texture2d<float> texture, float2 position, uint upscaling) {
-  float2 texels = float2(texture.get_width(), texture.get_height());
-  return upscaled_position(position, texels, fwidth(position), upscaling);
-}
-
 // Plays: where a point of a sprite, in fractions of its size, samples its
 // texture (see `ContentTransform`).
 float2 content_position(float2 unit_vertex, ContentTransform content) {
@@ -1455,3 +1433,4 @@ float4 fill_color(Background background,
 #include "shaders/hdr_video.metal"
 #include "shaders/raw.metal"
 #include "shaders/superellipse.metal"
+#include "shaders/upscaling.metal"
