@@ -116,7 +116,8 @@ files in their place; `build.rs` writes the WGSL so put together to
 Superellipse corners (`src/window/superellipse.rs`, hooked into
 `src/styled.rs`, `src/style.rs`, `src/window.rs`, `src/scene.rs` and
 `src/elements/img.rs`; the quad and image shaders in `shaders.metal` and
-`shaders.wgsl`):
+`shaders.wgsl`, and their own in `shaders/superellipse.metal` and
+`shaders/superellipse.wgsl`):
 
 - `.superellipse(radius)` rounds corners like `.rounded(radius)`, but as
   superellipses (squircles): the curve starts with no curvature and spreads
