@@ -1269,19 +1269,6 @@ struct PolychromeSprite {
 }
 var<storage, read> b_poly_sprites: array<PolychromeSprite>;
 
-// Plays: see `ContentTransform`.
-struct ContentTransform {
-    origin: vec2<f32>,
-    across: vec2<f32>,
-    down: vec2<f32>,
-}
-
-// Plays: where a point of a sprite, in fractions of its size, samples its
-// texture.
-fn content_position(unit_vertex: vec2<f32>, content: ContentTransform) -> vec2<f32> {
-    return content.origin + unit_vertex.x * content.across + unit_vertex.y * content.down;
-}
-
 struct PolySpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
@@ -1399,3 +1386,4 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
 #include "shaders/superellipse.wgsl"
 #include "shaders/window_shape.wgsl"
 #include "shaders/upscaling.wgsl"
+#include "shaders/content_transform.wgsl"

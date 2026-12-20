@@ -144,7 +144,9 @@ Superellipse corners (`src/window/superellipse.rs`, hooked into
 Turned, mirrored and cropped pictures (`src/scene/content_transform.rs`
 and `src/window/content_transform.rs`, hooked into `src/scene.rs`,
 `src/window.rs` and `build.rs`; the sprite and surface vertex shaders in
-`shaders.metal`, and the sprite ones in `shaders.wgsl` and `shaders.hlsl`):
+`shaders.metal`, and the sprite ones in `shaders.wgsl` and `shaders.hlsl`,
+and their own in `shaders/content_transform.metal` and
+`shaders/content_transform.wgsl`):
 
 - `ContentTransform` says how an image or surface is sampled where it's
   drawn: at the top left corner (`origin`), and what going across and down

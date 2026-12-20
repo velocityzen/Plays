@@ -38,6 +38,7 @@ float clip_filled(float left);
 float2 upscaled_position(float2 position, float2 texels, float2 moved,
                          uint upscaling);
 float2 upscaled_in(texture2d<float> texture, float2 position, uint upscaling);
+float2 content_position(float2 unit_vertex, ContentTransform content);
 float corner_dash_velocity(float dv1, float dv2);
 float dash_alpha(float t, float period, float length, float dash_velocity,
                  float antialias_threshold);
@@ -779,14 +780,6 @@ struct PolychromeSpriteFragmentInput {
   uint sprite_id [[flat]];
 };
 
-// Plays: where a point of a sprite, in fractions of its size, samples its
-// texture (see `ContentTransform`).
-float2 content_position(float2 unit_vertex, ContentTransform content) {
-  return float2(content.origin[0], content.origin[1]) +
-         unit_vertex.x * float2(content.across[0], content.across[1]) +
-         unit_vertex.y * float2(content.down[0], content.down[1]);
-}
-
 vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
     uint unit_vertex_id [[vertex_id]], uint sprite_id [[instance_id]],
     constant float2 *unit_vertices [[buffer(SpriteInputIndex_Vertices)]],
@@ -1434,3 +1427,4 @@ float4 fill_color(Background background,
 #include "shaders/raw.metal"
 #include "shaders/superellipse.metal"
 #include "shaders/upscaling.metal"
+#include "shaders/content_transform.metal"
