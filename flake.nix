@@ -109,7 +109,7 @@
 
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "plays";
-            version = "0.8.0";
+            version = "0.9.0";
             src = self;
             cargoLock.lockFile = ./Cargo.lock;
 
