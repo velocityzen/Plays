@@ -326,8 +326,19 @@ fn takes_a_tracks_forced_pictures_alone_where_asked() {
     assert_eq!(starts(opened()), [1.0, 3.0]);
     assert_eq!(starts(opened().forced_alone(false)), [1.0, 3.0]);
     assert_eq!(starts(opened().forced_alone(true)), [3.0]);
-    let file = Overlay::file((&sup, 0), (0.0, 0.0), (720, 480), SDR).unwrap();
+    let file = Overlay::file((&sup, 0, &Opener::default()), (0.0, 0.0), (720, 480), SDR).unwrap();
     assert_eq!(starts(file.forced_alone(true)), [3.0]);
+    // A cast's file of pictures is opened as the cast's media is.
+    let (opener, opened) = crate::tests::noting(None);
+    let file = Overlay::file((&sup, 0, &opener), (0.0, 0.0), (720, 480), SDR).unwrap();
+    assert_eq!(starts(file), [1.0, 3.0]);
+    assert_eq!(
+        *network::lock(&opened),
+        [(sup.display().to_string(), false)]
+    );
+    let (refusing, _) = crate::tests::noting(Some("refused"));
+    let refused = Overlay::file((&sup, 0, &refusing), (0.0, 0.0), (720, 480), SDR).map(|_| ());
+    assert!(matches!(refused, Err(Error::Source(why)) if why.ends_with(": refused")));
 }
 
 #[test]
@@ -355,7 +366,8 @@ fn reads_a_files_subtitles_as_the_video_plays_timed_from_the_medias_start() {
         .map(|shown| subtitles::testing::pgs_shown((720, 480), shape, false, shown));
     let sup = written("played.sup", &sets.concat());
     // The media starts at 10; what shows at `time`, read to there.
-    let opened = |from| Overlay::file((&sup, 0), (10.0, from), (720, 480), SDR).unwrap();
+    let opened =
+        |from| Overlay::file((&sup, 0, &Opener::default()), (10.0, from), (720, 480), SDR).unwrap();
     let at = |overlay: &mut Overlay, time| {
         overlay.read_to(time);
         overlay.sets.at(time).map(|set| set.start)
@@ -389,10 +401,11 @@ fn reads_a_files_subtitles_as_the_video_plays_timed_from_the_medias_start() {
         "long.sup",
         &subtitles::testing::pgs_shown((720, 480), shape, false, (35.0, 50.0)),
     );
-    let mut later = Overlay::file((&long, 0), (0.0, 40.0), (720, 480), SDR).unwrap();
+    let mut later =
+        Overlay::file((&long, 0, &Opener::default()), (0.0, 40.0), (720, 480), SDR).unwrap();
     assert_eq!(at(&mut later, 40.5), Some(35.0));
     // Its stream, of those there are.
-    assert!(Overlay::file((&sup, 1), (0.0, 0.0), (720, 480), SDR).is_err());
+    assert!(Overlay::file((&sup, 1, &Opener::default()), (0.0, 0.0), (720, 480), SDR).is_err());
 }
 
 #[test]

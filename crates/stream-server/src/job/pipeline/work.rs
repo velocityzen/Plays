@@ -361,8 +361,11 @@ fn drawn_in(
                 path,
                 stream,
                 forced,
-            } => Overlay::file((path, *stream), (media.info.start, from_time), size, coding)
-                .map(|overlay| overlay.forced_alone(*forced)),
+            } => {
+                let file = (path.as_path(), *stream, &media.opener);
+                Overlay::file(file, (media.info.start, from_time), size, coding)
+                    .map(|overlay| overlay.forced_alone(*forced))
+            }
             SubtitleSource::File { .. } | SubtitleSource::Captions(..) => return None,
         };
         let opened = opened.map(|overlay| overlay.going_as(&media.subtitle_style));

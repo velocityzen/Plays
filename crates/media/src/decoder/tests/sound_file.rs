@@ -15,7 +15,7 @@ use crate::tracks::TrackKind;
 
 /// The player of `path` wanting `wanted`, mixed into `mixer`, once its
 /// picture shows.
-fn opened(path: &Path, wanted: Wanted, mixer: &Arc<Mixer>) -> Player {
+pub(super) fn opened(path: &Path, wanted: Wanted, mixer: &Arc<Mixer>) -> Player {
     let mut player = Player::open(
         Source::File(path.to_owned()),
         Some(mixer.clone()),
@@ -55,7 +55,7 @@ fn heard_from(player: &mut Player, mixer: &Mixer, time: f64) -> usize {
 
 /// Whether a tenth of a second of sound is heard playing from `time`, as
 /// late as a busy machine decodes it.
-fn sounds_from(player: &mut Player, mixer: &Mixer, time: f64) -> bool {
+pub(super) fn sounds_from(player: &mut Player, mixer: &Mixer, time: f64) -> bool {
     played_from(player, time);
     let heard = mix_until(player, mixer, 4800);
     player.pause();
@@ -63,7 +63,7 @@ fn sounds_from(player: &mut Player, mixer: &Mixer, time: f64) -> bool {
 }
 
 /// Wait for `player` to play the audio track `index`, once it's said to.
-fn plays_audio(player: &mut Player, index: usize) {
+pub(super) fn plays_audio(player: &mut Player, index: usize) {
     until(|| {
         player.tick();
         player

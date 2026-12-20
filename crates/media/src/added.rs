@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use super::decoder::open_file;
 use super::external;
 use super::tracks::{FileStream, Track, TrackKind};
 
@@ -70,7 +71,7 @@ pub fn tracks(path: &Path, kind: TrackKind, video: Option<&Path>) -> Result<Vec<
 /// The audio streams of the file at `path`, called as it is where they
 /// don't say what they are.
 fn audio(path: &Path) -> Result<Vec<Track>> {
-    let input = ffmpeg_safe::input_file(path).context("FFmpeg can't read it")?;
+    let input = open_file(path, ffmpeg_next::Dictionary::new()).context("FFmpeg can't read it")?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
@@ -98,3 +99,7 @@ fn audio(path: &Path) -> Result<Vec<Track>> {
 #[cfg(test)]
 #[path = "tests/added.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/added_samples.rs"]
+mod samples;

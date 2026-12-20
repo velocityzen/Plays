@@ -176,6 +176,126 @@ fn mbit(megabits: f64) -> Speed {
     Speed::Limited(megabits * 1e6)
 }
 
+/// Where the master playlists of the tests below are.
+fn base() -> Url {
+    Url::parse("http://192.0.2.1:8080/cast/7/master.m3u8").unwrap()
+}
+
+/// A master playlist as the stream server writes one: the cast's own
+/// version first, then a lighter one, with subtitles, after sound of its
+/// own.
+const MASTER: &str = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",URI=\"sound.m3u8\"\n\
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English, SDH\",LANGUAGE=\"en\",\
+DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subs.m3u8\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=24000000,CODECS=\"hvc1.2.4.L153.B0,ec-3\",\
+RESOLUTION=3840x2160,FRAME-RATE=23.976,VIDEO-RANGE=PQ,SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n\
+video.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,CODECS=\"avc1.640028,mp4a.40.2\",\
+RESOLUTION=1920x1080,FRAME-RATE=23.976,SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n\
+1/video.m3u8\n";
+
+#[test]
+fn a_master_playlist_offers_its_versions_lightest_first_and_its_subtitles() {
+    let master = Master::read(MASTER, &base()).unwrap();
+    let [light, heavy] = &master.versions[..] else {
+        panic!("{:?}", master.versions)
+    };
+    assert_eq!(
+        *light,
+        Version {
+            url: Url::parse("http://192.0.2.1:8080/cast/7/1/video.m3u8").unwrap(),
+            bandwidth: 6_000_000,
+            codecs: Some("avc1.640028,mp4a.40.2".into()),
+            resolution: Some((1920, 1080)),
+            frame_rate: Some(23.976),
+            range: None,
+        }
+    );
+    assert_eq!(
+        heavy.url.as_str(),
+        "http://192.0.2.1:8080/cast/7/video.m3u8"
+    );
+    assert_eq!(heavy.range.as_deref(), Some("PQ"));
+    assert_eq!(
+        master.subtitles.as_ref().map(Url::as_str),
+        Some("http://192.0.2.1:8080/cast/7/subs.m3u8")
+    );
+}
+
+#[test]
+fn a_master_playlist_a_device_cannot_pick_from_says_why() {
+    let unread = |text: &str| match Master::read(text, &base()) {
+        Ok(master) => panic!("read: {:?}", master.versions),
+        Err(err) => err.to_string(),
+    };
+    let unsaid = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\na.m3u8\n\
+        #EXT-X-STREAM-INF:CODECS=\"avc1\"\nb.m3u8\n";
+    let why = unread(unsaid);
+    assert!(why.contains("b.m3u8 says no bandwidth"), "{why}");
+    assert!(unread("<html>not found</html>").contains("not"));
+    assert!(unread("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n").contains("#EXT-X-STREAM-INF"));
+}
+
+#[test]
+fn a_media_playlist_imports_what_its_master_defines_and_starts_with_its_map() {
+    let master = "#EXTM3U\n#EXT-X-DEFINE:NAME=\"cdn\",VALUE=\"http://192.0.2.9/cast\"\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000\nvideo.m3u8\n";
+    let master = Master::read(master, &base()).unwrap();
+    let text = "#EXTM3U\n#EXT-X-DEFINE:IMPORT=\"cdn\"\n#EXT-X-TARGETDURATION:6\n\
+        #EXT-X-MAP:URI=\"{$cdn}/init.mp4\"\n#EXTINF:6.006,\n{$cdn}/0.m4s\n#EXTINF:4.5,\n{$cdn}/1.m4s\n";
+    let url = &master.versions[0].url;
+    let media = read_media(text, url, &master.variables).unwrap();
+    assert_eq!(
+        init_of(&media).map(Url::as_str),
+        Some("http://192.0.2.9/cast/init.mp4")
+    );
+    assert_eq!(
+        media.segments[1].url.as_str(),
+        "http://192.0.2.9/cast/1.m4s"
+    );
+    assert_eq!(
+        (target(&media), start_of(&media, 1), start_of(&media, 2)),
+        (6.0, 6.006, 10.506)
+    );
+    let unread = read_media(text, url, &hls::Variables::default()).map(|_| ());
+    assert!(
+        matches!(unread, Err(Error::Unreadable(_))),
+        "nothing to import"
+    );
+}
+
+/// Playing, it fetches each segment where its master playlist defines,
+/// in the folder its media playlist imports from it.
+#[test]
+fn it_fetches_segments_where_their_master_playlist_defines() {
+    let served = stream();
+    let master = "#EXTM3U\n#EXT-X-DEFINE:NAME=\"folder\",VALUE=\"2/\"\n\
+                  #EXT-X-STREAM-INF:BANDWIDTH=1000000\nimported.m3u8\n";
+    served.answer("defined.m3u8", Answer::playlist(master));
+    let listed = media_playlist(Some("{$folder}init.mp4"), "m4s");
+    let imported: String = (listed.lines())
+        .map(|line| match line {
+            "#EXTM3U" => "#EXTM3U\n#EXT-X-DEFINE:IMPORT=\"folder\"\n".to_owned(),
+            segment if segment.ends_with(".m4s") => format!("{{$folder}}{segment}\n"),
+            line => format!("{line}\n"),
+        })
+        .collect();
+    served.answer("imported.m3u8", Answer::playlist(&imported));
+    let mut run = Run::new(
+        &served,
+        "defined.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        mbit(20.0),
+    );
+    run.go(10.0);
+    assert_eq!(run.playback().failed.map(|failed| failed.to_string()), None);
+    let mut folders = segments_fetched(&served);
+    folders.dedup();
+    assert_eq!(folders, [VERSIONS[2].1]);
+}
+
 #[test]
 fn ranges_loaded_join_where_they_touch() {
     let mut ranges = Ranges::default();
@@ -968,7 +1088,7 @@ fn a_playlist_that_does_not_parse_fails_it() {
     run.until(|playback, _| playback.failed.is_some());
     assert_eq!(
         run.playback().failed.unwrap().to_string(),
-        "video.m3u8: a segment that's not one: #EXTINF:two,"
+        "video.m3u8: a segment that is not one: #EXTINF:two,"
     );
 
     let served = Served::start();

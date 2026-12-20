@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::clock::Time;
-use crate::decoder::hls::data_url;
+use crate::decoder::ladder::data_url;
 use crate::decoder::segments::Ffmpeg;
 
 /// What reads playlists, through FFmpeg, on a time the test steps.
@@ -142,19 +142,6 @@ fn an_empty_or_unreadable_playlist_is_not_switched_to() {
         playlists.read.is_empty() && playlists.last.is_none(),
         "none kept"
     );
-}
-
-#[test]
-fn a_live_playlist_is_kept_half_a_second_to_a_minute() {
-    let length = |seconds: f64| {
-        let text = format!("#EXTM3U\n#EXTINF:{seconds},\na.ts\n");
-        let base = Url::parse("http://example.test/").unwrap();
-        reload_after(&MediaPlaylist::parse(&text, &base).unwrap())
-    };
-    assert_eq!(length(4.0), Duration::from_secs(4));
-    assert_eq!(length(0.0), Duration::from_millis(500));
-    assert_eq!(length(-3.0), Duration::from_millis(500));
-    assert_eq!(length(1e300), Duration::from_secs(60));
 }
 
 #[test]

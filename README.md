@@ -36,6 +36,8 @@ GPU-accelerated UI framework of Zed.
   and seek back in it
 - An HLS stream, live or not, plays in the versions its network keeps up
   with, picked as dash.js picks them, within the resolution limit
+- HLS playlists with `EXT-X-DEFINE` variables, over the network or saved
+  on disk
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - The keys 1 to 9 seek to 10% to 90% of the file
 - Frame-accurate scrubbing and frame stepping

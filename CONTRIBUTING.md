@@ -70,7 +70,8 @@ it first to run your build. Tests and smoke runs take no socket, unless
 to: an Apple TV or a TV with AirPlay, picked in its window. Plays finds it
 as the real one, on this computer too. It fetches what Plays sends at the
 speed its slider sets, and its Cut button stops the network. It picks the
-version of HLS to fetch as dash.js does, with the `abr` crate. Its Answers
+version of HLS to fetch as dash.js does, with the `abr` crate, and reads
+its playlists with the `hls` crate, as Plays does. Its Answers
 slider makes each answer to Plays wait a random time, up to 2 s. Its graphs
 show the throughput, what is loaded ahead and the version fetched over the
 last 2 minutes. It shows the video, with its subtitles, and plays the sound

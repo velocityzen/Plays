@@ -7,16 +7,19 @@
 //! FFmpeg reads any of it, as dash.js drops one. Where FFmpeg asks for a
 //! run of segments of one file at once, each is still fetched on its own.
 
-use std::io::{self, Cursor, Read};
+use std::fs::File;
+use std::io::{self, Cursor, Read, Seek as _, SeekFrom};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use abr::{Abr, Buffer, Fetch, Throughput};
 use ffmpeg_next as ffmpeg;
+use hls::MediaPlaylist;
 use parking_lot::Mutex;
 
-use super::fetch::Connection;
-use super::media_playlist::MediaPlaylist;
+use super::fetch::{Connection, Fetched, fetch};
+use super::media_playlist::cut;
 use crate::clock::Time;
 
 /// What a fetch gives up by: the player stopping, or a seek waiting.
@@ -40,6 +43,12 @@ pub(super) trait Network: Send + Sync {
         options: &[(String, String)],
         stop: Stop,
     ) -> io::Result<Box<dyn Link>>;
+
+    /// The playlist at `url`, read whole, and where it came from; `None` if
+    /// it holds more than `limit` bytes. Reads give up once `stop` says so.
+    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>> {
+        fetch(url, ffmpeg_safe::network_options(), limit, move || stop())
+    }
 }
 
 /// A connection a segment comes over.
@@ -90,6 +99,88 @@ impl Network for Ffmpeg {
     }
 }
 
+/// Files on disk, as an HLS playlist on disk reaches them: what a `file:`
+/// address names, read from the byte FFmpeg asks for, and nothing else.
+pub(super) struct Files;
+
+impl Network for Files {
+    fn connect(
+        &self,
+        url: &str,
+        options: &[(String, String)],
+        stop: Stop,
+    ) -> io::Result<Box<dyn Link>> {
+        let offset: u64 = option(options, "offset")
+            .map_or(Ok(0), str::parse)
+            .map_err(io::Error::other)?;
+        let Some(inner) = url.strip_prefix("crypto+") else {
+            let mut file = File::open(file_path(url)?)?;
+            let size = file.metadata()?.len().saturating_sub(offset);
+            file.seek(SeekFrom::Start(offset))?;
+            return Ok(Box::new(OnDisk { file, size }));
+        };
+        // Each part of a file is encrypted on its own, from its start.
+        if offset > 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("{url}: Plays reads no encrypted part of a file"),
+            ));
+        }
+        let path = file_path(inner)?;
+        let path = path.to_str().ok_or_else(|| no_file(url))?;
+        let mut dictionary = ffmpeg::Dictionary::new();
+        dictionary.set("protocol_whitelist", ffmpeg_safe::FILE_PROTOCOLS);
+        for (key, value) in options
+            .iter()
+            .filter(|(key, _)| key != "offset" && key != "end_offset")
+        {
+            dictionary.set(key, value);
+        }
+        let connection = Connection::open(&format!("crypto:{path}"), dictionary, move || stop())
+            .map_err(io_error)?;
+        Ok(Box::new(connection))
+    }
+
+    fn fetch(&self, url: &str, limit: usize, _: Stop) -> anyhow::Result<Option<Fetched>> {
+        let mut body = Vec::new();
+        let limited = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+        File::open(file_path(url)?)?
+            .take(limited)
+            .read_to_end(&mut body)?;
+        let location = url.to_owned();
+        Ok((body.len() <= limit).then_some(Fetched { body, location }))
+    }
+}
+
+/// The file the `file:` address `url` names.
+fn file_path(url: &str) -> io::Result<PathBuf> {
+    (url::Url::parse(url).ok())
+        .filter(|parsed| parsed.scheme() == "file")
+        .and_then(|parsed| parsed.to_file_path().ok())
+        .ok_or_else(|| no_file(url))
+}
+
+/// The error of `url`, read as a file it does not name.
+fn no_file(url: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, format!("{url} names no file"))
+}
+
+/// A file on disk, read on from where it was opened: `size` bytes more.
+struct OnDisk {
+    file: File,
+    size: u64,
+}
+
+impl Link for OnDisk {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buffer)
+    }
+
+    fn size(&self) -> Option<u64> {
+        Some(self.size)
+    }
+}
+
 impl<S: Fn() -> bool + Send> Link for Connection<S> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         Connection::read(self, buffer).map_err(io_error)
@@ -119,13 +210,14 @@ pub(super) struct Control {
 }
 
 impl Control {
-    /// For versions of `bitrates`, lightest first, starting at `start`.
+    /// For versions of `bitrates`, lightest first, starting at `start`:
+    /// fixed with one alone.
     pub fn new(bitrates: Vec<u64>, start: usize) -> Option<Self> {
         Some(Self {
             abr: Abr::starting_at(&bitrates, start)?,
             throughput: Throughput::default(),
+            fixed: bitrates.len() < 2,
             bitrates,
-            fixed: false,
         })
     }
 
@@ -234,8 +326,9 @@ pub(super) fn wait_until(time: &Time, until: Instant, stop: &dyn Fn() -> bool) {
 }
 
 /// What an input reading `reading` serves FFmpeg in place of what FFmpeg
-/// opens: its playlists, as cut, and their segments, fetched by Plays.
-/// Anything else, as a key or a map, FFmpeg opens.
+/// opens: its playlists, as cut, their segments, fetched by Plays, and the
+/// maps and keys they name, fetched by Plays as FFmpeg asks for them.
+/// Anything else FFmpeg opens.
 pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ffmpeg_safe::Serve {
     Box::new(move |url, options| {
         let (address, crypto) = match url.strip_prefix("crypto+") {
@@ -245,16 +338,34 @@ pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ff
         let number = |name: &str| option(options, name).and_then(|value| value.parse().ok());
         let state = reading.lock();
         if !crypto && let Some(list) = state.lists.iter().find(|list| list.url == url) {
-            let text = list.playlist.cut(list.first);
-            return Some(Box::new(Cursor::new(text.into_bytes())) as ffmpeg_safe::Reader);
+            let text = cut(&list.playlist, list.first);
+            let reader = Box::new(Cursor::new(text.into_bytes())) as ffmpeg_safe::Reader;
+            return Some(reader.into());
         }
-        let (list, first) = state.lists.iter().enumerate().find_map(|(at, listed)| {
+        // Where FFmpeg reads from in what it opens, as it seeks there in a
+        // file.
+        let at = number("offset").unwrap_or(0);
+        let found = state.lists.iter().enumerate().find_map(|(at, listed)| {
             let found = listed.playlist.find(address, number("offset"));
             found.map(|segment| (at, segment))
-        })?;
+        });
+        let Some((list, first)) = found else {
+            let named = state
+                .lists
+                .iter()
+                .any(|listed| names(&listed.playlist, address));
+            drop(state);
+            let reader = Box::new(Named {
+                fetching: Arc::clone(&fetching),
+                url: url.to_owned(),
+                options: options.to_vec(),
+                link: None,
+            }) as ffmpeg_safe::Reader;
+            return named.then_some(ffmpeg_safe::Served { reader, at });
+        };
         let last = run_end(&state.lists[list].playlist, first, number("end_offset"));
         drop(state);
-        Some(Box::new(Run {
+        let reader = Box::new(Run {
             fetching: Arc::clone(&fetching),
             reading: Arc::clone(&reading),
             list,
@@ -267,8 +378,56 @@ pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ff
                 .cloned()
                 .collect(),
             coming: Coming::Next,
-        }) as ffmpeg_safe::Reader)
+        }) as ffmpeg_safe::Reader;
+        Some(ffmpeg_safe::Served { reader, at })
     })
+}
+
+/// Whether `playlist` names `address` as a segment's map or key.
+fn names(playlist: &MediaPlaylist, address: &str) -> bool {
+    playlist.segments.iter().any(|segment| {
+        let map = segment
+            .map
+            .as_ref()
+            .is_some_and(|map| map.url.as_str() == address);
+        let key =
+            (segment.key.as_ref()).is_some_and(|key| key.attributes.get("URI") == Some(address));
+        map || key
+    })
+}
+
+/// A map or a key a playlist names, as FFmpeg reads it: fetched over the
+/// network as FFmpeg would fetch it, connected to as FFmpeg first reads.
+struct Named {
+    fetching: Arc<Fetching>,
+    url: String,
+    /// What FFmpeg opens it with, its bytes too.
+    options: Vec<(String, String)>,
+    link: Option<Box<dyn Link>>,
+}
+
+impl Read for Named {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let link = match &mut self.link {
+            Some(link) => link,
+            None => {
+                let stop = Arc::clone(&self.fetching.stop);
+                let link = (self.fetching.network).connect(&self.url, &self.options, stop)?;
+                let number = |name: &str| {
+                    option(&self.options, name).and_then(|value| value.parse::<u64>().ok())
+                };
+                let link = match (number("offset"), number("end_offset")) {
+                    (Some(offset), Some(end)) => Box::new(Capped {
+                        link,
+                        left: end.saturating_sub(offset),
+                    }),
+                    _ => link,
+                };
+                self.link.insert(link)
+            }
+        };
+        link.read(buffer)
+    }
 }
 
 /// The value of option `name` of `options`.
@@ -292,7 +451,7 @@ fn run_end(playlist: &MediaPlaylist, first: usize, end: Option<u64>) -> usize {
     {
         let within = next
             .range
-            .is_some_and(|(offset, length)| offset + length <= end);
+            .is_some_and(|(offset, length)| offset.saturating_add(length) <= end);
         if !(segment.is_followed_by(next) && within) {
             break;
         }
@@ -480,7 +639,7 @@ impl Run {
         let (url, range) = {
             let reading = self.reading.lock();
             let segment = &reading.lists[self.list].playlist.segments[number];
-            (segment.url.clone(), segment.range)
+            (segment.url.to_string(), segment.range)
         };
         let url = if self.crypto {
             format!("crypto+{url}")
@@ -490,7 +649,10 @@ impl Run {
         let mut options = self.options.clone();
         if let Some((offset, length)) = range {
             options.push(("offset".to_owned(), offset.to_string()));
-            options.push(("end_offset".to_owned(), (offset + length).to_string()));
+            options.push((
+                "end_offset".to_owned(),
+                offset.saturating_add(length).to_string(),
+            ));
         }
         let stop = Arc::clone(&self.fetching.stop);
         let link = self.fetching.network.connect(&url, &options, stop)?;

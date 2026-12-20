@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::media::{self, MediaInfo, Source};
+use crate::media::{MediaInfo, Source};
 use crate::plan;
 use crate::profile::{Profile, Segments};
 use crate::server::CastRequest;
@@ -28,7 +28,9 @@ fn completes_a_copied_record_for_fragmented_mp4_alone() {
         ..Profile::default()
     };
     for (segments, completed) in [(Segments::Fmp4, true), (Segments::Ts, false)] {
-        let mut input = media::open(&source, Arc::new(AtomicBool::new(false))).unwrap();
+        let mut input = crate::media::Opener::default()
+            .open(&source, Arc::new(AtomicBool::new(false)))
+            .unwrap();
         let info = MediaInfo::read(&input, &source.location());
         let request = CastRequest::new(source.clone(), profile(segments));
         let plan = plan::plan(&info, &request).unwrap();

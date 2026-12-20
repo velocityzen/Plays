@@ -142,6 +142,7 @@ impl Rig {
         }
         let whole = (0..SEGMENTS).flat_map(|number| bytes(number, sizes[1]));
         files.insert(format!("{BASE}r.mp4"), whole.collect());
+        files.insert(format!("{BASE}key.bin"), bytes(9, 16));
         let time = Time::stepped(Instant::now());
         let net = Arc::new(Paced {
             files,
@@ -199,6 +200,18 @@ impl Rig {
         path: &str,
         options: &[(&str, String)],
     ) -> Option<ffmpeg_safe::Reader> {
+        self.served(reading, path, options)
+            .map(|served| served.reader)
+    }
+
+    /// What `reading` serves for `path`, opened with `options`, and where
+    /// it starts.
+    fn served(
+        &self,
+        reading: &Arc<Mutex<Reading>>,
+        path: &str,
+        options: &[(&str, String)],
+    ) -> Option<ffmpeg_safe::Served> {
         let mut serving = serve(Arc::clone(&self.fetching), Arc::clone(reading));
         let options: Vec<(String, String)> = (options.iter())
             .map(|(key, value)| ((*key).to_owned(), value.clone()))
@@ -235,7 +248,7 @@ fn folder(name: &str) -> std::path::PathBuf {
 /// The playlist `text`, at `path`, read from segment `first`.
 fn listed(path: &str, text: &str, first: usize) -> Listed {
     let url = format!("{BASE}{path}");
-    let playlist = MediaPlaylist::parse(text, &Url::parse(&url).unwrap()).unwrap();
+    let playlist = MediaPlaylist::parse(text, &Url::parse(&url).unwrap(), None).unwrap();
     Listed {
         url,
         playlist: Arc::new(playlist),
@@ -290,12 +303,12 @@ fn it_serves_each_playlist_cut_where_it_is_read_from() {
     let mut cut = String::new();
     let mut served = rig.open(&reading, "v1.m3u8", &[]).expect("served");
     served.read_to_string(&mut cut).unwrap();
-    assert_eq!(cut, reading.lock().lists[0].playlist.cut(2));
+    assert_eq!(cut, super::cut(&reading.lock().lists[0].playlist, 2));
     assert!(cut.contains("#EXT-X-MEDIA-SEQUENCE:2"), "{cut}");
     let mut rendition = String::new();
     let mut served = rig.open(&reading, "a.m3u8", &[]).expect("served");
     served.read_to_string(&mut rendition).unwrap();
-    assert_eq!(rendition, reading.lock().lists[1].playlist.cut(1));
+    assert_eq!(rendition, super::cut(&reading.lock().lists[1].playlist, 1));
     assert!(rig.asked().is_empty(), "nothing fetched");
 }
 
@@ -478,7 +491,7 @@ fn it_serves_an_encrypted_segment_for_ffmpeg_to_decrypt() {
     let address = format!("crypto+{BASE}v1/0.ts");
     let mut segment = serving(&address, &[("key".to_owned(), "00".to_owned())]).expect("served");
     let mut read = Vec::new();
-    segment.read_to_end(&mut read).unwrap();
+    segment.reader.read_to_end(&mut read).unwrap();
     assert_eq!(read, bytes(0, 5000));
     assert_eq!(rig.asked(), [(address, None)]);
 }
@@ -493,6 +506,143 @@ fn it_leaves_ffmpeg_what_it_does_not_list() {
     let mut serving = serve(Arc::clone(&rig.fetching), Arc::clone(&reading));
     assert!(serving(&format!("crypto+{BASE}v1.m3u8"), &[]).is_none());
     assert!(rig.asked().is_empty());
+}
+
+#[test]
+fn it_serves_the_maps_and_keys_its_playlists_name_as_ffmpeg_asks_for_them() {
+    let rig = Rig::new([10_000, 5000], 1);
+    let text = ranges("r.mp4", 5000).replace(
+        "#EXTINF:6,\n#EXT-X-BYTERANGE:5000@0\n",
+        "#EXT-X-MAP:URI=\"v0/0.ts\",BYTERANGE=\"100@50\"\n\
+         #EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:5000@0\n",
+    );
+    let reading = Arc::new(Mutex::new(Reading::new(
+        1,
+        vec![listed("v1.m3u8", &text, 0)],
+        true,
+    )));
+    let read = |served: ffmpeg_safe::Served| {
+        let mut read = Vec::new();
+        let mut reader = served.reader;
+        reader.read_to_end(&mut read).unwrap();
+        (served.at, read)
+    };
+    let map = [
+        ("offset", "50".to_owned()),
+        ("end_offset", "150".to_owned()),
+    ];
+    let served = rig.served(&reading, "v0/0.ts", &map).expect("the map");
+    assert_eq!(read(served), (50, bytes(0, 150)[50..].to_vec()));
+    let served = rig.served(&reading, "key.bin", &[]).expect("the key");
+    assert_eq!(read(served), (0, bytes(9, 16)));
+    assert_eq!(
+        rig.asked(),
+        [
+            (format!("{BASE}v0/0.ts"), Some((50, 150))),
+            (format!("{BASE}key.bin"), None)
+        ]
+    );
+    // A segment of the file starts at its byte, where FFmpeg seeks to.
+    let segment = [
+        ("offset", "5000".to_owned()),
+        ("end_offset", "10000".to_owned()),
+    ];
+    let served = rig.served(&reading, "r.mp4", &segment).expect("a segment");
+    assert_eq!(read(served), (5000, bytes(1, 5000)));
+}
+
+#[test]
+fn a_map_that_will_not_come_fails_its_read_and_ffmpeg_opens_it_not() {
+    let rig = Rig::new([10_000, 5000], 1);
+    let text = listing("v1", 6.0).replace("#EXTINF", "#EXT-X-MAP:URI=\"gone.mp4\"\n#EXTINF");
+    let reading = Arc::new(Mutex::new(Reading::new(
+        1,
+        vec![listed("v1.m3u8", &text, 0)],
+        true,
+    )));
+    let mut reader = rig
+        .open(&reading, "gone.mp4", &[])
+        .expect("served, not left to FFmpeg");
+    assert!(reader.read_to_end(&mut Vec::new()).is_err());
+    assert_eq!(rig.asked(), [(format!("{BASE}gone.mp4"), None)]);
+}
+
+/// A file of this test's own, in a folder named with a space, holding
+/// `bytes`, and its address.
+fn on_disk(name: &str, bytes: &[u8]) -> String {
+    let folder = crate::testing::test_folder(&format!("files {name}"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("segment 1.ts");
+    std::fs::write(&path, bytes).unwrap();
+    Url::from_file_path(path).unwrap().to_string()
+}
+
+/// All `link` reads.
+fn read_link(mut link: Box<dyn Link>) -> Vec<u8> {
+    let mut read = Vec::new();
+    let mut buffer = [0; 1000];
+    loop {
+        match link.read(&mut buffer).unwrap() {
+            0 => return read,
+            n => read.extend_from_slice(&buffer[..n]),
+        }
+    }
+}
+
+#[test]
+fn a_file_on_disk_is_read_from_the_byte_ffmpeg_asks_for() {
+    let url = on_disk("ranges", &bytes(3, 5000));
+    assert!(url.contains("%20"), "{url}");
+    let stop: Stop = Arc::new(|| false);
+    let whole = Files.connect(&url, &[], Arc::clone(&stop)).unwrap();
+    assert_eq!(whole.size(), Some(5000));
+    assert_eq!(read_link(whole), bytes(3, 5000));
+    let options = [("offset".to_owned(), "1200".to_owned())];
+    let rest = Files.connect(&url, &options, Arc::clone(&stop)).unwrap();
+    assert_eq!(rest.size(), Some(3800));
+    assert_eq!(read_link(rest), bytes(3, 5000)[1200..]);
+    let fetched = Files.fetch(&url, 5000, Arc::clone(&stop)).unwrap().unwrap();
+    assert_eq!(
+        (fetched.body, fetched.location),
+        (bytes(3, 5000), url.clone())
+    );
+    assert!(
+        Files.fetch(&url, 4999, stop).unwrap().is_none(),
+        "longer than asked"
+    );
+}
+
+#[test]
+fn files_on_disk_reach_nothing_else() {
+    let url = on_disk("nothing else", &bytes(0, 100));
+    let stop: Stop = Arc::new(|| false);
+    for elsewhere in ["http://127.0.0.1:9/segment.ts", "data:,abc", "segment.ts"] {
+        let refused = Files
+            .connect(elsewhere, &[], Arc::clone(&stop))
+            .err()
+            .map(|err| err.kind());
+        assert_eq!(refused, Some(io::ErrorKind::InvalidInput), "{elsewhere}");
+        assert!(
+            Files.fetch(elsewhere, 100, Arc::clone(&stop)).is_err(),
+            "{elsewhere}"
+        );
+    }
+    let gone = url.replace("segment%201.ts", "gone.ts");
+    let missing = Files
+        .connect(&gone, &[], Arc::clone(&stop))
+        .err()
+        .map(|err| err.kind());
+    assert_eq!(missing, Some(io::ErrorKind::NotFound));
+    let part = [("offset".to_owned(), "16".to_owned())];
+    let encrypted = Files
+        .connect(&format!("crypto+{url}"), &part, stop)
+        .err()
+        .map(|err| err.kind());
+    assert_eq!(
+        encrypted,
+        Some(io::ErrorKind::Unsupported),
+        "a part of a file encrypted"
+    );
 }
 
 #[test]

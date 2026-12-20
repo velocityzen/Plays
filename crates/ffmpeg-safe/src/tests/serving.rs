@@ -10,7 +10,7 @@ use ffmpeg_next::Error;
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::util::error::ECONNRESET;
 
-use super::{Reader, input_stream_serving};
+use super::{Reader, Served, input_stream_serving};
 use crate::{input_file, network_options};
 
 /// A fixture of the workspace's.
@@ -70,7 +70,7 @@ fn what_it_serves_is_read_in_place_of_what_ffmpeg_opens() {
             } else {
                 tune.clone()
             };
-            Some(Box::new(Cursor::new(body)) as Reader)
+            Some(Served::from(Box::new(Cursor::new(body)) as Reader))
         }),
     )
     .expect("the stream");
@@ -138,7 +138,7 @@ fn what_it_leaves_ffmpeg_opens() {
                 .unwrap()
                 .push((url.to_owned(), options.to_vec()));
             url.ends_with("list.m3u8")
-                .then(|| Box::new(Cursor::new(list.clone().into_bytes())) as Reader)
+                .then(|| Served::from(Box::new(Cursor::new(list.clone().into_bytes())) as Reader))
         }),
     )
     .expect("the stream");
@@ -174,7 +174,7 @@ fn it_is_told_the_options_ffmpeg_opens_with() {
             } else {
                 tune.clone()
             };
-            Some(Box::new(Cursor::new(body)) as Reader)
+            Some(Served::from(Box::new(Cursor::new(body)) as Reader))
         }),
     )
     .expect("the stream");
@@ -190,6 +190,38 @@ fn it_is_told_the_options_ffmpeg_opens_with() {
     };
     assert_eq!(option("offset").as_deref(), Some("0"));
     assert_eq!(option("end_offset"), Some(length.to_string()));
+}
+
+/// The packets of `tune.flac`, served at byte 1000 of a file a playlist on
+/// disk names, as starting at byte `at` of it.
+fn tune_from_a_byte_of_a_file(at: u64) -> Result<usize, Error> {
+    let tune = fs::read(fixture("tune.flac")).unwrap();
+    let list = playlist(&[("file:/nowhere/a.flac", Some((tune.len(), 1000)))]);
+    let mut options = ffmpeg_next::Dictionary::new();
+    options.set("protocol_whitelist", crate::FILE_PROTOCOLS);
+    let input = input_stream_serving(
+        "file:/nowhere/list.m3u8",
+        || false,
+        options,
+        Box::new(move |url, _| {
+            Some(if url.ends_with("list.m3u8") {
+                Served::from(Box::new(Cursor::new(list.clone().into_bytes())) as Reader)
+            } else {
+                Served {
+                    reader: Box::new(Cursor::new(tune.clone())),
+                    at,
+                }
+            })
+        }),
+    )?;
+    Ok(packets(input))
+}
+
+#[test]
+fn a_reader_from_a_byte_of_a_file_is_read_from_there_as_ffmpeg_seeks_to_it() {
+    assert_eq!(tune_from_a_byte_of_a_file(1000), Ok(tune_packets()));
+    // Said to start at the file's start, FFmpeg skips to byte 1000 of it.
+    assert_ne!(tune_from_a_byte_of_a_file(0), Ok(tune_packets()));
 }
 
 /// A reader of `body` that counts itself dropped in `dropped`.
@@ -230,10 +262,10 @@ fn each_reader_is_dropped_once_its_read_is_closed() {
             } else {
                 tune.clone()
             };
-            Some(Box::new(Counted {
+            Some(Served::from(Box::new(Counted {
                 body: Cursor::new(body),
                 dropped: Arc::clone(&counting),
-            }) as Reader)
+            }) as Reader))
         }),
     )
     .expect("the stream");
@@ -264,7 +296,7 @@ fn a_reader_that_fails_fails_the_open_with_its_error() {
         &format!("{NOWHERE}/a.flac"),
         || false,
         network_options(),
-        Box::new(|_, _| Some(Box::new(Reset) as Reader)),
+        Box::new(|_, _| Some(Served::from(Box::new(Reset) as Reader))),
     );
     assert_eq!(opened.err(), Some(Error::Other { errno: ECONNRESET }));
 }
@@ -311,7 +343,7 @@ fn told_to_stop_as_it_reads_it_serves_no_more() {
             } else {
                 tune.clone()
             };
-            Some(Box::new(Cursor::new(body)) as Reader)
+            Some(Served::from(Box::new(Cursor::new(body)) as Reader))
         }),
     )
     .expect("the stream");

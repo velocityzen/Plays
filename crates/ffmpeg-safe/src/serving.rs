@@ -18,10 +18,25 @@ use ffmpeg_next::{Dictionary, Error, ffi};
 /// What FFmpeg reads in place of what it opens.
 pub type Reader = Box<dyn Read + Send>;
 
+/// A reader FFmpeg reads in place of what it opens, and the byte of that
+/// where the reader starts. FFmpeg seeks to where it wants to read in a
+/// file it opens, and a seek to `at` stays where it is.
+pub struct Served {
+    pub reader: Reader,
+    pub at: u64,
+}
+
+impl From<Reader> for Served {
+    /// `reader`, from the start of what FFmpeg opens.
+    fn from(reader: Reader) -> Self {
+        Self { reader, at: 0 }
+    }
+}
+
 /// Plays' answer to each open. It gets the address FFmpeg opens and the
-/// options FFmpeg opens it with. It gives the reader to read instead, or
-/// `None` to leave the open to FFmpeg.
-pub type Serve = Box<dyn FnMut(&str, &[(String, String)]) -> Option<Reader> + Send>;
+/// options FFmpeg opens it with. It gives what to read instead, or `None`
+/// to leave the open to FFmpeg.
+pub type Serve = Box<dyn FnMut(&str, &[(String, String)]) -> Option<Served> + Send>;
 
 /// How many bytes FFmpeg reads from a reader at once, at most.
 const BUFFER: usize = 32 * 1024;
@@ -157,7 +172,7 @@ unsafe extern "C" fn open_served(
     if server.interrupted() {
         return ffi::AVERROR_EXIT;
     }
-    let reader = if url.is_null() || flags & ffi::AVIO_FLAG_WRITE != 0 {
+    let served = if url.is_null() || flags & ffi::AVIO_FLAG_WRITE != 0 {
         None
     } else {
         // SAFETY: FFmpeg gives a nul-terminated address, and options that
@@ -175,12 +190,12 @@ unsafe extern "C" fn open_served(
             }
         }
     };
-    let Some(reader) = reader else {
+    let Some(served) = served else {
         // SAFETY: as FFmpeg called this, so this calls its own.
         return unsafe { (server.open)(context, connection, url, flags, options) };
     };
     // SAFETY: FFmpeg gives a place for the connection it opens.
-    match unsafe { connect(reader) } {
+    match unsafe { connect(served) } {
         Some(opened) => {
             locked(&server.served).insert(opened as usize);
             // SAFETY: as above.
@@ -223,11 +238,13 @@ unsafe fn entries(options: *mut *mut ffi::AVDictionary) -> Vec<(String, String)>
     }
 }
 
-/// A connection FFmpeg reads `reader` through; `None` out of memory.
+/// A connection FFmpeg reads what is `served` through, at its start;
+/// `None` out of memory.
 ///
 /// # Safety
 /// The connection is closed by `close_served`, and nothing else.
-unsafe fn connect(reader: Reader) -> Option<*mut ffi::AVIOContext> {
+unsafe fn connect(served: Served) -> Option<*mut ffi::AVIOContext> {
+    let Served { reader, at } = served;
     // SAFETY: allocating has no preconditions. Null means it failed.
     let buffer = unsafe { ffi::av_malloc(BUFFER) }.cast::<u8>();
     if buffer.is_null() {
@@ -255,6 +272,10 @@ unsafe fn connect(reader: Reader) -> Option<*mut ffi::AVIOContext> {
         }
         return None;
     }
+    // Where the reader starts, as FFmpeg's own connection to that byte
+    // says, with nothing read into its buffer yet.
+    // SAFETY: the connection was just made, and nothing reads it yet.
+    unsafe { (*connection).pos = i64::try_from(at).unwrap_or(i64::MAX) };
     Some(connection)
 }
 

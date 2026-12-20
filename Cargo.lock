@@ -3285,6 +3285,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hls"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "url",
+]
+
+[[package]]
 name = "hmac"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4154,6 +4162,7 @@ dependencies = [
  "gpui",
  "hdr",
  "hegeltest",
+ "hls",
  "image",
  "libc",
  "log",
@@ -5134,6 +5143,7 @@ dependencies = [
  "futures",
  "gpui",
  "hdr",
+ "hls",
  "if-addrs",
  "image",
  "log",

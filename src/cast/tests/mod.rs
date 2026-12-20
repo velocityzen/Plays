@@ -71,3 +71,30 @@ fn a_target_let_go_of_says_a_change_once_it_stops() {
     let_go(Arc::new(fake::FakeTarget::default()), Spawner::Here);
     assert_eq!(changes_here(), said + 1);
 }
+
+/// The stream server opens what it casts as Plays opens what it plays: a
+/// playlist on disk that lists only a version on the network is refused
+/// for it, not left for FFmpeg to open.
+#[test]
+fn the_stream_server_reads_an_hls_playlist_as_plays_does() {
+    let folder = media::testing::test_folder("cast hls beyond reach");
+    std::fs::create_dir_all(&folder).unwrap();
+    let master = folder.join("master.m3u8");
+    let listed = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttp://127.0.0.1:9/v.m3u8\n";
+    std::fs::write(&master, listed).unwrap();
+    let casting = Casting::local(Vec::new());
+    let source = stream_server::Source::File(master);
+    let request = stream_server::CastRequest::new(source, stream_server::Profile::default());
+    let here = SocketAddr::from(([127, 0, 0, 1], 0));
+    let refused = casting.server.add(request, here).map(|cast| cast.url());
+    let Err(stream_server::Error::Source(why)) = refused else {
+        panic!("{refused:?}")
+    };
+    assert!(
+        why.contains("lists no version Plays reaches from it"),
+        "{why}"
+    );
+}
+
+#[path = "mod_samples.rs"]
+mod samples;

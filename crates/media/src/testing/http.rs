@@ -166,6 +166,25 @@ fn stream_live(mut stream: TcpStream, file: &Path, seconds: f64, time: &Time) {
     let _ = reader.read(&mut [0; 1]);
 }
 
+/// The content type a web server gives `body`, served at `path`: an HLS
+/// playlist's to one, whatever its address, and a video file's by its
+/// extension; none for anything else.
+fn content_type(path: &str, body: &[u8]) -> Option<&'static str> {
+    if body
+        .strip_prefix("\u{feff}".as_bytes())
+        .unwrap_or(body)
+        .starts_with(b"#EXTM3U")
+    {
+        return Some("application/vnd.apple.mpegurl");
+    }
+    let path = path.split('?').next().unwrap_or_default();
+    match path.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("mp4" | "m4s" | "m4v") => Some("video/mp4"),
+        Some("ts") => Some("video/mp2t"),
+        _ => None,
+    }
+}
+
 fn respond(
     mut stream: TcpStream,
     dir: &Path,
@@ -208,21 +227,23 @@ fn respond(
         return;
     };
     let len = body.len();
+    let typed = content_type(path, &body)
+        .map_or_else(String::new, |kind| format!("Content-Type: {kind}\r\n"));
     let header = if stall.is_some() {
-        format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")
+        format!("HTTP/1.1 200 OK\r\n{typed}Content-Length: {len}\r\nConnection: close\r\n\r\n")
     } else if start > 0 {
         if start >= len {
             let _ = stream.write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
             return;
         }
         format!(
-            "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\n{typed}Accept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             len - 1,
             len - start
         )
     } else {
         format!(
-            "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 200 OK\r\n{typed}Accept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
         )
     };
     let body = if stall.is_some() {

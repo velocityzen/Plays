@@ -23,20 +23,20 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, media};
 use ffmpeg_next as ffmpeg;
+use hls::MediaPlaylist;
 use parking_lot::Mutex;
 use url::Url;
 
 use super::demux::{Feed, Landing, ends_before, next_packet, read_to, seek_before};
-use super::fetch::fetch;
-use super::hls::Ladder;
-use super::media_playlist::MediaPlaylist;
+use super::ladder::{Ladder, Reach};
 use super::segments::{Control, Ending, Fetching, Listed, Reading, serve, wait_until};
 use super::splice::{Splice, Stream};
 use super::{AV_TIME_BASE, Shared};
+use crate::clock::Time;
 use crate::source::Source;
 
 /// A media playlist longer than this isn't read.
@@ -45,11 +45,6 @@ const MAX_PLAYLIST_BYTES: usize = 16 << 20;
 /// The most inputs it opens to go on in one: each a version that would
 /// not open, or whose segment came too slowly as it opened.
 const MOST_OPENS: usize = 4;
-
-/// How long a live stream's playlist is kept before it is read again, in
-/// seconds, at least and at most.
-const RELOAD_LEAST: f64 = 0.5;
-const RELOAD_MOST: f64 = 60.0;
 
 /// The media playlists read, by address. One that ends is read once. A
 /// live one is read again once it is as old as its last segment is long.
@@ -60,6 +55,10 @@ struct Playlists {
     read: HashMap<String, Read>,
     /// The live stream's playlist read last.
     last: Option<Arc<MediaPlaylist>>,
+    /// What the master playlist defines, for its media playlists to import.
+    variables: hls::Variables,
+    /// What the playlists reach.
+    reach: Reach,
 }
 
 /// A playlist read, and when.
@@ -80,12 +79,12 @@ impl Playlists {
     ) -> Result<Arc<MediaPlaylist>> {
         let now = fetching.time.now();
         if let Some(read) = self.read.get(url) {
-            let within = within.unwrap_or_else(|| reload_after(&read.playlist));
+            let within = within.unwrap_or_else(|| read.playlist.reload_after());
             if read.playlist.ended || now.saturating_duration_since(read.at) < within {
                 return Ok(Arc::clone(&read.playlist));
             }
         }
-        let mut playlist = playlist(fetching, url)?;
+        let mut playlist = playlist(fetching, url, &self.variables, self.reach)?;
         let before = (self.read.get(url).map(|read| &read.playlist)).or(self.last.as_ref());
         if let Some(before) = before {
             playlist.place(before);
@@ -116,16 +115,6 @@ impl Playlists {
     }
 }
 
-/// How long a live stream's `playlist` is kept before it is read again: as
-/// long as its last segment, as FFmpeg keeps one.
-fn reload_after(playlist: &MediaPlaylist) -> Duration {
-    let last = playlist
-        .segments
-        .last()
-        .map_or(0.0, |segment| segment.duration);
-    Duration::from_secs_f64(last.clamp(RELOAD_LEAST, RELOAD_MOST))
-}
-
 /// What is opened of an HLS stream to switch versions as it plays, but
 /// its input.
 pub(super) struct Switching {
@@ -139,12 +128,13 @@ impl Switching {
     /// The version of `ladder` to start at, opened for `source` as
     /// `shared` plays it, and what switches it.
     pub fn open(source: &Source, ladder: Ladder, shared: &Arc<Shared>) -> Result<(Input, Self)> {
-        let bitrates = ladder.versions.iter().map(|v| v.bandwidth).collect();
+        // One with no bitrate is alone: it is never switched from.
+        let bitrates = ladder.versions.iter().map(|v| v.bandwidth.max(1)).collect();
         let control = Control::new(bitrates, ladder.start).context("no versions")?;
         let (ahead, stop, waits) = (Arc::clone(shared), Arc::clone(shared), Arc::clone(shared));
         let time = shared.time().clone();
         let fetching = Arc::new(Fetching {
-            network: Arc::new(super::segments::Ffmpeg),
+            network: ladder.reach.network(),
             time: time.clone(),
             ahead: Arc::new(move || ahead.read_ahead()),
             stop: Arc::new(move || stop.interrupted()),
@@ -155,9 +145,37 @@ impl Switching {
         Self::open_with(fetching, ladder)
     }
 
+    /// The version of `ladder` to start at, opened for `source` alone, as
+    /// read but not played: what is read ahead is not known, and network
+    /// reads give up once `stop` says so.
+    pub fn open_alone(
+        source: &Source,
+        ladder: Ladder,
+        stop: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<(Input, Self)> {
+        let bitrates = ladder.versions.iter().map(|v| v.bandwidth.max(1)).collect();
+        let control = Control::new(bitrates, ladder.start).context("no versions")?;
+        let stop: super::segments::Stop = Arc::new(stop);
+        let waits = Arc::clone(&stop);
+        let fetching = Arc::new(Fetching {
+            network: ladder.reach.network(),
+            time: Time::System,
+            ahead: Arc::new(|| 0.0),
+            stop,
+            wait: Arc::new(move |until| wait_until(&Time::System, until, &|| waits())),
+            control: Mutex::new(control),
+            name: source.name(),
+        });
+        Self::open_with(fetching, ladder)
+    }
+
     /// The version of `ladder` to start at, opened as `fetching` fetches.
     pub fn open_with(fetching: Arc<Fetching>, ladder: Ladder) -> Result<(Input, Self)> {
-        let mut playlists = Playlists::default();
+        let mut playlists = Playlists {
+            variables: ladder.variables.clone(),
+            reach: ladder.reach,
+            ..Playlists::default()
+        };
         let version = ladder.start;
         let chosen = ladder.versions.get(version).context("no such version")?;
         let list = playlists.get(&fetching, &chosen.playlist, None)?;
@@ -228,7 +246,7 @@ fn open(
     let input = ffmpeg_safe::input_stream_serving(
         &chosen.master,
         move || stop(),
-        ffmpeg_safe::network_options(),
+        ladder.reach.options(),
         serve(Arc::clone(fetching), Arc::clone(&reading)),
     );
     let input = input.map(|mut input| {
@@ -240,16 +258,28 @@ fn open(
     Ok(Opening { input, reading })
 }
 
-/// The media playlist at `url`, with a segment.
-fn playlist(fetching: &Fetching, url: &str) -> Result<MediaPlaylist> {
+/// The media playlist at `url`, with a segment, importing what `variables`
+/// define; its segments and maps within `reach`.
+fn playlist(
+    fetching: &Fetching,
+    url: &str,
+    variables: &hls::Variables,
+    reach: Reach,
+) -> Result<MediaPlaylist> {
     let stop = Arc::clone(&fetching.stop);
-    let options = ffmpeg_safe::network_options();
-    let fetched = fetch(url, options, MAX_PLAYLIST_BYTES, move || stop())?
+    let fetched = (fetching.network.fetch(url, MAX_PLAYLIST_BYTES, stop))?
         .with_context(|| format!("{url} is too long"))?;
     let base = Url::parse(&fetched.location).or_else(|_| Url::parse(url))?;
     let text = String::from_utf8(fetched.body).context("not text")?;
-    let read = MediaPlaylist::parse(&text, &base).with_context(|| format!("{url} isn't read"))?;
+    let read = MediaPlaylist::parse(&text, &base, Some(variables))
+        .with_context(|| format!("{url} isn't read"))?;
     ensure!(!read.segments.is_empty(), "{url} lists no segments");
+    let listed = (read.segments.iter()).flat_map(|segment| {
+        std::iter::once(&segment.url).chain(segment.map.as_ref().map(|map| &map.url))
+    });
+    if let Some(beyond) = listed.into_iter().find(|listed| !reach.reaches(listed)) {
+        bail!("{url} lists {beyond}, which Plays does not reach from it");
+    }
     Ok(read)
 }
 
@@ -490,7 +520,7 @@ impl Versions {
             }
             // From the version's read, or from now for its renditions': the
             // version's that ended is read no more.
-            let half = reload_after(&list) / 2;
+            let half = list.reload_after() / 2;
             let now = self.fetching.time.now();
             let read = (self.playlists.read_at(&url)).filter(|_| !list.ended);
             (self.fetching.wait)(read.unwrap_or(now) + half);

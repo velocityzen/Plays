@@ -31,7 +31,7 @@ pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};
 pub use plane::{alpha_depth, bottom_up, depth, has_alpha, is_420, plane, plane_mut, planes_mut};
 pub use resampler::Resampler;
-pub use serving::{Reader, Serve, input_stream_serving};
+pub use serving::{Reader, Serve, Served, input_stream_serving};
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Rpu, add_dovi_metadata, add_hdr_plus,
     add_packet_side_data, coded, frame, has_coded, packet_side_data, rpu, sys,

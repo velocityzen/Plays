@@ -15,6 +15,8 @@ use ffmpeg::{Dictionary, Packet, codec, frame, media};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{Layout, Resampler};
 
+use crate::decoder::open_file;
+
 /// How long a frame of the sound, heard at once, is, in seconds.
 pub const FRAME: f64 = earshot::FRAME_SIZE as f64 / earshot::SAMPLE_RATE as f64;
 
@@ -42,8 +44,7 @@ pub struct Speech {
 /// speech, its timestamps from `start`, the time the media starts at in
 /// the file, on. Fails once `stop` is set.
 pub fn hear(path: &Path, stream: usize, start: f64, stop: &AtomicBool) -> Result<Speech> {
-    let mut input = ffmpeg_safe::input_file_with(path, || false, Dictionary::new())
-        .context("FFmpeg can't read it")?;
+    let mut input = open_file(path, Dictionary::new()).context("FFmpeg can't read it")?;
     let (index, time_base, parameters) = {
         let stream = input
             .stream(stream)
@@ -199,3 +200,7 @@ impl Ear {
 #[cfg(test)]
 #[path = "tests/speech.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/speech_samples.rs"]
+mod samples;

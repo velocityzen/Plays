@@ -1,6 +1,7 @@
 //! Opening a source and reading what is in it: the container, how long it
 //! is, and each stream's codec, size, bit depth, HDR and channels.
 
+use std::io::Read as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,19 +42,43 @@ impl Source {
     }
 }
 
-/// Open the source; network reads give up once `stop` is set
-/// (`stopping`). A file reaches only files
-/// (`ffmpeg_safe::input_file_with`), a stream waits on the network as
-/// Plays does (`ffmpeg_safe::input_stream`).
-pub(crate) fn open(source: &Source, stop: Arc<AtomicBool>) -> Result<Input, Error> {
-    let stopped = move || stopping(&stop);
-    let opened = match source {
-        Source::File(path) => {
-            ffmpeg_safe::input_file_with(path, stopped, ffmpeg::Dictionary::new())
-        }
-        Source::Stream { url, .. } => ffmpeg_safe::input_stream(url, stopped),
-    };
-    opened.map_err(|err| Error::Source(format!("can't open {}: {err}", source.location())))
+/// Whether what opens a source is to stop reading it.
+pub type Stopped = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// What opens a cast's source, each time the server reads it: FFmpeg,
+/// unless the app gives the server its own (`Server::opening`), which
+/// reads an HLS stream's playlists as Plays reads them.
+#[derive(Clone, Default)]
+pub struct Opener(Option<Arc<Open>>);
+
+/// Opens a source, reading it till it's `Stopped`, or says why it can't.
+type Open = dyn Fn(&Source, Stopped) -> Result<Input, String> + Send + Sync;
+
+impl Opener {
+    pub fn new(
+        open: impl Fn(&Source, Stopped) -> Result<Input, String> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Some(Arc::new(open)))
+    }
+
+    /// Open the source; network reads give up once `stop` is set
+    /// (`stopping`). With FFmpeg, a file reaches only files
+    /// (`ffmpeg_safe::input_file_with`), a stream waits on the network as
+    /// Plays does (`ffmpeg_safe::input_stream`).
+    pub(crate) fn open(&self, source: &Source, stop: Arc<AtomicBool>) -> Result<Input, Error> {
+        let stopped = move || stopping(&stop);
+        let opened = match (&self.0, source) {
+            (Some(open), _) => open(source, Arc::new(stopped)),
+            (None, Source::File(path)) => {
+                ffmpeg_safe::input_file_with(path, stopped, ffmpeg::Dictionary::new())
+                    .map_err(|err| err.to_string())
+            }
+            (None, Source::Stream { url, .. }) => {
+                ffmpeg_safe::input_stream(url, stopped).map_err(|err| err.to_string())
+            }
+        };
+        opened.map_err(|err| Error::Source(format!("can't open {}: {err}", source.location())))
+    }
 }
 
 /// Whether what reads with `stop` is to stop. In tests, each time it's
@@ -521,8 +546,14 @@ pub(crate) fn is_styled(id: Id) -> bool {
 }
 
 /// Whether the subtitle stream `stream` of the file at `path` is styled;
-/// not, where it can't be read.
+/// not, where it can't be read. A playlist's subtitles, HLS's WebVTT,
+/// aren't, and FFmpeg isn't let read the playlist to say so.
 pub(crate) fn is_styled_file(path: &Path, stream: usize) -> bool {
+    let mut start = [0; 7];
+    let read = std::fs::File::open(path).and_then(|mut file| file.read(&mut start));
+    if read.is_ok_and(|read| start[..read].starts_with(b"#EXTM3U")) {
+        return false;
+    }
     ffmpeg_safe::input_file(path).is_ok_and(|input| {
         input
             .stream(stream)

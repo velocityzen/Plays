@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext, Global, Task};
-use stream_server::Server;
+use stream_server::{Opener, Server};
 
 pub use certificates::Certificates;
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
@@ -185,7 +185,7 @@ impl Casting {
         let mut casting = Self {
             protocols,
             devices: Vec::new(),
-            server: Arc::new(Server::on(address)),
+            server: Arc::new(Server::on(address).opening(opener())),
             spawner: Spawner::Threads,
         };
         casting.devices = casting.found();
@@ -369,6 +369,20 @@ fn told_apart(devices: &mut [Device]) {
             device.name = format!("{} ({})", device.name, device.address.ip());
         }
     }
+}
+
+/// What opens what the stream server casts, as Plays opens what it plays:
+/// an HLS stream's playlists read by Plays, in its best version, never by
+/// FFmpeg.
+fn opener() -> Opener {
+    Opener::new(|source, stopped| {
+        let source = match source {
+            stream_server::Source::File(path) => media::source::Source::File(path.clone()),
+            stream_server::Source::Stream { url, .. } => media::source::Source::Url(url.clone()),
+        };
+        media::decoder::open_input(&source, None, move || stopped())
+            .map_err(|err| format!("{err:#}"))
+    })
 }
 
 #[cfg(test)]

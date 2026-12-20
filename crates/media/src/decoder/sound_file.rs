@@ -5,12 +5,13 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow};
+use ffmpeg_next::Dictionary;
 use parking_lot::{Condvar, Mutex};
 
 use super::audio::AudioDecoder;
 use super::decoders::FileTrack;
 use super::demux::{Demuxer, FILE_READ_AHEAD, Opened, PacketQueue, Packets, StopOnDrop};
-use super::open::spawn_demux;
+use super::open::{open_file, spawn_demux};
 use super::{AV_TIME_BASE, Seek, SeekMode, Shared, StreamInfo};
 use crate::audio::AudioSource;
 
@@ -31,7 +32,7 @@ impl SoundFile {
         serial: u64,
         shared: &Arc<Shared>,
     ) -> Result<(AudioDecoder, Self)> {
-        let input = ffmpeg_safe::input_file(&file.path).context("FFmpeg can't read it")?;
+        let input = open_file(&file.path, Dictionary::new()).context("FFmpeg can't read it")?;
         let stream = input
             .stream(file.stream)
             .ok_or_else(|| anyhow!("it has no stream {}", file.stream))?;
@@ -56,7 +57,7 @@ impl SoundFile {
         };
         sound_file.seek(time, serial, SeekMode::Exact);
         let path = file.path.clone();
-        let reopen = move || ffmpeg_safe::input_file(&path).map_err(anyhow::Error::from);
+        let reopen = move || open_file(&path, Dictionary::new());
         let name = file.path.file_name().map_or_else(
             || "sound".to_owned(),
             |name| name.to_string_lossy().into_owned(),
@@ -83,3 +84,7 @@ impl SoundFile {
 #[cfg(test)]
 #[path = "tests/sound_file.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/sound_file_samples.rs"]
+mod samples;

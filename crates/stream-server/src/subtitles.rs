@@ -31,7 +31,7 @@ use subtitles::webvtt::{self, CueBox, Sheet, matroska};
 use subtitles::{Fonts, Text};
 
 use crate::Error;
-use crate::media::{self, Source};
+use crate::media::{Opener, Source};
 use crate::segments::set_discard;
 use crate::sync;
 
@@ -172,15 +172,19 @@ impl Default for ReadState {
 const NONE_WANTED: (f64, f64) = (f64::INFINITY, f64::INFINITY);
 
 impl Reading {
-    /// Read every cue of `subtitles`, for media from `source`, till
-    /// `stop`; as a script draws them, if they're `drawn`.
+    /// Read every cue of `subtitles`, for media from `source` that
+    /// `opener` opens, till `stop`; as a script draws them, if they're
+    /// `drawn`.
     pub fn start(
         subtitles: SubtitleSource,
         source: Source,
+        opener: Opener,
         stop: Arc<AtomicBool>,
         drawn: bool,
     ) -> Arc<Self> {
-        Self::read_by(move |reading| read(&subtitles, &source, stop, drawn, Some(reading)))
+        Self::read_by(move |reading| {
+            read(&subtitles, (&source, &opener), stop, drawn, Some(reading))
+        })
     }
 
     /// The cues `read` reads, on a thread of their own: those it hands
@@ -330,14 +334,15 @@ impl Reading {
     }
 }
 
-/// Read every cue of `subtitles`, for media from `source`: as a script
+/// Read every cue of `subtitles`, for media from `source`, opened as
+/// given: as a script
 /// draws them, with the fonts its file brings, if they're `drawn`, else
 /// as a cast writes them (`cast`). Those of a track or captions are
 /// handed on to `reading`, if they're read for one, as they're read, the
 /// rest given back; a file of its own is read at once.
 pub(crate) fn read(
     subtitles: &SubtitleSource,
-    source: &Source,
+    (source, opener): (&Source, &Opener),
     stop: Arc<AtomicBool>,
     drawn: bool,
     reading: Option<&Reading>,
@@ -351,7 +356,7 @@ pub(crate) fn read(
     // file from zero, where the media starts too.
     let (mut input, offset, (index, file), encoding, class) = match subtitles {
         SubtitleSource::Track(index) => {
-            let (input, offset) = ahead(source, stop)?;
+            let (input, offset) = ahead(source, opener, stop)?;
             let file = match source {
                 Source::File(path) => Some(path.as_path()),
                 Source::Stream { .. } => None,
@@ -364,15 +369,14 @@ pub(crate) fn read(
             encoding,
             class,
         } => (
-            ffmpeg_safe::input_file(path)
-                .map_err(|err| Error::Source(format!("can't open {}: {err}", path.display())))?,
+            opener.open(&Source::File(path.clone()), Arc::clone(&stop))?,
             0.0,
             (*stream, Some(path.as_path())),
             encoding.as_deref(),
             class.as_deref(),
         ),
         SubtitleSource::Captions(video, kind) => {
-            return captions((*video, *kind), source, stop, reading);
+            return captions((*video, *kind), (source, opener), stop, reading);
         }
         SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => {
             return Err(Error::Unsupported(
@@ -516,13 +520,13 @@ fn read_webvtt(path: &Path, encoding: Option<&str>) -> Result<Vec<Cue>, Error> {
 
 /// The media, opened to read a stream of its own ahead, and where it
 /// starts in its timestamps, in seconds.
-fn ahead(source: &Source, stop: Arc<AtomicBool>) -> Result<(Input, f64), Error> {
+fn ahead(source: &Source, opener: &Opener, stop: Arc<AtomicBool>) -> Result<(Input, f64), Error> {
     if source.is_live() {
         return Err(Error::Unsupported(
             "a live stream's subtitle track can't be read ahead".into(),
         ));
     }
-    let input = media::open(source, stop)?;
+    let input = opener.open(source, stop)?;
     // SAFETY: the context is open while `input` is.
     let start = unsafe { (*input.as_ptr()).start_time };
     let start = if start == ffmpeg::ffi::AV_NOPTS_VALUE {
@@ -539,11 +543,11 @@ fn ahead(source: &Source, stop: Arc<AtomicBool>) -> Result<(Input, f64), Error> 
 /// `subtitles` crate, as the player decodes them.
 fn captions(
     (video, kind): (usize, Kind),
-    source: &Source,
+    (source, opener): (&Source, &Opener),
     stop: Arc<AtomicBool>,
     reading: Option<&Reading>,
 ) -> Result<Vec<Cue>, Error> {
-    let (mut input, offset) = ahead(source, stop)?;
+    let (mut input, offset) = ahead(source, opener, stop)?;
     let (parameters, time_base, shape) = {
         let stream = input
             .stream(video)

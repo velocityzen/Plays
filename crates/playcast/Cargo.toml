@@ -37,6 +37,8 @@ futures = "0.3"
 gpui = { workspace = true }
 # HDR and Dolby Vision fitted to SDR, as Plays fits them.
 hdr = { workspace = true }
+# HLS playlists, read as Plays reads them.
+hls = { path = "../hls" }
 # A picture's frame, as gpui draws it.
 image = { workspace = true }
 # This computer's addresses, which it shows.

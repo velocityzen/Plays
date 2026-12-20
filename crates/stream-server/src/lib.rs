@@ -68,7 +68,7 @@ mod samples;
 
 pub use adjust::Adjustments;
 pub use error::Error;
-pub use media::{AudioInfo, MediaInfo, Source, StreamInfo, StreamKind, VideoInfo};
+pub use media::{AudioInfo, MediaInfo, Opener, Source, Stopped, StreamInfo, StreamKind, VideoInfo};
 #[cfg(target_os = "macos")]
 pub use metal_textures::Textures;
 pub use plan::{AudioPlan, Delivery, Pick, Plan, VideoPlan};

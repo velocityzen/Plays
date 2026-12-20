@@ -1,8 +1,10 @@
 use hegel::TestCase;
 use hegel::generators as gs;
+use hls::Segment;
 use url::Url;
 
 use super::*;
+use hls::MediaPlaylist;
 
 /// A segment a playlist might list: its file, its byte range if it has
 /// one, its length in tenths of a second, whether a discontinuity comes
@@ -46,13 +48,26 @@ fn written(sequence: u16, segments: &[Listed]) -> String {
     text + "#EXT-X-ENDLIST\n"
 }
 
-/// What FFmpeg is to read of a segment: its address, bytes, length and key.
-fn read(segment: &Segment) -> (&str, Option<(u64, u64)>, f64, Option<&String>) {
+/// What FFmpeg is to read of a segment: its address, number, bytes,
+/// length, key and map.
+type Read<'a> = (
+    &'a str,
+    u64,
+    Option<(u64, u64)>,
+    f64,
+    Option<String>,
+    Option<String>,
+);
+
+/// What FFmpeg is to read of `segment`.
+fn read(segment: &Segment) -> Read<'_> {
     (
         segment.url.as_str(),
+        segment.sequence,
         segment.range,
         segment.duration,
-        segment.key.as_ref(),
+        segment.key.as_ref().map(hls::Key::tag),
+        segment.map.as_ref().map(hls::Map::tag),
     )
 }
 
@@ -64,21 +79,21 @@ fn cut_a_playlist_lists_its_segments_from_there_as_they_were(tc: TestCase) {
     let segments = tc.draw(gs::vecs(listed()).min_size(1).max_size(12));
     let sequence = tc.draw(gs::integers::<u16>());
     let base = Url::parse("http://example.com/a/list.m3u8").unwrap();
-    let list = MediaPlaylist::parse(&written(sequence, &segments), &base).unwrap();
+    let list = MediaPlaylist::parse(&written(sequence, &segments), &base, None).unwrap();
     assert_eq!(list.segments.len(), segments.len());
     let first = tc.draw(gs::integers::<usize>().max_value(segments.len() - 1));
-    let cut = MediaPlaylist::parse(&list.cut(first), &base).unwrap();
+    let cut = MediaPlaylist::parse(&cut(&list, first), &base, None).unwrap();
 
     let was: Vec<_> = list.segments[first..].iter().map(read).collect();
     let is: Vec<_> = cut.segments.iter().map(read).collect();
     assert_eq!(is, was);
     assert!(cut.ended);
     assert_eq!(cut.sequence, list.sequence + first as u64);
-    let counted =
-        |list: &MediaPlaylist, at: usize| list.discontinuity + list.segments[at].discontinuities;
+    let counted = |list: &MediaPlaylist, at: usize| {
+        list.discontinuity_sequence + list.segments[at].discontinuities
+    };
     for at in 0..cut.segments.len() {
         assert_eq!(counted(&cut, at), counted(&list, first + at));
-        assert_eq!(cut.segments[at].map, list.segments[first + at].map);
     }
 }
 
@@ -107,11 +122,11 @@ fn any_text_reads_as_a_playlist_that_cuts_or_as_nothing(tc: TestCase) {
         text.push('\n');
     }
     let base = Url::parse("http://example.com/list.m3u8").unwrap();
-    let Some(list) = MediaPlaylist::parse(&text, &base) else {
+    let Ok(list) = MediaPlaylist::parse(&text, &base, None) else {
         return;
     };
     for first in 0..list.segments.len() {
-        let cut = MediaPlaylist::parse(&list.cut(first), &base).unwrap();
+        let cut = MediaPlaylist::parse(&cut(&list, first), &base, None).unwrap();
         assert_eq!(cut.segments.len(), list.segments.len() - first);
     }
 }

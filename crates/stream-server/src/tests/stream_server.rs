@@ -84,6 +84,30 @@ pub(super) fn hls(segments: Segments) -> Profile {
     }
 }
 
+/// Each source an opener opened, and whether it was to stop at once.
+pub(super) type Noted = Arc<std::sync::Mutex<Vec<(String, bool)>>>;
+
+/// An opener that notes each source it opens, and whether it was to stop
+/// reading it at once, then opens it with FFmpeg; or refuses all with
+/// `refusal`.
+pub(super) fn noting(refusal: Option<&'static str>) -> (crate::Opener, Noted) {
+    let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = Arc::clone(&opened);
+    let opener = crate::Opener::new(move |source: &Source, stopped: crate::Stopped| {
+        network::lock(&noted).push((source.location(), stopped()));
+        if let Some(refusal) = refusal {
+            return Err(refusal.to_owned());
+        }
+        let Source::File(path) = source else {
+            return Err("no stream here".to_owned());
+        };
+        let options = ffmpeg_next::Dictionary::new();
+        ffmpeg_safe::input_file_with(path, move || stopped(), options)
+            .map_err(|err| err.to_string())
+    });
+    (opener, opened)
+}
+
 pub(super) struct Reply {
     pub(super) status: u16,
     pub(super) headers: Vec<(String, String)>,
@@ -858,7 +882,9 @@ fn reads_colors_ffmpeg_has_no_names_for_as_unknown() {
     use ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
 
     let source = Source::File(fixture("clip-odd-colors.mkv"));
-    let input = crate::media::open(&source, Arc::default()).expect("the fixture opens");
+    let input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .expect("the fixture opens");
     let stream = input.streams().best(Type::Video).expect("a picture");
     let colors = Colors::of(&stream.parameters());
     assert_eq!(

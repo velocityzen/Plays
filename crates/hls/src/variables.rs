@@ -1,0 +1,94 @@
+//! Variables a playlist defines with `EXT-X-DEFINE` (RFC 8216bis,
+//! 4.4.2.3), and their references, `{$name}`, replaced in the lines after.
+
+use std::borrow::Cow;
+
+use url::Url;
+
+use crate::{Attributes, Error};
+
+/// The variables a playlist defines, in the order it defines them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Variables(Vec<(String, String)>);
+
+impl Variables {
+    /// The value of the variable `name`.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        (self.0.iter())
+            .find(|(defined, _)| defined == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Define the variable that `list`, an `EXT-X-DEFINE` tag's attributes,
+    /// names: as its `VALUE`, as `imported` has it (`IMPORT`, of a media
+    /// playlist from its master's), or as the query parameter of its name
+    /// in `url`, where the playlist came from (`QUERYPARAM`).
+    pub(crate) fn define(
+        &mut self,
+        list: &str,
+        url: &Url,
+        imported: Option<&Variables>,
+    ) -> Result<(), Error> {
+        let attributes = Attributes::parse(list);
+        let bad = || Error::BadDefine(list.to_owned());
+        let undefined = |name: &str| Error::Undefined(name.to_owned());
+        let (name, value) = if let Some(name) = attributes.get("NAME") {
+            (name, attributes.get("VALUE").ok_or_else(bad)?.to_owned())
+        } else if let Some(name) = attributes.get("IMPORT") {
+            let value = imported.and_then(|imported| imported.get(name));
+            (name, value.ok_or_else(|| undefined(name))?.to_owned())
+        } else if let Some(name) = attributes.get("QUERYPARAM") {
+            let mut pairs = url.query_pairs();
+            let value = pairs.find(|(key, _)| key == name).map(|(_, value)| value);
+            (name, value.ok_or_else(|| undefined(name))?.into_owned())
+        } else {
+            return Err(bad());
+        };
+        if !is_name(name) || self.get(name).is_some() {
+            return Err(bad());
+        }
+        self.0.push((name.to_owned(), value));
+        Ok(())
+    }
+
+    /// `line` with each reference to a variable, `{$name}`, replaced by its
+    /// value: an error if one is not defined.
+    pub(crate) fn replace<'a>(&self, line: &'a str) -> Result<Cow<'a, str>, Error> {
+        if !line.contains("{$") {
+            return Ok(Cow::Borrowed(line));
+        }
+        let mut replaced = String::with_capacity(line.len());
+        let mut rest = line;
+        while let Some(at) = rest.find("{$") {
+            replaced.push_str(&rest[..at]);
+            let after = &rest[at + 2..];
+            let name = after.find('}').map(|close| &after[..close]);
+            match name.filter(|name| is_name(name)) {
+                Some(name) => {
+                    replaced.push_str(
+                        self.get(name)
+                            .ok_or_else(|| Error::Undefined(name.to_owned()))?,
+                    );
+                    rest = &after[name.len() + 1..];
+                }
+                // Not a reference: kept as written.
+                None => {
+                    replaced.push_str("{$");
+                    rest = after;
+                }
+            }
+        }
+        replaced.push_str(rest);
+        Ok(Cow::Owned(replaced))
+    }
+}
+
+/// Whether `name` is a variable's name: letters, digits, `-` and `_`.
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && (name.bytes()).all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+#[cfg(test)]
+#[path = "tests/variables.rs"]
+mod tests;

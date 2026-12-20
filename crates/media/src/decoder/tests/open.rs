@@ -77,7 +77,9 @@ fn a_playlist_on_disk_reaches_no_network() {
         format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{segment}\n#EXT-X-ENDLIST\n"),
     )
     .unwrap();
-    assert!(open_input(&Source::File(list), None, || false).is_err());
+    let refused = open_input(&Source::File(list), None, || false).map(|_| ());
+    let why = format!("{:#}", refused.unwrap_err());
+    assert!(why.contains("which Plays does not reach from it"), "{why}");
     assert_eq!(connected.load(Ordering::SeqCst), 0);
 }
 

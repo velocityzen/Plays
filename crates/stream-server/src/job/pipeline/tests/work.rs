@@ -14,7 +14,9 @@ use crate::media::Source;
 fn encodes_video_at_its_plausible_frame_rate() {
     crate::init();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4");
-    let mut input = crate::media::open(&Source::File(path), Arc::default()).unwrap();
+    let mut input = crate::media::Opener::default()
+        .open(&Source::File(path), Arc::default())
+        .unwrap();
     let index = input
         .streams()
         .best(ffmpeg::media::Type::Video)
@@ -49,7 +51,9 @@ fn bitmaps_drawn_in_go_as_the_medias_style_has_them() {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip-dvdsub.mkv");
     let source = Source::File(path.clone());
-    let input = crate::media::open(&source, Arc::default()).unwrap();
+    let input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .unwrap();
     let index = input
         .streams()
         .best(ffmpeg::media::Type::Subtitle)

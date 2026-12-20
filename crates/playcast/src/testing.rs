@@ -239,7 +239,7 @@ pub struct Cast {
     client: crate::fetch::Client,
     /// Its master playlist.
     pub url: Url,
-    pub master: crate::hls::Master,
+    pub master: crate::loader::Master,
 }
 
 impl Cast {
@@ -265,7 +265,7 @@ impl Cast {
         let url = Url::parse(&cast.url()).expect("a URL");
         let client = crate::fetch::Client::default();
         let text = String::from_utf8(get(&client, &url)).expect("a playlist");
-        let master = crate::hls::master(&text, &url).expect("a master playlist");
+        let master = crate::loader::Master::read(&text, &url).expect("a master playlist");
         Self {
             _server: server,
             client,
@@ -275,10 +275,10 @@ impl Cast {
     }
 
     /// The media playlist of `version`, lightest first.
-    pub fn media(&self, version: usize) -> crate::hls::Media {
+    pub fn media(&self, version: usize) -> hls::MediaPlaylist {
         let url = &self.master.versions[version].url;
         let text = String::from_utf8(get(&self.client, url)).expect("a playlist");
-        crate::hls::media(&text, url).expect("a media playlist")
+        crate::loader::read_media(&text, url, &self.master.variables).expect("a media playlist")
     }
 
     /// Segments `which` of `version`, as the loader keeps them.
@@ -288,10 +288,7 @@ impl Cast {
         which: std::ops::Range<usize>,
     ) -> Vec<crate::buffer::Segment> {
         let media = self.media(version);
-        let init = media
-            .init
-            .as_ref()
-            .map(|init| Arc::new(get(&self.client, init)));
+        let init = crate::loader::init_of(&media).map(|init| Arc::new(get(&self.client, init)));
         let mut start = 0.0;
         let mut segments = Vec::new();
         for (index, segment) in media.segments.iter().enumerate() {
@@ -313,11 +310,13 @@ impl Cast {
 
     /// The cues' WebVTT of its subtitles, each as it's fetched.
     pub fn cues(&self) -> Vec<String> {
-        let Some(subtitles) = self.master.subtitles.first() else {
+        let Some(subtitles) = &self.master.subtitles else {
             return Vec::new();
         };
-        let text = String::from_utf8(get(&self.client, &subtitles.url)).expect("a playlist");
-        let media = crate::hls::media(&text, &subtitles.url).expect("a media playlist");
+        let text = String::from_utf8(get(&self.client, subtitles)).expect("a playlist");
+        let variables = &self.master.variables;
+        let media =
+            crate::loader::read_media(&text, subtitles, variables).expect("a media playlist");
         media
             .segments
             .iter()

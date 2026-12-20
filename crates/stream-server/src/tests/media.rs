@@ -26,7 +26,7 @@ fn reads_a_track_named_in_another_encoding() {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/western-tags.mkv");
     let source = Source::File(path);
-    let input = open(&source, Arc::default()).unwrap();
+    let input = Opener::default().open(&source, Arc::default()).unwrap();
     let info = MediaInfo::read(&input, &source.location());
     let titles: Vec<_> = info
         .streams
@@ -49,7 +49,9 @@ fn reads_dolby_visions_base_layer_as_hdr10_or_hlg() {
     crate::init();
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip-odd-colors.mkv");
-    let mut input = open(&Source::File(path), Arc::default()).unwrap();
+    let mut input = Opener::default()
+        .open(&Source::File(path), Arc::default())
+        .unwrap();
     let index = input.streams().best(Type::Video).unwrap().index();
     // With `Some((size, profile, compatibility))`, a Dolby Vision
     // configuration that long, saying those where it's long enough.
@@ -154,7 +156,7 @@ fn reads_how_its_file_asks_a_video_shown() {
     crate::init();
     let read = |name: &str| {
         let source = Source::File(fixture(name));
-        let input = open(&source, Arc::default()).unwrap();
+        let input = Opener::default().open(&source, Arc::default()).unwrap();
         let info = MediaInfo::read(&input, &source.location());
         let video = info.video(info.first(Track::Video).unwrap()).unwrap();
         (video.own, video.container_aspect)
@@ -184,7 +186,9 @@ fn reads_how_its_file_asks_a_video_shown() {
 #[test]
 fn reads_no_shape_from_too_little() {
     crate::init();
-    let mut input = open(&Source::File(fixture("clip.mp4")), Arc::default()).unwrap();
+    let mut input = Opener::default()
+        .open(&Source::File(fixture("clip.mp4")), Arc::default())
+        .unwrap();
     let index = input.streams().best(Type::Video).unwrap().index();
     let mut read = |height, container: (i32, i32), coded: (i32, i32)| {
         let ratio = |(num, den)| ffi::AVRational { num, den };
@@ -217,7 +221,9 @@ fn reads_no_shape_from_too_little() {
 /// Opened `name`, in `tests/fixtures`, and its video's index.
 pub(super) fn opened(name: &str) -> (Input, usize) {
     crate::init();
-    let input = open(&Source::File(fixture(name)), Arc::default()).unwrap();
+    let input = Opener::default()
+        .open(&Source::File(fixture(name)), Arc::default())
+        .unwrap();
     let index = input.streams().best(Type::Video).unwrap().index();
     (input, index)
 }
@@ -398,7 +404,9 @@ fn reads_subtitles_ffmpeg_cant_decode_as_text() {
     for (name, bytes) in files {
         let path = folder.join(name);
         fs::write(&path, bytes).unwrap();
-        let input = open(&Source::File(path), Arc::default()).unwrap();
+        let input = Opener::default()
+            .open(&Source::File(path), Arc::default())
+            .unwrap();
         let info = MediaInfo::read(&input, name);
         let kind = info.stream(0).map(|stream| &stream.kind);
         assert!(
@@ -447,7 +455,9 @@ fn reads_ass_and_ssa_as_styled() {
     for (name, text, styled) in files {
         let path = folder.join(name);
         fs::write(&path, text).unwrap();
-        let input = open(&Source::File(path.clone()), Arc::default()).unwrap();
+        let input = Opener::default()
+            .open(&Source::File(path.clone()), Arc::default())
+            .unwrap();
         let kind = MediaInfo::read(&input, name)
             .stream(0)
             .map(|stream| stream.kind.clone());
@@ -511,7 +521,7 @@ fn a_playlist_on_disk_reaches_no_network() {
         format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{segment}\n#EXT-X-ENDLIST\n"),
     )
     .unwrap();
-    let opened = open(&Source::File(list), Arc::default());
+    let opened = Opener::default().open(&Source::File(list), Arc::default());
     fs::remove_dir_all(&folder).ok();
     assert!(opened.is_err());
     assert_eq!(connected.load(Ordering::SeqCst), 0);
@@ -533,7 +543,7 @@ fn a_read_told_to_stop_is_counted_for_its_flag() {
     let (host, source) = hung();
     let stop = Arc::new(AtomicBool::new(false));
     thread::scope(|scope| {
-        let opening = scope.spawn(|| open(&source, Arc::clone(&stop)));
+        let opening = scope.spawn(|| Opener::default().open(&source, Arc::clone(&stop)));
         let (mut held, _) = host.accept().unwrap();
         let mut asked = Vec::new();
         while !asked.ends_with(b"\r\n\r\n") {
@@ -562,7 +572,9 @@ fn reads_not_told_to_stop_are_not_counted() {
     crate::init();
     let unset = Arc::new(AtomicBool::new(false));
     let set = Arc::new(AtomicBool::new(true));
-    let mut input = open(&Source::File(fixture("clip.mp4")), Arc::clone(&unset)).unwrap();
+    let mut input = Opener::default()
+        .open(&Source::File(fixture("clip.mp4")), Arc::clone(&unset))
+        .unwrap();
     assert!(input.packets().count() > 0);
     assert!(!stopping(&unset));
     assert!(stopping(&set));

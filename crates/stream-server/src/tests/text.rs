@@ -158,7 +158,13 @@ fn drawn(path: PathBuf, typesetter: Arc<dyn Typesetter>) -> DrawnText {
         class: None,
     };
     let media = Source::File(fixture("clip.mp4"));
-    let reading = Reading::start(subtitles, media, Arc::new(AtomicBool::new(false)), true);
+    let reading = Reading::start(
+        subtitles,
+        media,
+        Default::default(),
+        Arc::new(AtomicBool::new(false)),
+        true,
+    );
     drawn_from(reading, typesetter)
 }
 
@@ -471,7 +477,7 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
             held.recv().unwrap();
             crate::subtitles::read(
                 &subtitles,
-                &media,
+                (&media, &Default::default()),
                 Arc::new(AtomicBool::new(false)),
                 true,
                 None,

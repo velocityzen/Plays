@@ -19,11 +19,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use abr::{Abr, Throughput};
+use hls::MediaPlaylist as Media;
 use url::Url;
 
 use crate::buffer::{self, Buffer};
 use crate::fetch::{self, Body, Client, Error, Fetched};
-use crate::hls::{self, Media, Version};
 use crate::speed::{Limit, Set};
 
 /// How far ahead of where it plays it fetches, in seconds.
@@ -252,6 +252,8 @@ enum Source {
 
 struct Hls {
     versions: Vec<Version>,
+    /// What its master playlist defines, for its media playlists to import.
+    variables: hls::Variables,
     /// The version fetched now.
     version: usize,
     /// Each version's playlist, once read.
@@ -318,7 +320,7 @@ impl Hls {
             (Some(latest), Some(first)) => {
                 let last = latest.media.segments.last().map_or(0, |last| last.sequence);
                 let missed = first.sequence.saturating_sub(last + 1);
-                latest.end() + missed as f64 * media.target
+                latest.end() + missed as f64 * target(media)
             }
             _ => 0.0,
         }
@@ -726,7 +728,7 @@ impl Loader {
                     }
                     // A playlist that grows is read again a target on.
                     let again =
-                        playlist.read + Duration::from_secs_f64(playlist.media.target.max(1.0));
+                        playlist.read + Duration::from_secs_f64(target(&playlist.media).max(1.0));
                     if again > now {
                         return Err(Some(again));
                     }
@@ -761,7 +763,7 @@ impl Loader {
                 let Some(playlist) = &hls.playlists[version] else {
                     return Ok(Goal::Playlist(version));
                 };
-                if playlist.media.init.is_some() && !hls.inits.contains_key(&version) {
+                if init_of(&playlist.media).is_some() && !hls.inits.contains_key(&version) {
                     return Ok(Goal::Init(version));
                 }
                 Ok(Goal::Segment { version, sequence })
@@ -827,7 +829,7 @@ impl Loader {
         Some(match goal {
             Goal::First | Goal::Range { .. } => (self.url.clone(), None),
             Goal::Playlist(version) => (hls?.versions[version].url.clone(), Some(version)),
-            Goal::Init(version) => (media(version)?.init.clone()?, Some(version)),
+            Goal::Init(version) => (init_of(media(version)?)?.clone(), Some(version)),
             Goal::Segment { version, sequence } => {
                 let segment = media(version)?
                     .segments
@@ -1147,10 +1149,9 @@ impl Loader {
     fn read_first(&mut self, now: Instant, url: &Url, kept: &[u8]) -> Result<(), Error> {
         let text = String::from_utf8_lossy(kept);
         if hls::is_master(&text) {
-            let master =
-                hls::master(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
-            let subtitles = master.subtitles.first().map(|subtitles| Subtitles {
-                url: subtitles.url.clone(),
+            let master = Master::read(&text, url)?;
+            let subtitles = master.subtitles.map(|url| Subtitles {
+                url,
                 playlist: None,
                 fetched: BTreeSet::new(),
             });
@@ -1163,6 +1164,7 @@ impl Loader {
             let abr = Abr::new(&bandwidths);
             self.source = Source::Hls(Box::new(Hls {
                 versions: master.versions,
+                variables: master.variables,
                 version: abr.as_ref().map_or(0, Abr::version),
                 abr,
                 playlists: std::iter::repeat_with(|| None).take(count).collect(),
@@ -1172,8 +1174,9 @@ impl Loader {
             }));
             return Ok(());
         }
-        let media = hls::media(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
+        let media = read_media(&text, url, &hls::Variables::default())?;
         self.source = Source::Hls(Box::new(Hls {
+            variables: hls::Variables::default(),
             versions: vec![Version {
                 url: url.clone(),
                 bandwidth: 0,
@@ -1205,8 +1208,8 @@ impl Loader {
         kept: &[u8],
     ) -> Result<(), Error> {
         let text = String::from_utf8_lossy(kept);
-        let media = hls::media(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
         if let Source::Hls(hls) = &mut self.source {
+            let media = read_media(&text, url, &hls.variables)?;
             let offset = hls.offset_of(&media);
             hls.playlists[version] = Some(Playlist {
                 media,
@@ -1234,10 +1237,10 @@ impl Loader {
 
     fn read_subtitles(&mut self, url: &Url, kept: &[u8]) -> Result<(), Error> {
         let text = String::from_utf8_lossy(kept);
-        let media = hls::media(&text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
         if let Source::Hls(hls) = &mut self.source
             && let Some(subtitles) = &mut hls.subtitles
         {
+            let media = read_media(&text, url, &hls.variables)?;
             subtitles.playlist = Some(media);
         }
         Ok(())
@@ -1312,11 +1315,98 @@ fn range_bytes(rate: f64) -> u64 {
     ((rate * RANGE_SECONDS) as u64).clamp(RANGE_BYTES.0, RANGE_BYTES.1)
 }
 
-/// Where segment `index` of `media` starts, in seconds.
+/// Where segment `index` of `media` starts, in seconds: where it ends,
+/// past its last.
 fn start_of(media: &Media, index: usize) -> f64 {
-    media.segments[..index]
-        .iter()
-        .fold(0.0, |start, segment| start + segment.duration)
+    (media.segments.get(index)).map_or_else(|| media.duration(), |segment| segment.start)
+}
+
+/// The longest `media` says a segment is, in seconds: how often to read it
+/// again while it grows.
+fn target(media: &Media) -> f64 {
+    media.target_duration.unwrap_or(0.0)
+}
+
+/// The init segment fMP4 segments of `media` start with: its first
+/// segment's map.
+pub(crate) fn init_of(media: &Media) -> Option<&Url> {
+    let first = media.segments.first()?;
+    first.map.as_ref().map(|map| &map.url)
+}
+
+/// A version of the stream, as its master playlist says it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Version {
+    /// Its media playlist.
+    pub url: Url,
+    /// Its peak bits per second.
+    pub bandwidth: u64,
+    pub codecs: Option<String>,
+    pub resolution: Option<(u32, u32)>,
+    pub frame_rate: Option<f64>,
+    /// `SDR`, `PQ` or `HLG`.
+    pub range: Option<String>,
+}
+
+impl Version {
+    /// `variant`, as it says itself.
+    fn of(variant: &hls::Variant) -> Self {
+        Self {
+            url: variant.url.clone(),
+            bandwidth: variant.bandwidth().unwrap_or(0),
+            codecs: variant.attributes.get("CODECS").map(str::to_owned),
+            resolution: variant.resolution(),
+            frame_rate: variant.frame_rate(),
+            range: variant.video_range().map(str::to_owned),
+        }
+    }
+}
+
+/// A master playlist, as a device plays it.
+pub(crate) struct Master {
+    /// Lightest first.
+    pub versions: Vec<Version>,
+    /// The first subtitles it offers.
+    pub subtitles: Option<Url>,
+    /// What it defines, for its media playlists to import.
+    pub variables: hls::Variables,
+}
+
+impl Master {
+    /// The master playlist `text`, read from `url`: each version says its
+    /// bandwidth, as a device picks one by it.
+    pub(crate) fn read(text: &str, url: &Url) -> Result<Self, Error> {
+        let master =
+            hls::Master::parse(text, url).map_err(|err| Error::Unreadable(err.to_string()))?;
+        if let Some(unsaid) = master
+            .variants
+            .iter()
+            .find(|variant| variant.bandwidth().is_none())
+        {
+            let said = format!("{} says no bandwidth", unsaid.url);
+            return Err(Error::Unreadable(said));
+        }
+        let mut versions: Vec<Version> = master.variants.iter().map(Version::of).collect();
+        versions.sort_by_key(|version| version.bandwidth);
+        let subtitles = (master.renditions.iter())
+            .filter(|rendition| rendition.kind() == Some("SUBTITLES"))
+            .find_map(|rendition| rendition.url.clone());
+        Ok(Self {
+            versions,
+            subtitles,
+            variables: master.variables,
+        })
+    }
+}
+
+/// The media playlist `text`, read from `url`, importing what `variables`
+/// define.
+pub(crate) fn read_media(
+    text: &str,
+    url: &Url,
+    variables: &hls::Variables,
+) -> Result<Media, Error> {
+    Media::parse(text, url, Some(variables)).map_err(|err| Error::Unreadable(err.to_string()))
 }
 
 /// The number of the segment of `media` that's playing at `at`: the last

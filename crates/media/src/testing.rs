@@ -63,6 +63,28 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
+/// Part `part` of Apple's HLS stream in `ignore/hls/apple-bipbop-fmp4`
+/// (`a1`, 30 s of its sound, or `s1/en`, its English subtitles), copied
+/// to the test's folder, with its playlist written again as
+/// `defined.m3u8`: its files' names are given by a variable, for `file`
+/// in them. FFmpeg's reader can't follow it, and Plays' can. None, said
+/// so, where the stream isn't there.
+pub fn defined_hls(test: &str, part: &str, file: &str) -> Option<PathBuf> {
+    let playlist = ignored(&format!("hls/apple-bipbop-fmp4/{part}/prog_index.m3u8"))?;
+    let folder = test_folder(test);
+    std::fs::create_dir_all(&folder).unwrap();
+    for entry in std::fs::read_dir(playlist.parent()?).unwrap() {
+        let from = entry.unwrap().path();
+        std::fs::copy(&from, folder.join(from.file_name()?)).unwrap();
+    }
+    let text = std::fs::read_to_string(&playlist).unwrap();
+    let named = text.replace(file, "{$file}");
+    let define = format!("#EXTM3U\n#EXT-X-DEFINE:NAME=\"file\",VALUE=\"{file}\"\n");
+    let defined = folder.join("defined.m3u8");
+    std::fs::write(&defined, named.replacen("#EXTM3U\n", &define, 1)).unwrap();
+    Some(defined)
+}
+
 /// Four seconds of video, English sound, and English PGS, not the
 /// default: a box from 1 to 2, then a forced one from 3 to 4.
 pub fn forced_media() -> PathBuf {

@@ -128,6 +128,55 @@ fn closed_at_once(mut open: TcpStream) -> bool {
     )
 }
 
+/// A server given an opener opens each cast's source with it, FFmpeg
+/// never: to plan the cast, and again as a job makes its segments.
+#[test]
+fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
+    let (opener, opened) = crate::tests::noting(None);
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(opener);
+    let clip = crate::tests::fixture("clip.mp4");
+    let profile = crate::tests::hls(Segments::Fmp4);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let cast = server
+        .add(CastRequest::new(Source::File(clip.clone()), profile), here)
+        .unwrap();
+    let clip = clip.display().to_string();
+    assert_eq!(*lock(&opened), [(clip.clone(), false)], "to plan it");
+    let (video, _) = crate::tests::fetch(&cast.url(), Segments::Fmp4, 0);
+    assert!(!video.times.is_empty());
+    let opened = lock(&opened).clone();
+    assert!(opened.len() > 1, "as its segment is made: {opened:?}");
+    assert!(
+        opened.iter().all(|read| *read == (clip.clone(), false)),
+        "{opened:?}"
+    );
+    server.remove(&cast);
+}
+
+/// What an opener says of a source it can't open is what the cast says,
+/// and a cast called off has it told to stop at once.
+#[test]
+fn a_source_its_opener_cannot_open_is_not_cast() {
+    let (opener, opened) = crate::tests::noting(Some("refused"));
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(opener);
+    let clip = crate::tests::fixture("clip.mp4");
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let request = || CastRequest::new(Source::File(clip.clone()), Profile::default());
+    let refused = server.add(request(), here).map(|cast| cast.url());
+    let said = format!("can't open {}: refused", clip.display());
+    assert!(
+        matches!(&refused, Err(Error::Source(why)) if *why == said),
+        "{refused:?}"
+    );
+    assert_eq!(port_of(&server), None, "nothing to serve");
+
+    let called_off = Arc::new(AtomicBool::new(true));
+    let refused = server.add_unless(request(), here, &called_off);
+    assert!(refused.is_err());
+    let told: Vec<bool> = lock(&opened).iter().map(|(_, stop)| *stop).collect();
+    assert_eq!(told, [false, true]);
+}
+
 /// The server listens from the first cast with a URL of it, on one port,
 /// until the last is gone, and again for the next.
 #[test]
@@ -562,7 +611,7 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
         assert!(asked.starts_with("GET /recording.ts "), "{asked}");
         assert!(!adding.is_finished(), "waits on the host");
         cancel.store(true, Ordering::Relaxed);
-        media::told::until(&cancel);
+        crate::media::told::until(&cancel);
         assert!(adding.join().unwrap().is_err());
     });
     assert!(server.casts().is_empty());
@@ -579,6 +628,7 @@ fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
     let media = &state.media;
     Arc::new(Media {
         source: media.source.clone(),
+        opener: Default::default(),
         info: media.info.clone(),
         plan: media.plan.clone(),
         kind,
@@ -873,6 +923,7 @@ fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
     });
     let media = Arc::new(Media {
         source: state.media.source.clone(),
+        opener: Default::default(),
         info: state.media.info.clone(),
         plan: state.media.plan.clone(),
         kind: state.media.kind,
@@ -1095,6 +1146,7 @@ fn versions_of(
     let media = in_segments(&cast.state, kind);
     let media = Arc::new(Media {
         source: media.source.clone(),
+        opener: Default::default(),
         info: media.info.clone(),
         plan: Plan {
             delivery: Delivery::Hls(kind),

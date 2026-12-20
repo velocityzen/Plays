@@ -16,7 +16,6 @@ use ffmpeg::media;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::DolbyVision;
 use parking_lot::{Condvar, Mutex};
-use url::Url;
 
 use super::audio::AudioDecoder;
 use super::captions::VideoCaptions;
@@ -25,9 +24,10 @@ use super::demux::{
     Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
 };
 use super::hooks::Hooks as _;
+use super::ladder::{self, Ladder};
 use super::versions::{Switching, Versions};
 use super::video::VideoDecoder;
-use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, hls, timeshift};
+use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, timeshift};
 use crate::added::{Added, AddedKind};
 use crate::chapters::Chapter;
 use crate::clock::Time;
@@ -46,77 +46,102 @@ const SUBTITLE_FILES_WAIT: Duration = Duration::from_millis(50);
 const PICK_WAIT: Duration = Duration::from_secs(5);
 
 /// Open the file or stream; network reads give up once `stop` says so. An
-/// HLS master playlist is cut down to the variant that plays within
-/// `max_short_side` (`hls`), or played whole if that won't open.
-pub(crate) fn open_input(
+/// HLS stream (`ladder`) opens in its variant to play within
+/// `max_short_side`, or else in the next that opens, the lightest last, as
+/// Plays serves it, and stays in it. The stream server opens what Plays
+/// casts with it too.
+pub fn open_input(
     source: &Source,
     max_short_side: Option<u32>,
-    stop: impl Fn() -> bool + Clone + Send + 'static,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<ffmpeg::format::context::Input> {
-    let master = hls::master(source, stop.clone())?;
-    open_variant(source, master.as_ref(), max_short_side, stop)
+    opened(source, max_short_side, stop, ffmpeg::Dictionary::new())
 }
 
-/// Open the file or stream to play, as `open_input` does. An HLS master
-/// playlist listing variants to switch between as it plays opens in the
-/// one to start at, with what switches it (`versions`); network reads give
-/// up as `shared` says. It plays the one variant if that won't open.
+/// Open the file at `path` whole, as `open_input` does: an HLS playlist
+/// read by Plays, any other file by FFmpeg with `options`.
+pub(crate) fn open_file(
+    path: &Path,
+    options: ffmpeg::Dictionary<'static>,
+) -> Result<ffmpeg::format::context::Input> {
+    opened(&Source::File(path.to_owned()), None, || false, options)
+}
+
+/// `open_input`'s, opening what isn't HLS with `options`.
+fn opened(
+    source: &Source,
+    max_short_side: Option<u32>,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
+    options: ffmpeg::Dictionary<'static>,
+) -> Result<ffmpeg::format::context::Input> {
+    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
+        return open(source.location(), source, stop, options);
+    };
+    let ladders = ladder::ladders(&master, reach, max_short_side, false);
+    let opens = |ladder| Switching::open_alone(source, ladder, stop.clone());
+    let (input, _) = open_ladders(source, ladders, &stop, opens)?;
+    Ok(input)
+}
+
+/// Open the file or stream to play, as `open_input` does: an HLS stream
+/// with what switches it between its versions as it plays (`versions`),
+/// its network reads giving up as `shared` says.
 pub(super) fn open_playing(
     source: &Source,
     max_short_side: Option<u32>,
     shared: &Arc<Shared>,
-    stop: impl Fn() -> bool + Clone + Send + 'static,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<(ffmpeg::format::context::Input, Option<Switching>)> {
-    let master = hls::master(source, stop.clone())?;
-    let ladder = master
-        .as_ref()
-        .and_then(|(text, base)| hls::versions(text, base, max_short_side));
-    if let Some(ladder) = ladder {
-        match Switching::open(source, ladder, shared) {
-            Ok((input, switching)) => return Ok((input, Some(switching))),
-            Err(err) if stop() => return Err(err),
-            Err(err) => {
-                log::warn!("{source}: playing one variant, as switching won't open: {err:#}");
-            }
-        }
-    }
-    let input = open_variant(source, master.as_ref(), max_short_side, stop)?;
-    Ok((input, None))
+    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
+        let options = ffmpeg::Dictionary::new();
+        return Ok((open(source.location(), source, stop, options)?, None));
+    };
+    let ladders = ladder::ladders(&master, reach, max_short_side, true);
+    let opens = |ladder| Switching::open(source, ladder, shared);
+    let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
+    Ok((input, Some(switching)))
 }
 
-/// Open `source`, cut down to its variant to play within `max_short_side`
-/// if it is the HLS master playlist `master` (its text, and where it came
-/// from), or played whole if that won't open.
-fn open_variant(
+/// The first of `ladders` that `opens` opens, tried in turn: an error
+/// naming why each would not, or why the one tried as `stop` said to stop
+/// would not.
+fn open_ladders(
     source: &Source,
-    master: Option<&(String, Url)>,
-    max_short_side: Option<u32>,
-    stop: impl Fn() -> bool + Clone + Send + 'static,
-) -> Result<ffmpeg::format::context::Input> {
-    let variant = master.and_then(|(text, base)| hls::one_variant(text, base, max_short_side));
-    if let Some(variant) = variant.map(|cut| hls::data_url(&cut)) {
-        match open(Path::new(&variant), source, stop.clone()) {
-            Ok(input) => return Ok(input),
+    ladders: Vec<Ladder>,
+    stop: &impl Fn() -> bool,
+    opens: impl Fn(Ladder) -> Result<(ffmpeg::format::context::Input, Switching)>,
+) -> Result<(ffmpeg::format::context::Input, Switching)> {
+    if ladders.is_empty() {
+        bail!("{source} lists no version Plays reaches from it");
+    }
+    let mut failed = Vec::new();
+    for ladder in ladders {
+        let version = &ladder.versions[ladder.start];
+        let named = format!("{} of {} bit/s", version.playlist, version.bandwidth);
+        match opens(ladder) {
+            Ok(opened) => return Ok(opened),
             Err(err) if stop() => return Err(err),
             Err(err) => {
-                log::warn!("{source}: playing every variant, as one alone won't open: {err:#}")
+                log::warn!("{source}: {named} won't open, so the next is tried: {err:#}");
+                failed.push(format!("{named}: {err:#}"));
             }
         }
     }
-    open(source.location(), source, stop)
+    bail!("no version of {source} opens: {}", failed.join("; "))
 }
 
-/// Open `location`, where `source` is.
+/// Open `location`, where `source` is: a file with `options`.
 fn open(
     location: &Path,
     source: &Source,
     stop: impl Fn() -> bool + Send + 'static,
+    options: ffmpeg::Dictionary<'static>,
 ) -> Result<ffmpeg::format::context::Input> {
     if source.is_network() {
         ffmpeg_safe::input_stream(location, stop)
     } else {
         // Reaching only files, as what a file names isn't followed elsewhere.
-        ffmpeg_safe::input_file_with(location, stop, ffmpeg::Dictionary::new())
+        ffmpeg_safe::input_file_with(location, stop, options)
     }
     .with_context(|| format!("could not open {source}"))
 }
@@ -488,7 +513,7 @@ pub(crate) fn chapters(input: &ffmpeg::format::context::Input, offset: f64) -> V
 pub(super) fn interrupt(
     shared: &Arc<Shared>,
     recorded: &Arc<AtomicBool>,
-) -> impl Fn() -> bool + Clone + Send + 'static {
+) -> impl Fn() -> bool + Clone + Send + Sync + 'static {
     let (shared, recorded) = (shared.clone(), recorded.clone());
     move || {
         if recorded.load(Ordering::Relaxed) {
@@ -649,3 +674,7 @@ pub(super) fn spawn_demux(
 #[cfg(test)]
 #[path = "tests/open.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/open_samples.rs"]
+mod samples;

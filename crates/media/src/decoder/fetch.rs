@@ -23,18 +23,9 @@ pub fn fetch(
     stop: impl Fn() -> bool,
 ) -> Result<Option<Fetched>> {
     let mut connection = Connection::open(url, options, stop)?;
-    let mut body = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
-    loop {
-        let read = connection.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        body.extend_from_slice(&chunk[..read]);
-        if body.len() > limit {
-            return Ok(None);
-        }
-    }
+    let Some(body) = connection.read_all(limit)? else {
+        return Ok(None);
+    };
     let location = connection.location().unwrap_or_else(|| url.to_owned());
     Ok(Some(Fetched { body, location }))
 }
@@ -114,6 +105,23 @@ impl<S> Connection<S> {
         }
     }
 
+    /// All it holds from here on; `None` if that is more than `limit`
+    /// bytes.
+    pub fn read_all(&mut self, limit: usize) -> Result<Option<Vec<u8>>, ffmpeg::Error> {
+        let mut body = Vec::new();
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let read = self.read(&mut chunk)?;
+            if read == 0 {
+                return Ok(Some(body));
+            }
+            body.extend_from_slice(&chunk[..read]);
+            if body.len() > limit {
+                return Ok(None);
+            }
+        }
+    }
+
     /// How many bytes it holds, when the protocol says.
     pub fn size(&self) -> Option<u64> {
         // SAFETY: the connection is open.
@@ -122,14 +130,25 @@ impl<S> Connection<S> {
 
     /// Where what it read came from, after any redirects, when the
     /// protocol says.
-    fn location(&self) -> Option<String> {
+    pub fn location(&self) -> Option<String> {
+        self.option(c"location")
+    }
+
+    /// The content type its server gave what it reads, when the protocol
+    /// says.
+    pub fn mime_type(&self) -> Option<String> {
+        self.option(c"mime_type")
+    }
+
+    /// The value of the protocol's option `name`, when it has one.
+    fn option(&self, name: &CStr) -> Option<String> {
         let mut value: *mut u8 = ptr::null_mut();
         // SAFETY: the connection is open; FFmpeg puts a copy of the
         // option's value in `value`, for us to free.
         let found = unsafe {
             ffi::av_opt_get(
                 self.context.cast(),
-                c"location".as_ptr(),
+                name.as_ptr(),
                 ffi::AV_OPT_SEARCH_CHILDREN,
                 &raw mut value,
             )
@@ -138,12 +157,12 @@ impl<S> Connection<S> {
             return None;
         }
         // SAFETY: FFmpeg's copy is a nul-terminated string.
-        let location = unsafe { CStr::from_ptr(value.cast()) }
+        let read = unsafe { CStr::from_ptr(value.cast()) }
             .to_string_lossy()
             .into_owned();
         // SAFETY: FFmpeg allocated it, and it's read.
         unsafe { ffi::av_free(value.cast()) };
-        (!location.is_empty()).then_some(location)
+        (!read.is_empty()).then_some(read)
     }
 }
 

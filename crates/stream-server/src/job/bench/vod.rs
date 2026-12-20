@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ::subtitles::SubtitleStyle;
 
 use super::*;
-use crate::media::{self, MediaInfo, Source};
+use crate::media::{MediaInfo, Source};
 use crate::plan::VideoPlan;
 use crate::profile::Segments;
 
@@ -79,7 +79,9 @@ fn bench_reencoding() {
         }
         crate::init();
         let source = Source::File(path);
-        let mut input = media::open(&source, Arc::default()).unwrap();
+        let mut input = crate::media::Opener::default()
+            .open(&source, Arc::default())
+            .unwrap();
         let mut info = MediaInfo::read(&input, &source.location());
         info.find_enhancements(&mut input);
         let profile = Profile {
@@ -92,10 +94,12 @@ fn bench_reencoding() {
             matches!(plan.video, Some(VideoPlan::Encode { .. })),
             "{name}"
         );
-        let cuts = crate::segments::cuts(&mut input, &info, &plan, 6.0, &source);
+        let opener = crate::media::Opener::default();
+        let cuts = crate::segments::cuts(&mut input, &info, &plan, 6.0, (&source, &opener));
         drop(input);
         let media = Media {
             source,
+            opener,
             kind: plan.segments(),
             info,
             plan,

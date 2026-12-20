@@ -23,6 +23,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
 use subtitles::{Cue, CueContent, Fonts, ttml, webvtt};
 
+use super::decoder::open_file;
 use super::source::{is_file, is_folder};
 use super::subtitles::SubtitleDecoder;
 use super::tracks::{FileStream, Track, language_code, language_name};
@@ -326,7 +327,7 @@ impl Found {
             let language = ttml::Document::language(&bytes).context("it isn't TTML")?;
             return Ok(vec![self.named(Track::ttml(language))]);
         }
-        let input = ffmpeg_safe::input_file(&self.path).context("FFmpeg can't read it")?;
+        let input = open_file(&self.path, Dictionary::new()).context("FFmpeg can't read it")?;
         let tracks: Vec<Track> = input
             .streams()
             .filter(|stream| ffmpeg_safe::is_subtitles(&stream.parameters()))
@@ -473,8 +474,7 @@ impl SubtitleFile {
             // MicroDVD's fallback, which it's otherwise timed at 23.976.
             options.set("subfps", &frame_rate.to_string());
         }
-        let mut input = ffmpeg_safe::input_file_with(path, || false, options)
-            .context("FFmpeg can't read it")?;
+        let mut input = open_file(path, options).context("FFmpeg can't read it")?;
         let stream = input
             .stream(stream)
             .filter(|stream| ffmpeg_safe::is_subtitles(&stream.parameters()))

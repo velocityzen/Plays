@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::clock::Time;
-use crate::decoder::hls::{Version, data_url, versions};
+use crate::decoder::ladder::{Reach, Version, data_url, ladders};
 use crate::decoder::segments::{Link, Network, Stop};
 use crate::testing::{self, http};
 
@@ -114,7 +114,13 @@ fn ladder(server: SocketAddr) -> Ladder {
     let url = Url::parse(&at(server, "apple-bipbop-fmp4/master.m3u8")).unwrap();
     let master = testing::root().join("ignore/hls/apple-bipbop-fmp4/master.m3u8");
     let text = std::fs::read_to_string(master).unwrap();
-    let ladder = versions(&text, &url, None).unwrap();
+    let ladder = ladders(
+        &hls::Master::parse(&text, &url).unwrap(),
+        Reach::Network,
+        None,
+        true,
+    )
+    .remove(0);
     assert_eq!(ladder.start, 1);
     ladder
 }
@@ -503,6 +509,8 @@ fn gears() -> Option<Ladder> {
         versions,
         start: 0,
         renditions: Vec::new(),
+        variables: hls::Variables::default(),
+        reach: Reach::Network,
     })
 }
 

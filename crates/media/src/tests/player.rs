@@ -1268,6 +1268,24 @@ fn plays_and_seeks_hls_of_fragmented_mp4() {
     assert!((landed - 2.5).abs() < 0.045, "seek landed on {landed}");
 }
 
+/// HLS of fragmented MP4 saved on disk plays and seeks, Plays reading its
+/// playlist, map and segments from disk.
+#[test]
+fn plays_and_seeks_hls_of_fragmented_mp4_on_disk() {
+    let list = fragmented_hls().join("hls-fmp4/vod.m3u8");
+    let mixer = Some(Mixer::detached(48_000));
+    let mut player = Player::open(Source::File(list), mixer, stepped(false, false));
+    landed(&mut player);
+    assert_eq!(player.error(), None);
+    let info = player.info().unwrap();
+    assert!(!info.live, "{info:?}");
+    assert!(info.has_audio, "{info:?}");
+    assert!((info.duration.unwrap() - 4.0).abs() < 0.2, "{info:?}");
+    player.seek(Seconds(2.5));
+    let landed = landed(&mut player);
+    assert!((landed - 2.5).abs() < 0.045, "seek landed on {landed}");
+}
+
 /// A player set to play that fails plays no more: it isn't playing,
 /// though it was set to.
 #[test]

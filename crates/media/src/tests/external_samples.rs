@@ -304,3 +304,30 @@ fn reads_the_lines_of_pictures_that_show() {
         assert_eq!(read, []);
     }
 }
+
+/// An HLS playlist of subtitles on disk is a file of subtitles, Plays
+/// reading it, as it plays one: Apple's English lines, from 0 s on. Its
+/// tracks are Plays' to find too.
+#[test]
+fn an_hls_playlist_of_subtitles_plays_its_lines() {
+    let Some(defined) =
+        crate::testing::defined_hls("external apple subtitles", "s1/en", "fileSequence")
+    else {
+        return;
+    };
+    let tracks = added(&defined, None).unwrap();
+    assert_eq!(tracks.len(), 1, "{tracks:?}");
+    let lines = played(&defined, 0, &Video::default());
+    assert!(lines.len() > 5, "{lines:?}");
+    assert!(
+        lines.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+        "{lines:?}"
+    );
+    // Written with a byte order mark, which FFmpeg takes for no playlist.
+    let marked = defined.with_file_name("marked.m3u8");
+    let text = std::fs::read_to_string(&defined).unwrap();
+    std::fs::write(&marked, format!("\u{feff}{text}")).unwrap();
+    assert!(ffmpeg_safe::input_file(&marked).is_err());
+    let tracks = added(&marked, None).unwrap();
+    assert_eq!(tracks.len(), 1, "{tracks:?}");
+}

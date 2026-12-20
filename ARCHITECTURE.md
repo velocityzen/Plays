@@ -166,6 +166,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS found and announced |
 | `playcast` | PlayCast, a streaming device emulator to cast to while developing; Plays doesn't depend on it |
 | `abr` | Which version of a stream to fetch, and when to drop a slow fetch, as dash.js decides it; its rustdoc says how |
+| `hls` | HLS playlists read, as Plays and PlayCast read every one, and where each reload of one lies |
 | `stream-server` | Serves media to devices over HTTP: as is, repackaged or re-encoded |
 | `subtitles` | Subtitles read and timed; drawn, with its `gpui` feature |
 | `hdr` | PQ, HLG, tone mapping, Dolby Vision's reshaping, on the CPU and as a prelude for Metal and WGSL shaders |
