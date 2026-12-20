@@ -12,6 +12,14 @@ it, named for the addition, such as `src/scene/visualizer.rs` beside
 `src/scene.rs`. The file keeps only the `mod` line and what can't move,
 such as a field or a match arm, so an upgrade merges with few conflicts.
 
+An addition's shaders go in a file of their own in `shaders/`, beside
+`shaders.metal` or `shaders.wgsl`, named for it, such as
+`src/platform/mac/shaders/visualizer.metal`, which an `#include` line at
+the end of the shaders names. Metal's compiler reads those lines. For
+WGSL, and for Metal compiled at runtime, `build/includes.rs` puts the
+files in their place; `build.rs` writes the WGSL so put together to
+`OUT_DIR`, and Blade compiles it from there.
+
 ## What changed
 
 `src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal`,
@@ -233,8 +241,9 @@ X11's windows; Windows draws none):
 
 Visualizers (`src/scene/visualizer.rs`, `src/window/visualizer.rs`, and
 each renderer's `visualizer.rs`, hooked into `src/scene.rs`,
-`src/window.rs`, `build.rs` and both renderers; their shaders; Windows
-draws none):
+`src/window.rs`, `build.rs` and both renderers; their shaders, in
+`shaders/visualizer.metal` and `shaders/visualizer.wgsl`; Windows draws
+none):
 
 - `Window::paint_visualizer(bounds, VisualizerShader, color)` paints a
   shader drawn whole on the GPU, as a `Visualizer` primitive: its kind,

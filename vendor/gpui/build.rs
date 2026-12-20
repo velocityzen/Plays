@@ -6,6 +6,15 @@
 
 use std::env;
 
+// Plays: see `includes::expand`.
+#[cfg(any(
+    not(any(target_os = "macos", target_os = "windows")),
+    all(target_os = "macos", feature = "macos-blade"),
+    feature = "runtime_shaders"
+))]
+#[path = "build/includes.rs"]
+mod includes;
+
 fn main() {
     let target = env::var("CARGO_CFG_TARGET_OS");
     println!("cargo::rustc-check-cfg=cfg(gles)");
@@ -42,8 +51,13 @@ fn check_wgsl_shaders() {
     let shader_path = PathBuf::from_str(shader_source_path).unwrap();
     println!("cargo:rerun-if-changed={}", &shader_path.display());
 
-    // Plays: after HDR's prelude, as blade_renderer.rs compiles it.
-    let shader_source = hdr::shaders::wgsl(&std::fs::read_to_string(&shader_path).unwrap());
+    // Plays: its `#include` lines put in place, written where
+    // blade_renderer.rs compiles it from, and checked after HDR's prelude,
+    // as blade_renderer.rs compiles it.
+    let expanded = includes::expand(&shader_path);
+    let out_path = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("shaders.wgsl");
+    std::fs::write(&out_path, &expanded).unwrap();
+    let shader_source = hdr::shaders::wgsl(&expanded);
 
     match naga::front::wgsl::parse_str(&shader_source) {
         Ok(_) => {
@@ -213,7 +227,8 @@ mod macos {
         use std::str::FromStr;
         fn stitch_header(header: &Path, shader_path: &Path) -> std::io::Result<PathBuf> {
             let header_contents = std::fs::read_to_string(header)?;
-            let shader_contents = std::fs::read_to_string(shader_path)?;
+            // Plays: its `#include` lines put in place.
+            let shader_contents = crate::includes::expand(shader_path);
             // Plays: HDR's prelude between them, as `-include` puts it.
             let prelude = hdr::shaders::METAL;
             let stitched_contents = format!("{header_contents}\n{prelude}\n{shader_contents}");
@@ -236,6 +251,8 @@ mod macos {
         let metallib_output_path =
             PathBuf::from(env::var("OUT_DIR").unwrap()).join("shaders.metallib");
         println!("cargo:rerun-if-changed={}", shader_path);
+        // Plays: the additions' shaders, which its `#include` lines name.
+        println!("cargo:rerun-if-changed=./src/platform/mac/shaders");
         // Plays: HDR's light and curves, which the shaders are compiled
         // after.
         let prelude_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("hdr.metal");

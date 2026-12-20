@@ -196,8 +196,9 @@ impl BladePipelines {
             "Initializing Blade pipelines for surface {:?}",
             surface_info
         );
-        // Plays: after the prelude of HDR's light and curves.
-        let source = hdr::shaders::wgsl(include_str!("shaders.wgsl"));
+        // Plays: after the prelude of HDR's light and curves, its
+        // `#include` lines put in place by build.rs.
+        let source = hdr::shaders::wgsl(include_str!(concat!(env!("OUT_DIR"), "/shaders.wgsl")));
         let shader = gpu.create_shader(gpu::ShaderDesc { source: &source });
         shader.check_struct_size::<GlobalParams>();
         shader.check_struct_size::<SurfaceParams>();
