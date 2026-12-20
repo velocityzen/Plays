@@ -16,6 +16,7 @@ use ffmpeg::media;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::DolbyVision;
 use parking_lot::{Condvar, Mutex};
+use url::Url;
 
 use super::audio::AudioDecoder;
 use super::captions::VideoCaptions;
@@ -24,6 +25,7 @@ use super::demux::{
     Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
 };
 use super::hooks::Hooks as _;
+use super::versions::{Switching, Versions};
 use super::video::VideoDecoder;
 use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, hls, timeshift};
 use crate::added::{Added, AddedKind};
@@ -51,7 +53,48 @@ pub(crate) fn open_input(
     max_short_side: Option<u32>,
     stop: impl Fn() -> bool + Clone + Send + 'static,
 ) -> Result<ffmpeg::format::context::Input> {
-    if let Some(variant) = hls::variant(source, max_short_side, stop.clone())? {
+    let master = hls::master(source, stop.clone())?;
+    open_variant(source, master.as_ref(), max_short_side, stop)
+}
+
+/// Open the file or stream to play, as `open_input` does. An HLS master
+/// playlist listing variants to switch between as it plays opens in the
+/// one to start at, with what switches it (`versions`); network reads give
+/// up as `shared` says. It plays the one variant if that won't open.
+pub(super) fn open_playing(
+    source: &Source,
+    max_short_side: Option<u32>,
+    shared: &Arc<Shared>,
+    stop: impl Fn() -> bool + Clone + Send + 'static,
+) -> Result<(ffmpeg::format::context::Input, Option<Switching>)> {
+    let master = hls::master(source, stop.clone())?;
+    let ladder = master
+        .as_ref()
+        .and_then(|(text, base)| hls::versions(text, base, max_short_side));
+    if let Some(ladder) = ladder {
+        match Switching::open(source, ladder, shared) {
+            Ok((input, switching)) => return Ok((input, Some(switching))),
+            Err(err) if stop() => return Err(err),
+            Err(err) => {
+                log::warn!("{source}: playing one variant, as switching won't open: {err:#}");
+            }
+        }
+    }
+    let input = open_variant(source, master.as_ref(), max_short_side, stop)?;
+    Ok((input, None))
+}
+
+/// Open `source`, cut down to its variant to play within `max_short_side`
+/// if it is the HLS master playlist `master` (its text, and where it came
+/// from), or played whole if that won't open.
+fn open_variant(
+    source: &Source,
+    master: Option<&(String, Url)>,
+    max_short_side: Option<u32>,
+    stop: impl Fn() -> bool + Clone + Send + 'static,
+) -> Result<ffmpeg::format::context::Input> {
+    let variant = master.and_then(|(text, base)| hls::one_variant(text, base, max_short_side));
+    if let Some(variant) = variant.map(|cut| hls::data_url(&cut)) {
         match open(Path::new(&variant), source, stop.clone()) {
             Ok(input) => return Ok(input),
             Err(err) if stop() => return Err(err),
@@ -487,12 +530,22 @@ pub(super) fn recorder(
         .ok()
 }
 
+/// How the demux thread reads what was opened.
+pub(super) enum Feeding {
+    /// From its recording, while a thread of its own records it with the
+    /// recorder: a live stream.
+    Recorded(timeshift::Recorder),
+    /// In the versions it switches between: an HLS stream that ends.
+    Switched(Switching),
+    /// As it was opened, and opened again for a seek that fails.
+    Opened,
+}
+
 /// Start the demux thread reading the tracks the decoders play, and the
-/// other subtitle tracks' packets to keep: from `input`, or from its
-/// recording, while a thread of its own records it with `recorder`.
+/// other subtitle tracks' packets to keep, from `input` as `feeding` says.
 pub(super) fn start_demuxer(
     input: ffmpeg::format::context::Input,
-    recorder: Option<timeshift::Recorder>,
+    feeding: Feeding,
     source: &Source,
     decoders: &Decoders,
     cover: Option<&VideoDecoder>,
@@ -540,7 +593,7 @@ pub(super) fn start_demuxer(
         shared: shared.clone(),
         publishes: true,
     });
-    if let Some(mut recorder) = recorder {
+    if let Feeding::Recorded(mut recorder) = feeding {
         let reader = {
             let shared = shared.clone();
             recorder.reader(move || shared.interrupted())
@@ -556,6 +609,8 @@ pub(super) fn start_demuxer(
                 });
             })
             .context("starting the recording thread")?;
+    } else if let Feeding::Switched(switching) = feeding {
+        spawn_demux(Versions::new(input, switching), &demuxer, name.to_owned())?;
     } else {
         let (source, max_short_side) = (source.clone(), decoders.options.max_short_side);
         // Given up for a seek, as it was first opened.

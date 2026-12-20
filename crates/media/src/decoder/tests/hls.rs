@@ -1,12 +1,18 @@
 use url::Url;
 
-use super::{attributes, data_url, is_playlist, one_variant};
+use super::{Ladder, attributes, data_url, is_playlist, one_variant, versions};
 
 const BASE: &str = "https://example.com/show/master.m3u8";
 
 /// The master playlist `text` cut down, from `BASE`.
 fn cut(text: &str, max_short_side: Option<u32>) -> Option<String> {
     one_variant(text, &Url::parse(BASE).unwrap(), max_short_side)
+}
+
+/// The variants of the master playlist `text` to switch between, from
+/// `BASE`.
+fn ladder(text: &str, max_short_side: Option<u32>) -> Option<Ladder> {
+    versions(text, &Url::parse(BASE).unwrap(), max_short_side)
 }
 
 /// A master playlist like a streaming service's: one picture in three
@@ -289,4 +295,141 @@ fn a_cut_playlist_is_named_for_ffmpeg_last() {
         url,
         "data:application/vnd.apple.mpegurl,#EXTM3U\nhigh.m3u8\n# .m3u8"
     );
+}
+
+#[test]
+fn switches_between_the_variants_that_play_as_the_one_to_play() {
+    let ladder = ladder(MASTER, None).unwrap();
+    let listed: Vec<(u64, Option<u32>, &str)> = ladder
+        .versions
+        .iter()
+        .map(|v| (v.bandwidth, v.short_side, v.playlist.as_str()))
+        .collect();
+    // With the better sound, as the one to play: lightest first.
+    assert_eq!(
+        listed,
+        [
+            (
+                2_200_000,
+                Some(720),
+                "https://example.com/show/720/index.m3u8"
+            ),
+            (6_000_000, Some(1080), "https://example.com/1080/index.m3u8"),
+        ]
+    );
+    assert_eq!(ladder.start, 1);
+    assert_eq!(
+        ladder.renditions,
+        [
+            "https://example.com/show/high/en.m3u8",
+            "https://example.com/elsewhere/es.m3u8",
+            "https://cdn.example.net/subs/en.m3u8",
+        ]
+    );
+    assert_eq!(
+        ladder.versions[1].master,
+        data_url(&cut(MASTER, None).unwrap())
+    );
+    assert_eq!(
+        ladder.versions[0].master,
+        data_url(&cut(MASTER, Some(720)).unwrap())
+    );
+}
+
+#[test]
+fn switches_only_within_the_resolution_limit() {
+    let master = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=6000,RESOLUTION=1920x1080\n1080.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=3000,RESOLUTION=1280x720\n720.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2000\nunsaid.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\n360.m3u8\n";
+    let within_720 = ladder(master, Some(720)).unwrap();
+    let playlists: Vec<&str> = (within_720.versions.iter())
+        .map(|v| v.playlist.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(playlists, ["360.m3u8", "unsaid.m3u8", "720.m3u8"]);
+    assert_eq!(within_720.start, 2, "the best within it");
+    assert_eq!(
+        ladder(master, Some(360)).unwrap().start,
+        1,
+        "a size unsaid may fit"
+    );
+    assert_eq!(ladder(master, None).unwrap().versions.len(), 4);
+    let sized = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=6000,RESOLUTION=1920x1080\n1080.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1500,RESOLUTION=640x360\nbetter.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\nlesser.m3u8\n";
+    let none_fits = ladder(sized, Some(240)).unwrap();
+    let bandwidths: Vec<u64> = none_fits.versions.iter().map(|v| v.bandwidth).collect();
+    assert_eq!(bandwidths, [1000, 1500], "no bigger than the smallest");
+    assert_eq!(none_fits.start, 1);
+}
+
+#[test]
+fn switches_within_the_resolution_limit_alone_with_one_there() {
+    assert_eq!(ladder(MASTER, Some(720)), None, "with the better sound");
+    assert_eq!(ladder(MASTER, Some(360)), None, "with the lesser sound");
+}
+
+#[test]
+fn switches_to_no_variant_that_plays_otherwise() {
+    let master = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=3000,CODECS=\"avc1.4d401f,mp4a.40.2\",AUDIO=\"a\"\n\
+        best.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2900,CODECS=\"hvc1.1.6.L93.B0,mp4a.40.2\",AUDIO=\"a\"\n\
+        hevc.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2800,CODECS=\"avc1.4d401f,mp4a.40.2\",AUDIO=\"b\"\n\
+        other-sound.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2700,CODECS=\"avc1.4d401f,mp4a.40.2\",AUDIO=\"a\",SUBTITLES=\"s\"\n\
+        subtitled.m3u8\n\
+        #EXT-X-STREAM-INF:CODECS=\"avc1.4d401f,mp4a.40.2\",AUDIO=\"a\"\n\
+        no-bitrate.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2500,CODECS=\"avc1.4d401e,mp4a.40.2\",AUDIO=\"a\"\n\
+        alike.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2400,CODECS=\"MP4A.40.2,AVC1.4d401e\",AUDIO=\"a\"\n\
+        alike-written-otherwise.m3u8\n";
+    let ladder = ladder(master, None).unwrap();
+    let playlists: Vec<&str> = ladder
+        .versions
+        .iter()
+        .map(|v| v.playlist.as_str())
+        .collect();
+    assert_eq!(
+        playlists,
+        [
+            "https://example.com/show/alike-written-otherwise.m3u8",
+            "https://example.com/show/alike.m3u8",
+            "https://example.com/show/best.m3u8",
+        ]
+    );
+    assert_eq!(ladder.start, 2);
+}
+
+#[test]
+fn switches_only_between_more_than_one_variant_with_a_picture() {
+    let single = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\na.m3u8\n";
+    assert_eq!(ladder(single, None), None);
+    let sound = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"mp4a.40.2\"\na.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2000,CODECS=\"mp4a.40.2\"\nb.m3u8\n";
+    assert_eq!(ladder(sound, None), None, "sound alone");
+    let unsaid = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:RESOLUTION=640x360\na.m3u8\n\
+        #EXT-X-STREAM-INF:RESOLUTION=1280x720\nb.m3u8\n";
+    assert_eq!(ladder(unsaid, None), None, "no bitrates");
+    let half_said = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\na.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1280x720,CODECS=\"avc1.4d401e\"\nb.m3u8\n";
+    assert_eq!(ladder(half_said, None), None, "codecs said of one alone");
+    let codecs_unsaid = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\na.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1280x720\nb.m3u8\n";
+    assert_eq!(ladder(codecs_unsaid, None).unwrap().versions.len(), 2);
+    let elsewhere = "#EXTM3U\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\nrtmp://example.com/a\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1280x720\nb.m3u8\n";
+    assert_eq!(ladder(elsewhere, None), None, "one anywhere but HTTP");
+    let defined = "#EXTM3U\n#EXT-X-DEFINE:NAME=\"a\",VALUE=\"b\"\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000\nb.m3u8\n";
+    assert_eq!(ladder(defined, None), None);
 }

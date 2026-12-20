@@ -4132,6 +4132,7 @@ dependencies = [
 name = "media"
 version = "0.1.0"
 dependencies = [
+ "abr",
  "airplay",
  "alsa",
  "anyhow",

@@ -81,6 +81,24 @@ fn it_starts_at_the_heaviest_version_within_1_mbit() {
 }
 
 #[test]
+fn it_starts_at_a_version_it_is_told() {
+    let abr = Abr::starting_at(&BITRATES, 2).unwrap();
+    assert_eq!(abr.version(), 2);
+    let mut abr = Abr::starting_at(&BITRATES, 1).unwrap();
+    let pick = abr.pick(Instant::now(), ahead(5.0), SEGMENT, &Throughput::default());
+    assert_eq!(pick.version, 1, "nothing measured, it stays there");
+    let pick = abr.pick(Instant::now(), ahead(5.0), SEGMENT, &measured(1.5));
+    assert_eq!(pick.version, 0, "and moves from there");
+}
+
+#[test]
+fn it_starts_at_no_version_it_does_not_have() {
+    assert!(Abr::starting_at(&BITRATES, 3).is_none());
+    assert!(Abr::starting_at(&[], 0).is_none());
+    assert!(Abr::starting_at(&[2_000, 1_000], 0).is_none());
+}
+
+#[test]
 fn with_nothing_measured_the_version_stays() {
     let mut abr = Abr::new(&BITRATES).unwrap();
     let pick = abr.pick(Instant::now(), ahead(5.0), SEGMENT, &Throughput::default());

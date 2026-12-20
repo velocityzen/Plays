@@ -149,6 +149,13 @@ impl Abr {
         })
     }
 
+    /// As [`Abr::new`], starting at `version` instead of within
+    /// [`START`]: none also for a version it does not have.
+    pub fn starting_at(bitrates: &[u64], version: usize) -> Option<Self> {
+        let abr = Self::new(bitrates)?;
+        (version < abr.bitrates.len()).then_some(Self { version, ..abr })
+    }
+
     /// The version it fetches now.
     pub fn version(&self) -> usize {
         self.version

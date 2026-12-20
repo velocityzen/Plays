@@ -1,4 +1,5 @@
-//! HLS master playlists over HTTP: the variant picked plays alone.
+//! HLS master playlists over HTTP: the variant picked plays alone, or
+//! in the versions it switches between (`samples`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
@@ -92,6 +93,9 @@ fn make_variant(folder: &Path, size: &str) -> Result<(), String> {
         Err(format!("ffmpeg couldn't make the {size} variant"))
     }
 }
+
+#[path = "playlists_samples.rs"]
+mod samples;
 
 /// `url` opened with `options`, once its first frame shows.
 fn showing(url: &str, options: PlayerOptions) -> Player {

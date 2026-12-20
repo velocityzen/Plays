@@ -1,8 +1,8 @@
 //! About: the app's version, repository, copyright and license; where
 //! updating is, with what can be done about it, and once an update's found,
-//! what's new in it; and what the app is built with: FFmpeg, dav1d, GPUI and
-//! Lua, from `resources/attributions.json` (which `script/attributions`
-//! writes), each opening to its license.
+//! what's new in it; and what the app is built with: FFmpeg, dav1d, GPUI,
+//! Lua and dash.js, from `resources/attributions.json` (which
+//! `script/attributions` writes), each opening to its license.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,7 +35,7 @@ pub const NAME: &str = "About";
 /// What `script/attributions` writes.
 #[derive(Deserialize)]
 struct Attributions {
-    /// FFmpeg, dav1d, GPUI and Lua.
+    /// FFmpeg, dav1d, GPUI, Lua and dash.js.
     libraries: Vec<Credit>,
     /// The license texts, which credits refer to by index.
     texts: Vec<String>,
@@ -297,6 +297,9 @@ fn credit(library: &'static Credit, texts: &'static [String]) -> Entry {
         "dav1d" => entry.hint("Decodes AV1 video, in FFmpeg."),
         "GPUI" => entry.hint("Draws the windows. Made by the Zed team at Zed Industries."),
         "Lua" => entry.hint("Runs the scripts plays do runs."),
+        "dash.js" => {
+            entry.hint("Picks the version of a stream to fetch, its rules ported to Rust.")
+        }
         _ => entry,
     }
 }

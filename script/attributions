@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Write resources/attributions.json, the credits in Settings > About:
 FFmpeg and dav1d, as script/build-ffmpeg builds them, GPUI, Zed's UI
-framework, from the crate Cargo.lock has, and Lua, which runs `plays do`'s
-scripts, as the crate lua-src Cargo.lock has builds it; each with the
-license texts it comes with. Plays credits these, not every crate it is
-built with. Run it again when one of them changes.
+framework, from the crate Cargo.lock has, Lua, which runs `plays do`'s
+scripts, as the crate lua-src Cargo.lock has builds it, and dash.js, whose
+rules the abr crate ports; each with the license texts it comes with.
+Plays credits these, not every crate it is built with. Run it again when
+one of them changes.
 """
 
 import json
@@ -152,9 +153,33 @@ def lua(texts):
     }
 
 
+# The release of dash.js the abr crate ports, and its license, after the
+# crate's note of what it is.
+DASH_JS = "5.4.0"
+DASH_JS_LICENSE = os.path.join(ROOT, "crates", "abr", "LICENSE-dash.js")
+
+
+def dash_js(texts):
+    """dash.js, the DASH Industry Forum's player, whose rules the abr crate
+    ports to pick the version of a stream to fetch."""
+    with open(DASH_JS_LICENSE, encoding="utf-8") as file:
+        text = file.read()
+    start = text.find("dash.js BSD License Agreement")
+    if start < 0:
+        sys.exit(f"{DASH_JS_LICENSE} holds no dash.js license")
+    return {
+        "name": "dash.js",
+        "version": DASH_JS,
+        "license": "BSD-3-Clause",
+        "url": "https://dashjs.org",
+        "source": "https://github.com/Dash-Industry-Forum/dash.js",
+        "texts": [texts.add_text(text[start:])],
+    }
+
+
 def main():
     texts = Texts()
-    libraries = native(texts) + [gpui(texts), lua(texts)]
+    libraries = native(texts) + [gpui(texts), lua(texts), dash_js(texts)]
     with open(OUTPUT, "w", encoding="utf-8") as file:
         json.dump({"libraries": libraries, "texts": texts.texts}, file, indent=1, ensure_ascii=False)
         file.write("\n")

@@ -1,4 +1,5 @@
-//! An HLS master playlist cut down to the variant that plays.
+//! An HLS master playlist cut down to the variant that plays, and the
+//! variants it may switch to as it plays.
 //!
 //! Handed a master playlist, FFmpeg opens every variant it lists, one after
 //! another, a segment or three of each, before the first frame; and as it
@@ -7,8 +8,8 @@
 //! wants the bandwidth of all of them. So, as a browser does, the variant is
 //! picked first: the best within the resolution limit. FFmpeg opens a
 //! playlist listing it alone, with the sound and subtitles it plays with.
-
-use std::str;
+//! The player then switches between the variants with a picture that play
+//! as that one does (`versions`): each is a playlist listing it alone.
 
 use anyhow::{Context as _, Result};
 use url::Url;
@@ -24,15 +25,9 @@ const SOUND_CODECS: [&str; 9] = [
     "mp4a", "ac-3", "ec-3", "ac-4", "opus", "flac", "alac", "mha1", "mhm1",
 ];
 
-/// What FFmpeg opens for `source` when it is an HLS master playlist listing
-/// more than one variant: a `data:` URL holding it cut down to the one to
-/// play within `max_short_side`. `None` for anything else, to be opened as
-/// it is. Reads the playlist to see, giving up once `stop` says so.
-pub(super) fn variant(
-    source: &Source,
-    max_short_side: Option<u32>,
-    stop: impl Fn() -> bool,
-) -> Result<Option<String>> {
+/// The text of `source`, and where it came from after redirects, when it
+/// names an HLS playlist over HTTP that is not too long.
+pub(super) fn master(source: &Source, stop: impl Fn() -> bool) -> Result<Option<(String, Url)>> {
     let Source::Url(location) = source else {
         return Ok(None);
     };
@@ -51,10 +46,9 @@ pub(super) fn variant(
     };
     // Its addresses are relative to where it came from, after redirects.
     let base = Url::parse(&fetched.location).unwrap_or(url);
-    let Ok(text) = str::from_utf8(&fetched.body) else {
-        return Ok(None);
-    };
-    Ok(one_variant(text, &base, max_short_side).map(|cut| data_url(&cut)))
+    Ok(String::from_utf8(fetched.body)
+        .ok()
+        .map(|text| (text, base)))
 }
 
 /// Whether `url` names an HLS playlist, over HTTP.
@@ -66,7 +60,7 @@ fn is_playlist(url: &Url) -> bool {
 /// `playlist` as a `data:` URL. FFmpeg takes a playlist for HLS only when
 /// its name or type says so, and a `data:` URL has neither: a comment, last,
 /// names it.
-fn data_url(playlist: &str) -> String {
+pub(super) fn data_url(playlist: &str) -> String {
     format!("data:application/vnd.apple.mpegurl,{playlist}# .m3u8")
 }
 
@@ -76,16 +70,100 @@ fn data_url(playlist: &str) -> String {
 /// can't be cut as it is: it defines variables, a variant names no playlist,
 /// or one kept is anywhere but HTTP.
 pub(super) fn one_variant(text: &str, base: &Url, max_short_side: Option<u32>) -> Option<String> {
-    let lines: Vec<&str> = text.lines().collect();
-    let first = lines.first()?.trim_start_matches('\u{feff}').trim_end();
-    if first != "#EXTM3U" || lines.iter().any(|l| l.starts_with("#EXT-X-DEFINE")) {
-        return None;
-    }
+    let lines = master_lines(text)?;
     let variants = variants(&lines)?;
     if variants.len() < 2 {
         return None;
     }
     let chosen = choose(&variants, max_short_side)?;
+    cut(&lines, &variants, chosen, base)
+}
+
+/// The lines of the master playlist `text`; `None` if it is not one that
+/// can be cut as it is, as it defines variables.
+fn master_lines(text: &str) -> Option<Vec<&str>> {
+    let lines: Vec<&str> = text.lines().collect();
+    let first = lines.first()?.trim_start_matches('\u{feff}').trim_end();
+    if first != "#EXTM3U" || lines.iter().any(|l| l.starts_with("#EXT-X-DEFINE")) {
+        return None;
+    }
+    Some(lines)
+}
+
+/// The variants of a stream a master playlist lists, to switch between as
+/// it plays.
+#[derive(Debug, PartialEq)]
+pub(super) struct Ladder {
+    /// Lightest first.
+    pub versions: Vec<Version>,
+    /// The one to start at: the best within the resolution limit.
+    pub start: usize,
+    /// The playlists of the renditions every version plays with, made whole.
+    pub renditions: Vec<String>,
+}
+
+/// A variant the player may switch to.
+#[derive(Debug, PartialEq)]
+pub(super) struct Version {
+    /// Its bitrate, as the master playlist says, in bits a second.
+    pub bandwidth: u64,
+    /// The shorter side of its picture, when the master playlist says.
+    pub short_side: Option<u32>,
+    /// Its playlist's address, made whole.
+    pub playlist: String,
+    /// What FFmpeg opens to play it: a `data:` URL of a master playlist
+    /// listing it alone, with its renditions.
+    pub master: String,
+}
+
+/// The variants the master playlist `text`, which came from `base`, lists
+/// that play as the one to play within `max_short_side` plays: with a
+/// picture within the limit, or no bigger than the one to play where none
+/// is, a bitrate, the same codecs and the same renditions. `None` unless
+/// it lists more than one, or when it can't be cut as it is.
+pub(super) fn versions(text: &str, base: &Url, max_short_side: Option<u32>) -> Option<Ladder> {
+    let lines = master_lines(text)?;
+    let variants = variants(&lines)?;
+    let chosen = choose(&variants, max_short_side).filter(|v| !v.sound_only)?;
+    let limit = max_short_side.map(|max| chosen.short_side.map_or(max, |side| side.max(max)));
+    let fits = |v: &Variant| match (v.short_side, limit) {
+        (Some(side), Some(limit)) => side <= limit,
+        _ => true,
+    };
+    let mut alike: Vec<&Variant> = variants
+        .iter()
+        .filter(|v| !v.sound_only && v.bandwidth > 0 && fits(v) && v.plays_as(chosen))
+        .collect();
+    if alike.len() < 2 || chosen.bandwidth == 0 {
+        return None;
+    }
+    alike.sort_by_key(|v| v.bandwidth);
+    let mut versions = Vec::new();
+    for variant in &alike {
+        versions.push(Version {
+            bandwidth: variant.bandwidth,
+            short_side: variant.short_side,
+            playlist: whole(base, variant.uri)?,
+            master: data_url(&cut(&lines, &variants, variant, base)?),
+        });
+    }
+    let renditions = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("#EXT-X-MEDIA:"))
+        .filter(|list| chosen.plays_with(list))
+        .filter_map(|list| attribute(&attributes(list), "URI").map(|uri| whole(base, uri)))
+        .collect::<Option<Vec<String>>>()?;
+    Some(Ladder {
+        start: alike.iter().position(|v| v.at == chosen.at)?,
+        versions,
+        renditions,
+    })
+}
+
+/// The master playlist of `lines`, which lists `variants`, cut down to
+/// `chosen` and the renditions it plays with, every address in it made
+/// whole; `None` if one kept is anywhere but HTTP.
+fn cut(lines: &[&str], variants: &[Variant], chosen: &Variant, base: &Url) -> Option<String> {
     let mut cut = String::new();
     for (at, line) in lines.iter().enumerate() {
         let kept = if at == chosen.at {
@@ -127,6 +205,29 @@ struct Variant<'a> {
 }
 
 impl Variant<'_> {
+    /// Whether it plays as `other` does, so that one may follow the other:
+    /// with codecs of the same kinds, as far as the playlist says, and the
+    /// same groups of renditions.
+    fn plays_as(&self, other: &Variant) -> bool {
+        let kinds = |v: &Variant| {
+            attribute(&v.attributes, "CODECS").map(|codecs| {
+                let mut kinds: Vec<String> = codecs
+                    .split(',')
+                    .map(|codec| codec.trim().split('.').next().unwrap_or_default())
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                kinds.sort();
+                kinds
+            })
+        };
+        kinds(self) == kinds(other)
+            && ["AUDIO", "VIDEO", "SUBTITLES", "CLOSED-CAPTIONS"]
+                .iter()
+                .all(|group| {
+                    attribute(&self.attributes, group) == attribute(&other.attributes, group)
+                })
+    }
+
     /// Whether the rendition whose `#EXT-X-MEDIA` attributes are `list` is in
     /// one of the groups this plays with. A variant names each group by the
     /// type of rendition in it: AUDIO, VIDEO, SUBTITLES, CLOSED-CAPTIONS.

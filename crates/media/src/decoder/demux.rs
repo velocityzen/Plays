@@ -606,7 +606,7 @@ impl<F: Fn() -> anyhow::Result<Input>> Feed for Opened<F> {
 }
 
 /// The next packet of `input`.
-fn next_packet(input: &mut Input) -> Result<Packet, ffmpeg::Error> {
+pub(super) fn next_packet(input: &mut Input) -> Result<Packet, ffmpeg::Error> {
     let mut packet = Packet::empty();
     packet.read(input).map(|()| packet)
 }
@@ -963,7 +963,11 @@ fn carry_on(feed: &mut impl Feed, seconds: f64, first: Option<(usize, f64)>) -> 
 
 /// Seek `input` to the keyframe before `target`, in `AV_TIME_BASE` units:
 /// stream `by`'s, or that of the stream FFmpeg picks.
-fn seek_before(input: &mut Input, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
+pub(super) fn seek_before(
+    input: &mut Input,
+    target: i64,
+    by: Option<usize>,
+) -> Result<(), ffmpeg::Error> {
     let Some(index) = by else {
         return input.seek(target, ..target);
     };
@@ -983,7 +987,7 @@ fn seek_before(input: &mut Input, target: i64, by: Option<usize>) -> Result<(), 
 
 /// Whether stream `index` of `input` says it ends before `seconds`:
 /// Matroska's muxers tag each track with where it ends, from 0.
-fn ends_before(input: &Input, index: usize, seconds: f64) -> bool {
+pub(super) fn ends_before(input: &Input, index: usize, seconds: f64) -> bool {
     input
         .stream(index)
         .and_then(|stream| ffmpeg_safe::tag(&stream.metadata(), c"DURATION"))

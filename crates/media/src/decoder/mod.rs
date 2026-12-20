@@ -32,13 +32,17 @@ mod demux;
 pub(super) mod fetch;
 mod hls;
 pub mod hooks;
+mod media_playlist;
 mod open;
 pub mod pool;
 mod prefetch;
 pub mod preview;
+mod segments;
 mod shared;
 mod sound_file;
+mod splice;
 mod timeshift;
+mod versions;
 mod video;
 
 use std::fmt::Display;
@@ -82,8 +86,9 @@ use audio::AudioDecoder;
 use decoders::{Decoders, Follows};
 use demux::{Demuxer, Next, StopOnDrop, packet_time};
 use open::{
-    Looking, add_files, found, interrupt, look_for_files, media_info, media_start, open_audio,
-    open_best_video, recorder, start_demuxer, start_subtitles, waits_for_files,
+    Feeding, Looking, add_files, found, interrupt, look_for_files, media_info, media_start,
+    open_audio, open_best_video, open_playing, recorder, start_demuxer, start_subtitles,
+    waits_for_files,
 };
 use shared::Idle;
 use video::VideoDecoder;
@@ -473,7 +478,8 @@ fn run(
     // was added for its sound, which may be the one to play.
     let looking = look_for_files(source, &wanted.added, shared);
     let recorded = Arc::new(AtomicBool::new(false));
-    let input = open_input(source, options.max_short_side, interrupt(shared, &recorded))?;
+    let stop = interrupt(shared, &recorded);
+    let (input, switching) = open_playing(source, options.max_short_side, shared, stop)?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     let mut decoders = Decoders::new(&input, options, source);
@@ -550,9 +556,14 @@ fn run(
     };
     shared.reset_queues(session.serial);
 
+    let feeding = match (recorder, switching) {
+        (Some(recorder), _) => Feeding::Recorded(recorder),
+        (None, Some(switching)) => Feeding::Switched(switching),
+        (None, None) => Feeding::Opened,
+    };
     let demuxer = start_demuxer(
         input,
-        recorder,
+        feeding,
         source,
         &decoders,
         cover.as_ref(),

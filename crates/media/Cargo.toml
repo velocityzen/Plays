@@ -23,6 +23,8 @@ testing = [
 smoke = []
 
 [dependencies]
+# Which version of an HLS stream to fetch, as it plays.
+abr = { path = "../abr" }
 # Sound made by the hosts' outputs, AirPlay speakers among them.
 airplay = { path = "../airplay" }
 anyhow = { workspace = true }
