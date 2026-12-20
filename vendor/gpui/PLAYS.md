@@ -845,7 +845,7 @@ Rounded windows where the app draws their decorations (`src/platform.rs`,
 `src/platform/linux/wayland/window/window_shape.rs`, hooked into
 `src/platform/linux/wayland/window.rs`,
 `src/platform/blade/blade_renderer/window_shape.rs`, hooked into
-`blade_renderer.rs`, and `shaders.wgsl`,
+`blade_renderer.rs`, and `src/platform/blade/shaders/window_shape.wgsl`,
 `src/platform/test/window.rs`, `src/app/test_context.rs`):
 
 - `Window::set_client_corner_radius` rounds the corners of a window whose
