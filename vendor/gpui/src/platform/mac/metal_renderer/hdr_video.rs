@@ -33,7 +33,8 @@ use super::MetalRenderer;
 /// paused or briefly hidden HDR video doesn't make the screen ramp up and down.
 const EDR_LINGER_FRAMES: u32 = 120;
 /// Plays: the pixel buffer attachment (`CFData`) that holds a Dolby Vision
-/// frame's reshaping, as `DoviParams` in shaders.metal. Plays sets it.
+/// frame's reshaping, as `DoviParams` in `shaders/hdr_video.metal`. Plays
+/// sets it.
 const DOLBY_VISION_ATTACHMENT: &str = "PlaysDolbyVision";
 /// Plays: the pixel buffer attachment (`CFNumber`) with the brightest an HDR
 /// surface's video gets, in nits, which tone mapping reaches the headroom
@@ -157,13 +158,14 @@ fn attached_number(buffer: &CVPixelBuffer, key: &'static str) -> Option<f32> {
         .filter(|number| number.is_finite() && *number > 0.)
 }
 
-/// Plays: the size of `DoviParams` in shaders.metal: six rows of matrices,
-/// then three curves of three `float4`s and eight pieces of seven.
+/// Plays: the size of `DoviParams` in `shaders/hdr_video.metal`: six rows
+/// of matrices, then three curves of three `float4`s and eight pieces of
+/// seven.
 const DOVI_PARAMS_SIZE: usize = 16 * (6 + 3 * (3 + 8 * 7));
 
 /// Plays: how `surface_hdr_fragment` turns an HDR surface into light, read
 /// from the color tags on its pixel buffer. Matches `HdrSurfaceParams` in
-/// shaders.metal.
+/// `shaders/hdr_video.metal`.
 #[repr(C)]
 pub(super) struct HdrSurfaceParams {
     /// Columns of a matrix from 16-bit texture samples (y, cb, cr, 1) to

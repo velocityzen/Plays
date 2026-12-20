@@ -45,7 +45,8 @@ files in their place; `build.rs` writes the WGSL so put together to
   for WGSL, which `blade_renderer.rs` compiles `shaders.wgsl` after. 8-bit
   surfaces are drawn as before. The Metal renderer's side of it, the
   screen's headroom and what each surface is drawn by, is in
-  `src/platform/mac/metal_renderer/hdr_video.rs`.
+  `src/platform/mac/metal_renderer/hdr_video.rs`, and its shaders, with
+  Dolby Vision's, in `src/platform/mac/shaders/hdr_video.metal`.
 - 10-bit surfaces that carry a `PlaysDolbyVision` attachment (a `CFData`
   that Plays sets) are Dolby Vision profile 5, drawn by a third shader,
   `surface_dovi_fragment`. The attachment holds the frame's reshaping curves
