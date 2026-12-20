@@ -382,16 +382,7 @@ fn open(
         channels: config.channels,
     };
     mixer.set_sample_rate(config.sample_rate);
-    let on_error = move |err: cpal::Error| match err.kind() {
-        ErrorKind::DeviceChanged => on_event(DeviceEvent::Followed),
-        ErrorKind::DeviceNotAvailable
-        | ErrorKind::StreamInvalidated
-        | ErrorKind::HostUnavailable => {
-            log::warn!("audio output lost: {err}");
-            on_event(DeviceEvent::Lost);
-        }
-        _ => log::error!("audio stream error: {err}"),
-    };
+    let on_error = on_stream_error(on_event);
     let mixer = mixer.clone();
     let stream = match sample_format {
         SampleFormat::F32 => build::<f32>(device, config, mixer, stream_latency, on_error),
@@ -404,6 +395,50 @@ fn open(
         other => Err(anyhow!("unsupported output sample format {other:?}")),
     }?;
     Ok((stream, playing))
+}
+
+/// What a stream does with what cpal tells of it: a device changed or
+/// lost goes to `on_event`. Other errors cpal goes on from, and some come
+/// at every poll for a while: ALSA's PulseAudio plugin, as alsa-plugins
+/// 1.2.7.1 has it, says "no timing data yet" as an I/O error till a new
+/// stream has some. So the first is said as a warning, the rest at debug,
+/// and how many came as the stream closes, as cpal lets go of this.
+fn on_stream_error(
+    on_event: impl Fn(DeviceEvent) + Send + 'static,
+) -> impl FnMut(cpal::Error) + Send + 'static {
+    let mut errors = StreamErrors(0);
+    move |err: cpal::Error| match err.kind() {
+        ErrorKind::DeviceChanged => on_event(DeviceEvent::Followed),
+        ErrorKind::DeviceNotAvailable
+        | ErrorKind::StreamInvalidated
+        | ErrorKind::HostUnavailable => {
+            log::warn!("audio output lost: {err}");
+            on_event(DeviceEvent::Lost);
+        }
+        _ => errors.note(&err),
+    }
+}
+
+/// How many errors a stream had that cpal went on from.
+struct StreamErrors(usize);
+
+impl StreamErrors {
+    fn note(&mut self, err: &cpal::Error) {
+        self.0 += 1;
+        if self.0 == 1 {
+            log::warn!("audio stream error: {err}");
+        } else {
+            log::debug!("audio stream error again: {err}");
+        }
+    }
+}
+
+impl Drop for StreamErrors {
+    fn drop(&mut self) {
+        if self.0 > 1 {
+            log::info!("the audio stream had {} errors", self.0);
+        }
+    }
 }
 
 fn build<T>(

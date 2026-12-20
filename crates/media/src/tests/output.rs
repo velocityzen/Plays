@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
 
@@ -285,4 +287,104 @@ fn a_device_asking_for_more_than_is_mixed_at_once_is_filled_whole() {
     let now = source.clock.now();
     let next = 9.5 + 10_000.0 / 48_000.0;
     assert!((now - next).abs() < 0.02, "then at {now}, not {next}");
+}
+
+/// What the output logs on this thread while `run` runs, each with its
+/// level.
+fn logged(run: impl FnOnce()) -> Vec<(log::Level, String)> {
+    static SET: OnceLock<bool> = OnceLock::new();
+    let set = SET.get_or_init(|| {
+        let set = log::set_logger(&Keeper).is_ok();
+        log::set_max_level(log::LevelFilter::Trace);
+        set
+    });
+    assert!(set, "another logger was set");
+    KEPT.with_borrow_mut(|kept| *kept = Some(Vec::new()));
+    run();
+    KEPT.with_borrow_mut(|kept| kept.take().unwrap_or_default())
+}
+
+thread_local! {
+    /// What the output logged on this thread, while it's kept.
+    static KEPT: RefCell<Option<Vec<(log::Level, String)>>> = const { RefCell::new(None) };
+}
+
+struct Keeper;
+
+impl log::Log for Keeper {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target() == module_path!().trim_end_matches("::tests")
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            KEPT.with_borrow_mut(|kept| {
+                if let Some(kept) = kept {
+                    kept.push((record.level(), record.args().to_string()));
+                }
+            });
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// An error cpal goes on from is said once, as a warning. Said again, it
+/// is logged at debug only, and how many there were is said as the stream
+/// lets go of its error handler, as it closes.
+#[test]
+fn a_stream_error_said_again_is_said_once_and_counted_as_the_stream_closes() {
+    let said = logged(|| {
+        let mut on_error = on_stream_error(|_| panic!("no device changed"));
+        for _ in 0..3 {
+            on_error(cpal::Error::with_message(
+                ErrorKind::BackendError,
+                "ALSA function 'snd_pcm_avail_delay' failed with error 'I/O error (5)'",
+            ));
+        }
+    });
+    let levels: Vec<_> = said.iter().map(|(level, _)| *level).collect();
+    assert_eq!(
+        levels,
+        [
+            log::Level::Warn,
+            log::Level::Debug,
+            log::Level::Debug,
+            log::Level::Info
+        ],
+        "{said:?}"
+    );
+    assert!(said[0].1.contains("I/O error (5)"), "{said:?}");
+    assert!(said[3].1.contains("3 errors"), "{said:?}");
+}
+
+/// A device changed or lost is told each time, and said as a warning when
+/// lost. Neither is one of the stream's errors: the one error after them
+/// is said as a warning, and no count follows.
+#[test]
+fn a_device_changed_or_lost_is_told_each_time() {
+    let (told, events) = mpsc::channel();
+    let said = logged(|| {
+        let mut on_error = on_stream_error(move |event| told.send(event).unwrap());
+        on_error(ErrorKind::DeviceChanged.into());
+        on_error(ErrorKind::DeviceNotAvailable.into());
+        on_error(ErrorKind::StreamInvalidated.into());
+        on_error(ErrorKind::BackendError.into());
+    });
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [DeviceEvent::Followed, DeviceEvent::Lost, DeviceEvent::Lost]
+    );
+    let said: Vec<_> = said
+        .iter()
+        .map(|(level, text)| (*level, text.split(':').next().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (log::Level::Warn, "audio output lost"),
+            (log::Level::Warn, "audio output lost"),
+            (log::Level::Warn, "audio stream error"),
+        ]
+    );
 }

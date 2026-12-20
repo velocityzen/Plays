@@ -1035,6 +1035,16 @@ bounds the items are laid out in took it off too, so it counted twice: the
 first item sat twice the padding down, the list scrolled that much further,
 and items still in view at its edges weren't drawn.
 
+`src/platform/linux/x11/client.rs` and `x11/clipboard.rs`: the X client
+handles the events already read in after each round of its event loop. A
+request that waits for its reply, made by a task, a timer or a draw, reads
+in the events that came before the reply. The socket then had nothing to
+read, so nothing woke the loop for those events. They waited till
+something else came, so a window resized as it opened kept its old bounds
+and its title. `X11Client::connect` takes the display to connect to and
+gives it to the clipboard. So a test can run a client of an Xvfb of its
+own (`x11/tests/client.rs`).
+
 The tone mapping and the Dolby Vision reshaping are Plays' `crates/hdr`'s,
 without FFmpeg: its curves, fitted to the screen, and its shaders' prelude,
 whose tests check it against the CPU, which Plays uses for software
