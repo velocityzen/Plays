@@ -39,6 +39,7 @@ float2 upscaled_position(float2 position, float2 texels, float2 moved,
                          uint upscaling);
 float2 upscaled_in(texture2d<float> texture, float2 position, uint upscaling);
 float2 content_position(float2 unit_vertex, ContentTransform content);
+float3 apply_gamma(float3 signal, float gamma);
 float corner_dash_velocity(float dv1, float dv2);
 float dash_alpha(float t, float period, float length, float dash_velocity,
                  float antialias_threshold);
@@ -1015,15 +1016,6 @@ vertex SurfaceVertexOutput surface_vertex(
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
 
-// Plays: gamma (see PLAYS.md), which bends the encoded signal between black
-// and SDR white, and beyond white alike. The same as Plays' apply_gamma.
-float3 apply_gamma(float3 signal, float gamma) {
-  if (gamma == 1.0) {
-    return signal;
-  }
-  return sign(signal) * pow(abs(signal), 1.0 / gamma);
-}
-
 fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
                                  texture2d<float> y_texture
                                  [[texture(SurfaceInputIndex_YTexture)]],
@@ -1428,3 +1420,4 @@ float4 fill_color(Background background,
 #include "shaders/superellipse.metal"
 #include "shaders/upscaling.metal"
 #include "shaders/content_transform.metal"
+#include "shaders/gamma.metal"

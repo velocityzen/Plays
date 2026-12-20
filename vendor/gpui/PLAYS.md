@@ -107,7 +107,8 @@ files in their place; `build.rs` writes the WGSL so put together to
   and Plays' own: the brightest channel's PQ signal through ST 2094-10's
   curve, the trims, then saturation.
 - Every surface is drawn with its `gamma`, 1 by default. It bends the
-  encoded signal between black and SDR white, `signal^(1/gamma)`; for HDR,
+  encoded signal between black and SDR white, `signal^(1/gamma)`
+  (`apply_gamma`, in `src/platform/mac/shaders/gamma.metal`); for HDR,
   tone mapping leaves room so highlights still end under the headroom:
   `bent_headroom` works that room out before the shader gets it.
 - The layer asks for EDR (`wantsExtendedDynamicRangeContent`) only while HDR
