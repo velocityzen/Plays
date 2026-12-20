@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{BlurLayer, Size};
 
-/// What a blur's pass makes, as in shaders.wgsl: its region of the
+/// What a blur's pass makes, as in `shaders/blur.wgsl`: its region of the
 /// viewport (left, top, right and bottom), how far apart its taps are
 /// across and down, how many each way of the middle, and their weights
 /// from the middle out, four to a vector.
@@ -33,8 +33,8 @@ struct ShaderBlurPassData {
     t_blur_source: gpu::TextureView,
 }
 
-/// Where a blur's laid, as in shaders.wgsl, and the clip shape it's
-/// laid within.
+/// Where a blur's laid, as in `shaders/blur.wgsl`, and the clip shape
+/// it's laid within.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct BlurLayParams {
@@ -53,9 +53,9 @@ struct ShaderBlurLayData {
     b_clip_bands: gpu::BufferPiece,
 }
 
-/// What a shape's pass grows, as in shaders.wgsl: its region of the
-/// viewport (left, top, right and bottom), and how far it grows it across
-/// and down.
+/// What a shape's pass grows, as in `shaders/blur.wgsl`: its region of
+/// the viewport (left, top, right and bottom), and how far it grows it
+/// across and down.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct GrowPassParams {
