@@ -649,10 +649,20 @@ impl Loader {
         }
     }
 
-    /// How long what plays lasts, once known.
+    /// How long what plays lasts, once known: as the version fetched now
+    /// says, or, till its playlist is read, as the playlist read last
+    /// says. A device keeps its item's duration between versions.
     fn duration(&self) -> Option<f64> {
         match &self.source {
-            Source::Hls(hls) => hls.playlists[hls.version].as_ref().map(Playlist::end),
+            Source::Hls(hls) => hls.playlists[hls.version]
+                .as_ref()
+                .or_else(|| {
+                    hls.playlists
+                        .iter()
+                        .flatten()
+                        .max_by_key(|playlist| playlist.read)
+                })
+                .map(Playlist::end),
             // Not the guess its rate is fetched by.
             Source::File(_) | Source::Unknown => self.known_duration,
         }

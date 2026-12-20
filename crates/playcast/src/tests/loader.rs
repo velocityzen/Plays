@@ -501,6 +501,57 @@ fn it_moves_up_when_the_speed_rises() {
     }
 }
 
+/// Moved to a version whose playlist it hasn't read, it says how long
+/// what plays lasts by the playlist it read last, as a device keeps its
+/// item's duration between versions: a sender told none takes it as the
+/// end.
+#[test]
+fn it_keeps_how_long_it_is_while_it_reads_another_versions_playlist() {
+    let served = stream();
+    let whole = SEGMENTS as f64 * SEGMENT;
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
+    assert_eq!(run.playback().duration, None, "none before a playlist");
+    run.go(60.0);
+    assert_eq!(run.playback().version, Some(2), "the heaviest");
+    let middle = format!("/{}video.m3u8", VERSIONS[1].1);
+    assert!(
+        !served.asked().iter().any(|(path, _)| *path == middle),
+        "the middle version's playlist isn't read yet: {:?}",
+        served.asked()
+    );
+    run.network(mbit(5.0), false);
+    let mut lost = None;
+    run.until(|playback, _| {
+        if playback.duration != Some(whole) {
+            lost.get_or_insert((playback.version, playback.duration));
+        }
+        playback.fetches.iter().any(|fetched| {
+            fetched.version == Some(1) && fetched.name.ends_with(".m4s") && fetched.failed.is_none()
+        })
+    });
+    assert_eq!(lost, None, "the version it fetched, and how long it said");
+}
+
+/// Where the playlist of the version it moves to fails, it says why, and
+/// still how long what plays lasts.
+#[test]
+fn a_version_whose_playlist_fails_says_why_and_how_long_it_is() {
+    let served = stream();
+    served.answer(&format!("{}video.m3u8", VERSIONS[1].1), Answer::status(404));
+    let mut run = Run::new(&served, "master.m3u8", Start::Seconds(0.0), 1.0, mbit(20.0));
+    run.go(60.0);
+    assert_eq!(run.playback().version, Some(2), "the heaviest");
+    run.network(mbit(5.0), false);
+    run.until(|playback, _| playback.failed.is_some());
+    let playback = run.playback();
+    assert_eq!(
+        playback.failed.map(|failed| failed.to_string()).as_deref(),
+        Some("video.m3u8: HTTP 404")
+    );
+    assert_eq!(playback.version, Some(1));
+    assert_eq!(playback.duration, Some(SEGMENTS as f64 * SEGMENT));
+}
+
 /// With the network cut, nothing more comes: it plays what it has, and
 /// then says its buffer is empty, till the network's back.
 #[test]
