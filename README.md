@@ -300,8 +300,10 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | Bluetooth headphones                                            | ✅    | ⬜    |
 | AirPlay 2 speaker                                               | ✅    | ⬜    |
 | AirPlay 1 speaker, such as an AirPort Express                   | ⬜    | ⬜    |
-| Apple TV                                                        | ✅    | ⬜    |
+| Apple TV 4K                                                     | ✅    | ⬜    |
+| Apple TV 3                                                      | ✅    | ⬜    |
 | TV of another make with AirPlay                                 | ✅    | ⬜    |
+| Streaming box of another make with AirPlay, such as a Roku      | ✅    | ⬜    |
 | Chromecast                                                      | ⬜    | ⬜    |
 | Google TV                                                       | ⬜    | ⬜    |
 | Nest speaker or display                                         | ⬜    | ⬜    |
