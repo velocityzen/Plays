@@ -8,8 +8,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, Div, Hsla, ParentElement, PathBuilder, Pixels, Styled, Window, canvas, div, fill,
-    point, px,
+    Bounds, Div, Hsla, InteractiveElement, ParentElement, PathBuilder, Pixels, Styled, Window,
+    canvas, div, fill, point, px,
 };
 use ui::theme::Theme;
 
@@ -250,14 +250,22 @@ impl Graph {
                     .child(format!("to {}", self.said_top)),
             );
         let inks = Inks::of(theme);
+        let title = self.title;
         let drawn = canvas(
             |_, _, _| (),
             move |bounds, (), window, _| self.paint(bounds, &inks, window),
         )
-        .w_full()
-        .h(px(HEIGHT))
-        .bg(theme.background);
-        div().flex().flex_col().gap_0p5().child(header).child(drawn)
+        .flex_1();
+        // Stretched across the column, not a share of its width: in a block
+        // in a flex column, as a card's rows are, a share of it is laid out
+        // as nothing where the header wraps.
+        let plot = div()
+            .debug_selector(move || format!("graph-{title}"))
+            .flex()
+            .h(px(HEIGHT))
+            .bg(theme.background)
+            .child(drawn);
+        div().flex().flex_col().gap_0p5().child(header).child(plot)
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, inks: &Inks, window: &mut Window) {

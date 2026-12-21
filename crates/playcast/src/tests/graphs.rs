@@ -262,6 +262,70 @@ fn a_limit_s_line_from_a_lone_point_is_drawn(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
 }
 
+/// What draws the graphs of a history as a group's card holds its rows,
+/// `width` wide: each in a block of its own, in a flex column.
+struct InCard {
+    graphs: [Graph; 3],
+    width: f32,
+}
+
+impl gpui::Render for InCard {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let theme = Theme::get(window, cx);
+        div().w(px(self.width)).flex().flex_col().children(
+            self.graphs
+                .clone()
+                .map(|graph| div().child(graph.view(&theme))),
+        )
+    }
+}
+
+/// Each graph's plot is as wide as its row, in a card as the window holds
+/// them: where what it says fits beside its title and its scale's top,
+/// and where it wraps, even in a row too narrow for its title and top.
+#[gpui::test]
+fn each_graph_s_plot_is_as_wide_as_its_row(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::window::set_up);
+    let start = Instant::now();
+    let mut history = History::default();
+    for (at, throughput) in [(0.0, 2e9), (1.0, 17.5e6), (2.0, 17.5e6)] {
+        let mut sample = sample(start, at, 20.0);
+        sample.throughput = Some(throughput);
+        sample.limit = Some(34.9e6);
+        sample.bandwidth = Some(11.4e6);
+        history.record(sample);
+    }
+    for width in [334.0, 120.0] {
+        let graphs = history.graphs(start + Duration::from_secs(3));
+        let window = cx.add_window(|_, _| InCard { graphs, width });
+        let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        let plot = |cx: &mut gpui::VisualTestContext, title: &str| {
+            let selector = format!("graph-{title}").leak();
+            cx.debug_bounds(selector).expect(selector)
+        };
+        for title in ["Throughput", "Ahead", "Version"] {
+            let plot = plot(cx, title);
+            assert_eq!(plot.size.width, px(width), "{title} in {width} px");
+            assert_eq!(plot.size.height, px(HEIGHT), "{title} in {width} px");
+        }
+        // The throughput's header, from the card's top, wraps: it's taller
+        // than the next one's.
+        let throughput = plot(cx, "Throughput");
+        let ahead = plot(cx, "Ahead");
+        let next = ahead.origin.y - throughput.bottom();
+        assert!(
+            throughput.origin.y > next,
+            "{:?} over {next:?}, in {width} px",
+            throughput.origin.y
+        );
+    }
+}
+
 /// A line's runs are broken where it has no point; a lone point is none.
 #[test]
 fn a_line_s_runs_are_broken_where_it_has_no_point() {
