@@ -3189,6 +3189,7 @@ dependencies = [
  "hegeltest",
  "metal",
  "naga",
+ "rayon",
  "serde",
  "serde_json",
  "skipped",

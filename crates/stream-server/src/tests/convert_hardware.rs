@@ -412,3 +412,65 @@ fn a_pass_that_fails_leaves_its_frame_and_the_rest_to_the_cpu() {
         assert_eq!(packets + last_packets(&mut encoder), 3, "{failing:?}");
     }
 }
+
+/// HDR10, 64 by 32 and 10 bits in memory, of stripes two columns wide, of
+/// 150 and 250 nits, with a Dolby Vision shot of a 1,000-nit master whose
+/// trim for 100 nits keeps tone detail of `code`.
+fn striped_shot(code: u16) -> frame::Video {
+    let mut stripes = frame::Video::new(Pixel::YUV420P10LE, 64, 32);
+    stripes.set_color_primaries(ffmpeg::color::Primaries::BT2020);
+    stripes.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::SMPTE2084);
+    stripes.set_color_space(ffmpeg::color::Space::BT2020NCL);
+    stripes.set_color_range(ffmpeg::color::Range::MPEG);
+    let luma = |x: usize| {
+        let nits = if (x / 2).is_multiple_of(2) {
+            150.0
+        } else {
+            250.0
+        };
+        (64.0 + ::hdr::nits_to_pq(nits) * 876.0).round() as u16
+    };
+    for plane in 0..3 {
+        let width = stripes.plane_width(plane) as usize;
+        let rows = stripes.plane_height(plane) as usize;
+        let (data, stride) = ffmpeg_safe::plane_mut(&mut stripes, plane).unwrap();
+        for row in data.chunks_mut(stride).take(rows) {
+            for (x, sample) in row[..width * 2]
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let code = if plane == 0 { luma(x) } else { 512 };
+                *sample = code.to_le_bytes();
+            }
+        }
+    }
+    let trim = ::hdr::Trim {
+        tone_detail: code,
+        ..::hdr::Trim::new(2081, [2048; 5])
+    };
+    let shot = ::hdr::ShotCurve::new([0, 1229, 3079], [2048; 3], 3079, &[trim]);
+    assert!(shot.attach(&mut stripes));
+    stripes
+}
+
+/// A shot's tone detail is worked out as the CPU works it out, on a
+/// picture the size it's encoded at: within a code, where without it the
+/// stripes would be codes apart.
+#[test]
+fn works_out_a_shots_tone_detail_as_the_cpu_does() {
+    for ten_bit in [false, true] {
+        let mut encoder = encoder((64, 32), ten_bit, None, false);
+        let detailed = striped_shot(4095);
+        let cpu = encoder.on_cpu(another(&detailed), None, None).unwrap();
+        let made = on_gpu(&mut encoder, another(&detailed), None, None, false);
+        if let Err(err) = near(&made, &cpu, 0.2, 1) {
+            panic!("10-bit {ten_bit}: {err}");
+        }
+        let without = encoder.on_cpu(striped_shot(0), None, None).unwrap();
+        let (_, largest) = apart(&made, &without);
+        let unit = if ten_bit { 4 } else { 1 };
+        assert!(largest > 3 * unit, "10-bit {ten_bit}: {largest} apart");
+    }
+}

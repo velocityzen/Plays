@@ -2,6 +2,8 @@
 mod hdr_video;
 pub(crate) use hdr_video::is_hdr;
 use hdr_video::{HdrSurfaceParams, dolby_vision_params};
+/// Plays: Dolby Vision's tone detail, see `tone_detail.rs`.
+mod tone_detail;
 // Plays: see `Backdrop`.
 mod backdrop;
 // Plays: see `BlurLayer`.
@@ -153,6 +155,9 @@ pub(crate) struct MetalRenderer {
     raw_develop_pipeline_state: metal::ComputePipelineState,
     /// Plays: the ProRes RAW frames last drawn, developed.
     developed: Vec<raw::Developed>,
+    /// Plays: what readies tone detail, and what it readied this frame.
+    tone_detail_pipelines: tone_detail::Pipelines,
+    tone_detail: Vec<tone_detail::Readied>,
     /// Plays: how many mosaics it has developed, for tests.
     mosaics_developed: usize,
     /// Plays: halves what's under backdrops, a level at a time.
@@ -347,6 +352,7 @@ impl MetalRenderer {
             DRAWABLE_FORMAT,
         );
         let raw_develop_pipeline_state = raw::develop_pipeline_state(&device, &library);
+        let tone_detail_pipelines = tone_detail::Pipelines::new(&device, &library);
 
         let backdrop_pass_pipeline_state = build_backdrop_pass_pipeline_state(&device, &library);
         let backdrops_pipeline_state = build_pipeline_state(
@@ -394,6 +400,8 @@ impl MetalRenderer {
             raw_surfaces_pipeline_state,
             raw_develop_pipeline_state,
             developed: Vec::new(),
+            tone_detail_pipelines,
+            tone_detail: Vec::new(),
             mosaics_developed: 0,
             backdrop_pass_pipeline_state,
             backdrops_pipeline_state,
@@ -588,6 +596,7 @@ impl MetalRenderer {
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
         self.develop_mosaics(scene);
+        self.ready_tone_detail(scene);
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue.new_command_buffer();
         let opaque = self.layer.as_ref().is_some_and(|layer| layer.is_opaque());
@@ -1523,8 +1532,11 @@ impl MetalRenderer {
                 } else {
                     &self.hdr_surfaces_pipeline_state
                 });
-                let params =
+                let mut params =
                     HdrSurfaceParams::new(&surface.image_buffer, &surface.look, self.edr_headroom);
+                let detail = self.tone_detail_of(&surface.image_buffer, &mut params);
+                command_encoder
+                    .set_fragment_texture(SurfaceInputIndex::DetailTexture as u64, Some(&detail));
                 command_encoder.set_fragment_bytes(
                     SurfaceInputIndex::HdrParams as u64,
                     mem::size_of_val(&params) as u64,
@@ -1923,6 +1935,8 @@ enum SurfaceInputIndex {
     DoviParams = 7,
     Gamma = 8,
     Upscaling = 9,
+    /// Plays: an HDR surface's tone detail, see `tone_detail.rs`.
+    DetailTexture = 10,
 }
 
 #[repr(C)]

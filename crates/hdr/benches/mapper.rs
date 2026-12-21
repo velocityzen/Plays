@@ -34,7 +34,7 @@ fn row(bencher: Bencher, mapper: &ToneMapper) {
     let mut bgra = vec![0; common::ROW * 4];
     bencher
         .counter(ItemsCount::new(common::ROW))
-        .bench_local(|| mapper.row(black_box(&rgb48), black_box(&mut bgra)));
+        .bench_local(|| mapper.row(0, black_box(&rgb48), black_box(&mut bgra)));
 }
 
 #[divan::bench]
@@ -63,7 +63,7 @@ fn tv_row(bencher: Bencher, transfer: Transfer, peak: Option<f32>) {
     bencher
         .counter(ItemsCount::new(common::ROW))
         .with_inputs(rgb48)
-        .bench_local_refs(|rgb48| mapper.row(transfer, black_box(rgb48)));
+        .bench_local_refs(|rgb48| mapper.row(transfer, 0, black_box(rgb48)));
 }
 
 #[divan::bench]
@@ -100,7 +100,7 @@ fn reshaped_row(bencher: Bencher, reshaping: &Reshaping) {
     let mut bgra = vec![0; common::ROW * 4];
     bencher
         .counter(ItemsCount::new(common::ROW))
-        .bench_local(|| mapper.reshaped_row(reshaping, black_box(rows), black_box(&mut bgra)));
+        .bench_local(|| mapper.reshaped_row(reshaping, 0, black_box(rows), black_box(&mut bgra)));
 }
 
 #[divan::bench]
@@ -128,7 +128,7 @@ fn tv_reshaped_row(bencher: Bencher, hdr10: bool) {
             if hdr10 {
                 mapper.reshaped_hdr10_row(&reshaping, black_box(rows), black_box(&mut rgb48));
             } else {
-                mapper.reshaped_row(&reshaping, black_box(rows), black_box(&mut rgb48));
+                mapper.reshaped_row(&reshaping, 0, black_box(rows), black_box(&mut rgb48));
             }
         });
 }

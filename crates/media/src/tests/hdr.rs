@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn runs_over_rows_with_padding() {
-    let mapper = ToneMapper::new(Transfer::Pq);
+    let mut mapper = ToneMapper::new(Transfer::Pq);
     let (width, height, stride) = (3, 200, 3 * 6 + 10);
     let mut data = vec![0u8; stride * height];
     // The last pixel of the last row is PQ reference white.
@@ -14,10 +14,70 @@ fn runs_over_rows_with_padding() {
     for i in 0..3 {
         data[last + 2 * i..][..2].copy_from_slice(&white);
     }
-    let out = tone_mapped(&mapper, &data, stride, width, height);
+    let out = tone_mapped(&mut mapper, &data, stride, width, height);
     assert_eq!(out.len(), width * height * 4);
     assert_eq!(&out[..4], &[0, 0, 0, 255]);
     assert!(out[out.len() - 4] > 230);
+}
+
+/// A shot whose trim for 100 nits keeps all of its tone detail.
+fn detailed_shot() -> ShotCurve {
+    let trim = ::hdr::Trim {
+        tone_detail: 4095,
+        ..::hdr::Trim::new(2081, [2048; 5])
+    };
+    ShotCurve::new([0, 1229, 3079], [2048; 3], 3079, &[trim])
+}
+
+/// A shot's tone detail is worked out on the whole picture first, its
+/// rows' padding left out, as the hdr crate works it out: fine stripes
+/// come out further apart than without it.
+#[test]
+fn works_out_a_shots_tone_detail_first() {
+    let (width, height, stride) = (24, 6, 24 * 6 + 10);
+    let mut data = vec![0xff; stride * height];
+    let code = |x: usize| {
+        let signal = if x.is_multiple_of(2) { 0.60f32 } else { 0.66 };
+        ((signal * 65535.0).round() as u16).to_le_bytes()
+    };
+    for row in data.chunks_mut(stride) {
+        for (x, pixel) in row[..width * 6]
+            .as_chunks_mut::<6>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            *pixel = [code(x); 3].concat().try_into().unwrap();
+        }
+    }
+    let shot = detailed_shot();
+    let mapper = || {
+        let mut mapper = ToneMapper::new(Transfer::Pq);
+        mapper.set_shot_curve(Some(&shot));
+        mapper
+    };
+    let out = tone_mapped(&mut mapper(), &data, stride, width, height);
+
+    let row = |y: usize| &data[y * stride..][..width * 6];
+    let rows = |mapper: &ToneMapper| -> Vec<u8> {
+        let mut out = vec![0; width * height * 4];
+        for (y, bgra) in out.chunks_mut(width * 4).enumerate() {
+            mapper.row(y, row(y), bgra);
+        }
+        out
+    };
+    let without = rows(&mapper());
+    let mut readied = mapper();
+    readied.ready_detail(width, height, row);
+    assert_eq!(out, rows(&readied));
+    let green = |out: &[u8], x: usize| i32::from(out[4 * (2 * width + x) + 1]);
+    let apart = |out: &[u8]| green(out, 13) - green(out, 12);
+    assert!(
+        apart(&out) > apart(&without),
+        "{} {}",
+        apart(&out),
+        apart(&without)
+    );
 }
 
 #[test]

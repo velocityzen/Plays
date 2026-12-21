@@ -11,6 +11,7 @@
 //! runs so where the CPU has them.
 
 use crate::curve::CurveTable;
+use crate::detail::{Detail, DetailRows};
 use crate::light::bt2020_luma;
 use crate::profile::{Fit, LightTable};
 use crate::shot::ShotTable;
@@ -29,6 +30,10 @@ const BLOCK: usize = 8;
 /// A block of pixels' light (or signals), each channel's apart.
 type Block = [[f32; BLOCK]; 3];
 
+/// A block of pixels' tone detail: the blur at each, and the share each
+/// keeps (`DetailRows::at`).
+type DetailBlock = [[f32; BLOCK]; 2];
+
 /// Turns HDR pictures, as nonlinear BT.2020 RGB48 from swscale, into 8-bit
 /// BGRA for an SDR screen.
 pub struct ToneMapper {
@@ -46,6 +51,9 @@ pub struct ToneMapper {
     shot: Shot,
     /// Its own curve, which fits pictures by neither.
     own: OwnCurve,
+    /// The tone detail of the picture whose rows it fits, where its shot
+    /// has some.
+    detail: Detail,
 }
 
 impl ToneMapper {
@@ -59,6 +67,7 @@ impl ToneMapper {
             curve: Curve::default(),
             shot: Shot::default(),
             own: OwnCurve::default(),
+            detail: Detail::default(),
         }
     }
 
@@ -91,15 +100,69 @@ impl ToneMapper {
 
     /// Fit pictures from now on by Dolby Vision's curve for their shot and
     /// its trims for an SDR screen, if given, rather than HDR10+'s or its
-    /// own curve.
+    /// own curve; set for each picture, whose tone detail is then readied
+    /// (`ready_detail`).
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
+        self.detail.forget();
     }
 
     /// Fit pictures from now on by `curve` where neither of their video's
     /// own curves does: Reinhard's to their peak at first.
     pub fn set_tone_curve(&mut self, curve: ToneCurve) {
         self.own.set(curve, self.own.peak);
+    }
+
+    /// Ready the tone detail of a `width` x `height` picture of RGB48LE
+    /// rows, `rows(y)` each, as `row` takes them, on the CPU's cores, after
+    /// its shot's curve is set (`set_shot_curve`) and before its rows: its
+    /// rows get it where the curve has some. Rows of another picture get
+    /// none.
+    pub fn ready_detail<'a>(
+        &mut self,
+        width: usize,
+        height: usize,
+        rows: impl Fn(usize) -> &'a [u8] + Sync,
+    ) {
+        let signals = Signals {
+            transfer: self.transfer,
+            tables: self.tables,
+        };
+        ready(
+            &mut self.detail,
+            &self.shot,
+            width,
+            height,
+            |out, shot, y| {
+                let (pixels, _) = rows(y).as_chunks::<6>();
+                run_blocks([pixels], out, &signals, &Differences(shot), None);
+            },
+        );
+    }
+
+    /// As `ready_detail`, for Dolby Vision's IPT, reshaped by `reshaping`,
+    /// in three planes, `rows(y)` their rows as `reshaped_row` takes them.
+    pub fn ready_reshaped_detail<'a>(
+        &mut self,
+        reshaping: &Reshaping,
+        width: usize,
+        height: usize,
+        rows: impl Fn(usize) -> [&'a [u8]; 3] + Sync,
+    ) {
+        let reshaped = Reshaped {
+            tables: self.tables,
+            reshaping,
+        };
+        ready(
+            &mut self.detail,
+            &self.shot,
+            width,
+            height,
+            |out, shot, y| {
+                let planes = rows(y).map(|row| row.as_chunks::<2>().0);
+                run_blocks(planes, out, &reshaped, &Differences(shot), None);
+            },
+        );
     }
 
     /// Apply `gamma` (see `apply_gamma`) to pictures from now on. For an
@@ -116,7 +179,7 @@ impl ToneMapper {
     fn pixel(&self, rgb: [u16; 3]) -> [u8; 4] {
         let [[r0, r1], [g0, g1], [b0, b1]] = rgb.map(u16::to_le_bytes);
         let mut bgra = [0; 4];
-        self.row(&[r0, r1, g0, g1, b0, b1], &mut bgra);
+        self.row(0, &[r0, r1, g0, g1, b0, b1], &mut bgra);
         bgra
     }
 
@@ -134,32 +197,35 @@ impl ToneMapper {
             channel[0] = light;
         }
         let mut bgra = [[0; 4]; BLOCK];
-        Srgb(self).encode(&block, &mut bgra);
+        Srgb(self).encode(&block, None, &mut bgra);
         bgra[0]
     }
 
-    /// A row of RGB48LE pixels, 6 bytes each, into BGRA, as far as both go.
-    pub fn row(&self, rgb48: &[u8], bgra: &mut [u8]) {
+    /// The row `y` of a picture, RGB48LE pixels, 6 bytes each, into BGRA,
+    /// as far as both go, with its tone detail where it's readied
+    /// (`ready_detail`).
+    pub fn row(&self, y: usize, rgb48: &[u8], bgra: &mut [u8]) {
         let (pixels, _) = rgb48.as_chunks::<6>();
         let (out, _) = bgra.as_chunks_mut::<4>();
         let signals = Signals {
             transfer: self.transfer,
             tables: self.tables,
         };
-        run_blocks([pixels], out, &signals, &Srgb(self));
+        run_blocks([pixels], out, &signals, &Srgb(self), self.detail.rows(y));
     }
 
-    /// A row of Dolby Vision's IPT, from its three 16-bit planes' rows
-    /// (swscale's 4:4:4), reshaped by `reshaping` into BGRA, as far as all
-    /// go. This is a PQ tone mapper.
-    pub fn reshaped_row(&self, reshaping: &Reshaping, rows: [&[u8]; 3], bgra: &mut [u8]) {
+    /// The row `y` of a picture of Dolby Vision's IPT, from its three
+    /// 16-bit planes' rows (swscale's 4:4:4), reshaped by `reshaping` into
+    /// BGRA, as far as all go, with its tone detail where it's readied
+    /// (`ready_reshaped_detail`). This is a PQ tone mapper.
+    pub fn reshaped_row(&self, reshaping: &Reshaping, y: usize, rows: [&[u8]; 3], bgra: &mut [u8]) {
         let planes = rows.map(|row| row.as_chunks::<2>().0);
         let (out, _) = bgra.as_chunks_mut::<4>();
         let reshaped = Reshaped {
             tables: self.tables,
             reshaping,
         };
-        run_blocks(planes, out, &reshaped, &Srgb(self));
+        run_blocks(planes, out, &reshaped, &Srgb(self), self.detail.rows(y));
     }
 }
 
@@ -180,6 +246,9 @@ pub struct TvMapper {
     shot: Shot,
     /// Its own curve, which fits pictures by neither.
     own: OwnCurve,
+    /// The tone detail of the picture whose rows it fits, where its shot
+    /// has some.
+    detail: Detail,
 }
 
 impl Default for TvMapper {
@@ -197,6 +266,7 @@ impl TvMapper {
             curve: Curve::default(),
             shot: Shot::default(),
             own: OwnCurve::default(),
+            detail: Detail::default(),
         }
     }
 
@@ -215,9 +285,64 @@ impl TvMapper {
 
     /// Fit pictures from now on by Dolby Vision's curve for their shot and
     /// its trims for an SDR TV, if given, rather than HDR10+'s or its own
-    /// curve.
+    /// curve; set for each picture, whose tone detail is then readied
+    /// (`ready_detail`).
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
+        self.detail.forget();
+    }
+
+    /// Ready the tone detail of a `width` x `height` picture of RGB48LE
+    /// rows in PQ or HLG (`transfer`), `rows(y)` each, as `row` takes them,
+    /// on the CPU's cores, after its shot's curve is set (`set_shot_curve`)
+    /// and before its rows: its rows get it where the curve has some. Rows
+    /// of another picture get none.
+    pub fn ready_detail<'a>(
+        &mut self,
+        transfer: Transfer,
+        width: usize,
+        height: usize,
+        rows: impl Fn(usize) -> &'a [u8] + Sync,
+    ) {
+        let signals = Signals {
+            transfer,
+            tables: self.tables,
+        };
+        ready(
+            &mut self.detail,
+            &self.shot,
+            width,
+            height,
+            |out, shot, y| {
+                let (pixels, _) = rows(y).as_chunks::<6>();
+                run_blocks([pixels], out, &signals, &Differences(shot), None);
+            },
+        );
+    }
+
+    /// As `ready_detail`, for Dolby Vision's IPT, reshaped by `reshaping`,
+    /// in three planes, `rows(y)` their rows as `reshaped_row` takes them.
+    pub fn ready_reshaped_detail<'a>(
+        &mut self,
+        reshaping: &Reshaping,
+        width: usize,
+        height: usize,
+        rows: impl Fn(usize) -> [&'a [u8]; 3] + Sync,
+    ) {
+        let reshaped = Reshaped {
+            tables: self.tables,
+            reshaping,
+        };
+        ready(
+            &mut self.detail,
+            &self.shot,
+            width,
+            height,
+            |out, shot, y| {
+                let planes = rows(y).map(|row| row.as_chunks::<2>().0);
+                run_blocks(planes, out, &reshaped, &Differences(shot), None);
+            },
+        );
     }
 
     /// Fit pictures from now on by `curve` where neither of their video's
@@ -226,29 +351,37 @@ impl TvMapper {
         self.own.set(curve, self.own.peak);
     }
 
-    /// A row of RGB48LE pixels in PQ or HLG (`transfer`), nonlinear BT.2020
-    /// as swscale makes them, fitted to SDR in place, as far as it goes in
-    /// whole pixels.
-    pub fn row(&self, transfer: Transfer, rgb48: &mut [u8]) {
+    /// The row `y` of a picture, RGB48LE pixels in PQ or HLG (`transfer`),
+    /// nonlinear BT.2020 as swscale makes them, fitted to SDR in place, as
+    /// far as it goes in whole pixels, with its tone detail where it's
+    /// readied (`ready_detail`).
+    pub fn row(&self, transfer: Transfer, y: usize, rgb48: &mut [u8]) {
         let (pixels, _) = rgb48.as_chunks_mut::<6>();
         let signals = Signals {
             transfer,
             tables: self.tables,
         };
-        run_in_place(pixels, &signals, &Bt1886(self));
+        run_in_place(pixels, &signals, &Bt1886(self), self.detail.rows(y));
     }
 
-    /// A row of Dolby Vision's IPT, from its three 16-bit planes' rows
-    /// (swscale's 4:4:4), reshaped by `reshaping` and fitted to SDR into
-    /// RGB48, as far as all go.
-    pub fn reshaped_row(&self, reshaping: &Reshaping, rows: [&[u8]; 3], rgb48: &mut [u8]) {
+    /// The row `y` of a picture of Dolby Vision's IPT, from its three
+    /// 16-bit planes' rows (swscale's 4:4:4), reshaped by `reshaping` and
+    /// fitted to SDR into RGB48, as far as all go, with its tone detail
+    /// where it's readied (`ready_reshaped_detail`).
+    pub fn reshaped_row(
+        &self,
+        reshaping: &Reshaping,
+        y: usize,
+        rows: [&[u8]; 3],
+        rgb48: &mut [u8],
+    ) {
         let planes = rows.map(|row| row.as_chunks::<2>().0);
         let (out, _) = rgb48.as_chunks_mut::<6>();
         let reshaped = Reshaped {
             tables: self.tables,
             reshaping,
         };
-        run_blocks(planes, out, &reshaped, &Bt1886(self));
+        run_blocks(planes, out, &reshaped, &Bt1886(self), self.detail.rows(y));
     }
 
     /// As `reshaped_row`, but into HDR10: RGB48 in BT.2020's primaries,
@@ -260,7 +393,23 @@ impl TvMapper {
             tables: self.tables,
             reshaping,
         };
-        run_blocks(planes, out, &reshaped, &Pq(self.tables));
+        run_blocks(planes, out, &reshaped, &Pq(self.tables), None);
+    }
+}
+
+/// Ready `detail` for a picture fitted by `shot`'s curve, each row's
+/// differences as `differences` writes them by its table, where it has tone
+/// detail; else not ready for any.
+fn ready(
+    detail: &mut Detail,
+    shot: &Shot,
+    width: usize,
+    height: usize,
+    differences: impl Fn(&mut [f32], &ShotTable, usize) + Sync,
+) {
+    match shot.table.as_ref().filter(|table| table.detail() > 0.0) {
+        Some(table) => detail.ready(width, height, |y, out| differences(out, table, y)),
+        None => detail.forget(),
     }
 }
 
@@ -461,7 +610,8 @@ trait Encoding {
     /// A pixel, written.
     type Pixel: Copy + Default;
 
-    fn encode(&self, light: &Block, out: &mut [Self::Pixel; BLOCK]);
+    /// `light` written into `out`, by `detail` where it has tone detail.
+    fn encode(&self, light: &Block, detail: Option<&DetailBlock>, out: &mut [Self::Pixel; BLOCK]);
 }
 
 /// For an SDR screen: fitted to SDR, as BGRA by the mapper's sRGB table.
@@ -471,8 +621,16 @@ impl Encoding for Srgb<'_> {
     type Pixel = [u8; 4];
 
     #[inline(always)]
-    fn encode(&self, light: &Block, out: &mut [[u8; 4]; BLOCK]) {
-        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot, &self.0.own);
+    fn encode(&self, light: &Block, detail: Option<&DetailBlock>, out: &mut [[u8; 4]; BLOCK]) {
+        let mapper = self.0;
+        let steps = fitted(
+            light,
+            mapper.peak,
+            &mapper.curve,
+            &mapper.shot,
+            &mapper.own,
+            detail,
+        );
         for (i, out) in out.iter_mut().enumerate() {
             let byte = |c: usize| self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize];
             *out = [byte(2), byte(1), byte(0), 255];
@@ -488,8 +646,16 @@ impl Encoding for Bt1886<'_> {
     type Pixel = [u8; 6];
 
     #[inline(always)]
-    fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
-        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot, &self.0.own);
+    fn encode(&self, light: &Block, detail: Option<&DetailBlock>, out: &mut [[u8; 6]; BLOCK]) {
+        let mapper = self.0;
+        let steps = fitted(
+            light,
+            mapper.peak,
+            &mapper.curve,
+            &mapper.shot,
+            &mapper.own,
+            detail,
+        );
         for (i, out) in out.iter_mut().enumerate() {
             let sample = |c: usize| {
                 self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize].to_le_bytes()
@@ -507,7 +673,7 @@ impl Encoding for Pq<'_> {
     type Pixel = [u8; 6];
 
     #[inline(always)]
-    fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
+    fn encode(&self, light: &Block, _: Option<&DetailBlock>, out: &mut [[u8; 6]; BLOCK]) {
         let mut codes = [[0u16; BLOCK]; 3];
         for (codes, light) in codes.iter_mut().zip(light) {
             for (code, &light) in codes.iter_mut().zip(light) {
@@ -526,8 +692,24 @@ impl Encoding for Pq<'_> {
     }
 }
 
+/// For tone detail: how far a shot's curve takes each pixel's brightest
+/// channel down, in PQ (`ShotTable::difference`).
+struct Differences<'a>(&'a ShotTable);
+
+impl Encoding for Differences<'_> {
+    type Pixel = f32;
+
+    #[inline(always)]
+    fn encode(&self, light: &Block, _: Option<&DetailBlock>, out: &mut [f32; BLOCK]) {
+        for (i, out) in out.iter_mut().enumerate() {
+            *out = (self.0).difference(bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]));
+        }
+    }
+}
+
 /// Linear BT.2020 light, relative to SDR white, fitted to SDR: in BT.709,
-/// by Dolby Vision's `shot` curve, if given, else under SDR white by
+/// by Dolby Vision's `shot` curve, if given, with tone detail by `detail`,
+/// else under SDR white by
 /// HDR10+'s `curve` for the scene, if given, or by its `own` curve: looked
 /// up in its table, or Reinhard's (`reinhard`) to the video's `peak`; as
 /// each channel's step in an encoding table.
@@ -538,9 +720,10 @@ fn fitted(
     curve: &Curve,
     shot: &Shot,
     own: &OwnCurve,
+    detail: Option<&DetailBlock>,
 ) -> [[i32; BLOCK]; 3] {
     if let Some(shot) = &shot.table {
-        return shot_curved(light, shot);
+        return shot_curved(light, shot, detail);
     }
     if let Some(curve) = &curve.table {
         return curved(light, curve);
@@ -626,12 +809,17 @@ fn curved(light: &Block, curve: &CurveTable) -> [[i32; BLOCK]; 3] {
     steps
 }
 
-/// As `fitted`, by Dolby Vision's curve for the shot and its trims.
+/// As `fitted`, by Dolby Vision's curve for the shot and its trims, with
+/// tone detail by `detail`.
 #[inline(always)]
-fn shot_curved(light: &Block, shot: &ShotTable) -> [[i32; BLOCK]; 3] {
+fn shot_curved(light: &Block, shot: &ShotTable, detail: Option<&DetailBlock>) -> [[i32; BLOCK]; 3] {
     let mut steps = [[0i32; BLOCK]; 3];
     for i in 0..BLOCK {
-        let rgb = shot.tone(bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]));
+        let detail = detail.map_or([0.0; 2], |[blurred, kept]| [blurred[i], kept[i]]);
+        let rgb = shot.tone(
+            bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]),
+            detail,
+        );
         for (steps, c) in steps.iter_mut().zip(rgb) {
             steps[i] = nearest(unit(c) * ENCODE_STEPS as f32);
         }
@@ -639,22 +827,23 @@ fn shot_curved(light: &Block, shot: &ShotTable) -> [[i32; BLOCK]; 3] {
     steps
 }
 
-/// `light` of `inputs` encoded into `out`, as far as all of them go (see
-/// `by_blocks`): on x86_64 built for AVX2 and FMA too, and run so where
-/// the CPU has them.
+/// `light` of `inputs` encoded into `out`, as far as all of them go, by
+/// the row's tone detail `detail` (see `by_blocks`): on x86_64 built for
+/// AVX2 and FMA too, and run so where the CPU has them.
 #[inline(always)]
 fn run_blocks<I: Copy + Default, const K: usize, E: Encoding>(
     inputs: [&[I]; K],
     out: &mut [E::Pixel],
     light: &impl Light<I, K>,
     encoding: &E,
+    detail: Option<DetailRows>,
 ) {
     #[cfg(target_arch = "x86_64")]
     if avx2() {
         // SAFETY: the CPU has AVX2 and FMA, which it's built for.
-        return unsafe { by_blocks_avx2(inputs, out, light, encoding) };
+        return unsafe { by_blocks_avx2(inputs, out, light, encoding, detail) };
     }
-    by_blocks(inputs, out, light, encoding);
+    by_blocks(inputs, out, light, encoding, detail);
 }
 
 /// `by_blocks`, built for AVX2 and FMA.
@@ -665,24 +854,27 @@ fn by_blocks_avx2<I: Copy + Default, const K: usize, E: Encoding>(
     out: &mut [E::Pixel],
     light: &impl Light<I, K>,
     encoding: &E,
+    detail: Option<DetailRows>,
 ) {
-    by_blocks(inputs, out, light, encoding);
+    by_blocks(inputs, out, light, encoding, detail);
 }
 
-/// `light` of `pixels` encoded over them (see `in_place`): on x86_64
-/// built for AVX2 and FMA too, and run so where the CPU has them.
+/// `light` of `pixels` encoded over them, by the row's tone detail
+/// `detail` (see `in_place`): on x86_64 built for AVX2 and FMA too, and
+/// run so where the CPU has them.
 #[inline(always)]
 fn run_in_place<P: Copy + Default, E: Encoding<Pixel = P>>(
     pixels: &mut [P],
     light: &impl Light<P, 1>,
     encoding: &E,
+    detail: Option<DetailRows>,
 ) {
     #[cfg(target_arch = "x86_64")]
     if avx2() {
         // SAFETY: the CPU has AVX2 and FMA, which it's built for.
-        return unsafe { in_place_avx2(pixels, light, encoding) };
+        return unsafe { in_place_avx2(pixels, light, encoding, detail) };
     }
-    in_place(pixels, light, encoding);
+    in_place(pixels, light, encoding, detail);
 }
 
 /// `in_place`, built for AVX2 and FMA.
@@ -692,19 +884,34 @@ fn in_place_avx2<P: Copy + Default, E: Encoding<Pixel = P>>(
     pixels: &mut [P],
     light: &impl Light<P, 1>,
     encoding: &E,
+    detail: Option<DetailRows>,
 ) {
-    in_place(pixels, light, encoding);
+    in_place(pixels, light, encoding, detail);
+}
+
+/// The tone detail of the block of pixels from `x` of a row: none where
+/// the row has none.
+#[inline(always)]
+fn detail_block(detail: Option<DetailRows>, x: usize) -> Option<DetailBlock> {
+    detail.map(|rows| {
+        let mut block = [[0.0; BLOCK]; 2];
+        for i in 0..BLOCK {
+            [block[0][i], block[1][i]] = rows.at(x + i);
+        }
+        block
+    })
 }
 
 /// `light` of `inputs` encoded into `out` a block of pixels at a time, as
-/// far as all of them go: a short last block through copies, by the same
-/// calls, so they're inlined once.
+/// far as all of them go, by the row's tone detail `detail`: a short last
+/// block through copies, by the same calls, so they're inlined once.
 #[inline(always)]
 fn by_blocks<I: Copy + Default, const K: usize, E: Encoding>(
     inputs: [&[I]; K],
     out: &mut [E::Pixel],
     light: &impl Light<I, K>,
     encoding: &E,
+    detail: Option<DetailRows>,
 ) {
     let len = inputs
         .iter()
@@ -727,27 +934,31 @@ fn by_blocks<I: Copy + Default, const K: usize, E: Encoding>(
         } else {
             (last.each_ref(), &mut last_out)
         };
-        encoding.encode(&light.light(inputs), out);
+        let detail = detail_block(detail, n * BLOCK);
+        encoding.encode(&light.light(inputs), detail.as_ref(), out);
     }
     out_rest.copy_from_slice(&last_out[..out_rest.len()]);
 }
 
 /// `light` of `pixels` encoded over them a block at a time, each block's
-/// light worked out before it's written over: a short last block through
-/// a copy, by the same calls, so they're inlined once.
+/// light worked out before it's written over, by the row's tone detail
+/// `detail`: a short last block through a copy, by the same calls, so
+/// they're inlined once.
 #[inline(always)]
 fn in_place<P: Copy + Default, E: Encoding<Pixel = P>>(
     pixels: &mut [P],
     light: &impl Light<P, 1>,
     encoding: &E,
+    detail: Option<DetailRows>,
 ) {
     let (blocks, rest) = pixels.as_chunks_mut::<BLOCK>();
     let mut last = [P::default(); BLOCK];
     last[..rest.len()].copy_from_slice(rest);
     let short = (!rest.is_empty()).then_some(&mut last);
-    for block in blocks.iter_mut().chain(short) {
+    for (n, block) in blocks.iter_mut().chain(short).enumerate() {
         let light = light.light([block]);
-        encoding.encode(&light, block);
+        let detail = detail_block(detail, n * BLOCK);
+        encoding.encode(&light, detail.as_ref(), block);
     }
     rest.copy_from_slice(&last[..rest.len()]);
 }

@@ -57,6 +57,7 @@ fn trim(tc: &TestCase, least: u16) -> Trim {
         codes: std::array::from_fn(|_| code(tc)),
         mid_contrast: code(tc),
         vectors: std::array::from_fn(|_| std::array::from_fn(|_| tc.draw(gs::integers::<u8>()))),
+        tone_detail: code(tc),
     }
 }
 

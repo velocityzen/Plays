@@ -143,5 +143,5 @@ fragment float4 surface_raw_fragment(
     constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
   constexpr sampler linear_clamp(filter::linear, address::clamp_to_edge);
   float2 position = upscaled_in(developed, input.texture_position, upscaling);
-  return hdr_output(developed.sample(linear_clamp, position).rgb, params, gamma);
+  return hdr_output(developed.sample(linear_clamp, position).rgb, params, gamma, float2(0.0));
 }

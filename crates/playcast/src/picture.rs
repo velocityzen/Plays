@@ -117,9 +117,10 @@ impl Pictures {
                 mapper.set_curve(None);
                 mapper.set_shot_curve(hdr::ShotCurve::of(frame).as_ref());
                 let planes = [plane(0)?, plane(1)?, plane(2)?];
+                let rows = |y: usize| planes.map(|(data, stride)| &data[y * stride..][..width * 2]);
+                mapper.ready_reshaped_detail(reshaping, width, height, rows);
                 for (y, out) in bgra.chunks_exact_mut(width * 4).enumerate() {
-                    let rows = planes.map(|(data, stride)| &data[y * stride..][..width * 2]);
-                    mapper.reshaped_row(reshaping, rows, out);
+                    mapper.reshaped_row(reshaping, y, rows(y), out);
                 }
             }
             (Some(mapper), None) => {
@@ -127,8 +128,10 @@ impl Pictures {
                 mapper.set_curve(hdr::SceneCurve::of(frame).as_ref());
                 mapper.set_shot_curve(hdr::ShotCurve::of(frame).as_ref());
                 let (data, stride) = plane(0)?;
+                let row = |y: usize| &data[y * stride..][..width * 6];
+                mapper.ready_detail(width, height, row);
                 for (y, out) in bgra.chunks_exact_mut(width * 4).enumerate() {
-                    mapper.row(&data[y * stride..][..width * 6], out);
+                    mapper.row(y, row(y), out);
                 }
             }
             (None, _) => {

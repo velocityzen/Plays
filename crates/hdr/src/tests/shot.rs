@@ -38,8 +38,19 @@ pub(super) fn contrasted(target: u16, codes: [u16; 5], mid_contrast: u16) -> Tri
 /// The mid-contrast of `level8`'s trims, `ignore/DVprofile10.mkv`'s.
 const MID_CONTRAST: u16 = 2664;
 
+/// The tone detail of `level8`'s trims, `ignore/DVprofile10.mkv`'s.
+const TONE_DETAIL: u16 = 2048;
+
+/// Trims of these codes as `level8` gives them.
+fn of_level8(target: u16, codes: [u16; 5]) -> Trim {
+    Trim {
+        tone_detail: TONE_DETAIL,
+        ..contrasted(target, codes, MID_CONTRAST)
+    }
+}
+
 /// Level 8's trims for the display numbered `index`, its mid-contrast
-/// `MID_CONTRAST`.
+/// `MID_CONTRAST` and tone detail `TONE_DETAIL`.
 fn level8(index: u8, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Block {
     Block::L8(sys::DmLevel8 {
         target_display_index: index,
@@ -48,7 +59,7 @@ fn level8(index: u8, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Bl
         trim_power: power,
         trim_chroma_weight: chroma,
         trim_saturation_gain: saturation,
-        ms_weight: 2048,
+        ms_weight: TONE_DETAIL,
         target_mid_contrast: MID_CONTRAST,
         clip_trim: 0,
         saturation_vector_field: [0; 6],
@@ -122,9 +133,9 @@ fn a_frames_rpu_gives_its_shot_its_offsets_and_its_trims_level_2s_first() {
         curve.trims(),
         [
             trim(2081, [2602, 2079, 2580, 993, 2089]),
-            contrasted(2547, [2100, 2048, 2048, 2048, 2048], MID_CONTRAST),
+            of_level8(2547, [2100, 2048, 2048, 2048, 2048]),
             trim(2851, [2256, 2048, 2256, 2048, 2048]),
-            contrasted(3079, [2300, 2048, 2048, 2048, 2048], MID_CONTRAST),
+            of_level8(3079, [2300, 2048, 2048, 2048, 2048]),
         ]
     );
     assert_eq!(curve.version, CmVersion::V2_9);
@@ -152,8 +163,8 @@ fn a_frame_whose_rpu_has_a_level_254_gives_cm_v4s_curve_and_only_level_8s_trims(
     assert_eq!(
         curve.trims(),
         [
-            contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST),
-            contrasted(3079, [2300, 2048, 2048, 2048, 2048], MID_CONTRAST),
+            of_level8(2081, [2216, 2048, 2828, 2048, 2048]),
+            of_level8(3079, [2300, 2048, 2048, 2048, 2048]),
         ]
     );
 }
@@ -343,6 +354,7 @@ fn a_frame_gives_back_the_curve_put_on_it() {
         &[
             Trim {
                 vectors: [[0, 1, 128, 200, 255, 128], [128, 128, 60, 128, 128, 7]],
+                tone_detail: 512,
                 ..contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST)
             },
             contrasted(2851, NONE, 0),
@@ -381,7 +393,7 @@ fn a_curve_keeps_the_first_trims_for_each_display_the_dimmest_first_as_many_as_i
 fn trims_and_offsets_are_read_as_their_codes_say() {
     let none = trim(2081, NONE).values();
     assert_eq!(none[..7], [2081.0 / 4095.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
-    assert_eq!(none[7..], [0.0; 12]);
+    assert_eq!(none[7..], [0.0; 13]);
     let values = contrasted(2081, [2602, 2079, 2580, 993, 2089], MID_CONTRAST).values();
     let [_, slope, offset, power, chroma, saturation, contrast] = values[..7].try_into().unwrap();
     assert!(close(contrast, 0.150_39, 1e-5));
@@ -397,9 +409,22 @@ fn trims_and_offsets_are_read_as_their_codes_say() {
         [-1.0, -0.5, 0.0, 0.5, 127.0 / 128.0, 1.0 / 128.0]
     );
     assert_eq!(
-        vectored[13..],
+        vectored[13..19],
         [-0.5, -0.25, 0.0, 0.25, 127.0 / 256.0, 1.0 / 256.0]
     );
+    // Tone detail: a code over 4096, no more than 1.
+    let detail = |tone_detail| {
+        Trim {
+            tone_detail,
+            ..trim(2081, NONE)
+        }
+        .values()[19]
+    };
+    assert_eq!(
+        [0, 512, 2048, 4095].map(detail),
+        [0.0, 0.125, 0.5, 4095.0 / 4096.0]
+    );
+    assert_eq!(detail(8191), 1.0);
     assert!(close(slope, 1.135_25, 1e-5));
     assert!(close(offset, 0.007_57, 1e-5));
     assert!(close(power, 1.129_88, 1e-5));
@@ -576,7 +601,7 @@ fn a_curves_table_follows_it_for_an_sdr_screen() {
     let table = ShotTable::new(&curve);
     for nits in [0.001, 0.05, 1.0, 20.0, 100.0, 203.0, 600.0, 1000.0, 4000.0] {
         let light = nits / REFERENCE_WHITE_NITS;
-        let [tabled, ..] = table.tone([light; 3]);
+        let [tabled, ..] = table.tone([light; 3], [0.0; 2]);
         let [.., chroma, saturation] = fitted.trims;
         let exact = fitted.light(light);
         let [exact, ..] = saturated([exact; 3], chroma, saturation, fitted.peak_light);
@@ -889,10 +914,10 @@ fn a_fitted_curves_six_vector_trims_are_the_screens_and_in_its_params() {
     let fitted = curve.fitted(100.0);
     let values = vectored.values();
     assert_eq!(fitted.vectors[0], values[7..13]);
-    assert_eq!(fitted.vectors[1], values[13..]);
+    assert_eq!(fitted.vectors[1], values[13..19]);
     let params = fitted.params();
     assert_eq!(params[20..26], values[7..13]);
-    assert_eq!(params[26..32], values[13..]);
+    assert_eq!(params[26..32], values[13..19]);
     // Eased to none past the brightest display, by the mastering peak.
     let curve = ShotCurve::new(
         [0, 1229, 2774],
@@ -904,4 +929,63 @@ fn a_fitted_curves_six_vector_trims_are_the_screens_and_in_its_params() {
         }],
     );
     assert_eq!(curve.fitted(4000.0).vectors, [[0.0; 6]; 2]);
+}
+
+#[test]
+fn a_fitted_curves_tone_detail_is_the_screens_and_in_its_params() {
+    let detailed = |target, tone_detail| Trim {
+        tone_detail,
+        ..trim(target, NONE)
+    };
+    let curve = ShotCurve::new(
+        [0, 1229, 2774],
+        [2048; 3],
+        3079,
+        &[detailed(2081, 2048), detailed(2851, 512)],
+    );
+    let sdr = curve.fitted(100.0);
+    assert_eq!(sdr.detail, 0.5);
+    assert_eq!(sdr.params()[19], 0.5);
+    // Mixed between displays by their signals, eased to none past the
+    // brightest by the mastering peak.
+    let between = curve.fitted(300.0).detail;
+    assert!(0.125 < between && between < 0.5, "{between}");
+    let past = [600.0, 800.0, 1000.0].map(|nits| curve.fitted(nits).detail);
+    assert!(
+        past[0] <= 0.125 && past[0] > past[1] && past[1] > past[2],
+        "{past:?}"
+    );
+    assert_eq!(curve.fitted(4000.0).detail, 0.0);
+    // None without trims.
+    let bare = ShotCurve::new([0, 1229, 2774], [2048; 3], 3079, &[]);
+    assert_eq!(bare.fitted(100.0).params()[19], 0.0);
+}
+
+#[test]
+fn levels_2_and_8_give_their_tone_detail_and_level_2s_minus_1_is_none() {
+    let read = |blocks: &[Block]| {
+        let mut all = vec![Block::L1(sys::DmLevel1 {
+            min_pq: 0,
+            max_pq: 2774,
+            avg_pq: 1229,
+        })];
+        all.extend_from_slice(blocks);
+        let frame = rpu_frame(TransferCharacteristic::SMPTE2084, &all);
+        let curve = ShotCurve::of(&frame).expect("a shot's curve");
+        curve
+            .trims()
+            .iter()
+            .map(|t| t.tone_detail)
+            .collect::<Vec<_>>()
+    };
+    let weighted = |ms_weight| {
+        let Block::L2(trim) = level2(2081, NONE) else {
+            unreachable!("level2 gives a level 2")
+        };
+        Block::L2(sys::DmLevel2 { ms_weight, ..trim })
+    };
+    assert_eq!(read(&[weighted(-1)]), [0]);
+    assert_eq!(read(&[weighted(512)]), [512]);
+    assert_eq!(read(&[weighted(-300)]), [0], "below none is none");
+    assert_eq!(read(&[level8(48, NONE)]), [TONE_DETAIL]);
 }
