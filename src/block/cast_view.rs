@@ -17,7 +17,7 @@ use super::controls_view::BlockControlsView;
 use crate::api::commands::{output, window as windows};
 use crate::audio::outputs::{self, SYSTEM_DEFAULT};
 use crate::audio::{AudioEngine, airplay_id, output_kind};
-use crate::cast::{Casting, Device, Phase, Protocol, Shows, plays};
+use crate::cast::{Casting, Device, Phase, Protocol, Shows};
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Settings};
 use media::decoder::MediaInfo;
@@ -394,14 +394,11 @@ fn is_cast_to(id: &str, cast: &Device) -> bool {
 }
 
 /// Device `device`, the `i`th the block can be cast to, `checked` while it
-/// is; picking it casts the block there.
-/// A device's row: its name, how Plays reaches it, and for another Plays,
-/// what it says it can do.
+/// is; picking it casts the block there. Its row says its name and how
+/// Plays reaches it, and nothing more: what another Plays can do shows in
+/// Settings.
 fn cast_row(i: usize, device: Device, checked: bool, cx: &Context<BlockView>) -> AnyElement {
-    let detail = match Casting::capabilities(cx, &device) {
-        Some(capabilities) => format!("{} · {}", device.kind, plays::said(&capabilities)),
-        None => device.kind.name().to_owned(),
-    };
+    let detail = device.kind.name();
     MenuRow::new(
         ElementId::Name(format!("cast-{i}").into()),
         device.name.clone(),
