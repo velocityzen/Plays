@@ -81,10 +81,7 @@ fn a_scene_curve_attached_is_found_again_while_its_followed() {
 /// A curve as `ignore/Mystery Box Dolby Vision Profile 5.mp4`'s RPU gives
 /// it for its first shot: mastered at 1,000 nits, trimmed for 100.
 fn sample_shot() -> ShotCurve {
-    let trim = ::hdr::Trim {
-        target: 2081,
-        codes: [2310, 2048, 2363, 993, 2089],
-    };
+    let trim = ::hdr::Trim::new(2081, [2310, 2048, 2363, 993, 2089]);
     ShotCurve::new([12, 1716, 3026], [2048; 3], 3079, &[trim])
 }
 

@@ -881,10 +881,7 @@ fn numbered_shot((width, height): (u32, u32)) -> frame::Video {
         }
     }
     tag_pq(&mut frame);
-    let trim = ::hdr::Trim {
-        target: 2081,
-        codes: [2310, 2048, 2363, 993, 2089],
-    };
+    let trim = ::hdr::Trim::new(2081, [2310, 2048, 2363, 993, 2089]);
     let shot = ::hdr::ShotCurve::new([12, 1716, 3026], [2048; 3], 3079, &[trim]);
     hdr::attach_shot_curve(&mut frame, &shot).unwrap();
     frame

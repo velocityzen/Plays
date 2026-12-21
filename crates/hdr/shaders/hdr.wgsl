@@ -43,8 +43,8 @@ fn hlg_to_nits(signal: vec3<f32>) -> vec3<f32> {
 
 // --- Fitted under a screen's headroom --- //
 
-// Float `i` of sixteen parameters.
-fn param16(params: array<vec4<f32>, 4>, i: i32) -> f32 {
+// Float `i` of thirty-two parameters.
+fn param32(params: array<vec4<f32>, 8>, i: i32) -> f32 {
     var values = params;
     return values[i / 4][i % 4];
 }
@@ -122,28 +122,59 @@ fn scene_tone_map(rgb: vec3<f32>, headroom: f32, curve: array<vec4<f32>, 5>) -> 
     return rgb * (scene_curve(brightest, curve) * headroom / brightest);
 }
 
+// A PQ signal through Dolby Vision's curve for the shot, before the
+// screen's black and peak, as the hdr crate's ShotShape: CM v4's where
+// `shot` says (its first float 2), Hermite's cubic between its anchors and
+// lines past them; else ST 2094-10's, signals outside the shot's darkest
+// and brightest taken as them.
+fn shot_curve_at(x: f32, shot: array<vec4<f32>, 8>) -> f32 {
+    if (param32(shot, 0) == 2.0) {
+        let x1 = param32(shot, 1);
+        let x2 = param32(shot, 15);
+        let x3 = param32(shot, 2);
+        if (x <= x1) {
+            return param32(shot, 3) + (x - x1) * param32(shot, 16);
+        }
+        if (x >= x3) {
+            return param32(shot, 5) + (x - x3) * param32(shot, 18);
+        }
+        let below = x < x2;
+        let xa = select(x2, x1, below);
+        let run = select(x3, x2, below) - xa;
+        let ya = select(param32(shot, 4), param32(shot, 3), below);
+        let yb = select(param32(shot, 5), param32(shot, 4), below);
+        let sa = select(param32(shot, 17), param32(shot, 16), below);
+        let sb = select(param32(shot, 18), param32(shot, 17), below);
+        let t = (x - xa) / run;
+        let t2 = t * t;
+        let t3 = t2 * t;
+        return (2.0 * t3 - 3.0 * t2 + 1.0) * ya + (t3 - 2.0 * t2 + t) * run * sa + (-2.0 * t3 + 3.0 * t2) * yb + (t3 - t2) * run * sb;
+    }
+    let low = param32(shot, 1);
+    let u = clamp(x, low, param32(shot, 2)) - low;
+    return (param32(shot, 3) + param32(shot, 4) * u) / (1.0 + param32(shot, 5) * u);
+}
+
 // Light relative to SDR white by Dolby Vision's curve for the shot and its
 // trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
 // through the curve, then the trims between the screen's black and peak,
 // the others scaled with it; then the colors' saturation (SMPTE ST
 // 2094-10's equation 9). Relative to the screen's SDR white, which Dolby
 // grades at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
-fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 4>) -> vec3<f32> {
+fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 8>) -> vec3<f32> {
     let brightest = max(rgb.r, max(rgb.g, rgb.b));
     if (brightest <= 0.0) {
         return rgb;
     }
-    let low = param16(shot, 1);
-    let x = clamp(nits_to_pq(brightest * REFERENCE_WHITE_NITS), low, param16(shot, 2));
-    let u = x - low;
-    let black = param16(shot, 6);
-    let peak = param16(shot, 7);
+    let x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+    let black = param32(shot, 6);
+    let peak = param32(shot, 7);
     let range = peak - black;
-    let y = clamp((param16(shot, 3) + param16(shot, 4) * u) / (1.0 + param16(shot, 5) * u), black, peak);
-    let trimmed = pow(saturate(param16(shot, 8) * (y - black) / range + param16(shot, 9)), param16(shot, 10));
+    let y = clamp(shot_curve_at(x, shot), black, peak);
+    let trimmed = pow(saturate(param32(shot, 8) * (y - black) / range + param32(shot, 9)), param32(shot, 10));
     let nits = pq_to_nits(vec3<f32>(black + trimmed * range)).x;
-    let fitted = rgb * (nits / param16(shot, 14) / brightest);
-    let gain = param16(shot, 12);
+    let fitted = rgb * (nits / param32(shot, 14) / brightest);
+    let gain = param32(shot, 12);
     if (gain == 0.0) {
         return fitted;
     }
@@ -151,8 +182,8 @@ fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 4>) -> vec3<f32> {
     if (luminance <= 0.0) {
         return fitted;
     }
-    let ratio = (1.0 + param16(shot, 11)) * fitted / luminance;
-    let saturated = min(fitted * pow(max(ratio, vec3<f32>(1e-30)), vec3<f32>(gain)), vec3<f32>(param16(shot, 13)));
+    let ratio = (1.0 + param32(shot, 11)) * fitted / luminance;
+    let saturated = min(fitted * pow(max(ratio, vec3<f32>(1e-30)), vec3<f32>(gain)), vec3<f32>(param32(shot, 13)));
     return select(fitted, saturated, ratio > vec3<f32>(0.0));
 }
 
@@ -161,15 +192,15 @@ fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 4>) -> vec3<f32> {
 // alone up to the knee, then Hermite's spline to the screen's peak, black
 // raised to the screen's; the others scaled with it. `curve` is as
 // ToneCurve::params.
-fn bt2390_tone_map(rgb: vec3<f32>, curve: array<vec4<f32>, 4>) -> vec3<f32> {
+fn bt2390_tone_map(rgb: vec3<f32>, curve: array<vec4<f32>, 8>) -> vec3<f32> {
     let brightest = max(rgb.r, max(rgb.g, rgb.b));
     if (brightest <= 0.0) {
         return rgb;
     }
-    let peak = param16(curve, 1);
-    let black = param16(curve, 2);
-    let top = param16(curve, 3);
-    let knee = param16(curve, 4);
+    let peak = param32(curve, 1);
+    let black = param32(curve, 2);
+    let top = param32(curve, 3);
+    let knee = param32(curve, 4);
     let e1 = nits_to_pq(brightest * REFERENCE_WHITE_NITS) / peak;
     var e2 = top;
     if (e1 < knee) {
@@ -183,7 +214,7 @@ fn bt2390_tone_map(rgb: vec3<f32>, curve: array<vec4<f32>, 4>) -> vec3<f32> {
     e2 = min(e2, top);
     let e3 = e2 + black * pow(max(1.0 - e2, 0.0), 4.0);
     let nits = pq_to_nits(vec3<f32>(e3 * peak)).x;
-    return rgb * (nits / param16(curve, 5) / brightest);
+    return rgb * (nits / param32(curve, 5) / brightest);
 }
 
 // Light relative to SDR white fitted under `headroom`: by Dolby Vision's
@@ -196,8 +227,8 @@ fn tone_mapped(
     headroom: f32,
     peak: f32,
     scene: array<vec4<f32>, 5>,
-    shot: array<vec4<f32>, 4>,
-    tone: array<vec4<f32>, 4>,
+    shot: array<vec4<f32>, 8>,
+    tone: array<vec4<f32>, 8>,
 ) -> vec3<f32> {
     if (shot[0].x > 0.0) {
         return shot_tone_map(rgb, shot);

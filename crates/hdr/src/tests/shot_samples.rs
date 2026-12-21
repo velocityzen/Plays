@@ -1,6 +1,6 @@
 //! Files put in `ignore/`.
 
-use super::tests::{NONE, sample, trim};
+use super::tests::{NONE, contrasted, trim};
 use super::*;
 use ffmpeg_next::frame;
 
@@ -37,18 +37,30 @@ fn first_picture(name: &str) -> Option<frame::Video> {
 }
 
 /// Dolby Vision's samples give their first shot's curve as their RPUs
-/// have it: profile 10's levels 2 for 100, 600 and 1,000 nits, its level 8
-/// for 100 again left out; profile 5's level 2 with chroma and saturation
-/// trims; profile 20's level 8 for the display its level 10 numbers;
-/// profile 7's mastered at 4,000 nits. Profile 8.1's in `DV8_TEST.mp4`
-/// gives trims but no shot's level 1, so none; the credits on black in
-/// `titles-on-black-dv-p7.mkv`, profile 7's, a level 1 whose brightest is
-/// under 100 nits, so none.
+/// have it: profile 10's for CM v4, its level 8 for 100 nits with a
+/// mid-contrast, its levels 2 left out; profile 5's level 2 with chroma
+/// and saturation trims; profile 20's for CM v4, its level 8 for the
+/// display its level 10 numbers, too short for a mid-contrast; profile 7's
+/// mastered at 4,000 nits, one for CM v2.9 and one for CM v4. Profile
+/// 8.1's in `DV8_TEST.mp4` gives trims but no shot's level 1, so none; the
+/// credits on black in `titles-on-black-dv-p7.mkv`, profile 7's, a level 1
+/// whose brightest is under 100 nits, so none.
 #[test]
 fn dolby_vision_samples_give_their_first_shots_curve() {
     let neutral = [NEUTRAL; 3];
     for (name, curve) in [
-        ("DVprofile10.mkv", Some(sample())),
+        (
+            "DVprofile10.mkv",
+            Some(
+                ShotCurve::new(
+                    [0, 1229, 2774],
+                    [2048, 1434, 2048],
+                    3079,
+                    &[contrasted(2081, [2216, 2048, 2828, 2048, 2048], 2664)],
+                )
+                .for_version(CmVersion::V4_0),
+            ),
+        ),
         (
             "Mystery Box Dolby Vision Profile 5.mp4",
             Some(ShotCurve::new(
@@ -60,12 +72,15 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
         ),
         (
             "DVprofile20.mp4",
-            Some(ShotCurve::new(
-                [12, 1911, 2945],
-                [2255, 2048, 2048],
-                3079,
-                &[trim(2547, NONE)],
-            )),
+            Some(
+                ShotCurve::new(
+                    [12, 1911, 2945],
+                    [2255, 2048, 2048],
+                    3079,
+                    &[trim(2547, NONE)],
+                )
+                .for_version(CmVersion::V4_0),
+            ),
         ),
         (
             "DV FEL All Layers Test (Woman at 80s).mkv",
@@ -75,6 +90,18 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
                 3696,
                 &[trim(2081, [2097, 2048, 2072, 1835, 2370])],
             )),
+        ),
+        (
+            "DV FEL Test DT DL P7 CMV4.0 4000nits v3.mp4",
+            Some(
+                ShotCurve::new(
+                    [0, 1229, 2081],
+                    [2048, 1805, 2048],
+                    3696,
+                    &[trim(2081, NONE)],
+                )
+                .for_version(CmVersion::V4_0),
+            ),
         ),
         ("DV8_TEST.mp4", None),
         ("titles-on-black-dv-p7.mkv", None),

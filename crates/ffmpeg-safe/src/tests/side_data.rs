@@ -124,6 +124,8 @@ fn mirrors_ffmpegs_dolby_vision_extension_blocks() {
     assert_eq!(offset_of!(sys::DmLevel10, target_max_pq), 2);
     assert_eq!(offset_of!(sys::DmLevel10, target_min_pq), 4);
     assert_eq!(offset_of!(sys::DmLevel10, target_primary_index), 6);
+    assert_eq!(offset_of!(sys::DmData<sys::DmLevel254>, value), 4);
+    assert_eq!(offset_of!(sys::DmLevel254, dm_version_index), 1);
 }
 
 // FFmpeg's own, which the bindings don't cover.
@@ -375,6 +377,10 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
         target_min_pq: 62,
         target_primary_index: 2,
     };
+    let version = sys::DmLevel254 {
+        dm_mode: 0,
+        dm_version_index: 2,
+    };
     let mut size = 0;
     // SAFETY: as in `rpu_with_blocks`; each block is written within its
     // place, which FFmpeg makes as big as its union.
@@ -400,9 +406,12 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
         block(4)
             .cast::<sys::DmData<_>>()
             .write(sys::DmData::new(target));
-        (*metadata).num_ext_blocks = 5;
+        block(5)
+            .cast::<sys::DmData<_>>()
+            .write(sys::DmData::new(version));
+        (*metadata).num_ext_blocks = 6;
         let at = |level| av_dovi_find_level(metadata, level) as usize - metadata as usize;
-        let found = [at(2), at(3), at(8), at(10)];
+        let found = [at(2), at(3), at(8), at(10), at(254)];
         let bytes = std::slice::from_raw_parts(metadata.cast::<u8>(), size).to_vec();
         ffi::av_free(metadata.cast());
         (bytes, found)
@@ -415,6 +424,7 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
     assert_eq!(read.block::<sys::DmLevel3>(), Some(&offsets));
     assert_eq!(read.block::<sys::DmLevel8>(), Some(&display));
     assert_eq!(read.block::<sys::DmLevel10>(), Some(&target));
+    assert_eq!(read.block::<sys::DmLevel254>(), Some(&version));
     // Each read where FFmpeg finds the first block of its level, after the
     // block's level.
     let block = |value: *const u8| value as usize - rpu_start(&frame) - 4;
@@ -423,6 +433,7 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
         block(ptr::from_ref(read.block::<sys::DmLevel3>().unwrap()).cast()),
         block(ptr::from_ref(read.block::<sys::DmLevel8>().unwrap()).cast()),
         block(ptr::from_ref(read.block::<sys::DmLevel10>().unwrap()).cast()),
+        block(ptr::from_ref(read.block::<sys::DmLevel254>().unwrap()).cast()),
     ];
     assert_eq!(first, found);
 }

@@ -17,16 +17,13 @@ struct HdrSurfaceParams {
   // after black, the last 1.
   float scene_curve[20];
   // Dolby Vision's curve for the shot fitted under the headroom, as hdr's
-  // ShotFit::params: 1, 0 without one; the shot's darkest and
-  // brightest PQ signals; the curve's coefficients; the screen's black and
-  // peak signals; the trims; the screen's peak relative to its SDR white;
-  // that white in nits.
-  float shot_curve[16];
+  // ShotFit::params: 1 or 2 by its curve, 0 without one, then its parts.
+  float shot_curve[32];
   // Plays' curve fitted under the headroom, which tone maps by neither, as
   // hdr's ToneCurve::params: 1 for Reinhard's, then its knee; 2 for
   // BT.2390's, then its parameters; 3 for ST 2094-10's, then the rest of a
   // shot's.
-  float tone_curve[16];
+  float tone_curve[32];
 };
 
 // sRGB's curve, extended past 1 and mirrored below 0 as extended sRGB is.

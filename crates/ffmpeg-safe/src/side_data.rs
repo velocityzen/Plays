@@ -165,6 +165,15 @@ pub mod sys {
         pub target_primary_index: u8,
     }
 
+    /// `AVDOVIDmLevel254`: which display management the RPU's metadata is
+    /// for. FFmpeg finds it in every RPU of CM v4.0's metadata.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DmLevel254 {
+        pub dm_mode: u8,
+        pub dm_version_index: u8,
+    }
+
     /// `AVDOVIRpuDataHeader`.
     #[repr(C)]
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -429,6 +438,10 @@ unsafe impl Level for sys::DmLevel8 {
 // SAFETY: as above.
 unsafe impl Level for sys::DmLevel10 {
     const LEVEL: u8 = 10;
+}
+// SAFETY: as above.
+unsafe impl Level for sys::DmLevel254 {
+    const LEVEL: u8 = 254;
 }
 
 /// `parameters`' side data of `kind`, or null.

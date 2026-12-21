@@ -147,6 +147,40 @@ float3 scene_tone_map(float3 rgb, float headroom, constant float *curve) {
   return rgb * (scene_curve(brightest, curve) * headroom / brightest);
 }
 
+// A PQ signal through Dolby Vision's curve for the shot, before the
+// screen's black and peak, as the hdr crate's ShotShape: CM v4's where
+// `shot` says (its first float 2), Hermite's cubic between its anchors and
+// lines past them; else ST 2094-10's, signals outside the shot's darkest
+// and brightest taken as them.
+float shot_curve_at(float x, constant float *shot) {
+  if (shot[0] == 2.0) {
+    float x1 = shot[1];
+    float x2 = shot[15];
+    float x3 = shot[2];
+    if (x <= x1) {
+      return shot[3] + (x - x1) * shot[16];
+    }
+    if (x >= x3) {
+      return shot[5] + (x - x3) * shot[18];
+    }
+    bool below = x < x2;
+    float xa = below ? x1 : x2;
+    float run = (below ? x2 : x3) - xa;
+    float ya = below ? shot[3] : shot[4];
+    float yb = below ? shot[4] : shot[5];
+    float sa = below ? shot[16] : shot[17];
+    float sb = below ? shot[17] : shot[18];
+    float t = (x - xa) / run;
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return (2.0 * t3 - 3.0 * t2 + 1.0) * ya + (t3 - 2.0 * t2 + t) * run * sa +
+           (-2.0 * t3 + 3.0 * t2) * yb + (t3 - t2) * run * sb;
+  }
+  float low = shot[1];
+  float u = clamp(x, low, shot[2]) - low;
+  return (shot[3] + shot[4] * u) / (1.0 + shot[5] * u);
+}
+
 // Light relative to SDR white by Dolby Vision's curve for the shot and its
 // trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
 // through the curve, then the trims between the screen's black and peak,
@@ -158,13 +192,11 @@ float3 shot_tone_map(float3 rgb, constant float *shot) {
   if (brightest <= 0.0) {
     return rgb;
   }
-  float low = shot[1];
-  float x = clamp(nits_to_pq(brightest * REFERENCE_WHITE_NITS), low, shot[2]);
-  float u = x - low;
+  float x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
   float black = shot[6];
   float peak = shot[7];
   float range = peak - black;
-  float y = clamp((shot[3] + shot[4] * u) / (1.0 + shot[5] * u), black, peak);
+  float y = clamp(shot_curve_at(x, shot), black, peak);
   float trimmed = pow(saturate(shot[8] * (y - black) / range + shot[9]), shot[10]);
   float nits = pq_to_nits(float3(black + trimmed * range)).x;
   float3 fitted = rgb * (nits / shot[14] / brightest);

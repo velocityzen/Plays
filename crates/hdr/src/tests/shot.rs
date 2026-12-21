@@ -24,10 +24,22 @@ fn rpu_frame(transfer: TransferCharacteristic, blocks: &[Block]) -> frame::Video
 }
 
 pub(super) fn trim(target: u16, codes: [u16; 5]) -> Trim {
-    Trim { target, codes }
+    Trim::new(target, codes)
 }
 
-/// Level 8's trims for the display numbered `index`.
+/// Trims of these codes and this mid-contrast.
+pub(super) fn contrasted(target: u16, codes: [u16; 5], mid_contrast: u16) -> Trim {
+    Trim {
+        mid_contrast,
+        ..trim(target, codes)
+    }
+}
+
+/// The mid-contrast of `level8`'s trims, `ignore/DVprofile10.mkv`'s.
+const MID_CONTRAST: u16 = 2664;
+
+/// Level 8's trims for the display numbered `index`, its mid-contrast
+/// `MID_CONTRAST`.
 fn level8(index: u8, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Block {
     Block::L8(sys::DmLevel8 {
         target_display_index: index,
@@ -37,15 +49,22 @@ fn level8(index: u8, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Bl
         trim_chroma_weight: chroma,
         trim_saturation_gain: saturation,
         ms_weight: 2048,
-        target_mid_contrast: 2664,
+        target_mid_contrast: MID_CONTRAST,
         clip_trim: 0,
         saturation_vector_field: [0; 6],
         hue_vector_field: [0; 6],
     })
 }
 
-/// The first frame's of `ignore/DVprofile10.mkv`, whose levels 2 are for
-/// 100, 600 and 1,000 nits, its level 8 for 100 nits again.
+/// The level 254 of CM v4.0's metadata.
+const CM_V4: Block = Block::L254(sys::DmLevel254 {
+    dm_mode: 0,
+    dm_version_index: 2,
+});
+
+/// A curve of the first frame of `ignore/DVprofile10.mkv`'s levels, read
+/// as CM v2.9's: its levels 2 for 100, 600 and 1,000 nits, then its level
+/// 8 for 100 nits again.
 pub(super) fn sample() -> ShotCurve {
     ShotCurve::new(
         [0, 1229, 2774],
@@ -103,11 +122,96 @@ fn a_frames_rpu_gives_its_shot_its_offsets_and_its_trims_level_2s_first() {
         curve.trims(),
         [
             trim(2081, [2602, 2079, 2580, 993, 2089]),
-            trim(2547, [2100, 2048, 2048, 2048, 2048]),
+            contrasted(2547, [2100, 2048, 2048, 2048, 2048], MID_CONTRAST),
             trim(2851, [2256, 2048, 2256, 2048, 2048]),
-            trim(3079, [2300, 2048, 2048, 2048, 2048]),
+            contrasted(3079, [2300, 2048, 2048, 2048, 2048], MID_CONTRAST),
         ]
     );
+    assert_eq!(curve.version, CmVersion::V2_9);
+}
+
+#[test]
+fn a_frame_whose_rpu_has_a_level_254_gives_cm_v4s_curve_and_only_level_8s_trims() {
+    let frame = rpu_frame(
+        TransferCharacteristic::SMPTE2084,
+        &[
+            CM_V4,
+            Block::L1(sys::DmLevel1 {
+                min_pq: 0,
+                max_pq: 2774,
+                avg_pq: 1229,
+            }),
+            level2(2081, [2602, 2079, 2580, 2048, 2048]),
+            level2(2851, [2256, 2048, 2256, 2048, 2048]),
+            level8(1, [2216, 2048, 2828, 2048, 2048]),
+            level8(48, [2300, 2048, 2048, 2048, 2048]),
+        ],
+    );
+    let curve = ShotCurve::of(&frame).expect("a shot's curve");
+    assert_eq!(curve.version, CmVersion::V4_0);
+    assert_eq!(
+        curve.trims(),
+        [
+            contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST),
+            contrasted(3079, [2300, 2048, 2048, 2048, 2048], MID_CONTRAST),
+        ]
+    );
+}
+
+#[test]
+fn cm_v4s_rpu_without_level_8_gives_level_2s_trims() {
+    let frame = rpu_frame(
+        TransferCharacteristic::SMPTE2084,
+        &[
+            CM_V4,
+            Block::L1(sys::DmLevel1 {
+                min_pq: 0,
+                max_pq: 2774,
+                avg_pq: 1229,
+            }),
+            level2(2081, [2602, 2079, 2580, 2048, 2048]),
+        ],
+    );
+    let curve = ShotCurve::of(&frame).expect("a shot's curve");
+    assert_eq!(curve.version, CmVersion::V4_0);
+    assert_eq!(curve.trims(), [trim(2081, [2602, 2079, 2580, 2048, 2048])]);
+}
+
+/// FFmpeg leaves the fields a level 8 too short to have them at 0: a
+/// mid-contrast of 0 with nothing after it is none, as CM v4.0's samples
+/// have it; one with a clip trim after it is the least.
+#[test]
+fn a_level_8_too_short_for_a_mid_contrast_has_none() {
+    let short = |mid: u16, clip: u16| {
+        let frame = rpu_frame(
+            TransferCharacteristic::SMPTE2084,
+            &[
+                CM_V4,
+                Block::L1(sys::DmLevel1 {
+                    min_pq: 0,
+                    max_pq: 2774,
+                    avg_pq: 1229,
+                }),
+                Block::L8(sys::DmLevel8 {
+                    target_display_index: 1,
+                    trim_slope: 2048,
+                    trim_offset: 2048,
+                    trim_power: 2048,
+                    trim_chroma_weight: 2048,
+                    trim_saturation_gain: 2048,
+                    ms_weight: 0,
+                    target_mid_contrast: mid,
+                    clip_trim: clip,
+                    saturation_vector_field: [0; 6],
+                    hue_vector_field: [0; 6],
+                }),
+            ],
+        );
+        ShotCurve::of(&frame).expect("a shot's curve").trims()[0].mid_contrast
+    };
+    assert_eq!(short(0, 0), 2048);
+    assert_eq!(short(0, 2048), 0);
+    assert_eq!(short(MID_CONTRAST, 0), MID_CONTRAST);
 }
 
 #[test]
@@ -193,10 +297,24 @@ fn a_curve_put_on_a_frame_is_as_big_as_ffmpegs_rpu() {
 
 #[test]
 fn a_frame_gives_back_the_curve_put_on_it() {
-    let curve = sample();
-    let mut frame = frame_of(TransferCharacteristic::SMPTE2084);
-    assert!(curve.attach(&mut frame));
-    assert_eq!(ShotCurve::of(&frame), Some(curve));
+    let contrasted = ShotCurve::new(
+        [0, 1229, 2774],
+        [2048, 1434, 2048],
+        3079,
+        &[
+            contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST),
+            contrasted(2851, NONE, 0),
+        ],
+    );
+    for curve in [
+        sample(),
+        sample().for_version(CmVersion::V4_0),
+        contrasted.for_version(CmVersion::V4_0),
+    ] {
+        let mut frame = frame_of(TransferCharacteristic::SMPTE2084);
+        assert!(curve.attach(&mut frame));
+        assert_eq!(ShotCurve::of(&frame), Some(curve));
+    }
 }
 
 #[test]
@@ -220,9 +338,10 @@ fn a_curve_keeps_the_first_trims_for_each_display_the_dimmest_first_as_many_as_i
 #[test]
 fn trims_and_offsets_are_read_as_their_codes_say() {
     let none = trim(2081, NONE).values();
-    assert_eq!(none, [2081.0 / 4095.0, 1.0, 0.0, 1.0, 0.0, 0.0]);
-    let [_, slope, offset, power, chroma, saturation] =
-        trim(2081, [2602, 2079, 2580, 993, 2089]).values();
+    assert_eq!(none, [2081.0 / 4095.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    let [_, slope, offset, power, chroma, saturation, contrast] =
+        contrasted(2081, [2602, 2079, 2580, 993, 2089], MID_CONTRAST).values();
+    assert!(close(contrast, 0.150_39, 1e-5));
     assert!(close(slope, 1.135_25, 1e-5));
     assert!(close(offset, 0.007_57, 1e-5));
     assert!(close(power, 1.129_88, 1e-5));
@@ -244,7 +363,7 @@ fn a_shot_that_fits_under_the_screen_and_its_middle_is_left_as_it_is() {
     // Its anchors on a screen of PQ's peak: as they are, so the curve is a
     // straight line from its darkest to its brightest.
     let shot = [0.1, 0.3, 0.6];
-    let fitted = fit(shot, 1.0, &[], 10_000.0);
+    let fitted = fit(CmVersion::V2_9, shot, 1.0, &[], 10_000.0);
     assert_eq!(fitted.trims, [1.0, 0.0, 1.0, 0.0, 0.0]);
     for x in [0.1, 0.2, 0.3, 0.45, 0.6] {
         assert!(
@@ -261,7 +380,7 @@ fn a_shot_that_fits_under_the_screen_and_its_middle_is_left_as_it_is() {
 #[test]
 fn a_shot_brighter_than_the_screens_middle_is_darkened_halfway_to_it() {
     let shot = [0.0, 0.6, 0.9];
-    let fitted = fit(shot, 1.0, &[], 100.0);
+    let fitted = fit(CmVersion::V2_9, shot, 1.0, &[], 100.0);
     let [black, peak] = fitted.target;
     assert!(close(black, crate::nits_to_pq(0.005), 1e-5));
     assert!(close(peak, crate::nits_to_pq(100.0), 1e-5));
@@ -277,14 +396,17 @@ fn a_shot_brighter_than_the_screens_middle_is_darkened_halfway_to_it() {
 #[test]
 fn anchors_on_top_of_one_another_are_kept_a_step_apart() {
     // A shot of one light: its darkest, average and brightest the same.
-    for fitted in [
-        fit([0.4; 3], 1.0, &[], 100.0),
-        fit([0.0; 3], 1.0, &[], 100.0),
-        fit([1.0; 3], 1.0, &[], 10_000.0),
-    ] {
-        let [low, high] = fitted.source;
+    let versions = [CmVersion::V2_9, CmVersion::V4_0];
+    for fitted in versions.into_iter().flat_map(|version| {
+        [
+            fit(version, [0.4; 3], 1.0, &[], 100.0),
+            fit(version, [0.0; 3], 1.0, &[], 100.0),
+            fit(version, [1.0; 3], 1.0, &[], 10_000.0),
+        ]
+    }) {
+        let [low, high] = fitted.shape.ends();
         assert!(high > low, "{fitted:?}");
-        assert!(fitted.coefficients.iter().all(|c| c.is_finite()));
+        assert!(fitted.params().iter().all(|p| p.is_finite()), "{fitted:?}");
         let mut last = fitted.signal(0.0);
         for step in 1..=64 {
             let y = fitted.signal(step as f32 / 64.0);
@@ -301,9 +423,9 @@ fn trims_are_those_for_the_screen_mixed_between_displays_by_their_signals() {
         trim(2851, [2256, 2048, 2256, 2048, 2048]).values(),
     ];
     let shot = [0.0, 0.3, 0.7];
-    let at = |nits: f32, mastered: f32| fit(shot, mastered, &trims, nits).trims;
-    let first: [f32; 5] = trims[0][1..].try_into().unwrap();
-    let second: [f32; 5] = trims[1][1..].try_into().unwrap();
+    let at = |nits: f32, mastered: f32| fit(CmVersion::V2_9, shot, mastered, &trims, nits).trims;
+    let first: [f32; 5] = trims[0][1..6].try_into().unwrap();
+    let second: [f32; 5] = trims[1][1..6].try_into().unwrap();
     // Its own display's, and a dimmer one's.
     let own = at(crate::pq_to_nits(2081.0 / 4095.0), 0.75);
     for (a, b) in own.iter().zip(&first) {
@@ -332,16 +454,19 @@ fn trims_are_those_for_the_screen_mixed_between_displays_by_their_signals() {
     // Unless it was mastered no brighter: then the brightest display's.
     assert_eq!(at(4000.0, 2851.0 / 4095.0), second);
     // And none without trims.
-    assert_eq!(fit(shot, mastered, &[], 100.0).trims, none);
+    assert_eq!(fit(CmVersion::V2_9, shot, mastered, &[], 100.0).trims, none);
 }
 
 #[test]
 fn trims_slope_offset_and_power_work_between_the_screens_black_and_peak() {
     let shot = [0.0, 0.3, 0.7];
-    let plain = fit(shot, 1.0, &[], 100.0);
+    let plain = fit(CmVersion::V2_9, shot, 1.0, &[], 100.0);
     let [black, peak] = plain.target;
     let range = peak - black;
-    let trimmed = |codes| fit(shot, 1.0, &[trim(2081, codes).values()], 100.0);
+    let trimmed = |codes| {
+        let trims = [trim(2081, codes).values()];
+        fit(CmVersion::V2_9, shot, 1.0, &trims, 100.0)
+    };
     // An offset of 0.1 lifts black a tenth of the way to the peak.
     let lifted = trimmed([2048, 2048 + 410, 2048, 2048, 2048]);
     assert!(close(lifted.signal(0.0), black + 0.1 * range, 1e-3));
@@ -409,11 +534,140 @@ fn a_curves_table_follows_it_for_an_sdr_screen() {
 fn a_fitted_curves_params_are_its_parts_in_order() {
     let fitted = sample().fitted(400.0);
     let params = fitted.params();
+    let ShotShape::Rational {
+        source,
+        coefficients,
+    } = fitted.shape
+    else {
+        panic!("{fitted:?} isn't ST 2094-10's");
+    };
     assert_eq!(params[0], 1.0);
-    assert_eq!(params[1..3], fitted.source);
-    assert_eq!(params[3..6], fitted.coefficients);
+    assert_eq!(params[1..3], source);
+    assert_eq!(params[3..6], coefficients);
     assert_eq!(params[6..8], fitted.target);
     assert_eq!(params[8..13], fitted.trims);
     assert!(close(params[13], 4.0, 1e-3), "{}", params[13]);
-    assert_eq!(params[14..], [GRADED_WHITE_NITS, 0.0]);
+    assert_eq!(params[14], GRADED_WHITE_NITS);
+    assert!(params[15..].iter().all(|&p| p == 0.0), "{params:?}");
+    let fitted = sample().for_version(CmVersion::V4_0).fitted(400.0);
+    let params = fitted.params();
+    let ShotShape::Spline {
+        source: [x1, x2, x3],
+        target,
+        slopes,
+    } = fitted.shape
+    else {
+        panic!("{fitted:?} isn't CM v4's");
+    };
+    assert_eq!(params[0], 2.0);
+    assert_eq!(params[1..3], [x1, x3]);
+    assert_eq!(params[3..6], target);
+    assert_eq!(params[6..8], fitted.target);
+    assert_eq!(params[8..13], fitted.trims);
+    assert_eq!(params[14..16], [GRADED_WHITE_NITS, x2]);
+    assert_eq!(params[16..19], slopes);
+    assert!(params[19..].iter().all(|&p| p == 0.0), "{params:?}");
+}
+
+/// CM v4's curve fitted to a screen of `display` nits, its trims none but
+/// a mid-contrast of `contrast`, and its anchors and slopes.
+fn spline(shot: [f32; 3], display: f32, contrast: u16) -> (ShotFit, [[f32; 3]; 3]) {
+    // Trims for PQ's peak, so for every screen.
+    let trims = [contrasted(4095, NONE, contrast).values()];
+    let fitted = fit(CmVersion::V4_0, shot, 1.0, &trims, display);
+    let ShotShape::Spline {
+        source,
+        target,
+        slopes,
+    } = fitted.shape
+    else {
+        panic!("{fitted:?} isn't CM v4's");
+    };
+    (fitted, [source, target, slopes])
+}
+
+#[test]
+fn cm_v4s_curve_leaves_a_shot_that_fits_under_the_screen_as_it_is() {
+    let (fitted, [source, target, slopes]) = spline([0.1, 0.3, 0.6], 10_000.0, 2048);
+    assert_eq!(source, [0.1, 0.3, 0.6]);
+    for (y, x) in target.iter().zip(source) {
+        assert!(close(*y, x, 1e-6), "{target:?}");
+    }
+    for s in slopes {
+        assert!(close(s, 1.0, 1e-5), "{slopes:?}");
+    }
+    for x in [0.1, 0.2, 0.3, 0.45, 0.6, 0.8] {
+        assert!(
+            close(fitted.signal(x), x, 1e-5),
+            "{x}: {}",
+            fitted.signal(x)
+        );
+    }
+}
+
+#[test]
+fn cm_v4s_curve_keeps_half_a_bright_shots_highlights_above_its_average() {
+    let (fitted, [_, [y1, y2, y3], _]) = spline([0.0, 0.6, 0.9], 100.0, 2048);
+    let [black, peak] = fitted.target;
+    assert!(close(y2, peak - (0.9 - 0.6) / 2.0, 1e-6), "{y2}");
+    assert_eq!([y1, y3], [black, peak]);
+    // Never past the middle of the screen's range, however bright.
+    let (fitted, [_, [_, y2, _], _]) = spline([0.0, 0.6, 1.0], 1.0, 2048);
+    let [black, peak] = fitted.target;
+    assert!(close(y2, (black + peak) / 2.0, 1e-6), "{y2}");
+}
+
+#[test]
+fn cm_v4s_curve_lifts_a_dark_shots_average_to_keep_half_its_shadows() {
+    let (fitted, [_, [y1, y2, y3], _]) = spline([0.0, 0.02, 0.3], 10_000.0, 2048);
+    let [black, _] = fitted.target;
+    assert!(close(y2, black + 0.02 / 2.0, 1e-6), "{y2}");
+    assert_eq!(y1, black);
+    assert!(close(y3, y2 + 0.3 - 0.02, 1e-6), "{y3}");
+}
+
+#[test]
+fn cm_v4s_curve_passes_through_its_anchors_at_their_slopes() {
+    let (fitted, [[x1, x2, x3], target, slopes]) = spline([0.05, 0.45, 0.8], 600.0, 2048);
+    for ((x, y), s) in [x1, x2, x3].into_iter().zip(target).zip(slopes) {
+        assert!(close(fitted.shape.at(x), y, 1e-6), "{x}");
+        let h = 1e-3;
+        let slope = (fitted.shape.at(x + h) - fitted.shape.at(x - h)) / (2.0 * h);
+        assert!(close(slope, s, 1e-2), "{x}: {slope} {s}");
+    }
+}
+
+#[test]
+fn mid_contrast_steepens_cm_v4s_curve_at_the_shots_average_only() {
+    let shot = [0.1, 0.3, 0.6];
+    let slope = |code| spline(shot, 10_000.0, code).1[2];
+    assert!(close(slope(2048 + 410)[1], 1.1, 1e-3));
+    assert!(close(slope(2048 - 410)[1], 0.9, 1e-3));
+    assert!(close(slope(4095)[1], 1.5, 1e-3));
+    for code in [0, 2048 + 410, 4095] {
+        let [s1, _, s3] = slope(code);
+        assert_eq!([s1, s3], [slope(2048)[0], slope(2048)[2]]);
+    }
+    // No steeper than three times the rise over the run above it, which
+    // a bright shot's highlights rolled off under a dim screen are, nor
+    // flatter than flat.
+    let (_, [[_, x2, x3], [_, y2, y3], [_, steepest, _]]) = spline([0.0, 0.3, 0.9], 100.0, 4095);
+    assert!(
+        close(steepest, 3.0 * (y3 - y2) / (x3 - x2), 1e-4),
+        "{steepest}"
+    );
+    let (_, [_, _, [_, flattest, _]]) = spline([0.0, 0.9, 1.0], 1.0, 0);
+    assert_eq!(flattest, 0.0);
+    // ST 2094-10's curve has none.
+    let trims = [contrasted(2081, NONE, 4095).values()];
+    assert_eq!(
+        fit(CmVersion::V2_9, shot, 1.0, &trims, 100.0),
+        fit(
+            CmVersion::V2_9,
+            shot,
+            1.0,
+            &[trim(2081, NONE).values()],
+            100.0
+        )
+    );
 }

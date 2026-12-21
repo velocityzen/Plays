@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "frames")]
 use crate::Tables;
 use crate::shot::{BLACK_NITS, fit_under, pq_signal};
-use crate::{GRADED_WHITE_NITS, KNEE, REFERENCE_WHITE_NITS, ShotFit, nits_to_pq, pq_to_nits};
+use crate::{
+    CmVersion, GRADED_WHITE_NITS, KNEE, REFERENCE_WHITE_NITS, ShotFit, nits_to_pq, pq_to_nits,
+};
 
 /// Floats in a tone curve's shader parameters.
-pub const TONE_PARAMS: usize = 16;
+pub const TONE_PARAMS: usize = 32;
 
 /// The peak taken for a video whose peak nothing says, in nits, by the
 /// curves that fit one to the screen's.
@@ -225,7 +227,14 @@ fn dolby_static(peak: f32, white: f32, headroom: f32) -> ShotFit {
     let display = white * headroom;
     let middle = (pq_signal(BLACK_NITS) + pq_signal(f64::from(display))) / 2.0;
     let peak = pq_signal(f64::from(peak)) as f32;
-    fit_under([0.0, middle as f32, peak], peak, &[], display, white)
+    fit_under(
+        CmVersion::V2_9,
+        [0.0, middle as f32, peak],
+        peak,
+        &[],
+        display,
+        white,
+    )
 }
 
 /// A fitted curve for the CPU: the light it gives looked up by a pixel's

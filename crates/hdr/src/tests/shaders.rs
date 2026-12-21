@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 
 use crate::testing;
 use crate::{
-    BT709_LUMA, BT709_TO_BT2020, BT2020_LUMA, BT2020_TO_BT709, Fit, HLG_A, HLG_B, HLG_C, HLG_GAMMA,
-    HLG_PEAK_NITS, KNEE, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS,
-    SceneCurve, ShaderParams, ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020,
-    bt2020_to_bt709, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits,
-    reinhard, scene_to_hlg, srgb_decode, srgb_encode, tone_map,
+    BT709_LUMA, BT709_TO_BT2020, BT2020_LUMA, BT2020_TO_BT709, CmVersion, Fit, HLG_A, HLG_B, HLG_C,
+    HLG_GAMMA, HLG_PEAK_NITS, KNEE, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS,
+    REFERENCE_WHITE_NITS, SceneCurve, ShaderParams, ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim,
+    bt709_to_bt2020, bt2020_to_bt709, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
+    nits_to_pq, pq_to_nits, reinhard, scene_to_hlg, srgb_decode, srgb_encode, tone_map,
 };
 #[cfg(target_os = "macos")]
 use crate::{SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
@@ -119,7 +119,7 @@ fn each_preludes_names_are_read_from_it() {
     for name in [
         "KNEE",
         "BT2020_LUMA",
-        "param16",
+        "param32",
         "tone_mapped",
         "shot_tone_map",
     ] {
@@ -223,8 +223,8 @@ struct Look {
   uint which;
   float padding;
   float scene[20];
-  float shot[16];
-  float tone[16];
+  float shot[32];
+  float tone[32];
 };
 
 kernel void run(device const float4 *samples [[buffer(0)]],
@@ -268,8 +268,8 @@ struct Look {
     which: u32,
     padding: f32,
     scene: array<vec4<f32>, 5>,
-    shot: array<vec4<f32>, 4>,
-    tone: array<vec4<f32>, 4>,
+    shot: array<vec4<f32>, 8>,
+    tone: array<vec4<f32>, 8>,
 }
 
 @group(0) @binding(0) var<storage, read> samples: array<vec4<f32>>;
@@ -453,7 +453,7 @@ fn scene() -> SceneCurve {
 /// A shot whose trims for 100 and 600 nits change its colors'
 /// saturation, as well as its light.
 fn shot() -> ShotCurve {
-    let trim = |target, codes| Trim { target, codes };
+    let trim = Trim::new;
     ShotCurve::new(
         [0, 1229, 2774],
         [2048, 1434, 2048],
@@ -466,10 +466,19 @@ fn shot() -> ShotCurve {
     )
 }
 
+/// `shot`'s for CM v4's curve, its trims for 100 and 600 nits making the
+/// shot's average steeper and flatter.
+fn cm_v4_shot() -> ShotCurve {
+    let mut trims = shot().trims().to_vec();
+    trims[0].mid_contrast = 2048 + 600;
+    trims[1].mid_contrast = 2048 - 400;
+    ShotCurve::new([0, 1229, 2774], [2048, 1434, 2048], 3079, &trims).for_version(CmVersion::V4_0)
+}
+
 /// Screens, videos and curves: each of Plays' curves, with a video's peak
 /// and without; a scene's, on screens dimmer and brighter than it was made
-/// for; a shot's, on screens under and between its trims; and a frame with
-/// both, which its shot's fits.
+/// for; a shot's, by either curve, on screens under and between its trims;
+/// and a frame with both, which its shot's fits.
 fn cases() -> Vec<Case> {
     let plain = |headroom, peak, tone| Case {
         headroom,
@@ -498,6 +507,14 @@ fn cases() -> Vec<Case> {
         with_scene(4.0),
         with_shot(1.0),
         with_shot(4.5),
+        Case {
+            shot: Some(cm_v4_shot()),
+            ..with_shot(1.0)
+        },
+        Case {
+            shot: Some(cm_v4_shot()),
+            ..with_shot(4.5)
+        },
         Case {
             scene: Some(scene()),
             ..with_shot(2.0)

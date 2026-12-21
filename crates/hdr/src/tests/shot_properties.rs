@@ -39,6 +39,15 @@ fn curve_after(tc: &TestCase, first: &[Trim]) -> ShotCurve {
         code(tc),
         &trims,
     )
+    .for_version(version(tc))
+}
+
+fn version(tc: &TestCase) -> CmVersion {
+    if tc.draw(gs::booleans()) {
+        CmVersion::V4_0
+    } else {
+        CmVersion::V2_9
+    }
 }
 
 /// Any trim, for a display whose peak is `least` or brighter.
@@ -46,6 +55,7 @@ fn trim(tc: &TestCase, least: u16) -> Trim {
     Trim {
         target: tc.draw(gs::integers::<u16>().min_value(least).max_value(4095)),
         codes: std::array::from_fn(|_| code(tc)),
+        mid_contrast: code(tc),
     }
 }
 
@@ -98,13 +108,71 @@ fn a_fitted_curve_stays_between_the_screens_black_and_peak(tc: TestCase) {
 #[hegel::test]
 fn untrimmed_the_curve_takes_the_shots_darkest_to_its_first_anchor(tc: TestCase) {
     let shot: [f32; 3] = std::array::from_fn(|_| unit(&tc));
-    let fitted = fit(shot, 1.0, &[], display(&tc));
-    let [low, high] = fitted.source;
+    let fitted = fit(version(&tc), shot, 1.0, &[], display(&tc));
+    let [low, high] = fitted.shape.ends();
     assert!(high > low);
     let [black, peak] = fitted.target;
-    let first = fitted.coefficients[0];
-    assert!((black..=peak).contains(&first));
+    let first = match fitted.shape {
+        ShotShape::Rational { coefficients, .. } => coefficients[0],
+        ShotShape::Spline { target, .. } => target[0],
+    };
+    assert!((black..=peak).contains(&first), "{fitted:?}");
     assert!((fitted.signal(low) - first).abs() <= 1e-6);
+}
+
+#[hegel::test]
+fn cm_v4s_anchors_and_slopes_climb_within_the_screen(tc: TestCase) {
+    let shot: [f32; 3] = std::array::from_fn(|_| unit(&tc));
+    let trims = [Trim {
+        mid_contrast: code(&tc),
+        ..trim(&tc, 0)
+    }
+    .values()];
+    let fitted = fit(CmVersion::V4_0, shot, unit(&tc), &trims, display(&tc));
+    let ShotShape::Spline {
+        source: [x1, x2, x3],
+        target: [y1, y2, y3],
+        slopes,
+    } = fitted.shape
+    else {
+        panic!("{fitted:?} isn't CM v4's");
+    };
+    let [black, peak] = fitted.target;
+    assert!(x1 < x2 && x2 < x3, "{fitted:?}");
+    assert!(
+        black <= y1 && y1 <= y2 && y2 <= y3 && y3 <= peak,
+        "{fitted:?}"
+    );
+    // Each slope within three times the rise over the run beside it,
+    // which keeps Hermite's cubic climbing.
+    let [s1, s2, s3] = slopes;
+    let below = 3.0 * (y2 - y1) / (x2 - x1);
+    let above = 3.0 * (y3 - y2) / (x3 - x2);
+    let within = |s: f32, most: f32| (0.0..=most * (1.0 + 1e-5) + 1e-6).contains(&s);
+    assert!(
+        within(s1, below) && within(s2, below.min(above)) && within(s3, above),
+        "{fitted:?}"
+    );
+}
+
+#[hegel::test]
+fn more_mid_contrast_never_flattens_cm_v4s_curve_at_the_average(tc: TestCase) {
+    let shot: [f32; 3] = std::array::from_fn(|_| unit(&tc));
+    let display = display(&tc);
+    let mut codes = [code(&tc), code(&tc)];
+    codes.sort_unstable();
+    let [less, more] = codes.map(|code| {
+        let trims = [Trim {
+            mid_contrast: code,
+            ..Trim::new(4095, [2048; 5])
+        }
+        .values()];
+        match fit(CmVersion::V4_0, shot, 1.0, &trims, display).shape {
+            ShotShape::Spline { slopes, .. } => slopes[1],
+            shape => panic!("{shape:?} isn't CM v4's"),
+        }
+    });
+    assert!(less <= more, "{codes:?}: {less} > {more}");
 }
 
 #[hegel::test]

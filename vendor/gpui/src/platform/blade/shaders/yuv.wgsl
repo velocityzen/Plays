@@ -31,16 +31,13 @@ struct YuvParams {
     // points after black, the last 1.
     scene_curve: array<vec4<f32>, 5>,
     // Dolby Vision's curve for the shot fitted to SDR white, as hdr's
-    // ShotFit::params: 1, 0 without one; the shot's darkest and
-    // brightest PQ signals; the curve's coefficients; the screen's black
-    // and peak signals; the trims; the screen's peak relative to its SDR
-    // white; that white in nits.
-    shot_curve: array<vec4<f32>, 4>,
+    // ShotFit::params: 1 or 2 by its curve, 0 without one, then its parts.
+    shot_curve: array<vec4<f32>, 8>,
     // Plays' curve fitted to SDR white, which tone maps by neither, as
     // hdr's ToneCurve::params: 1 for Reinhard's, then its knee; 2
     // for BT.2390's, then its parameters; 3 for ST 2094-10's, then the
     // rest of a shot's.
-    tone_curve: array<vec4<f32>, 4>,
+    tone_curve: array<vec4<f32>, 8>,
     // How a mosaic develops, as Plays' raw::Development, zeros for other
     // frames: the rows of the matrix from the camera's RGB to BT.2020's
     // light, a part of PQ's peak; red's, green's and blue's scales, then
