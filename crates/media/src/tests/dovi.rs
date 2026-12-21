@@ -56,14 +56,14 @@ fn reshapes_ipt_however_its_tagged() {
 #[test]
 fn renders_planes_through_the_tone_mapper() {
     let reshaping = ::hdr::testing::reshaping();
-    let mapper = ToneMapper::new(Transfer::Pq);
+    let mut mapper = ToneMapper::new(Transfer::Pq);
     // One pixel, neutral, that reshapes to PQ's reference white (in the
     // second piece of the luma curve, x² / 2 + 1/4).
     let neutral = ::hdr::testing::NEUTRAL;
     let white = 0.5806f32;
     let plane = |v: f32| ((v * 65536.0).round() as u16).to_le_bytes().to_vec();
     let (y, c) = (plane(((white - 0.25) * 2.0).sqrt()), plane(neutral));
-    let out = render(&reshaping, &mapper, [(&y, 2), (&c, 2), (&c, 2)], 1, 1);
+    let out = render(&reshaping, &mut mapper, [(&y, 2), (&c, 2), (&c, 2)], 1, 1);
     let [b, g, r, a] = out[..4] else {
         unreachable!()
     };
@@ -78,6 +78,11 @@ fn renders_planes_through_the_tone_mapper() {
 /// decoder hands them over: in the top bits of 16-bit planes whose rows
 /// are padded with junk. Returns RGB per pixel.
 fn render_codes(codes: &[[u16; 3]], width: usize) -> Vec<[u8; 3]> {
+    render_shot(codes, width, None)
+}
+
+/// `render_codes`, by `shot`'s curve where there's one.
+fn render_shot(codes: &[[u16; 3]], width: usize, shot: Option<&::hdr::ShotCurve>) -> Vec<[u8; 3]> {
     let height = codes.len() / width;
     let stride = width * 2 + 6;
     let planes: [Vec<u8>; 3] = std::array::from_fn(|c| {
@@ -88,9 +93,16 @@ fn render_codes(codes: &[[u16; 3]], width: usize) -> Vec<[u8; 3]> {
         }
         plane
     });
-    let mapper = ToneMapper::new(Transfer::Pq);
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    mapper.set_shot_curve(shot);
     let planes = [0, 1, 2].map(|c| (planes[c].as_slice(), stride));
-    let out = render(&::hdr::testing::reshaping(), &mapper, planes, width, height);
+    let out = render(
+        &::hdr::testing::reshaping(),
+        &mut mapper,
+        planes,
+        width,
+        height,
+    );
     let (pixels, _) = out.as_chunks::<4>();
     assert!(pixels.iter().all(|&[.., a]| a == 255));
     pixels.iter().map(|&[b, g, r, _]| [r, g, b]).collect()
@@ -154,4 +166,43 @@ fn chroma_tints_the_way_ipt_says() {
     assert_eq!((most(less_p), least(less_p)), (1, 0), "greener: {less_p:?}");
     assert_eq!(least(more_t), 2, "yellower: {more_t:?}");
     assert_eq!(most(less_t), 2, "bluer: {less_t:?}");
+}
+
+/// A shot's tone detail is worked out on the whole picture first: fine
+/// stripes of IPT, by a shot that keeps all of it, come out further apart
+/// than by one that keeps none, and alike where they're flat.
+#[test]
+fn works_out_a_shots_tone_detail_first() {
+    let shot = |tone_detail| {
+        let trim = ::hdr::Trim {
+            tone_detail,
+            ..::hdr::Trim::new(2081, [2048; 5])
+        };
+        ::hdr::ShotCurve::new([0, 1229, 3079], [2048; 3], 3079, &[trim])
+    };
+    let width: usize = 20;
+    let neutral = (::hdr::testing::NEUTRAL * 1024.0).round() as u16;
+    let stripe = |i: usize| if i.is_multiple_of(2) { 800 } else { 860 };
+    let stripes: Vec<[u16; 3]> = (0..width * 6)
+        .map(|i| [stripe(i), neutral, neutral])
+        .collect();
+    let apart =
+        |out: &[[u8; 3]]| i32::from(out[2 * width + 11][1]) - i32::from(out[2 * width + 10][1]);
+    let with = render_shot(&stripes, width, Some(&shot(4095)));
+    let without = render_shot(&stripes, width, Some(&shot(0)));
+    assert!(
+        apart(&with) > apart(&without),
+        "{} {}",
+        apart(&with),
+        apart(&without)
+    );
+    let flat = vec![[830, neutral, neutral]; width * 6];
+    let with = render_shot(&flat, width, Some(&shot(4095)));
+    let without = render_shot(&flat, width, Some(&shot(0)));
+    for (a, b) in with.iter().zip(&without) {
+        assert!(
+            a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 1),
+            "{a:?} {b:?}"
+        );
+    }
 }

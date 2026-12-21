@@ -60,7 +60,7 @@ keychain = { path = "crates/keychain" }
 network = { path = "crates/network" }
 pairing = { path = "crates/pairing" }
 peers = { path = "crates/peers" }
-skipped = { path = "crates/skipped" }
+test-skipped = { path = "crates/test-skipped" }
 test-hooks = { path = "crates/test-hooks" }
 subtitles = { path = "crates/subtitles" }
 ui = { path = "crates/ui" }
@@ -282,7 +282,7 @@ ffmpeg-link = { workspace = true }
 # input and a deterministic executor. Only in test builds.
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # The hooks at work: a change said is heard, and a count counts.
 test-hooks = { workspace = true, features = ["testing"] }
 # Driving windows as someone at the screen would, and the UI's hooks.

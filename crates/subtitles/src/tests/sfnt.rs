@@ -6,7 +6,7 @@ const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental";
 fn font(path: &str) -> Option<Vec<u8>> {
     let bytes = std::fs::read(path).ok();
     if bytes.is_none() {
-        skipped::skip(skipped::Need::Fonts, &format!("no {path} here"));
+        test_skipped::skip(test_skipped::Need::Fonts, &format!("no {path} here"));
     }
     bytes
 }

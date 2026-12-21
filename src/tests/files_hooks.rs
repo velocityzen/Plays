@@ -28,7 +28,10 @@ pub fn permissions_hold_here() -> bool {
     // SAFETY: geteuid has no preconditions and can't fail.
     let hold = unsafe { libc::geteuid() } != 0;
     if !hold {
-        skipped::skip(skipped::Need::Unprivileged, "root goes past permissions");
+        test_skipped::skip(
+            test_skipped::Need::Unprivileged,
+            "root goes past permissions",
+        );
     }
     hold
 }

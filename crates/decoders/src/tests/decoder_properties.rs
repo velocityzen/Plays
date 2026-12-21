@@ -331,7 +331,10 @@ fn on_the_gpu_one_whose_frames_stand_alone_goes_on_in_software_at_its_first_erro
     if decoder.hardware().is_none() {
         static SAID: Once = Once::new();
         SAID.call_once(|| {
-            skipped::skip(skipped::Need::Gpu, "nothing here decodes ProRes on a GPU");
+            test_skipped::skip(
+                test_skipped::Need::Gpu,
+                "nothing here decodes ProRes on a GPU",
+            );
         });
         return;
     }

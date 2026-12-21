@@ -30,4 +30,4 @@ hegeltest = { workspace = true }
 # This computer's addresses, to tell whether adverts can be found.
 if-addrs = { workspace = true }
 # Tests skipped for what a machine lacks, as a network.
-skipped = { workspace = true }
+test-skipped = { workspace = true }

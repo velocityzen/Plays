@@ -371,7 +371,7 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
             .filter_map(PlayerWindowHandle::of)
             .count()
     };
-    let added = json!({"urls": [ip], "several_files": "together"});
+    let added = json!({"urls": [ip], "several_files": "together", "new_window": false});
 
     // Clicked with ⌘.
     open_go_to(&mut cx);
@@ -459,7 +459,8 @@ fn command_click_or_return_adds_a_file_in_the_folder_to_this_window_a_click_play
             })
             .unwrap()
     };
-    let added = |file: &Path| json!({"urls": [file], "several_files": "together"});
+    let added =
+        |file: &Path| json!({"urls": [file], "several_files": "together", "new_window": false});
 
     // Pointed at, ⌘ held, then clicked, as by hand.
     open_go_to(&mut cx);
@@ -718,7 +719,7 @@ fn places_are_the_windows_their_blocks_the_files_in_the_folder_and_those_played(
         )
     );
     let added = |file: &str| {
-        let args = json!({"urls": [file], "several_files": "together"});
+        let args = json!({"urls": [file], "several_files": "together", "new_window": false});
         Some(from_palette(
             Invocation::new("app.open").with_args(args).in_window("w1"),
         ))
@@ -789,7 +790,7 @@ fn a_file_in_the_folder_whose_name_isnt_utf8_is_listed_by_name_and_played_whole(
         folder[0].added,
         Some(in_w1(
             "app.open",
-            json!({"urls": [whole], "several_files": "together"})
+            json!({"urls": [whole], "several_files": "together", "new_window": false})
         ))
     );
     let itself = "/m\u{fffd}/a\u{fffd}.mkv";

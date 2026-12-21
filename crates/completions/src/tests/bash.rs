@@ -35,8 +35,8 @@ fn completes(folder: &Path) -> bool {
         return false;
     };
     if kind != ["builtin"] {
-        skipped::skip(
-            skipped::Need::Shell,
+        test_skipped::skip(
+            test_skipped::Need::Shell,
             "the bash here has no `complete`, built without programmable completion",
         );
         return false;

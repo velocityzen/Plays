@@ -2,15 +2,15 @@
 
 use super::tests::folder;
 use super::*;
-use skipped::Need;
 use std::path::PathBuf;
+use test_skipped::Need;
 
 /// The real 4K clip the benchmark plays first, where it's been put.
 fn real_clip() -> Option<PathBuf> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../ignore/bench/Test Jellyfin 4K AVC 40M.mp4");
     if !path.exists() {
-        skipped::skip(
+        test_skipped::skip(
             Need::Assets,
             "ignore/bench/Test Jellyfin 4K AVC 40M.mp4 isn't there",
         );

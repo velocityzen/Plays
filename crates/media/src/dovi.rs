@@ -33,17 +33,20 @@ pub fn reshaping(frame: &frame::Video) -> Option<Reshaping> {
 
 /// Convert a `width` x `height` picture, scaled to 16-bit 4:4:4 planes by
 /// swscale (`planes` with their row strides in bytes), into tightly packed
-/// BGRA for an SDR screen, by `reshaping`. `mapper` is a PQ tone mapper.
+/// BGRA for an SDR screen, by `reshaping`, with its shot's tone detail
+/// worked out first. `mapper` is a PQ tone mapper.
 pub fn render(
     reshaping: &Reshaping,
-    mapper: &ToneMapper,
+    mapper: &mut ToneMapper,
     planes: [(&[u8], usize); 3],
     width: usize,
     height: usize,
 ) -> Vec<u8> {
+    let rows = |y: usize| planes.map(|(data, stride)| &data[y * stride..][..width * 2]);
+    mapper.ready_reshaped_detail(reshaping, width, height, rows);
+    let mapper = &*mapper;
     bgra_rows(width, height, |y, out| {
-        let rows = planes.map(|(data, stride)| &data[y * stride..][..width * 2]);
-        mapper.reshaped_row(reshaping, rows, out);
+        mapper.reshaped_row(reshaping, y, rows(y), out);
     })
 }
 

@@ -5,7 +5,7 @@ use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 
-use skipped::Need;
+use test_skipped::Need;
 use x11rb::protocol::randr::MonitorInfo;
 
 use super::*;
@@ -30,7 +30,7 @@ impl Server {
         let mut xvfb = match started {
             Ok(xvfb) => xvfb,
             Err(err) => {
-                skipped::skip(Need::X11, &format!("Xvfb can't start: {err}"));
+                test_skipped::skip(Need::X11, &format!("Xvfb can't start: {err}"));
                 return None;
             }
         };

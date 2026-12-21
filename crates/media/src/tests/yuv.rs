@@ -289,7 +289,7 @@ fn the_gpu_develops_prores_raw_as_the_cpu_does() {
             let drawn = match gpui::render_offscreen_frames(at, &frames, gamma, curve) {
                 Ok(drawn) => drawn,
                 Err(err) => {
-                    skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+                    test_skipped::skip(test_skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
                     return;
                 }
             };
@@ -337,7 +337,7 @@ fn upscaled(
     match gpui::render_offscreen_frames_upscaled(at, &frames, gamma, curve, upscaling) {
         Ok(drawn) => Some(drawn),
         Err(err) => {
-            skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+            test_skipped::skip(test_skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
             None
         }
     }

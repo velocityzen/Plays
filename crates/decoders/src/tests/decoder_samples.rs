@@ -31,13 +31,16 @@ fn where_the_gpu_declines_a_stream_whose_keyframes_never_close_off_those_before_
     let wanted = pts(decoded(&mut software, &packets, true));
     let mut decoder = Decoder::open(pool(Policy::NONE), &parameters, true, setup).unwrap();
     if decoder.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes MPEG-2 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes MPEG-2 on a GPU",
+        );
         return;
     }
     let frames = decoded(&mut decoder, &packets, true);
     if frames.iter().all(is_hardware_frame) {
-        skipped::skip(
-            skipped::Need::Fallback,
+        test_skipped::skip(
+            test_skipped::Need::Fallback,
             "this GPU decodes MPEG-2, declining none of it",
         );
         return;

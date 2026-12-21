@@ -56,6 +56,10 @@ var t_yuv_y: texture_2d<f32>;
 var t_yuv_cb: texture_2d<f32>;
 var t_yuv_cr: texture_2d<f32>;
 var s_yuv: sampler;
+// Plays: tone detail's blur at the video's size (`fs_yuv_detail_down`), or
+// the differences or their blur across it while those are blurred; none,
+// and none kept, where the shot keeps none.
+var t_yuv_detail: texture_2d<f32>;
 
 struct YuvVarying {
     @builtin(position) position: vec4<f32>,
@@ -147,6 +151,21 @@ fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
     }
     let position = upscaled_position(input.texture_position,
         vec2<f32>(textureDimensions(t_yuv_y, 0)), moved, yuv_params.upscaling);
+    let signal = yuv_signal(position);
+
+    var encoded: vec3<f32>;
+    if (yuv_params.transfer == 0u) {
+        encoded = signal;
+    } else {
+        let detail = shot_detail_at(t_yuv_detail, s_yuv, position);
+        encoded = yuv_hdr_encoded(yuv_hdr_light(signal), detail);
+    }
+    return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0),
+        window_shown(input.position.xy));
+}
+
+// The frame's nonlinear R'G'B' at `position`.
+fn yuv_signal(position: vec2<f32>) -> vec3<f32> {
     let y = yuv_sample(t_yuv_y, position).x;
     let chroma = yuv_chroma_position(position, t_yuv_cb);
     var cb_cr: vec2<f32>;
@@ -155,29 +174,47 @@ fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
     } else {
         cb_cr = yuv_sample(t_yuv_cb, chroma);
     }
-    let signal = saturate((yuv_params.ycbcr_to_rgb * vec4<f32>(y, cb_cr, 1.0)).rgb);
+    return saturate((yuv_params.ycbcr_to_rgb * vec4<f32>(y, cb_cr, 1.0)).rgb);
+}
 
-    var encoded: vec3<f32>;
-    if (yuv_params.transfer == 0u) {
-        encoded = signal;
-    } else {
-        var light: vec3<f32>;
-        if (yuv_params.transfer == 1u) {
-            light = pq_to_nits(signal) / REFERENCE_WHITE_NITS;
-        } else {
-            light = hlg_to_nits(signal) / REFERENCE_WHITE_NITS;
-        }
-        encoded = yuv_hdr_encoded(light);
+// HDR's light for `signal`, relative to SDR white in the video's primaries.
+fn yuv_hdr_light(signal: vec3<f32>) -> vec3<f32> {
+    if (yuv_params.transfer == 1u) {
+        return pq_to_nits(signal) / REFERENCE_WHITE_NITS;
     }
-    return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0),
-        window_shown(input.position.xy));
+    return hlg_to_nits(signal) / REFERENCE_WHITE_NITS;
 }
 
 // HDR's light, relative to SDR white in the video's primaries, in sRGB's
-// fitted under SDR white by the video's curves or Plays', and encoded.
-fn yuv_hdr_encoded(light: vec3<f32>) -> vec3<f32> {
+// fitted under SDR white by the video's curves or Plays', with the shot's
+// tone detail by `detail` (the prelude's `shot_detail`), and encoded.
+fn yuv_hdr_encoded(light: vec3<f32>, detail: vec2<f32>) -> vec3<f32> {
     let rgb = (yuv_params.to_srgb_primaries * vec4<f32>(light, 0.0)).rgb;
     let fitted = tone_mapped(rgb, 1.0, yuv_params.peak_nits / REFERENCE_WHITE_NITS,
-        yuv_params.scene_curve, yuv_params.shot_curve, yuv_params.tone_curve);
+        yuv_params.scene_curve, yuv_params.shot_curve, yuv_params.tone_curve, detail);
     return yuv_srgb_encode(saturate(fitted));
+}
+
+// Plays: the differences tone detail blurs (the prelude's
+// `shot_detail_difference`) at each of an HDR frame's luma samples, drawn
+// at its size, which `fs_yuv_detail_across` and `fs_yuv_detail_down` then
+// blur. `vs_raw_develop` covers the target.
+@fragment
+fn fs_yuv_differences(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(t_yuv_y, 0));
+    let light = yuv_hdr_light(yuv_signal(position.xy / size));
+    let rgb = (yuv_params.to_srgb_primaries * vec4<f32>(light, 0.0)).rgb;
+    return vec4<f32>(shot_detail_difference(rgb, yuv_params.shot_curve), 0.0, 0.0, 0.0);
+}
+
+// Tone detail's differences (`t_yuv_detail`) blurred across.
+@fragment
+fn fs_yuv_detail_across(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(shot_detail_blurred(t_yuv_detail, vec2<i32>(position.xy), false), 0.0, 0.0, 0.0);
+}
+
+// Then down.
+@fragment
+fn fs_yuv_detail_down(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(shot_detail_blurred(t_yuv_detail, vec2<i32>(position.xy), true), 0.0, 0.0, 0.0);
 }

@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn subtitles_drawn_with_no_window_are_what_the_rasterizer_draws() {
     if let Err(err) = gpui::OffscreenRenderer::new() {
-        skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+        test_skipped::skip(test_skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
         return;
     }
     let grey = f32::from(crate::render::testing::GREY) / 65535.0;

@@ -620,8 +620,10 @@ fn open_recent(open: &OpenRecent, cx: &mut App) {
     // which keys it last heard.
     cx.defer(move |cx| {
         let mut args = json!({"urls": [file]});
+        // Added to the window, whatever Settings say.
         if command_held(cx) {
             args["several_files"] = json!("together");
+            args["new_window"] = json!(false);
         }
         let invocation = Invocation::new("app.open")
             .with_args(args)

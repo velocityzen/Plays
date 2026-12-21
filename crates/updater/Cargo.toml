@@ -38,6 +38,6 @@ libc = { workspace = true }
 
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 hegeltest = { workspace = true }
 minisign = "0.7"

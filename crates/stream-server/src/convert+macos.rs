@@ -4,7 +4,8 @@
 //! device is the one gpui draws with, which the subtitles' layer is drawn
 //! on too, so the pass reads the layer as it is. A pass blending the
 //! layer in runs on the layer's queue, so the layer's next draw waits for
-//! it.
+//! it. A shot's tone detail is worked out in the same pass, first, at the
+//! picture's size.
 
 use core_foundation::base::TCFType;
 use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture};
@@ -14,9 +15,9 @@ use ffmpeg_next as ffmpeg;
 use filters::{Layout, Plane};
 use metal::foreign_types::ForeignTypeRef;
 use metal::{
-    CommandBuffer, CommandQueue, CompileOptions, ComputePipelineState, Device,
-    MTLCommandBufferStatus, MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode, MTLTextureUsage,
-    Texture, TextureDescriptor, TextureRef,
+    CommandBuffer, CommandQueue, CompileOptions, ComputeCommandEncoderRef, ComputePipelineState,
+    Device, MTLCommandBufferStatus, MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode,
+    MTLTextureUsage, Texture, TextureDescriptor, TextureRef,
 };
 
 use super::{Convert, Source, Tone};
@@ -38,6 +39,14 @@ pub(crate) struct Gpu {
     device: Device,
     queue: CommandQueue,
     pipeline: ComputePipelineState,
+    /// Work out tone detail's differences, and blur them.
+    differences: ComputePipelineState,
+    blur: ComputePipelineState,
+    /// Tone detail's differences then their blur, and their blur across,
+    /// kept for the next picture of the same size.
+    detail: Option<((u64, u64), [Texture; 2])>,
+    /// Bound where a shot keeps no tone detail.
+    no_detail: Texture,
     textures: Textures,
     /// A frame in memory's planes, copied: kept for the next, of the same
     /// layout.
@@ -75,12 +84,16 @@ impl Gpu {
                 &options,
             )
             .map_err(|err| format!("the conversion's shader didn't compile: {err}"))?;
-        let function = library
-            .get_function("convert", None)
-            .map_err(|err| format!("the conversion's shader has no convert: {err}"))?;
-        let pipeline = device
-            .new_compute_pipeline_state_with_function(&function)
-            .map_err(|err| format!("the conversion can't run: {err}"))?;
+        let pipeline = |name: &str| {
+            let function = library
+                .get_function(name, None)
+                .map_err(|err| format!("the conversion's shader has no {name}: {err}"))?;
+            device
+                .new_compute_pipeline_state_with_function(&function)
+                .map_err(|err| format!("the conversion's {name} can't run: {err}"))
+        };
+        let (differences, blur) = (pipeline("differences")?, pipeline("shot_detail_blur")?);
+        let pipeline = pipeline("convert")?;
         let textures = Textures::new(&device)
             .map_err(|status| format!("no texture cache (error {status})"))?;
         let blank = |format| {
@@ -99,6 +112,10 @@ impl Gpu {
             uploads: Vec::new(),
             none: blank(MTLPixelFormat::R8Unorm),
             no_layer: blank(MTLPixelFormat::RGBA32Float),
+            differences,
+            blur,
+            detail: None,
+            no_detail: blank(MTLPixelFormat::R16Float),
             device,
             #[cfg(test)]
             fails: None,
@@ -158,23 +175,18 @@ impl Gpu {
         let queue = layer.map_or(&*self.queue, |layer| layer.queue);
         let commands = queue.new_command_buffer().to_owned();
         let encoder = commands.new_compute_command_encoder();
+        let mut tone = *tone;
+        let detail = self.tone_detail(encoder, &inputs, (&convert, &mut tone, dovi));
         encoder.set_compute_pipeline_state(&self.pipeline);
-        for index in 0..3 {
-            let texture = inputs.get(index).map_or(&*self.none, |texture| texture);
-            encoder.set_texture(index as u64, Some(texture));
-        }
+        set_inputs(encoder, &inputs, &self.none);
+        encoder.set_texture(6, Some(&detail));
         let layer_texture = layer.map_or(&*self.no_layer, |layer| layer.texture);
         encoder.set_texture(3, Some(layer_texture));
         let first_output = held.len() - 2;
         for (index, texture) in held[first_output..].iter().enumerate() {
             encoder.set_texture(4 + index as u64, Some(texture_of(texture)));
         }
-        for (index, bytes) in [bytemuck::bytes_of(&convert), bytemuck::bytes_of(tone), dovi]
-            .into_iter()
-            .enumerate()
-        {
-            encoder.set_bytes(index as u64, bytes.len() as u64, bytes.as_ptr().cast());
-        }
+        set_parameters(encoder, &convert, &tone, dovi);
         let (width, height) = (out.get_width() as u64, out.get_height() as u64);
         let threads = MTLSize::new(width.div_ceil(2), height.div_ceil(2), 1);
         encoder.dispatch_threads(threads, MTLSize::new(GROUP, GROUP, 1));
@@ -187,6 +199,39 @@ impl Gpu {
             #[cfg(test)]
             fails: self.fails == Some(Failing::Done),
         })
+    }
+
+    /// Encode the shot's tone detail into `encoder`, where `tone` keeps
+    /// some and `convert` fits the picture: the differences of `inputs`,
+    /// the frame's planes, at the picture's size, then their blur across
+    /// and down. Returns the blur; else a blank texture, `tone` keeping no
+    /// tone detail.
+    fn tone_detail(
+        &mut self,
+        encoder: &ComputeCommandEncoderRef,
+        inputs: &[Texture],
+        (convert, tone, dovi): (&Convert, &mut Tone, &[u8]),
+    ) -> Texture {
+        let picture = convert.picture_size();
+        if !convert.fits() || !tone.keeps_tone_detail() || picture.0 * picture.1 == 0 {
+            tone.without_tone_detail();
+            return self.no_detail.clone();
+        }
+        let [blurred, across] = self.detail_textures(picture);
+        encoder.set_compute_pipeline_state(&self.differences);
+        set_inputs(encoder, inputs, &self.none);
+        encoder.set_texture(3, Some(&blurred));
+        set_parameters(encoder, convert, tone, dovi);
+        let grid = MTLSize::new(picture.0, picture.1, 1);
+        encoder.dispatch_threads(grid, MTLSize::new(GROUP, GROUP, 1));
+        encoder.set_compute_pipeline_state(&self.blur);
+        for (down, from, to) in [(0u32, &blurred, &across), (1, &across, &blurred)] {
+            encoder.set_texture(0, Some(from));
+            encoder.set_texture(1, Some(to));
+            encoder.set_bytes(0, 4, (&raw const down).cast());
+            encoder.dispatch_threads(grid, MTLSize::new(GROUP, GROUP, 1));
+        }
+        blurred
     }
 
     /// `buffer`'s `plane`, as a texture of `format`.
@@ -227,6 +272,30 @@ impl Gpu {
             .collect())
     }
 
+    /// Textures for tone detail of a picture of `size`: its differences,
+    /// then their blur, and their blur across. Those of the last picture,
+    /// where it's of the same size: its pass is done before the next
+    /// starts (`Running::done`).
+    fn detail_textures(&mut self, size: (u64, u64)) -> [Texture; 2] {
+        if let Some((made_for, textures)) = &self.detail
+            && *made_for == size
+        {
+            return textures.clone();
+        }
+        let texture = || {
+            let descriptor = TextureDescriptor::new();
+            descriptor.set_pixel_format(MTLPixelFormat::R16Float);
+            descriptor.set_width(size.0);
+            descriptor.set_height(size.1);
+            descriptor.set_storage_mode(MTLStorageMode::Private);
+            descriptor.set_usage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
+            self.device.new_texture(&descriptor)
+        };
+        let textures = [texture(), texture()];
+        self.detail = Some((size, textures.clone()));
+        textures
+    }
+
     /// A texture for `plane`'s samples, which the pass samples.
     fn texture(&self, plane: &Plane) -> Texture {
         let descriptor = TextureDescriptor::new();
@@ -241,6 +310,26 @@ impl Gpu {
 
 /// The formats a pixel buffer's planes are sampled as: luma, then both
 /// chroma in one.
+/// Bind `inputs`, a frame's planes, to textures 0 to 2: `none` for those
+/// it hasn't.
+fn set_inputs(encoder: &ComputeCommandEncoderRef, inputs: &[Texture], none: &TextureRef) {
+    for index in 0..3 {
+        let texture = inputs.get(index).map_or(none, |texture| texture);
+        encoder.set_texture(index as u64, Some(texture));
+    }
+}
+
+/// Set the pass's parameters, `convert` and `tone`, and Dolby Vision's
+/// reshaping, `dovi`, as buffers 0 to 2.
+fn set_parameters(encoder: &ComputeCommandEncoderRef, convert: &Convert, tone: &Tone, dovi: &[u8]) {
+    for (index, bytes) in [bytemuck::bytes_of(convert), bytemuck::bytes_of(tone), dovi]
+        .into_iter()
+        .enumerate()
+    {
+        encoder.set_bytes(index as u64, bytes.len() as u64, bytes.as_ptr().cast());
+    }
+}
+
 fn formats(source: &Source) -> [MTLPixelFormat; 2] {
     [format(1, source.bytes), format(2, source.bytes)]
 }

@@ -32,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # What a test may not skip for lacking (crates/skipped), as each
+          # What a test may not skip for lacking (crates/test-skipped), as each
           # runner has it.
           - { os: macos, runner: macos-26, require: "fonts,unprivileged,network" }
           - { os: linux, runner: ubuntu-24.04, require: "unprivileged,network,x11" }

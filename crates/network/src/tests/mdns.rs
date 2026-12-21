@@ -361,15 +361,18 @@ fn on_a_network() -> bool {
         .find(|interface| !interface.is_loopback() && interface.ip().is_ipv4())
         .map(|interface| interface.ip());
     let Some(address) = address else {
-        skipped::skip(skipped::Need::Network, "no address but this computer's own");
+        test_skipped::skip(
+            test_skipped::Need::Network,
+            "no address but this computer's own",
+        );
         return false;
     };
     // An empty DNS message, which those answering mDNS pass over.
     let sent = std::net::UdpSocket::bind((address, 0))
         .and_then(|socket| socket.send_to(&[0; 12], "224.0.0.251:5353"));
     if let Err(err) = sent {
-        skipped::skip(
-            skipped::Need::Network,
+        test_skipped::skip(
+            test_skipped::Need::Network,
             &format!("can't send to mDNS from {address}: {err}"),
         );
         return false;

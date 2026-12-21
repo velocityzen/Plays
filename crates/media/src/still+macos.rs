@@ -51,6 +51,6 @@ pub(super) fn reshaped(
         .flat_map(|c| c.to_le_bytes())
         .collect();
     let (width, height) = (kept.width as usize, kept.height as usize);
-    let bgra = tone_mapped(&mapper, &rgb48, width * 6, width, height);
+    let bgra = tone_mapped(&mut mapper, &rgb48, width * 6, width, height);
     Ok(from_bgra(kept.width, kept.height, &bgra, false))
 }

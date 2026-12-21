@@ -4,7 +4,8 @@ use super::*;
 
 /// A folder of its own for the test `name`, empty.
 pub(super) fn folder(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("screen-bench-{}-{name}", std::process::id()));
+    let folder =
+        std::env::temp_dir().join(format!("test-screen-bench-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     folder

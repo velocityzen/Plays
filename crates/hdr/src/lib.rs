@@ -25,6 +25,8 @@
 mod constants;
 mod curve;
 #[cfg(feature = "frames")]
+mod detail;
+#[cfg(feature = "frames")]
 mod dovi;
 mod light;
 #[cfg(feature = "frames")]
@@ -61,8 +63,8 @@ pub use light::{
 pub use mapper::{ToneMapper, TvMapper, apply_gamma};
 pub use profile::{Bt2390, Fit, TONE_PARAMS, ToneCurve, ToneMapping, UNKNOWN_PEAK_NITS};
 pub use shot::{
-    CmVersion, GRADED_WHITE_NITS, MOST_TRIMS, SHOT_PARAMS, ShotCurve, ShotFit, ShotShape,
-    TRIM_VALUES, Trim, fit,
+    CmVersion, GRADED_WHITE_NITS, MOST_TRIMS, SHOT_DETAIL_PARAM, SHOT_PARAMS, ShotCurve, ShotFit,
+    ShotShape, TRIM_VALUES, Trim, fit,
 };
 pub use tables::Tables;
 #[cfg(feature = "frames")]

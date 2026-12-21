@@ -6,11 +6,13 @@
 # XDG_DATA_HOME name other folders.
 #
 #   ./install               # the plays beside it, as a release unpacks
-#   ./install PLAYS         # that one: script/install-linux's, built
+#   ./install PROGRAM       # that one: script/install-linux's, built
 #   ./install --uninstall   # takes them out again
 #
 # The desktop file and icons are beside it, in a release's folder or in
-# resources/linux.
+# resources/linux, and the program goes in by the desktop file's name:
+# plays, for plays.desktop. script/install-linux --playcast runs a copy
+# beside PlayCast's.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,6 +21,15 @@ if [ "$(uname -s)" != Linux ]; then
     echo "install is for Linux; on macOS, open Plays.app" >&2
     exit 1
 fi
+
+# The app, by its one desktop file beside it.
+desktop_files=("$here"/*.desktop)
+if [ ${#desktop_files[@]} -ne 1 ] || [ ! -f "${desktop_files[0]}" ]; then
+    echo "install: there isn't one desktop file in $here, to name what to install" >&2
+    exit 1
+fi
+desktop_file=${desktop_files[0]}
+app=$(basename "$desktop_file" .desktop)
 
 bin=${XDG_BIN_HOME:-$HOME/.local/bin}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -42,14 +53,14 @@ update_caches() {
     fi
 }
 
-install_plays() {
-    local plays=$1
-    if [ ! -f "$plays" ]; then
-        echo "install: there's no $plays to install" >&2
+install_app() {
+    local program=$1
+    if [ ! -f "$program" ]; then
+        echo "install: there's no $program to install" >&2
         exit 1
     fi
-    # Exec= names plays by its path, quoted, so Open With finds it whether
-    # or not the session's PATH has the folder.
+    # Exec= names the program by its path, quoted, so Open With finds it
+    # whether or not the session's PATH has the folder.
     case $bin in
     *[\"\`\$\\%]*)
         echo "install: a desktop file can't name $bin here; set XDG_BIN_HOME to another folder" >&2
@@ -58,44 +69,44 @@ install_plays() {
     esac
 
     mkdir -p "$bin" "$applications"
-    install -m 755 "$plays" "$bin/plays"
+    install -m 755 "$program" "$bin/$app"
     while IFS= read -r line; do
         case $line in
-        "Exec=plays "*) line="Exec=\"$bin/plays\" ${line#Exec=plays }" ;;
+        "Exec=$app" | "Exec=$app "*) line="Exec=\"$bin/$app\"${line#"Exec=$app"}" ;;
         esac
         printf '%s\n' "$line"
-    done <"$here/plays.desktop" >"$applications/plays.desktop"
+    done <"$desktop_file" >"$applications/$app.desktop"
     icon_files | while IFS= read -r icon; do
         mkdir -p "$data/icons/$(dirname "$icon")"
         install -m 644 "$icons/$icon" "$data/icons/$icon"
     done
     update_caches
 
-    echo "Installed $bin/plays, $applications/plays.desktop and its icons in $data/icons"
+    echo "Installed $bin/$app, $applications/$app.desktop and its icons in $data/icons"
     case ":$PATH:" in
     *":$bin:"*) ;;
-    *) echo "$bin isn't on your PATH: launchers and Open With find Plays, the plays command needs its path" ;;
+    *) echo "$bin isn't on your PATH: launchers find $app by its desktop file, the $app command needs its path" ;;
     esac
 }
 
-uninstall_plays() {
-    rm -f "$bin/plays" "$applications/plays.desktop"
+uninstall_app() {
+    rm -f "$bin/$app" "$applications/$app.desktop"
     icon_files | while IFS= read -r icon; do
         rm -f "$data/icons/$icon"
     done
     update_caches
-    echo "Took out $bin/plays, $applications/plays.desktop and its icons in $data/icons"
+    echo "Took out $bin/$app, $applications/$app.desktop and its icons in $data/icons"
 }
 
 if [ $# -gt 1 ]; then
     set -- --usage
 fi
 case ${1-} in
---uninstall) uninstall_plays ;;
+--uninstall) uninstall_app ;;
 -*)
-    echo "usage: install [PLAYS | --uninstall]" >&2
+    echo "usage: install [PROGRAM | --uninstall]" >&2
     exit 2
     ;;
-"") install_plays "$here/plays" ;;
-*) install_plays "$1" ;;
+"") install_app "$here/$app" ;;
+*) install_app "$1" ;;
 esac

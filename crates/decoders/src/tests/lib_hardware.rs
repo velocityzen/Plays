@@ -10,8 +10,8 @@ use super::*;
 #[test]
 fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
     let Some(frames) = gpu_frames(&crate::testing::clip()) else {
-        skipped::skip(
-            skipped::Need::Gpu,
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
             "no GPU here decoded H.264: there's none, or it refused",
         );
         return;
@@ -47,8 +47,8 @@ fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
 #[test]
 fn a_frame_holds_room_for_a_gpu_frame_of_its_size_and_format_alone() {
     let Some(frames) = gpu_frames(&crate::testing::clip()) else {
-        skipped::skip(
-            skipped::Need::Gpu,
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
             "no GPU here decoded H.264: there's none, or it refused",
         );
         return;
@@ -102,7 +102,10 @@ fn the_system_says_the_gpu_decodes_what_it_decodes_there() {
     let says = hardware_decodes(codec::Id::H264);
     if gpu_frames(&crate::testing::clip()).is_none() {
         assert!(!says, "nothing it can't");
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     let input = ffmpeg_safe::input_file(&crate::testing::clip()).unwrap();
@@ -112,7 +115,7 @@ fn the_system_says_the_gpu_decodes_what_it_decodes_there() {
     match attach(&mut context, &codec) {
         Some("VideoToolbox" | "VA-API") => assert!(says),
         // CUDA and VDPAU say nothing before decoding.
-        _ => skipped::skip(skipped::Need::Gpu, "no GPU here says what it decodes"),
+        _ => test_skipped::skip(test_skipped::Need::Gpu, "no GPU here says what it decodes"),
     }
 }
 
@@ -121,7 +124,7 @@ fn the_system_says_the_gpu_decodes_what_it_decodes_there() {
 #[test]
 fn the_system_says_the_gpu_decodes_each_kind_of_prores_that_decodes_there() {
     if !hardware_decodes(codec::Id::H264) {
-        skipped::skip(skipped::Need::Gpu, "no GPU here says what it decodes");
+        test_skipped::skip(test_skipped::Need::Gpu, "no GPU here says what it decodes");
         return;
     }
     for (name, kind) in crate::testing::PRORES {

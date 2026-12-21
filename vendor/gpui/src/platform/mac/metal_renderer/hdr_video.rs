@@ -24,7 +24,10 @@ use core_video::{
         kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
     },
 };
-use hdr::{GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
+use hdr::{
+    GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_DETAIL_PARAM, SHOT_PARAMS,
+    TONE_PARAMS,
+};
 use objc::{msg_send, sel, sel_impl};
 
 use super::MetalRenderer;
@@ -256,6 +259,23 @@ impl HdrSurfaceParams {
             tone_curve,
             _padding: 0.,
         }
+    }
+}
+
+impl HdrSurfaceParams {
+    /// Dolby Vision's curve for the shot, fitted, as its fragment takes it.
+    pub(super) fn shot_curve(&self) -> [f32; SHOT_PARAMS] {
+        self.shot_curve
+    }
+
+    /// The shot's tone detail factor, 0 without any.
+    pub(super) fn tone_detail(&self) -> f32 {
+        self.shot_curve[SHOT_DETAIL_PARAM]
+    }
+
+    /// Keep none of the shot's tone detail, where it wasn't readied.
+    pub(super) fn without_tone_detail(&mut self) {
+        self.shot_curve[SHOT_DETAIL_PARAM] = 0.;
     }
 }
 

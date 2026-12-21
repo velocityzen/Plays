@@ -347,8 +347,8 @@ features = ["unstable"]
 version = "0.9"
 
 # Plays: tests that need what a machine may lack, as Xvfb, say so.
-[dev-dependencies.skipped]
-path = "../../crates/skipped"
+[dev-dependencies.test-skipped]
+path = "../../crates/test-skipped"
 
 [dev-dependencies.util]
 version = "0.2.2"

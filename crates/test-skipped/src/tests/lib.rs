@@ -4,7 +4,7 @@ use super::*;
 
 /// A file to list in, new, in a folder of this test's.
 fn list_in(name: &str) -> std::path::PathBuf {
-    let folder = std::env::temp_dir().join(format!("skipped-{}-{name}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("test-skipped-{}-{name}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
     let list = folder.join("list");
     let _ = fs::remove_file(&list);

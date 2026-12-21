@@ -69,6 +69,6 @@ ui = { workspace = true, features = ["testing"] }
 # A clock the tests step.
 network = { workspace = true, features = ["mdns", "testing"] }
 # Tests that can't run here said: a file not in `ignore/`, or no encoder.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # Segments made as Plays casts them, from a file in `ignore/`.
 stream-server = { path = "../stream-server", features = ["testing"] }

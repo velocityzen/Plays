@@ -6,9 +6,9 @@
 //! `Tone`) is worked out here; the pass is Metal's (`os`).
 
 use ::hdr::{
-    GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS, SHOT_PARAMS, SceneCurve,
-    ShaderParams, ShotCurve, TONE_PARAMS, TV_GAMMA, ToneMapping, Transfer, bt2020_to_bt709,
-    peak_nits,
+    GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS, SHOT_DETAIL_PARAM,
+    SHOT_PARAMS, SceneCurve, ShaderParams, ShotCurve, TONE_PARAMS, TV_GAMMA, ToneMapping, Transfer,
+    bt2020_to_bt709, peak_nits,
 };
 use ffmpeg::util::{chroma, color};
 use ffmpeg::{ffi, frame};
@@ -306,6 +306,20 @@ impl Convert {
         }
     }
 
+    /// Whether it fits HDR, or IPT reshaped, to SDR.
+    pub fn fits(&self) -> bool {
+        matches!(self.kind[0], 1 | 2)
+    }
+
+    /// The picture's width and height in the frame.
+    pub fn picture_size(&self) -> (u64, u64) {
+        let [left, top, right, bottom] = self.picture;
+        (
+            u64::from(right.saturating_sub(left)),
+            u64::from(bottom.saturating_sub(top)),
+        )
+    }
+
     /// Blend in a layer whose top left is `at` in the frame, in which
     /// what's drawn is in `drawn`: its left, top, right and bottom.
     pub fn blending(&mut self, at: (u32, u32), drawn: [u32; 4]) {
@@ -476,6 +490,16 @@ impl Tone {
             shot,
             curve: tone.curve.params(1.0, peak),
         }
+    }
+
+    /// Whether the shot keeps tone detail.
+    pub fn keeps_tone_detail(&self) -> bool {
+        self.shot[SHOT_DETAIL_PARAM] > 0.0
+    }
+
+    /// Keep none of the shot's tone detail, where it isn't worked out.
+    pub fn without_tone_detail(&mut self) {
+        self.shot[SHOT_DETAIL_PARAM] = 0.0;
     }
 }
 

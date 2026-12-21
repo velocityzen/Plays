@@ -202,25 +202,38 @@ impl Converter {
     /// The frame as it was scaled, in `rgb`, or Dolby Vision's in `planes`,
     /// converted as `conversion` says into `rgb`, fitted to SDR by the
     /// video's `peak`, in nits, if it's known; how it's coded then.
+    /// A shot's tone detail is worked out first, on the picture as it was
+    /// scaled.
     pub(crate) fn convert(&mut self, conversion: Conversion, peak: Option<f32>) -> Coding {
         self.mapper.set_peak(peak);
-        let mapper = &self.mapper;
+        let (width, height) = (self.rgb.width() as usize, self.rgb.height() as usize);
         match conversion {
             Conversion::ToSdr(transfer) => {
-                rows(&mut self.rgb, |_, row| mapper.row(transfer, row));
+                let (data, stride) =
+                    ffmpeg_safe::plane(&self.rgb, 0).expect("a frame made here, stored top down");
+                let picture = |y: usize| &data[y * stride..][..width * 6];
+                self.mapper.ready_detail(transfer, width, height, picture);
+                let mapper = &self.mapper;
+                rows(&mut self.rgb, |y, row| mapper.row(transfer, y, row));
                 Coding::SDR
             }
             Conversion::Reshaped { reshaping, hdr10 } => {
                 let planes: [(&[u8], usize); 3] = std::array::from_fn(|i| {
                     ffmpeg_safe::plane(&self.planes, i).expect("a frame made here, stored top down")
                 });
+                // Two bytes a sample, where RGB48 has six a pixel.
+                let lines =
+                    |y: usize| planes.map(|(data, stride)| &data[y * stride..][..width * 2]);
+                if !hdr10 {
+                    self.mapper
+                        .ready_reshaped_detail(reshaping, width, height, lines);
+                }
+                let mapper = &self.mapper;
                 rows(&mut self.rgb, |y, row| {
-                    // Two bytes a sample, where RGB48 has six a pixel.
-                    let lines = planes.map(|(data, stride)| &data[y * stride..][..row.len() / 3]);
                     if hdr10 {
-                        mapper.reshaped_hdr10_row(reshaping, lines, row);
+                        mapper.reshaped_hdr10_row(reshaping, lines(y), row);
                     } else {
-                        mapper.reshaped_row(reshaping, lines, row);
+                        mapper.reshaped_row(reshaping, y, lines(y), row);
                     }
                 });
                 if hdr10 { Coding::HDR10 } else { Coding::SDR }

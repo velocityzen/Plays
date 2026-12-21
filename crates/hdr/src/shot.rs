@@ -38,7 +38,12 @@ pub const SHOT_PARAMS: usize = 32;
 
 /// A trim's values (`Trim::values`): its display's peak, then what
 /// `trims_at` mixes.
-pub const TRIM_VALUES: usize = 19;
+pub const TRIM_VALUES: usize = 20;
+
+/// Where a fitted curve's shader parameters (`ShotFit::params`) have its
+/// tone detail factor, which a renderer without the blur tone detail needs
+/// sets to 0.
+pub const SHOT_DETAIL_PARAM: usize = 19;
 
 /// Where a fitted curve's shader parameters have its six-vector trims:
 /// their saturations, then their hues.
@@ -54,7 +59,8 @@ const STEP: f64 = 1.0 / 4095.0;
 const NEUTRAL: u16 = 2048;
 
 /// The trims that leave a shot as it is: slope, offset, power, chroma
-/// weight, saturation gain, mid-contrast, then the six-vector trims.
+/// weight, saturation gain, mid-contrast, the six-vector trims, then tone
+/// detail.
 const NO_TRIMS: [f64; TRIM_VALUES - 1] = {
     let mut none = [0.0; TRIM_VALUES - 1];
     none[0] = 1.0;
@@ -130,17 +136,22 @@ pub struct Trim {
     /// of BT.709's red, yellow, green, cyan, blue and magenta, each an
     /// 8-bit code, 128 leaving it be.
     pub vectors: [[u8; 6]; 2],
+    /// Its tone detail (`ms_weight`), how much of the local contrast its
+    /// fitting flattens is added back: a code over 4096 (ATSC A/341's
+    /// ToneDetailFactor), 0 adding none.
+    pub tone_detail: u16,
 }
 
 impl Trim {
     /// Trims of these codes for the display whose peak is `target`, its
-    /// mid-contrast and six-vector trims none.
+    /// mid-contrast, six-vector trims and tone detail none.
     pub fn new(target: u16, codes: [u16; 5]) -> Self {
         Self {
             target,
             codes,
             mid_contrast: NEUTRAL,
             vectors: [[NEUTRAL_VECTOR; 6]; 2],
+            tone_detail: 0,
         }
     }
 
@@ -149,8 +160,8 @@ impl Trim {
     /// mid-contrast, a slope added at the shot's average, read as the
     /// others are; then the six-vector trims: six saturations, each added
     /// to 1 to scale chroma, from -1 to under 1, and six hues, each the
-    /// sine of an angle to turn it by, from -0.5 to under 0.5. Each 0
-    /// leaves it be.
+    /// sine of an angle to turn it by, from -0.5 to under 0.5; then the
+    /// tone detail factor, from 0 to 1. Each 0 leaves it be.
     pub fn values(&self) -> [f32; TRIM_VALUES] {
         let [slope, offset, power, chroma, saturation] = self.codes.map(|c| f32::from(c) / 4096.0);
         let [saturations, hues] = self.vectors;
@@ -166,7 +177,8 @@ impl Trim {
             (f32::from(self.mid_contrast) - f32::from(NEUTRAL)) / 4096.0,
         ]);
         values[7..13].copy_from_slice(&saturations.map(|code| vector(code, 128.0)));
-        values[13..].copy_from_slice(&hues.map(|code| vector(code, 256.0)));
+        values[13..19].copy_from_slice(&hues.map(|code| vector(code, 256.0)));
+        values[19] = (f32::from(self.tone_detail) / 4096.0).min(1.0);
         values
     }
 }
@@ -252,8 +264,10 @@ impl ShotCurve {
         } else {
             CmVersion::V2_9
         };
-        let level2 = rpu.blocks::<sys::DmLevel2>().map(|trim| {
-            Trim::new(
+        let level2 = rpu.blocks::<sys::DmLevel2>().map(|trim| Trim {
+            // -1 is none.
+            tone_detail: u16::try_from(trim.ms_weight).unwrap_or(0),
+            ..Trim::new(
                 trim.target_max_pq,
                 [
                     trim.trim_slope,
@@ -292,6 +306,7 @@ impl ShotCurve {
                         codes
                     }
                 }),
+                tone_detail: trim.ms_weight,
             })
         });
         let trims: Vec<Trim> = match version {
@@ -386,7 +401,7 @@ impl ShotCurve {
                 trim_power: power,
                 trim_chroma_weight: chroma,
                 trim_saturation_gain: saturation,
-                ms_weight: 0,
+                ms_weight: trim.tone_detail,
                 target_mid_contrast: trim.mid_contrast,
                 clip_trim: NEUTRAL,
                 saturation_vector_field: trim.vectors[0],
@@ -446,6 +461,8 @@ pub struct ShotFit {
     /// The six-vector trims for the screen: saturations, then hues, as
     /// `Trim::values` has them.
     pub vectors: [[f32; 6]; 2],
+    /// The tone detail factor for the screen, from 0 for none to 1.
+    pub detail: f32,
     /// The screen's peak relative to its SDR white.
     pub peak_light: f32,
     /// The screen's SDR white, in nits.
@@ -548,12 +565,32 @@ impl ShotFit {
         black + trimmed * range
     }
 
+    /// As `signal`, with tone detail by `detail`: the pixel's blurred
+    /// difference and the share of tone detail it keeps, as the shaders'
+    /// `shot_detail` gives them. What its fitting flattened, less the blur,
+    /// is added back as far as the tone detail factor and the share kept
+    /// say, within the screen's black and peak.
+    pub fn detailed_signal(&self, x: f32, [blurred, kept]: [f32; 2]) -> f32 {
+        let fitted = self.signal(x);
+        let kept = self.detail * kept;
+        if kept <= 0.0 {
+            return fitted;
+        }
+        let [black, peak] = self.target;
+        (fitted + kept * (x - fitted - blurred)).clamp(black, peak)
+    }
+
     /// Light relative to SDR white, as the shaders have it (203 nits),
     /// fitted to the screen relative to its SDR white (Dolby's 100 nits, as
     /// `fit` fits it), before saturation.
     pub fn light(&self, light: f32) -> f32 {
+        self.detailed_light(light, [0.0; 2])
+    }
+
+    /// As `light`, with tone detail by `detail`, as `detailed_signal`.
+    pub fn detailed_light(&self, light: f32, detail: [f32; 2]) -> f32 {
         let x = crate::nits_to_pq(light * REFERENCE_WHITE_NITS);
-        pq_to_nits(self.signal(x)) / self.white
+        pq_to_nits(self.detailed_signal(x, detail)) / self.white
     }
 
     /// For the shaders: 1 for ST 2094-10's curve, 2 for CM v4's; the shot's
@@ -561,8 +598,8 @@ impl ShotFit {
     /// CM v4's takes the shot's darkest, average and brightest; the
     /// screen's black and peak signals; the trims; the screen's peak
     /// relative to its SDR white; that white, in nits; then CM v4's: the
-    /// shot's average, and the slopes at its three anchors; one float
-    /// kept; the six-vector trims' saturations, then hues.
+    /// shot's average, and the slopes at its three anchors; the tone detail
+    /// factor; the six-vector trims' saturations, then hues.
     pub fn params(&self) -> [f32; SHOT_PARAMS] {
         let mut params = [0.0; SHOT_PARAMS];
         match self.shape {
@@ -590,6 +627,7 @@ impl ShotFit {
         params[8..13].copy_from_slice(&self.trims);
         params[13] = self.peak_light;
         params[14] = self.white;
+        params[SHOT_DETAIL_PARAM] = self.detail;
         params[VECTOR_PARAMS..VECTOR_PARAMS + 6].copy_from_slice(&self.vectors[0]);
         params[VECTOR_PARAMS + 6..].copy_from_slice(&self.vectors[1]);
         params
@@ -632,6 +670,7 @@ pub(crate) fn fit_under(
     let mixed = trims_at(trims, f64::from(mastered), peak);
     let [slope, offset, power, chroma, saturation, contrast] = [0, 1, 2, 3, 4, 5].map(|i| mixed[i]);
     let vectors = [6, 12].map(|from| std::array::from_fn(|i| mixed[from + i]));
+    let detail = mixed[18];
     let shape = match version {
         CmVersion::V2_9 => rational([x1, x2, x3], black, peak),
         CmVersion::V4_0 => spline([x1, x2, x3], black, peak, f64::from(contrast)),
@@ -641,6 +680,7 @@ pub(crate) fn fit_under(
         target: [black as f32, peak as f32],
         trims: [slope, offset, power, chroma, saturation],
         vectors,
+        detail,
         peak_light: (pq_nits(peak) / f64::from(white)) as f32,
         white,
     }
@@ -768,12 +808,18 @@ pub(crate) struct ShotTable {
     tables: &'static Tables,
     /// Light relative to the screen's SDR white at each step of PQ signal.
     steps: Box<[f32]>,
+    /// The screen's PQ signal at each step, for tone detail.
+    signals: Box<[f32]>,
+    /// The screen's black and peak, as PQ signals.
+    target: [f32; 2],
     /// The chroma weight and saturation gain.
     chroma: f32,
     saturation: f32,
     /// The six-vector trims, as `ShotFit` has them, where any changes
     /// light.
     vectors: Option<[[f32; 6]; 2]>,
+    /// The tone detail factor, 0 for none.
+    detail: f32,
     /// The screen's peak relative to its SDR white.
     peak: f32,
 }
@@ -783,36 +829,80 @@ impl ShotTable {
     /// `curve` fitted to an SDR screen.
     pub(crate) fn new(curve: &ShotCurve) -> Self {
         let fitted = curve.fitted(GRADED_WHITE_NITS);
-        let steps = (0..=TABLE_STEPS)
-            .map(|step| {
-                let x = step as f32 / TABLE_STEPS as f32;
-                pq_to_nits(fitted.signal(x)) / GRADED_WHITE_NITS
-            })
+        let signals: Box<[f32]> = (0..=TABLE_STEPS)
+            .map(|step| fitted.signal(step as f32 / TABLE_STEPS as f32))
+            .collect();
+        let steps = (signals.iter())
+            .map(|&signal| pq_to_nits(signal) / GRADED_WHITE_NITS)
             .collect();
         let [.., chroma, saturation] = fitted.trims;
         Self {
             tables: Tables::get(),
             steps,
+            signals,
+            target: fitted.target,
             chroma,
             saturation,
             vectors: (fitted.vectors != [[0.0; 6]; 2]).then_some(fitted.vectors),
+            detail: fitted.detail,
             peak: fitted.peak_light,
         }
     }
 
-    /// BT.709 light relative to SDR white (203 nits), fitted, relative to
-    /// the screen's (100 nits).
+    /// Its tone detail factor, 0 for none.
+    pub(crate) fn detail(&self) -> f32 {
+        self.detail
+    }
+
+    /// The PQ signal of `brightest`, light relative to SDR white (203
+    /// nits), and where it falls in the table: the step before it, and how
+    /// far past that it is.
     #[inline(always)]
-    pub(crate) fn tone(&self, rgb: [f32; 3]) -> [f32; 3] {
+    fn at(&self, brightest: f32) -> (f32, usize, f32) {
+        let x = self.tables.pq_signal(brightest * REFERENCE_WHITE_NITS);
+        let at = (x * TABLE_STEPS as f32).clamp(0.0, TABLE_STEPS as f32);
+        let step = (at as usize).min(TABLE_STEPS - 1);
+        (x, step, at - step as f32)
+    }
+
+    /// `table`'s value between `step` and the next, `past` the way.
+    #[inline(always)]
+    fn between(table: &[f32], step: usize, past: f32) -> f32 {
+        table[step] + (table[step + 1] - table[step]) * past
+    }
+
+    /// How far its curve and trims take the brightest channel of `rgb`,
+    /// BT.709 light relative to SDR white, down, in PQ: tone detail's
+    /// difference, as the shaders' `shot_detail_difference`.
+    #[inline(always)]
+    pub(crate) fn difference(&self, rgb: [f32; 3]) -> f32 {
+        let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+        if brightest <= 0.0 {
+            return 0.0;
+        }
+        let (x, step, past) = self.at(brightest);
+        x - Self::between(&self.signals, step, past)
+    }
+
+    /// BT.709 light relative to SDR white (203 nits), fitted, with tone
+    /// detail by `detail` (its blurred difference and the share kept, as
+    /// the shaders' `shot_detail`), relative to the screen's (100 nits).
+    #[inline(always)]
+    pub(crate) fn tone(&self, rgb: [f32; 3], [blurred, kept]: [f32; 2]) -> [f32; 3] {
         let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
         if brightest <= 0.0 {
             return rgb;
         }
-        let at = self.tables.pq_signal(brightest * REFERENCE_WHITE_NITS) * TABLE_STEPS as f32;
-        let at = at.clamp(0.0, TABLE_STEPS as f32);
-        let step = (at as usize).min(TABLE_STEPS - 1);
-        let past = at - step as f32;
-        let light = self.steps[step] + (self.steps[step + 1] - self.steps[step]) * past;
+        let (x, step, past) = self.at(brightest);
+        let kept = self.detail * kept;
+        let light = if kept > 0.0 {
+            let fitted = Self::between(&self.signals, step, past);
+            let [black, peak] = self.target;
+            let signal = (fitted + kept * (x - fitted - blurred)).clamp(black, peak);
+            self.tables.pq_nits(signal) / GRADED_WHITE_NITS
+        } else {
+            Self::between(&self.steps, step, past)
+        };
         let fitted = rgb.map(|c| c * (light / brightest));
         let saturated = saturated(fitted, self.chroma, self.saturation, self.peak);
         match self.vectors {

@@ -260,8 +260,8 @@ fn on_the_gpu_its_frames_stay_there_or_come_to_memory_and_count_as_playback_as_a
             panic!("a frame");
         };
         if !is_hardware_frame(&frame) && !in_memory {
-            skipped::skip(
-                skipped::Need::Gpu,
+            test_skipped::skip(
+                test_skipped::Need::Gpu,
                 "no GPU here decoded H.264: there's none, or it refused",
             );
             return;

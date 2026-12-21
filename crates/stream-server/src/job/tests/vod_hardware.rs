@@ -91,7 +91,10 @@ fn decodes_video_it_re_encodes_with_decoders_of_its_pool_given_back_at_the_end()
         let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), pool);
         assert!(segments_of(&media, &cuts) > 1);
         if pool.stats().opened == 0 {
-            skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+            test_skipped::skip(
+                test_skipped::Need::Gpu,
+                "nothing here decodes H.264 on a GPU",
+            );
             return;
         }
         assert_eq!(pool.stats().opened, 1, "{policy:?}");
@@ -339,7 +342,10 @@ fn versions_one_job_makes_share_its_decode_and_show_what_their_own_jobs_do() {
     assert_eq!(frames_of(&both[0].0), frames_of(&alone(&media, 0)));
     assert_eq!(frames_of(&both[1].0), frames_of(&alone(&smaller, 1)));
     if opened == 0 {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     assert_eq!(opened, 1, "one decode for both");

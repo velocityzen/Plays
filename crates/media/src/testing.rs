@@ -46,8 +46,8 @@ pub fn sample(name: &str) -> Option<PathBuf> {
     let path = root().join("ignore/subtitles").join(name);
     let there = path.is_file();
     if !there {
-        skipped::skip(
-            skipped::Need::Assets,
+        test_skipped::skip(
+            test_skipped::Need::Assets,
             &format!("{name} isn't in ignore/subtitles"),
         );
     }
@@ -60,7 +60,10 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     let path = root().join("ignore").join(name);
     let there = path.is_file();
     if !there {
-        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+        test_skipped::skip(
+            test_skipped::Need::Assets,
+            &format!("{name} isn't in ignore"),
+        );
     }
     there.then_some(path)
 }

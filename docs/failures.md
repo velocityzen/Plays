@@ -47,6 +47,15 @@ Plays does not do yet but that are possible, see
   video from a phone plays sideways, because MPEG-TS cannot say that the
   video is turned.
 
+## Dolby Vision
+
+Dolby has not published how a player applies these, so Plays leaves them
+out:
+
+- The clip trim of level 8.
+- Level 4, its anchor PQ and anchor power.
+- Level 11, the content type, the white point and the reference mode.
+
 ## Prompts
 
 - The firewall can ask about Plays while it casts. While the stream server

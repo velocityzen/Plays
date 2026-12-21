@@ -59,6 +59,11 @@ const LISTED: usize = 12;
 const WINDOW_SIZE: (f32, f32) = (1440., 820.);
 const WINDOW_MIN_SIZE: (f32, f32) = (1040., 480.);
 
+/// The window's app_id on Wayland and WM_CLASS on X11, by which Linux
+/// finds its desktop file, `resources/linux/playcast.desktop`, and its
+/// icon.
+const APP_ID: &str = "playcast";
+
 /// How wide the left column is, what it acts as and on what network.
 const LEFT_WIDTH: Pixels = px(340.);
 
@@ -149,7 +154,7 @@ pub fn open(setup: Setup, cx: &mut App) {
                 ..Default::default()
             }),
             window_min_size: Some(size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1))),
-            app_id: Some("playcast".into()),
+            app_id: Some(APP_ID.into()),
             focus: true,
             ..Default::default()
         },

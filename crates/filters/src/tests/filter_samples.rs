@@ -4,8 +4,8 @@ use super::tests::{deblocking, deinterlacing, filtered, gpu_here};
 use super::*;
 use crate::tests::reference::{blockiness, comb, values};
 use ffmpeg_next::{codec, media};
-use skipped::Need;
 use std::path::PathBuf;
+use test_skipped::Need;
 
 /// The frames of a sample of broadcast video, interlaced, top field first,
 /// MPEG-2 at 1.5 Mbit/s, from `ignore/subtitles`, skipped where they
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 fn broadcast() -> Option<Vec<frame::Video>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ignore/subtitles/scte20.ts");
     if !path.exists() {
-        skipped::skip(Need::Assets, "ignore/subtitles/scte20.ts isn't there");
+        test_skipped::skip(Need::Assets, "ignore/subtitles/scte20.ts isn't there");
         return None;
     }
     let _ = ffmpeg_safe::init();

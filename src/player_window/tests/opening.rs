@@ -364,6 +364,75 @@ fn closing_what_opened_together_goes_through_it_in_order_the_newest_first(cx: &m
     assert!(block_ids(window, &cx).is_empty());
 }
 
+/// Choose `files` in the open panel of `window`, as File → Open shows it;
+/// with none, cancel it.
+fn choose(window: PlayerWindowHandle, cx: &mut VisualTestContext, files: &[&str]) {
+    window
+        .update(cx, |player_window, _, cx| player_window.prompt_open(cx))
+        .unwrap();
+    cx.run_until_parked();
+    let paths: Vec<PathBuf> = files.iter().map(|file| fixture(file)).collect();
+    cx.simulate_paths_selection(|_| (!paths.is_empty()).then_some(paths));
+    cx.run_until_parked();
+}
+
+/// The player windows open.
+fn player_windows(cx: &TestAppContext) -> Vec<PlayerWindowHandle> {
+    let windows = cx.windows().into_iter();
+    windows.filter_map(PlayerWindowHandle::of).collect()
+}
+
+/// How many files each of `window`'s blocks plays in turn.
+fn playlists(window: PlayerWindowHandle, cx: &TestAppContext) -> Vec<usize> {
+    window
+        .read_with(cx, |player_window, cx| {
+            (player_window.blocks.iter())
+                .map(|block| block.read(cx).playlist_len())
+                .collect()
+        })
+        .unwrap()
+}
+
+#[gpui::test]
+fn files_chosen_to_open_go_to_a_new_window_where_settings_say_so(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.open_in_new_window = true;
+            s.several_files = SeveralFiles::Playlist;
+        });
+    });
+    choose(window, &mut cx, &["clip.mp4"]);
+    assert_eq!(player_windows(&cx), [window], "the empty one");
+    assert_eq!(playlists(window, &cx), [1]);
+
+    // While that one plays.
+    choose(window, &mut cx, &["clip-ip.mkv", "tone.m4a"]);
+    let new = (player_windows(&cx).into_iter())
+        .find(|other| *other != window)
+        .expect("a new window");
+    assert_eq!(playlists(new, &cx), [2], "in turn in one block");
+    assert_eq!(playlists(window, &cx), [1], "the other as it was");
+    let front = cx.update(|_, cx| cx.active_window());
+    assert!(front == Some(*new), "brought in front");
+
+    // Cancelled, nothing opens.
+    choose(new, &mut cx, &[]);
+    assert_eq!(player_windows(&cx).len(), 2);
+    assert_eq!(playlists(new, &cx), [2]);
+}
+
+#[gpui::test]
+fn files_chosen_to_open_go_to_the_window_where_settings_say_nothing_of_new_ones(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    choose(window, &mut cx, &["clip.mp4"]);
+    choose(window, &mut cx, &["tone.m4a"]);
+    assert_eq!(player_windows(&cx), [window]);
+    assert_eq!(playlists(window, &cx), [1, 1], "beside the other");
+}
+
 #[gpui::test]
 fn opening_nothing_here_leaves_the_block_in_front_as_it_was(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

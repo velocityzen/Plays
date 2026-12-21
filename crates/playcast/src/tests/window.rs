@@ -1,3 +1,6 @@
+use std::fs;
+use std::path::Path;
+
 use gpui::{
     Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point,
 };
@@ -1496,4 +1499,23 @@ fn errors_and_warnings_are_counted(cx: &mut TestAppContext) {
     assert!(painted_text(cx, "2 errors"));
     assert!(painted_text(cx, "1 warning"));
     assert!(painted_text(cx, "could not decode frame 12"));
+}
+
+/// What `script/install-linux --playcast` installs: the desktop file
+/// named for the window's app id, which names it and its icon, and the
+/// program it installs, by the same name.
+#[test]
+fn linux_finds_its_desktop_file_and_icon_by_its_app_id() {
+    let linux = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/linux");
+    let desktop = fs::read_to_string(linux.join(format!("{APP_ID}.desktop"))).unwrap();
+    let lines: Vec<&str> = desktop.lines().collect();
+    for line in [
+        format!("StartupWMClass={APP_ID}"),
+        format!("Icon={APP_ID}"),
+        format!("Exec={APP_ID}"),
+    ] {
+        assert!(lines.contains(&line.as_str()), "no {line} in {desktop}");
+    }
+    let icon = linux.join(format!("icons/hicolor/scalable/apps/{APP_ID}.svg"));
+    assert!(icon.is_file(), "no {}", icon.display());
 }

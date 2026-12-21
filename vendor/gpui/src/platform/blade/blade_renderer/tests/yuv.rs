@@ -219,3 +219,151 @@ fn a_mosaic_is_uploaded_once_with_a_texture_for_its_picture_of_the_size_it_says(
     assert_eq!(yuv.views(mosaic.id()), Some(views));
     assert_eq!((yuv.frames.len(), yuv.spare.len()), (1, 0));
 }
+
+/// Y drawn as a PQ grey, in sRGB's primaries.
+const PQ_GREY: YuvColor = YuvColor {
+    ycbcr_to_rgb: [[1., 1., 1., 0.], [0.; 4], [0.; 4], [0., 0., 0., 1.]],
+    to_srgb_primaries: IDENTITY,
+    transfer: YuvTransfer::Pq,
+    peak_nits: None,
+    chroma_siting: [0.5, 1.],
+};
+
+/// The size of the frames tone detail is tried on, and of what they are
+/// drawn over.
+const DETAILED: Size<DevicePixels> = Size {
+    width: DevicePixels(32),
+    height: DevicePixels(16),
+};
+
+/// A PQ frame of `DETAILED`'s size, 8 bits, each of its columns a grey of
+/// `nits(x)`.
+fn columns(nits: impl Fn(u32) -> f32) -> YuvFrame {
+    let (width, height) = (DETAILED.width.0 as u32, DETAILED.height.0 as u32);
+    let row: Vec<u8> = (0..width)
+        .map(|x| (hdr::nits_to_pq(nits(x)) * 255.).round() as u8)
+        .collect();
+    let chroma = vec![0x80; (width * height / 4) as usize];
+    let planes = vec![row.repeat(height as usize), chroma.clone(), chroma];
+    YuvFrame::new(width, height, YuvLayout::Planar, false, planes, PQ_GREY).unwrap()
+}
+
+/// A 1,000-nit master's shot whose trim for 100 nits keeps tone detail of
+/// `code`.
+fn shot(code: u16) -> hdr::ShotCurve {
+    let trim = hdr::Trim {
+        tone_detail: code,
+        ..hdr::Trim::new(2081, [2048; 5])
+    };
+    hdr::ShotCurve::new([0, 1229, 3079], [2048; 3], 3079, &[trim])
+}
+
+/// `frame` drawn by `shot` over all of `DETAILED`: the green of each pixel
+/// of its middle row, as drawn, encoded.
+fn drawn_by(offscreen: &mut BladeOffscreen, frame: &YuvFrame, shot: hdr::ShotCurve) -> Vec<f32> {
+    let (width, height) = (DETAILED.width.0 as f32, DETAILED.height.0 as f32);
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+    let mut scene = Scene::default();
+    scene.insert_primitive(PaintSurface {
+        order: 0,
+        bounds: bounds.scale(1.),
+        content_mask: ContentMask { bounds }.scale(1.),
+        frame: frame.clone(),
+        gamma: 1.,
+        scene_curve: None,
+        shot_curve: Some(shot),
+        tone_curve: hdr::ToneCurve::default(),
+        content: ContentTransform::IDENTITY,
+        upscaling: Upscaling::Smooth,
+    });
+    scene.finish();
+    offscreen.render(&scene, DETAILED).unwrap();
+    let mut halves = Vec::new();
+    offscreen.read(&mut halves);
+    let row = DETAILED.width.0 as usize * 4;
+    halves[row * (DETAILED.height.0 as usize / 2)..][..row]
+        .chunks_exact(4)
+        .map(|pixel| half_to_f32(pixel[1]))
+        .collect()
+}
+
+/// A Dolby Vision shot's tone detail adds back the contrast between fine
+/// stripes that its fitting flattens, as far as the shot says.
+#[test]
+fn a_shots_tone_detail_adds_back_the_contrast_its_fitting_flattens() {
+    let Some(mut offscreen) = offscreen() else {
+        return;
+    };
+    let stripes = columns(|x| if x % 2 == 0 { 150. } else { 250. });
+    let mut contrast = |code| {
+        let row = drawn_by(&mut offscreen, &stripes, shot(code));
+        row[17] - row[16]
+    };
+    let (none, half, all) = (contrast(0), contrast(2048), contrast(4095));
+    assert!(none > 0., "the brighter stripe is the brighter: {none}");
+    assert!(none < half && half < all, "{none}, {half}, {all}");
+}
+
+/// A flat frame is drawn as without tone detail: there's no contrast to
+/// add back.
+#[test]
+fn a_flat_frame_is_drawn_alike_with_tone_detail_and_without() {
+    let Some(mut offscreen) = offscreen() else {
+        return;
+    };
+    let grey = columns(|_| 300.);
+    let with = drawn_by(&mut offscreen, &grey, shot(4095));
+    let without = drawn_by(&mut offscreen, &grey, shot(0));
+    for (a, b) in with.iter().zip(&without) {
+        assert!((a - b).abs() <= 2e-3, "{a} and {b}");
+    }
+}
+
+/// A frame's tone detail is readied once for each shot it is drawn by, in
+/// two textures of half floats of its size, and given back with its
+/// frame's planes once it is not drawn; a shot that keeps none, or SDR,
+/// readies none.
+#[test]
+fn a_frames_tone_detail_is_readied_once_for_each_shot_and_given_back_with_its_frame() {
+    let Some(mut offscreen) = offscreen() else {
+        return;
+    };
+    let frame = columns(|x| 100. + 10. * x as f32);
+    drawn_by(&mut offscreen, &frame, shot(0));
+    assert!(offscreen.renderer.yuv.frames[&frame.id()].detail.is_none());
+
+    drawn_by(&mut offscreen, &frame, shot(4095));
+    let yuv = &offscreen.renderer.yuv;
+    let detail = yuv.frames[&frame.id()].detail.as_ref().unwrap();
+    let shapes = detail.textures.each_ref().map(|t| (t.format, t.size));
+    assert_eq!(shapes, [(DETAIL_FORMAT, (32, 16)); 2]);
+    let views = detail.textures.each_ref().map(|t| t.view);
+    let readied = detail.shot;
+
+    drawn_by(&mut offscreen, &frame, shot(2048));
+    let detail = offscreen.renderer.yuv.frames[&frame.id()]
+        .detail
+        .as_ref()
+        .unwrap();
+    assert_eq!(detail.textures.each_ref().map(|t| t.view), views);
+    assert_ne!(detail.shot, readied, "readied again for its new shot");
+
+    let sdr = YuvFrame::new(
+        32,
+        16,
+        YuvLayout::Planar,
+        false,
+        vec![vec![0x80; 32 * 16], vec![0x80; 8 * 16], vec![0x80; 8 * 16]],
+        AS_THEY_ARE,
+    )
+    .unwrap();
+    drawn_by(&mut offscreen, &sdr, shot(4095));
+    let yuv = &offscreen.renderer.yuv;
+    assert!(yuv.frames[&sdr.id()].detail.is_none());
+    assert_eq!((yuv.frames.len(), yuv.spare.len()), (1, 5));
+    assert!(
+        views
+            .iter()
+            .all(|view| yuv.spare.iter().any(|t| t.view == *view))
+    );
+}

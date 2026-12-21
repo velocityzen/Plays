@@ -12,10 +12,10 @@ workspace = true
 [features]
 default = ["frames"]
 # `frames`: HDR's metadata read from FFmpeg's frames and put on them, Dolby
-# Vision's reshaping and rows tone mapped on the CPU. Without it, the
-# light, the curves fitted to a screen and the shaders' preludes, with no
-# FFmpeg, as gpui takes them.
-frames = ["dep:ffmpeg-next", "dep:ffmpeg-safe", "dep:ffmpeg-link"]
+# Vision's reshaping and rows tone mapped on the CPU, their tone detail
+# blurred on its cores. Without it, the light, the curves fitted to a
+# screen and the shaders' preludes, with no FFmpeg, as gpui takes them.
+frames = ["dep:ffmpeg-next", "dep:ffmpeg-safe", "dep:ffmpeg-link", "dep:rayon"]
 # `testing`: profile 5's RPU and HDR10's metadata on frames, for other
 # crates' tests.
 testing = ["frames"]
@@ -24,6 +24,8 @@ testing = ["frames"]
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
 ffmpeg-next = { workspace = true, optional = true }
 ffmpeg-safe = { workspace = true, optional = true }
+# A picture's tone detail blurred on the CPU's cores.
+rayon = { workspace = true, optional = true }
 # Tone curves named in settings.
 serde = { workspace = true }
 
@@ -39,7 +41,7 @@ hegeltest = { workspace = true }
 serde_json = { workspace = true }
 # Tests that can't run here said, listed and, where required, failed: the
 # samples in `ignore/` they read where they've been put, and a GPU.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # The WGSL prelude read and checked, and written as Metal's to run it.
 naga = { version = "25.0", features = ["wgsl-in", "msl-out"] }
 

@@ -803,7 +803,10 @@ fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_s
 ) {
     let (window, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
-        Settings::update(cx, Save::Later, |s| s.several_files = SeveralFiles::Windows);
+        Settings::update(cx, Save::Later, |s| {
+            s.several_files = SeveralFiles::Windows;
+            s.open_in_new_window = true;
+        });
     });
     let clip = testing::fixture("clip.mp4");
     window
@@ -824,8 +827,9 @@ fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_s
 
     cx.simulate_modifiers_change(Modifiers::secondary_key());
     cx.dispatch_action(OpenRecent(recent.clone()));
+    cx.run_until_parked();
+    assert_eq!(windows(&cx), 1, "added to the window in front");
     testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
-    assert_eq!(windows(&cx), 1);
 
     cx.simulate_modifiers_change(Modifiers::none());
     cx.dispatch_action(OpenRecent(recent));

@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 
 use crate::testing;
 use crate::{
-    BT709_LUMA, BT709_TO_BT2020, BT709_TO_LMS, BT2020_LUMA, BT2020_TO_BT709, CmVersion, Fit, HLG_A,
-    HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS, ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP, PQ_C1,
-    PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES, SceneCurve,
-    ShaderParams, ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020, bt2020_to_bt709,
-    hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits, reinhard,
-    scene_to_hlg, srgb_decode, srgb_encode, tone_map,
+    BT709_LUMA, BT709_TO_BT2020, BT709_TO_LMS, BT2020_LUMA, BT2020_TO_BT709, CmVersion,
+    DETAIL_ACROSS, DETAIL_DOWN, DETAIL_EDGES, Fit, HLG_A, HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS,
+    ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
+    PQ_PEAK_NITS, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES, SceneCurve, ShaderParams, ShotCurve,
+    ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020, bt2020_to_bt709, hlg_nits_to_scene,
+    hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits, reinhard, scene_to_hlg, srgb_decode,
+    srgb_encode, tone_map,
 };
 #[cfg(target_os = "macos")]
 use crate::{SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
@@ -15,7 +16,7 @@ use crate::{SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
 use super::*;
 
 /// Each constant, as both preludes give its value: a number, a vector, a
-/// matrix's columns, or six numbers.
+/// matrix's columns, or a list of numbers.
 fn constants() -> Vec<(&'static str, Vec<f32>)> {
     let columns = |rows: [[f32; 3]; 3]| (0..3).flat_map(|c| rows.map(|row| row[c])).collect();
     vec![
@@ -33,6 +34,7 @@ fn constants() -> Vec<(&'static str, Vec<f32>)> {
         ("HLG_A", vec![HLG_A]),
         ("HLG_B", vec![HLG_B]),
         ("HLG_C", vec![HLG_C]),
+        ("DETAIL_EDGES", vec![DETAIL_EDGES]),
         ("BT2020_LUMA", BT2020_LUMA.to_vec()),
         ("BT709_LUMA", BT709_LUMA.to_vec()),
         ("BT2020_TO_BT709", columns(BT2020_TO_BT709)),
@@ -42,6 +44,8 @@ fn constants() -> Vec<(&'static str, Vec<f32>)> {
         ("LMS_TO_ICTCP", columns(LMS_TO_ICTCP)),
         ("ICTCP_TO_LMS", columns(ICTCP_TO_LMS)),
         ("SIX_VECTOR_HUES", SIX_VECTOR_HUES.to_vec()),
+        ("DETAIL_ACROSS", DETAIL_ACROSS.to_vec()),
+        ("DETAIL_DOWN", DETAIL_DOWN.to_vec()),
     ]
 }
 
@@ -177,13 +181,15 @@ enum Function {
     Bt2390ToneMap,
     ToneMapped,
     DoviLight,
+    ShotDetailDifference,
+    ShotDetail,
 }
 
 use Function::*;
 
 /// Those Metal's prelude has.
 #[cfg(target_os = "macos")]
-const IN_METAL: [Function; 18] = [
+const IN_METAL: [Function; 20] = [
     PqToNits,
     PqToNits3,
     NitsToPq,
@@ -202,11 +208,13 @@ const IN_METAL: [Function; 18] = [
     Bt2390ToneMap,
     ToneMapped,
     DoviLight,
+    ShotDetailDifference,
+    ShotDetail,
 ];
 
 /// Those WGSL's prelude has.
 #[cfg(target_os = "macos")]
-const IN_WGSL: [Function; 11] = [
+const IN_WGSL: [Function; 13] = [
     PqToNits3,
     NitsToPq,
     SceneToHlg,
@@ -218,6 +226,8 @@ const IN_WGSL: [Function; 11] = [
     ShotToneMap,
     Bt2390ToneMap,
     ToneMapped,
+    ShotDetailDifference,
+    ShotDetail,
 ];
 
 /// The kernel that runs a function of Metal's prelude on each sample.
@@ -231,6 +241,7 @@ struct Look {
   float scene[20];
   float shot[32];
   float tone[32];
+  float4 detail;
 };
 
 kernel void run(device const float4 *samples [[buffer(0)]],
@@ -255,12 +266,15 @@ kernel void run(device const float4 *samples [[buffer(0)]],
     case 11: r = BT2020_TO_BT709 * v; break;
     case 12: r = tone_map(v, KNEE, look.headroom, look.peak); break;
     case 13: r = scene_tone_map(v, look.headroom, look.scene); break;
-    case 14: r = shot_tone_map(v, look.shot); break;
+    case 14: r = shot_tone_map(v, look.shot, look.detail.xy); break;
     case 15: r = bt2390_tone_map(v, look.tone); break;
     case 16:
-      r = tone_mapped(v, look.headroom, look.peak, look.scene, look.shot, look.tone);
+      r = tone_mapped(v, look.headroom, look.peak, look.scene, look.shot, look.tone,
+                      look.detail.xy);
       break;
     case 17: r = dovi_light(v, dovi); break;
+    case 18: r = float3(shot_detail_difference(v, look.shot), 0.0, 0.0); break;
+    case 19: r = float3(shot_detail(v.x, float4(v.y, v.z, v.x, v.y)), 0.0); break;
   }
   results[i] = float4(r, 0.0);
 }
@@ -276,6 +290,7 @@ struct Look {
     scene: array<vec4<f32>, 5>,
     shot: array<vec4<f32>, 8>,
     tone: array<vec4<f32>, 8>,
+    detail: vec4<f32>,
 }
 
 @group(0) @binding(0) var<storage, read> samples: array<vec4<f32>>;
@@ -295,9 +310,11 @@ fn run(@builtin(global_invocation_id) id: vec3<u32>) {
         case 11u: { r = BT2020_TO_BT709 * v; }
         case 12u: { r = tone_map(v, KNEE, look.headroom, look.peak); }
         case 13u: { r = scene_tone_map(v, look.headroom, look.scene); }
-        case 14u: { r = shot_tone_map(v, look.shot); }
+        case 14u: { r = shot_tone_map(v, look.shot, look.detail.xy); }
         case 15u: { r = bt2390_tone_map(v, look.tone); }
-        case 16u: { r = tone_mapped(v, look.headroom, look.peak, look.scene, look.shot, look.tone); }
+        case 16u: { r = tone_mapped(v, look.headroom, look.peak, look.scene, look.shot, look.tone, look.detail.xy); }
+        case 18u: { r = vec3<f32>(shot_detail_difference(v, look.shot), 0.0, 0.0); }
+        case 19u: { r = vec3<f32>(shot_detail(v.x, vec4<f32>(v.y, v.z, v.x, v.y)), 0.0); }
         default: {}
     }
     results[id.x] = vec4<f32>(r, 0.0);
@@ -340,6 +357,8 @@ struct Case {
     shot: Option<ShotCurve>,
     tone: ToneCurve,
     dovi: ShaderParams,
+    /// A pixel's tone detail, as `shot_detail` gives it.
+    detail: [f32; 2],
 }
 
 /// What the kernels take besides the samples: `Case` as the hdr crate makes
@@ -356,6 +375,7 @@ struct Look {
     scene: [f32; SCENE_PARAMS],
     shot: [f32; SHOT_PARAMS],
     tone: [f32; TONE_PARAMS],
+    detail: [f32; 4],
 }
 
 impl Case {
@@ -371,6 +391,7 @@ impl Case {
             }),
             shot: (self.shot).map_or([0.0; SHOT_PARAMS], |shot| self.shot_fit(&shot).params()),
             tone: self.tone.params(self.headroom, self.peak),
+            detail: [self.detail[0], self.detail[1], 0.0, 0.0],
         }
     }
 
@@ -397,13 +418,23 @@ impl Case {
             Bt2020ToBt709 => bt2020_to_bt709(v),
             ToneMap => tone_map(v, self.headroom, peak),
             SceneToneMap => self.scene_mapped(v),
-            ShotToneMap => shot_mapped(&self.shot_fit(&self.shot.expect("a shot")), v),
+            ShotToneMap => shot_mapped(&self.shot_fit(&self.shot.expect("a shot")), v, self.detail),
             Bt2390ToneMap => match self.tone.fitted(self.headroom, self.peak) {
                 Fit::Bt2390(curve) => scaled(v, |light| curve.light(light)),
                 fit => panic!("{fit:?} isn't BT.2390's"),
             },
             ToneMapped => self.tone_mapped(v),
             DoviLight => self.dovi.light(v),
+            ShotDetailDifference => {
+                let fit = self.shot_fit(&self.shot.expect("a shot"));
+                let brightest = v[0].max(v[1]).max(v[2]);
+                if brightest <= 0.0 {
+                    return [0.0; 3];
+                }
+                let x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+                [x - fit.signal(x), 0.0, 0.0]
+            }
+            ShotDetail => [v[0], crate::detail::kept([v[1], v[2], v[0], v[1]]), 0.0],
         }
     }
 
@@ -419,7 +450,7 @@ impl Case {
 
     fn tone_mapped(&self, v: [f32; 3]) -> [f32; 3] {
         if let Some(shot) = self.shot {
-            return shot_mapped(&self.shot_fit(&shot), v);
+            return shot_mapped(&self.shot_fit(&shot), v, self.detail);
         }
         if self.scene.is_some() {
             return self.scene_mapped(v);
@@ -428,7 +459,7 @@ impl Case {
         match self.tone.fitted(self.headroom, self.peak) {
             Fit::Reinhard(knee) => scaled(v, |light| reinhard(light, knee, self.headroom, peak)),
             Fit::Bt2390(curve) => scaled(v, |light| curve.light(light)),
-            Fit::Shot(fit) => shot_mapped(&fit, v),
+            Fit::Shot(fit) => shot_mapped(&fit, v, [0.0; 2]),
         }
     }
 }
@@ -442,15 +473,15 @@ fn scaled(v: [f32; 3], curve: impl Fn(f32) -> f32) -> [f32; 3] {
     v.map(|c| c * (curve(brightest) / brightest))
 }
 
-/// `v` by a shot's curve fitted to a screen, then its saturation and
-/// six-vector trims.
-fn shot_mapped(fit: &ShotFit, v: [f32; 3]) -> [f32; 3] {
+/// `v` by a shot's curve fitted to a screen, with tone detail by `detail`,
+/// then its saturation and six-vector trims.
+fn shot_mapped(fit: &ShotFit, v: [f32; 3], detail: [f32; 2]) -> [f32; 3] {
     let brightest = v[0].max(v[1]).max(v[2]);
     if brightest <= 0.0 {
         return v;
     }
     let [.., chroma, saturation] = fit.trims;
-    let fitted = scaled(v, |light| fit.light(light));
+    let fitted = scaled(v, |light| fit.detailed_light(light, detail));
     let saturated = crate::shot::saturated(fitted, chroma, saturation, fit.peak_light);
     crate::shot::six_vectored(saturated, fit.vectors, fit.white, fit.peak_light)
 }
@@ -493,10 +524,19 @@ fn cm_v4_shot() -> ShotCurve {
     ShotCurve::new([0, 1229, 2774], [2048, 1434, 2048], 3079, &trims).for_version(CmVersion::V4_0)
 }
 
+/// `shot`'s, or CM v4's, its trims for 100 and 600 nits with tone detail.
+fn detailed(shot: ShotCurve) -> ShotCurve {
+    let mut trims = shot.trims().to_vec();
+    trims[0].tone_detail = 2048;
+    trims[1].tone_detail = 512;
+    ShotCurve::new(shot.level1, shot.level3, shot.mastered, &trims).for_version(shot.version)
+}
+
 /// Screens, videos and curves: each of Plays' curves, with a video's peak
 /// and without; a scene's, on screens dimmer and brighter than it was made
-/// for; a shot's, by either curve, on screens under and between its trims;
-/// and a frame with both, which its shot's fits.
+/// for; a shot's, by either curve, on screens under and between its trims,
+/// with tone detail and without; and a frame with both, which its shot's
+/// fits.
 fn cases() -> Vec<Case> {
     let plain = |headroom, peak, tone| Case {
         headroom,
@@ -505,6 +545,7 @@ fn cases() -> Vec<Case> {
         shot: None,
         tone,
         dovi: testing::reshaping().shader_params(),
+        detail: [0.0; 2],
     };
     let with_scene = |headroom| Case {
         scene: Some(scene()),
@@ -534,6 +575,16 @@ fn cases() -> Vec<Case> {
             ..with_shot(4.5)
         },
         Case {
+            shot: Some(detailed(shot())),
+            detail: [0.02, 0.7],
+            ..with_shot(1.0)
+        },
+        Case {
+            shot: Some(detailed(cm_v4_shot())),
+            detail: [-0.01, 1.0],
+            ..with_shot(4.5)
+        },
+        Case {
             scene: Some(scene()),
             ..with_shot(2.0)
         },
@@ -550,7 +601,7 @@ impl Function {
     fn runs_with(self, case: &Case) -> bool {
         match self {
             SceneToneMap => case.scene.is_some(),
-            ShotToneMap => case.shot.is_some(),
+            ShotToneMap | ShotDetailDifference => case.shot.is_some(),
             Bt2390ToneMap => case.tone == ToneCurve::Bt2390,
             ToneMap | ToneMapped | DoviLight => true,
             _ => false,
@@ -568,7 +619,8 @@ impl Function {
         let values: Vec<f32> = match self {
             NitsToPq => unit.iter().map(|v| v * PQ_PEAK_NITS).collect(),
             HlgNitsToScene => unit.iter().map(|v| v * HLG_PEAK_NITS).collect(),
-            ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped => light.to_vec(),
+            ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped
+            | ShotDetailDifference => light.to_vec(),
             _ => unit,
         };
         let mut samples = Vec::new();
@@ -592,7 +644,8 @@ impl Function {
         match self {
             DoviLight => 1e-3,
             _ if self.cancels(case) => 1e-3,
-            ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped => 1e-4,
+            ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped
+            | ShotDetailDifference => 1e-4,
             _ => 4e-5,
         }
     }
@@ -614,7 +667,8 @@ impl Function {
 /// The largest error of `results` from what `case` gives on the CPU, as a
 /// share of the most a sample gives, or of what that sample gives, where
 /// that's more than a thousandth of the most; or of its pixel's brightest
-/// channel, where `function` takes light by a matrix whose weights cancel.
+/// channel, where `function` takes light by a matrix whose weights cancel;
+/// or of PQ's whole range, for a difference of two PQ signals.
 fn largest_error(
     case: &Case,
     function: Function,
@@ -633,6 +687,8 @@ fn largest_error(
     for ((sample, want), got) in samples.iter().zip(&expected).zip(results) {
         let pixel = if function.cancels(case) {
             want.iter().fold(0.0f32, |most, w| most.max(w.abs()))
+        } else if function == ShotDetailDifference {
+            1.0
         } else {
             0.0
         };
@@ -674,7 +730,7 @@ mod gpu {
     use ::metal::{
         CompileOptions, ComputePipelineState, Device, MTLResourceOptions, MTLSize, NSUInteger,
     };
-    use skipped::Need;
+    use test_skipped::Need;
 
     use super::*;
 
@@ -682,7 +738,7 @@ mod gpu {
     pub(super) fn device() -> Option<Device> {
         let device = Device::system_default();
         if device.is_none() {
-            skipped::skip(Need::Gpu, "no Metal device");
+            test_skipped::skip(Need::Gpu, "no Metal device");
         }
         device
     }
@@ -843,4 +899,268 @@ fn wgsls_prelude_gives_what_the_crate_gives() {
     let (source, entry) = gpu::wgsl_as_metal();
     let kernel = gpu::kernel(&device, &source, &entry);
     check("WGSL", &device, &kernel, &IN_WGSL);
+}
+
+/// Each pixel's tone detail read back, in Metal's words, after the
+/// prelude's blur (`shot_detail_blur`).
+#[cfg(target_os = "macos")]
+const METAL_DETAIL_KERNEL: &str = r#"
+kernel void detail_at(texture2d<float> blurred [[texture(0)]],
+                      texture2d<float, access::write> out [[texture(2)]],
+                      uint2 at [[thread_position_in_grid]]) {
+  float2 size = float2(blurred.get_width(), blurred.get_height());
+  out.write(float4(shot_detail_at(blurred, (float2(at) + 0.5) / size), 0.0, 0.0), at);
+}
+"#;
+
+/// The same in WGSL's, its blur a kernel of the prelude's
+/// `shot_detail_blurred`.
+#[cfg(target_os = "macos")]
+const WGSL_DETAIL_KERNEL: &str = r#"
+@group(0) @binding(0) var differences: texture_2d<f32>;
+@group(0) @binding(1) var blurred: texture_storage_2d<r32float, write>;
+@group(0) @binding(2) var<uniform> down: vec4<u32>;
+@group(0) @binding(3) var linear: sampler;
+@group(0) @binding(4) var detail: texture_storage_2d<rgba32float, write>;
+
+@compute @workgroup_size(1)
+fn shot_detail_blur(@builtin(global_invocation_id) id: vec3<u32>) {
+    let at = vec2<i32>(id.xy);
+    let sum = shot_detail_blurred(differences, at, down.x != 0u);
+    textureStore(blurred, at, vec4<f32>(sum, 0.0, 0.0, 0.0));
+}
+
+@compute @workgroup_size(1)
+fn detail_at(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<f32>(textureDimensions(differences));
+    let d = shot_detail_at(differences, linear, (vec2<f32>(id.xy) + 0.5) / size);
+    textureStore(detail, vec2<i32>(id.xy), vec4<f32>(d, 0.0, 0.0));
+}
+"#;
+
+/// A picture's differences for tone detail: a ramp, stripes and an edge.
+#[cfg(target_os = "macos")]
+fn differences(width: usize, height: usize) -> Vec<f32> {
+    (0..width * height)
+        .map(|i| {
+            let (x, y) = (i % width, i / width);
+            let stripes = if (x + y) % 3 == 0 { 0.05 } else { -0.02 };
+            let edge = if x > width / 2 { 0.8 } else { 0.0 };
+            0.01 * y as f32 + stripes + edge
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+mod detail_gpu {
+    use ::metal::{
+        CompileOptions, ComputePipelineState, Device, MTLPixelFormat, MTLRegion,
+        MTLSamplerAddressMode, MTLSamplerMinMagFilter, MTLSize, MTLStorageMode, MTLTextureUsage,
+        NSUInteger, SamplerDescriptor, Texture, TextureDescriptor,
+    };
+
+    use super::*;
+
+    /// `source`'s blur and read back, compiled.
+    pub(super) fn kernels(
+        device: &Device,
+        source: &str,
+        [blur, detail_at]: [&str; 2],
+    ) -> [ComputePipelineState; 2] {
+        let library = device
+            .new_library_with_source(source, &CompileOptions::new())
+            .unwrap_or_else(|err| panic!("{err}"));
+        [blur, detail_at].map(|entry| {
+            let function = library.get_function(entry, None).expect("the kernel");
+            device
+                .new_compute_pipeline_state_with_function(&function)
+                .expect("a pipeline")
+        })
+    }
+
+    fn texture(
+        device: &Device,
+        format: MTLPixelFormat,
+        (width, height): (usize, usize),
+    ) -> Texture {
+        let descriptor = TextureDescriptor::new();
+        descriptor.set_pixel_format(format);
+        descriptor.set_width(width as NSUInteger);
+        descriptor.set_height(height as NSUInteger);
+        descriptor.set_storage_mode(MTLStorageMode::Shared);
+        descriptor.set_usage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
+        device.new_texture(&descriptor)
+    }
+
+    /// Each pixel's blur and share kept, as `kernels` give them for a
+    /// picture of `differences`, its blur kept in half floats, as a
+    /// renderer keeps it.
+    pub(super) fn detail(
+        device: &Device,
+        [blur, detail_at]: &[ComputePipelineState; 2],
+        (width, height): (usize, usize),
+        differences: &[f32],
+    ) -> Vec<[f32; 2]> {
+        let size = (width, height);
+        let region = MTLRegion::new_2d(0, 0, width as NSUInteger, height as NSUInteger);
+        let from = texture(device, MTLPixelFormat::R32Float, size);
+        from.replace_region(
+            region,
+            0,
+            differences.as_ptr().cast(),
+            (width * 4) as NSUInteger,
+        );
+        let across = texture(device, MTLPixelFormat::R32Float, size);
+        let blurred = texture(device, MTLPixelFormat::R16Float, size);
+        let out = texture(device, MTLPixelFormat::RGBA32Float, size);
+        let sampler = SamplerDescriptor::new();
+        sampler.set_min_filter(MTLSamplerMinMagFilter::Linear);
+        sampler.set_mag_filter(MTLSamplerMinMagFilter::Linear);
+        sampler.set_address_mode_s(MTLSamplerAddressMode::ClampToEdge);
+        sampler.set_address_mode_t(MTLSamplerAddressMode::ClampToEdge);
+        sampler.set_normalized_coordinates(true);
+        let sampler = device.new_sampler(&sampler);
+        let queue = device.new_command_queue();
+        let commands = queue.new_command_buffer();
+        let grid = MTLSize::new(width as NSUInteger, height as NSUInteger, 1);
+        let one = MTLSize::new(1, 1, 1);
+        for (down, from, to) in [(0u32, &from, &across), (1, &across, &blurred)] {
+            let encoder = commands.new_compute_command_encoder();
+            encoder.set_compute_pipeline_state(blur);
+            encoder.set_texture(0, Some(from));
+            encoder.set_texture(1, Some(to));
+            let down = [down; 4];
+            encoder.set_bytes(0, 16, down.as_ptr().cast());
+            encoder.dispatch_thread_groups(grid, one);
+            encoder.end_encoding();
+        }
+        let encoder = commands.new_compute_command_encoder();
+        encoder.set_compute_pipeline_state(detail_at);
+        encoder.set_texture(0, Some(&blurred));
+        encoder.set_texture(2, Some(&out));
+        encoder.set_sampler_state(0, Some(&sampler));
+        encoder.dispatch_thread_groups(grid, one);
+        encoder.end_encoding();
+        commands.commit();
+        commands.wait_until_completed();
+        let mut read = vec![[0.0f32; 4]; width * height];
+        out.get_bytes(
+            read.as_mut_ptr().cast(),
+            (width * 16) as NSUInteger,
+            region,
+            0,
+        );
+        read.iter().map(|&[b, k, ..]| [b, k]).collect()
+    }
+
+    /// WGSL's prelude and its detail kernels in Metal's words, and the
+    /// kernels' names there: its blur's, then its read back's.
+    pub(super) fn wgsl_as_metal() -> (String, [String; 2]) {
+        use naga::back::msl;
+        let source = wgsl(WGSL_DETAIL_KERNEL);
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|err| panic!("{}", err.emit_to_string(&source)));
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|err| panic!("{}", err.emit_to_string(&source)));
+        let target = |binding: u32| match binding {
+            0 => msl::BindTarget {
+                texture: Some(0),
+                ..Default::default()
+            },
+            1 => msl::BindTarget {
+                texture: Some(1),
+                mutable: true,
+                ..Default::default()
+            },
+            2 => msl::BindTarget {
+                buffer: Some(0),
+                ..Default::default()
+            },
+            3 => msl::BindTarget {
+                sampler: Some(msl::BindSamplerTarget::Resource(0)),
+                ..Default::default()
+            },
+            _ => msl::BindTarget {
+                texture: Some(2),
+                mutable: true,
+                ..Default::default()
+            },
+        };
+        let resources: std::collections::BTreeMap<_, _> = (0..5)
+            .map(|binding| (naga::ResourceBinding { group: 0, binding }, target(binding)))
+            .collect();
+        let per_entry_point_map = (module.entry_points.iter())
+            .map(|entry| {
+                let resources = msl::EntryPointResources {
+                    resources: resources.clone(),
+                    ..Default::default()
+                };
+                (entry.name.clone(), resources)
+            })
+            .collect();
+        let options = msl::Options {
+            lang_version: (2, 4),
+            per_entry_point_map,
+            fake_missing_bindings: false,
+            ..Default::default()
+        };
+        let (source, translation) =
+            msl::write_string(&module, &info, &options, &msl::PipelineOptions::default())
+                .expect("WGSL as Metal");
+        let name = |entry: &str| {
+            let at = (module.entry_points.iter())
+                .position(|e| e.name == entry)
+                .expect("the kernel");
+            translation.entry_point_names[at].clone().expect("its name")
+        };
+        (source, [name("shot_detail_blur"), name("detail_at")])
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn both_preludes_blur_tone_detail_and_read_it_back_as_the_crate_does() {
+    let Some(device) = gpu::device() else { return };
+    let (width, height) = (23, 9);
+    let differences = differences(width, height);
+    let mut cpu = crate::detail::Detail::default();
+    cpu.ready(width, height, |y, row| {
+        row.copy_from_slice(&differences[y * width..][..width]);
+    });
+    let (wgsl, names) = detail_gpu::wgsl_as_metal();
+    for (language, source, names) in [
+        (
+            "Metal",
+            metal(METAL_DETAIL_KERNEL),
+            ["shot_detail_blur", "detail_at"],
+        ),
+        ("WGSL", wgsl, [&names[0], &names[1]].map(String::as_str)),
+    ] {
+        let kernels = detail_gpu::kernels(&device, &source, names);
+        let gpu = detail_gpu::detail(&device, &kernels, (width, height), &differences);
+        let mut kept_some = (false, false);
+        for y in 0..height {
+            let rows = cpu.rows(y).expect("a row");
+            for x in 0..width {
+                let [blurred, kept] = rows.at(x);
+                let [gpu_blurred, gpu_kept] = gpu[y * width + x];
+                // The blur in half floats, as a renderer keeps it: within
+                // a part in 2,000 of the most it is, about 1, and the edge
+                // mask within four times that.
+                assert!(
+                    (gpu_blurred - blurred).abs() < 6e-4 && (gpu_kept - kept).abs() < 2.4e-3,
+                    "{language} ({x}, {y}): {:?} for {:?}",
+                    [gpu_blurred, gpu_kept],
+                    [blurred, kept],
+                );
+                kept_some.0 |= kept > 0.9;
+                kept_some.1 |= kept < 0.5;
+            }
+        }
+        assert_eq!(kept_some, (true, true), "flat and edges both");
+    }
 }

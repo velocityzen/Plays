@@ -326,6 +326,12 @@ settings! {
         "Playback",
         Kind::Choice(|| choices(&super::SEVERAL_FILES)),
     ),
+    OPEN_IN_NEW_WINDOW = (
+        "open_in_new_window",
+        "Open in a new window",
+        "Playback",
+        Kind::Toggle,
+    ),
     PLAY_NEXT_EPISODE = ("play_next_episode", "Play the next episode", "Playback", Kind::Toggle),
     NEXT_EPISODE_COUNTDOWN = (
         "next_episode_countdown",

@@ -244,24 +244,104 @@ float3 shot_six_vectored(float3 rgb, constant float *shot) {
   return min(LMS_TO_BT709 * nits / white, shot[13]);
 }
 
-// Light relative to SDR white by Dolby Vision's curve for the shot and its
-// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
-// through the curve, then the trims between the screen's black and peak,
-// the others scaled with it; then the colors' saturation, then the
-// six-vector trims. Relative to the screen's SDR white, which Dolby grades
-// at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
-float3 shot_tone_map(float3 rgb, constant float *shot) {
-  float brightest = max(rgb.r, max(rgb.g, rgb.b));
-  if (brightest <= 0.0) {
-    return rgb;
-  }
-  float x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+// A PQ signal of a pixel's brightest channel through a shot's curve, then
+// its trims between the screen's black and peak, as the hdr crate's
+// ShotFit::signal: a PQ signal of the screen's.
+float shot_fitted_signal(float x, constant float *shot) {
   float black = shot[6];
   float peak = shot[7];
   float range = peak - black;
   float y = clamp(shot_curve_at(x, shot), black, peak);
   float trimmed = pow(saturate(shot[8] * (y - black) / range + shot[9]), shot[10]);
-  float nits = pq_to_nits(float3(black + trimmed * range)).x;
+  return black + trimmed * range;
+}
+
+// --- Tone detail --- //
+
+// What a shot's fitting flattens, added back as far as its tone detail
+// factor says (US 9,961,237, equations 11 to 14; SMPTE ST 2094-10's Annex
+// B.3), as the hdr crate's Detail: how far each pixel's brightest channel
+// is fitted down, in PQ, blurred over the picture at its video's size; a
+// pixel then gets its own, less the blur, as far as the edge mask keeps
+// it. A renderer blurs the differences (`shot_detail_difference`) by
+// `shot_detail_blur`, across then down, and hands `shot_tone_map` what
+// `shot_detail` gives for each pixel.
+
+// How far a shot's curve and trims take the brightest channel of `rgb`,
+// BT.709 light relative to SDR white, down, in PQ. `shot` is as
+// ShotFit::params.
+float shot_detail_difference(float3 rgb, constant float *shot) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return 0.0;
+  }
+  float x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+  return x - shot_fitted_signal(x, shot);
+}
+
+// A pixel's blurred difference, `blurred`, and the share of tone detail it
+// keeps by the edge mask, from the blur at the pixels to its left, right,
+// top and bottom (`around`): none where the blur's slopes, central
+// differences, weighed by DETAIL_EDGES, reach 1.
+float2 shot_detail(float blurred, float4 around) {
+  float slopes = (abs(around.y - around.x) + abs(around.w - around.z)) / 2.0;
+  return float2(blurred, 1.0 - saturate(slopes * DETAIL_EDGES));
+}
+
+// `shot_detail` for `position`, a point of the video as parts of its size,
+// from `blurred`, its differences blurred at the video's size.
+float2 shot_detail_at(texture2d<float> blurred, float2 position) {
+  constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
+  float2 texel = 1.0 / float2(blurred.get_width(), blurred.get_height());
+  float4 around = float4(blurred.sample(linear, position - float2(texel.x, 0.0)).r,
+                         blurred.sample(linear, position + float2(texel.x, 0.0)).r,
+                         blurred.sample(linear, position - float2(0.0, texel.y)).r,
+                         blurred.sample(linear, position + float2(0.0, texel.y)).r);
+  return shot_detail(blurred.sample(linear, position).r, around);
+}
+
+// Tone detail's blur, a pass a way: `from`'s texels blurred across its rows
+// by DETAIL_ACROSS, or down its columns by DETAIL_DOWN where `down` isn't
+// 0, into `to`, of its size, its edges held.
+kernel void shot_detail_blur(texture2d<float, access::read> from [[texture(0)]],
+                             texture2d<float, access::write> to [[texture(1)]],
+                             constant uint &down [[buffer(0)]],
+                             uint2 at [[thread_position_in_grid]]) {
+  int2 size = int2(from.get_width(), from.get_height());
+  if (int(at.x) >= size.x || int(at.y) >= size.y) {
+    return;
+  }
+  int2 step = down != 0 ? int2(0, 1) : int2(1, 0);
+  int taps = down != 0 ? 2 : 5;
+  float sum = from.read(at).r * (down != 0 ? DETAIL_DOWN[0] : DETAIL_ACROSS[0]);
+  for (int k = 1; k <= taps; k++) {
+    float weight = down != 0 ? DETAIL_DOWN[k] : DETAIL_ACROSS[k];
+    uint2 before = uint2(clamp(int2(at) - step * k, int2(0), size - 1));
+    uint2 after = uint2(clamp(int2(at) + step * k, int2(0), size - 1));
+    sum += weight * (from.read(before).r + from.read(after).r);
+  }
+  to.write(float4(sum, 0.0, 0.0, 0.0), at);
+}
+
+// Light relative to SDR white by Dolby Vision's curve for the shot and its
+// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
+// through the curve, then the trims between the screen's black and peak,
+// then tone detail, by `detail` as `shot_detail` gives it (none for 0),
+// the others scaled with it; then the colors' saturation, then the
+// six-vector trims. Relative to the screen's SDR white, which Dolby grades
+// at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
+float3 shot_tone_map(float3 rgb, constant float *shot, float2 detail) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  float x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+  float fitted_signal = shot_fitted_signal(x, shot);
+  float kept = shot[19] * detail.y;
+  float signal = kept > 0.0
+      ? clamp(fitted_signal + kept * (x - fitted_signal - detail.x), shot[6], shot[7])
+      : fitted_signal;
+  float nits = pq_to_nits(float3(signal)).x;
   float3 fitted = rgb * (nits / shot[14] / brightest);
   return shot_six_vectored(shot_saturated(fitted, shot), shot);
 }
@@ -298,20 +378,21 @@ float3 bt2390_tone_map(float3 rgb, constant float *curve) {
 }
 
 // Light relative to SDR white fitted under `headroom`: by Dolby Vision's
-// curve for the shot where `shot` is one (its first float over 0), else by
-// HDR10+'s for the scene where `scene` is one, else by Plays' curve `tone`
-// (the hdr crate's ToneCurve::params), Reinhard's to the video's `peak`
-// relative to SDR white, 0 where it isn't known.
+// curve for the shot where `shot` is one (its first float over 0), with
+// tone detail by `detail` (`shot_detail`'s, 0 for none), else by HDR10+'s
+// for the scene where `scene` is one, else by Plays' curve `tone` (the hdr
+// crate's ToneCurve::params), Reinhard's to the video's `peak` relative to
+// SDR white, 0 where it isn't known.
 float3 tone_mapped(float3 rgb, float headroom, float peak, constant float *scene,
-                   constant float *shot, constant float *tone) {
+                   constant float *shot, constant float *tone, float2 detail) {
   if (shot[0] > 0.0) {
-    return shot_tone_map(rgb, shot);
+    return shot_tone_map(rgb, shot, detail);
   }
   if (scene[0] > 0.0) {
     return scene_tone_map(rgb, headroom, scene);
   }
   if (tone[0] == 3.0) {
-    return shot_tone_map(rgb, tone);
+    return shot_tone_map(rgb, tone, float2(0.0));
   }
   if (tone[0] == 2.0) {
     return bt2390_tone_map(rgb, tone);

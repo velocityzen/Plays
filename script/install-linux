@@ -3,7 +3,11 @@
 # installs it (resources/linux/install): plays in ~/.local/bin, its
 # desktop file in ~/.local/share/applications and its icons in
 # ~/.local/share/icons. XDG_BIN_HOME and XDG_DATA_HOME name other
-# folders. --uninstall takes them out again.
+# folders. --uninstall takes them out again. With --playcast, PlayCast
+# (crates/playcast) instead, with its own desktop file and icon:
+# playcast in ~/.local/bin.
+#
+#     script/install-linux [--playcast] [--uninstall]
 #
 # FFmpeg is built into the app (script/build-ffmpeg, which this runs the
 # first time).
@@ -16,15 +20,33 @@ if [ "$(uname -s)" != Linux ]; then
     exit 1
 fi
 
+usage() {
+    echo "usage: script/install-linux [--playcast] [--uninstall]" >&2
+    exit 2
+}
+install=resources/linux/install
+build=(cargo build --release)
+program=target/release/plays
+if [ "${1-}" = --playcast ]; then
+    shift
+    # The installer, with PlayCast's desktop file and icons beside it, as
+    # a release's folder has Plays'.
+    folder=$(mktemp -d)
+    trap 'rm -rf "$folder"' EXIT
+    cp resources/linux/install crates/playcast/resources/linux/playcast.desktop "$folder/"
+    cp -R crates/playcast/resources/linux/icons "$folder/icons"
+    install=$folder/install
+    build+=(-p playcast)
+    program=target/release/PlayCast
+fi
+[ $# -le 1 ] || usage
+
 case ${1-} in
 "")
     script/build-ffmpeg
-    cargo build --release
-    resources/linux/install target/release/plays
+    "${build[@]}"
+    "$install" "$program"
     ;;
---uninstall) resources/linux/install --uninstall ;;
-*)
-    echo "usage: script/install-linux [--uninstall]" >&2
-    exit 2
-    ;;
+--uninstall) "$install" --uninstall ;;
+*) usage ;;
 esac

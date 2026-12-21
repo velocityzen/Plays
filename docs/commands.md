@@ -3866,7 +3866,7 @@ A block's playlist window closed, and the block stays open.
 
 #### Open…
 
-`window.open_files`: Choose files or folders to play in the window. If there is no window, they play in a new one.
+`window.open_files`: Choose files or folders to play in the window. If there is no window, they play in a new one. If Settings say to open in a new window, they play in a new one unless the window is empty.
 
 - Acts on a player window.
 - Keys: ⌘O
@@ -4612,13 +4612,14 @@ The keys that run commands changed.
 
 #### Open Paths or URLs
 
-`app.open`: Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
+`app.open`: Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. If Settings say to open in a new window, open a new one unless that window is empty. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
 
 - Acts on a player window.
 - Arguments:
   - `urls` (a list of text): Each is the path of a file or folder, a file:// URL, or the URL of a stream.
   - `autoplay` (true or false, optional): Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
   - `several_files` (one of together, playlist, windows, optional): How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+  - `new_window` (true or false, optional): Whether to open in a new window, unless the window it would open in is empty. If it is not given, Settings decide.
   - `kind` (one of video, audio, optional): Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
 - Returns: {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
 - Events: [`window.created`](#windowcreated), [`window.active_changed`](#windowactive_changed), [`block.created`](#blockcreated), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`block.playback.opened`](#blockplaybackopened).

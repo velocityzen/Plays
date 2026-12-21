@@ -434,8 +434,8 @@ fn an_event_from_elsewhere_is_not_heard() {
     );
 
     let Some(elsewhere) = elsewhere_on_the_network() else {
-        skipped::skip(
-            skipped::Need::Network,
+        test_skipped::skip(
+            test_skipped::Need::Network,
             "no address but this computer's own to send from",
         );
         return;
