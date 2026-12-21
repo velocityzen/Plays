@@ -160,7 +160,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `tests/fixtures/` | Small media files the tests play |
 | `resources/` | Credits, the update feed, macOS and Linux app files, file icons |
 | `assets/` | The app icon and UI icons |
-| `docs/` | References: commands, Lua, streams, updates, failures, AirPlay |
+| `docs/` | References: commands, Lua, streams, updates, failures, AirPlay, Google Cast, DLNA |
 | `lua/` | Example Lua scripts, and their definitions for editors |
 | `nix/` | A NixOS machine to build and test on |
 | `.github/workflows/` | Tests, Release, Sign macOS, and each week the update feed, advisories, fuzz tests and the tests under load |

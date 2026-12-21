@@ -277,8 +277,9 @@ mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu
 
 These are things that Plays does not do yet but that are possible. For what
 platforms, devices and protocols do not allow, see
-[docs/failures.md](docs/failures.md). For the parts of AirPlay that Plays
-supports, see [docs/airplay.md](docs/airplay.md).
+[docs/failures.md](docs/failures.md). For the parts of each casting
+protocol that Plays supports, see [docs/airplay.md](docs/airplay.md),
+[docs/googlecast.md](docs/googlecast.md) and [docs/dlna.md](docs/dlna.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR
   screen there yet.
