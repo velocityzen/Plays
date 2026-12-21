@@ -28,7 +28,7 @@ impl Pane for PlaysOnPlaysPane {
     }
 
     fn icon(&self) -> &'static str {
-        "plays-on-plays"
+        "playcast"
     }
 
     fn color(&self) -> u32 {

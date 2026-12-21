@@ -321,3 +321,20 @@ fn on_macos_it_says_that_the_firewall_asks_once(cx: &mut TestAppContext) {
     settings.run_until_parked();
     assert_eq!(shows(&mut settings, "pane-Plays on Plays"), mac);
 }
+
+/// The pane is listed with PlayCast's glyph, which the app has built in.
+#[gpui::test]
+fn the_pane_is_listed_with_playcasts_glyph(cx: &mut TestAppContext) {
+    use gpui::AssetSource;
+
+    let (_, mut settings) = pane(cx);
+    let row = testing::find(&mut settings, "pane-Plays on Plays");
+    let drawn: Vec<_> = ui::testing::icons(&mut settings)
+        .into_iter()
+        .filter(|(_, bounds, _)| row.contains(&bounds.center()))
+        .map(|(path, _, _)| path.to_string())
+        .collect();
+    assert_eq!(drawn, ["icons/playcast.svg"]);
+    let built_in = crate::assets::Assets.load("icons/playcast.svg").unwrap();
+    assert!(built_in.is_some_and(|svg| svg.starts_with(b"<svg")));
+}
