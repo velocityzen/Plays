@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build target/release/Plays.app. As an app, Plays can open files from
 # Finder (Open With) and take files and folders dropped on its Dock icon.
+# With --playcast, target/release/PlayCast.app instead: PlayCast
+# (crates/playcast) as an app, with its own icon.
 #
 # The app icon comes from assets/AppIcon.icon, made with Icon
 # Composer; without it the app gets the generic icon. Compiling it takes
@@ -9,6 +11,7 @@
 # apart. The same icon in each color Settings → Appearance offers but
 # Pink, from resources/macos/icon-colors.tsv, is compiled beside it, for
 # Plays to show. The document icons come from resources/file-types.
+# PlayCast's icon is crates/playcast/assets/AppIcon.icon, as it is.
 #
 # FFmpeg is built into the app (script/build-ffmpeg, which this runs the
 # first time), so it runs on any Mac, with nothing else installed.
@@ -16,15 +19,36 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+usage() {
+    echo "usage: script/bundle-macos [--release | --playcast]" >&2
+    exit 2
+}
 release=false
+playcast=false
+[ $# -le 1 ] || usage
 case "${1:-}" in
 --release) release=true ;;
+--playcast) playcast=true ;;
 "") ;;
-*)
-    echo "usage: script/bundle-macos [--release]" >&2
-    exit 2
-    ;;
+*) usage ;;
 esac
+# The app: where it's built, its program, and where its version, its
+# Info.plist, its icon and the icon's other colors are.
+if [ "$playcast" = true ]; then
+    app=target/release/PlayCast.app
+    program=PlayCast
+    manifest=crates/playcast/Cargo.toml
+    resources=crates/playcast/resources/macos
+    icon=crates/playcast/assets/AppIcon.icon
+    colors=/dev/null
+else
+    app=target/release/Plays.app
+    program=plays
+    manifest=Cargo.toml
+    resources=resources/macos
+    icon=assets/AppIcon.icon
+    colors=resources/macos/icon-colors.tsv
+fi
 # The icon's fill for a build that isn't a release.
 local_fill="display-p3:1.00000,0.68000,0.00000,1.00000"
 
@@ -34,30 +58,34 @@ script/build-ffmpeg
 unset FFMPEG_DIR
 # The credits in Settings > About: FFmpeg, dav1d and GPUI as the app is
 # built with them now.
-script/attributions
+if [ "$playcast" = false ]; then
+    script/attributions
+fi
 
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-icon=assets/AppIcon.icon
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 # The release's icon, each color's is made from.
 release_icon=$icon
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+build=(cargo build --release)
 # A release takes Cargo.lock as it is.
 if [ "$release" = true ]; then
-    cargo build --release --locked
-else
-    cargo build --release
+    build+=(--locked)
 fi
+if [ "$playcast" = true ]; then
+    build+=(-p playcast)
+fi
+"${build[@]}"
 
-app=target/release/Plays.app
 plist="$app/Contents/Info.plist"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/plays "$app/Contents/MacOS/plays"
-sed "s/@VERSION@/$version/g" resources/macos/Info.plist >"$plist"
+cp "target/release/$program" "$app/Contents/MacOS/$program"
+sed "s/@VERSION@/$version/g" "$resources/Info.plist" >"$plist"
 
-if [ -d "$icon" ] && [ "$release" = false ]; then
+# PlayCast has no release to tell its icon apart from.
+if [ -d "$icon" ] && [ "$release" = false ] && [ "$playcast" = false ]; then
     # The same icon in its own fill, named as it is for actool.
     cp -R "$icon" "$work/AppIcon.icon"
     sed -E "s/(\"automatic-gradient\": *\")[^\"]*/\1$local_fill/" "$icon/icon.json" \
@@ -83,7 +111,7 @@ if [ -d "$icon" ]; then
             >"$alternate/Assets/icon.svg"
         alternates+=("$alternate" --alternate-app-icon "AppIcon$name")
         names+=("AppIcon$name")
-    done <resources/macos/icon-colors.tsv
+    done <"$colors"
     # Assets.car holds the layered icon macOS 26 and later draw, and each
     # color's, AppIcon.icns a flat one for older versions. actool also
     # says which Info.plist keys point at them.
@@ -121,11 +149,13 @@ fi
 
 # What Finder opens with Plays (script/file-types writes it), and the icon
 # each format's files get when Plays is their default player.
-/usr/libexec/PlistBuddy -c "Merge resources/macos/DocumentTypes.plist" "$plist" >/dev/null
-cargo run -q --release -p file-types -- iconsets resources/file-types "$work/types"
-for iconset in "$work"/types/*.iconset; do
-    iconutil -c icns -o "$app/Contents/Resources/$(basename "$iconset" .iconset).icns" "$iconset"
-done
+if [ "$playcast" = false ]; then
+    /usr/libexec/PlistBuddy -c "Merge resources/macos/DocumentTypes.plist" "$plist" >/dev/null
+    cargo run -q --release -p file-types -- iconsets resources/file-types "$work/types"
+    for iconset in "$work"/types/*.iconset; do
+        iconutil -c icns -o "$app/Contents/Resources/$(basename "$iconset" .iconset).icns" "$iconset"
+    done
+fi
 
 plutil -lint "$plist" >/dev/null
 # Sign the bundle as a whole (ad hoc), which seals Info.plist and the icon
@@ -133,4 +163,6 @@ plutil -lint "$plist" >/dev/null
 codesign --force --sign - "$app"
 
 echo "Built $app"
-echo "Move it to /Applications, or open it once, for Finder to offer it under Open With."
+if [ "$playcast" = false ]; then
+    echo "Move it to /Applications, or open it once, for Finder to offer it under Open With."
+fi
