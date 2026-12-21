@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{Entity, SharedString, TestAppContext, VisualTestContext};
+use gpui::{Decorations, Entity, SharedString, TestAppContext, Tiling, VisualTestContext, px};
 use serde_json::{Value, json};
 
 use super::*;
@@ -496,9 +496,6 @@ fn icon_in(cx: &mut VisualTestContext, id: &'static str) -> SharedString {
 fn its_transport_runs_the_blocks_commands_as_its_controls_do(cx: &mut TestAppContext) {
     let (first, _) = testing::episodes();
     let (_, block, mut console) = console_at(cx, first);
-    let transport = testing::find(&mut console, "transport");
-    let heading = testing::find(&mut console, "fold-File");
-    assert!(transport.bottom() <= heading.top(), "above the groups");
     assert!(block.read_with(&console, |block, _| block.is_playing()));
     assert_eq!(icon_in(&mut console, "play"), "icons/pause.svg");
     click(&mut console, "play");
@@ -603,5 +600,77 @@ fn at_its_smallest_each_row_fits() {
     assert!(
         aspect.right() > rows.right() || label != Some(line),
         "{narrower:?}: {aspect:?} in {rows:?}, its label {label:?} tall"
+    );
+}
+
+/// Its transport is in the middle of its title bar, which shows no title:
+/// the title names the window in the Window menu. As the console scrolls
+/// under it, the transport stays where it is.
+#[gpui::test]
+fn its_transport_stays_in_its_title_bar_as_the_console_scrolls(cx: &mut TestAppContext) {
+    let (_, _, mut console) = console_of(cx, "clip-languages.mkv");
+    console.simulate_resize(WINDOW_MIN_SIZE);
+    console.run_until_parked();
+    let transport = testing::find(&mut console, "transport");
+    let width = console.update(|window, _| window.viewport_size().width);
+    assert!(
+        (transport.center().x - width / 2.).abs() <= px(0.5),
+        "in the middle: {transport:?} in {width:?}"
+    );
+    let heading = testing::find(&mut console, "fold-File");
+    assert!(transport.bottom() <= heading.top(), "above the groups");
+    let title = title(&console);
+    assert_eq!(title, "Console — clip-languages.mkv");
+    let shown = testing::painted(&mut console);
+    assert!(
+        !shown.iter().any(|(text, _)| *text == title),
+        "no title shown"
+    );
+
+    scroll_to(&mut console, "subtitles-track-1");
+    let scrolled = testing::find(&mut console, "fold-File");
+    assert!(scrolled.top() < heading.top(), "the console scrolled");
+    assert_eq!(testing::find(&mut console, "transport"), transport);
+}
+
+/// Where the app draws the window's decorations, its title bar moves the
+/// window on each side of the transport, but a click on a button in it
+/// runs the button and doesn't move it. The transport is in the middle of
+/// the window, clear of the window's own buttons. Where the system draws
+/// the decorations, the system's title bar moves the window.
+#[gpui::test]
+fn where_the_app_draws_the_decorations_its_title_bar_moves_the_window(cx: &mut TestAppContext) {
+    let (_, _, mut console) = console_of(cx, "clip.mp4");
+    click(&mut console, "drag-start");
+    assert_eq!(console.moves(), 0, "the system's title bar moves it");
+
+    console.simulate_decorations(Decorations::Client {
+        tiling: Tiling::default(),
+    });
+    console.run_until_parked();
+    click(&mut console, "drag-start");
+    click(&mut console, "drag-end");
+    assert_eq!(console.moves(), 2);
+    console.update(|_, cx| api::hooks::intercept(cx));
+    click(&mut console, "play");
+    console.run_until_parked();
+    assert_eq!(console.moves(), 2, "its buttons don't move it");
+    let sent: Vec<_> = console
+        .update(|_, cx| api::hooks::recorded(cx))
+        .into_iter()
+        .map(|sent| sent.command)
+        .collect();
+    assert_eq!(sent, ["block.playback.play_pause"]);
+
+    let transport = testing::find(&mut console, "transport");
+    let frame = testing::find(&mut console, "framed-window");
+    assert!(
+        (transport.center().x - frame.center().x).abs() <= px(0.5),
+        "in the middle: {transport:?} in {frame:?}"
+    );
+    let minimize = testing::find(&mut console, "minimize-window");
+    assert!(
+        transport.right() <= minimize.left(),
+        "{transport:?} before {minimize:?}"
     );
 }

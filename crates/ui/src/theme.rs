@@ -806,6 +806,9 @@ pub mod console {
     };
     /// How often it updates while nothing else redraws the block.
     pub const REFRESH: Duration = Duration::from_millis(250);
+    /// Its title bar on macOS, which its transport is in, as high as the
+    /// traffic lights (at `layout::TRAFFIC_LIGHTS`) are centered in.
+    pub const TOP: Pixels = super::settings::TITLE_HEIGHT;
     /// The least its window is wide: as wide as its widest row, the aspect
     /// ratio's, takes in the UI's font. On Linux, as it takes in DejaVu
     /// Sans, the UI's font on a system with none of the fonts preferred to

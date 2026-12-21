@@ -1,10 +1,11 @@
 //! The console in a window of its own (`console_window`): the block's
-//! transport, as its controls have it, then what it plays, as the console
-//! over it says, kept up to date, under headings; and with them what
-//! changes how it plays: its tracks, and files added to them, how its
-//! picture fits it, its aspect ratio and crop, and the sound's delay and
-//! the subtitles'. It's called what the block is. Its groups and rows are
-//! small, as PlayCast's are.
+//! transport, as its controls have it, in the middle of its title bar,
+//! which shows no title; then what it plays, as the console over it says,
+//! kept up to date, under headings; and with them what changes how it
+//! plays: its tracks, and files added to them, how its picture fits it,
+//! its aspect ratio and crop, and the sound's delay and the subtitles'.
+//! It's called what the block is, as the Window menu says. Its groups and
+//! rows are small, as PlayCast's are.
 
 use gpui::prelude::*;
 use gpui::{
@@ -34,9 +35,10 @@ use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::tracks::TrackKind;
 use ui::APP_ID;
 use ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
-use ui::frame::{framed, title_bar};
+use ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use ui::theme::Theme;
-use ui::theme::console::{FONT, REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::theme::console::{FONT, REFRESH, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
 
 pub struct ConsoleWindowView {
     pub(super) block: WeakEntity<Block>,
@@ -72,14 +74,17 @@ impl ConsoleWindowView {
             }
         };
         let title = title_of(block.read(cx));
+        // On macOS its transport is in the title bar, with the traffic
+        // lights, as the playlist window's tools are.
+        let mac = cfg!(target_os = "macos");
         let handle = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 display_id: screen,
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.clone()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
+                    appears_transparent: mac,
+                    traffic_light_position: mac.then_some(TRAFFIC_LIGHTS),
                 }),
                 window_min_size: Some(WINDOW_MIN_SIZE),
                 app_id: Some(APP_ID.into()),
@@ -161,7 +166,7 @@ impl Render for ConsoleWindowView {
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(theme.font.clone())
-            .children(title_bar(Some(self.title.clone()), true, window))
+            .child(top(transport, window))
             .child(
                 div()
                     .id("console-window")
@@ -172,7 +177,6 @@ impl Render for ConsoleWindowView {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .children(transport)
                     .children(groups),
             );
         framed(content, true, window, &theme)
@@ -505,6 +509,37 @@ impl State {
             crop: adjustments.crop,
         }
     }
+}
+
+/// What runs along its window's top, over what scrolls: the block's
+/// `transport`, in the middle. On macOS that's its title bar, with the
+/// traffic lights. Where the app draws the window's decorations, it's the
+/// strip that moves the window, with as much room on each side as the
+/// window's buttons take. Elsewhere it's under the system's title bar.
+fn top(transport: Option<gpui::Div>, window: &Window) -> gpui::Div {
+    let moves = drawn_by_app(window);
+    let height = if cfg!(target_os = "macos") {
+        TOP
+    } else {
+        TOOLBAR_HEIGHT
+    };
+    let drag = |id: &'static str| {
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_1()
+            .h_full()
+            .when(moves, moves_window)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(height)
+        .px(buttons_room(true, window))
+        .child(drag("drag-start"))
+        .children(transport)
+        .child(drag("drag-end"))
 }
 
 /// Its window's title: the console of what the block is called.
