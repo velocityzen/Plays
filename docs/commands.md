@@ -1784,7 +1784,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Show/Hide Console Window
 
-`block.console.window.toggle`: Show the block's console window beside the window that the block is in, or close it. It tells what the file is and how it plays, and you can change its tracks, picture and delays there.
+`block.console.window.toggle`: Show the block's console window beside the window that the block is in, or close it. It tells what the file or stream is and how it plays. There you can play, pause and skip it, and change its tracks, picture and delays.
 
 - Acts on a block.
 - Keys: ⌥~, ⌥`
@@ -1794,7 +1794,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Show Console Window
 
-`block.console.window.on`: Show the block's console window beside the window that the block is in. It tells what the file is and how it plays, and you can change its tracks, picture and delays there. If it is open already, it comes to the front.
+`block.console.window.on`: Show the block's console window beside the window that the block is in. It tells what the file or stream is and how it plays. There you can play, pause and skip it, and change its tracks, picture and delays. If it is open already, it comes to the front.
 
 - Acts on a block.
 - Arguments: none.

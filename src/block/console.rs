@@ -115,10 +115,11 @@ pub(in crate::block) fn describe(picture: &Picture) -> (&'static str, (u32, u32)
     (kind, picture.size())
 }
 
-/// The console's lines, in groups: the file, its video, its sound, its
-/// subtitles.
+/// The console's lines, in groups: the file, or the stream at a URL, its
+/// video, its sound, its subtitles.
 pub(in crate::block) fn sections(facts: &Facts) -> Vec<Section> {
-    let mut file = vec![("File", facts.source.clone())];
+    let source = if facts.network { "URL" } else { "File" };
+    let mut file = vec![(source, facts.source.clone())];
     let Some(info) = facts.info else {
         file.push(("State", "Opening…".to_owned()));
         return vec![(Topic::File, file)];

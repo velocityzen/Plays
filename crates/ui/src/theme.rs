@@ -803,9 +803,17 @@ pub mod console {
     };
     /// How often it updates while nothing else redraws the block.
     pub const REFRESH: Duration = Duration::from_millis(250);
+    /// The least its window is wide: as wide as its widest row, the aspect
+    /// ratio's, takes in the system's font. On Linux, as it takes in DejaVu
+    /// Sans, which text falls back to where the UI's font isn't installed.
+    const MIN_WIDTH: Pixels = if cfg!(target_os = "macos") {
+        px(456.)
+    } else {
+        px(488.)
+    };
     /// Its window, as it opens, and the smallest it goes.
-    pub const WINDOW_SIZE: Size<Pixels> = size(px(480.), px(640.));
-    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(360.), px(240.));
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(488.), px(640.));
+    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(MIN_WIDTH, px(240.));
 }
 
 /// A block's playlist window.

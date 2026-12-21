@@ -1,8 +1,10 @@
-//! The console in a window of its own (`console_window`): what its block
-//! plays, as the console over it says, kept up to date, under headings;
-//! and with them what changes how it plays: its tracks, and files added
-//! to them, how its picture fits it, its aspect ratio and crop, and the
-//! sound's delay and the subtitles'. It's called what the block is.
+//! The console in a window of its own (`console_window`): the block's
+//! transport, as its controls have it, then what it plays, as the console
+//! over it says, kept up to date, under headings; and with them what
+//! changes how it plays: its tracks, and files added to them, how its
+//! picture fits it, its aspect ratio and crop, and the sound's delay and
+//! the subtitles'. It's called what the block is. Its groups and rows are
+//! small, as PlayCast's are.
 
 use gpui::prelude::*;
 use gpui::{
@@ -15,6 +17,7 @@ use super::block::{self, Block};
 use super::console::{DELAY, Row, Topic};
 use super::console_view::lines;
 use super::console_window;
+use super::controls_view::{self, command_tooltip};
 use super::tracks::{track_choices, track_heading};
 use super::tracks_view::{select_command, track_row};
 use crate::api::Run;
@@ -144,9 +147,12 @@ impl ConsoleWindowView {
 impl Render for ConsoleWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let groups = match self.block.upgrade() {
-            Some(block) => self.groups(&block, &theme, window, cx),
-            None => Vec::new(),
+        let (transport, groups) = match self.block.upgrade() {
+            Some(block) => (
+                Some(self.transport(&block, cx)),
+                self.groups(&block, &theme, window, cx),
+            ),
+            None => (None, Vec::new()),
         };
         let content = div()
             .size_full()
@@ -162,10 +168,11 @@ impl Render for ConsoleWindowView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_4()
+                    .p_3()
                     .flex()
                     .flex_col()
-                    .gap_5()
+                    .gap_4()
+                    .children(transport)
                     .children(groups),
             );
         framed(content, true, window, &theme)
@@ -173,6 +180,33 @@ impl Render for ConsoleWindowView {
 }
 
 impl ConsoleWindowView {
+    /// The block's transport, as its controls have it, in the middle: the
+    /// file before, skip back, play or pause, skip forward, and the file
+    /// after.
+    fn transport(&self, block: &Entity<Block>, cx: &mut Context<Self>) -> gpui::Div {
+        let keys = {
+            let block = block.read(cx);
+            let info = block.player().info();
+            controls_view::transport(block, info.as_deref())
+        };
+        let keys = keys.map(|key| {
+            let command = key.command;
+            Button::icon(key.id, key.icon)
+                .small()
+                .tooltip(command_tooltip(command, cx))
+                .disabled(key.disabled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.send(command, Value::Null, cx);
+                }))
+        });
+        div()
+            .debug_selector(|| "transport".into())
+            .flex()
+            .justify_center()
+            .gap_1()
+            .children(keys)
+    }
+
     /// A group for each thing the console says, each with what changes
     /// it.
     fn groups(
@@ -235,13 +269,16 @@ impl ConsoleWindowView {
     ) -> FormGroup {
         let (delay, rows): (Vec<Row>, Vec<Row>) =
             rows.into_iter().partition(|&(label, _)| label == DELAY);
-        let mut group = folded::CONSOLE.group(heading(topic), cx).child(
-            lines(rows, theme.text_muted)
-                .px_3()
-                .py_2p5()
-                .font_family(FONT)
-                .text_xs(),
-        );
+        let mut group = folded::CONSOLE
+            .group(heading(topic, state.stream), cx)
+            .small()
+            .child(
+                lines(rows, theme.text_muted)
+                    .px_3()
+                    .py_2p5()
+                    .font_family(FONT)
+                    .text_xs(),
+            );
         let kind = match topic {
             Topic::File => return group,
             Topic::Video => TrackKind::Video,
@@ -249,7 +286,7 @@ impl ConsoleWindowView {
             Topic::Subtitles => TrackKind::Subtitle,
         };
         if let Some((_, value)) = delay.into_iter().next() {
-            group = group.child(FormRow::new(DELAY, self.delay(kind, value, state, cx)));
+            group = group.child(FormRow::new(DELAY, self.delay(kind, value, state, cx)).small());
         }
         let Some(info) = info else {
             return group;
@@ -422,25 +459,30 @@ impl ConsoleWindowView {
                 Segmented::new("fit", &FITS, state.fit)
                     .small()
                     .on_select(move |&value, _, cx| fit(video::set_fit(value), cx)),
-            ),
+            )
+            .small(),
             FormRow::new(
                 "Aspect ratio",
                 Segmented::new("aspect-ratio", &aspects, state.aspect)
                     .small()
                     .on_select(move |&value, _, cx| aspect(video::set_aspect_ratio(value), cx)),
-            ),
+            )
+            .small(),
             FormRow::new(
                 "Crop",
                 Segmented::new("crop", &crops, state.crop)
                     .small()
                     .on_select(move |&value, _, cx| crop(video::set_crop(value), cx)),
-            ),
+            )
+            .small(),
         ]
     }
 }
 
 /// What the controls show of the block: how it plays now.
 struct State {
+    /// Whether it plays a stream, from a URL.
+    stream: bool,
     audio_delay: f64,
     subtitle_delay: f64,
     subtitle_speed: Speed,
@@ -454,6 +496,7 @@ impl State {
         let player = block.player();
         let adjustments = block.adjustments();
         Self {
+            stream: player.is_network(),
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed(),
@@ -469,8 +512,10 @@ fn title_of(block: &Block) -> SharedString {
     format!("Console — {}", block.header_title()).into()
 }
 
-fn heading(topic: Topic) -> &'static str {
+/// The heading of `topic`'s group: a `stream`'s first is its own.
+fn heading(topic: Topic, stream: bool) -> &'static str {
     match topic {
+        Topic::File if stream => "Stream",
         Topic::File => "File",
         Topic::Video => "Video",
         Topic::Audio => "Audio",

@@ -1,9 +1,12 @@
+use std::path::PathBuf;
+
 use gpui::{Entity, SharedString, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::api::{self, Invocation};
 use crate::testing::{self, click, fixture, scroll_to, shows};
+use media::Source;
 use media::tracks::TrackKind;
 
 /// The app with a block playing `file` and its console window open, in
@@ -12,10 +15,18 @@ fn console_of(
     cx: &mut TestAppContext,
     file: &str,
 ) -> (VisualTestContext, Entity<Block>, VisualTestContext) {
+    console_at(cx, fixture(file))
+}
+
+/// As `console_of`, the file at `path`.
+fn console_at(
+    cx: &mut TestAppContext,
+    path: PathBuf,
+) -> (VisualTestContext, Entity<Block>, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![fixture(file)], cx)
+            player_window.open_paths(vec![path], cx)
         })
         .unwrap();
     testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
@@ -465,4 +476,132 @@ fn resets_subtitles_sped_up_or_slowed_down_with_no_delay(cx: &mut TestAppContext
     click(&mut console, "subtitles-reset-delay");
     console.run_until_parked();
     assert_eq!(speed_of(&mut console), Speed::AsTimed, "reset");
+}
+
+/// The icon drawn in the button tagged `id`.
+fn icon_in(cx: &mut VisualTestContext, id: &'static str) -> SharedString {
+    let button = testing::find(cx, id);
+    ui::testing::icons(cx)
+        .into_iter()
+        .find(|(_, at, _)| button.contains(&at.center()))
+        .expect("its icon")
+        .0
+}
+
+/// Above its groups, the block's transport, as its controls have it: play
+/// or pause, by what the block does, the skips, and the file after. At the
+/// first file of its folder, the file before is disabled, and a click on
+/// it sends nothing.
+#[gpui::test]
+fn its_transport_runs_the_blocks_commands_as_its_controls_do(cx: &mut TestAppContext) {
+    let (first, _) = testing::episodes();
+    let (_, block, mut console) = console_at(cx, first);
+    let transport = testing::find(&mut console, "transport");
+    let heading = testing::find(&mut console, "fold-File");
+    assert!(transport.bottom() <= heading.top(), "above the groups");
+    assert!(block.read_with(&console, |block, _| block.is_playing()));
+    assert_eq!(icon_in(&mut console, "play"), "icons/pause.svg");
+    click(&mut console, "play");
+    testing::wait_until(&mut console, |cx| {
+        !block.read_with(cx, |block, _| block.is_playing())
+    });
+    refreshed(&mut console);
+    assert_eq!(icon_in(&mut console, "play"), "icons/play.svg", "paused");
+
+    let name = block.read_with(&console, |block, _| block.id().to_string());
+    console.update(|_, cx| api::hooks::intercept(cx));
+    for id in ["previous", "skip-back", "play", "skip-forward", "next"] {
+        click(&mut console, id);
+    }
+    console.run_until_parked();
+    let sent: Vec<_> = console
+        .update(|_, cx| api::hooks::recorded(cx))
+        .into_iter()
+        .map(|sent| (sent.command, sent.target.block))
+        .collect();
+    let on_it = |command: &str| (command.to_owned(), Some(name.clone()));
+    assert_eq!(
+        sent,
+        [
+            on_it("block.playback.seek_backward"),
+            on_it("block.playback.play_pause"),
+            on_it("block.playback.seek_forward"),
+            on_it("block.playback.next_file"),
+        ]
+    );
+}
+
+/// A stream's first group is "Stream", and its first line its URL; a
+/// file's is "File".
+#[gpui::test]
+fn a_streams_first_group_is_called_stream(cx: &mut TestAppContext) {
+    let (_, block, mut console) = console_of(cx, "clip.mp4");
+    assert!(drawn(&mut console, "File"));
+    assert!(!drawn(&mut console, "Stream"));
+    // A server that never answers: the stream stays opening.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/clip.mp4", silent.local_addr().unwrap());
+    let stream = Source::parse_url(&url).unwrap();
+    block.update(&mut console, |block, cx| block.switch_to(stream, false, cx));
+    refreshed(&mut console);
+    assert!(drawn(&mut console, "Stream"));
+    assert!(drawn(&mut console, "URL"));
+    assert!(!drawn(&mut console, "File"));
+    assert!(open_in_last_frame(&mut console, "Stream"));
+}
+
+/// How tall the text `label` is drawn, where it is.
+fn drawn_height(cx: &mut VisualTestContext, label: &str) -> Option<gpui::Pixels> {
+    testing::painted(cx)
+        .into_iter()
+        .find(|(drawn, _)| drawn == label)
+        .map(|(_, at)| at.size.height)
+}
+
+/// At its smallest, each row fits: its label on one line, as tall as a
+/// label of one word, and what changes it inside its group, as its
+/// transport is inside the window. On macOS, whose font is the same
+/// everywhere, a little narrower the aspect ratio's doesn't: it's no wider
+/// than it needs.
+#[test]
+fn at_its_smallest_each_row_fits() {
+    let cx = &mut TestAppContext::with_native_text();
+    let (_, _, mut console) = console_of(cx, "clip-languages.mkv");
+    console.simulate_resize(WINDOW_MIN_SIZE);
+    console.run_until_parked();
+    let transport = testing::find(&mut console, "transport");
+    assert!(transport.right() <= WINDOW_MIN_SIZE.width, "{transport:?}");
+    scroll_to(&mut console, "fit");
+    let line = drawn_height(&mut console, "Fit").expect("Fit");
+    for (group, label, control) in [
+        ("Video", "Fit", "fit"),
+        ("Video", "Aspect ratio", "aspect-ratio"),
+        ("Video", "Crop", "crop"),
+        ("Audio", DELAY, "audio-reset-delay"),
+        ("Subtitles", "Subtitles tracks", "subtitles-track-1"),
+    ] {
+        scroll_to(&mut console, control);
+        assert_eq!(drawn_height(&mut console, label), Some(line), "{label}");
+        let rows = testing::find(&mut console, format!("fold-{group}-rows").leak());
+        let bounds = testing::find(&mut console, control);
+        assert!(
+            bounds.right() <= rows.right(),
+            "{control}: {bounds:?} in {rows:?}"
+        );
+    }
+
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let narrower = WINDOW_MIN_SIZE.width - gpui::px(20.);
+    console.simulate_resize(gpui::size(narrower, WINDOW_MIN_SIZE.height));
+    console.run_until_parked();
+    scroll_to(&mut console, "aspect-ratio");
+    let rows = testing::find(&mut console, "fold-Video-rows");
+    let aspect = testing::find(&mut console, "aspect-ratio");
+    let label = drawn_height(&mut console, "Aspect ratio");
+    assert!(
+        aspect.right() > rows.right() || label != Some(line),
+        "{narrower:?}: {aspect:?} in {rows:?}, its label {label:?} tall"
+    );
 }

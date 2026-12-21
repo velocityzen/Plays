@@ -2083,7 +2083,7 @@ do
 
   ---**Show/Hide Console Window**
   ---
-  ---Show the block's console window beside the window that the block is in, or close it. It tells what the file is and how it plays, and you can change its tracks, picture and delays there.
+  ---Show the block's console window beside the window that the block is in, or close it. It tells what the file or stream is and how it plays. There you can play, pause and skip it, and change its tracks, picture and delays.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2091,7 +2091,7 @@ do
 
   ---**Show Console Window**
   ---
-  ---Show the block's console window beside the window that the block is in. It tells what the file is and how it plays, and you can change its tracks, picture and delays there. If it is open already, it comes to the front.
+  ---Show the block's console window beside the window that the block is in. It tells what the file or stream is and how it plays. There you can play, pause and skip it, and change its tracks, picture and delays. If it is open already, it comes to the front.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4489,14 +4489,14 @@ do
 
   ---**Show/Hide Console Window**
   ---
-  ---Show the block's console window beside the window that the block is in, or close it. It tells what the file is and how it plays, and you can change its tracks, picture and delays there.
+  ---Show the block's console window beside the window that the block is in, or close it. It tells what the file or stream is and how it plays. There you can play, pause and skip it, and change its tracks, picture and delays.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Console Window**
   ---
-  ---Show the block's console window beside the window that the block is in. It tells what the file is and how it plays, and you can change its tracks, picture and delays there. If it is open already, it comes to the front.
+  ---Show the block's console window beside the window that the block is in. It tells what the file or stream is and how it plays. There you can play, pause and skip it, and change its tracks, picture and delays. If it is open already, it comes to the front.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end

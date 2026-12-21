@@ -235,8 +235,6 @@ impl BlockControlsView {
         cx: &Context<BlockView>,
     ) -> Div {
         let live = info.is_some_and(|i| i.live);
-        // A live stream skips only within what its server keeps.
-        let fixed = live && !info.is_some_and(|i| i.seeks_back);
         let behind = block.behind_live().filter(|&behind| behind > LIVE_NEAR);
         let duration = block.duration();
         let position = block.bar_position();
@@ -266,13 +264,6 @@ impl BlockControlsView {
                 (self.seek_picture).over_tip(block, duration, dragging, graveyard.clone())
             })
             .flatten();
-        let play_icon = if block.is_playing() {
-            "pause"
-        } else if block.has_ended() {
-            "replay"
-        } else {
-            "play"
-        };
         let cast = self.render_cast_button(block, info, theme, window, cx);
         let shown = self.fitting_controls(live, info, cast.is_some());
         let shows = |control| shown.contains(&control);
@@ -318,7 +309,7 @@ impl BlockControlsView {
                             } else {
                                 div().flex_1().min_w_0()
                             })
-                            .child(render_transport(block, fixed, play_icon, &shown, cx))
+                            .child(render_transport(transport(block, info), &shown, cx))
                             .child(self.render_buttons(block, info, cast, &shown, theme, cx)),
                     ),
             )
@@ -488,75 +479,96 @@ pub(super) fn command_tooltip(command: &'static str, cx: &App) -> Tooltip {
     Tooltip::new(title).keys(keys.first().map(|key| hotkeys::display(key)))
 }
 
-/// Of those `shown`, the file before `block`'s in its playlist or
-/// folder, skip back, play, skip forward, and the file after. Skips go
-/// by the seek step in Settings, as the arrow keys do; a live stream
-/// that's `fixed` can't skip.
-fn render_transport(
-    block: &Block,
-    fixed: bool,
-    play_icon: &'static str,
-    shown: &[Control],
-    cx: &Context<BlockView>,
-) -> Div {
-    let shows = |control| shown.contains(&control);
+/// A button of a block's transport: the control it is, what it's tagged
+/// and drawn with, the command it runs, and whether it's disabled.
+pub(super) struct Key {
+    pub control: Control,
+    pub id: &'static str,
+    pub icon: &'static str,
+    pub command: &'static str,
+    pub disabled: bool,
+}
+
+/// The transport of `block`, which plays what `info` says: the file before
+/// its in its playlist or folder, skip back, play, skip forward, and the
+/// file after. Skips go by the seek step in Settings, as the arrow keys
+/// do; a live stream skips only within what its server keeps.
+pub(super) fn transport(block: &Block, info: Option<&MediaInfo>) -> [Key; 5] {
+    let fixed = info.is_some_and(|i| i.live && !i.seeks_back);
+    let play = if block.is_playing() {
+        "pause"
+    } else if block.has_ended() {
+        "replay"
+    } else {
+        "play"
+    };
+    let key = |control, id, icon, command, disabled| Key {
+        control,
+        id,
+        icon,
+        command,
+        disabled,
+    };
+    [
+        key(
+            Control::Previous,
+            "previous",
+            "previous",
+            "block.playback.previous_file",
+            !block.has_beside(-1),
+        ),
+        key(
+            Control::SkipBack,
+            "skip-back",
+            "skip-back",
+            "block.playback.seek_backward",
+            fixed,
+        ),
+        key(
+            Control::Play,
+            "play",
+            play,
+            "block.playback.play_pause",
+            false,
+        ),
+        key(
+            Control::SkipForward,
+            "skip-forward",
+            "skip-forward",
+            "block.playback.seek_forward",
+            fixed,
+        ),
+        key(
+            Control::Next,
+            "next",
+            "next",
+            "block.playback.next_file",
+            !block.has_beside(1),
+        ),
+    ]
+}
+
+/// The transport's `keys`, of those `shown`, and play always.
+fn render_transport(keys: [Key; 5], shown: &[Control], cx: &Context<BlockView>) -> Div {
+    let keys = keys
+        .into_iter()
+        .filter(|key| key.control == Control::Play || shown.contains(&key.control))
+        .map(|key| {
+            let command = key.command;
+            Button::icon(key.id, key.icon)
+                .overlay()
+                .tooltip(command_tooltip(command, cx))
+                .disabled(key.disabled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.send(command, Value::Null, cx);
+                }))
+        });
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(CONTROLS_GAP)
-        .when(shows(Control::Previous), |this| {
-            this.child(
-                Button::icon("previous", "previous")
-                    .overlay()
-                    .tooltip(command_tooltip("block.playback.previous_file", cx))
-                    .disabled(!block.has_beside(-1))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.previous_file", Value::Null, cx);
-                    })),
-            )
-        })
-        .when(shows(Control::SkipBack), |this| {
-            this.child(
-                Button::icon("skip-back", "skip-back")
-                    .overlay()
-                    .tooltip(command_tooltip("block.playback.seek_backward", cx))
-                    .disabled(fixed)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.seek_backward", Value::Null, cx);
-                    })),
-            )
-        })
-        .child(
-            Button::icon("play", play_icon)
-                .overlay()
-                .tooltip(command_tooltip("block.playback.play_pause", cx))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.send("block.playback.play_pause", Value::Null, cx);
-                })),
-        )
-        .when(shows(Control::SkipForward), |this| {
-            this.child(
-                Button::icon("skip-forward", "skip-forward")
-                    .overlay()
-                    .tooltip(command_tooltip("block.playback.seek_forward", cx))
-                    .disabled(fixed)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.seek_forward", Value::Null, cx);
-                    })),
-            )
-        })
-        .when(shows(Control::Next), |this| {
-            this.child(
-                Button::icon("next", "next")
-                    .overlay()
-                    .tooltip(command_tooltip("block.playback.next_file", cx))
-                    .disabled(!block.has_beside(1))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.next_file", Value::Null, cx);
-                    })),
-            )
-        })
+        .children(keys)
 }
 
 impl BlockView {
