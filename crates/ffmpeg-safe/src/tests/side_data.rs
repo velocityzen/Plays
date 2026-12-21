@@ -9,7 +9,7 @@ use ffmpeg_next::{Packet, codec, ffi};
 // module.
 use super::{
     DisplayMatrix, DolbyVision, add_dovi_metadata, add_hdr_plus, add_packet_side_data, coded,
-    frame, has_coded, packet_side_data, rpu, sys,
+    frame, has_coded, packet_side_data, put_encoder, put_frame, rpu, sys,
 };
 
 #[test]
@@ -116,6 +116,10 @@ fn mirrors_ffmpegs_dolby_vision_extension_blocks() {
     assert_eq!(offset_of!(sys::DmLevel2, ms_weight), 12);
     assert_eq!(size_of::<sys::DmLevel2>(), 14);
     assert_eq!(offset_of!(sys::DmLevel3, avg_pq_offset), 4);
+    assert_eq!(offset_of!(sys::DmLevel5, bottom_offset), 6);
+    assert_eq!(size_of::<sys::DmLevel5>(), 8);
+    assert_eq!(offset_of!(sys::DmLevel6, max_fall), 6);
+    assert_eq!(size_of::<sys::DmLevel6>(), 8);
     assert_eq!(offset_of!(sys::DmLevel8, trim_slope), 2);
     assert_eq!(offset_of!(sys::DmLevel8, clip_trim), 16);
     assert_eq!(offset_of!(sys::DmLevel8, saturation_vector_field), 18);
@@ -127,6 +131,8 @@ fn mirrors_ffmpegs_dolby_vision_extension_blocks() {
     assert_eq!(offset_of!(sys::DmLevel10, target_max_pq), 2);
     assert_eq!(offset_of!(sys::DmLevel10, target_min_pq), 4);
     assert_eq!(offset_of!(sys::DmLevel10, target_primary_index), 6);
+    assert_eq!(offset_of!(sys::DmLevel10, target_display_primaries), 8);
+    assert_eq!(size_of::<sys::DmLevel10>(), 72);
     assert_eq!(offset_of!(sys::DmData<sys::DmLevel254>, value), 4);
     assert_eq!(offset_of!(sys::DmLevel254, dm_version_index), 1);
 }
@@ -346,7 +352,7 @@ fn an_rpus_level_1_is_its_first_block_of_level_1_where_ffmpeg_finds_it() {
 }
 
 /// A level 9 of primaries of its own: D65's white, then P3's red, green
-/// and blue.
+/// and blue, as FFmpeg reads them, over 32767.
 fn p3_mastering() -> sys::DmLevel9 {
     sys::DmLevel9 {
         source_primary_index: 255,
@@ -392,11 +398,13 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
         saturation_vector_field: [1, 2, 3, 4, 5, 6],
         hue_vector_field: [7, 8, 9, 10, 11, 12],
     };
+    // Primaries of its own, as level 9's.
     let target = sys::DmLevel10 {
         target_display_index: 255,
         target_max_pq: 2547,
         target_min_pq: 62,
-        target_primary_index: 2,
+        target_primary_index: 255,
+        target_display_primaries: p3_mastering().source_display_primaries,
     };
     let version = sys::DmLevel254 {
         dm_mode: 0,
@@ -618,6 +626,95 @@ fn a_frames_side_data_is_read_as_big_as_its_struct() {
         frame::<sys::ContentLightLevel>(&short).is_none(),
         "cut short"
     );
+}
+
+/// A mastering display of BT.2020's primaries, D65's white, and these
+/// peak and black, in nits.
+fn mastering_display(peak: i32, black: (i32, i32)) -> sys::MasteringDisplay {
+    let r = |num| ffi::AVRational { num, den: 50000 };
+    sys::MasteringDisplay {
+        display_primaries: [
+            [r(35400), r(14600)],
+            [r(8500), r(39850)],
+            [r(6550), r(2300)],
+        ],
+        white_point: [r(15635), r(16450)],
+        min_luminance: ffi::AVRational {
+            num: black.0,
+            den: black.1,
+        },
+        max_luminance: ffi::AVRational { num: peak, den: 1 },
+        has_primaries: 1,
+        has_luminance: 1,
+    }
+}
+
+#[test]
+fn side_data_put_on_a_frame_is_the_only_of_its_kind() {
+    let light = |max_cll, max_fall| sys::ContentLightLevel { max_cll, max_fall };
+    let mut video = frame::Video::new(Pixel::YUV420P, 2, 2);
+    assert!(put_frame(&mut video, light(1000, 400)));
+    assert!(put_frame(&mut video, light(600, 0)));
+    assert_eq!(
+        frame::<sys::ContentLightLevel>(&video),
+        Some(&light(600, 0))
+    );
+    let display = mastering_display(4000, (50, 10000));
+    assert!(put_frame(&mut video, display));
+    assert_eq!(frame::<sys::MasteringDisplay>(&video), Some(&display));
+    // SAFETY: the frame is valid while borrowed.
+    let count = unsafe { (*video.as_ptr()).nb_side_data };
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn side_data_put_on_an_encoder_is_the_only_of_its_kind() {
+    let mut encoder = codec::context::Context::new()
+        .encoder()
+        .video()
+        .expect("a video encoder's context");
+    let light = sys::ContentLightLevel {
+        max_cll: 600,
+        max_fall: 0,
+    };
+    let display = mastering_display(1000, (1, 10000));
+    assert!(put_encoder(
+        &mut encoder,
+        mastering_display(4000, (50, 10000))
+    ));
+    assert!(put_encoder(&mut encoder, light));
+    assert!(put_encoder(&mut encoder, display));
+    // SAFETY: the context and its side data are valid while borrowed, each
+    // entry FFmpeg's, as big as its struct.
+    let kept: Vec<_> = unsafe {
+        let context = encoder.as_ptr();
+        let count = usize::try_from((*context).nb_decoded_side_data).unwrap();
+        (0..count)
+            .map(|index| {
+                let side = *(*context).decoded_side_data.add(index);
+                ((*side).type_, (*side).size, (*side).data)
+            })
+            .collect()
+    };
+    let kinds: Vec<_> = kept.iter().map(|&(kind, size, _)| (kind, size)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (
+                ffi::AVFrameSideDataType::AV_FRAME_DATA_MASTERING_DISPLAY_METADATA,
+                size_of::<sys::MasteringDisplay>()
+            ),
+            (
+                ffi::AVFrameSideDataType::AV_FRAME_DATA_CONTENT_LIGHT_LEVEL,
+                size_of::<sys::ContentLightLevel>()
+            ),
+        ]
+    );
+    // SAFETY: as above.
+    unsafe {
+        assert_eq!(*kept[0].2.cast::<sys::MasteringDisplay>(), display);
+        assert_eq!(*kept[1].2.cast::<sys::ContentLightLevel>(), light);
+    }
 }
 
 #[test]

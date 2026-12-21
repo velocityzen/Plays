@@ -1,6 +1,8 @@
 //! NVENC, which takes frames as they are scaled, and VA-API, which takes
 //! them in the GPU's memory: a pool of them, each uploaded from the scaled
-//! frame before it is encoded.
+//! frame before it is encoded, with its HDR10 values. NVENC writes HDR10's
+//! values only where it has some as it opens, before any frame's are
+//! known, so it opens with unknown ones, which each frame's replace.
 
 use std::ptr;
 
@@ -32,6 +34,13 @@ impl Upload {
         format: Pixel,
         context: &mut ffmpeg::encoder::video::Video,
     ) -> Result<Self, Error> {
+        if settings.encoder.ends_with("_nvenc")
+            && settings.reshapes
+            && settings.colors.is_some()
+            && !unknown_hdr10(context)
+        {
+            return Err(Error::Encode("no memory for HDR10's values".into()));
+        }
         if !settings.encoder.ends_with("_vaapi") {
             return Ok(Self(None));
         }
@@ -63,6 +72,59 @@ impl Upload {
     pub fn flush(&mut self, _: &mut ffmpeg::encoder::Video) -> Result<(), Error> {
         Ok(())
     }
+}
+
+/// Give an encoder not yet open HDR10's values, all unknown: a mastering
+/// display of zeros, as FFmpeg's NVENC reads it whether or not it says it
+/// has any, and a MaxCLL and MaxFALL of 0, which say none. False without
+/// memory.
+fn unknown_hdr10(context: &mut ffmpeg::encoder::video::Video) -> bool {
+    let zero = ffi::AVRational { num: 0, den: 1 };
+    let display = ffmpeg_safe::sys::MasteringDisplay {
+        display_primaries: [[zero; 2]; 3],
+        white_point: [zero; 2],
+        min_luminance: zero,
+        max_luminance: zero,
+        has_primaries: 0,
+        has_luminance: 0,
+    };
+    let light = ffmpeg_safe::sys::ContentLightLevel {
+        max_cll: 0,
+        max_fall: 0,
+    };
+    ffmpeg_safe::put_encoder(context, display) && ffmpeg_safe::put_encoder(context, light)
+}
+
+/// Copy `from`'s HDR10 values, any it has, to `to`. False without memory.
+///
+/// # Safety
+///
+/// Both must be valid frames, `to` not `from`.
+unsafe fn copy_hdr10(from: *const ffi::AVFrame, to: *mut ffi::AVFrame) -> bool {
+    use ffi::AVFrameSideDataType::{
+        AV_FRAME_DATA_CONTENT_LIGHT_LEVEL, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA,
+    };
+    [
+        AV_FRAME_DATA_MASTERING_DISPLAY_METADATA,
+        AV_FRAME_DATA_CONTENT_LIGHT_LEVEL,
+    ]
+    .into_iter()
+    .all(|kind| {
+        // SAFETY: as the caller says; the side data FFmpeg makes is as big
+        // as the one copied, and neither overlaps the other.
+        unsafe {
+            let side = ffi::av_frame_get_side_data(from, kind);
+            if side.is_null() {
+                return true;
+            }
+            let copy = ffi::av_frame_new_side_data(to, kind, (*side).size);
+            if copy.is_null() {
+                return false;
+            }
+            ptr::copy_nonoverlapping((*side).data, (*copy).data, (*side).size);
+            true
+        }
+    })
 }
 
 pub struct Frames {
@@ -131,6 +193,7 @@ impl Frames {
             }
             let result = if ffi::av_hwframe_get_buffer(self.frames, uploaded, 0) < 0
                 || ffi::av_hwframe_transfer_data(uploaded, frame.as_ptr(), 0) < 0
+                || !copy_hdr10(frame.as_ptr(), uploaded)
             {
                 Err(Error::Encode("uploading a frame to VA-API failed".into()))
             } else {
@@ -147,3 +210,7 @@ impl Frames {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/encode+linux.rs"]
+mod tests;

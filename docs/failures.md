@@ -67,6 +67,14 @@ Dolby has not published the black and the primaries of the displays that
 level 8 names by a preset number. Plays takes their black as 0.005 nits and
 does not pick their trims by primaries.
 
+Dolby has not published how a player matches the primaries that level 10
+gives as coordinates of their own. Plays takes them as BT.709's, P3's or
+BT.2020's when each x and y is within a code of theirs.
+
+Dolby has not published the primaries of the mastering display of a video
+without level 9. When Plays sends such a video as HDR10, it gives P3's
+primaries and D65's white, as Dolby's mastering displays have.
+
 Dolby has not published how a player fits colors from the gamut of level 9's
 mastering display into a screen's. Plays squeezes them toward gray in ICtCp,
 at the same intensity and hue. Colors up to 80% of the way to the screen's

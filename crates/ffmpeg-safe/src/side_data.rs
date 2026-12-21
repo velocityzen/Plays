@@ -4,7 +4,9 @@
 //! packet's, of any kind, as bytes: [`packet_side_data`] and
 //! [`add_packet_side_data`]. A frame's HDR10+ and Dolby Vision metadata
 //! made as FFmpeg makes them, as big as its structs, for the parts Plays
-//! sets: [`add_hdr_plus`] and [`add_dovi_metadata`].
+//! sets: [`add_hdr_plus`] and [`add_dovi_metadata`]. A frame's, or an
+//! encoder's for the frames it's given, put as a struct: [`put_frame`] and
+//! [`put_encoder`].
 
 use std::ffi::c_int;
 use std::ptr;
@@ -28,7 +30,7 @@ pub mod sys {
 
     /// `AVMasteringDisplayMetadata`.
     #[repr(C)]
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct MasteringDisplay {
         pub display_primaries: [[AVRational; 2]; 3],
         pub white_point: [AVRational; 2],
@@ -40,7 +42,7 @@ pub mod sys {
 
     /// `AVContentLightMetadata`.
     #[repr(C)]
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct ContentLightLevel {
         pub max_cll: c_uint,
         pub max_fall: c_uint,
@@ -136,6 +138,29 @@ pub mod sys {
         pub avg_pq_offset: u16,
     }
 
+    /// `AVDOVIDmLevel5`: a shot's active area, how many pixels of bars
+    /// are at each edge of the frame.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct DmLevel5 {
+        pub left_offset: u16,
+        pub right_offset: u16,
+        pub top_offset: u16,
+        pub bottom_offset: u16,
+    }
+
+    /// `AVDOVIDmLevel6`: HDR10's static values, the mastering display's
+    /// peak in nits and black in 0.0001 nits, and MaxCLL and MaxFALL in
+    /// nits; 0 for any unknown.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct DmLevel6 {
+        pub max_luminance: u16,
+        pub min_luminance: u16,
+        pub max_cll: u16,
+        pub max_fall: u16,
+    }
+
     /// `AVDOVIDmLevel8`: level 2's trims for the display numbered
     /// `target_display_index`, and more.
     #[repr(C)]
@@ -166,8 +191,10 @@ pub mod sys {
         pub source_display_primaries: [[c_int; 2]; 8],
     }
 
-    /// `AVDOVIDmLevel10`, as far as its primaries: the display numbered
-    /// `target_display_index`, its black and peak as 12-bit PQ codes.
+    /// `AVDOVIDmLevel10`: the display numbered `target_display_index`, its
+    /// black and peak as 12-bit PQ codes, and its primaries, numbered as
+    /// level 9's are; for 255, its own, as level 9's own are: white's,
+    /// then red's, green's and blue's x and y, each a rational.
     #[repr(C)]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct DmLevel10 {
@@ -175,6 +202,7 @@ pub mod sys {
         pub target_max_pq: u16,
         pub target_min_pq: u16,
         pub target_primary_index: u8,
+        pub target_display_primaries: [[c_int; 2]; 8],
     }
 
     /// `AVDOVIDmLevel254`: which display management the RPU's metadata is
@@ -444,6 +472,14 @@ unsafe impl Level for sys::DmLevel3 {
     const LEVEL: u8 = 3;
 }
 // SAFETY: as above.
+unsafe impl Level for sys::DmLevel5 {
+    const LEVEL: u8 = 5;
+}
+// SAFETY: as above.
+unsafe impl Level for sys::DmLevel6 {
+    const LEVEL: u8 = 6;
+}
+// SAFETY: as above.
 unsafe impl Level for sys::DmLevel8 {
     const LEVEL: u8 = 8;
 }
@@ -595,6 +631,52 @@ pub fn add_packet_side_data(packet: &mut Packet, kind: u32, bytes: &[u8]) -> boo
             return false;
         }
         ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+    }
+    true
+}
+
+/// Give `frame` side data of `T`'s kind, `value`, in place of any it had.
+/// False without memory.
+pub fn put_frame<T: Framed + Copy>(frame: &mut frame::Video, value: T) -> bool {
+    // SAFETY: the frame is valid while borrowed; FFmpeg makes the side data
+    // as big as a `T`, aligned as its allocations are, and the frame owns
+    // it.
+    unsafe {
+        let frame = frame.as_mut_ptr();
+        ffi::av_frame_remove_side_data(frame, T::KIND);
+        let side = ffi::av_frame_new_side_data(frame, T::KIND, size_of::<T>());
+        if side.is_null() || (*side).data.is_null() {
+            return false;
+        }
+        (*side).data.cast::<T>().write(value);
+    }
+    true
+}
+
+/// Give an encoder, not yet open, side data of `T`'s kind, `value`, for
+/// the frames it's given: FFmpeg's `decoded_side_data`, which some
+/// encoders read as they open, and take where a frame has none. False
+/// without memory.
+pub fn put_encoder<T: Framed + Copy>(
+    encoder: &mut ffmpeg_next::encoder::video::Video,
+    value: T,
+) -> bool {
+    // SAFETY: the context is valid while borrowed, and its side data is
+    // FFmpeg's array, which it frees with the context; what FFmpeg makes
+    // is as big as a `T`, aligned as its allocations are.
+    unsafe {
+        let context = encoder.as_mut_ptr();
+        let side = ffi::av_frame_side_data_new(
+            &raw mut (*context).decoded_side_data,
+            &raw mut (*context).nb_decoded_side_data,
+            T::KIND,
+            size_of::<T>(),
+            ffi::AV_FRAME_SIDE_DATA_FLAG_REPLACE.cast_unsigned(),
+        );
+        if side.is_null() || (*side).data.is_null() {
+            return false;
+        }
+        (*side).data.cast::<T>().write(value);
     }
     true
 }

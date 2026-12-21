@@ -77,7 +77,41 @@ fn a_screens_gamut_is_numbered_as_its_primaries_are() {
     for primaries in [Primaries::DisplayP3, Primaries::Bt709, Primaries::Bt2020] {
         let gamut = Gamut::of_screen(primaries);
         assert_eq!(gamut, numbered(primaries.index()));
+        assert_eq!(gamut.screen_primaries(), Some(primaries));
     }
+}
+
+#[test]
+fn primaries_of_their_own_are_a_screens_within_a_code_of_each_x_and_y() {
+    let own = |codes| Gamut::of_level9(255, codes).expect("a gamut");
+    for primaries in [Primaries::DisplayP3, Primaries::Bt709, Primaries::Bt2020] {
+        let codes = Gamut::of_screen(primaries)
+            .chromaticities()
+            .map(|xy| xy.map(primaries_code));
+        assert_eq!(own(codes).screen_primaries(), Some(primaries));
+        // Each x and y a code off, as rounding another denominator to 32767
+        // makes them.
+        for (at, by) in (0..6).flat_map(|at| [(at, 1), (at, -1)]) {
+            let mut near = codes;
+            near[at / 2][at % 2] += by;
+            assert_eq!(own(near).screen_primaries(), Some(primaries), "{at} {by}");
+        }
+        // Two codes off: another display's.
+        let mut off = codes;
+        off[1][0] += 2;
+        assert_eq!(own(off).screen_primaries(), None);
+    }
+}
+
+#[test]
+fn primaries_dolbys_tools_number_past_2_are_no_screens() {
+    for index in 3..=8 {
+        assert_eq!(numbered(index).screen_primaries(), None, "{index}");
+    }
+    // Sony's S-Gamut, as primaries of its own.
+    let s_gamut = NUMBERED[7].map(|xy| xy.map(primaries_code));
+    let own = Gamut::of_level9(255, s_gamut).expect("a gamut");
+    assert_eq!(own.screen_primaries(), None);
 }
 
 #[test]

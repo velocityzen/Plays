@@ -11,13 +11,14 @@
 //! and hue, in ICtCp (US 11,803,948). The curve takes the shot's darkest to
 //! the black of the displays the trims were made for (ST 2094-10's Annex
 //! B), as level 10 says it; and of trims for displays of one peak, the
-//! screen's primaries pick one. Level 9's primaries of the display it was
-//! mastered on squeeze its colors into the screen's gamut (`gamut`). A
-//! level 1 out of order, or whose brightest is
-//! under the least Dolby's tools give it, makes no curve: the frame is
-//! fitted as one without. A screen's SDR white is the 100 nits Dolby's
-//! trims are graded for. vendor/gpui fits it under the headroom it draws
-//! with, for the shaders' prelude to follow (`ShotFit::params`).
+//! screen's primaries pick one, as level 10 numbers them or gives them as
+//! its own. Level 9's primaries of the display it was mastered on squeeze
+//! its colors into the screen's gamut (`gamut`). A level 1 out of order, or
+//! whose brightest is under the least Dolby's tools give it, makes no
+//! curve: the frame is fitted as one without. A screen's SDR white is the
+//! 100 nits Dolby's trims are graded for. vendor/gpui fits it under the
+//! headroom it draws with, for the shaders' prelude to follow
+//! (`ShotFit::params`).
 
 #[cfg(feature = "frames")]
 use ffmpeg_next::frame;
@@ -373,8 +374,7 @@ impl ShotCurve {
             Some(Trim {
                 target,
                 black: display.map_or(DEFAULT_BLACK, |display| display.target_min_pq),
-                primaries: display
-                    .and_then(|display| Primaries::of_index(display.target_primary_index)),
+                primaries: display.and_then(display_primaries),
                 codes: [
                     trim.trim_slope,
                     trim.trim_offset,
@@ -551,6 +551,7 @@ impl ShotCurve {
                 target_max_pq: trim.target,
                 target_min_pq: trim.black,
                 target_primary_index: trim.primaries.map_or(CUSTOM_PRIMARIES, Primaries::index),
+                target_display_primaries: [[0; 2]; 8],
             }));
         }
         if self.version == CmVersion::V4_0 {
@@ -567,10 +568,30 @@ impl ShotCurve {
 /// none where it isn't one Dolby's tools number, or its own primaries make
 /// none.
 #[cfg(feature = "frames")]
-fn mastering_gamut(level9: &sys::DmLevel9) -> Option<Gamut> {
-    // White's x and y, then red's, green's and blue's, as rationals.
-    let rationals = level9.source_display_primaries;
-    let [_, red, green, blue] = [0, 1, 2, 3].map(|i| [rationals[2 * i], rationals[2 * i + 1]]);
+pub(crate) fn mastering_gamut(level9: &sys::DmLevel9) -> Option<Gamut> {
+    let [_, red, green, blue] = primaries_codes(level9.source_display_primaries);
+    Gamut::of_level9(level9.source_primary_index, [red, green, blue])
+}
+
+/// The primaries of the display a level 10 describes, if they're a
+/// screen's: as it numbers them, or as its own are, with D65's white,
+/// within a code of each x and y.
+#[cfg(feature = "frames")]
+fn display_primaries(level10: &sys::DmLevel10) -> Option<Primaries> {
+    let [white, red, green, blue] = primaries_codes(level10.target_display_primaries);
+    let gamut = Gamut::of_level9(level10.target_primary_index, [red, green, blue])?;
+    let d65 = D65.map(primaries_code);
+    let white_d65 = (white.iter().zip(d65)).all(|(&code, d65)| code.abs_diff(d65) <= 1);
+    gamut
+        .screen_primaries()
+        .filter(|_| gamut.own().is_none() || white_d65)
+}
+
+/// Level 9's or 10's primaries of their own, white's, then red's, green's
+/// and blue's x and y, each a rational, as the codes nearest: 0 for a
+/// denominator of 0, as FFmpeg leaves a block too short to have them.
+#[cfg(feature = "frames")]
+fn primaries_codes(rationals: [[i32; 2]; 8]) -> [[i16; 2]; 4] {
     let code = |[numerator, denominator]: [i32; 2]| {
         if denominator == 0 {
             0
@@ -578,10 +599,7 @@ fn mastering_gamut(level9: &sys::DmLevel9) -> Option<Gamut> {
             primaries_code(f64::from(numerator) / f64::from(denominator))
         }
     };
-    Gamut::of_level9(
-        level9.source_primary_index,
-        [red, green, blue].map(|xy| xy.map(code)),
-    )
+    [0, 1, 2, 3].map(|i| [code(rationals[2 * i]), code(rationals[2 * i + 1])])
 }
 
 /// Level 8's mid-contrast code, 2048 where its block is too short to have
@@ -1178,7 +1196,7 @@ pub(crate) fn saturated(rgb: [f32; 3], chroma: f32, saturation: f32, peak: f32) 
     })
 }
 
-/// An extension block of an RPU. Only tests make level 2.
+/// An extension block of an RPU. Only tests make levels 2, 5 and 6.
 #[cfg(feature = "frames")]
 #[derive(Clone, Copy, Debug)]
 pub enum Block {
@@ -1186,6 +1204,10 @@ pub enum Block {
     #[cfg(any(test, feature = "testing"))]
     L2(sys::DmLevel2),
     L3(sys::DmLevel3),
+    #[cfg(any(test, feature = "testing"))]
+    L5(sys::DmLevel5),
+    #[cfg(any(test, feature = "testing"))]
+    L6(sys::DmLevel6),
     L8(sys::DmLevel8),
     L9(sys::DmLevel9),
     L10(sys::DmLevel10),
@@ -1230,6 +1252,10 @@ pub(crate) fn attach_rpu(
                 #[cfg(any(test, feature = "testing"))]
                 Block::L2(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L3(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                #[cfg(any(test, feature = "testing"))]
+                Block::L5(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                #[cfg(any(test, feature = "testing"))]
+                Block::L6(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L8(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L9(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L10(value) => put(bytes, at(index), &sys::DmData::new(value)),

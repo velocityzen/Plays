@@ -157,7 +157,8 @@ in code. If a sample is missing, the tests skip it.
   HLG
 - Dolby Vision in IPT (profiles 5, 10.0 and 20). Plays never sends it
   repackaged without its signaling. Plays reshapes it by its RPU into
-  HDR10, or fits it to SDR
+  HDR10, or fits it to SDR. As HDR10, it carries the mastering display and
+  MaxCLL of its levels 6 and 9, in code
 - Dolby Vision 7 with a full enhancement layer, in one track or in two:
   both layers composed, as the player composes them, then sent as HDR10
   or fitted to SDR. A minimal enhancement layer adds nothing, so the base

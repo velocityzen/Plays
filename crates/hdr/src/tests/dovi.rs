@@ -2,7 +2,7 @@ use ffmpeg_next::util::format::Pixel;
 
 use super::*;
 use crate::REFERENCE_WHITE_NITS;
-use crate::testing::{NEUTRAL, attach_rpu, profile5, reshaping};
+use crate::testing::{Block, NEUTRAL, attach_rpu, attach_rpu_blocks, profile5, reshaping};
 
 /// A frame with `profile5`'s RPU, mastered on a display whose peak is
 /// `source_max_pq`.
@@ -143,6 +143,119 @@ fn a_shots_level_1_lowers_the_peak_to_its_own() {
     // A shot of no light says nothing, nor its master unsaid.
     assert_eq!(peak(3696, 0), mastered(3696));
     assert_eq!(peak(0, 3079), mastered(3079));
+}
+
+/// A frame with `profile5`'s RPU, of these extension blocks.
+fn blocks_frame(blocks: &[Block]) -> frame::Video {
+    let (header, mapping, color) = profile5();
+    let mut frame = frame::Video::new(Pixel::P010LE, 4, 2);
+    attach_rpu_blocks(&mut frame, &header, &mapping, &color, blocks);
+    frame
+}
+
+/// Level 6's HDR10 values: the mastering display's peak in nits and black
+/// in 0.0001 nits, MaxCLL and MaxFALL.
+fn level6(max_luminance: u16, min_luminance: u16, max_cll: u16, max_fall: u16) -> Block {
+    Block::L6(sys::DmLevel6 {
+        max_luminance,
+        min_luminance,
+        max_cll,
+        max_fall,
+    })
+}
+
+/// Level 9's primaries numbered `index`.
+fn level9(index: u8) -> Block {
+    Block::L9(sys::DmLevel9 {
+        source_primary_index: index,
+        source_display_primaries: [[0; 2]; 8],
+    })
+}
+
+#[test]
+fn without_a_level_1_level_6s_maxcll_lowers_the_peak() {
+    let peak = |blocks: &[Block]| Reshaping::of(&blocks_frame(blocks)).unwrap().peak_nits();
+    // Mastered at about 1,000 nits.
+    let (_, _, color) = profile5();
+    let mastered = mastered_peak(&color);
+    assert_eq!(peak(&[level6(1000, 50, 600, 200)]), Some(600.0));
+    assert_eq!(peak(&[level6(1000, 50, 4000, 400)]), mastered);
+    // Unknown, or under SDR white.
+    assert_eq!(peak(&[level6(1000, 50, 0, 0)]), mastered);
+    assert_eq!(peak(&[level6(1000, 50, 50, 0)]), mastered);
+    assert_eq!(peak(&[]), mastered);
+    // A shot's level 1 says its own.
+    let shot = Block::L1(sys::DmLevel1 {
+        min_pq: 0,
+        max_pq: 2800,
+        avg_pq: 1400,
+    });
+    assert_eq!(peak(&[shot, level6(1000, 50, 300, 0)]), peak(&[shot]));
+    assert!(peak(&[shot]).unwrap() > 300.0);
+}
+
+/// HDR10's chromaticity of `value`, in 50000ths.
+fn chromaticity(value: i32) -> ffi::AVRational {
+    ffi::AVRational {
+        num: value,
+        den: 50000,
+    }
+}
+
+#[test]
+fn sent_as_hdr10_a_frame_has_level_6s_values_and_level_9s_primaries() {
+    let frame = blocks_frame(&[level6(4000, 50, 1500, 400), level9(2)]);
+    let (display, light) = hdr10_values(&ffmpeg_safe::rpu(&frame).unwrap());
+    let bt2020 = [[35400, 14600], [8500, 39850], [6550, 2300]];
+    assert_eq!(
+        display.display_primaries,
+        bt2020.map(|xy| xy.map(chromaticity))
+    );
+    assert_eq!(display.white_point, [15635, 16450].map(chromaticity));
+    assert_eq!(
+        [display.max_luminance, display.min_luminance],
+        [
+            ffi::AVRational { num: 4000, den: 1 },
+            ffi::AVRational {
+                num: 50,
+                den: 10000
+            }
+        ]
+    );
+    assert_eq!((display.has_primaries, display.has_luminance), (1, 1));
+    let light = light.expect("level 6's");
+    assert_eq!((light.max_cll, light.max_fall), (1500, 400));
+    // DCI-P3's white is DCI's.
+    let frame = blocks_frame(&[level9(5)]);
+    let (display, _) = hdr10_values(&ffmpeg_safe::rpu(&frame).unwrap());
+    assert_eq!(display.white_point, [15700, 17550].map(chromaticity));
+}
+
+#[test]
+fn without_levels_6_and_9_hdr10s_values_are_p3s_and_the_rpus_own() {
+    let p3 = [[34000, 16000], [13250, 34500], [7500, 3000]].map(|xy| xy.map(chromaticity));
+    // The RPU's mastering display: 0.005 and about 1,000 nits.
+    let (_, _, color) = profile5();
+    let nits = |pq: u16| ffi::AVRational {
+        num: (crate::pq_to_nits(f32::from(pq) / 4095.0) * 10000.0).round() as i32,
+        den: 10000,
+    };
+    let own = [nits(color.source_max_pq), nits(color.source_min_pq)];
+    // None, level 9 of no number Dolby's tools give, and level 6 of
+    // unknown luminance, whose MaxCLL and MaxFALL are unknown as it says.
+    for (block, said) in [
+        (None, None),
+        (Some(level9(9)), None),
+        (Some(level6(0, 0, 0, 0)), Some((0, 0))),
+    ] {
+        let frame = blocks_frame(block.as_slice());
+        let (display, light) = hdr10_values(&ffmpeg_safe::rpu(&frame).unwrap());
+        assert_eq!(display.display_primaries, p3, "{block:?}");
+        assert_eq!(display.white_point, [15635, 16450].map(chromaticity));
+        assert_eq!([display.max_luminance, display.min_luminance], own);
+        let light = light.map(|light| (light.max_cll, light.max_fall));
+        assert_eq!(light, said, "{block:?}");
+    }
 }
 
 #[test]

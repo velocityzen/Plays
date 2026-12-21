@@ -119,6 +119,7 @@ fn a_frames_rpu_gives_its_shot_its_offsets_and_its_trims_level_2s_first() {
                 target_max_pq: 2547,
                 target_min_pq: 20,
                 target_primary_index: 1,
+                target_display_primaries: [[0; 2]; 8],
             }),
             // A display none says the peak of.
             level8(200, [3000, 2048, 2048, 2048, 2048]),
@@ -130,6 +131,7 @@ fn a_frames_rpu_gives_its_shot_its_offsets_and_its_trims_level_2s_first() {
                 target_max_pq: 2851,
                 target_min_pq: 0,
                 target_primary_index: 0,
+                target_display_primaries: [[0; 2]; 8],
             }),
             // A preset's: 1,000 nits, its black and primaries unsaid, a
             // level 10 of its number though there is one.
@@ -139,6 +141,7 @@ fn a_frames_rpu_gives_its_shot_its_offsets_and_its_trims_level_2s_first() {
                 target_max_pq: 2000,
                 target_min_pq: 40,
                 target_primary_index: 2,
+                target_display_primaries: [[0; 2]; 8],
             }),
         ],
     );
@@ -516,6 +519,7 @@ fn a_level_10s_primaries_of_no_known_number_are_unsaid_and_its_black_read() {
             target_max_pq: 2547,
             target_min_pq: 30,
             target_primary_index: primaries,
+            target_display_primaries: [[0; 2]; 8],
         })
     };
     let frame = rpu_frame(
@@ -582,6 +586,96 @@ fn a_level_9_gives_the_gamut_of_the_display_it_was_mastered_on() {
     );
     assert!(GamutSqueeze::of(p3, Primaries::Bt709).is_some());
     assert!(GamutSqueeze::of(p3, Primaries::DisplayP3).is_none());
+}
+
+/// A frame of a shot's level 1 and, for each of `displays`, a level 8
+/// trim of no change but its slope and a level 10 of the display it
+/// was made for: 1,000 nits, of these primaries, number and rationals
+/// (white's, then red's, green's and blue's x and y).
+fn level10_frame(displays: &[(u8, [[i32; 2]; 8])]) -> frame::Video {
+    let mut blocks = vec![Block::L1(sys::DmLevel1 {
+        min_pq: 12,
+        max_pq: 3026,
+        avg_pq: 1716,
+    })];
+    for (at, &(target_primary_index, target_display_primaries)) in displays.iter().enumerate() {
+        let index = 255 - at as u8;
+        let slope = 2100 + 100 * at as u16;
+        blocks.push(level8(index, [slope, 2048, 2048, 2048, 2048]));
+        blocks.push(Block::L10(sys::DmLevel10 {
+            target_display_index: index,
+            target_max_pq: 2081,
+            target_min_pq: 62,
+            target_primary_index,
+            target_display_primaries,
+        }));
+    }
+    rpu_frame(TransferCharacteristic::SMPTE2084, &blocks)
+}
+
+/// `white` and `primaries`, red's, green's and blue's x and y, as level
+/// 10's rationals over `denominator`.
+fn rationals(white: [f64; 2], primaries: [[f64; 2]; 3], denominator: i32) -> [[i32; 2]; 8] {
+    let mut read = [[0; 2]; 8];
+    let values = std::iter::once(white).chain(primaries).flatten();
+    for (rational, value) in read.iter_mut().zip(values) {
+        *rational = [(value * f64::from(denominator)).round() as i32, denominator];
+    }
+    read
+}
+
+const P3: [[f64; 2]; 3] = [[0.68, 0.32], [0.265, 0.69], [0.15, 0.06]];
+const BT2020: [[f64; 2]; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
+
+#[test]
+fn a_level_10s_own_primaries_of_a_screens_gamut_pick_its_trim() {
+    // BT.2020's, over FFmpeg's 32767, then P3's, over 50000.
+    let frame = level10_frame(&[
+        (255, rationals(D65, BT2020, 32767)),
+        (255, rationals(D65, P3, 50000)),
+    ]);
+    let curve = ShotCurve::of(&frame).expect("a shot's curve");
+    let read: Vec<_> = curve.trims().iter().map(|trim| trim.primaries).collect();
+    assert_eq!(read, [Some(Primaries::Bt2020), Some(Primaries::DisplayP3)]);
+    let slope = |screen| curve.trims_for(screen)[0].codes[0];
+    assert_eq!(slope(Primaries::DisplayP3), 2200);
+    assert_eq!(slope(Primaries::Bt2020), 2100);
+    // None for BT.709's: the first.
+    assert_eq!(slope(Primaries::Bt709), 2100);
+    // Put on a frame, numbered.
+    let mut put = frame_of(TransferCharacteristic::SMPTE2084);
+    assert!(curve.attach(&mut put));
+    assert_eq!(ShotCurve::of(&put).expect("a curve").trims(), curve.trims());
+}
+
+#[test]
+fn a_level_10s_own_primaries_of_no_screen_or_white_are_unsaid() {
+    // DCI's white: DCI-P3's primaries, a projector's.
+    let dci = rationals([0.314, 0.351], P3, 32767);
+    // Off P3's by more than rounding.
+    let near_p3 = rationals(D65, [[0.68, 0.32], [0.265, 0.69], [0.15, 0.062]], 32767);
+    // None: a block too short to have them.
+    let none = [[0; 2]; 8];
+    // A denominator of 0.
+    let nothing = [[1, 0]; 8];
+    // Numbered, coordinates of their own aside.
+    let numbered = rationals(D65, BT2020, 32767);
+    let read = [
+        (255, dci),
+        (255, near_p3),
+        (255, none),
+        (255, nothing),
+        (0, numbered),
+        (5, numbered),
+    ]
+    .map(|display| {
+        let curve = ShotCurve::of(&level10_frame(&[display])).expect("a shot's curve");
+        curve.trims()[0].primaries
+    });
+    assert_eq!(
+        read,
+        [None, None, None, None, Some(Primaries::DisplayP3), None]
+    );
 }
 
 #[test]

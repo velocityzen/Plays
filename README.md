@@ -287,6 +287,9 @@ supports, see [docs/airplay.md](docs/airplay.md).
   limit.
 - On Linux, a window sent to a TV keeps its sound.
 - Casting re-encodes video only with a hardware encoder.
+- A cast that Plays re-encodes as HDR10 carries a mastering display and
+  MaxCLL only from Dolby Vision, and only on Linux. On macOS, FFmpeg's
+  VideoToolbox encoder writes none.
 - When Plays casts SubRip, SAMI and CEA-608 subtitles as text, they lose
   their exact positions. They keep only the third of the picture and the
   side that they are on.

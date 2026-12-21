@@ -16,7 +16,14 @@ use ffmpeg_safe::sys::{self, MAX_PIECES};
 
 use crate::tables::unit;
 use crate::tone::lower;
-use crate::{plausible_peak, pq_to_nits, scene_peak};
+use crate::{Gamut, Primaries, plausible_peak, pq_to_nits, scene_peak};
+
+/// What HDR10's chromaticities are in parts of, as its SEI has them.
+const CHROMATICITY_DENOMINATOR: f64 = 50000.0;
+
+/// What HDR10's mastering luminances are in parts of, as level 6's black
+/// and HDR10's SEI have them.
+const LUMINANCE_DENOMINATOR: i32 = 10000;
 
 /// From BT.2020's Hunt-Pointer-Estevez LMS, without crosstalk, to BT.2020
 /// RGB. The RPU's own linear matrix comes first (libplacebo's values).
@@ -461,12 +468,64 @@ pub fn mastered_peak(color: &sys::ColorMetadata) -> Option<f32> {
 
 /// The brightest a Dolby Vision video gets in `rpu`'s shot, in nits, if
 /// it says: the peak of the display it was mastered on, or the shot's
-/// brightest (its level 1), whichever is lower.
+/// brightest (its level 1), whichever is lower. Without a level 1, the
+/// whole video's brightest (level 6's MaxCLL) stands for the shot's.
 pub fn rpu_peak(rpu: &Rpu) -> Option<f32> {
     let shot = rpu
         .level1
-        .and_then(|level1| scene_peak(pq_to_nits(f32::from(level1.max_pq) / 4095.0)));
+        .and_then(|level1| scene_peak(pq_to_nits(f32::from(level1.max_pq) / 4095.0)))
+        .or_else(|| {
+            rpu.block::<sys::DmLevel6>()
+                .and_then(|level6| plausible_peak(f32::from(level6.max_cll)))
+        });
     lower(mastered_peak(rpu.color), shot)
+}
+
+/// HDR10's static values for a Dolby Vision frame sent as HDR10, as its
+/// `rpu` says: the display it was mastered on, and, where level 6 gives
+/// them, MaxCLL and MaxFALL. The display's primaries are level 9's, else
+/// P3's with D65's white, as Dolby's mastering displays have; its peak and
+/// black are level 6's, else the RPU's own.
+pub fn hdr10_values(rpu: &Rpu) -> (sys::MasteringDisplay, Option<sys::ContentLightLevel>) {
+    let level6 = rpu.block::<sys::DmLevel6>();
+    let gamut = rpu
+        .block::<sys::DmLevel9>()
+        .and_then(crate::shot::mastering_gamut)
+        .unwrap_or_else(|| Gamut::of_screen(Primaries::DisplayP3));
+    let chromaticity = |value: f64| ffi::AVRational {
+        num: (value * CHROMATICITY_DENOMINATOR).round() as i32,
+        den: CHROMATICITY_DENOMINATOR as i32,
+    };
+    let nits = |pq: u16| ffi::AVRational {
+        num: (pq_to_nits(f32::from(pq) / 4095.0) * LUMINANCE_DENOMINATOR as f32).round() as i32,
+        den: LUMINANCE_DENOMINATOR,
+    };
+    let (max_luminance, min_luminance) = match level6 {
+        Some(level6) if level6.max_luminance > 0 => (
+            ffi::AVRational {
+                num: i32::from(level6.max_luminance),
+                den: 1,
+            },
+            ffi::AVRational {
+                num: i32::from(level6.min_luminance),
+                den: LUMINANCE_DENOMINATOR,
+            },
+        ),
+        _ => (nits(rpu.color.source_max_pq), nits(rpu.color.source_min_pq)),
+    };
+    let display = sys::MasteringDisplay {
+        display_primaries: gamut.chromaticities().map(|xy| xy.map(chromaticity)),
+        white_point: gamut.white().map(chromaticity),
+        min_luminance,
+        max_luminance,
+        has_primaries: 1,
+        has_luminance: 1,
+    };
+    let light = level6.map(|level6| sys::ContentLightLevel {
+        max_cll: level6.max_cll.into(),
+        max_fall: level6.max_fall.into(),
+    });
+    (display, light)
 }
 
 /// The reshaping and matrices for the shaders' `dovi_light`, which gets

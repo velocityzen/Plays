@@ -324,7 +324,7 @@ pub(crate) fn rpu_frame(codes: [u16; 3]) -> frame::Video {
 }
 
 /// As `rpu_frame`, its RPU with these extension blocks.
-fn rpu_frame_with(codes: [u16; 3], blocks: &[Block]) -> frame::Video {
+pub(crate) fn rpu_frame_with(codes: [u16; 3], blocks: &[Block]) -> frame::Video {
     let (header, mapping, color) = profile5();
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 64, 32);
     frame.set_color_range(color::Range::JPEG);

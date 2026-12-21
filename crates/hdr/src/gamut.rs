@@ -36,6 +36,12 @@ const CODE_SCALE: f64 = 32767.0;
 /// their own is written with.
 pub const D65: [f64; 2] = [0.3127, 0.3290];
 
+/// DCI's white, x and y: DCI-P3's.
+const DCI_WHITE: [f64; 2] = [0.314, 0.351];
+
+/// ACES's white, x and y.
+const ACES_WHITE: [f64; 2] = [0.32168, 0.33767];
+
 /// The primaries Dolby's tools number 0 to 8 (dovi_tool's predefined
 /// primaries): red's, green's and blue's x and y. Their whites don't
 /// change which colors their gamut has.
@@ -133,8 +139,35 @@ impl Gamut {
         (self.index == OWN_PRIMARIES).then_some(self.own)
     }
 
+    /// The primaries of a screen these are: numbered as they are, or of
+    /// their own within a code of each of their x and y. None for any
+    /// others, DCI-P3's among them.
+    pub fn screen_primaries(&self) -> Option<Primaries> {
+        let Some(own) = self.own() else {
+            return Primaries::of_index(self.index);
+        };
+        [Primaries::Bt709, Primaries::DisplayP3, Primaries::Bt2020]
+            .into_iter()
+            .find(|&screen| {
+                let theirs = Self::of_screen(screen).chromaticities();
+                (own.iter().flatten())
+                    .zip(theirs.iter().flatten())
+                    .all(|(&code, &value)| code.abs_diff(primaries_code(value)) <= 1)
+            })
+    }
+
+    /// White's x and y: D65's but for DCI-P3's (5) and ACES's (6), and
+    /// D65's for primaries of their own, which level 9 is written with.
+    pub fn white(&self) -> [f64; 2] {
+        match self.index {
+            5 => DCI_WHITE,
+            6 => ACES_WHITE,
+            _ => D65,
+        }
+    }
+
     /// Red's, green's and blue's x and y.
-    fn chromaticities(&self) -> [[f64; 2]; 3] {
+    pub fn chromaticities(&self) -> [[f64; 2]; 3] {
         match self.own() {
             Some(own) => own.map(|xy| xy.map(|code| f64::from(code) / CODE_SCALE)),
             None => NUMBERED[usize::from(self.index)],

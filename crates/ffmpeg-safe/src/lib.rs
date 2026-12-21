@@ -34,7 +34,8 @@ pub use resampler::Resampler;
 pub use serving::{Reader, Serve, Served, input_stream_serving};
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Rpu, add_dovi_metadata, add_hdr_plus,
-    add_packet_side_data, coded, frame, has_coded, packet_side_data, rpu, sys,
+    add_packet_side_data, coded, frame, has_coded, packet_side_data, put_encoder, put_frame, rpu,
+    sys,
 };
 pub use stream::{
     Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,

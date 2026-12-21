@@ -105,6 +105,55 @@ fn reshapes_dolby_visions_ipt_into_hdr10_or_sdr() {
     assert!(chroma(&scaled).iter().all(|c| c.abs_diff(neutral) <= 1));
 }
 
+/// Dolby Vision's IPT reshaped into HDR10 has HDR10's values as its RPU
+/// says (`::hdr::hdr10_values`), for the encoders that write them, turned
+/// or fitted too. Fitted to SDR, it has none.
+#[test]
+fn reshaped_into_hdr10_a_frame_has_hdr10s_values() {
+    use ::hdr::testing::{Block, NEUTRAL};
+    use ffmpeg_safe::sys::{ContentLightLevel, DmLevel6, MasteringDisplay};
+
+    use crate::adjust::Adjustments;
+    use crate::hdr::tests::rpu_frame_with;
+    let neutral = (NEUTRAL * 1024.0).round() as u16;
+    let level6 = Block::L6(DmLevel6 {
+        max_luminance: 4000,
+        min_luminance: 50,
+        max_cll: 1500,
+        max_fall: 400,
+    });
+    let white = rpu_frame_with([833, neutral, neutral], &[level6]);
+    let (display, light) = ::hdr::hdr10_values(&ffmpeg_safe::rpu(&white).unwrap());
+    assert_eq!(light.map(|light| light.max_cll), Some(1500));
+    let turned = Adjustments {
+        turns: 1,
+        ..Adjustments::default()
+    };
+
+    let mut hdr10 = video_encoder(true, Some(Colors::HDR10), true);
+    for (adjustments, fitted) in [
+        (None, None),
+        (Some(&turned), None),
+        (None, Some([8, 0, 16, 16])),
+    ] {
+        let made = hdr10.on_cpu(white.clone(), adjustments, fitted).unwrap();
+        let said = ffmpeg_safe::frame::<MasteringDisplay>(&made);
+        assert_eq!(said, Some(&display), "{adjustments:?} {fitted:?}");
+        let said = ffmpeg_safe::frame::<ContentLightLevel>(&made);
+        assert_eq!(said, light.as_ref(), "{adjustments:?} {fitted:?}");
+    }
+    // Without a level 6: its mastering display only.
+    let bare = rpu_frame_with([833, neutral, neutral], &[]);
+    let made = hdr10.on_cpu(bare, None, None).unwrap();
+    assert!(ffmpeg_safe::frame::<MasteringDisplay>(&made).is_some());
+    assert!(ffmpeg_safe::frame::<ContentLightLevel>(&made).is_none());
+
+    let mut sdr = video_encoder(true, None, true);
+    let made = sdr.on_cpu(white, None, None).unwrap();
+    assert!(ffmpeg_safe::frame::<MasteringDisplay>(&made).is_none());
+    assert!(ffmpeg_safe::frame::<ContentLightLevel>(&made).is_none());
+}
+
 /// Every frame reaches the encoder, in order, while subtitles show and
 /// after: a frame held while they're blended into it is sent with the
 /// next, and the last before the end.

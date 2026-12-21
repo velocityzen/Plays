@@ -431,7 +431,9 @@ impl VideoEncoder {
 
     /// `decoded` at the encoder's size and in its format, made on the CPU,
     /// with `adjustments` done and, where it's `fitted`, there, black
-    /// around it; a frame on the GPU copied into memory first.
+    /// around it; a frame on the GPU copied into memory first. Dolby
+    /// Vision's IPT reshaped into HDR10 has HDR10's static values, as its
+    /// RPU says (`hdr10_values`), for the encoders that write them.
     pub fn on_cpu(
         &mut self,
         mut decoded: frame::Video,
@@ -444,10 +446,13 @@ impl VideoEncoder {
                 .map_err(|err| Error::Encode(format!("{err:#}")))?;
             decoded = memory;
         }
+        let hdr10 = (self.reshapes && self.keeps_colors)
+            .then(|| ffmpeg_safe::rpu(&decoded).map(|rpu| ::hdr::hdr10_values(&rpu)))
+            .flatten();
         let size = self.size();
         let [left, top, width, height] = fitted.unwrap_or([0, 0, size.0, size.1]);
         let frame = match adjustments {
-            None if fitted.is_none() => return self.scale(&decoded),
+            None if fitted.is_none() => self.scale(&decoded)?,
             None => self.scale_to(&decoded, width, height)?,
             Some(adjustments) => {
                 adjust::crop(&mut decoded, adjustments);
@@ -456,10 +461,18 @@ impl VideoEncoder {
                 adjust::finish(scaled, adjustments)
             }
         };
-        Ok(match fitted {
+        let mut frame = match fitted {
             Some(_) => adjust::pad(&frame, size, (left, top)),
             None => frame,
-        })
+        };
+        if let Some((display, light)) = hdr10 {
+            let put = ffmpeg_safe::put_frame(&mut frame, display)
+                && light.is_none_or(|light| ffmpeg_safe::put_frame(&mut frame, light));
+            if !put {
+                return Err(Error::Encode("no memory for HDR10's values".into()));
+            }
+        }
+        Ok(frame)
     }
 
     /// A decoded frame at the encoder's size and in its format, NV12 or
