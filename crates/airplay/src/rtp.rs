@@ -4,7 +4,6 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const SAMPLE_RATE: u32 = 44_100;
 /// Frames in each audio packet.
 pub const FRAMES_PER_PACKET: usize = 352;
 pub const CHANNELS: usize = 2;
@@ -31,9 +30,9 @@ pub fn ntp_now() -> u64 {
 /// From 1900 to 1970.
 const NTP_TO_UNIX: Duration = Duration::from_secs(2_208_988_800);
 
-/// NTP time `frames` after `start`.
-pub fn ntp_after(start: u64, frames: u64) -> u64 {
-    start + (frames << 32) / u64::from(SAMPLE_RATE)
+/// NTP time `frames` after `start`, at `rate` frames a second.
+pub fn ntp_after(start: u64, frames: u64, rate: u32) -> u64 {
+    start + (frames << 32) / u64::from(rate)
 }
 
 pub fn audio_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12] {
@@ -44,14 +43,6 @@ pub fn audio_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12
     header[4..8].copy_from_slice(&timestamp.to_be_bytes());
     header[8..12].copy_from_slice(&ssrc.to_be_bytes());
     header
-}
-
-/// Interleaved samples as RTP carries them: 16-bit, big-endian.
-pub fn payload(samples: &[i16]) -> Vec<u8> {
-    samples
-        .iter()
-        .flat_map(|sample| sample.to_be_bytes())
-        .collect()
 }
 
 /// Tells the receiver that the frame at RTP time `now` is sent at NTP time
@@ -147,16 +138,6 @@ pub mod receiver {
     /// A resent packet's original.
     pub fn resent(packet: &[u8]) -> Option<&[u8]> {
         (packet.len() > 4 && packet[1] & !MARKER == RETRANSMIT_REPLY).then(|| &packet[4..])
-    }
-
-    /// Interleaved samples from an RTP payload.
-    pub fn samples(payload: &[u8]) -> Vec<i16> {
-        payload
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| i16::from_be_bytes(*pair))
-            .collect()
     }
 }
 

@@ -65,8 +65,8 @@ fn tone_in(mixer: &Mixer, pts: f64) -> Arc<AudioSource> {
 
 /// ALAC frames as FFmpeg's own decoder takes them back, as a receiver
 /// that isn't the fake's does: AirPlay's parameters in the cookie it's
-/// given, as Shairport Sync gives them.
-fn decoded_by_ffmpeg(frames: &[Vec<u8>]) -> Vec<i16> {
+/// given, as Shairport Sync gives them. From -1 to 1.
+fn decoded_by_ffmpeg(frames: &[Vec<u8>]) -> Vec<f32> {
     use ffmpeg_next::format::{Sample, sample};
     use ffmpeg_next::{Packet, codec, decoder, frame};
     ffmpeg_next::init().unwrap();
@@ -109,12 +109,77 @@ fn decoded_by_ffmpeg(frames: &[Vec<u8>]) -> Vec<i16> {
         }
     }
     samples
+        .into_iter()
+        .map(|sample| f32::from(sample) / 32_768.0)
+        .collect()
 }
 
 /// `speaker`, connected to for sound.
 fn connect(speaker: &FakeReceiver) -> (AudioStream, Receiver<ReceiverEvent>) {
     AudioStream::connect(&speaker.device(), None, &Sender::new("Plays"))
         .expect("connected to the fake")
+}
+
+/// Play through `speaker`, connected on `clock`, telling `told` what
+/// happens to it.
+fn speaking_by(
+    speaker: &FakeReceiver,
+    clock: &network::clock::Clock,
+    told: mpsc::Sender<DeviceEvent>,
+) -> AudioOutput {
+    let (stream, events) = AudioStream::connect_by(
+        &speaker.device(),
+        None,
+        &Sender::new("Plays"),
+        None,
+        clock.clone(),
+    )
+    .expect("connected to the fake");
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
+    output
+        .play_to_speaker(
+            stream,
+            events,
+            "airplay:s".into(),
+            "S".into(),
+            move |event| {
+                let _ = told.send(event);
+            },
+        )
+        .expect("playing through it");
+    // The first packet goes at once, timing the rest from the clock's now.
+    assert!(speaker.wait_for(|state| state.packets.contains_key(&66_150)));
+    output
+}
+
+/// Let go of `output`, playing on `clock`: stepped on past every packet
+/// it waits on, its thread sees it's to stop.
+fn let_go(output: AudioOutput, clock: &network::clock::Clock) {
+    clock.step(Duration::from_secs(3600));
+    drop(output);
+}
+
+/// Step `clock` on from where it is by `by`, a tenth of a second at a
+/// time, `speaker` given each packet due by then before the next: a few
+/// at once, which no socket drops.
+fn speak_for(
+    speaker: &FakeReceiver,
+    clock: &network::clock::Clock,
+    played: &mut Duration,
+    by: Duration,
+) {
+    let end = *played + by;
+    while *played < end {
+        let step = Duration::from_millis(100).min(end - *played);
+        clock.step(step);
+        *played += step;
+        let last = (played.as_secs_f64() * 44_100.0 / 352.0) as u32;
+        let time = 66_150 + last * 352;
+        assert!(
+            speaker.wait_for(|state| state.packets.contains_key(&time)),
+            "at {played:?}"
+        );
+    }
 }
 
 #[test]
@@ -141,9 +206,8 @@ fn a_speaker_plays_the_mix_and_what_it_says_it_adds_holds_the_clock_back() {
         "the clock is at {heard}, not 2.5 s behind what's sent"
     );
     let samples = speaker.state().samples();
-    let level = i16::from_sample(0.25f32);
     assert!(
-        samples[..4000].iter().all(|&sample| sample == level),
+        samples[..4000].iter().all(|&sample| sample == 0.25),
         "the mix, as it is: {:?}",
         &samples[..8]
     );
@@ -169,7 +233,7 @@ fn a_speaker_plays_the_mix_and_what_it_says_it_adds_holds_the_clock_back() {
 fn a_speaker_gets_the_mix_in_alac_that_ffmpeg_decodes() {
     let speaker = FakeReceiver::start(Kind::OldSpeaker);
     let (stream, events) = connect(&speaker);
-    assert_eq!(stream.codec(), airplay::Codec::Alac);
+    assert_eq!(stream.format(), airplay::Format::ALAC);
     let mixer = Mixer::new(48_000, 1.0);
     tone_in(&mixer, 10.0);
     let mut output = AudioOutput::with_mixer(mixer.clone());
@@ -187,7 +251,7 @@ fn a_speaker_gets_the_mix_in_alac_that_ffmpeg_decodes() {
         .collect();
     let mixed = state.samples();
     assert!(
-        mixed.iter().any(|&sample| sample > 8000),
+        mixed.iter().any(|&sample| sample > 0.25),
         "the tone, loud: {:?}",
         &mixed[mixed.len() - 8..]
     );
@@ -198,6 +262,83 @@ fn a_speaker_gets_the_mix_in_alac_that_ffmpeg_decodes() {
         frames.len()
     );
     assert_eq!(decoded_by_ffmpeg(&frames), mixed);
+}
+
+/// A speaker that lists PCM, 24-bit stereo at 48 kHz, gets the mix in it:
+/// the mixer at 48 kHz, finer than 16 bits.
+#[test]
+fn a_speaker_that_lists_48_khz_24_bit_gets_the_mix_in_it() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    speaker.state().list_formats(
+        airplay::Format::ALL[0].audio_format() | airplay::Format::ALAC.audio_format(),
+    );
+    let (stream, events) = connect(&speaker);
+    assert_eq!(stream.format(), airplay::Format::ALL[0]);
+    let mixer = Mixer::new(44_100, 1.0);
+    tone_in(&mixer, 10.0);
+    let mut output = AudioOutput::with_mixer(mixer.clone());
+    let playing = output
+        .play_to_speaker(stream, events, "airplay:s".into(), "S".into(), |_| {})
+        .expect("playing through it")
+        .clone();
+    assert_eq!((playing.rate, playing.channels), (48_000, 2));
+    assert!(speaker.wait_for(|state| state.packets.len() >= 40));
+    drop(output);
+
+    let state = speaker.state();
+    assert!(
+        state
+            .packets
+            .values()
+            .all(|packet| packet.frame.len() == 352 * 2 * 3)
+    );
+    let mixed = state.samples();
+    assert!(mixed.iter().any(|&sample| sample > 0.25), "the tone, loud");
+    assert!(
+        mixed
+            .iter()
+            .any(|&sample| (sample * 32_768.0).fract() != 0.0),
+        "finer than 16 bits"
+    );
+}
+
+/// A speaker that plays ten seconds without an error is said to have
+/// settled, once; not before.
+#[test]
+fn a_speaker_settles_once_after_ten_seconds_of_sound() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    let clock = network::clock::Clock::stepped(Instant::now());
+    let (told, heard) = mpsc::channel();
+    let output = speaking_by(&speaker, &clock, told);
+    let mut played = Duration::ZERO;
+    speak_for(&speaker, &clock, &mut played, Duration::from_millis(9_900));
+    assert_eq!(heard.try_recv(), Err(mpsc::TryRecvError::Empty), "not yet");
+    speak_for(&speaker, &clock, &mut played, Duration::from_millis(200));
+    assert_eq!(heard.recv(), Ok(DeviceEvent::Settled));
+    speak_for(&speaker, &clock, &mut played, Duration::from_secs(1));
+    let_go(output, &clock);
+    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [], "once");
+}
+
+/// One lost before then is lost, and never settles.
+#[test]
+fn a_speaker_lost_before_ten_seconds_never_settles() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    let clock = network::clock::Clock::stepped(Instant::now());
+    let (told, heard) = mpsc::channel();
+    let output = speaking_by(&speaker, &clock, told);
+    let mut played = Duration::ZERO;
+    speak_for(&speaker, &clock, &mut played, Duration::from_secs(5));
+    speaker.end_session();
+    // It sees so as the next packet's due.
+    clock.step(Duration::from_millis(100));
+    assert_eq!(heard.recv(), Ok(DeviceEvent::Lost));
+    let_go(output, &clock);
+    assert_eq!(
+        heard.try_iter().collect::<Vec<_>>(),
+        [],
+        "lost, not settled"
+    );
 }
 
 #[test]

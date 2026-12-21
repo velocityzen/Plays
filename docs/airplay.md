@@ -92,14 +92,20 @@ asks for the password again.
 ### Formats
 
 AirPlay 1 names a format by `cn`. AirPlay 2 names it by a bit of
-`audioFormat` and by `ct`. Plays sends ALAC to a speaker that lists it,
-and PCM to one that lists only PCM or lists no formats. Plays sends no
-sound to a speaker that lists neither.
+`audioFormat` and by `ct`. An AirPlay 2 speaker lists its formats in
+`GET /info`. Plays tries the best format that a speaker lists first:
+PCM at 48 kHz and 24-bit, then lower rates and sizes, ALAC before PCM at
+44.1 kHz and 16-bit, and mono last. If the speaker refuses the format, or
+lists no formats, Plays tries the next one. A speaker that plays a format
+for 10 seconds without an error starts in that format next time. A
+speaker lost before then starts one format lower. Plays keeps these
+formats in `airplay-sound.json`, beside `airplay.json`. Plays sends no
+sound to a speaker that lists no format that Plays sends.
 
 | Feature                                        | How                                   | 1   | 2 legacy | 2 modern | Plays |
 | ---------------------------------------------- | ------------------------------------- | --- | -------- | -------- | ----- |
 | PCM, 16-bit stereo, 44.1 kHz                   | `cn` 0. Bit 11, `ct` 1                | ✓   | ✓        | ✓        | ✅     |
-| PCM, 8 to 48 kHz, 16 or 24-bit, mono or stereo | Bits 2 to 17                          |     | ✓        | ✓        | ⬜     |
+| PCM, 8 to 48 kHz, 16 or 24-bit, mono or stereo | Bits 2 to 17                          |     | ✓        | ✓        | ✅     |
 | ALAC, 16-bit stereo, 44.1 kHz                  | `cn` 1. Bit 18, `ct` 2                | ✓   | ✓        | ✓        | ✅     |
 | ALAC, 48 kHz or 24-bit                         | Bits 19 to 21                         |     |          | ✓        | ⬜     |
 | AAC-LC, stereo, 44.1 or 48 kHz                 | `cn` 2. Bits 22, 23, `ct` 4           | ✓   |          | ✓        | ⬜     |

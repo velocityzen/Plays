@@ -4,7 +4,8 @@ use super::*;
 fn ntp_counts_from_1900_in_fixed_point() {
     let half = UNIX_EPOCH + Duration::from_millis(500);
     assert_eq!(ntp(half), (2_208_988_800u64 << 32) | (1 << 31));
-    assert_eq!(ntp_after(0, u64::from(SAMPLE_RATE)), 1 << 32);
+    assert_eq!(ntp_after(0, 44_100, 44_100), 1 << 32);
+    assert_eq!(ntp_after(0, 24_000, 48_000), 1 << 31);
 }
 
 #[test]
@@ -36,7 +37,7 @@ fn a_sync_packet_says_where_playing_is_behind_sending() {
 fn a_resent_packet_is_the_original_wrapped() {
     let header = audio_header(false, 513, 9, 1);
     let mut packet = header.to_vec();
-    packet.extend(payload(&[1, -2]));
+    packet.extend([0, 1, 0xff, 0xfe]);
     assert_eq!(
         resend_request(&receiver::resend_request(513, 2)),
         Some((513, 2))
@@ -44,5 +45,4 @@ fn a_resent_packet_is_the_original_wrapped() {
     let reply = resend(&packet);
     assert_eq!(receiver::resent(&reply), Some(packet.as_slice()));
     assert_eq!(receiver::audio(&packet), Some((513, 9)));
-    assert_eq!(receiver::samples(&packet[12..]), [1, -2]);
 }

@@ -19,7 +19,7 @@ use network::mdns::{self, Announced, Service};
 use plist::{Dictionary, Value};
 
 use crate::channel::{Keys, Sealed};
-use crate::codec::Codec;
+use crate::codec::Format;
 use crate::connection::Link;
 use crate::crypto;
 use crate::digest;
@@ -212,10 +212,11 @@ impl Received {
 #[derive(Clone, Debug)]
 pub struct Packet {
     pub seq: u16,
-    /// Its sound as it was coded, decrypted, and decoded.
-    pub codec: Codec,
+    /// Its sound's format; the sound as it was coded, decrypted; and
+    /// decoded, interleaved, from -1 to 1.
+    pub format: Format,
     pub frame: Vec<u8>,
-    pub samples: Vec<i16>,
+    pub samples: Vec<f32>,
     /// When it came, on the receiver's clock.
     pub at: Instant,
 }
@@ -552,7 +553,7 @@ struct Shared {
     /// Where the sender takes resend requests, and the socket to ask from.
     resends: Mutex<Option<(SocketAddr, Arc<UdpSocket>)>>,
     /// How AirPlay 1's ANNOUNCE said sound comes, and how it's coded.
-    announced: Mutex<(Encryption, Codec)>,
+    announced: Mutex<(Encryption, Format)>,
 }
 
 impl Shared {
@@ -656,7 +657,7 @@ impl Receiver {
             waiting_changed: Condvar::new(),
             sender_clock: Mutex::default(),
             resends: Mutex::default(),
-            announced: Mutex::new((Encryption::None, Codec::Pcm)),
+            announced: Mutex::new((Encryption::None, Format::PCM)),
         });
         let accepting = Arc::clone(&shared);
         let waits = Waits::Listener(address);
@@ -1163,7 +1164,7 @@ fn announce(shared: &Shared, request: &Received) -> Reply {
             Some(value.strip_prefix(':')?.trim().to_owned())
         })
     };
-    let Some(codec) = attribute("rtpmap").and_then(|rtpmap| Codec::from_rtpmap(&rtpmap)) else {
+    let Some(format) = attribute("rtpmap").and_then(|rtpmap| Format::from_rtpmap(&rtpmap)) else {
         return Reply::status(415);
     };
     let block = |bytes: Vec<u8>| <[u8; crypto::BLOCK]>::try_from(bytes).ok();
@@ -1179,7 +1180,7 @@ fn announce(shared: &Shared, request: &Received) -> Reply {
         _ if shared.kind == Kind::EncryptedSpeaker => return Reply::status(400),
         _ => Encryption::None,
     };
-    *lock(&shared.announced) = (announced, codec);
+    *lock(&shared.announced) = (announced, format);
     Reply::ok()
 }
 
@@ -1192,8 +1193,8 @@ fn setup_v1(shared: &Arc<Shared>, request: &Received, ends: Ends) -> Reply {
         .filter_map(|part| part.split_once('='))
         .find(|(name, _)| *name == "control_port")
         .and_then(|(_, port)| port.parse::<u16>().ok());
-    let (encryption, codec) = *lock(&shared.announced);
-    let Ok((data, control)) = take_sound(shared, encryption, codec, resends, ends) else {
+    let (encryption, format) = *lock(&shared.announced);
+    let Ok((data, control)) = take_sound(shared, encryption, format, resends, ends) else {
         return Reply::status(500);
     };
     let latency = shared.owner.audio_latency();
@@ -1233,15 +1234,19 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, ends: 
             .and_then(Value::as_data)
             .and_then(|key| <[u8; 32]>::try_from(key).ok());
         let encryption = key.map_or(Encryption::None, Encryption::Sealed);
-        let codec = match unsigned(stream.get("ct")) {
-            Some(ct) => Codec::from_compression_type(ct),
-            None => Some(Codec::Pcm),
+        // Its `audioFormat`, of the codec of its `ct`; or, without it, its
+        // `ct` at 44.1 kHz: PCM without either.
+        let ct = unsigned(stream.get("ct"));
+        let format = match unsigned(stream.get("audioFormat")) {
+            Some(bit) => Format::from_audio_format(bit)
+                .filter(|format| ct.is_none_or(|ct| format.compression_type() == ct)),
+            None => ct.map_or(Some(Format::PCM), Format::from_compression_type),
         };
-        let Some(codec) = codec else {
+        let Some(format) = format else {
             return Reply::status(415);
         };
         let resends = port(stream, "controlPort");
-        let Ok((data, control)) = take_sound(shared, encryption, codec, resends, ends) else {
+        let Ok((data, control)) = take_sound(shared, encryption, format, resends, ends) else {
             return Reply::status(500);
         };
         let mut answer = Dictionary::new();
@@ -1496,12 +1501,12 @@ enum EventLink {
 }
 
 /// An audio packet's sequence number, RTP time and sound, decrypted: as
-/// coded, and decoded by `codec`.
+/// coded, and decoded as `format`.
 fn open(
     packet: &[u8],
     encryption: &Encryption,
-    codec: Codec,
-) -> Option<(u16, u32, Vec<u8>, Vec<i16>)> {
+    format: Format,
+) -> Option<(u16, u32, Vec<u8>, Vec<f32>)> {
     let (seq, timestamp) = receiver::audio(packet)?;
     let payload = match encryption {
         Encryption::Sealed(key) => {
@@ -1517,17 +1522,17 @@ fn open(
         }
         Encryption::None => packet[12..].to_vec(),
     };
-    let samples = codec.decode(&payload)?;
+    let samples = format.decode(&payload)?;
     Some((seq, timestamp, payload, samples))
 }
 
-/// Take sound, coded by `codec`, on a data port and a control port, which
+/// Take sound, in `format`, on a data port and a control port, which
 /// it gives; `resends` is the port where the sender takes requests to send
 /// packets again.
 fn take_sound(
     shared: &Arc<Shared>,
     encryption: Encryption,
-    codec: Codec,
+    format: Format,
     resends: Option<u16>,
     ends: Ends,
 ) -> io::Result<(u16, u16)> {
@@ -1541,16 +1546,18 @@ fn take_sound(
     let waits = Waits::Socket(data_at);
     shared.wait_on(waits);
     thread::spawn(move || {
-        let mut buffer = [0; 2048];
+        // Room for a packet of 24-bit stereo, which is past a usual MTU.
+        let mut buffer = [0; 4096];
         while let Ok(n) = data.recv(&mut buffer) {
             if on_data.gone() {
                 break;
             }
-            if let Some((seq, timestamp, frame, samples)) = open(&buffer[..n], &encryption, codec) {
+            if let Some((seq, timestamp, frame, samples)) = open(&buffer[..n], &encryption, format)
+            {
                 let at = on_data.clock.now();
                 let packet = Packet {
                     seq,
-                    codec,
+                    format,
                     frame,
                     samples,
                     at,
@@ -1564,7 +1571,8 @@ fn take_sound(
     let waits = Waits::Socket(control_at);
     shared.wait_on(waits);
     thread::spawn(move || {
-        let mut buffer = [0; 2048];
+        // Room for a packet of 24-bit stereo, which is past a usual MTU.
+        let mut buffer = [0; 4096];
         while let Ok(n) = control.recv(&mut buffer) {
             if on_control.gone() {
                 break;
@@ -1573,7 +1581,7 @@ fn take_sound(
             if let Some(sync) = receiver::sync(packet) {
                 on_control.heard(Heard::Sync(sync));
             } else if let Some(original) = receiver::resent(packet)
-                && let Some((seq, ..)) = open(original, &encryption, codec)
+                && let Some((seq, ..)) = open(original, &encryption, format)
             {
                 on_control.heard(Heard::Resent(seq));
             }

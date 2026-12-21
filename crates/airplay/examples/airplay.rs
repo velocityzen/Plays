@@ -169,14 +169,16 @@ fn tone(name: &str, volume: f32) -> Result<()> {
     let (mut stream, _events) = AudioStream::connect(&find(name)?, None, &sender())?;
     let before = stream.volume()?;
     stream.set_volume(volume, false)?;
+    let rate = stream.format().rate();
     println!(
-        "volume {before} → {volume}; heard {:?} after it's sent",
+        "volume {before} → {volume}; in {}; heard {:?} after it's sent",
+        stream.format(),
         stream.latency()
     );
-    let tone: Vec<i16> = (0..2 * 44_100)
+    let tone: Vec<f32> = (0..2 * rate)
         .flat_map(|i| {
-            let phase = i as f32 * 440.0 * std::f32::consts::TAU / 44_100.0;
-            let sample = (1638.0 * phase.sin()) as i16;
+            let phase = i as f32 * 440.0 * std::f32::consts::TAU / rate as f32;
+            let sample = 0.05 * phase.sin();
             [sample, sample]
         })
         .collect();

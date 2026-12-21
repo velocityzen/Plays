@@ -94,8 +94,8 @@ fn the_sounds_key_is_wrapped_for_the_airport_or_for_a_fake_here() {
 }
 
 /// Silence, `packets` packets of it.
-fn silence(packets: usize) -> Vec<i16> {
-    vec![0; packets * FRAMES_PER_PACKET * CHANNELS]
+fn silence(packets: usize) -> Vec<f32> {
+    vec![0.0; packets * FRAMES_PER_PACKET * CHANNELS]
 }
 
 /// A writer held up past when packets were due sends them at once,
@@ -110,6 +110,7 @@ fn a_writer_behind_its_time_sends_what_is_past_due_at_once() {
         &fake.device(),
         None,
         &Sender::new("Plays test"),
+        None,
         clock.clone(),
     )
     .unwrap();
@@ -117,7 +118,7 @@ fn a_writer_behind_its_time_sends_what_is_past_due_at_once() {
     stream.write(&silence(1)).unwrap();
     assert!(fake.wait_for(|state| state.packets.len() == 1));
     // Held up till four more were due.
-    let behind = start + frames(4 * FRAMES_PER_PACKET as u64);
+    let behind = start + frames(4 * FRAMES_PER_PACKET as u64, 44_100);
     clock.step(behind - start);
     stream.write(&silence(4)).unwrap();
     assert!(fake.wait_for(|state| state.packets.len() == 5));

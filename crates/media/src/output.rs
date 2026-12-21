@@ -12,8 +12,7 @@ use airplay::{AudioStream, Event as ReceiverEvent};
 use anyhow::{Context as _, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
-    DeviceDescription, DeviceId, ErrorKind, FromSample, InterfaceType, Sample as _, SampleFormat,
-    SizedSample,
+    DeviceDescription, DeviceId, ErrorKind, FromSample, InterfaceType, SampleFormat, SizedSample,
 };
 use futures::channel::mpsc::Receiver;
 
@@ -28,10 +27,11 @@ const SILENT_PERIOD: Duration = Duration::from_millis(10);
 /// Frames an output callback mixes at a time: what most devices ask for
 /// at once, and more.
 const MOST_CALLBACK_FRAMES: usize = 8192;
-/// The rate AirPlay speakers play at.
-const SPEAKER_RATE: u32 = 44_100;
 /// Frames in each packet sent to an AirPlay speaker, mixed at a time.
 const SPEAKER_FRAMES: usize = 352;
+/// How long an AirPlay speaker plays without an error before the format it
+/// plays in is taken to work there.
+const SETTLED_AFTER: u32 = 10;
 /// What the ALSA names of BlueALSA's outputs, Bluetooth devices', start
 /// with: `bluealsa`, `bluealsa:DEV=…,PROFILE=a2dp`.
 const BLUEALSA: &str = "bluealsa";
@@ -181,6 +181,9 @@ pub enum DeviceEvent {
     Lost,
     /// The system's default output changed, and the stream went with it.
     Followed,
+    /// An AirPlay speaker played ten seconds without an error: the format
+    /// it plays in works there. Said once.
+    Settled,
 }
 
 /// Why an output can't play through a device.
@@ -288,8 +291,8 @@ impl AudioOutput {
 
     /// Play through an AirPlay speaker, connected as `stream`, which says
     /// through `events` if it goes; as device `id`, called `name`. The
-    /// mixer changes rate to the speaker's 44.1 kHz, and mixes a packet at a
-    /// time as each is due. `on_event` hears it go.
+    /// mixer changes rate to the speaker's format's, and mixes a packet at
+    /// a time as each is due. `on_event` hears it go, or settle.
     pub fn play_to_speaker(
         &mut self,
         stream: AudioStream,
@@ -299,22 +302,23 @@ impl AudioOutput {
         on_event: impl Fn(DeviceEvent) + Send + 'static,
     ) -> Result<&Playing, OpenError> {
         self.play_nowhere();
+        let format = stream.format();
+        let rate = format.rate();
         let playing = Playing {
             id: Some(id),
             name,
-            rate: SPEAKER_RATE,
+            rate,
             channels: SOURCE_CHANNELS as u16,
         };
-        self.mixer.set_sample_rate(SPEAKER_RATE);
+        self.mixer.set_sample_rate(rate);
         // Two can't mix at once: each would take sound from the other.
         if let Sink::Silent(silent) = &mut self.sink {
             silent.stop();
         }
-        let codec = stream.codec();
         match Speaker::start(self.mixer.clone(), stream, events, playing, on_event) {
             Ok(speaker) => {
                 log::info!(
-                    "audio output: AirPlay speaker {} @ {SPEAKER_RATE} Hz in {codec:?}",
+                    "audio output: AirPlay speaker {} in {format}",
                     speaker.playing.name
                 );
                 self.sink = Sink::Speaker(speaker);
@@ -538,7 +542,8 @@ impl Speaker {
             .spawn({
                 let stop = stop.clone();
                 move || {
-                    if let Err(why) = speak(&mixer, &mut stream, &mut events, &stop) {
+                    let settled = || on_event(DeviceEvent::Settled);
+                    if let Err(why) = speak(&mixer, &mut stream, &mut events, &stop, settled) {
                         log::warn!("audio output lost: AirPlay speaker {name}: {why}");
                         on_event(DeviceEvent::Lost);
                     }
@@ -563,16 +568,18 @@ impl Drop for Speaker {
 }
 
 /// Mix into `stream` until `stop`: each packet as it's due, which `write`
-/// waits for, so the mixer keeps the speaker's time. Why it went, if it
-/// did.
+/// waits for, so the mixer keeps the speaker's time. `settled` is called
+/// once it's played `SETTLED_AFTER` seconds. Why it went, if it did.
 fn speak(
     mixer: &Mixer,
     stream: &mut AudioStream,
     events: &mut Receiver<ReceiverEvent>,
     stop: &AtomicBool,
+    settled: impl Fn(),
 ) -> Result<(), String> {
     let mut mix = vec![0.0f32; SPEAKER_FRAMES * SOURCE_CHANNELS];
-    let mut samples = vec![0i16; SPEAKER_FRAMES * SOURCE_CHANNELS];
+    // Frames still to play till it's settled, none once it has.
+    let mut unsettled = Some(u64::from(stream.format().rate() * SETTLED_AFTER));
     while !stop.load(Ordering::Relaxed) {
         if let Ok(ReceiverEvent::Gone) = events.try_recv() {
             return Err("it went away".into());
@@ -588,10 +595,15 @@ fn speak(
             heard.saturating_duration_since(now).as_secs_f64(),
             now,
         );
-        for (sample, mixed) in samples.iter_mut().zip(&mix) {
-            *sample = i16::from_sample(mixed.clamp(-1.0, 1.0));
+        stream.write(&mix).map_err(|err| err.to_string())?;
+        if let Some(left) = unsettled {
+            unsettled = left
+                .checked_sub(SPEAKER_FRAMES as u64)
+                .filter(|left| *left > 0);
+            if unsettled.is_none() {
+                settled();
+            }
         }
-        stream.write(&samples).map_err(|err| err.to_string())?;
     }
     Ok(())
 }

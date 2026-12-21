@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use super::{Hooks, Speakers};
+use super::{Hooks, SpeakerFormats, Speakers};
 use crate::cast::Pairings;
+use crate::files::Folder;
 
 /// A test's hooks: its fakes, which it may change.
 #[derive(Default)]
@@ -21,17 +22,24 @@ impl Hooks for Hooked {
 }
 
 impl Speakers {
-    /// These fake receivers, as if found.
+    /// These fake receivers, as if found; the formats they play in kept
+    /// while the test runs.
     pub fn with(fakes: Vec<airplay::Device>, pairings: Arc<Pairings>) -> Self {
         Self {
             browser: None,
             found: Mutex::default(),
             pairings,
+            formats: Arc::new(SpeakerFormats::load(&Folder::default())),
             held: Mutex::default(),
             hooks: Hooked {
                 fakes: Mutex::new(fakes),
             },
         }
+    }
+
+    /// These, keeping the formats they play in in `formats`.
+    pub fn keeping(self, formats: Arc<SpeakerFormats>) -> Self {
+        Self { formats, ..self }
     }
 
     /// These are found now instead.

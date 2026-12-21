@@ -168,7 +168,9 @@ in code. If a sample is missing, the tests skip it.
   receiver applies their curves and trims with its own mapping
 - The `VIDEO-RANGE` of HDR in the master playlist: PQ, HLG
 - Sound only: ADTS AAC, FLAC, HLS
-- AirPlay sound: 16-bit stereo at 44.1 kHz, in ALAC and in PCM
+- AirPlay sound: ALAC at 44.1 kHz and 16-bit stereo, PCM from 8 to
+  48 kHz in 16 or 24-bit, mono or stereo. The best format that a speaker
+  lists goes first, then each format lower that the speaker refuses
 
 ## Checked by hand
 

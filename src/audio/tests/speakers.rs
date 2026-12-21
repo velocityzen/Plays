@@ -2,9 +2,12 @@ use airplay::Features;
 use airplay::fake::{FakeReceiver, Kind};
 
 use super::*;
+use crate::audio::speaker_formats::SpeakerFormats;
 use crate::cast::pairings::Said;
 use crate::files::Folder;
+use airplay::Format;
 use media::Mixer;
+use media::output::DeviceEvent;
 
 fn speakers(fakes: &[&FakeReceiver]) -> Speakers {
     found(fakes.iter().map(|fake| fake.device()).collect())
@@ -64,6 +67,45 @@ fn a_speaker_is_told_its_own_volume_once_as_it_starts() {
         .map(|request| String::from_utf8_lossy(&request.body).trim().to_owned())
         .collect();
     assert_eq!(set, ["volume: -12.000000"], "where it was, once");
+}
+
+/// A speaker that lists every format gets the best, the mixer at its rate;
+/// one that played in a format before starts there instead; and one lost
+/// before it settled starts a format down the next time.
+#[test]
+fn a_speaker_gets_its_best_format_or_starts_where_it_played_before() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    speaker.state().list_formats(0x3ff_fffc);
+    let formats = Arc::new(SpeakerFormats::load(&Folder::default()));
+    let speakers = speakers(&[&speaker]).keeping(formats.clone());
+    let receiver = speaker.device().id;
+    let id = &speakers.list()[0].id;
+    let mut output = output();
+    let (told, heard) = std::sync::mpsc::channel();
+    let playing = speakers
+        .open(&mut output, id, move |event| {
+            let _ = told.send(event);
+        })
+        .expect("playing");
+    assert_eq!(playing.rate, 48_000, "PCM, 24-bit stereo at 48 kHz");
+    assert!(speaker.wait_for(|state| !state.packets.is_empty()));
+    speaker.end_session();
+    assert_eq!(heard.recv(), Ok(DeviceEvent::Lost));
+    assert_eq!(
+        formats.start_for(&receiver),
+        Some(Format::ALL[1]),
+        "a format down"
+    );
+
+    formats.played(&receiver, Format::ALAC);
+    let playing = speakers.open(&mut output, id, |_| {}).expect("playing");
+    assert_eq!(playing.rate, 44_100, "where it played before");
+    assert!(speaker.wait_for(|state| {
+        state
+            .packets
+            .values()
+            .any(|packet| packet.format == Format::ALAC)
+    }));
 }
 
 #[test]

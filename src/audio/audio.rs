@@ -26,11 +26,13 @@ use gpui::{App, AppContext as _, Global};
 use parking_lot::Mutex;
 
 use super::bluetooth::{self, Paired};
+use super::speaker_formats::SpeakerFormats;
 use super::speakers::Speakers;
 
 use crate::cast::AppPairings;
 use crate::cast::pairing::StartPairing;
 use crate::cast::target::{Asks, Error as PairingError, Pairing};
+use crate::files::Folder;
 use crate::hooks::Unhooked;
 use crate::settings::{AudioDevice, AudioOutputSettings, Save, Settings};
 use media::clock::Time;
@@ -460,10 +462,11 @@ impl AudioEngine {
     /// AirPlay speakers found, connected as the app's pairings say.
     pub(crate) fn start(cx: &mut App) {
         let pairings = Arc::clone(&cx.global::<AppPairings>().0);
+        let formats = Arc::new(SpeakerFormats::load(&Folder::of(cx)));
         let devices = Devices {
             local: Local::SYSTEM,
             bluetooth: Bluetooth::SYSTEM,
-            speakers: Speakers::start(pairings).map(Arc::new),
+            speakers: Speakers::start(pairings, formats).map(Arc::new),
         };
         Self::start_with(devices, cx);
     }
@@ -586,7 +589,9 @@ impl AudioEngine {
                     return;
                 }
             }
-            Event::Devices => {}
+            // Kept by the speaker's own (`speaker_formats::keeping`), never
+            // sent on.
+            Event::Device(_, DeviceEvent::Settled) | Event::Devices => {}
         }
         Self::list_devices(cx);
     }

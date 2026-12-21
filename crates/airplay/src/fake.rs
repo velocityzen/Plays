@@ -17,6 +17,7 @@ use network::lock;
 use network::sync::{Changing, Watched};
 use plist::{Dictionary, Value};
 
+use crate::codec::Format;
 use crate::device::{Device, Record};
 use crate::receiver::{
     self, Config, Delivery, Heard, Identity, Owner, Receiver, Start, Told, queue_info, ready,
@@ -162,6 +163,9 @@ pub struct State {
     pub refuse_feedback: bool,
     /// Whether it refuses RECORD, as one busy with another sender does.
     pub refuse_record: bool,
+    /// The formats it turns down a stream in (`415`), though it may list
+    /// them: in its ANNOUNCE (AirPlay 1) or its SETUP (AirPlay 2).
+    pub refuse_formats: Vec<Format>,
     /// Whether it turns pairing away, as a Mac does that lets only its own
     /// user's devices play to it.
     pub refuse_pairing: bool,
@@ -186,12 +190,22 @@ pub struct State {
 }
 
 impl State {
-    /// The samples it was sent, in order.
-    pub fn samples(&self) -> Vec<i16> {
+    /// The samples it was sent, in order, interleaved, from -1 to 1.
+    pub fn samples(&self) -> Vec<f32> {
         self.packets
             .values()
             .flat_map(|packet| packet.samples.iter().copied())
             .collect()
+    }
+
+    /// List the formats of `audioFormat` bits `formats` for realtime sound
+    /// in `GET /info`, as Shairport Sync does.
+    pub fn list_formats(&mut self, formats: u64) {
+        let mut supported = Dictionary::new();
+        supported.insert("audioStream".into(), Value::Integer(formats.into()));
+        let mut info = self.info.take().unwrap_or_default();
+        info.insert("supportedFormats".into(), Value::Dictionary(supported));
+        self.info = Some(info);
     }
 
     /// The requests with this method and path, query aside.
@@ -365,6 +379,12 @@ impl Owner for Fake {
             }
             ("POST", "/feedback") if state.refuse_feedback => Some(500),
             ("RECORD", _) if state.refuse_record => Some(453),
+            ("ANNOUNCE" | "SETUP", _)
+                if asked_format(request)
+                    .is_some_and(|format| state.refuse_formats.contains(&format)) =>
+            {
+                Some(415)
+            }
             _ => None,
         }
     }
@@ -394,6 +414,27 @@ impl Owner for Fake {
     fn gives_events(&self) -> bool {
         !self.state().no_events
     }
+}
+
+/// The format a stream is asked for in: by its ANNOUNCE's `rtpmap`, or
+/// its SETUP's `audioFormat`.
+fn asked_format(request: &Received) -> Option<Format> {
+    if request.method == "ANNOUNCE" {
+        let sdp = String::from_utf8_lossy(&request.body);
+        let rtpmap = sdp
+            .lines()
+            .find_map(|line| line.strip_prefix("a=rtpmap:"))?;
+        return Format::from_rtpmap(rtpmap);
+    }
+    let stream = request
+        .dictionary()
+        .get("streams")?
+        .as_array()?
+        .first()?
+        .as_dictionary()?
+        .get("audioFormat")?
+        .as_unsigned_integer()?;
+    Format::from_audio_format(stream)
 }
 
 pub struct FakeReceiver {
@@ -440,6 +481,7 @@ impl FakeReceiver {
                 said: 0,
                 refuse_feedback: false,
                 refuse_record: false,
+                refuse_formats: Vec::new(),
                 refuse_pairing: false,
                 held: None,
                 cut: None,

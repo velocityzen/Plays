@@ -486,7 +486,7 @@ fn an_airplay_1_speaker_is_announced_as_it_takes_sound() {
     let (receiver, kept) = start(Kind::OldSpeaker, "");
     let device = device(&receiver, ("AirPort10,115", "0x200"));
     let (mut stream, _events) = AudioStream::connect(&device, None, &sender()).unwrap();
-    let packet = vec![7; crate::rtp::FRAMES_PER_PACKET * crate::rtp::CHANNELS];
+    let packet = vec![7.0 / 32_768.0; crate::rtp::FRAMES_PER_PACKET * crate::rtp::CHANNELS];
     stream.write(&packet).unwrap();
     let sound = |heard: &Heard| match heard {
         Heard::Sound { packet, .. } => Some(packet.samples.clone()),

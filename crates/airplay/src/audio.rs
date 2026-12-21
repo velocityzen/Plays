@@ -1,6 +1,7 @@
-//! Live sound to a speaker: 16-bit stereo at 44.1 kHz, in ALAC where it
-//! takes that, else in PCM, sent as it is due on the stream's clock, so
-//! the writer keeps time with the speaker. AirPlay 2 speakers take it as
+//! Live sound to a speaker, in the best format it lists that it takes
+//! (`Format::ALL`), sent as it is due on the stream's clock, so the writer
+//! keeps time with the speaker. A format the speaker turns down, Plays
+//! connects again with the next one down. AirPlay 2 speakers take it as
 //! realtime audio, each packet sealed with a key sent in SETUP; AirPlay 1
 //! ones as RAOP: plain, or, to a speaker that takes it only encrypted, in
 //! AES under a key the ANNOUNCE gives wrapped for it.
@@ -15,19 +16,22 @@ use network::events::Receiver;
 use network::lock;
 use plist::{Dictionary, Value};
 
-use crate::codec::Codec;
+use crate::codec::Format;
 use crate::connection::Request;
 use crate::crypto;
 use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::pairing::Credentials;
 use crate::rsa::PublicKey;
-use crate::rtp::{self, CHANNELS, FRAMES_PER_PACKET, SAMPLE_RATE};
+use crate::rtp::{self, CHANNELS, FRAMES_PER_PACKET};
 use crate::session::{Control, Event, Sender, unsigned};
 
-/// How far behind sending the speaker plays, in frames: a second and a
-/// half, which rides out the network.
-pub const LATENCY: u32 = 22_050 + SAMPLE_RATE;
+/// How far behind sending the speaker plays, in frames at `rate`: a
+/// second and a half, which rides out the network.
+pub(crate) fn latency(rate: u32) -> u32 {
+    rate + rate / 2
+}
+
 /// The packets kept to send again.
 const BACKLOG: usize = 1000;
 /// The lowest volume in dB, and silence.
@@ -38,6 +42,7 @@ const MUTED_DB: f32 = -144.0;
 type Backlog = Arc<Mutex<VecDeque<(u16, Vec<u8>)>>>;
 
 /// How the packets go.
+#[derive(Clone)]
 enum Encryption {
     /// Plain, to an AirPlay 1 speaker that takes it so.
     None,
@@ -78,7 +83,7 @@ pub struct AudioStream {
     control_socket: Arc<UdpSocket>,
     receiver_control: SocketAddr,
     encryption: Encryption,
-    codec: Codec,
+    format: Format,
     ssrc: u32,
     seq: u16,
     /// RTP time of the next frame.
@@ -86,7 +91,7 @@ pub struct AudioStream {
     /// Packets sealed, for their nonces.
     sealed: u64,
     /// Samples short of a packet.
-    pending: Vec<i16>,
+    pending: Vec<f32>,
     /// When the stream started, on its clock and on NTP's, and the frames
     /// sent since.
     started: Option<(Instant, u64)>,
@@ -97,43 +102,125 @@ pub struct AudioStream {
     backlog: Backlog,
 }
 
+/// Why a format didn't go.
+enum Attempt {
+    /// The speaker turned it down: the next one down may go.
+    Refused(Error),
+    /// Anything else, which another format wouldn't change.
+    Failed(Error),
+}
+
+impl From<Error> for Attempt {
+    fn from(err: Error) -> Self {
+        Self::Failed(err)
+    }
+}
+
+impl From<std::io::Error> for Attempt {
+    fn from(err: std::io::Error) -> Self {
+        Self::Failed(err.into())
+    }
+}
+
+/// `err`, from a request that names the format: a refusal of it, unless
+/// it's of the sender (401, 403, 470) or the speaker's busy (453).
+fn turned_down(err: Error) -> Attempt {
+    match err {
+        Error::Status { status, .. }
+            if (400..600).contains(&status) && !matches!(status, 401 | 403 | 453 | 470) =>
+        {
+            Attempt::Refused(err)
+        }
+        err => Attempt::Failed(err),
+    }
+}
+
+/// `listed`, from `start` down, if any of them are that far down; all of
+/// them if none is.
+fn starting_at(listed: Vec<Format>, start: Option<Format>) -> Vec<Format> {
+    let rank = |format: &Format| Format::ALL.iter().position(|known| known == format);
+    let Some(start) = start.as_ref().and_then(rank) else {
+        return listed;
+    };
+    let below: Vec<Format> = listed
+        .iter()
+        .copied()
+        .filter(|format| rank(format) >= Some(start))
+        .collect();
+    if below.is_empty() { listed } else { below }
+}
+
+/// The formats a speaker lists in `GET /info` for realtime sound, if it
+/// says: none if it doesn't answer, or lists none Plays sends.
+fn listed_by(control: &Control) -> Option<Vec<Format>> {
+    let info = control
+        .exchange(Request::rtsp("GET", "/info"))
+        .and_then(|answer| answer.dictionary())
+        .inspect_err(|err| log::debug!("airplay: a speaker didn't say its formats: {err}"))
+        .ok()?;
+    Format::listed_in(&info).filter(|listed| !listed.is_empty())
+}
+
 impl AudioStream {
-    /// Connect to `device` and set up a stream; sound goes once written.
+    /// Connect to `device` and set up a stream, in the best format it
+    /// takes; sound goes once written.
     pub fn connect(
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
     ) -> Result<(Self, Receiver<Event>)> {
-        Self::timed_by(device, credentials, sender, Clock::system())
+        Self::timed_by(device, credentials, sender, None, Clock::system())
     }
 
-    /// As `connect`, the stream going by `clock`: when each packet is due,
-    /// and how long the receiver has to answer.
+    /// As `connect`, trying the formats from `start` down, as it played in
+    /// before: the best it lists if none is that far down.
+    pub fn connect_from(
+        device: &Device,
+        credentials: Option<&Credentials>,
+        sender: &Sender,
+        start: Option<Format>,
+    ) -> Result<(Self, Receiver<Event>)> {
+        Self::timed_by(device, credentials, sender, start, Clock::system())
+    }
+
+    /// As `connect_from`, the stream going by `clock`: when each packet is
+    /// due, and how long the receiver has to answer.
     #[cfg(any(test, feature = "fake"))]
     pub fn connect_by(
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
+        start: Option<Format>,
         clock: Clock,
     ) -> Result<(Self, Receiver<Event>)> {
-        Self::timed_by(device, credentials, sender, clock)
+        Self::timed_by(device, credentials, sender, start, clock)
     }
 
+    /// The formats it lists, the best first, from `start` down: tried in
+    /// turn, each on a connection of its own, till one is taken. Only a
+    /// refusal of the format goes on to the next.
     fn timed_by(
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
+        start: Option<Format>,
         clock: Clock,
     ) -> Result<(Self, Receiver<Event>)> {
         if !device.plays_audio() {
             return Err(Error::protocol("it doesn't play sound"));
         }
-        let codec = Codec::for_speaker(&device.codecs).ok_or_else(|| {
+        let neither = || {
             Error::protocol(format!(
                 "it takes sound only in codecs {:?}, neither PCM nor ALAC",
                 device.codecs
             ))
-        })?;
+        };
+        let by_codecs = Format::for_codecs(&device.codecs);
+        // AirPlay 1 speakers list theirs in `cn` alone: told nothing if
+        // there's none to send them.
+        if !device.airplay2() && by_codecs.is_empty() {
+            return Err(neither());
+        }
         // AirPlay 1's encryptions (`et`): 0 none, 1 RSA; the rest are
         // FairPlay's and MFi's, which this doesn't do.
         let encryption = if device.airplay2() {
@@ -150,17 +237,50 @@ impl AudioStream {
                 "it takes AirPlay 1 sound only in FairPlay or MFi encryption, which isn't supported",
             ));
         };
-        let (mut control, events) = Control::connect(device, credentials, clock)?;
+        let mut connected = Some(Control::connect(device, credentials, clock.clone())?);
+        let listed = match &connected {
+            Some((control, _)) if device.airplay2() => listed_by(control).unwrap_or(by_codecs),
+            _ => by_codecs,
+        };
+        if listed.is_empty() {
+            return Err(neither());
+        }
+        let mut refused = None;
+        for format in starting_at(listed, start) {
+            let (control, events) = match connected.take() {
+                Some(connected) => connected,
+                None => Control::connect(device, credentials, clock.clone())?,
+            };
+            match Self::open(control, encryption.clone(), sender, format) {
+                Ok(stream) => return Ok((stream, events)),
+                Err(Attempt::Refused(err)) => {
+                    log::info!("airplay: {} turned down {format}: {err}", device.name);
+                    refused = Some(err);
+                }
+                Err(Attempt::Failed(err)) => return Err(err),
+            }
+        }
+        Err(refused.unwrap_or_else(neither))
+    }
+
+    /// Set up a stream in `format` on `control`, and start it.
+    fn open(
+        mut control: Control,
+        encryption: Encryption,
+        sender: &Sender,
+        format: Format,
+    ) -> std::result::Result<Self, Attempt> {
         let local = control.connection().local;
         let control_socket = Arc::new(UdpSocket::bind((local, 0))?);
         let control_port = control_socket.local_addr()?.port();
         let (data_port, receiver_control_port, output_latency) = match &encryption {
             Encryption::Sealed(key) => {
                 control.setup(sender)?;
-                setup_stream(&control, control_port, *key, codec)?
+                setup_stream(&control, control_port, *key, format).map_err(turned_down)?
             }
             _ => {
-                let ports = announce_and_setup(&mut control, control_port, &encryption, codec)?;
+                let ports = announce_and_setup(&mut control, control_port, &encryption, format)
+                    .map_err(turned_down)?;
                 control.keep_alive(|| Request::rtsp("OPTIONS", "*"))?;
                 ports
             }
@@ -194,10 +314,10 @@ impl AudioStream {
             control_socket,
             receiver_control: SocketAddr::new(remote, receiver_control_port),
             encryption,
-            codec,
+            format,
             ssrc: rand::random(),
             seq,
-            timestamp: LATENCY,
+            timestamp: latency(format.rate()),
             sealed: 0,
             pending: Vec::new(),
             started: None,
@@ -206,8 +326,8 @@ impl AudioStream {
             output_latency,
             backlog,
         };
-        stream.record()?;
-        Ok((stream, events))
+        stream.record().map_err(turned_down)?;
+        Ok(stream)
     }
 
     /// Where the next frame starts, for RECORD and FLUSH.
@@ -225,9 +345,9 @@ impl AudioStream {
         Ok(())
     }
 
-    /// How its sound is coded.
-    pub fn codec(&self) -> Codec {
-        self.codec
+    /// The format its sound goes in.
+    pub fn format(&self) -> Format {
+        self.format
     }
 
     /// The clock the stream goes by.
@@ -238,7 +358,8 @@ impl AudioStream {
 
     /// How long after it's written a frame is heard.
     pub fn latency(&self) -> Duration {
-        frames(u64::from(LATENCY + self.output_latency))
+        let rate = self.format.rate();
+        frames(u64::from(latency(rate) + self.output_latency), rate)
     }
 
     /// Frames written since the stream started, or since the last flush.
@@ -250,41 +371,43 @@ impl AudioStream {
     /// flush) is heard, on its clock; `None` before anything is sent.
     pub fn heard_at(&self, frame: u64) -> Option<Instant> {
         let (started, _) = self.started?;
-        Some(started + frames(frame) + self.latency())
+        Some(started + frames(frame, self.format.rate()) + self.latency())
     }
 
-    /// Send interleaved stereo samples at 44.1 kHz. Waits until each packet
-    /// is due on the stream's clock, so the caller keeps time with the
-    /// speaker: the first at once, each after it a packet's time later.
-    pub fn write(&mut self, samples: &[i16]) -> Result<()> {
+    /// Send interleaved stereo samples, from -1 to 1, at the format's rate;
+    /// louder ones go at full. Waits until each packet is due on the
+    /// stream's clock, so the caller keeps time with the speaker: the first
+    /// at once, each after it a packet's time later.
+    pub fn write(&mut self, samples: &[f32]) -> Result<()> {
         self.pending.extend_from_slice(samples);
         let packet = FRAMES_PER_PACKET * CHANNELS;
         while self.pending.len() >= packet {
-            let samples: Vec<i16> = self.pending.drain(..packet).collect();
+            let samples: Vec<f32> = self.pending.drain(..packet).collect();
             self.send(&samples)?;
         }
         Ok(())
     }
 
-    fn send(&mut self, samples: &[i16]) -> Result<()> {
+    fn send(&mut self, samples: &[f32]) -> Result<()> {
         let first = self.started.is_none();
+        let rate = self.format.rate();
         let clock = self.control.clock();
         let (started, started_ntp) = *self
             .started
             .get_or_insert_with(|| (clock.now(), rtp::ntp_now()));
-        clock.sleep_until(started + frames(self.sent));
-        if first || self.since_sync >= u64::from(SAMPLE_RATE) {
+        clock.sleep_until(started + frames(self.sent, rate));
+        if first || self.since_sync >= u64::from(rate) {
             let sync = rtp::sync(
                 first,
                 self.timestamp,
-                LATENCY,
-                rtp::ntp_after(started_ntp, self.sent),
+                latency(rate),
+                rtp::ntp_after(started_ntp, self.sent, rate),
             );
             self.control_socket.send_to(&sync, self.receiver_control)?;
             self.since_sync = 0;
         }
         let header = rtp::audio_header(first, self.seq, self.timestamp, self.ssrc);
-        let mut payload = self.codec.encode(samples);
+        let mut payload = self.format.encode(samples);
         let mut packet = header.to_vec();
         match &self.encryption {
             Encryption::Sealed(key) => {
@@ -392,32 +515,33 @@ fn resends_for(
         .collect()
 }
 
-/// How long `n` frames play for.
-pub(crate) fn frames(n: u64) -> Duration {
-    Duration::from_nanos(n * 1_000_000_000 / u64::from(SAMPLE_RATE))
+/// How long `n` frames play for, at `rate` frames a second.
+pub(crate) fn frames(n: u64, rate: u32) -> Duration {
+    Duration::from_nanos(n * 1_000_000_000 / u64::from(rate))
 }
 
-/// AirPlay 2's second SETUP: the stream, coded by `codec`, with the key
-/// its packets are sealed with. Gives the receiver's data and control
-/// ports.
+/// AirPlay 2's second SETUP: the stream, in `format`, with the key its
+/// packets are sealed with. Gives the receiver's data and control ports.
 fn setup_stream(
     control: &Control,
     control_port: u16,
     key: [u8; 32],
-    codec: Codec,
+    format: Format,
 ) -> Result<(u16, u16, u32)> {
     let int = |n: u64| Value::Integer(n.into());
+    let rate = u64::from(format.rate());
     let mut stream = Dictionary::new();
-    stream.insert("audioFormat".into(), int(codec.audio_format()));
+    stream.insert("audioFormat".into(), int(format.audio_format()));
     stream.insert("audioMode".into(), "default".into());
     stream.insert("controlPort".into(), int(control_port.into()));
-    stream.insert("ct".into(), int(codec.compression_type()));
+    stream.insert("ct".into(), int(format.compression_type()));
     stream.insert("isMedia".into(), true.into());
-    stream.insert("latencyMax".into(), int(88_200));
-    stream.insert("latencyMin".into(), int(11_025));
+    // From a quarter of a second to two.
+    stream.insert("latencyMax".into(), int(rate * 2));
+    stream.insert("latencyMin".into(), int(rate / 4));
     stream.insert("shk".into(), Value::Data(key.to_vec()));
     stream.insert("spf".into(), int(FRAMES_PER_PACKET as u64));
-    stream.insert("sr".into(), int(SAMPLE_RATE.into()));
+    stream.insert("sr".into(), int(rate));
     stream.insert("type".into(), int(0x60));
     stream.insert("supportsDynamicStreamID".into(), false.into());
     stream.insert(
@@ -459,15 +583,18 @@ fn speaker_key(address: SocketAddr) -> PublicKey {
     PublicKey::airport()
 }
 
-/// AirPlay 1: ANNOUNCE the stream, coded by `codec`, with the key it's
+/// AirPlay 1: ANNOUNCE the stream, in `format`, with the key it's
 /// encrypted with if it is, then SETUP with our ports. Gives the
 /// receiver's data and control ports, and its own latency.
 fn announce_and_setup(
     control: &mut Control,
     control_port: u16,
     encryption: &Encryption,
-    codec: Codec,
+    format: Format,
 ) -> Result<(u16, u16, u32)> {
+    let rtpmap = format
+        .rtpmap()
+        .ok_or_else(|| Error::protocol(format!("AirPlay 1 has no name for {format}")))?;
     let (local, remote, session) = {
         let connection = control.connection();
         (connection.local, connection.remote.ip(), connection.session)
@@ -475,9 +602,8 @@ fn announce_and_setup(
     let family = if local.is_ipv4() { "IP4" } else { "IP6" };
     let mut sdp = format!(
         "v=0\r\no=iTunes {session} 0 IN {family} {local}\r\ns=iTunes\r\nc=IN {family} {remote}\r\n\
-         t=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 {}\r\n\
-         a=fmtp:96 {FRAMES_PER_PACKET} 0 16 40 10 14 2 255 0 0 44100\r\n",
-        codec.rtpmap()
+         t=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 {rtpmap}\r\n\
+         a=fmtp:96 {FRAMES_PER_PACKET} 0 16 40 10 14 2 255 0 0 44100\r\n"
     );
     if let Encryption::Aes { key, iv } = encryption {
         let wrapped = speaker_key(control.remote).encrypt(key);

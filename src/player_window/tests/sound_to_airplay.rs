@@ -93,7 +93,11 @@ fn plays_through(cx: &mut VisualTestContext, name: &str) -> bool {
 
 /// Whether `receiver` was sent sound, not silence.
 fn heard(receiver: &FakeReceiver) -> bool {
-    receiver.state().samples().iter().any(|&sample| sample != 0)
+    receiver
+        .state()
+        .samples()
+        .iter()
+        .any(|&sample| sample != 0.0)
 }
 
 /// Output `receiver`, as listed.

@@ -1,13 +1,14 @@
 //! Where sound plays: the audio engine (`audio`), routing the app's, each
 //! block's and each window's output to a device; AirPlay speakers
-//! (`speakers`) and Bluetooth devices paired but not connected
-//! (`bluetooth`) among them; and the outputs as menus and Settings list
-//! them (`outputs`).
+//! (`speakers`), with the formats they played in (`speaker_formats`), and
+//! Bluetooth devices paired but not connected (`bluetooth`) among them;
+//! and the outputs as menus and Settings list them (`outputs`).
 
 #[allow(clippy::module_inception)]
 mod audio;
 mod bluetooth;
 pub mod outputs;
+mod speaker_formats;
 mod speakers;
 #[cfg(test)]
 #[path = "tests/windowless.rs"]
