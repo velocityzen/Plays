@@ -12,8 +12,9 @@ pub const PROTOCOL: u32 = 1;
 
 /// The longest delay asked for either way, in seconds.
 const MOST_DELAY: f64 = 3600.0;
-/// The most subtitles' times are sped up or slowed down by.
-const MOST_SPEED: f64 = 4.0;
+/// The most a receiver plays sped up or slowed down by, and subtitles'
+/// times are.
+pub(crate) const MOST_SPEED: f64 = 4.0;
 /// The widest shape, or the narrowest as one over it, that a picture is
 /// shown at or cropped to.
 const MOST_SHAPE: f64 = 16.0;
@@ -150,6 +151,9 @@ pub struct Load {
     pub volume: f32,
     #[serde(default)]
     pub muted: bool,
+    /// How fast it plays: 1 at its own speed.
+    #[serde(default = "own_speed")]
+    pub speed: f64,
     #[serde(default)]
     pub video: Pick,
     #[serde(default)]
@@ -180,6 +184,10 @@ fn full() -> f32 {
     1.0
 }
 
+fn own_speed() -> f64 {
+    1.0
+}
+
 impl Load {
     /// `url` from its start, with nothing changed.
     pub fn new(url: impl Into<String>) -> Self {
@@ -190,6 +198,7 @@ impl Load {
             autoplay: true,
             volume: 1.0,
             muted: false,
+            speed: 1.0,
             video: Pick::Default,
             audio: Pick::Default,
             subtitles: None,
@@ -210,6 +219,15 @@ pub enum Command {
     /// Go to this many seconds in.
     Seek {
         time: f64,
+    },
+    /// Play this many times as fast: 1 at its own speed.
+    Speed {
+        speed: f64,
+    },
+    /// Pause, and show the next frame, or the one before where not
+    /// `forward`.
+    Step {
+        forward: bool,
     },
     Volume {
         volume: f32,
@@ -244,6 +262,10 @@ impl Command {
                 at_or_past_start(time, "a time")?;
                 Ok(Self::Seek { time })
             }
+            Self::Speed { speed } => {
+                played_speed_checked(speed)?;
+                Ok(Self::Speed { speed })
+            }
             Self::Volume { volume, muted } => {
                 volume_checked(volume)?;
                 Ok(Self::Volume { volume, muted })
@@ -257,7 +279,10 @@ impl Command {
                 played_checked(video, audio)?;
                 Ok(Self::Tracks { video, audio })
             }
-            command @ (Self::Play | Self::Pause | Self::Status | Self::Stop) => Ok(command),
+            command
+            @ (Self::Play | Self::Pause | Self::Step { .. } | Self::Status | Self::Stop) => {
+                Ok(command)
+            }
         }
     }
 }
@@ -266,6 +291,7 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
     stream_url(&load.url)?;
     at_or_past_start(load.start, "a start")?;
     volume_checked(load.volume)?;
+    played_speed_checked(load.speed)?;
     subtitles_checked(load.subtitles.as_ref())?;
     played_checked(load.video, load.audio)?;
     load.title = shown(&load.title, MOST_TITLE);
@@ -274,6 +300,15 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
         return Err(format!("a cast id of {} bytes", load.cast.len()));
     }
     Ok(load)
+}
+
+/// Whether a receiver plays at `speed`: no more than `MOST_SPEED` times
+/// faster or slower than its own.
+fn played_speed_checked(speed: f64) -> Result<(), String> {
+    if speed.is_finite() && (1.0 / MOST_SPEED..=MOST_SPEED).contains(&speed) {
+        return Ok(());
+    }
+    Err(format!("played {speed} times as fast"))
 }
 
 /// Whether a receiver can play the picture and the sound as `video` and
@@ -418,6 +453,9 @@ pub struct Status {
     /// How long the media is, once it knows.
     #[serde(default)]
     pub duration: Option<f64>,
+    /// How fast it plays: 1 at its own speed.
+    #[serde(default = "own_speed")]
+    pub speed: f64,
 }
 
 /// What a sender hears as the receiver plays.

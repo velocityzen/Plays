@@ -54,6 +54,7 @@ impl Default for Played {
                 state: State::Paused,
                 position: 0.0,
                 duration: None,
+                speed: 1.0,
             },
         }
     }
@@ -235,11 +236,14 @@ fn play(mut commands: Heard<Asked>, played: &Watched<Played>) {
                     },
                     position: load.start,
                     duration: None,
+                    speed: load.speed,
                 };
             }
             Command::Play => now.status.state = State::Playing,
             Command::Pause => now.status.state = State::Paused,
             Command::Seek { time } => now.status.position = *time,
+            Command::Speed { speed } => now.status.speed = *speed,
+            Command::Step { .. } => now.status.state = State::Paused,
             Command::Volume { .. }
             | Command::Tracks { .. }
             | Command::Subtitles { .. }

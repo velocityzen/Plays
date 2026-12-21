@@ -123,6 +123,7 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
             position: Seconds(position),
             at: None,
             duration: duration.map(Seconds),
+            speed: 1.0,
         };
         worker.serve_once(vec![Command::Pause], Instant::now);
         let (status, _) = shared.lock().status.expect("the device heard");
@@ -202,6 +203,7 @@ pub(super) fn request() -> Request {
         volume: 1.0,
         muted: false,
         looping: false,
+        speed: 1.0,
         picture_here: false,
         changes: Changes::default(),
         cast_id: String::new(),
@@ -438,6 +440,7 @@ fn a_device_playing_on_is_taken_to_be_late_by_no_more_than_late() {
             position: Seconds(position),
             at: None,
             duration: Some(Seconds(3600.0)),
+            speed: 1.0,
         };
         let heard = start + Duration::from_secs_f64(after);
         worker.serve_once(Vec::new(), move || heard);
@@ -620,6 +623,7 @@ fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
         audio: Pick::Stream(1),
         subtitles: None,
         changes: delayed,
+        speed: 1.0,
     };
     let told = |fake: &FakeTarget| calls(fake, &device);
     let Call::Load(load) = &told(&fake)[0] else {
@@ -986,4 +990,146 @@ fn a_player_shows_hdr_only_where_its_screen_does() {
     }
     assert!(!shows_hdr(&video(Some(Hdr::Hlg)), &screen(&[Hdr::Hdr10])));
     assert!(!shows_hdr(&video(Some(Hdr::Hdr10)), &screen(&[Hdr::Hlg])));
+}
+
+/// Of speeds asked for in a row, only the last is told, as it says all
+/// there is to it; each frame step is told, as each steps a frame.
+#[test]
+fn keeps_only_the_last_speed_asked_for_and_every_step() {
+    let step = |forward| Command::Step { forward };
+    let kept = coalesce(vec![
+        Command::Speed(1.5),
+        step(true),
+        Command::Speed(2.0),
+        step(true),
+        step(false),
+    ]);
+    let said: Vec<String> = kept
+        .iter()
+        .map(|command| match command {
+            Command::Speed(speed) => format!("speed {speed}"),
+            Command::Step { forward } => format!("step {forward}"),
+            _ => "other".into(),
+        })
+        .collect();
+    assert_eq!(said, ["step true", "speed 2", "step true", "step false"]);
+}
+
+/// A device that plays the media itself is loaded at the block's speed
+/// and told each other speed, but not the one it plays at already. Told
+/// to step through frames, it does, and is paused.
+#[test]
+fn a_player_is_told_its_speed_and_each_frame_step() {
+    let fake = FakeTarget::default();
+    let device = fake.add("Plays", Shows::Video);
+    fake.screen(&device).lock().profile = Profile {
+        video: vec![VideoCodec::H264],
+        ..Profile::player()
+    };
+    let request = Request {
+        speed: 1.5,
+        ..request()
+    };
+    let (mut worker, _shared) = worker_for(&fake, &device, request);
+    let told = |fake: &FakeTarget| calls(fake, &device);
+    let Call::Load(load) = &told(&fake)[0] else {
+        panic!("{:?}", told(&fake));
+    };
+    let mut played = load.played.as_deref().cloned().expect("how to play it");
+    assert_eq!(played.speed, 1.5);
+
+    worker.apply(Command::Speed(2.0)).unwrap();
+    played.speed = 2.0;
+    assert_eq!(told(&fake).last(), Some(&Call::Played(Box::new(played))));
+    worker.apply(Command::Speed(2.0)).unwrap();
+    assert_eq!(told(&fake).len(), 2, "told the speed it plays at");
+
+    worker.state = State::Playing;
+    worker.apply(Command::Step { forward: false }).unwrap();
+    assert_eq!(told(&fake).last(), Some(&Call::Step(false)));
+    assert_eq!(worker.state, State::Paused);
+}
+
+/// A device that plays only what it's served plays at its own speed and
+/// can't step through frames: it's told neither, and goes on as it was.
+#[test]
+fn other_devices_are_told_no_speed_and_no_frame_step() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let request = Request {
+        speed: 2.0,
+        ..request()
+    };
+    let (mut worker, _shared) = worker_for(&fake, &device, request);
+    let Call::Load(load) = &calls(&fake, &device)[0] else {
+        panic!("{:?}", calls(&fake, &device));
+    };
+    assert_eq!(load.played, None, "no speed with it");
+    worker.state = State::Playing;
+    worker.apply(Command::Speed(0.5)).unwrap();
+    worker.apply(Command::Step { forward: true }).unwrap();
+    assert_eq!(
+        calls(&fake, &device).len(),
+        1,
+        "{:?}",
+        calls(&fake, &device)
+    );
+    assert_eq!(worker.state, State::Playing);
+}
+
+/// A device that says it plays at twice its own speed is shown moving on
+/// twice as fast between polls.
+#[gpui::test]
+fn a_device_playing_faster_is_shown_moving_on_as_fast(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let mut link = linked(cx, &fake, &device, &served());
+    cx.run_until_parked();
+    link.seek(Seconds(0.25));
+    cx.run_until_parked();
+    {
+        let screen = fake.screen(&device);
+        let mut screen = screen.lock();
+        screen.status.position = Seconds(0.5);
+        screen.status.speed = 2.0;
+    }
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 0.5);
+    cx.executor().advance_clock(STATUS_POLL / 4);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 0.75, "a quarter of a poll on, twice over");
+    cx.executor().block_test(link.stop().expect("its task"));
+}
+
+/// At twice its own speed, a device playing on is taken to be where it
+/// was shown moving on twice as fast from, while it says it's behind that
+/// by no more than twice `LATE` of the media.
+#[test]
+fn a_device_playing_faster_is_taken_to_be_late_by_as_much_more() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut worker, shared) = worker(&fake, &device);
+    let start = Instant::now();
+    let mut says = |position: f64, after: f64| {
+        fake.screen(&device).lock().status = Status {
+            state: State::Playing,
+            position: Seconds(position),
+            at: None,
+            duration: Some(Seconds(3600.0)),
+            speed: 2.0,
+        };
+        let heard = start + Duration::from_secs_f64(after);
+        worker.serve_once(Vec::new(), move || heard);
+        let (status, at) = shared.lock().status.expect("heard");
+        (status.position.0, at.duration_since(start).as_secs_f64())
+    };
+    assert_eq!(says(10.0, 0.0), (10.0, 0.0));
+    assert_eq!(says(10.5, 0.25), (10.5, 0.25), "moving");
+    // Shown at 11.5 by 0.75 s.
+    assert_eq!(says(11.25, 0.75), (10.5, 0.25), "late");
+    // Shown at 14.5 by 2.25 s: 3.5 s of it behind.
+    assert_eq!(says(11.0, 2.25), (10.5, 0.25), "as late as can be");
+    // Shown at 15 by 2.5 s: 4.25 s of it behind.
+    assert_eq!(says(10.75, 2.5), (10.75, 2.5), "fell behind");
 }

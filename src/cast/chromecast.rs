@@ -549,6 +549,7 @@ impl Session for ChromecastSession {
             position: Seconds(position),
             at: None,
             duration: self.duration.map(Seconds),
+            speed: 1.0,
         })
     }
 }

@@ -151,9 +151,11 @@ impl Block {
     }
 
     /// Pause and show the next frame or the one before, as `direction`
-    /// says.
+    /// says: here, or on another Plays it casts to.
     pub fn step_frame(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        if let Some(device) = self.casting() {
+        if let Some(device) = self.casting()
+            && !device.kind.plays_itself()
+        {
             let note = format!("Can't step through frames on {}", device.name);
             self.note(note, cx);
             return;

@@ -83,11 +83,12 @@ fn each_command_has_its_own_words() {
             state: State::Playing,
             position: 12.0,
             duration: Some(60.0),
+            speed: 1.0,
         },
     };
     assert_eq!(
         serde_json::to_value(&status).unwrap(),
-        json!({"said": "status", "re": 4, "status": {"state": "playing", "position": 12.0, "duration": 60.0}})
+        json!({"said": "status", "re": 4, "status": {"state": "playing", "position": 12.0, "duration": 60.0, "speed": 1.0}})
     );
     assert_eq!(
         serde_json::to_value(Said::Ended).unwrap(),
@@ -352,5 +353,48 @@ fn only_playing_to_the_end_leaves_the_cast_going() {
         Event::Gone,
     ] {
         assert!(event.is_over(), "{event:?}");
+    }
+}
+
+/// A speed and a frame step have words of their own. Told nothing of
+/// how fast, a receiver plays at its own speed, and says so where it
+/// says nothing of its own.
+#[test]
+fn a_speed_and_a_step_have_their_own_words() {
+    let said = |command: &Command| serde_json::to_value(command).unwrap();
+    assert_eq!(
+        said(&Command::Speed { speed: 1.5 }),
+        json!({"do": "speed", "speed": 1.5})
+    );
+    assert_eq!(
+        command(json!({"do": "step", "forward": false})),
+        Command::Step { forward: false }
+    );
+    let Command::Load(load) = command(json!({"do": "load", "url": "http://h/f.mkv"})) else {
+        unreachable!()
+    };
+    assert_eq!(load.speed, 1.0);
+    let status: Status =
+        serde_json::from_value(json!({"state": "playing", "position": 1.0})).unwrap();
+    assert_eq!(status.speed, 1.0);
+}
+
+/// A speed up to 4 times faster or slower is taken, told alone or with a
+/// load; past that, or not a number, it's refused.
+#[test]
+fn a_speed_past_four_times_either_way_is_refused() {
+    let checked = |speed: f64| {
+        let mut load = Load::new("http://h/f.mkv");
+        load.speed = speed;
+        [
+            Command::Speed { speed }.checked().is_ok(),
+            Command::Load(load).checked().is_ok(),
+        ]
+    };
+    for speed in [0.25, 1.0, 1.5, 4.0] {
+        assert_eq!(checked(speed), [true, true], "{speed}");
+    }
+    for speed in [0.0, 0.24, 4.01, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(checked(speed), [false, false], "{speed}");
     }
 }

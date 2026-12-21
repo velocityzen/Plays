@@ -236,6 +236,7 @@ fn a_sender_is_told_once_that_what_it_cast_played_to_its_end() {
         state: State::Playing,
         position: 0.0,
         duration: Some(4.0),
+        speed: 1.0,
     };
     assert_eq!(sender.status().unwrap(), playing);
     clock.step(Duration::from_secs(4));
@@ -285,6 +286,7 @@ fn play_pause_and_seek_go_to_what_plays() {
         state,
         position,
         duration: Some(6.0),
+        speed: 1.0,
     };
     receiving.until(loaded);
     assert_eq!(sender.status().unwrap(), status(State::Paused, 1.0));
@@ -411,7 +413,8 @@ fn with_nothing_cast_what_is_asked_of_it_is_refused() {
 }
 
 /// What a sender asks of how what it cast plays, as it casts and after,
-/// is taken and shown.
+/// is taken and shown. Asked to step through frames, it pauses; asked
+/// for a speed, it says it plays at its own.
 #[test]
 fn what_a_sender_asks_of_how_it_plays_is_taken_and_shown() {
     let served = stream(2);
@@ -420,6 +423,7 @@ fn what_a_sender_asks_of_how_it_plays_is_taken_and_shown() {
     let load = Load {
         volume: 0.5,
         muted: true,
+        speed: 1.5,
         audio: Pick::Stream(2),
         subtitles: Some(Subtitles::Stream {
             index: 3,
@@ -444,6 +448,10 @@ fn what_a_sender_asks_of_how_it_plays_is_taken_and_shown() {
     sender.set_tracks(Pick::Stream(1), Pick::Default).unwrap();
     sender.set_subtitles(Some(subtitles.clone())).unwrap();
     sender.set_changes(&changes).unwrap();
+    sender.set_speed(2.0).unwrap();
+    for forward in [true, true, false] {
+        sender.step(forward).unwrap();
+    }
     let taken = Taken {
         volume: 0.75,
         muted: false,
@@ -451,8 +459,12 @@ fn what_a_sender_asks_of_how_it_plays_is_taken_and_shown() {
         audio: Pick::Default,
         subtitles: Some(subtitles),
         changes,
+        speed: 2.0,
+        stepped: (2, 1),
     };
     assert_eq!(receiving.shown.get().taken, Some(taken));
+    let status = sender.status().unwrap();
+    assert_eq!((status.state, status.speed), (State::Paused, 1.0));
     sender.set_subtitles(None).unwrap();
     assert_eq!(receiving.shown.get().taken.unwrap().subtitles, None);
 }
@@ -723,6 +735,7 @@ fn what_plays_is_said_as_plays_says_it() {
         state,
         position,
         duration,
+        speed: 1.0,
     };
     assert_eq!(said(&session, now), status(State::Buffering, 3.0, None));
     session.playback = Some(playback(10.0, 3.0, 1.0, now));

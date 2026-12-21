@@ -940,6 +940,7 @@ impl Session for DlnaSession {
             position: Seconds(position),
             at: status.position_at.filter(|_| heard),
             duration: duration.map(Seconds),
+            speed: 1.0,
         })
     }
 }

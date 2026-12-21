@@ -34,6 +34,13 @@ pub enum Protocol {
 }
 
 impl Protocol {
+    /// Whether its devices play the media themselves, as another Plays
+    /// does (`Profile::player`): they play at the speed they're told, and
+    /// step through frames.
+    pub const fn plays_itself(self) -> bool {
+        matches!(self, Self::Plays)
+    }
+
     /// What Settings and the commands call it.
     pub const fn name(self) -> &'static str {
         match self {
@@ -241,6 +248,8 @@ pub struct Played {
     pub audio: Pick,
     pub subtitles: Option<PlayedSubtitles>,
     pub changes: Changes,
+    /// How fast it plays: 1 at its own speed.
+    pub speed: f64,
 }
 
 /// Subtitles a device that plays the media itself shows.
@@ -289,6 +298,9 @@ pub struct Status {
     pub at: Option<Instant>,
     /// How long the media is, when the device says.
     pub duration: Option<Seconds>,
+    /// How fast it plays: 1 at its own speed, as a device that says
+    /// nothing of it plays.
+    pub speed: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -322,10 +334,17 @@ pub trait Session: Send {
     fn set_subtitles(&mut self, subtitles: Option<&Subtitles>) -> Result<(), Error>;
 
     /// For a device that plays the media itself (`Profile::player`):
-    /// play it as `played` says from now on, its tracks, subtitles and
-    /// changes, as `Load::played` said at first.
+    /// play it as `played` says from now on, its tracks, subtitles,
+    /// changes and speed, as `Load::played` said at first.
     fn set_played(&mut self, _played: &Played) -> Result<(), Error> {
         Err(Error::Failed("it plays only what it's served".into()))
+    }
+
+    /// For a device that plays the media itself (`Profile::player`):
+    /// pause, and show the next frame, or the one before where not
+    /// `forward`.
+    fn step(&mut self, _forward: bool) -> Result<(), Error> {
+        Err(Error::Failed("it can't step through frames".into()))
     }
 
     /// Stop playing. The session ends here.

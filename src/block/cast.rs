@@ -214,6 +214,7 @@ impl Block {
             volume: player.volume(),
             muted: player.is_muted(),
             looping: player.is_looping(),
+            speed: player.speed(),
             picture_here,
             changes: self.cast_changes(info, picture_here, cx),
             cast_id: self.playback.cast_id.clone(),

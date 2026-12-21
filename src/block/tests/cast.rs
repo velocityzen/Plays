@@ -320,3 +320,51 @@ fn a_block_cast_to_a_plays_casts_its_next_file_there_as_the_same_block(
         cast.fake.played().commands.contains(&Command::Stop)
     });
 }
+
+/// A block cast to another Plays has it play at the block's speed, and
+/// faster or slower as asked, its next file too, and step through frames:
+/// what a device that plays at its own speed can't.
+#[gpui::test]
+fn a_block_cast_to_a_plays_has_it_play_at_its_speed_and_step_frames(cx: &mut gpui::TestAppContext) {
+    use std::time::Duration;
+
+    use peers::Command;
+
+    use crate::block::Direction;
+    use crate::testing::{self, fixture};
+
+    let (cast, mut cx) = cast_to_plays(cx);
+    let first = cast.fake.played().loaded.clone().unwrap();
+    assert_eq!(first.speed, 1.0);
+    cast.block.update(&mut cx, |block, cx| {
+        block.change_speed(true, cx);
+        block.step_frame(Direction::Backward, cx);
+    });
+    let faster = cast.block.read_with(&cx, |block, _| block.speed());
+    assert_eq!(faster, 1.25);
+    let told = |cx: &mut gpui::VisualTestContext, command: &Command| {
+        testing::wait_until(cx, |cx| {
+            testing::tick(cast.window, cx);
+            cast.fake.played().commands.contains(command)
+        });
+    };
+    told(&mut cx, &Command::Speed { speed: faster });
+    told(&mut cx, &Command::Step { forward: false });
+
+    cast.block.update(&mut cx, |block, cx| {
+        block.play_instead(fixture("clip-subs.mkv"), cx)
+    });
+    testing::wait_until(&mut cx, |cx| {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        testing::tick(cast.window, cx);
+        let played = cast.fake.played();
+        played
+            .loaded
+            .as_ref()
+            .is_some_and(|next| next.url != first.url)
+    });
+    let next = cast.fake.played().loaded.clone().unwrap();
+    assert_eq!(next.speed, faster, "the next file at it too");
+    let speed = cast.block.read_with(&cx, |block, _| block.speed());
+    assert_eq!(speed, faster, "and at it here");
+}

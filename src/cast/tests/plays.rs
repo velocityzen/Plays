@@ -336,6 +336,7 @@ fn request(source: Source) -> Request {
         volume: 0.5,
         muted: false,
         looping: false,
+        speed: 1.0,
         picture_here: false,
         changes: Changes::default(),
         cast_id: "a block".into(),
@@ -678,4 +679,48 @@ fn subtitles_are_told_as_another_plays_finds_them() {
             forced: true
         }
     );
+}
+
+/// Another Plays is loaded at the block's speed, told each other speed
+/// and each frame to step through, and moves on at the speed it says it
+/// plays at.
+#[gpui::test]
+fn another_plays_is_told_its_speed_and_each_frame_step(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let request = Request {
+        speed: 1.5,
+        ..request(Source::File(fixture("clip.mp4")))
+    };
+    let (mut link, _server) = casting(cx, &fake, able(&[Codec::H264], &[]), request);
+    let played = fake.wait_until(|played| played.loaded.is_some());
+    assert_eq!(played.loaded.as_ref().map(|load| load.speed), Some(1.5));
+    drop(played);
+
+    link.set_speed(2.0);
+    link.step(false);
+    cx.run_until_parked();
+    let played = fake.wait_until(|played| played.commands.len() >= 3);
+    assert_eq!(
+        played.commands[1..],
+        [
+            peers::Command::Speed { speed: 2.0 },
+            peers::Command::Step { forward: false }
+        ]
+    );
+    drop(played);
+    // As it plays already: nothing told.
+    link.set_speed(2.0);
+    cx.run_until_parked();
+    assert_eq!(fake.played().commands.len(), 3);
+
+    fake.play_to(peers::State::Playing, 1.0);
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    fake.play_to(peers::State::Playing, 1.25);
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 1.25);
+    cx.executor().advance_clock(STATUS_POLL / 4);
+    cx.run_until_parked();
+    assert_eq!(link.position(), 1.5, "moved on at twice its speed");
 }

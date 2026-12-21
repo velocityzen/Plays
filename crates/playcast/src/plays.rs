@@ -396,6 +396,21 @@ impl Emulated {
                     item.position = Start::Seconds(time);
                 }
             }),
+            // Taken and shown: PlayCast plays at its own speed.
+            Command::Speed { speed } => self.take(cast, number, |taken| taken.speed = speed),
+            // It pauses, as told, and the step is shown: PlayCast shows
+            // frames only as it plays.
+            Command::Step { forward } => self.with_cast(cast, number, |playing, session| {
+                playing.player.set_rate(0.0);
+                session.rate = 0.0;
+                if let Some(taken) = &mut session.taken {
+                    let steps = match forward {
+                        true => &mut taken.stepped.0,
+                        false => &mut taken.stepped.1,
+                    };
+                    *steps = steps.saturating_add(1);
+                }
+            }),
             Command::Volume { volume, muted } => self.take(cast, number, |taken| {
                 taken.volume = volume;
                 taken.muted = muted;
@@ -603,12 +618,13 @@ pub const NOTHING_PLAYS: Status = Status {
     state: State::Ended,
     position: 0.0,
     duration: None,
+    speed: 1.0,
 };
 
 /// What plays in `session` at `now`, as Plays says it: played to the end;
 /// opening, where it's not yet shown; paused, as it was told; waiting for
-/// more of it; or playing. Where it is, and how long it lasts once that's
-/// known.
+/// more of it; or playing. Where it is, how long it lasts once that's
+/// known, and at its own speed, whatever it was asked.
 fn said(session: &Session, now: Instant) -> Status {
     let Some(playback) = &session.playback else {
         let position = match session.playing().map(|item| item.position) {
@@ -619,6 +635,7 @@ fn said(session: &Session, now: Instant) -> Status {
             state: State::Buffering,
             position,
             duration: None,
+            speed: 1.0,
         };
     };
     let state = if playback.ended(now) {
@@ -634,6 +651,7 @@ fn said(session: &Session, now: Instant) -> Status {
         state,
         position: playback.position(now),
         duration: playback.duration,
+        speed: 1.0,
     }
 }
 

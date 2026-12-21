@@ -23,6 +23,7 @@ pub enum Call {
     Volume(f32, bool),
     Subtitles(Option<Subtitles>),
     Played(Box<Played>),
+    Step(bool),
     Stop,
 }
 
@@ -67,6 +68,7 @@ impl FakeTarget {
                 position: Seconds(0.0),
                 at: None,
                 duration: None,
+                speed: 1.0,
             },
             gone: false,
             profile: Profile::default(),
@@ -161,6 +163,7 @@ impl Session for FakeSession {
                 position: Seconds(load.start),
                 at: None,
                 duration: load.duration.map(Seconds),
+                speed: load.played.as_ref().map_or(1.0, |played| played.speed),
             }
         })
     }
@@ -186,7 +189,14 @@ impl Session for FakeSession {
     }
 
     fn set_played(&mut self, played: &Played) -> Result<(), Error> {
-        self.told(Call::Played(Box::new(played.clone())), |_| {})
+        let speed = played.speed;
+        self.told(Call::Played(Box::new(played.clone())), |status| {
+            status.speed = speed;
+        })
+    }
+
+    fn step(&mut self, forward: bool) -> Result<(), Error> {
+        self.told(Call::Step(forward), |status| status.state = State::Paused)
     }
 
     fn stop(&mut self) -> Result<(), Error> {

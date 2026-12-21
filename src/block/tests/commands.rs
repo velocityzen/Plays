@@ -107,3 +107,41 @@ fn a_file_of_no_known_length_is_not_sought_and_says_so(cx: &mut TestAppContext) 
         Some("No length to seek in".into())
     );
 }
+
+/// Cast to a device that can't step through frames, a block says so, and
+/// tells the device nothing of it.
+#[gpui::test]
+fn cast_to_a_tv_a_frame_step_says_it_cant(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use crate::block::Direction;
+    use crate::block::osd::Osd;
+    use crate::cast::fake::{Call, FakeTarget};
+    use crate::cast::{Casting, Shows};
+
+    let (block, mut cx) = playing("clip.mp4", cx);
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
+    testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    block.update(&mut cx, |block, cx| {
+        block.step_frame(Direction::Forward, cx)
+    });
+    cx.run_until_parked();
+    let noted = block.read_with(&cx, |block, _| {
+        block.osd().map(|(osd, _)| match osd {
+            Osd::Text(text) => text.to_string(),
+            Osd::Reel(_) => String::new(),
+        })
+    });
+    assert_eq!(
+        noted.as_deref(),
+        Some("Can't step through frames on Living Room")
+    );
+    let calls = fake.screen(&tv).lock().calls.clone();
+    assert!(
+        !calls.iter().any(|call| matches!(call, Call::Step(_))),
+        "{calls:?}"
+    );
+}

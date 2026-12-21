@@ -34,6 +34,7 @@ use crate::time::Seconds;
 use media::decoder::pool;
 use media::framing;
 use media::hdr::ToneMapping;
+use media::tempo::{MAX_SPEED, MIN_SPEED};
 use media::text_encoding;
 
 /// How often the device is asked what it's doing.
@@ -62,6 +63,9 @@ pub struct Request {
     pub volume: f32,
     pub muted: bool,
     pub looping: bool,
+    /// How fast it plays, told to a device that plays the media itself:
+    /// others play at their own speed.
+    pub speed: f64,
     /// Only the sound goes: the picture plays here, following the device.
     pub picture_here: bool,
     /// What is done to the media on its way.
@@ -166,6 +170,14 @@ enum Command {
     Play,
     Pause,
     Seek(Seconds),
+    /// Play this many times as fast, where the device plays the media
+    /// itself.
+    Speed(f64),
+    /// Pause, and show the next frame, or the one before where not
+    /// `forward`, where the device plays the media itself.
+    Step {
+        forward: bool,
+    },
     Volume {
         volume: f32,
         muted: bool,
@@ -331,7 +343,7 @@ impl Link {
                 let mut position = status.position.0;
                 if status.state == State::Playing && shared.moving {
                     let since = now(&self.executor).saturating_duration_since(at);
-                    position += since.as_secs_f64();
+                    position += since.as_secs_f64() * status.speed;
                 }
                 if let Some(duration) = status.duration.map(|d| d.0).or(shared.duration) {
                     position = position.min(duration);
@@ -435,6 +447,26 @@ impl Link {
         self.send(
             Command::Volume { volume, muted },
             Asked { position, playing },
+        );
+    }
+
+    /// Play `speed` times as fast, where the device plays the media
+    /// itself; others play at their own speed.
+    pub fn set_speed(&mut self, speed: f64) {
+        let (position, playing) = self.shown();
+        self.send(Command::Speed(speed), Asked { position, playing });
+    }
+
+    /// Pause, and show the next frame, or the one before where not
+    /// `forward`, where the device plays the media itself.
+    pub fn step(&mut self, forward: bool) {
+        let position = self.position();
+        self.send(
+            Command::Step { forward },
+            Asked {
+                position,
+                playing: false,
+            },
         );
     }
 
@@ -591,9 +623,9 @@ fn late_or_not(before: Option<(Status, Instant)>, heard: (Status, Instant)) -> (
     let Some((was, was_at)) = before else {
         return heard;
     };
-    let shown = was.position.0 + at.saturating_duration_since(was_at).as_secs_f64();
+    let shown = was.position.0 + at.saturating_duration_since(was_at).as_secs_f64() * was.speed;
     let behind = shown - status.position.0;
-    if behind > 0.0 && behind <= LATE.as_secs_f64() {
+    if behind > 0.0 && behind <= LATE.as_secs_f64() * was.speed {
         let status = Status {
             position: was.position,
             ..status
@@ -716,6 +748,7 @@ impl Worker {
                 audio: request.audio,
                 subtitles: worker.played_subtitles(),
                 changes: request.changes,
+                speed: request.speed,
             }));
         } else {
             worker.load.subtitles = worker.served_subtitles();
@@ -769,6 +802,7 @@ impl Worker {
                 command,
                 Command::Play
                     | Command::Seek(_)
+                    | Command::Step { .. }
                     | Command::Subtitles { .. }
                     | Command::Reload { .. }
             ) {
@@ -840,6 +874,16 @@ impl Worker {
                 self.request = changes.asked_in(self.request.clone());
                 self.tell_played(|played| played.changes = changes)
             }
+            Command::Speed(speed) if self.profile.player => {
+                self.tell_played(|played| played.speed = speed)
+            }
+            Command::Step { forward } if self.profile.player => {
+                self.session.step(forward)?;
+                self.state = State::Paused;
+                Ok(())
+            }
+            // Other devices play at their own speed, and can't step.
+            Command::Speed(_) | Command::Step { .. } => Ok(()),
             Command::Play if self.state == State::Ended => self.restart(),
             Command::Play => self.session.play(),
             Command::Pause => self.session.pause(),
@@ -1170,26 +1214,34 @@ fn with_encoding(mut choice: SubtitleChoice) -> SubtitleChoice {
 }
 
 /// What a device says it's doing, as far as it can be: at a time no media
-/// is, it's at its start, and media longer than any it says nothing of.
+/// is, it's at its start, media longer than any it says nothing of, and it
+/// plays at the nearest speed Plays plays at, or its own where it says no
+/// number.
 fn in_reason(status: Status) -> Status {
     let time = |time: Seconds| (0.0..=LONGEST).contains(&time.0).then_some(time);
     Status {
         position: time(status.position).unwrap_or_default(),
         duration: status.duration.and_then(time),
+        speed: match status.speed.is_nan() {
+            true => 1.0,
+            false => status.speed.clamp(MIN_SPEED, MAX_SPEED),
+        },
         ..status
     }
 }
 
 /// Commands as they're to be done: of seeks in a row, as a slider sends
 /// them, only the last; of the volume, looping, subtitles and changes
-/// asked for, only the last of each, as each says all there is to it and is a call
-/// to the device the others would wait behind.
+/// asked for, and of the speeds, only the last of each, as each says all
+/// there is to it and is a call to the device the others would wait
+/// behind.
 fn coalesce(commands: Vec<Command>) -> Vec<Command> {
     let last = |kind: fn(&Command) -> bool| commands.iter().rposition(kind);
     let volume = last(|command| matches!(command, Command::Volume { .. }));
     let looping = last(|command| matches!(command, Command::Looping(_)));
     let subtitles = last(|command| matches!(command, Command::Subtitles { .. }));
     let changes = last(|command| matches!(command, Command::Changes { .. }));
+    let speed = last(|command| matches!(command, Command::Speed(_)));
     let mut kept: Vec<Command> = Vec::with_capacity(commands.len());
     for (index, command) in commands.into_iter().enumerate() {
         let latest = match command {
@@ -1197,6 +1249,7 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
             Command::Looping(_) => looping,
             Command::Subtitles { .. } => subtitles,
             Command::Changes { .. } => changes,
+            Command::Speed(_) => speed,
             _ => Some(index),
         };
         if latest != Some(index) {

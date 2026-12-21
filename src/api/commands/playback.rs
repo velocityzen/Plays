@@ -576,7 +576,10 @@ pub const EVENTS: &[EventKind] = &[
             "How fast it plays, as `block.playback.set_speed` takes it, where 1 is its own speed.",
         )],
     )
-    .causes(&["the start of a cast, which plays at its own speed"]),
+    .causes(&[
+        "the start of a cast to a device that plays at its own speed, as all but another \
+         Plays do",
+    ]),
     EventKind::block(
         "block.playback.chapter_changed",
         "A file is now in another chapter.",

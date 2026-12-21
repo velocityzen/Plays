@@ -21,8 +21,8 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::message::{
-    Changes, Command, Event, Load, MOST_NAME, Opening, Pick, Request, Said, Status, Subtitles,
-    shown,
+    Changes, Command, Event, Load, MOST_NAME, MOST_SPEED, Opening, Pick, Request, Said, Status,
+    Subtitles, shown,
 };
 use crate::wire::{self, Kind, Lines, expect, write_frame, write_line};
 
@@ -197,6 +197,17 @@ impl Sender {
         self.tell(Command::Seek { time })
     }
 
+    /// Play `speed` times as fast: 1 at its own speed.
+    pub fn set_speed(&self, speed: f64) -> Result<()> {
+        self.tell(Command::Speed { speed })
+    }
+
+    /// Pause, and show the next frame, or the one before where not
+    /// `forward`.
+    pub fn step(&self, forward: bool) -> Result<()> {
+        self.tell(Command::Step { forward })
+    }
+
     /// 0 to 1.
     pub fn set_volume(&self, volume: f32, muted: bool) -> Result<()> {
         self.tell(Command::Volume { volume, muted })
@@ -214,10 +225,14 @@ impl Sender {
         self.tell(Command::Changes(changes.clone()))
     }
 
-    /// What it's doing now.
+    /// What it's doing now, at the nearest speed Plays plays at, whatever
+    /// it says.
     pub fn status(&self) -> Result<Status> {
         match self.ask(Command::Status)? {
-            Said::Status { status, .. } => Ok(status),
+            Said::Status { status, .. } => Ok(Status {
+                speed: played_speed(status.speed),
+                ..status
+            }),
             said => Err(Error::protocol(format!("{said:?} for its status"))),
         }
     }
@@ -334,6 +349,15 @@ fn read(inner: &Inner, reading: Sealed<TcpStream>) {
 pub(crate) fn heard(line: &[u8]) -> std::result::Result<Option<Said>, String> {
     let value: serde_json::Value = serde_json::from_slice(line).map_err(|err| err.to_string())?;
     Ok(serde_json::from_value(value).ok())
+}
+
+/// `speed`, as a sender takes it: no more than `MOST_SPEED` times faster
+/// or slower, and its own where it isn't a number.
+fn played_speed(speed: f64) -> f64 {
+    match speed.is_nan() {
+        true => 1.0,
+        false => speed.clamp(1.0 / MOST_SPEED, MOST_SPEED),
+    }
 }
 
 #[cfg(test)]

@@ -365,6 +365,7 @@ impl Session for PlaysSession {
             audio: Pick::Best,
             subtitles: None,
             changes: Changes::default(),
+            speed: 1.0,
         });
         let sent = peers::Load {
             url: load.url.clone(),
@@ -373,6 +374,7 @@ impl Session for PlaysSession {
             autoplay: load.autoplay,
             volume: load.volume,
             muted: load.muted,
+            speed: played.speed,
             video: pick(played.video),
             audio: pick(played.audio),
             subtitles: played.subtitles.as_ref().map(subtitles),
@@ -427,8 +429,15 @@ impl Session for PlaysSession {
             let changed = changes(&played.changes);
             self.core.tell(|sender| sender.set_changes(&changed))?;
         }
+        if was.as_ref().is_none_or(|was| was.speed != played.speed) {
+            self.core.tell(|sender| sender.set_speed(played.speed))?;
+        }
         self.played = Some(played.clone());
         Ok(())
+    }
+
+    fn step(&mut self, forward: bool) -> Result<(), Error> {
+        self.core.tell(|sender| sender.step(forward))
     }
 
     fn stop(&mut self) -> Result<(), Error> {
@@ -456,6 +465,7 @@ impl Session for PlaysSession {
             position: Seconds(status.position),
             at: None,
             duration: status.duration.map(Seconds),
+            speed: status.speed,
         })
     }
 }

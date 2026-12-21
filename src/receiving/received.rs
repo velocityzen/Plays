@@ -18,7 +18,7 @@ use peers::{Asked, Command, Connection, Event, Load, Pick, State, Status, Subtit
 use subtitles::captions::Kind;
 
 use crate::api::commands::window::opened;
-use crate::block::{Block, BlockEvent, PlayedAs};
+use crate::block::{Block, BlockEvent, Direction, PlayedAs};
 use crate::player_window::{Opening, PlayerWindowHandle};
 use crate::receiving::Receiving;
 use crate::settings::{Deblocking, SeveralFiles};
@@ -166,6 +166,16 @@ impl ReceivedCast {
             Command::Seek { time } => self
                 .with_block(cx, |block, _| block.seek(Seconds(time)))
                 .map(|()| self.played_on()),
+            Command::Speed { speed } => self.with_block(cx, |block, cx| block.set_speed(speed, cx)),
+            Command::Step { forward } => self
+                .with_block(cx, |block, cx| {
+                    let direction = match forward {
+                        true => Direction::Forward,
+                        false => Direction::Backward,
+                    };
+                    block.step_frame(direction, cx);
+                })
+                .map(|()| self.played_on()),
             Command::Volume { volume, muted } => self.with_block(cx, |block, _| {
                 block.set_volume(volume);
                 block.set_muted(muted);
@@ -295,6 +305,9 @@ impl ReceivedCast {
             block.set_looping(false);
             block.set_volume(load.volume);
             block.set_muted(load.muted);
+            if load.speed != block.speed() {
+                block.set_speed(load.speed, cx);
+            }
             let played = played_as(&load.changes, block.tone(), block.deblocking());
             block.play_as(played, cx);
         });
@@ -644,6 +657,7 @@ impl ReceivedCast {
                 state: State::Ended,
                 position: 0.0,
                 duration: None,
+                speed: 1.0,
             };
         };
         let block = block.read(cx);
@@ -665,6 +679,7 @@ impl ReceivedCast {
             state,
             position: block.position(),
             duration: block.duration(),
+            speed: block.speed(),
         }
     }
 

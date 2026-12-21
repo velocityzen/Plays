@@ -84,6 +84,7 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
     );
     let load = Load {
         start: 5.0,
+        speed: 1.5,
         subtitles: Some(Subtitles::Stream {
             index: 2,
             forced: true,
@@ -95,12 +96,18 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
         state: State::Playing,
         position: 5.0,
         duration: None,
+        speed: 1.5,
     };
     assert_eq!(sender.status().unwrap(), status);
     sender.pause().unwrap();
     assert_eq!(sender.status().unwrap().state, State::Paused);
     sender.seek(42.0).unwrap();
     assert_eq!(sender.status().unwrap().position, 42.0);
+    sender.set_speed(2.0).unwrap();
+    assert_eq!(sender.status().unwrap().speed, 2.0);
+    sender.play().unwrap();
+    sender.step(true).unwrap();
+    assert_eq!(sender.status().unwrap().state, State::Paused);
     sender.play().unwrap();
     sender.set_volume(0.5, true).unwrap();
     sender.set_tracks(Pick::Default, Pick::Stream(1)).unwrap();
@@ -122,6 +129,9 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
             Command::Load(load),
             Command::Pause,
             Command::Seek { time: 42.0 },
+            Command::Speed { speed: 2.0 },
+            Command::Play,
+            Command::Step { forward: true },
             Command::Play,
             Command::Volume {
                 volume: 0.5,
@@ -185,32 +195,34 @@ fn a_wrong_pin_is_spent_and_the_next_try_shows_another() {
     assert_eq!(fake.receiver().paired()[0].id, paired.id);
 }
 
-/// A status of numbers that JSON hasn't is told with a position of 0 and
-/// no duration, so the sender hears it.
+/// A status of numbers that JSON hasn't is told with a position of 0, no
+/// duration and its own speed, so the sender hears it.
 #[test]
 fn a_status_of_numbers_json_hasnt_is_told_as_one_it_has() {
     let told = [
-        (f64::NAN, Some(f64::INFINITY)),
-        (f64::INFINITY, Some(f64::NAN)),
-        (5.0, Some(f64::NEG_INFINITY)),
+        (f64::NAN, Some(f64::INFINITY), f64::NAN),
+        (f64::INFINITY, Some(f64::NAN), f64::INFINITY),
+        (5.0, Some(f64::NEG_INFINITY), 2.0),
     ];
     let (_receiver, address, heard) = receiving();
     let paired = paired_at(address, &heard);
     let answers = Mutex::new(told.into_iter());
     app(heard, move |asked, _| {
-        let (position, duration) = lock(&answers).next().unwrap();
+        let (position, duration, speed) = lock(&answers).next().unwrap();
         asked.status(Status {
             state: State::Playing,
             position,
             duration,
+            speed,
         });
     });
     let (sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
-    for (position, _) in told {
+    for (position, _, speed) in told {
         let expected = Status {
             state: State::Playing,
             position: if position.is_finite() { position } else { 0.0 },
             duration: None,
+            speed: if speed.is_finite() { speed } else { 1.0 },
         };
         assert_eq!(sender.status().unwrap(), expected, "{position}");
     }
@@ -722,4 +734,33 @@ fn a_sender_that_says_no_name_pairs_as_before() {
     let from = pair_with_m1(address, &Setup::new("").m1(), &heard);
     assert_eq!(from, None);
     assert_eq!(paired_next(&heard), None);
+}
+
+/// A receiver that says it plays faster or slower than Plays plays is
+/// heard at the nearest speed Plays plays at.
+#[test]
+fn a_speed_past_what_plays_plays_at_is_heard_as_the_nearest() {
+    let told = [
+        (10.0, 4.0),
+        (0.01, 0.25),
+        (0.0, 0.25),
+        (-2.0, 0.25),
+        (3.0, 3.0),
+    ];
+    let (_receiver, address, heard) = receiving();
+    let paired = paired_at(address, &heard);
+    let answers = Mutex::new(told.into_iter());
+    app(heard, move |asked, _| {
+        let (speed, _) = lock(&answers).next().unwrap();
+        asked.status(Status {
+            state: State::Playing,
+            position: 1.0,
+            duration: None,
+            speed,
+        });
+    });
+    let (sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    for (speed, heard) in told {
+        assert_eq!(sender.status().unwrap().speed, heard, "{speed}");
+    }
 }

@@ -872,7 +872,7 @@ A block's file plays faster or slower.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `speed`: How fast it plays, as `block.playback.set_speed` takes it, where 1 is its own speed.
-- Caused by: [`block.playback.faster`](#faster), [`block.playback.slower`](#slower), [`block.playback.normal_speed`](#normal-speed), [`block.playback.set_speed`](#speed), [`window.playback.faster`](#faster-in-window), [`window.playback.slower`](#slower-in-window), [`window.playback.normal_speed`](#normal-speed-in-window), [`window.playback.set_speed`](#speed-in-window), [`app.playback.faster`](#faster-in-every-window), [`app.playback.slower`](#slower-in-every-window), [`app.playback.normal_speed`](#normal-speed-in-every-window), [`app.playback.set_speed`](#speed-in-every-window), or the start of a cast, which plays at its own speed.
+- Caused by: [`block.playback.faster`](#faster), [`block.playback.slower`](#slower), [`block.playback.normal_speed`](#normal-speed), [`block.playback.set_speed`](#speed), [`window.playback.faster`](#faster-in-window), [`window.playback.slower`](#slower-in-window), [`window.playback.normal_speed`](#normal-speed-in-window), [`window.playback.set_speed`](#speed-in-window), [`app.playback.faster`](#faster-in-every-window), [`app.playback.slower`](#slower-in-every-window), [`app.playback.normal_speed`](#normal-speed-in-every-window), [`app.playback.set_speed`](#speed-in-every-window), or the start of a cast to a device that plays at its own speed, as all but another Plays do.
 
 #### block.playback.chapter_changed
 

@@ -391,11 +391,19 @@ impl Playback {
     }
 
     /// Pause and show the next frame or the one before, as `direction`
-    /// says. Only here: a device can't step through frames, so while the
-    /// block casts nothing happens. Whether it stepped.
+    /// says: here, or on a device that plays the media itself, as another
+    /// Plays does. Other devices can't step through frames, so while the
+    /// block casts to one nothing happens. Whether it stepped.
     pub fn step_frame(&mut self, direction: Direction) -> bool {
-        if self.casting().is_some() {
-            return false;
+        if let Some(device) = self.casting() {
+            if !device.kind.plays_itself() {
+                return false;
+            }
+            let Some(cast) = &mut self.cast else {
+                return false;
+            };
+            cast.link.step(matches!(direction, Direction::Forward));
+            return true;
         }
         let frame = 1.0
             / self
@@ -535,14 +543,19 @@ impl Playback {
         self.player.set_audio_delay(delay);
     }
 
-    /// Play faster or slower here. A device plays at its own speed, so
-    /// while the block casts it stays as it is.
+    /// Play faster or slower: here, and on a device that plays the media
+    /// itself, as another Plays does. Other devices play at their own
+    /// speed, so while the block casts to one it stays as it is.
     pub fn set_speed(&mut self, speed: f64) {
-        if self.casting().is_none() {
-            self.player.set_speed(speed);
-            if let Some(player) = self.ahead() {
-                player.set_speed(speed);
-            }
+        if (self.casting()).is_some_and(|device| !device.kind.plays_itself()) {
+            return;
+        }
+        self.player.set_speed(speed);
+        if let Some(player) = self.ahead() {
+            player.set_speed(speed);
+        }
+        if let Some(cast) = &mut self.cast {
+            cast.link.set_speed(speed);
         }
     }
 
@@ -621,8 +634,12 @@ impl Playback {
     pub fn hand_over(&mut self, cast: Cast) {
         // A device it cast to before lets go, and with it the sound.
         self.let_go_of_cast();
-        // The device plays at its own speed, which a picture here follows.
-        self.player.set_speed(1.0);
+        // A device plays at its own speed, which a picture here follows;
+        // one that plays the media itself, as another Plays does, at the
+        // block's.
+        if !cast.link.device().kind.plays_itself() {
+            self.player.set_speed(1.0);
+        }
         // Its decoder is kept while it waits, or follows the device.
         self.player.stay_awake(true);
         if cast.picture_here {

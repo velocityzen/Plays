@@ -201,6 +201,7 @@ fn taken(tc: &TestCase) -> Command {
             autoplay: tc.draw(gs::booleans()),
             volume: number(tc, 0.0, 1.0, false) as f32,
             muted: tc.draw(gs::booleans()),
+            speed: number(tc, 0.25, 4.0, false),
             video: played(tc),
             audio: played(tc),
             subtitles: subtitles(tc),
@@ -255,7 +256,8 @@ fn changes(tc: &TestCase, any: bool) -> Changes {
 /// A command, its numbers in range, else any where `any`.
 pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
     let volume = |tc: &TestCase| number(tc, 0.0, 1.0, any) as f32;
-    match tc.draw(gs::integers::<u8>().max_value(9)) {
+    let speed = |tc: &TestCase| number(tc, 0.25, 4.0, any);
+    match tc.draw(gs::integers::<u8>().max_value(11)) {
         0 => Command::Load(Load {
             url: url(tc),
             title: title(tc),
@@ -263,6 +265,7 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
             autoplay: tc.draw(gs::booleans()),
             volume: volume(tc),
             muted: tc.draw(gs::booleans()),
+            speed: speed(tc),
             video: pick(tc),
             audio: pick(tc),
             subtitles: subtitles(tc),
@@ -287,6 +290,10 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
         },
         7 => Command::Changes(changes(tc, any)),
         8 => Command::Status,
+        9 => Command::Speed { speed: speed(tc) },
+        10 => Command::Step {
+            forward: tc.draw(gs::booleans()),
+        },
         _ => Command::Stop,
     }
 }
@@ -307,6 +314,7 @@ pub(crate) fn said(tc: &TestCase) -> Said {
                 ])),
                 position: number(tc, 0.0, 1e6, false),
                 duration: tc.draw(gs::booleans()).then(|| number(tc, 0.0, 1e6, false)),
+                speed: number(tc, 0.25, 4.0, false),
             },
         },
         2 => Said::Refused {
@@ -399,12 +407,14 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             && named(&changes.deblock)
     };
     let on = |video: Pick, audio: Pick| video != Pick::Off && audio != Pick::Off;
+    let a_speed = |speed: f64| (0.25..=4.0).contains(&speed);
     match &checked {
         Command::Load(load) => {
             assert!(on(load.video, load.audio), "{load:?}");
             assert!(at(&load.url, file_types::STREAM_SCHEMES), "{}", load.url);
             assert!(load.start.is_finite() && load.start >= 0.0);
             assert!((0.0..=1.0).contains(&load.volume));
+            assert!(a_speed(load.speed), "{}", load.speed);
             assert!(changes_hold(&load.changes));
             assert!(load.cast.len() <= MOST_CAST, "{}", load.cast.len());
             if let Some(Subtitles::File { url, class, .. }) = &load.subtitles {
@@ -420,6 +430,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
         }
         Command::Seek { time } => assert!(time.is_finite() && *time >= 0.0),
         Command::Volume { volume, .. } => assert!((0.0..=1.0).contains(volume)),
+        Command::Speed { speed } => assert!(a_speed(*speed), "{speed}"),
         Command::Changes(changes) => assert!(changes_hold(changes)),
         Command::Tracks { video, audio } => {
             assert!(on(*video, *audio));

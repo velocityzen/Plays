@@ -152,6 +152,7 @@ pub(super) fn load_of(name: &str) -> Load {
         autoplay: false,
         volume: 1.0,
         muted: false,
+        speed: 1.0,
         video: Pick::Default,
         audio: Pick::Default,
         subtitles: None,

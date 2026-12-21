@@ -193,6 +193,8 @@ fn what_a_plays_asked_is_said_as_it_is() {
             ("Tracks", "video default, audio default".into()),
             ("Subtitles", "None".into()),
             ("Changes", "None".into()),
+            ("Speed", "×1".into()),
+            ("Frame steps", "None".into()),
         ]
     );
     let changed = Taken {
@@ -217,6 +219,8 @@ fn what_a_plays_asked_is_said_as_it_is() {
             deinterlace: true,
             deblock: "strong".into(),
         },
+        speed: 0.5,
+        stepped: (3, 0),
     };
     assert_eq!(
         changed.said(),
@@ -231,8 +235,15 @@ fn what_a_plays_asked_is_said_as_it_is() {
                  deinterlaced, deblocked strong"
                     .into()
             ),
+            ("Speed", "×0.5".into()),
+            ("Frame steps", "3 forward".into()),
         ]
     );
+    let back = Taken {
+        stepped: (1, 2),
+        ..changed
+    };
+    assert_eq!(back.said()[5].1, "1 forward, 2 back");
 }
 
 /// Subtitles are said by where they come from, and whether only their

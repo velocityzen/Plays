@@ -164,15 +164,18 @@ impl Asked {
     }
 }
 
-/// `status` as it's sent: a position that isn't a finite number as 0, and
-/// such a duration as none, as JSON has no such numbers and the sender
-/// would hear none of it.
+/// `status` as it's sent: a position that isn't a finite number as 0,
+/// such a duration as none, and such a speed as its own, as JSON has no
+/// such numbers and the sender would hear none of it.
 fn sendable(status: Status) -> Status {
     Status {
         position: Some(status.position)
             .filter(|position| position.is_finite())
             .unwrap_or_default(),
         duration: status.duration.filter(|duration| duration.is_finite()),
+        speed: Some(status.speed)
+            .filter(|speed| speed.is_finite())
+            .unwrap_or(1.0),
         ..status
     }
 }

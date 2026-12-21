@@ -15,11 +15,14 @@ enum Ask {
         web: bool,
         start: f64,
         volume: f32,
+        speed: f64,
         autoplay: bool,
     },
     Play,
     Pause,
     Seek(f64),
+    Speed(f64),
+    Step(bool),
     Volume(f32, bool),
     Tracks,
     Subtitles,
@@ -45,8 +48,28 @@ fn volume(tc: &TestCase) -> f32 {
     ))
 }
 
+/// Any speed: often one Plays plays at, at its ends, or none, or not a
+/// number.
+fn speed(tc: &TestCase) -> f64 {
+    tc.draw(hegel::one_of!(
+        gs::sampled_from(vec![
+            0.25,
+            1.0,
+            4.0,
+            0.0,
+            -1.0,
+            0.2,
+            4.5,
+            f64::NAN,
+            f64::INFINITY
+        ]),
+        gs::floats::<f64>().min_value(0.25).max_value(4.0),
+        gs::floats::<f64>(),
+    ))
+}
+
 fn ask(tc: &TestCase) -> Ask {
-    match tc.draw(gs::integers::<u8>().max_value(10)) {
+    match tc.draw(gs::integers::<u8>().max_value(12)) {
         0..=2 => {
             // Mostly right, so one load often follows another.
             let right = tc.draw(gs::weighted_booleans(0.7));
@@ -54,6 +77,7 @@ fn ask(tc: &TestCase) -> Ask {
                 web: right || tc.draw(gs::booleans()),
                 start: if right { 0.0 } else { time(tc) },
                 volume: if right { 1.0 } else { volume(tc) },
+                speed: if right { 1.0 } else { speed(tc) },
                 autoplay: tc.draw(gs::booleans()),
             }
         }
@@ -64,6 +88,8 @@ fn ask(tc: &TestCase) -> Ask {
         7 => Ask::Tracks,
         8 => Ask::Subtitles,
         9 => Ask::Changes,
+        10 => Ask::Speed(speed(tc)),
+        11 => Ask::Step(tc.draw(gs::booleans())),
         _ => Ask::Status,
     }
 }
@@ -78,11 +104,18 @@ fn a_volume(volume: f32) -> bool {
     (0.0..=1.0).contains(&volume)
 }
 
+/// Whether a receiver plays at `speed`: no more than 4 times faster or
+/// slower than its own.
+fn a_speed(speed: f64) -> bool {
+    (0.25..=4.0).contains(&speed)
+}
+
 /// What a paired sender asks, in any order, of what's right and of what's
 /// not, is answered: done where it's right and something plays, else
 /// refused, with the cast going on. What's loaded plays in a window of its
-/// own, each load in place of the one before, in the same window; nothing
-/// playing, its state is ended. Once the sender stops, its window closes.
+/// own, each load in place of the one before, in the same window, at the
+/// speed last told; nothing playing, its state is ended. Once the sender
+/// stops, its window closes.
 #[hegel::test(test_cases = 40)]
 fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
     let mut cx = TestAppContext::single();
@@ -92,6 +125,8 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
     let sender = std::sync::Arc::new(sender);
     let clip = load_of("clip.mp4");
     let mut playing = false;
+    // The speed it plays at, as last told.
+    let mut at_speed = 1.0;
     // The window what's cast plays in, once it's loaded.
     let mut cast_in = None;
     for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(10)) {
@@ -101,6 +136,7 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
                 web,
                 start,
                 volume,
+                speed,
                 autoplay,
             } => {
                 let load = Load {
@@ -111,19 +147,27 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
                     },
                     start,
                     volume,
+                    speed,
                     autoplay,
                     ..clip.clone()
                 };
                 let sender = sender.clone();
                 let done = meanwhile(&mut cx, move || sender.load(&load)).is_ok();
-                (done, web && a_time(start) && a_volume(volume))
+                if done {
+                    at_speed = speed;
+                }
+                let right = web && a_time(start) && a_volume(volume) && a_speed(speed);
+                (done, right)
             }
             Ask::Status => {
                 let sender = sender.clone();
                 let status = meanwhile(&mut cx, move || sender.status());
+                let said = status.as_ref().ok();
                 if !playing {
-                    assert_eq!(status.as_ref().map(|s| s.state).ok(), Some(State::Ended));
+                    assert_eq!(said.map(|s| s.state), Some(State::Ended));
                 }
+                let speed = if playing { at_speed } else { 1.0 };
+                assert_eq!(said.map(|s| s.speed), Some(speed), "the speed told");
                 (status.is_ok(), true)
             }
             ask => {
@@ -131,6 +175,8 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
                     Ask::Play => (Box::new(Sender::play), true),
                     Ask::Pause => (Box::new(Sender::pause), true),
                     Ask::Seek(time) => (Box::new(move |s| s.seek(time)), a_time(time)),
+                    Ask::Speed(speed) => (Box::new(move |s| s.set_speed(speed)), a_speed(speed)),
+                    Ask::Step(forward) => (Box::new(move |s| s.step(forward)), true),
                     Ask::Volume(volume, muted) => (
                         Box::new(move |s| s.set_volume(volume, muted)),
                         a_volume(volume),
@@ -148,8 +194,10 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
             }
         };
         assert_eq!(done, right, "{ask:?}, playing: {playing}");
-        if matches!(ask, Ask::Load { .. }) && done {
-            playing = true;
+        match ask {
+            Ask::Load { .. } if done => playing = true,
+            Ask::Speed(speed) if done => at_speed = speed,
+            _ => {}
         }
         let opened: Vec<_> = windows(&mut cx)
             .into_iter()

@@ -26,13 +26,16 @@ impl Block {
     }
 
     /// Play at `speed`, from `MIN_SPEED` to `MAX_SPEED`, and show the reel
-    /// at it; not while it casts, as a device plays at its own.
+    /// at it; not while it casts to a device that plays at its own speed,
+    /// as all but another Plays do.
     pub fn set_speed(&mut self, speed: f64, cx: &mut Context<Self>) {
         self.set_speed_rolling(speed, Roll::Still, cx);
     }
 
     fn set_speed_rolling(&mut self, speed: f64, roll: Roll, cx: &mut Context<Self>) {
-        if let Some(device) = self.casting() {
+        if let Some(device) = self.casting()
+            && !device.kind.plays_itself()
+        {
             let note = format!("{} plays at its own speed", device.name);
             self.note(note, cx);
             return;

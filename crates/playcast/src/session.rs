@@ -52,6 +52,10 @@ pub struct Taken {
     pub audio: Pick,
     pub subtitles: Option<Subtitles>,
     pub changes: Changes,
+    /// How fast it was asked to play: 1 at its own speed.
+    pub speed: f64,
+    /// How many frames it was asked to step through: forward, and back.
+    pub stepped: (u32, u32),
 }
 
 impl Taken {
@@ -64,11 +68,13 @@ impl Taken {
             audio: load.audio,
             subtitles: load.subtitles.clone(),
             changes: load.changes.clone(),
+            speed: load.speed,
+            stepped: (0, 0),
         }
     }
 
     /// Each, as the window says it, by what it is.
-    pub fn said(&self) -> [(&'static str, String); 4] {
+    pub fn said(&self) -> [(&'static str, String); 6] {
         let volume = format!("{:.0}%", self.volume * 100.0);
         [
             (
@@ -87,7 +93,22 @@ impl Taken {
                 self.subtitles.as_ref().map_or_else(|| "None".into(), shown),
             ),
             ("Changes", changed(&self.changes)),
+            ("Speed", format!("×{}", self.speed)),
+            ("Frame steps", stepped(self.stepped)),
         ]
+    }
+}
+
+/// The frames stepped through, `(forward, back)`, as they're said.
+fn stepped((forward, back): (u32, u32)) -> String {
+    let said: Vec<String> = [(forward, "forward"), (back, "back")]
+        .into_iter()
+        .filter(|&(frames, _)| frames > 0)
+        .map(|(frames, way)| format!("{frames} {way}"))
+        .collect();
+    match said.is_empty() {
+        true => "None".into(),
+        false => said.join(", "),
     }
 }
 

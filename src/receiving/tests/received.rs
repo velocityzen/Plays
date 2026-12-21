@@ -335,6 +335,43 @@ fn the_blocks_of_one_sender_play_in_its_window_each_driven_by_its_own(cx: &mut T
     assert!(second.read_with(&cx, |block, _| block.is_playing()));
 }
 
+/// A sender's block plays here at its speed, from its load and as it
+/// changes, and that speed is said back. A frame step pauses the block
+/// and steps it a frame on. A speed past what Plays plays at is refused,
+/// and the block plays on as it was.
+#[gpui::test]
+fn a_senders_speed_plays_here_and_its_frame_steps_step_the_block(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let load = Load {
+        speed: 1.5,
+        cast: "a block".into(),
+        ..load_of("clip.mp4")
+    };
+    let source = source_of(&load.url);
+    ask(&mut cx, &sender, move |sender| sender.load(&load)).expect("loaded");
+    let (_, block) = playing(&mut cx, &source);
+    let speed = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.speed());
+    assert_eq!(speed(&cx), 1.5);
+
+    ask(&mut cx, &sender, |sender| sender.set_speed(2.0)).unwrap();
+    assert_eq!(speed(&cx), 2.0);
+    let status = ask(&mut cx, &sender, |sender| sender.status()).unwrap();
+    assert_eq!(status.speed, 2.0);
+
+    ask(&mut cx, &sender, |sender| sender.play()).unwrap();
+    ask(&mut cx, &sender, |sender| sender.step(true)).unwrap();
+    block.read_with(&cx, |block, _| {
+        assert!(!block.is_playing());
+        let position = block.position();
+        assert!(position > 0.0 && position < 0.2, "{position}");
+    });
+
+    assert!(ask(&mut cx, &sender, |sender| sender.set_speed(8.0)).is_err());
+    assert_eq!(speed(&cx), 2.0);
+}
+
 #[gpui::test]
 fn a_senders_window_is_named_after_it_and_follows_its_name(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);

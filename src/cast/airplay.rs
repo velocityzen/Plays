@@ -566,6 +566,7 @@ impl Session for AirPlaySession {
             position: Seconds(position),
             at: None,
             duration: self.info.duration.map(Seconds),
+            speed: 1.0,
         })
     }
 }
