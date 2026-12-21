@@ -2,6 +2,13 @@ use super::*;
 use crate::speed::Speed;
 use crate::testing::Scratch;
 
+fn controller(id: &str, byte: u8) -> Controller {
+    Controller {
+        id: id.into(),
+        key: [byte; 32],
+    }
+}
+
 fn paired(id: &str, byte: u8) -> Paired {
     Paired {
         id: id.into(),
@@ -20,6 +27,12 @@ fn settings_are_kept_and_read_back() {
         password: "hunter2".into(),
         speed: Speed::Limited(2_500_000.0),
         late: Late::at(0.4),
+        plays: Capabilities {
+            decodes: [Codec::Hevc, Codec::ProRes422].into(),
+            hdr: [Hdr::Pq].into(),
+            screen: Some((1920, 1080)),
+            channels: Some(6),
+        },
     };
     settings.write(&folder).unwrap();
     assert_eq!(Settings::read(&folder), settings);
@@ -53,6 +66,107 @@ fn settings_kept_in_part_keep_that_part() {
     let read = Settings::read(&scratch.folder());
     assert_eq!(read.name, "Den");
     assert_eq!(read.device, Settings::default().device);
+    assert_eq!(read.plays, plays_default());
+}
+
+/// What it says it can do as a Plays is kept as its advert says it, and
+/// read back as an advert is: what can't be read isn't said, and none of
+/// it said, it can do nothing.
+#[test]
+fn what_a_plays_can_do_is_kept_as_its_advert_says_it() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let settings = Settings {
+        device: Device::Plays,
+        plays: plays_default(),
+        ..Settings::default()
+    };
+    settings.write(&folder).unwrap();
+    let text = fs::read_to_string(scratch.file(SETTINGS)).unwrap();
+    let kept: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let said: serde_json::Map<String, serde_json::Value> = plays_default()
+        .txt()
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.into()))
+        .collect();
+    assert_eq!(kept["plays"], serde_json::Value::Object(said));
+    assert_eq!(kept["device"], "plays");
+
+    let written = r#"{"plays": {"dec": "hevc,mpeg2,av1", "hdr": "dv", "px": "huge", "ch": "0"}}"#;
+    fs::write(scratch.file(SETTINGS), written).unwrap();
+    let read = Settings::read(&folder).plays;
+    assert_eq!(read.decodes, [Codec::Hevc, Codec::Av1].into());
+    assert_eq!(
+        (read.hdr.len(), read.screen, read.channels),
+        (0, None, None)
+    );
+    fs::write(scratch.file(SETTINGS), r#"{"plays": {}}"#).unwrap();
+    assert_eq!(Settings::read(&folder).plays, Capabilities::default());
+}
+
+/// Who it is as a Plays, and the senders paired with it by the names they
+/// said, are kept and read back; with none kept, it's a new one that no
+/// sender paired with, kept from then on.
+#[test]
+fn who_it_is_as_a_plays_is_kept_and_read_back() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let first = plays_identity(&folder);
+    assert!(first.senders.is_empty());
+    assert_eq!(plays_identity(&folder), first, "kept");
+    let identity = PlaysIdentity {
+        senders: vec![
+            (controller("Laptop", 1), Some("Laptop".into())),
+            (controller("Phone", 2), None),
+        ],
+        ..first
+    };
+    keep_plays_identity(&folder, &identity).unwrap();
+    assert_eq!(plays_identity(&folder), identity);
+    assert_ne!(PlaysIdentity::new().secret, identity.secret, "each its own");
+}
+
+/// A file that isn't who it is as a Plays, or whose keys aren't keys,
+/// gives a new one, which is kept in its place.
+#[test]
+fn a_broken_plays_identity_gives_a_new_one_kept_in_its_place() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let old = PlaysIdentity {
+        senders: vec![(controller("Laptop", 1), Some("Laptop".into()))],
+        ..PlaysIdentity::new()
+    };
+    let broken_secret = |secret: String| KeptPlays {
+        secret,
+        ..KeptPlays::of(&old)
+    };
+    let broken_sender = |key: String| KeptPlays {
+        senders: vec![KeptSender {
+            id: "Laptop".into(),
+            key,
+            name: None,
+        }],
+        ..KeptPlays::of(&old)
+    };
+    let mut broken = vec!["not json".to_owned(), r#"{"senders": []}"#.to_owned()];
+    for kept in [
+        broken_secret("ab".repeat(31)),
+        broken_secret("zz".repeat(32)),
+        broken_sender("ab".repeat(33)),
+        broken_sender("é".repeat(32)),
+    ] {
+        broken.push(serde_json::to_string(&kept).unwrap());
+    }
+    fs::create_dir_all(&scratch.0).unwrap();
+    for broken in broken {
+        fs::write(scratch.file(PLAYS), &broken).unwrap();
+        let new = plays_identity(&folder);
+        assert_ne!(new.secret, old.secret, "{broken}");
+        assert!(new.senders.is_empty(), "{broken}");
+        assert_eq!(plays_identity(&folder), new, "kept in place of {broken}");
+    }
+    keep_plays_identity(&folder, &old).unwrap();
+    assert_eq!(plays_identity(&folder), old, "whole, it's read");
 }
 
 #[test]
@@ -181,8 +295,9 @@ fn what_is_kept_is_the_users_alone() {
     let scratch = Scratch::new();
     let folder = scratch.folder();
     airplay_identity(&folder);
+    plays_identity(&folder);
     Settings::default().write(&folder).unwrap();
-    for name in [AIRPLAY, SETTINGS] {
+    for name in [AIRPLAY, PLAYS, SETTINGS] {
         let mode = fs::metadata(scratch.file(name))
             .unwrap()
             .permissions()
@@ -193,7 +308,7 @@ fn what_is_kept_is_the_users_alone() {
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
-    assert_eq!(names.len(), 2, "nothing left beside them: {names:?}");
+    assert_eq!(names.len(), 3, "nothing left beside them: {names:?}");
 }
 
 /// Where the folder can't be made, nothing is kept, and it says so.

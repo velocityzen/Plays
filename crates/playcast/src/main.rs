@@ -1,7 +1,7 @@
 //! PlayCast: a streaming device emulator to cast to while developing. It
-//! acts as an Apple TV, a TV or a set-top box, which Plays finds, pairs
-//! with and casts to as it does to the real one, and shows what senders
-//! do and what it plays.
+//! acts as an Apple TV, a TV, a set-top box or another Plays, which Plays
+//! finds, pairs with and casts to as it does to the real one, and shows
+//! what senders do and what it plays.
 
 mod airplay;
 mod assets;
@@ -16,6 +16,7 @@ mod loader;
 mod logged;
 mod picture;
 mod player;
+mod plays;
 mod screen;
 mod session;
 mod speaker;
@@ -33,9 +34,9 @@ actions!(playcast, [Quit]);
 /// program run outside an app bundle by its file's name.
 const NAME: &str = "PlayCast";
 
-/// What's logged where `RUST_LOG` doesn't say: PlayCast's and the AirPlay
-/// crate's info.
-const LOG: &str = concat!(env!("CARGO_CRATE_NAME"), "=info,airplay=info");
+/// What's logged where `RUST_LOG` doesn't say: PlayCast's, the AirPlay
+/// crate's and the peers crate's info.
+const LOG: &str = concat!(env!("CARGO_CRATE_NAME"), "=info,airplay=info,peers=info");
 
 fn main() {
     let logged = logged::init(LOG);

@@ -1,16 +1,17 @@
 //! What PlayCast keeps between runs, in `playcast` in the user's config
 //! folder: what it acts as, who it is to the senders that paired with it,
-//! so a restart does not ask them to pair again, and how its window is
-//! laid out.
+//! on AirPlay and as a Plays, so a restart does not ask them to pair
+//! again, and how its window is laid out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use airplay::receiver::{Identity, Paired};
-use serde::{Deserialize, Serialize};
+use peers::{Capabilities, Codec, Controller, Hdr};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::device::{Device, SignIn};
 use crate::speed::{Late, Speed};
@@ -50,6 +51,9 @@ pub struct Settings {
     pub speed: Speed,
     /// How late it answers senders.
     pub late: Late,
+    /// What it says it can do, acting as a Plays.
+    #[serde(with = "told")]
+    pub plays: Capabilities,
 }
 
 impl Default for Settings {
@@ -61,12 +65,43 @@ impl Default for Settings {
             password: String::new(),
             speed: Speed::Unlimited,
             late: Late::default(),
+            plays: plays_default(),
         }
+    }
+}
+
+/// What it says it can do as a Plays till that's set: every codec and
+/// kind of ProRes decoded on its GPU, PQ and HLG, a 4K screen and stereo.
+pub fn plays_default() -> Capabilities {
+    Capabilities {
+        decodes: Codec::ALL.into(),
+        hdr: Hdr::ALL.into(),
+        screen: Some((3840, 2160)),
+        channels: Some(2),
+    }
+}
+
+/// What a Plays says it can do, kept as its advert's TXT record says it,
+/// and read back as one is: what can't be read isn't said.
+mod told {
+    use super::{BTreeMap, Capabilities, Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(told: &Capabilities, to: S) -> Result<S::Ok, S::Error> {
+        let txt: BTreeMap<&str, String> = told.txt().into_iter().collect();
+        txt.serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Capabilities, D::Error> {
+        let txt = BTreeMap::<String, String>::deserialize(from)?;
+        Ok(Capabilities::from_txt(|key| {
+            txt.get(key).map(String::as_str)
+        }))
     }
 }
 
 const SETTINGS: &str = "settings.json";
 const AIRPLAY: &str = "airplay.json";
+const PLAYS: &str = "plays.json";
 const LAYOUT: &str = "layout.json";
 
 impl Settings {
@@ -212,6 +247,91 @@ impl KeptIdentity {
             id: self.id,
             key: unhex(&self.key)?,
             paired,
+        })
+    }
+}
+
+/// Who it is to other Plays: the seed of its key (`peers::identity`), and
+/// the senders that paired with it, oldest first, each with the name it
+/// said as it paired.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PlaysIdentity {
+    pub secret: [u8; 32],
+    pub senders: Vec<(Controller, Option<String>)>,
+}
+
+impl PlaysIdentity {
+    /// A new one, its key made at random, that no sender paired with.
+    pub fn new() -> Self {
+        Self {
+            secret: peers::Identity::new("").secret(),
+            senders: Vec::new(),
+        }
+    }
+}
+
+/// Who it is to other Plays as kept in `folder`; a new one where none is,
+/// or it can't be read, which is kept from then on.
+pub fn plays_identity(folder: &Folder) -> PlaysIdentity {
+    if let Some(kept) = read::<KeptPlays>(folder, PLAYS).and_then(KeptPlays::identity) {
+        return kept;
+    }
+    let identity = PlaysIdentity::new();
+    if let Err(err) = keep_plays_identity(folder, &identity) {
+        log::warn!("could not keep who PlayCast is as a Plays: {err}");
+    }
+    identity
+}
+
+/// Keep `identity` in `folder`, for the next run.
+pub fn keep_plays_identity(folder: &Folder, identity: &PlaysIdentity) -> io::Result<()> {
+    write(folder, PLAYS, &KeptPlays::of(identity))
+}
+
+/// Who it is to other Plays as kept: its keys in hex.
+#[derive(Serialize, Deserialize)]
+struct KeptPlays {
+    secret: String,
+    senders: Vec<KeptSender>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptSender {
+    id: String,
+    key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+impl KeptPlays {
+    fn of(identity: &PlaysIdentity) -> Self {
+        Self {
+            secret: hex(&identity.secret),
+            senders: identity
+                .senders
+                .iter()
+                .map(|(sender, name)| KeptSender {
+                    id: sender.id.clone(),
+                    key: hex(&sender.key),
+                    name: name.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The identity, if every key in it is one.
+    fn identity(self) -> Option<PlaysIdentity> {
+        let senders = self
+            .senders
+            .into_iter()
+            .map(|sender| {
+                let key = unhex(&sender.key)?;
+                Some((Controller { id: sender.id, key }, sender.name))
+            })
+            .collect::<Option<_>>()?;
+        Some(PlaysIdentity {
+            secret: unhex(&self.secret)?,
+            senders,
         })
     }
 }

@@ -10,6 +10,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 
 use super::*;
+use crate::device::Device;
 use crate::fetch;
 use crate::loader::Ranges;
 use crate::speaker::RATE;
@@ -164,7 +165,7 @@ fn pair(airplay: &AirPlay, session: &Shown<Session>) -> Credentials {
 /// AirPlay 2's, and how a sender signs in.
 #[test]
 fn each_device_says_what_it_is_as_plays_reads_it() {
-    for device in Device::ALL {
+    for device in Device::AIRPLAY {
         for sign_in in SignIn::ALL {
             let (airplay, _) = start(&settings(device, sign_in), Identity::new(), None);
             let found = found(&airplay);
@@ -264,7 +265,7 @@ fn a_sender_signs_in_with_the_password_alone() {
 /// Open, it lets any sender in, AirPlay 1's and 2's.
 #[test]
 fn an_open_device_lets_any_sender_in() {
-    for device in Device::ALL {
+    for device in Device::AIRPLAY {
         let (airplay, session) = start(&settings(device, SignIn::Open), Identity::new(), None);
         connect(&airplay, None).unwrap().stop();
         assert!(airplay.identity().paired.is_empty(), "{device:?}");
@@ -509,7 +510,7 @@ fn a_tv_with_airplay_built_in_says_its_screen_before_pairing() {
 fn emulated(network: Arc<Network>, clock: Clock) -> Emulated {
     let (nudge, _) = futures::channel::mpsc::unbounded();
     Emulated {
-        device: Device::AppleTv4k,
+        device: Device::AppleTv4k.airplay().unwrap(),
         folder: None,
         identity: Mutex::new(Identity::new()),
         session: Shown::new(Session::default(), nudge),

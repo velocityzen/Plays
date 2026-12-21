@@ -3,7 +3,8 @@
 //! pairing. When one asks to pair, a PIN is made for it, which the app
 //! shows, and the sender tries it once. A sender paired verifies, says who
 //! it is, and then what it asks goes to the app, which answers each
-//! (`Asked`); the app tells it what happens as it plays (`Tells`).
+//! (`Asked`); the app tells it what happens as it plays (`Tells`). Each is
+//! written as the app gives it, so the sender hears them in that order.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -131,37 +132,75 @@ impl Tells {
 }
 
 /// A request for the app to answer, in time: one it lets go of is
-/// refused.
+/// refused. The answer is written to the sender as it's given, so what the
+/// app tells after it (`Tells`) comes after it.
 pub struct Asked {
     /// Checked (`Command::checked`).
     pub command: Command,
-    answer: mpsc::Sender<Said>,
+    answer: Answer,
 }
 
 impl Asked {
     pub fn done(self) {
-        let _ = self.answer.send(Said::Done { re: 0 });
+        let re = self.answer.re;
+        self.answer.give(&Said::Done { re });
     }
 
-    /// Answer with `status`: a position that isn't a finite number as 0,
-    /// and such a duration as none, as JSON has no such numbers and the
-    /// sender would hear none of it.
+    /// Answer with `status`, as it's sent (`sendable`).
     pub fn status(self, status: Status) {
-        let status = Status {
-            position: Some(status.position)
-                .filter(|position| position.is_finite())
-                .unwrap_or_default(),
-            duration: status.duration.filter(|duration| duration.is_finite()),
-            ..status
-        };
-        let _ = self.answer.send(Said::Status { re: 0, status });
+        let re = self.answer.re;
+        self.answer.give(&Said::Status {
+            re,
+            status: sendable(status),
+        });
     }
 
     pub fn refuse(self, why: impl Into<String>) {
-        let _ = self.answer.send(Said::Refused {
-            re: 0,
+        let re = self.answer.re;
+        self.answer.give(&Said::Refused {
+            re,
             why: why.into(),
         });
+    }
+}
+
+/// `status` as it's sent: a position that isn't a finite number as 0, and
+/// such a duration as none, as JSON has no such numbers and the sender
+/// would hear none of it.
+fn sendable(status: Status) -> Status {
+    Status {
+        position: Some(status.position)
+            .filter(|position| position.is_finite())
+            .unwrap_or_default(),
+        duration: status.duration.filter(|duration| duration.is_finite()),
+        ..status
+    }
+}
+
+/// Where the answer to a request goes: the sender, by the request's
+/// number.
+struct Answer {
+    re: u64,
+    writer: Writer,
+    /// Whether it was answered: by the app, or as refused, as the app didn't
+    /// answer in time. Held while the answer is written, so it's written
+    /// once.
+    answered: Arc<Mutex<bool>>,
+    /// Tells the connection it was answered, and whether that was written.
+    written: mpsc::Sender<bool>,
+}
+
+impl Answer {
+    /// Write `said` to the sender, where it wasn't answered.
+    fn give(self, said: &Said) {
+        let mut answered = lock(&self.answered);
+        if *answered {
+            return;
+        }
+        *answered = true;
+        let written = write_line(&mut *lock(&self.writer), said).is_ok();
+        drop(answered);
+        let _ = self.written.send(written);
     }
 }
 
@@ -192,6 +231,8 @@ struct Shared {
     incoming: Events<Incoming>,
     stop: AtomicBool,
     next: AtomicU64,
+    /// How long the app has to answer a request: `ANSWER`, but in tests.
+    answer_within: Mutex<Duration>,
 }
 
 /// Takes senders, as long as it's kept.
@@ -225,6 +266,7 @@ impl Receiver {
             incoming,
             stop: AtomicBool::new(false),
             next: AtomicU64::new(1),
+            answer_within: Mutex::new(ANSWER),
         });
         let thread = thread::Builder::new()
             .name("plays receiver".into())
@@ -251,6 +293,12 @@ impl Receiver {
     /// Its id, as its advert gives it.
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Give the app `limit` to answer each request, in place of `ANSWER`.
+    #[cfg(test)]
+    pub(crate) fn answer_within(&self, limit: Duration) {
+        *lock(&self.shared.answer_within) = limit;
     }
 
     /// The port it listens on.
@@ -548,11 +596,13 @@ fn sealed(
     while let Some(line) = lines.next()? {
         let (id, command) = request::<Command>(&line)?;
         let stop = matches!(command, Ok(Command::Stop));
-        let said = match command.and_then(Command::checked) {
-            Err(why) => Said::Refused { re: id, why },
-            Ok(command) => answered(&asks, command, id),
-        };
-        write_line(&mut *lock(&writer), &said)?;
+        match command.and_then(Command::checked) {
+            Err(why) => write_line(&mut *lock(&writer), &Said::Refused { re: id, why })?,
+            Ok(command) => {
+                let limit = *lock(&shared.answer_within);
+                answer(&asks, command, id, &writer, limit)?;
+            }
+        }
         if stop {
             break;
         }
@@ -575,23 +625,55 @@ pub(crate) fn request<C: for<'de> Deserialize<'de>>(
     Ok((id, command))
 }
 
-/// What the app answers `command`, as numbered `id`.
-fn answered(asks: &Events<Asked>, command: Command, id: u64) -> Said {
-    let (answer, answer_heard) = mpsc::channel();
-    if !asks.send(Asked { command, answer }) {
-        return Said::Refused {
+/// Have the app answer `command`, as numbered `id`, which it writes with
+/// `writer` as it does: refused where the app doesn't take it, or doesn't
+/// answer within `limit`. An error where the answer couldn't be written.
+fn answer(
+    asks: &Events<Asked>,
+    command: Command,
+    id: u64,
+    writer: &Writer,
+    limit: Duration,
+) -> Result<()> {
+    let answered = Arc::new(Mutex::new(false));
+    let (written, heard) = mpsc::channel();
+    let asked = Asked {
+        command,
+        answer: Answer {
             re: id,
-            why: "it isn't playing what's cast".into(),
-        };
-    }
-    match answer_heard.recv_timeout(ANSWER) {
-        Ok(Said::Status { status, .. }) => Said::Status { re: id, status },
-        Ok(Said::Refused { why, .. }) => Said::Refused { re: id, why },
-        Ok(_) => Said::Done { re: id },
-        Err(_) => Said::Refused {
-            re: id,
-            why: "it didn't answer".into(),
+            writer: Arc::clone(writer),
+            answered: Arc::clone(&answered),
+            written,
         },
+    };
+    let why = match asks.send(asked) {
+        false => "it isn't playing what's cast",
+        true => match heard.recv_timeout(limit) {
+            Ok(written) => return wrote(written),
+            Err(_) => "it didn't answer",
+        },
+    };
+    let mut refused = lock(&answered);
+    if *refused {
+        // The app answered as its time ran out.
+        drop(refused);
+        return wrote(heard.recv().unwrap_or(false));
+    }
+    *refused = true;
+    let said = Said::Refused {
+        re: id,
+        why: why.into(),
+    };
+    write_line(&mut *lock(writer), &said)?;
+    Ok(())
+}
+
+/// Whether an answer was `written`, as an error where it wasn't: the
+/// connection is over.
+fn wrote(written: bool) -> Result<()> {
+    match written {
+        true => Ok(()),
+        false => Err(Error::Ended),
     }
 }
 

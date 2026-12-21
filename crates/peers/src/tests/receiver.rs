@@ -189,37 +189,111 @@ fn a_wrong_pin_is_spent_and_the_next_try_shows_another() {
 /// no duration, so the sender hears it.
 #[test]
 fn a_status_of_numbers_json_hasnt_is_told_as_one_it_has() {
-    for (position, duration) in [
+    let told = [
         (f64::NAN, Some(f64::INFINITY)),
         (f64::INFINITY, Some(f64::NAN)),
         (5.0, Some(f64::NEG_INFINITY)),
-    ] {
-        let (answer, answered) = mpsc::channel();
-        let asked = Asked {
-            command: Command::Status,
-            answer,
-        };
+    ];
+    let (_receiver, address, heard) = receiving();
+    let paired = paired_at(address, &heard);
+    let answers = Mutex::new(told.into_iter());
+    app(heard, move |asked, _| {
+        let (position, duration) = lock(&answers).next().unwrap();
         asked.status(Status {
             state: State::Playing,
             position,
             duration,
         });
-        let said = answered.recv().unwrap();
-        let line = serde_json::to_vec(&said).unwrap();
-        assert_eq!(crate::sender::heard(&line), Ok(Some(said.clone())));
+    });
+    let (sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    for (position, _) in told {
         let expected = Status {
             state: State::Playing,
             position: if position.is_finite() { position } else { 0.0 },
             duration: None,
         };
-        assert_eq!(
-            said,
-            Said::Status {
-                re: 0,
-                status: expected
-            }
-        );
+        assert_eq!(sender.status().unwrap(), expected, "{position}");
     }
+}
+
+/// What the app tells right after it answers reaches the sender after the
+/// answer, which it hears, though what it's told ends the cast.
+#[test]
+fn what_the_app_tells_after_it_answers_comes_after_the_answer() {
+    let (_receiver, address, heard) = receiving();
+    let paired = paired_at(address, &heard);
+    let failed = Event::Failed("it can't play this".into());
+    let told = failed.clone();
+    app(heard, move |asked, tells| {
+        asked.done();
+        tells.tell(&told);
+    });
+    for _ in 0..20 {
+        let (sender, mut heard) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+        sender
+            .load(&Load::new("http://127.0.0.1:7000/film.mkv"))
+            .unwrap();
+        assert_eq!(events::wait(&mut heard).as_ref(), Some(&failed));
+    }
+}
+
+/// An answer the app gives once its time ran out, and the request was
+/// refused, isn't written: the sender hears one answer to each request.
+#[test]
+fn an_answer_given_too_late_is_not_written() {
+    let (receiver, address, heard) = receiving();
+    receiver.answer_within(Duration::ZERO);
+    let paired = paired_at(address, &heard);
+    let (asked_of, asked) = mpsc::channel();
+    let (answer_now, answering) = mpsc::channel::<()>();
+    let (answered, done) = mpsc::channel();
+    let answering = Mutex::new(answering);
+    app(heard, move |late, _| {
+        asked_of.send(()).unwrap();
+        lock(&answering).recv().unwrap();
+        late.done();
+        answered.send(()).unwrap();
+    });
+    let mut raw = Raw::connect(address, &paired);
+    raw.hello();
+    raw.send(b"{\"id\":1,\"do\":\"play\"}\n").unwrap();
+    asked.recv().unwrap();
+    let refused = Said::Refused {
+        re: 1,
+        why: "it didn't answer".into(),
+    };
+    assert_eq!(raw.said(), Some(refused));
+    answer_now.send(()).unwrap();
+    done.recv().unwrap();
+    raw.send(b"{\"id\":2,\"do\":\"dance\"}\n").unwrap();
+    assert!(matches!(raw.said(), Some(Said::Refused { re: 2, .. })));
+}
+
+/// Paired with the receiver at `address`, which `heard` hears.
+fn paired_at(address: SocketAddr, heard: &mpsc::Receiver<Incoming>) -> Paired {
+    let pairing = pair(&[address], "Den").unwrap();
+    let (pin, _) = pin_shown(heard);
+    pairing.finish(&pin).unwrap()
+}
+
+/// The app of the receiver that `heard` hears, on threads of its own:
+/// each request is answered by `answer`, which tells the sender what it
+/// likes.
+fn app(heard: mpsc::Receiver<Incoming>, answer: impl Fn(Asked, &Tells) + Send + Sync + 'static) {
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        while let Ok(incoming) = heard.recv() {
+            let Incoming::Connected(mut connection) = incoming else {
+                continue;
+            };
+            let answer = Arc::clone(&answer);
+            std::thread::spawn(move || {
+                while let Some(asked) = events::wait(&mut connection.commands) {
+                    answer(asked, &connection.tells);
+                }
+            });
+        }
+    });
 }
 
 /// The wrong PIN of a pairing started at `fake`, spent.

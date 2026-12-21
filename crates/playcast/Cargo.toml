@@ -2,7 +2,7 @@
 name = "playcast"
 version = "0.1.0"
 edition = "2024"
-description = "A streaming device emulator to cast to while developing: an Apple TV, a TV or a set-top box that Plays finds, pairs with and plays on"
+description = "A streaming device emulator to cast to while developing: an Apple TV, a TV, a set-top box or another Plays that Plays finds, pairs with and plays on"
 license = "MIT"
 publish = false
 
@@ -46,6 +46,8 @@ if-addrs = { workspace = true }
 log = { workspace = true }
 # Announcing it over mDNS, and the clock its receivers go by.
 network = { workspace = true, features = ["mdns"] }
+# Another Plays it acts as: senders pair with it, cast to it and drive it.
+peers = { workspace = true }
 # What a TV with AirPlay built in says of its screen.
 plist = { workspace = true }
 serde = { workspace = true }

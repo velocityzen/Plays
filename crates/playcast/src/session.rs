@@ -1,5 +1,6 @@
 //! What senders did, as the window shows it: who connected, the PIN shown
-//! while one pairs, what it was told to play, and what it does with it.
+//! while one pairs, what it was told to play, and what it does with it;
+//! and of a Plays, what else it was asked, which it takes but doesn't do.
 //! The receivers' and the player's threads change it, and each change
 //! nudges the window to draw it again.
 
@@ -7,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use airplay::receiver::{Heard, Start, Told};
 use futures::channel::mpsc::UnboundedSender;
+use peers::{Changes, Load, Pick, Subtitles};
 use plist::Value;
 
 use crate::loader::Playback;
@@ -19,6 +21,8 @@ pub struct Session {
     pub connections: usize,
     /// The PIN or code it shows, while a sender pairs.
     pub pin: Option<String>,
+    /// The name the Plays pairing says it has, while it pairs.
+    pub pairing: Option<String>,
     /// The sender in a session, as it says: its name and id.
     pub sender: Option<String>,
     /// What it was told to play, the first queued playing.
@@ -34,6 +38,140 @@ pub struct Session {
     pub players: u64,
     /// What the last shows and plays.
     pub screen: Option<Shared>,
+    /// What a Plays asked of how what it cast plays.
+    pub taken: Option<Taken>,
+}
+
+/// What a Plays asked of how what it cast plays: taken and shown, though
+/// PlayCast plays the picture and the sound as the media has them.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Taken {
+    pub volume: f32,
+    pub muted: bool,
+    pub video: Pick,
+    pub audio: Pick,
+    pub subtitles: Option<Subtitles>,
+    pub changes: Changes,
+}
+
+impl Taken {
+    /// As `load` asks.
+    pub fn of(load: &Load) -> Self {
+        Self {
+            volume: load.volume,
+            muted: load.muted,
+            video: load.video,
+            audio: load.audio,
+            subtitles: load.subtitles.clone(),
+            changes: load.changes.clone(),
+        }
+    }
+
+    /// Each, as the window says it, by what it is.
+    pub fn said(&self) -> [(&'static str, String); 4] {
+        let volume = format!("{:.0}%", self.volume * 100.0);
+        [
+            (
+                "Volume",
+                match self.muted {
+                    true => format!("{volume}, muted"),
+                    false => volume,
+                },
+            ),
+            (
+                "Tracks",
+                format!("video {}, audio {}", picked(self.video), picked(self.audio)),
+            ),
+            (
+                "Subtitles",
+                self.subtitles.as_ref().map_or_else(|| "None".into(), shown),
+            ),
+            ("Changes", changed(&self.changes)),
+        ]
+    }
+}
+
+/// A stream picked, as it's said.
+fn picked(pick: Pick) -> String {
+    match pick {
+        Pick::Default => "default".into(),
+        Pick::Off => "off".into(),
+        Pick::Stream(index) => format!("stream {index}"),
+    }
+}
+
+/// Subtitles to show, as they're said.
+fn shown(subtitles: &Subtitles) -> String {
+    let (mut said, forced) = match subtitles {
+        Subtitles::Stream { index, forced } => (format!("stream {index}"), *forced),
+        Subtitles::Captions { video, cea708 } => {
+            let kind = if *cea708 { "CEA-708" } else { "CEA-608" };
+            (format!("{kind} of video {video}"), false)
+        }
+        Subtitles::File {
+            url,
+            stream,
+            forced,
+            class,
+        } => {
+            let mut said = url.clone();
+            if *stream > 0 {
+                said.push_str(&format!(", stream {stream}"));
+            }
+            if let Some(class) = class {
+                said.push_str(&format!(", class {class}"));
+            }
+            (said, *forced)
+        }
+    };
+    if forced {
+        said.push_str(", forced only");
+    }
+    said
+}
+
+/// What `changes` change, as it's said: each that isn't as the media has
+/// it.
+fn changed(changes: &Changes) -> String {
+    let unchanged = Changes::default();
+    let mut said = Vec::new();
+    if changes.audio_delay != unchanged.audio_delay {
+        said.push(format!("sound {:+} s", changes.audio_delay));
+    }
+    if changes.subtitle_delay != unchanged.subtitle_delay {
+        said.push(format!("subtitles {:+} s", changes.subtitle_delay));
+    }
+    if changes.subtitle_speed != unchanged.subtitle_speed {
+        said.push(format!("subtitles ×{}", changes.subtitle_speed));
+    }
+    if changes.mirrored {
+        said.push("mirrored".into());
+    }
+    if changes.turns != unchanged.turns {
+        said.push(format!("turned {}°", u32::from(changes.turns) * 90));
+    }
+    if let Some(aspect) = changes.aspect {
+        said.push(format!("aspect {aspect}"));
+    }
+    if let Some(crop) = changes.crop {
+        said.push(format!("cropped to {crop}"));
+    }
+    if !changes.own_curves {
+        said.push("not by its own curves".into());
+    }
+    if !changes.tone_curve.is_empty() {
+        said.push(format!("tone curve {}", changes.tone_curve));
+    }
+    if changes.deinterlace {
+        said.push("deinterlaced".into());
+    }
+    if !changes.deblock.is_empty() {
+        said.push(format!("deblocked {}", changes.deblock));
+    }
+    match said.is_empty() {
+        true => "None".into(),
+        false => said.join(", "),
+    }
 }
 
 /// A player's screen, the same one while it's the same player's.

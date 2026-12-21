@@ -72,6 +72,7 @@ fn it_starts_as_kept(cx: &mut TestAppContext) {
         password: String::new(),
         speed: Speed::Limited(4_000_000.0),
         late: Late::at(0.25),
+        plays: Capabilities::default(),
     };
     kept.write(&scratch.folder()).unwrap();
     let identity = kept::airplay_identity(&scratch.folder());
@@ -1518,4 +1519,133 @@ fn linux_finds_its_desktop_file_and_icon_by_its_app_id() {
     }
     let icon = linux.join(format!("icons/hicolor/scalable/apps/{APP_ID}.svg"));
     assert!(icon.is_file(), "no {}", icon.display());
+}
+
+/// Click the element `selector`, where it's drawn.
+fn click_on(cx: &mut VisualTestContext, selector: &'static str) {
+    draw(cx);
+    let point = at(cx, selector, 0.5);
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// The window, its files in `scratch`, acting as a Plays.
+fn open_as_plays(scratch: &Scratch, cx: &mut TestAppContext) -> WindowHandle<PlayCast> {
+    let settings = Settings {
+        device: Device::Plays,
+        ..Settings::default()
+    };
+    settings.write(&scratch.folder()).unwrap();
+    open(scratch, cx)
+}
+
+/// Picked, a Plays starts in place of the AirPlay device: senders pair
+/// with it by a PIN alone, so no sign-in is offered, and what it says it
+/// can do is set in a group of its own. Who it is on AirPlay and as a
+/// Plays stays, for when it's that again.
+#[gpui::test]
+fn a_plays_picked_starts_in_place_of_the_airplay_device(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let on_airplay = id(window, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    assert!(shows(cx, "sign-in"));
+    assert!(!shows(cx, "decodes-hevc"), "no Plays group");
+    click_on(cx, "device");
+    click_on(cx, "device-4");
+    assert_eq!(Settings::read(&scratch.folder()).device, Device::Plays);
+    let started = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, _| {
+                let plays = view.plays().map(|plays| plays.id().to_owned());
+                let airplay = view.airplay().map(|airplay| airplay.identity().id);
+                (plays, airplay)
+            })
+            .unwrap()
+    };
+    let (as_plays, none) = started(cx);
+    let as_plays = as_plays.expect("a Plays");
+    assert_eq!(none, None, "no AirPlay device beside it");
+    assert!(!shows(cx, "sign-in"));
+    for codec in Codec::ALL {
+        let switch = format!("decodes-{}", codec.key()).leak();
+        assert!(shows(cx, switch), "{switch}");
+    }
+    assert!(shows(cx, "hdr-pq") && shows(cx, "screen") && shows(cx, "channels"));
+
+    let pick = |device, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, cx| view.pick_device(device, cx))
+            .unwrap();
+        started(cx)
+    };
+    assert_eq!(pick(Device::AppleTv4k, cx), (None, Some(on_airplay)));
+    assert_eq!(pick(Device::Plays, cx), (Some(as_plays), None));
+}
+
+/// What a Plays says it can do is set in the window: each codec and kind
+/// of HDR switched, and its screen and sound picked. Each is kept, and
+/// said at once.
+#[gpui::test]
+fn what_a_plays_can_do_is_set_in_the_window(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open_as_plays(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let set = |cx: &mut VisualTestContext| {
+        let (set, said) = window
+            .update(cx, |view, _, _| {
+                let txt = view.plays().unwrap().service("PlayCast").txt;
+                let said = Capabilities::from_txt(|key| {
+                    txt.iter()
+                        .find(|(said, _)| said == key)
+                        .map(|(_, value)| value.as_str())
+                });
+                (view.settings().plays.clone(), said)
+            })
+            .unwrap();
+        assert_eq!(said, set, "said as it's set");
+        assert_eq!(Settings::read(&scratch.folder()).plays, set, "kept");
+        set
+    };
+    assert_eq!(set(cx), kept::plays_default());
+    click_on(cx, "decodes-hevc");
+    assert!(!set(cx).decodes(Codec::Hevc));
+    click_on(cx, "decodes-hevc");
+    assert!(set(cx).decodes(Codec::Hevc));
+    click_on(cx, "hdr-pq");
+    assert_eq!(set(cx).hdr, [Hdr::Hlg].into());
+    click_on(cx, "screen-1080p");
+    assert_eq!(set(cx).screen, Some((1920, 1080)));
+    click_on(cx, "screen-None");
+    assert_eq!(set(cx).screen, None);
+    click_on(cx, "channels-5.1");
+    assert_eq!(set(cx).channels, Some(6));
+}
+
+/// A Plays paired is listed by the name it said, and forgotten by its
+/// button: gone from what's kept, and from the list.
+#[gpui::test]
+fn a_plays_paired_is_listed_by_its_name_and_forgotten(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let mut identity = kept::plays_identity(&scratch.folder());
+    let sender = peers::Controller {
+        id: "3F2A1B0C".into(),
+        key: [7; 32],
+    };
+    identity.senders.push((sender, Some("Den laptop".into())));
+    kept::keep_plays_identity(&scratch.folder(), &identity).unwrap();
+    let window = open_as_plays(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let listed = |cx: &mut VisualTestContext| {
+        painted(cx)
+            .iter()
+            .any(|(text, _)| text.as_ref() == "Den laptop")
+    };
+    assert!(listed(cx));
+    click_on(cx, "forget-0");
+    assert!(kept::plays_identity(&scratch.folder()).senders.is_empty());
+    assert!(!listed(cx));
 }
