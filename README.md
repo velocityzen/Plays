@@ -75,9 +75,10 @@ GPU-accelerated UI framework of Zed.
 - HDR10, HDR10+, HLG and Dolby Vision: brighter than SDR white on macOS,
   and tone mapped on other systems
 - Auto tone mapping: HDR10+ and Dolby Vision use their own curves for each
-  scene, and Dolby Vision uses its trims too. Other HDR video uses BT.2390. Or
-  pick one of the curves of Plays for each block, with B and Shift+B:
-  BT.2390, Dolby static or Reinhard
+  scene, and Dolby Vision uses its trims too. Dolby Vision's colors are
+  squeezed into the screen's gamut from its mastering display's. Other HDR
+  video uses BT.2390. Or pick one of the curves of Plays for each block,
+  with B and Shift+B: BT.2390, Dolby static or Reinhard
 - Rotate, flip, aspect ratio and crop
 - Gamma for SDR and for HDR
 - Fit or fill
@@ -281,8 +282,6 @@ supports, see [docs/airplay.md](docs/airplay.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR
   screen there yet.
-- Plays does not use the primaries of the display that Dolby Vision was
-  mastered on (level 9) to fit its colors to the screen.
 - On Linux, Plays copies frames decoded on the GPU back from the GPU to draw
   them. If you play many large videos, lower Settings → Video → Resolution
   limit.

@@ -60,6 +60,11 @@ Dolby has not published the black and the primaries of the displays that
 level 8 names by a preset number. Plays takes their black as 0.005 nits and
 does not pick their trims by primaries.
 
+Dolby has not published how a player fits colors from the gamut of level 9's
+mastering display into a screen's. Plays squeezes them toward gray in ICtCp,
+at the same intensity and hue. Colors up to 80% of the way to the screen's
+edge stay as they are.
+
 ## Prompts
 
 - The firewall can ask about Plays while it casts. While the stream server

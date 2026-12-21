@@ -376,3 +376,58 @@ fn tone_mapped(
     }
     return tone_map(rgb, tone[0].y, headroom, peak);
 }
+
+// --- Squeezed into a screen's gamut --- //
+
+// A gamut squeeze's table (the hdr crate's GamutSqueeze::table, a texture
+// GAMUT_HUES across and GAMUT_INTENSITIES down) at `intensity`, a PQ
+// signal, and `hue`, in radians: the screen's edge, as chroma in ICtCp, and
+// how hard it squeezes, read across the two nearest intensities and hues,
+// round past the last hue to the first, as GamutSqueeze::at.
+fn gamut_at(table: texture_2d<f32>, intensity: f32, hue: f32) -> vec2<f32> {
+    let last = GAMUT_INTENSITIES - 1.0;
+    let down = clamp(intensity * last, 0.0, last);
+    let row = min(floor(down), last - 1.0);
+    let below = down - row;
+    let across = in_one_turn(hue) / 6.2831855 * GAMUT_HUES;
+    let column = min(floor(across), GAMUT_HUES - 1.0);
+    let past = across - column;
+    let next = select(0.0, column + 1.0, column + 1.0 < GAMUT_HUES);
+    let first = mix(
+        textureLoad(table, vec2<i32>(i32(column), i32(row)), 0).rg,
+        textureLoad(table, vec2<i32>(i32(next), i32(row)), 0).rg,
+        past,
+    );
+    let second = mix(
+        textureLoad(table, vec2<i32>(i32(column), i32(row) + 1), 0).rg,
+        textureLoad(table, vec2<i32>(i32(next), i32(row) + 1), 0).rg,
+        past,
+    );
+    return mix(first, second, below);
+}
+
+// `rgb`, BT.709 light relative to a screen's SDR white of `white` nits,
+// squeezed from the gamut of the display the video was mastered on into the
+// screen's by `table`, as `gamut_at` reads it, as the hdr crate's
+// GamutSqueeze::squeezed: in ICtCp, chroma past SQUEEZE_FROM of the way to
+// the screen's edge taken toward gray by Reinhard's curve, at its intensity
+// and hue. As it is where `white` is 0.
+fn gamut_squeezed(rgb: vec3<f32>, white: f32, table: texture_2d<f32>) -> vec3<f32> {
+    if (white <= 0.0) {
+        return rgb;
+    }
+    let lms = BT709_TO_LMS * (rgb * white);
+    let ictcp = LMS_TO_ICTCP * vec3<f32>(nits_to_pq(lms.x), nits_to_pq(lms.y), nits_to_pq(lms.z));
+    let at = gamut_at(table, ictcp.x, atan2(ictcp.z, ictcp.y));
+    if (at.y <= 0.0 || at.x <= 0.0) {
+        return rgb;
+    }
+    let toward = length(ictcp.yz) / at.x;
+    if (toward <= SQUEEZE_FROM) {
+        return rgb;
+    }
+    let past = toward - SQUEEZE_FROM;
+    let scale = (SQUEEZE_FROM + past / (1.0 + past * at.y)) / toward;
+    let nits = pq_to_nits(saturate(ICTCP_TO_LMS * vec3<f32>(ictcp.x, ictcp.yz * scale)));
+    return LMS_TO_BT709 * nits / white;
+}

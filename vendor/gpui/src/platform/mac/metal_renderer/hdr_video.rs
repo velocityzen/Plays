@@ -3,9 +3,10 @@
 //! `surface_hdr_fragment` and `surface_dovi_fragment` turn it into light and
 //! tone map it under the screen's EDR headroom, which the layer asks for
 //! only while HDR is on screen, and a Dolby Vision shot by its trims for the
-//! screen's primaries.
+//! screen's primaries, its colors squeezed into the screen's gamut.
 
 use std::ptr;
+use std::sync::Arc;
 
 use cocoa::base::YES;
 use core_foundation::base::TCFType;
@@ -26,8 +27,8 @@ use core_video::{
     },
 };
 use hdr::{
-    GRADED_WHITE_NITS, Primaries, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_DETAIL_PARAM,
-    SHOT_PARAMS, TONE_PARAMS,
+    GRADED_WHITE_NITS, GamutSqueeze, Primaries, REFERENCE_WHITE_NITS, SCENE_PARAMS,
+    SHOT_DETAIL_PARAM, SHOT_PARAMS, TONE_PARAMS,
 };
 use objc::{msg_send, sel, sel_impl};
 
@@ -219,7 +220,10 @@ pub(super) struct HdrSurfaceParams {
     /// Plays' curve fitted under the headroom, which tone maps by neither
     /// (`ToneCurve::params`).
     tone_curve: [f32; TONE_PARAMS],
-    _padding: f32,
+    /// The screen's SDR white in nits where the shot's colors are squeezed
+    /// into the screen's gamut, by the texture of `gamut_squeeze`'s table;
+    /// 0 where they aren't.
+    gamut_white: f32,
 }
 
 impl HdrSurfaceParams {
@@ -259,11 +263,13 @@ impl HdrSurfaceParams {
             curve.params(headroom * REFERENCE_WHITE_NITS)
         });
         // Dolby's trims are graded with SDR white at 100 nits.
-        let shot_curve = (look.shot_curve).map_or([0.; SHOT_PARAMS], |curve| {
-            curve
-                .fitted(headroom * GRADED_WHITE_NITS, screen_primaries)
-                .params()
-        });
+        let shot_fit = (look.shot_curve)
+            .map(|curve| curve.fitted(headroom * GRADED_WHITE_NITS, screen_primaries));
+        let shot_curve = shot_fit.map_or([0.; SHOT_PARAMS], |fit| fit.params());
+        let gamut_white = match shot_fit {
+            Some(fit) if gamut_squeeze(look, screen_primaries).is_some() => fit.white,
+            _ => 0.,
+        };
         let peak_nits = attached_number(buffer, PEAK_ATTACHMENT);
         let tone_curve = look.tone_curve.params(headroom, peak_nits);
         let identity = [
@@ -289,7 +295,7 @@ impl HdrSurfaceParams {
             scene_curve,
             shot_curve,
             tone_curve,
-            _padding: 0.,
+            gamut_white,
         }
     }
 }
@@ -309,6 +315,16 @@ impl HdrSurfaceParams {
     pub(super) fn without_tone_detail(&mut self) {
         self.shot_curve[SHOT_DETAIL_PARAM] = 0.;
     }
+}
+
+/// Plays: how a surface's Dolby Vision shot squeezes its colors from the
+/// gamut of the display it was mastered on into a screen's of
+/// `screen_primaries`, if it does.
+pub(super) fn gamut_squeeze(
+    look: &crate::SurfaceLook,
+    screen_primaries: Primaries,
+) -> Option<Arc<GamutSqueeze>> {
+    look.shot_curve?.squeeze(screen_primaries)
 }
 
 /// Plays: the headroom HDR is tone mapped under, for `gamma`, which bends

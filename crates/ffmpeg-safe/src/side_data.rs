@@ -154,6 +154,18 @@ pub mod sys {
         pub hue_vector_field: [u8; 6],
     }
 
+    /// `AVDOVIDmLevel9`: the primaries of the display the video was
+    /// mastered on, those Dolby's tools number `source_primary_index`, or,
+    /// where it's 255, `source_display_primaries`: the white's, red's,
+    /// green's and blue's x and y, each an `AVRational` (numerator, then
+    /// denominator), the rest 0.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DmLevel9 {
+        pub source_primary_index: u8,
+        pub source_display_primaries: [[c_int; 2]; 8],
+    }
+
     /// `AVDOVIDmLevel10`, as far as its primaries: the display numbered
     /// `target_display_index`, its black and peak as 12-bit PQ codes.
     #[repr(C)]
@@ -434,6 +446,10 @@ unsafe impl Level for sys::DmLevel3 {
 // SAFETY: as above.
 unsafe impl Level for sys::DmLevel8 {
     const LEVEL: u8 = 8;
+}
+// SAFETY: as above.
+unsafe impl Level for sys::DmLevel9 {
+    const LEVEL: u8 = 9;
 }
 // SAFETY: as above.
 unsafe impl Level for sys::DmLevel10 {

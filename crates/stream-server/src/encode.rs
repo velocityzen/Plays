@@ -221,6 +221,8 @@ pub(crate) struct OnGpu {
     pub described: convert::Source,
     pub convert: Convert,
     pub tone: Tone,
+    /// The table the shot's colors are squeezed into BT.709's gamut by.
+    pub gamut: Option<std::sync::Arc<::hdr::GamutSqueeze>>,
     pub dovi: Vec<u8>,
     pub adjustments: Option<Adjustments>,
     pub fitted: Option<[u32; 4]>,
@@ -414,6 +416,7 @@ impl VideoEncoder {
             return Ok(Prepared::OnGpu(Box::new(OnGpu {
                 convert: Convert::new(&described, mode, &target, adjustments, peak),
                 tone: Tone::of(&decoded, mode, self.tone, peak),
+                gamut: Tone::squeeze(&decoded, mode, self.tone),
                 dovi: convert::dovi_bytes(reshaping.as_ref()),
                 source: decoded,
                 layout,

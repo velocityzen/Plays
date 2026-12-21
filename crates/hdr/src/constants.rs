@@ -92,3 +92,12 @@ pub const DETAIL_DOWN: [f32; 3] = [0.251_379_13, 0.221_841_29, 0.152_469_14];
 /// Tone detail's edge mask: its weight of the blur's slopes, past which a
 /// pixel is an edge and keeps none of it (the patent's WMSE).
 pub const DETAIL_EDGES: f32 = 4.0;
+
+/// How far a color goes toward the edge of a screen's gamut, as a share of
+/// the edge's chroma in ICtCp at its intensity and hue, before it's
+/// squeezed in from a mastering display's wider gamut (`gamut`).
+pub const SQUEEZE_FROM: f32 = 0.8;
+/// The intensities and hues in a gamut squeeze's table (`gamut`), which
+/// the shaders read as a texture that many texels down and across.
+pub const GAMUT_INTENSITIES: f32 = 32.0;
+pub const GAMUT_HUES: f32 = 128.0;

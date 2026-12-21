@@ -11,7 +11,9 @@
 //! and hue, in ICtCp (US 11,803,948). The curve takes the shot's darkest to
 //! the black of the displays the trims were made for (ST 2094-10's Annex
 //! B), as level 10 says it; and of trims for displays of one peak, the
-//! screen's primaries pick one. A level 1 out of order, or whose brightest is
+//! screen's primaries pick one. Level 9's primaries of the display it was
+//! mastered on squeeze its colors into the screen's gamut (`gamut`). A
+//! level 1 out of order, or whose brightest is
 //! under the least Dolby's tools give it, makes no curve: the frame is
 //! fitted as one without. A screen's SDR white is the 100 nits Dolby's
 //! trims are graded for. vendor/gpui fits it under the headroom it draws
@@ -22,12 +24,17 @@ use ffmpeg_next::frame;
 #[cfg(feature = "frames")]
 use ffmpeg_safe::sys;
 
+use std::sync::Arc;
+
 #[cfg(feature = "frames")]
 use crate::{
-    BT709_LUMA, BT709_TO_LMS, ICTCP_TO_LMS, LMS_TO_BT709, LMS_TO_ICTCP, SIX_VECTOR_HUES, Tables,
-    Transfer, nits_to_pq,
+    BT709_LUMA, BT709_TO_LMS, D65, ICTCP_TO_LMS, LMS_TO_BT709, LMS_TO_ICTCP, SIX_VECTOR_HUES,
+    Tables, Transfer, nits_to_pq, primaries_code,
 };
-use crate::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, pq_to_nits};
+use crate::{
+    Gamut, GamutSqueeze, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS,
+    pq_to_nits,
+};
 
 /// The most trims a curve keeps, each for a display.
 pub const MOST_TRIMS: usize = 8;
@@ -254,6 +261,9 @@ pub struct ShotCurve {
     /// The display management its metadata is made for, which picks its
     /// curve.
     pub version: CmVersion,
+    /// The gamut of the display it was mastered on, level 9's, where it's
+    /// known.
+    pub mastering: Option<Gamut>,
     /// Trims for displays, the dimmest first: `count` of them.
     trims: [Trim; MOST_TRIMS],
     count: usize,
@@ -285,6 +295,7 @@ impl ShotCurve {
             level3,
             mastered,
             version: CmVersion::V2_9,
+            mastering: None,
             trims: kept,
             count,
         }
@@ -293,6 +304,11 @@ impl ShotCurve {
     /// As it is, for the display management `version`.
     pub fn for_version(self, version: CmVersion) -> Self {
         Self { version, ..self }
+    }
+
+    /// As it is, mastered on a display of `mastering`'s gamut.
+    pub fn mastered_in(self, mastering: Option<Gamut>) -> Self {
+        Self { mastering, ..self }
     }
 
     /// `frame`'s, as its RPU gives it, if it gives a shot's level 1 that
@@ -304,6 +320,8 @@ impl ShotCurve {
     /// 8 names its display by number: a preset's peak, else as a level 10
     /// of that number says, with its black and primaries. Dolby hasn't
     /// published a preset's black and primaries, which are taken as unsaid.
+    /// Level 9 gives the mastering display's gamut, where its primaries are
+    /// those Dolby's tools number or ones that make a gamut.
     #[cfg(feature = "frames")]
     pub fn of(frame: &frame::Video) -> Option<Self> {
         if Transfer::of(frame) == Some(Transfer::Hlg) {
@@ -396,13 +414,14 @@ impl ShotCurve {
                 }
             }
         };
+        let mastering = rpu.block::<sys::DmLevel9>().and_then(mastering_gamut);
         let curve = Self::new(
             [level1.min_pq, level1.avg_pq, level1.max_pq],
             level3,
             rpu.color.source_max_pq,
             &trims,
         );
-        Some(curve.for_version(version))
+        Some(curve.for_version(version).mastered_in(mastering))
     }
 
     /// Its trims, the dimmest display first.
@@ -445,6 +464,13 @@ impl ShotCurve {
         chosen
     }
 
+    /// How its colors are squeezed into the gamut of a screen of `screen`'s
+    /// primaries: none where its mastering display's isn't known, or fits
+    /// in the screen's.
+    pub fn squeeze(&self, screen: Primaries) -> Option<Arc<GamutSqueeze>> {
+        GamutSqueeze::of(self.mastering?, screen)
+    }
+
     /// Fitted to a screen whose peak is `display` nits, by its trims for
     /// `screen`'s primaries (`trims_for`).
     pub fn fitted(&self, display: f32, screen: Primaries) -> ShotFit {
@@ -460,8 +486,10 @@ impl ShotCurve {
     }
 
     /// Put it on `frame` as an RPU of these levels and trims, for a picture
-    /// read back from the GPU, for `of` to find again: each trim level 8's,
-    /// its display named by a level 10, and a level 254 for CM v4.0; its
+    /// read back from the GPU, for `of` to find again: the mastering
+    /// display's gamut level 9's, with D65's white for primaries of its
+    /// own, each trim level 8's, its display named by a level 10, and a
+    /// level 254 for CM v4.0; its
     /// header, mapping and colors zero but the mastering display's peak.
     /// False if FFmpeg had no memory for it.
     #[must_use]
@@ -488,6 +516,21 @@ impl ShotCurve {
                 avg_pq_offset,
             }),
         ];
+        if let Some(mastering) = self.mastering {
+            // White's x and y, then red's, green's and blue's, as rationals.
+            let mut primaries = [[0; 2]; 8];
+            if let Some([red, green, blue]) = mastering.own() {
+                let white = D65.map(primaries_code);
+                let codes = [white, red, green, blue].into_iter().flatten();
+                for (rational, code) in primaries.iter_mut().zip(codes) {
+                    *rational = [i32::from(code), 32767];
+                }
+            }
+            blocks.push(Block::L9(sys::DmLevel9 {
+                source_primary_index: mastering.index(),
+                source_display_primaries: primaries,
+            }));
+        }
         for (display, trim) in (ATTACHED_DISPLAYS..).zip(self.trims()) {
             let [slope, offset, power, chroma, saturation] = trim.codes;
             blocks.push(Block::L8(sys::DmLevel8 {
@@ -518,6 +561,27 @@ impl ShotCurve {
         }
         attach_rpu(frame, &header, &mapping, &color, &blocks)
     }
+}
+
+/// The gamut of the display a video was mastered on, as `level9` gives it;
+/// none where it isn't one Dolby's tools number, or its own primaries make
+/// none.
+#[cfg(feature = "frames")]
+fn mastering_gamut(level9: &sys::DmLevel9) -> Option<Gamut> {
+    // White's x and y, then red's, green's and blue's, as rationals.
+    let rationals = level9.source_display_primaries;
+    let [_, red, green, blue] = [0, 1, 2, 3].map(|i| [rationals[2 * i], rationals[2 * i + 1]]);
+    let code = |[numerator, denominator]: [i32; 2]| {
+        if denominator == 0 {
+            0
+        } else {
+            primaries_code(f64::from(numerator) / f64::from(denominator))
+        }
+    };
+    Gamut::of_level9(
+        level9.source_primary_index,
+        [red, green, blue].map(|xy| xy.map(code)),
+    )
 }
 
 /// Level 8's mid-contrast code, 2048 where its block is too short to have
@@ -905,7 +969,9 @@ fn pq_nits(signal: f64) -> f64 {
 
 /// A shot's curve fitted to an SDR screen, for the CPU: a pixel's
 /// brightest channel looked up by its PQ signal in a table rather than
-/// worked out for each pixel, then its saturation and six-vector trims.
+/// worked out for each pixel, then its saturation and six-vector trims,
+/// then its colors squeezed into BT.709's gamut from its mastering
+/// display's.
 #[cfg(feature = "frames")]
 pub(crate) struct ShotTable {
     tables: &'static Tables,
@@ -925,6 +991,10 @@ pub(crate) struct ShotTable {
     detail: f32,
     /// The screen's peak relative to its SDR white.
     peak: f32,
+    /// How colors are squeezed into BT.709's gamut, and how much of a
+    /// color's brightest channel its dimmest has that is left as it is
+    /// (`GamutSqueeze::protected_under`).
+    squeeze: Option<(Arc<GamutSqueeze>, f32)>,
 }
 
 #[cfg(feature = "frames")]
@@ -949,6 +1019,10 @@ impl ShotTable {
             vectors: (fitted.vectors != [[0.0; 6]; 2]).then_some(fitted.vectors),
             detail: fitted.detail,
             peak: fitted.peak_light,
+            squeeze: curve.squeeze(Primaries::Bt709).map(|squeeze| {
+                let protected = squeeze.protected_under(fitted.peak_light * fitted.white);
+                (squeeze, protected)
+            }),
         }
     }
 
@@ -989,7 +1063,8 @@ impl ShotTable {
 
     /// BT.709 light relative to SDR white (203 nits), fitted, with tone
     /// detail by `detail` (its blurred difference and the share kept, as
-    /// the shaders' `shot_detail`), relative to the screen's (100 nits).
+    /// the shaders' `shot_detail`), relative to the screen's (100 nits),
+    /// squeezed into BT.709's gamut.
     #[inline(always)]
     pub(crate) fn tone(&self, rgb: [f32; 3], [blurred, kept]: [f32; 2]) -> [f32; 3] {
         let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
@@ -1008,9 +1083,15 @@ impl ShotTable {
         };
         let fitted = rgb.map(|c| c * (light / brightest));
         let saturated = saturated(fitted, self.chroma, self.saturation, self.peak);
-        match self.vectors {
+        let trimmed = match self.vectors {
             Some(vectors) => six_vectored(saturated, vectors, GRADED_WHITE_NITS, self.peak),
             None => saturated,
+        };
+        match &self.squeeze {
+            Some((squeeze, protected)) => {
+                squeeze.squeezed_quickly(trimmed, GRADED_WHITE_NITS, *protected, self.tables)
+            }
+            None => trimmed,
         }
     }
 }
@@ -1106,6 +1187,7 @@ pub enum Block {
     L2(sys::DmLevel2),
     L3(sys::DmLevel3),
     L8(sys::DmLevel8),
+    L9(sys::DmLevel9),
     L10(sys::DmLevel10),
     L254(sys::DmLevel254),
 }
@@ -1149,6 +1231,7 @@ pub(crate) fn attach_rpu(
                 Block::L2(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L3(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L8(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                Block::L9(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L10(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L254(value) => put(bytes, at(index), &sys::DmData::new(value)),
             })

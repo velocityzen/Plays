@@ -39,16 +39,11 @@ fn first_picture(name: &str) -> Option<frame::Video> {
     panic!("{name} has no picture");
 }
 
-/// Dolby Vision's samples give their first shot's curve as their RPUs
-/// have it: profile 10's for CM v4, its level 8 for 100 nits with a
-/// mid-contrast and tone detail, its levels 2 left out; profile 5's level
-/// 2 with chroma and saturation trims; profile 20's for CM v4, its level 8
-/// for the display its level 10 numbers, too short for a mid-contrast;
-/// profile 7's mastered at 4,000 nits, one for CM v2.9 and one for CM v4,
-/// both with tone detail. Profile
-/// 8.1's in `DV8_TEST.mp4` gives trims but no shot's level 1, so none; the
-/// credits on black in `titles-on-black-dv-p7.mkv`, profile 7's, a level 1
-/// whose brightest is under 100 nits, so none.
+/// Level 9's primaries numbered `index`.
+fn numbered(index: u8) -> Option<Gamut> {
+    Gamut::of_level9(index, [[0; 2]; 3])
+}
+
 /// `trim` with tone detail of `code`.
 fn detailed(trim: Trim, code: u16) -> Trim {
     Trim {
@@ -57,6 +52,17 @@ fn detailed(trim: Trim, code: u16) -> Trim {
     }
 }
 
+/// Dolby Vision's samples give their first shot's curve as their RPUs
+/// have it: profile 10's for CM v4, its level 8 for 100 nits with a
+/// mid-contrast and tone detail, its levels 2 left out, mastered in P3;
+/// profile 5's level 2 with chroma and saturation trims; profile 20's for
+/// CM v4, its level 8 for the display its level 10 numbers, too short for a
+/// mid-contrast, mastered in BT.2020; profile 7's mastered at 4,000 nits,
+/// one for CM v2.9 and one for CM v4 mastered in BT.2020, both with tone
+/// detail. Level 9 is CM v4's alone. Profile 8.1's in `DV8_TEST.mp4` gives
+/// trims but no shot's level 1, so none; the credits on black in
+/// `titles-on-black-dv-p7.mkv`, profile 7's, a level 1 whose brightest is
+/// under 100 nits, so none.
 #[test]
 fn dolby_vision_samples_give_their_first_shots_curve() {
     let neutral = [NEUTRAL; 3];
@@ -73,7 +79,8 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
                         2044,
                     )],
                 )
-                .for_version(CmVersion::V4_0),
+                .for_version(CmVersion::V4_0)
+                .mastered_in(numbered(0)),
             ),
         ),
         (
@@ -99,7 +106,8 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
                         ..trim(2547, NONE)
                     }],
                 )
-                .for_version(CmVersion::V4_0),
+                .for_version(CmVersion::V4_0)
+                .mastered_in(numbered(2)),
             ),
         ),
         (
@@ -120,7 +128,8 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
                     3696,
                     &[detailed(trim(2081, NONE), 2048)],
                 )
-                .for_version(CmVersion::V4_0),
+                .for_version(CmVersion::V4_0)
+                .mastered_in(numbered(2)),
             ),
         ),
         ("DV8_TEST.mp4", None),

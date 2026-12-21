@@ -3,12 +3,12 @@ use std::collections::BTreeSet;
 use crate::testing;
 use crate::{
     BT709_LUMA, BT709_TO_BT2020, BT709_TO_LMS, BT2020_LUMA, BT2020_TO_BT709, CmVersion,
-    DETAIL_ACROSS, DETAIL_DOWN, DETAIL_EDGES, Fit, HLG_A, HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS,
-    ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
-    PQ_PEAK_NITS, Primaries, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES, SceneCurve, ShaderParams,
-    ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020, bt2020_to_bt709,
-    hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits, reinhard,
-    scene_to_hlg, srgb_decode, srgb_encode, tone_map,
+    DETAIL_ACROSS, DETAIL_DOWN, DETAIL_EDGES, Fit, GAMUT_HUES, GAMUT_INTENSITIES, Gamut, HLG_A,
+    HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS, ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP, PQ_C1,
+    PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, Primaries, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES,
+    SQUEEZE_FROM, SceneCurve, ShaderParams, ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim,
+    bt709_to_bt2020, bt2020_to_bt709, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
+    nits_to_pq, pq_to_nits, reinhard, scene_to_hlg, srgb_decode, srgb_encode, tone_map,
 };
 #[cfg(target_os = "macos")]
 use crate::{SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
@@ -35,6 +35,9 @@ fn constants() -> Vec<(&'static str, Vec<f32>)> {
         ("HLG_B", vec![HLG_B]),
         ("HLG_C", vec![HLG_C]),
         ("DETAIL_EDGES", vec![DETAIL_EDGES]),
+        ("SQUEEZE_FROM", vec![SQUEEZE_FROM]),
+        ("GAMUT_INTENSITIES", vec![GAMUT_INTENSITIES]),
+        ("GAMUT_HUES", vec![GAMUT_HUES]),
         ("BT2020_LUMA", BT2020_LUMA.to_vec()),
         ("BT709_LUMA", BT709_LUMA.to_vec()),
         ("BT2020_TO_BT709", columns(BT2020_TO_BT709)),
@@ -183,13 +186,14 @@ enum Function {
     DoviLight,
     ShotDetailDifference,
     ShotDetail,
+    GamutSqueezed,
 }
 
 use Function::*;
 
 /// Those Metal's prelude has.
 #[cfg(target_os = "macos")]
-const IN_METAL: [Function; 20] = [
+const IN_METAL: [Function; 21] = [
     PqToNits,
     PqToNits3,
     NitsToPq,
@@ -210,11 +214,12 @@ const IN_METAL: [Function; 20] = [
     DoviLight,
     ShotDetailDifference,
     ShotDetail,
+    GamutSqueezed,
 ];
 
 /// Those WGSL's prelude has.
 #[cfg(target_os = "macos")]
-const IN_WGSL: [Function; 13] = [
+const IN_WGSL: [Function; 14] = [
     PqToNits3,
     NitsToPq,
     SceneToHlg,
@@ -228,6 +233,7 @@ const IN_WGSL: [Function; 13] = [
     ToneMapped,
     ShotDetailDifference,
     ShotDetail,
+    GamutSqueezed,
 ];
 
 /// The kernel that runs a function of Metal's prelude on each sample.
@@ -237,7 +243,7 @@ struct Look {
   float headroom;
   float peak;
   uint which;
-  float padding;
+  float gamut_white;
   float scene[20];
   float shot[32];
   float tone[32];
@@ -248,6 +254,7 @@ kernel void run(device const float4 *samples [[buffer(0)]],
                 device float4 *results [[buffer(1)]],
                 constant Look &look [[buffer(2)]],
                 constant DoviParams &dovi [[buffer(3)]],
+                texture2d<float> gamut [[texture(0)]],
                 uint i [[thread_position_in_grid]]) {
   float3 v = samples[i].xyz;
   float3 r = float3(0.0);
@@ -275,6 +282,7 @@ kernel void run(device const float4 *samples [[buffer(0)]],
     case 17: r = dovi_light(v, dovi); break;
     case 18: r = float3(shot_detail_difference(v, look.shot), 0.0, 0.0); break;
     case 19: r = float3(shot_detail(v.x, float4(v.y, v.z, v.x, v.y)), 0.0); break;
+    case 20: r = gamut_squeezed(v, look.gamut_white, gamut); break;
   }
   results[i] = float4(r, 0.0);
 }
@@ -286,7 +294,7 @@ struct Look {
     headroom: f32,
     peak: f32,
     which: u32,
-    padding: f32,
+    gamut_white: f32,
     scene: array<vec4<f32>, 5>,
     shot: array<vec4<f32>, 8>,
     tone: array<vec4<f32>, 8>,
@@ -296,6 +304,7 @@ struct Look {
 @group(0) @binding(0) var<storage, read> samples: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> results: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> look: Look;
+@group(0) @binding(3) var gamut: texture_2d<f32>;
 
 @compute @workgroup_size(1)
 fn run(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -315,6 +324,7 @@ fn run(@builtin(global_invocation_id) id: vec3<u32>) {
         case 16u: { r = tone_mapped(v, look.headroom, look.peak, look.scene, look.shot, look.tone, look.detail.xy); }
         case 18u: { r = vec3<f32>(shot_detail_difference(v, look.shot), 0.0, 0.0); }
         case 19u: { r = vec3<f32>(shot_detail(v.x, vec4<f32>(v.y, v.z, v.x, v.y)), 0.0); }
+        case 20u: { r = gamut_squeezed(v, look.gamut_white, gamut); }
         default: {}
     }
     results[id.x] = vec4<f32>(r, 0.0);
@@ -371,7 +381,9 @@ struct Look {
     /// Relative to SDR white, 0 where it isn't known.
     peak: f32,
     which: u32,
-    padding: f32,
+    /// The screen's SDR white in nits where the shot's colors are
+    /// squeezed into its gamut, else 0.
+    gamut_white: f32,
     scene: [f32; SCENE_PARAMS],
     shot: [f32; SHOT_PARAMS],
     tone: [f32; TONE_PARAMS],
@@ -385,7 +397,9 @@ impl Case {
             headroom: self.headroom,
             peak: self.peak.map_or(0.0, |nits| nits / REFERENCE_WHITE_NITS),
             which: function as u32,
-            padding: 0.0,
+            gamut_white: (self.shot)
+                .filter(|_| self.squeeze().is_some())
+                .map_or(0.0, |shot| self.shot_fit(&shot).white),
             scene: (self.scene).map_or([0.0; SCENE_PARAMS], |scene| {
                 scene.params(self.headroom * REFERENCE_WHITE_NITS)
             }),
@@ -393,6 +407,11 @@ impl Case {
             tone: self.tone.params(self.headroom, self.peak),
             detail: [self.detail[0], self.detail[1], 0.0, 0.0],
         }
+    }
+
+    /// How the shot's colors are squeezed into BT.709's gamut, if they are.
+    fn squeeze(&self) -> Option<std::sync::Arc<crate::GamutSqueeze>> {
+        self.shot?.squeeze(Primaries::Bt709)
     }
 
     /// `shot` fitted to the screen, whose SDR white Dolby grades at 100
@@ -435,6 +454,12 @@ impl Case {
                 [x - fit.signal(x), 0.0, 0.0]
             }
             ShotDetail => [v[0], crate::detail::kept([v[1], v[2], v[0], v[1]]), 0.0],
+            // As it is without a squeeze: the screen's white is 0.
+            GamutSqueezed => {
+                let white = self.shot_fit(&self.shot.expect("a shot")).white;
+                self.squeeze()
+                    .map_or(v, |squeeze| squeeze.squeezed(v, white))
+            }
         }
     }
 
@@ -540,8 +565,8 @@ fn detailed(shot: ShotCurve) -> ShotCurve {
 /// Screens, videos and curves: each of Plays' curves, with a video's peak
 /// and without; a scene's, on screens dimmer and brighter than it was made
 /// for; a shot's, by either curve, on screens under and between its trims,
-/// with tone detail and without; and a frame with both, which its shot's
-/// fits.
+/// with tone detail and without, mastered in BT.2020's gamut and in P3's;
+/// and a frame with both, which its shot's fits.
 fn cases() -> Vec<Case> {
     let plain = |headroom, peak, tone| Case {
         headroom,
@@ -590,6 +615,14 @@ fn cases() -> Vec<Case> {
             ..with_shot(4.5)
         },
         Case {
+            shot: Some(cm_v4_shot().mastered_in(Gamut::of_level9(2, [[0; 2]; 3]))),
+            ..with_shot(1.0)
+        },
+        Case {
+            shot: Some(shot().mastered_in(Gamut::of_level9(0, [[0; 2]; 3]))),
+            ..with_shot(4.5)
+        },
+        Case {
             scene: Some(scene()),
             ..with_shot(2.0)
         },
@@ -606,15 +639,15 @@ impl Function {
     fn runs_with(self, case: &Case) -> bool {
         match self {
             SceneToneMap => case.scene.is_some(),
-            ShotToneMap | ShotDetailDifference => case.shot.is_some(),
             Bt2390ToneMap => case.tone == ToneCurve::Bt2390,
+            ShotToneMap | ShotDetailDifference | GamutSqueezed => case.shot.is_some(),
             ToneMap | ToneMapped | DoviLight => true,
             _ => false,
         }
     }
 
     /// The samples it's run on: signals in 0..=1, or light in nits, or
-    /// relative to SDR white up to PQ's peak.
+    /// relative to SDR white up to PQ's peak, or up to a screen's.
     fn samples(self) -> Vec<[f32; 3]> {
         let unit: Vec<f32> = (0..=24).map(|k| k as f32 / 24.0).collect();
         let light = [
@@ -626,6 +659,9 @@ impl Function {
             HlgNitsToScene => unit.iter().map(|v| v * HLG_PEAK_NITS).collect(),
             ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped
             | ShotDetailDifference => light.to_vec(),
+            // Light a shot's curve gives: no brighter than a screen's
+            // peak, which is in its headroom.
+            GamutSqueezed => light.into_iter().filter(|&l| l <= 8.0).collect(),
             _ => unit,
         };
         let mut samples = Vec::new();
@@ -644,9 +680,12 @@ impl Function {
     /// log are within a few ulps, and PQ's decoding on the CPU keeps a few
     /// more bits of bright light; curves through PQ make more of that, and
     /// matrices whose weights cancel more again: Dolby Vision's, and those
-    /// a shot's six-vector trims take light back to RGB by.
+    /// a shot's six-vector trims take light back to RGB by. Most of all a
+    /// squeeze into a screen's gamut, which takes its colors to the edge,
+    /// where the most saturated are.
     fn tolerance(self, case: &Case) -> f32 {
         match self {
+            GamutSqueezed => 2e-3,
             DoviLight => 1e-3,
             _ if self.cancels(case) => 1e-3,
             ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped
@@ -658,14 +697,15 @@ impl Function {
 
 impl Function {
     /// Whether it takes light by a matrix whose weights cancel with
-    /// `case`: a shot's six-vector trims, which take it through PQ to
-    /// ICtCp and back to RGB. A channel near none in a bright, saturated
-    /// pixel is then off by a share of the pixel's brightest channel.
+    /// `case`: a shot's six-vector trims, and its squeeze into BT.709's
+    /// gamut, which take it through PQ to ICtCp and back to RGB. A channel
+    /// near none in a bright, saturated pixel is then off by a share of the
+    /// pixel's brightest channel.
     fn cancels(self, case: &Case) -> bool {
         let vectored = case
             .shot
             .is_some_and(|shot| (shot.trims().iter()).any(|trim| trim.vectors != [[128; 6]; 2]));
-        matches!(self, ShotToneMap | ToneMapped) && vectored
+        matches!(self, ShotToneMap | ToneMapped) && vectored || self == GamutSqueezed
     }
 }
 
@@ -733,7 +773,9 @@ fn the_error_found_is_the_worst_samples() {
 #[cfg(target_os = "macos")]
 mod gpu {
     use ::metal::{
-        CompileOptions, ComputePipelineState, Device, MTLResourceOptions, MTLSize, NSUInteger,
+        CompileOptions, ComputePipelineState, Device, MTLPixelFormat, MTLRegion,
+        MTLResourceOptions, MTLSize, MTLStorageMode, MTLTextureUsage, NSUInteger, Texture,
+        TextureDescriptor,
     };
     use test_skipped::Need;
 
@@ -759,13 +801,35 @@ mod gpu {
             .expect("a pipeline")
     }
 
-    /// What `kernel` gives each sample with `look`.
+    /// A texture of a gamut squeeze's table, or of one texel of none.
+    fn gamut_texture(device: &Device, squeeze: Option<&crate::GamutSqueeze>) -> Texture {
+        let table = squeeze.map_or(&[[0.0; 2]][..], |squeeze| squeeze.table());
+        let (width, height) = match squeeze {
+            Some(_) => (crate::HUES, crate::INTENSITIES),
+            None => (1, 1),
+        };
+        let descriptor = TextureDescriptor::new();
+        descriptor.set_pixel_format(MTLPixelFormat::RG32Float);
+        descriptor.set_width(width as NSUInteger);
+        descriptor.set_height(height as NSUInteger);
+        descriptor.set_storage_mode(MTLStorageMode::Shared);
+        descriptor.set_usage(MTLTextureUsage::ShaderRead);
+        let texture = device.new_texture(&descriptor);
+        let region = MTLRegion::new_2d(0, 0, width as NSUInteger, height as NSUInteger);
+        let row = (width * size_of::<[f32; 2]>()) as NSUInteger;
+        texture.replace_region(region, 0, table.as_ptr().cast(), row);
+        texture
+    }
+
+    /// What `kernel` gives each sample with `look`, the shot's colors
+    /// squeezed by `squeeze`.
     pub(super) fn run(
         device: &Device,
         kernel: &ComputePipelineState,
         samples: &[[f32; 3]],
         look: &Look,
         dovi: &ShaderParams,
+        squeeze: Option<&crate::GamutSqueeze>,
     ) -> Vec<[f32; 3]> {
         let shared = MTLResourceOptions::StorageModeShared;
         let buffer = |bytes: &[u8]| {
@@ -793,6 +857,8 @@ mod gpu {
         {
             encoder.set_buffer(index as NSUInteger, Some(buffer), 0);
         }
+        let gamut = gamut_texture(device, squeeze);
+        encoder.set_texture(0, Some(&gamut));
         let groups = MTLSize::new(four.len() as NSUInteger, 1, 1);
         encoder.dispatch_thread_groups(groups, MTLSize::new(1, 1, 1));
         encoder.end_encoding();
@@ -811,18 +877,19 @@ mod gpu {
     pub(super) fn wgsl_as_metal() -> (String, String) {
         use naga::back::msl;
         let (module, info) = wgsl_module();
-        let buffer = |slot| msl::BindTarget {
-            buffer: Some(slot),
-            mutable: slot == 1,
-            ..Default::default()
+        let target = |binding: u32| match binding {
+            0..=2 => msl::BindTarget {
+                buffer: Some(binding as u8),
+                mutable: binding == 1,
+                ..Default::default()
+            },
+            _ => msl::BindTarget {
+                texture: Some(0),
+                ..Default::default()
+            },
         };
-        let resources = (0..3)
-            .map(|binding| {
-                (
-                    naga::ResourceBinding { group: 0, binding },
-                    buffer(binding as u8),
-                )
-            })
+        let resources = (0..4)
+            .map(|binding| (naga::ResourceBinding { group: 0, binding }, target(binding)))
             .collect();
         let options = msl::Options {
             lang_version: (2, 4),
@@ -870,7 +937,16 @@ fn check(
         }
         for at in runs {
             let case = &cases[at];
-            let results = gpu::run(device, kernel, &samples, &case.look(function), &case.dovi);
+            let squeeze = case.squeeze();
+            let look = case.look(function);
+            let results = gpu::run(
+                device,
+                kernel,
+                &samples,
+                &look,
+                &case.dovi,
+                squeeze.as_deref(),
+            );
             let (error, sample) = largest_error(case, function, &samples, &results);
             if std::env::var_os("HDR_SHADER_ERRORS").is_some() {
                 eprintln!("{language} {function:?} case {at}: {error:e} at {sample:?}");
