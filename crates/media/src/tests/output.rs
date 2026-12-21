@@ -265,15 +265,12 @@ fn a_speaker_gets_the_mix_in_alac_that_ffmpeg_decodes() {
     assert_eq!(decoded_by_ffmpeg(&frames), mixed);
 }
 
-/// On macOS, a speaker that lists AAC-ELD alone gets the mix in it, coded
-/// by AudioToolbox a packet of 480 frames at a time, heard as much later
-/// as the encoder holds it back.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_speaker_that_lists_aac_eld_alone_gets_the_mix_in_it() {
-    let eld = airplay::Format::AAC_ELD;
+/// A speaker that lists `format` alone gets the mix in it, coded here a
+/// packet of its frames at a time, heard as much later as the encoder
+/// holds it back.
+fn a_speaker_that_lists_alone_gets_the_mix_in(format: airplay::Format) {
     let speaker = FakeReceiver::start(Kind::Speaker);
-    speaker.state().list_formats(eld.audio_format());
+    speaker.state().list_formats(format.audio_format());
     let (stream, events) = AudioStream::connect_from(
         &speaker.device(),
         None,
@@ -282,7 +279,7 @@ fn a_speaker_that_lists_aac_eld_alone_gets_the_mix_in_it() {
         &crate::speaker_encoders::encoder,
     )
     .expect("connected to the fake");
-    assert_eq!(stream.format(), eld);
+    assert_eq!(stream.format(), format);
     let buffer = Duration::from_secs_f64(1.5);
     assert!(stream.latency() > buffer, "and the encoder's delay");
     let mixer = Mixer::new(48_000, 1.0);
@@ -296,18 +293,33 @@ fn a_speaker_that_lists_aac_eld_alone_gets_the_mix_in_it() {
 
     let state = speaker.state();
     let times: Vec<u32> = state.packets.keys().copied().collect();
+    let frames = format.frames() as u32;
     assert!(
-        times.windows(2).all(|pair| pair[1] - pair[0] == 480),
-        "{times:?}"
+        times.windows(2).all(|pair| pair[1] - pair[0] == frames),
+        "{format}: {times:?}"
     );
-    assert!(state.packets.values().all(|packet| packet.format == eld));
+    assert!(state.packets.values().all(|packet| packet.format == format));
     assert!(
         state
             .packets
             .values()
             .any(|packet| packet.frame.len() > 100),
-        "the tone, coded"
+        "{format}: the tone, coded"
     );
+}
+
+/// On macOS and Linux, a speaker that lists AAC-LC alone gets the mix in
+/// it.
+#[test]
+fn a_speaker_that_lists_aac_lc_alone_gets_the_mix_in_it() {
+    a_speaker_that_lists_alone_gets_the_mix_in(airplay::Format::AAC_LC);
+}
+
+/// On macOS, a speaker that lists AAC-ELD alone gets the mix in it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_speaker_that_lists_aac_eld_alone_gets_the_mix_in_it() {
+    a_speaker_that_lists_alone_gets_the_mix_in(airplay::Format::AAC_ELD);
 }
 
 /// A speaker that lists PCM, 24-bit stereo at 48 kHz, gets the mix in it:

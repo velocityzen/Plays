@@ -1666,12 +1666,11 @@ impl Encoder for Counting {
     }
 }
 
-/// Encoders for AAC-ELD that count, telling `given`; and which formats
-/// they were asked for.
+/// Encoders for AAC that count, telling `given`.
 fn counting(given: &Given, fails_at: Option<usize>) -> impl Fn(Format) -> Option<Box<dyn Encoder>> {
     let given = given.clone();
     move |format| {
-        (format.codec() == Codec::AacEld).then(|| {
+        (!format.coded_here()).then(|| {
             Box::new(Counting {
                 given: given.clone(),
                 delay: 960,
@@ -1787,25 +1786,112 @@ fn sound_the_encoder_fails_on_is_not_sent() {
 }
 
 /// Where it lists every format and turns the lossless stereo ones down,
-/// AAC-ELD in stereo at 48 kHz is next, before any mono.
+/// AAC-LC in stereo at 48 kHz is next; turning AAC-LC down too, AAC-ELD;
+/// each before any mono.
 #[test]
-fn a_speaker_that_turns_lossless_stereo_down_gets_aac_eld_before_mono() {
+fn a_speaker_that_turns_lossless_stereo_down_gets_aac_before_mono() {
+    for (refused, next) in [(5, "AAC-LC/48000/16/2"), (7, "AAC-ELD/48000/16/2")] {
+        let fake = FakeReceiver::start(Kind::Speaker);
+        lists(
+            &fake,
+            EVERY | Format::named("AAC-ELD/48000/16/1").unwrap().audio_format(),
+        );
+        fake.state().refuse_formats = Format::ALL[..refused].to_vec();
+        let given = Given::default();
+        let encoders = counting(&given, None);
+        let (stream, _events) =
+            AudioStream::connect_by(&fake.device(), None, &sender(), None, &encoders, stepped())
+                .unwrap();
+        assert_eq!(stream.format(), Format::named(next).unwrap());
+        assert_eq!(stream_setups(&fake).len(), refused + 1);
+        stream.stop();
+    }
+}
+
+/// A speaker that lists AAC-LC alone gets it from a sender that has an
+/// encoder for it: its SETUP says so, and its packets are 1024 frames
+/// each, as the encoder coded them.
+#[test]
+fn a_speaker_that_lists_aac_lc_gets_it_coded_by_the_encoder() {
     let fake = FakeReceiver::start(Kind::Speaker);
-    lists(
-        &fake,
-        EVERY | Format::named("AAC-ELD/48000/16/1").unwrap().audio_format(),
-    );
-    fake.state().refuse_formats = Format::ALL[..5].to_vec();
+    let lc = Format::named("AAC-LC/48000/16/2").unwrap();
+    lists(&fake, lc.audio_format());
+    assert!(matches!(
+        AudioStream::connect(&fake.device(), None, &sender()),
+        Err(Error::Protocol(_))
+    ));
+
     let given = Given::default();
+    let clock = stepped();
     let encoders = counting(&given, None);
-    let (stream, _events) =
-        AudioStream::connect_by(&fake.device(), None, &sender(), None, &encoders, stepped())
-            .unwrap();
+    let (mut stream, _events) = AudioStream::connect_by(
+        &fake.device(),
+        None,
+        &sender(),
+        None,
+        &encoders,
+        clock.clone(),
+    )
+    .unwrap();
+    assert_eq!(stream.format(), lc);
+    let setup = stream_setups(&fake).pop().expect("the stream's SETUP");
+    assert_eq!(number(&setup, "ct"), Some(4));
+    assert_eq!(number(&setup, "audioFormat"), Some(1 << 23));
+    assert_eq!(number(&setup, "spf"), Some(1024));
+    assert_eq!(number(&setup, "sr"), Some(48_000));
+
+    let sound = sound(2 * 1024);
+    write_due(&mut stream, &clock, &sound);
+    assert!(fake.wait_for(|state| state.packets.len() == 2));
+    let state = fake.state();
+    let packets: Vec<(u32, Format, Vec<u8>)> = state
+        .packets
+        .iter()
+        .map(|(time, packet)| (*time, packet.format, packet.frame.clone()))
+        .collect();
+    let start = latency(48_000);
+    let coded = 2048u32.to_be_bytes().to_vec();
     assert_eq!(
-        stream.format(),
-        Format::named("AAC-ELD/48000/16/2").unwrap()
+        packets,
+        [0, 1024].map(|after| (start + after, lc, coded.clone()))
     );
-    assert_eq!(stream_setups(&fake).len(), 6);
+    drop(state);
+    assert_eq!(given.lock().unwrap().concat(), sound);
+    stream.stop();
+}
+
+/// An AirPlay 1 speaker that takes AAC-LC alone (`cn` 2) is announced it
+/// as iOS announces it, with nothing in its `fmtp`, and gets it.
+#[test]
+fn an_airplay_1_speaker_that_takes_aac_lc_alone_gets_it_announced() {
+    let fake = FakeReceiver::start(Kind::OldSpeaker);
+    let mut device = fake.device();
+    device.codecs = vec![2];
+    let given = Given::default();
+    let clock = stepped();
+    let encoders = counting(&given, None);
+    let (mut stream, _events) =
+        AudioStream::connect_by(&device, None, &sender(), None, &encoders, clock.clone()).unwrap();
+    assert_eq!(stream.format(), Format::AAC_LC);
+    let announce = fake
+        .state()
+        .requests
+        .iter()
+        .find(|request| request.method == "ANNOUNCE")
+        .map(|announce| String::from_utf8_lossy(&announce.body).into_owned())
+        .expect("an ANNOUNCE");
+    assert!(
+        announce.contains("a=rtpmap:96 mpeg4-generic/44100/2\r\na=fmtp:96\r\n"),
+        "{announce}"
+    );
+    write_due(&mut stream, &clock, &sound(1024));
+    assert!(fake.wait_for(|state| state.packets.len() == 1));
+    assert!(
+        fake.state()
+            .packets
+            .values()
+            .all(|packet| packet.format == Format::AAC_LC)
+    );
     stream.stop();
 }
 

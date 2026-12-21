@@ -648,6 +648,12 @@ fn announce_and_setup(
     let (rtpmap, fmtp) = format
         .sdp()
         .ok_or_else(|| Error::protocol(format!("AirPlay 1 has no name for {format}")))?;
+    // Nothing after the payload type where there's nothing to say.
+    let fmtp = if fmtp.is_empty() {
+        String::new()
+    } else {
+        format!(" {fmtp}")
+    };
     let (local, remote, session) = {
         let connection = control.connection();
         (connection.local, connection.remote.ip(), connection.session)
@@ -655,7 +661,7 @@ fn announce_and_setup(
     let family = if local.is_ipv4() { "IP4" } else { "IP6" };
     let mut sdp = format!(
         "v=0\r\no=iTunes {session} 0 IN {family} {local}\r\ns=iTunes\r\nc=IN {family} {remote}\r\n\
-         t=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 {rtpmap}\r\na=fmtp:96 {fmtp}\r\n"
+         t=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 {rtpmap}\r\na=fmtp:96{fmtp}\r\n"
     );
     if let Encryption::Aes { key, iv } = encryption {
         let wrapped = speaker_key(control.remote).encrypt(key);

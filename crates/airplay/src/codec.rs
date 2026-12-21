@@ -1,11 +1,11 @@
 //! How a speaker's sound is coded: its codec, PCM, ALAC (lossless in
-//! about half the bytes) or AAC-ELD (lossy, in a tenth), its rate, its
-//! depth and its channels. AirPlay 1 names a codec by `cn` in the
+//! about half the bytes), AAC-LC or AAC-ELD (lossy, in a tenth), its
+//! rate, its depth and its channels. AirPlay 1 names a codec by `cn` in the
 //! speaker's record and by the ANNOUNCE's `rtpmap` and `fmtp`, and takes
 //! stereo at 44.1 kHz alone. AirPlay 2 names a format by a bit of the
 //! stream SETUP's `audioFormat`, and its codec by `ct`; a speaker lists
 //! the formats it takes as such bits in `GET /info`. The crate codes PCM
-//! and ALAC itself; AAC-ELD, its caller codes (`Encoder`).
+//! and ALAC itself; AAC, its caller codes (`Encoder`).
 
 use std::borrow::Cow;
 use std::fmt;
@@ -18,9 +18,16 @@ use crate::rtp::FRAMES_PER_PACKET;
 /// `cn`'s numbers for them.
 const CN_PCM: u8 = 0;
 const CN_ALAC: u8 = 1;
+const CN_AAC_LC: u8 = 2;
 const CN_AAC_ELD: u8 = 3;
-/// Frames in each packet of AAC-ELD, as AirPlay sends it.
+/// Frames in each packet of AAC-LC and of AAC-ELD, as AirPlay sends them.
+const LC_FRAMES: usize = 1024;
 const ELD_FRAMES: usize = 480;
+/// The rates AAC's configs index.
+const AAC_RATES: [u32; 13] = [
+    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+    7_350,
+];
 
 /// The largest 16-bit and 24-bit samples, and one past them.
 const FULL_16: f32 = 32_768.0;
@@ -33,6 +40,8 @@ pub enum Codec {
     Pcm,
     /// Apple Lossless.
     Alac,
+    /// AAC's low-complexity profile: each packet one raw frame of 1024.
+    AacLc,
     /// AAC's enhanced low-delay profile, as mirroring sends sound: each
     /// packet one raw frame of 480, without SBR.
     AacEld,
@@ -43,6 +52,7 @@ impl Codec {
         match self {
             Self::Pcm => "PCM",
             Self::Alac => "ALAC",
+            Self::AacLc => "AAC-LC",
             Self::AacEld => "AAC-ELD",
         }
     }
@@ -96,6 +106,17 @@ const fn eld(rate: u32, channels: u8, bit: u8) -> Format {
     }
 }
 
+/// AAC-LC in stereo, coded from 16 bits' worth.
+const fn lc(rate: u32, bit: u8) -> Format {
+    Format {
+        codec: Codec::AacLc,
+        rate,
+        bits: 16,
+        channels: 2,
+        bit,
+    }
+}
+
 impl Format {
     /// ALAC, 16-bit stereo at 44.1 kHz: what every speaker that takes
     /// ALAC takes.
@@ -108,20 +129,26 @@ impl Format {
     };
     /// PCM, 16-bit stereo at 44.1 kHz: what every speaker takes.
     pub const PCM: Self = pcm(44_100, 16, 2, 11);
-    /// AAC-ELD, stereo at 44.1 kHz: what AirPlay 1 takes of it.
+    /// AAC-LC and AAC-ELD, stereo at 44.1 kHz: what AirPlay 1 takes of
+    /// them.
+    pub const AAC_LC: Self = lc(44_100, 22);
     pub const AAC_ELD: Self = eld(44_100, 2, 24);
 
     /// Every format Plays sends, the best first: stereo at 44.1 kHz and
     /// up, lossless then lossy; mono at those rates, lossless then lossy;
     /// then the lower rates, stereo before mono at each, as losing the
     /// highs is worse than losing the stereo. Of the lossless, the deeper
-    /// and the faster first, ALAC before PCM of the same.
-    pub const ALL: [Self; 23] = [
+    /// and the faster first, ALAC before PCM of the same; of the lossy,
+    /// AAC-LC before AAC-ELD, which gives up some of its sound for less
+    /// delay.
+    pub const ALL: [Self; 25] = [
         pcm(48_000, 24, 2, 17),
         pcm(44_100, 24, 2, 13),
         pcm(48_000, 16, 2, 15),
         Self::ALAC,
         Self::PCM,
+        lc(48_000, 23),
+        Self::AAC_LC,
         eld(48_000, 2, 25),
         Self::AAC_ELD,
         pcm(48_000, 24, 1, 16),
@@ -164,6 +191,7 @@ impl Format {
     pub fn frames(self) -> usize {
         match self.codec {
             Codec::Pcm | Codec::Alac => FRAMES_PER_PACKET,
+            Codec::AacLc => LC_FRAMES,
             Codec::AacEld => ELD_FRAMES,
         }
     }
@@ -173,25 +201,29 @@ impl Format {
         matches!(self.codec, Codec::Pcm | Codec::Alac)
     }
 
-    /// The AudioSpecificConfig of AAC-ELD that receivers decode by: they
-    /// aren't sent one, so a sender's must be this. Raw frames of 480,
-    /// without SBR or the resilience tools. None for other codecs, and
-    /// rates AAC doesn't index.
-    pub fn audio_specific_config(self) -> Option<[u8; 4]> {
-        if self.codec != Codec::AacEld {
-            return None;
+    /// The AudioSpecificConfig of AAC that receivers decode by: they
+    /// aren't sent one, so a sender's must be this. AAC-LC's frames are
+    /// 1024; AAC-ELD's 480, without SBR or the resilience tools. None for
+    /// other codecs, and rates AAC doesn't index.
+    pub fn audio_specific_config(self) -> Option<Vec<u8>> {
+        let index = AAC_RATES.iter().position(|&rate| rate == self.rate)? as u32;
+        let channels = u32::from(self.channels);
+        match self.codec {
+            // Object type 2, AAC LC; the rate's index; the channels; 1024
+            // frames, no core coder, no extension.
+            Codec::AacLc => {
+                let bits = (2 << 11) | (index << 7) | (channels << 3);
+                Some((bits as u16).to_be_bytes().to_vec())
+            }
+            // 31 then 7: object type 39, ER AAC ELD. Then the rate's
+            // index, the channels, 480 frames; no resilience tools, no
+            // SBR, no extensions; and the error protection, none.
+            Codec::AacEld => {
+                let bits = (31 << 27) | (7 << 21) | (index << 17) | (channels << 13) | (1 << 12);
+                Some(bits.to_be_bytes().to_vec())
+            }
+            Codec::Pcm | Codec::Alac => None,
         }
-        let rates = [
-            96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025,
-            8_000, 7_350,
-        ];
-        let index = rates.iter().position(|&rate| rate == self.rate)? as u32;
-        // 31 then 7: object type 39, ER AAC ELD. Then the rate's index, the
-        // channels, 480 frames; no resilience tools, no SBR, no
-        // extensions; and the error protection, none.
-        let bits =
-            (31 << 27) | (7 << 21) | (index << 17) | (u32::from(self.channels) << 13) | (1 << 12);
-        Some(bits.to_be_bytes())
     }
 
     /// The next format down in `ALL`, if any.
@@ -223,7 +255,8 @@ impl Format {
     /// The formats of a speaker whose `cn` lists `codecs`, the best first:
     /// ALAC where it takes it, as iTunes sends it; PCM where it lists that,
     /// or lists none, as a speaker found only on `_airplay._tcp` does;
-    /// AAC-ELD where it takes it. None where it takes none of them.
+    /// AAC-LC and AAC-ELD where it takes them. None where it takes none of
+    /// them.
     pub fn for_codecs(codecs: &[u8]) -> Vec<Self> {
         let mut formats = Vec::new();
         if codecs.contains(&CN_ALAC) {
@@ -231,6 +264,9 @@ impl Format {
         }
         if codecs.is_empty() || codecs.contains(&CN_PCM) {
             formats.push(Self::PCM);
+        }
+        if codecs.contains(&CN_AAC_LC) {
+            formats.push(Self::AAC_LC);
         }
         if codecs.contains(&CN_AAC_ELD) {
             formats.push(Self::AAC_ELD);
@@ -266,6 +302,7 @@ impl Format {
         match self.codec {
             Codec::Pcm => 1,
             Codec::Alac => 2,
+            Codec::AacLc => 4,
             Codec::AacEld => 8,
         }
     }
@@ -276,7 +313,8 @@ impl Format {
     }
 
     /// What the ANNOUNCE's `rtpmap` and `fmtp` say of it, after the
-    /// payload type, for the formats AirPlay 1 takes.
+    /// payload type, for the formats AirPlay 1 takes: AAC-LC with nothing
+    /// in its `fmtp`, as iOS announces it.
     pub(crate) fn sdp(self) -> Option<(&'static str, &'static str)> {
         // ALAC's parameters: frames, version, bits, the history's
         // multiplier, start and limit, channels, the longest run, the most
@@ -285,6 +323,7 @@ impl Format {
         match self {
             Self::PCM => Some(("L16/44100/2", alac)),
             Self::ALAC => Some(("AppleLossless", alac)),
+            Self::AAC_LC => Some(("mpeg4-generic/44100/2", "")),
             Self::AAC_ELD => Some((
                 "mpeg4-generic/44100/2",
                 "mode=AAC-eld; constantDuration=480",
@@ -313,7 +352,7 @@ impl Format {
     /// codec coded elsewhere.
     pub(crate) fn encode(self, samples: &[f32]) -> Vec<u8> {
         match (self.codec, self.bits) {
-            (Codec::AacEld, _) => Vec::new(),
+            (Codec::AacLc | Codec::AacEld, _) => Vec::new(),
             (Codec::Alac, _) => {
                 let samples: Vec<i16> = samples.iter().map(|&sample| to_16(sample)).collect();
                 alac::encode(&samples)
@@ -338,7 +377,7 @@ impl Format {
     #[cfg(any(test, feature = "receiver"))]
     pub(crate) fn decode(self, payload: &[u8]) -> Option<Vec<f32>> {
         match (self.codec, self.bits) {
-            (Codec::AacEld, _) => Some(Vec::new()),
+            (Codec::AacLc | Codec::AacEld, _) => Some(Vec::new()),
             (Codec::Alac, _) => Some(
                 alac::decode(payload)?
                     .into_iter()
@@ -381,13 +420,13 @@ impl Format {
     /// without `audioFormat`.
     #[cfg(any(test, feature = "receiver"))]
     pub(crate) fn from_compression_type(ct: u64) -> Option<Self> {
-        [Self::PCM, Self::ALAC, Self::AAC_ELD]
+        [Self::PCM, Self::ALAC, Self::AAC_LC, Self::AAC_ELD]
             .into_iter()
             .find(|format| format.compression_type() == ct)
     }
 
     /// The format an ANNOUNCE's SDP names by its `rtpmap` and, where two
-    /// share one, its `fmtp`.
+    /// share one, its `fmtp`: AAC-ELD's mode, or else AAC-LC.
     #[cfg(any(test, feature = "receiver"))]
     pub(crate) fn from_sdp(sdp: &str) -> Option<Self> {
         let attribute = |name: &str| {
@@ -399,12 +438,16 @@ impl Format {
             })
         };
         let (rtpmap, fmtp) = (attribute("rtpmap")?, attribute("fmtp").unwrap_or_default());
-        [Self::PCM, Self::ALAC, Self::AAC_ELD]
+        let eld = Self::AAC_ELD.sdp().map(|(_, parameters)| parameters);
+        [Self::PCM, Self::ALAC, Self::AAC_LC, Self::AAC_ELD]
             .into_iter()
             .find(|format| {
-                format.sdp().is_some_and(|(name, parameters)| {
-                    name == rtpmap && (format.codec != Codec::AacEld || parameters == fmtp)
-                })
+                format.sdp().is_some_and(|(name, _)| name == rtpmap)
+                    && match format.codec {
+                        Codec::AacLc => !fmtp.contains("AAC-eld"),
+                        Codec::AacEld => Some(fmtp) == eld,
+                        Codec::Pcm | Codec::Alac => true,
+                    }
             })
     }
 }

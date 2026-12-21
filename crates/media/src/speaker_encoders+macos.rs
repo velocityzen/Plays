@@ -1,13 +1,14 @@
-//! AAC-ELD by AudioToolbox's converter, as AirPlay sends it: a raw frame
-//! of 480 a packet, at the highest bit rate it takes, coded by the config
-//! receivers decode it by. One the converter won't make that way isn't
-//! made, and the speaker gets another format.
+//! AAC by AudioToolbox's converter, as AirPlay sends it: a raw frame a
+//! packet, of 1024 for AAC-LC and 480 for AAC-ELD, at the highest bit
+//! rate it takes, coded by the config receivers decode it by. One the
+//! converter won't make that way isn't made, and the speaker gets another
+//! encoder or format.
 
 use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
 use std::ptr::{self, NonNull};
 
-use airplay::{Encoder, Format};
+use airplay::{Codec, Encoder, Format};
 use objc2_audio_toolbox::{
     AudioConverterDispose, AudioConverterFillComplexBuffer, AudioConverterGetProperty,
     AudioConverterGetPropertyInfo, AudioConverterNew, AudioConverterPrimeInfo, AudioConverterRef,
@@ -19,7 +20,7 @@ use objc2_audio_toolbox::{
 };
 use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioStreamPacketDescription,
-    kAudioFormatFlagIsFloat, kAudioFormatFlagIsPacked, kAudioFormatLinearPCM,
+    kAudioFormatFlagIsFloat, kAudioFormatFlagIsPacked, kAudioFormatLinearPCM, kAudioFormatMPEG4AAC,
     kAudioFormatMPEG4AAC_ELD,
 };
 
@@ -56,6 +57,11 @@ struct Input<'a> {
 impl AudioToolbox {
     /// One for `format`, if the converter makes it as receivers decode it.
     pub fn new(format: Format) -> Option<Self> {
+        let coded = match format.codec() {
+            Codec::AacLc => kAudioFormatMPEG4AAC,
+            Codec::AacEld => kAudioFormatMPEG4AAC_ELD,
+            Codec::Pcm | Codec::Alac => return None,
+        };
         let channels = u32::from(format.channels());
         let bytes = 4 * channels;
         let input = AudioStreamBasicDescription {
@@ -71,7 +77,7 @@ impl AudioToolbox {
         };
         let output = AudioStreamBasicDescription {
             mSampleRate: f64::from(format.rate()),
-            mFormatID: kAudioFormatMPEG4AAC_ELD,
+            mFormatID: coded,
             mFormatFlags: 0,
             mBytesPerPacket: 0,
             mFramesPerPacket: format.frames() as u32,
@@ -115,7 +121,7 @@ impl AudioToolbox {
             return None;
         }
         let config = encoder.config();
-        if config.as_deref() != format.audio_specific_config().as_ref().map(|c| &c[..]) {
+        if config != format.audio_specific_config() {
             log::info!("airplay: AudioToolbox codes {format} by another config: {config:02x?}");
             return None;
         }
