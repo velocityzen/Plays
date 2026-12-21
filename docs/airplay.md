@@ -95,12 +95,18 @@ AirPlay 1 names a format by `cn`. AirPlay 2 names it by a bit of
 `audioFormat` and by `ct`. An AirPlay 2 speaker lists its formats in
 `GET /info`. Plays tries the best format that a speaker lists first:
 PCM at 48 kHz and 24-bit, then lower rates and sizes, ALAC before PCM at
-44.1 kHz and 16-bit, and mono last. If the speaker refuses the format, or
-lists no formats, Plays tries the next one. A speaker that plays a format
+44.1 kHz and 16-bit. At each rate, stereo goes before mono, and lossless
+before AAC-ELD. If the speaker refuses the format, or lists no formats,
+Plays tries the next one. A speaker that plays a format
 for 10 seconds without an error starts in that format next time. A
 speaker lost before then starts one format lower. Plays keeps these
 formats in `airplay-sound.json`, beside `airplay.json`. Plays sends no
 sound to a speaker that lists no format that Plays sends.
+
+On macOS, AudioToolbox codes AAC-ELD in packets of 480 frames, without
+SBR. Receivers are not told the AudioSpecificConfig, so Plays sends
+AAC-ELD only if its config is the one receivers assume. Linux has no
+AAC-ELD encoder under the LGPL, so Plays on Linux sends no AAC-ELD.
 
 | Feature                                        | How                                   | 1   | 2 legacy | 2 modern | Plays |
 | ---------------------------------------------- | ------------------------------------- | --- | -------- | -------- | ----- |
@@ -110,7 +116,7 @@ sound to a speaker that lists no format that Plays sends.
 | ALAC, 48 kHz or 24-bit                         | Bits 19 to 21                         |     |          | ✓        | ⬜     |
 | AAC-LC, stereo, 44.1 or 48 kHz                 | `cn` 2. Bits 22, 23, `ct` 4           | ✓   |          | ✓        | ⬜     |
 | AAC, 5.1 and 7.1                               | Buffered                              |     |          | ✓        | ⬜     |
-| AAC-ELD, as in mirroring                       | `cn` 3. Bits 24 to 27, 31, 32, `ct` 8 | ✓   | ✓        | ✓        | ⬜     |
+| AAC-ELD, as in mirroring                       | `cn` 3. Bits 24 to 27, 31, 32, `ct` 8 | ✓   | ✓        | ✓        | ✅     |
 | Opus, mono                                     | `cn` 4. Bits 28 to 30                 |     | ✓        | ✓        | ⬜     |
 
 ### Volume, metadata and remote control

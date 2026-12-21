@@ -14,6 +14,11 @@ fn int(n: u64) -> Value {
     Value::Integer(n.into())
 }
 
+/// An SDP whose `rtpmap` and `fmtp` are these.
+fn sdp((rtpmap, fmtp): (&str, &str)) -> String {
+    format!("v=0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 {rtpmap}\r\na=fmtp:96 {fmtp}\r\n")
+}
+
 /// A frame of each 16-bit sample, which every format carries as it is.
 fn sound(frames: usize) -> Vec<f32> {
     (0..frames)
@@ -28,25 +33,30 @@ fn sound(frames: usize) -> Vec<f32> {
 fn a_speaker_that_takes_alac_gets_it_first_and_one_that_takes_pcm_gets_that() {
     assert_eq!(
         Format::for_codecs(&[0, 1, 2, 3]),
-        [Format::ALAC, Format::PCM]
+        [Format::ALAC, Format::PCM, Format::AAC_ELD]
     );
     assert_eq!(Format::for_codecs(&[1]), [Format::ALAC]);
     assert_eq!(Format::for_codecs(&[0]), [Format::PCM]);
+    assert_eq!(Format::for_codecs(&[3]), [Format::AAC_ELD]);
     assert_eq!(Format::for_codecs(&[]), [Format::PCM], "it lists none");
 }
 
 #[test]
-fn a_speaker_that_takes_neither_gets_nothing() {
-    assert_eq!(Format::for_codecs(&[2, 3]), []);
+fn a_speaker_that_takes_none_plays_sends_gets_nothing() {
+    assert_eq!(Format::for_codecs(&[2]), [], "AAC-LC");
     assert_eq!(Format::for_codecs(&[9]), []);
 }
 
-/// Each has a bit of its own, 2 to 18, as `audioFormat` names them.
+/// Each has a bit of its own, as `audioFormat` names them: 2 to 18 the
+/// lossless ones, 24 to 27, 31 and 32 AAC-ELD.
 #[test]
 fn each_is_named_as_airplay_names_it() {
     let mut bits: Vec<u64> = Format::ALL.iter().map(|f| f.audio_format()).collect();
     bits.sort_unstable();
-    let expected: Vec<u64> = (2..=18).map(|bit| 1 << bit).collect();
+    let expected: Vec<u64> = (2..=18)
+        .chain([24, 25, 26, 27, 31, 32])
+        .map(|bit| 1 << bit)
+        .collect();
     assert_eq!(bits, expected);
     let pcm_48_24 = Format::ALL[0];
     assert_eq!(
@@ -71,26 +81,89 @@ fn each_is_named_as_airplay_names_it() {
             Some(format)
         );
     }
-    for format in [Format::PCM, Format::ALAC] {
+    assert_eq!(
+        (
+            Format::AAC_ELD.compression_type(),
+            Format::AAC_ELD.audio_format()
+        ),
+        (8, 1 << 24)
+    );
+    for format in [Format::PCM, Format::ALAC, Format::AAC_ELD] {
         assert_eq!(
             Format::from_compression_type(format.compression_type()),
             Some(format)
         );
-        let rtpmap = format!("96 {}", format.rtpmap().unwrap());
-        assert_eq!(Format::from_rtpmap(&rtpmap), Some(format));
+        assert_eq!(Format::from_sdp(&sdp(format.sdp().unwrap())), Some(format));
     }
-    assert_eq!(pcm_48_24.rtpmap(), None, "AirPlay 1 takes it not");
-    assert_eq!(Format::from_audio_format(1 << 22), None, "AAC");
+    assert_eq!(pcm_48_24.sdp(), None, "AirPlay 1 takes it not");
+    assert_eq!(Format::named("AAC-ELD/48000/16/2").unwrap().sdp(), None);
+    assert_eq!(Format::from_audio_format(1 << 22), None, "AAC-LC");
     assert_eq!(Format::from_audio_format(0x20800), None, "two at once");
     assert_eq!(Format::from_compression_type(4), None);
-    assert_eq!(Format::from_rtpmap("96 mpeg4-generic/44100/2"), None);
-    assert_eq!(Format::from_rtpmap("96"), None);
+    let aac_lc = (
+        "mpeg4-generic/44100/2",
+        "mode=AAC-hbr; constantDuration=1024",
+    );
+    assert_eq!(Format::from_sdp(&sdp(aac_lc)), None, "AAC-LC");
+    assert_eq!(Format::from_sdp("a=rtpmap:96\r\n"), None);
+    assert_eq!(Format::from_sdp(""), None);
+}
+
+/// AirPlay 1 is told ALAC's parameters for PCM too, as iTunes tells it;
+/// AAC-ELD, its mode and its frames.
+#[test]
+fn airplay_1_is_told_each_format_as_itunes_tells_it() {
+    let alac = "352 0 16 40 10 14 2 255 0 0 44100";
+    assert_eq!(Format::PCM.sdp(), Some(("L16/44100/2", alac)));
+    assert_eq!(Format::ALAC.sdp(), Some(("AppleLossless", alac)));
+    assert_eq!(
+        Format::AAC_ELD.sdp(),
+        Some((
+            "mpeg4-generic/44100/2",
+            "mode=AAC-eld; constantDuration=480"
+        ))
+    );
+}
+
+/// Each lossless packet is 352 frames, as ALAC's; AAC-ELD's 480.
+#[test]
+fn each_format_goes_in_packets_of_its_own_frames() {
+    for format in Format::ALL {
+        let frames = if format.coded_here() { 352 } else { 480 };
+        assert_eq!(format.frames(), frames, "{format}");
+    }
+    assert!(!Format::AAC_ELD.coded_here());
+}
+
+/// What a receiver decodes AAC-ELD by, without being sent it: UxPlay's
+/// fixed one for 44.1 kHz stereo, and each other rate and channels.
+#[test]
+fn aac_eld_says_the_config_receivers_decode_it_by() {
+    let configs: Vec<(String, Option<[u8; 4]>)> = Format::ALL
+        .into_iter()
+        .filter(|format| !format.coded_here())
+        .map(|format| (format.name(), format.audio_specific_config()))
+        .collect();
+    let expected = [
+        ("AAC-ELD/48000/16/2", [0xf8, 0xe6, 0x50, 0]),
+        ("AAC-ELD/44100/16/2", [0xf8, 0xe8, 0x50, 0]),
+        ("AAC-ELD/48000/16/1", [0xf8, 0xe6, 0x30, 0]),
+        ("AAC-ELD/44100/16/1", [0xf8, 0xe8, 0x30, 0]),
+        ("AAC-ELD/24000/16/1", [0xf8, 0xec, 0x30, 0]),
+        ("AAC-ELD/16000/16/1", [0xf8, 0xf0, 0x30, 0]),
+    ]
+    .map(|(name, config)| (name.to_owned(), Some(config)));
+    assert_eq!(configs, expected);
+    assert_eq!(Format::PCM.audio_specific_config(), None);
+    assert_eq!(Format::ALAC.audio_specific_config(), None);
 }
 
 #[test]
 fn each_is_said_and_kept_by_a_name_of_its_own() {
     assert_eq!(Format::ALL[0].to_string(), "PCM, 24-bit stereo at 48 kHz");
     assert_eq!(Format::ALAC.to_string(), "ALAC, 16-bit stereo at 44.1 kHz");
+    assert_eq!(Format::AAC_ELD.to_string(), "AAC-ELD, stereo at 44.1 kHz");
+    assert_eq!(Format::AAC_ELD.name(), "AAC-ELD/44100/16/2");
     assert_eq!(Format::ALL[0].name(), "PCM/48000/24/2");
     for format in Format::ALL {
         assert_eq!(Format::named(&format.name()), Some(format));
@@ -114,7 +187,8 @@ fn each_steps_down_to_the_next_till_the_last() {
 
 /// Shairport Sync lists ALAC alone for realtime sound, in
 /// `supportedFormats`; an Apple TV lists bits 2 to 25 for each of its
-/// `audioFormats`, AAC and AAC-ELD among them, which Plays doesn't send.
+/// `audioFormats`, AAC-LC among them, which Plays doesn't send, and
+/// AAC-ELD in stereo.
 #[test]
 fn a_speaker_lists_its_formats_either_way_and_only_those_plays_sends_count() {
     let shairport = info(vec![(
@@ -141,7 +215,12 @@ fn a_speaker_lists_its_formats_either_way_and_only_those_plays_sends_count() {
                 .collect(),
         ),
     )]);
-    assert_eq!(Format::listed_in(&apple_tv), Some(Format::ALL.to_vec()));
+    let to_25: Vec<Format> = Format::ALL
+        .into_iter()
+        .filter(|format| format.audio_format() <= 1 << 25)
+        .collect();
+    assert_eq!(to_25.len(), Format::ALL.len() - 4, "but mono AAC-ELD");
+    assert_eq!(Format::listed_in(&apple_tv), Some(to_25));
 
     let both_kinds = info(vec![(
         "audioFormats",
@@ -175,7 +254,10 @@ fn a_speaker_that_lists_nothing_plays_takes_says_none_or_nothing() {
 #[test]
 fn samples_come_back_from_every_stereo_format() {
     let sound = sound(352);
-    for format in Format::ALL.into_iter().filter(|f| f.channels() == 2) {
+    let stereo = Format::ALL
+        .into_iter()
+        .filter(|f| f.channels() == 2 && f.coded_here());
+    for format in stereo {
         assert_eq!(
             format.decode(&format.encode(&sound)),
             Some(sound.clone()),
@@ -186,13 +268,26 @@ fn samples_come_back_from_every_stereo_format() {
     assert_eq!(Format::ALAC.decode(&pcm), None);
 }
 
-/// Mono is its two channels mixed, at its depth.
+/// Mono is its two channels mixed, at its depth; stereo, as it is.
 #[test]
 fn a_mono_format_gets_the_channels_mixed() {
     let mono = Format::named("PCM/44100/16/1").unwrap();
-    let packet = mono.encode(&[0.5, 0.25, -1.0, 1.0]);
+    let channelled = mono.channelled(&[0.5, 0.25, -1.0, 1.0]);
+    assert_eq!(*channelled, [0.375, 0.0]);
+    let packet = mono.encode(&channelled);
     assert_eq!(packet.len(), 2 * 2, "a sample a frame");
     assert_eq!(mono.decode(&packet), Some(vec![0.375, 0.0]));
+    let eld = Format::named("AAC-ELD/48000/16/1").unwrap();
+    assert_eq!(*eld.channelled(&[0.5, 0.25]), [0.375]);
+    assert_eq!(*Format::AAC_ELD.channelled(&[0.5, 0.25]), [0.5, 0.25]);
+}
+
+/// AAC-ELD isn't coded here: no bytes of its own, and a receiver keeps
+/// its frames as they came.
+#[test]
+fn aac_eld_is_coded_elsewhere_and_kept_as_it_came() {
+    assert_eq!(Format::AAC_ELD.encode(&sound(480)), []);
+    assert_eq!(Format::AAC_ELD.decode(&[1, 2, 3]), Some(Vec::new()));
 }
 
 /// Three bytes a sample, the highest first, as L24 has them; finer than

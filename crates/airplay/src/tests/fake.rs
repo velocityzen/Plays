@@ -79,6 +79,7 @@ fn each_packet_comes_with_when_it_came_on_its_clock() {
         None,
         &Sender::new("Plays test"),
         None,
+        &|_| None,
         sent.clone(),
     )
     .unwrap();

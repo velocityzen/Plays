@@ -36,7 +36,7 @@ mod video;
 
 pub use audio::AudioStream;
 pub use browser::{Browser, Found};
-pub use codec::{Codec, Format};
+pub use codec::{Codec, Encoder, Encoders, Format};
 pub use device::{Device, Features, Pairing, Record};
 pub use error::{Error, Result};
 pub use network::clock::Clock;

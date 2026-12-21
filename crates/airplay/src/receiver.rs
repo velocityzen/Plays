@@ -1152,10 +1152,10 @@ fn pair_setup(shared: &Shared, request: &Received) -> Reply {
     pairing(result)
 }
 
-/// AirPlay 1's ANNOUNCE: the stream, coded as its `rtpmap` says, and the
-/// key its sound is encrypted with if it is, wrapped with the fakes' key.
-/// A codec it doesn't know is refused, and so, by one that takes sound
-/// only encrypted, a stream without the key.
+/// AirPlay 1's ANNOUNCE: the stream, coded as its `rtpmap` and `fmtp`
+/// say, and the key its sound is encrypted with if it is, wrapped with the
+/// fakes' key. A codec it doesn't know is refused, and so, by one that
+/// takes sound only encrypted, a stream without the key.
 fn announce(shared: &Shared, request: &Received) -> Reply {
     let sdp = String::from_utf8_lossy(&request.body);
     let attribute = |name: &str| {
@@ -1164,7 +1164,7 @@ fn announce(shared: &Shared, request: &Received) -> Reply {
             Some(value.strip_prefix(':')?.trim().to_owned())
         })
     };
-    let Some(format) = attribute("rtpmap").and_then(|rtpmap| Format::from_rtpmap(&rtpmap)) else {
+    let Some(format) = Format::from_sdp(&sdp) else {
         return Reply::status(415);
     };
     let block = |bytes: Vec<u8>| <[u8; crypto::BLOCK]>::try_from(bytes).ok();

@@ -1,19 +1,26 @@
-//! How a speaker's sound is coded: its codec, PCM or ALAC (lossless in
-//! about half the bytes), its rate, its depth and its channels. AirPlay 1
-//! names a codec by `cn` in the speaker's record and by the ANNOUNCE's
-//! `rtpmap`, and takes 16-bit stereo at 44.1 kHz alone. AirPlay 2 names a
-//! format by a bit of the stream SETUP's `audioFormat`, and its codec by
-//! `ct`; a speaker lists the formats it takes as such bits in `GET /info`.
+//! How a speaker's sound is coded: its codec, PCM, ALAC (lossless in
+//! about half the bytes) or AAC-ELD (lossy, in a tenth), its rate, its
+//! depth and its channels. AirPlay 1 names a codec by `cn` in the
+//! speaker's record and by the ANNOUNCE's `rtpmap` and `fmtp`, and takes
+//! stereo at 44.1 kHz alone. AirPlay 2 names a format by a bit of the
+//! stream SETUP's `audioFormat`, and its codec by `ct`; a speaker lists
+//! the formats it takes as such bits in `GET /info`. The crate codes PCM
+//! and ALAC itself; AAC-ELD, its caller codes (`Encoder`).
 
+use std::borrow::Cow;
 use std::fmt;
 
 use plist::{Dictionary, Value};
 
 use crate::alac;
+use crate::rtp::FRAMES_PER_PACKET;
 
 /// `cn`'s numbers for them.
 const CN_PCM: u8 = 0;
 const CN_ALAC: u8 = 1;
+const CN_AAC_ELD: u8 = 3;
+/// Frames in each packet of AAC-ELD, as AirPlay sends it.
+const ELD_FRAMES: usize = 480;
 
 /// The largest 16-bit and 24-bit samples, and one past them.
 const FULL_16: f32 = 32_768.0;
@@ -26,7 +33,35 @@ pub enum Codec {
     Pcm,
     /// Apple Lossless.
     Alac,
+    /// AAC's enhanced low-delay profile, as mirroring sends sound: each
+    /// packet one raw frame of 480, without SBR.
+    AacEld,
 }
+
+impl Codec {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pcm => "PCM",
+            Self::Alac => "ALAC",
+            Self::AacEld => "AAC-ELD",
+        }
+    }
+}
+
+/// Codes a speaker's sound in a format the crate doesn't code itself.
+pub trait Encoder: Send {
+    /// A packet: `Format::frames` frames, interleaved in the format's
+    /// channels, from -1 to 1. Its bytes, or why it couldn't.
+    fn encode(&mut self, samples: &[f32]) -> Result<Vec<u8>, String>;
+
+    /// Frames it holds back: how much later than its frames a packet's
+    /// sound is heard.
+    fn delay(&self) -> u32;
+}
+
+/// What makes an encoder for a format the crate doesn't code itself: none
+/// where it can't, and the format isn't sent.
+pub type Encoders<'a> = &'a dyn Fn(Format) -> Option<Box<dyn Encoder>>;
 
 /// A format a speaker's sound goes in: a codec at a rate, in a depth, in
 /// mono or stereo. Those Plays sends are in `Format::ALL`.
@@ -50,6 +85,17 @@ const fn pcm(rate: u32, bits: u8, channels: u8, bit: u8) -> Format {
     }
 }
 
+/// AAC-ELD, coded from 16 bits' worth.
+const fn eld(rate: u32, channels: u8, bit: u8) -> Format {
+    Format {
+        codec: Codec::AacEld,
+        rate,
+        bits: 16,
+        channels,
+        bit,
+    }
+}
+
 impl Format {
     /// ALAC, 16-bit stereo at 44.1 kHz: what every speaker that takes
     /// ALAC takes.
@@ -62,27 +108,36 @@ impl Format {
     };
     /// PCM, 16-bit stereo at 44.1 kHz: what every speaker takes.
     pub const PCM: Self = pcm(44_100, 16, 2, 11);
+    /// AAC-ELD, stereo at 44.1 kHz: what AirPlay 1 takes of it.
+    pub const AAC_ELD: Self = eld(44_100, 2, 24);
 
-    /// Every format Plays sends, the best first: lossless stereo at 44.1
-    /// kHz and up, the deeper and the faster first, ALAC before PCM of the
-    /// same; then mono at those rates; then the lower rates, stereo before
-    /// mono at each, as losing the highs is worse than losing the stereo.
-    pub const ALL: [Self; 17] = [
+    /// Every format Plays sends, the best first: stereo at 44.1 kHz and
+    /// up, lossless then lossy; mono at those rates, lossless then lossy;
+    /// then the lower rates, stereo before mono at each, as losing the
+    /// highs is worse than losing the stereo. Of the lossless, the deeper
+    /// and the faster first, ALAC before PCM of the same.
+    pub const ALL: [Self; 23] = [
         pcm(48_000, 24, 2, 17),
         pcm(44_100, 24, 2, 13),
         pcm(48_000, 16, 2, 15),
         Self::ALAC,
         Self::PCM,
+        eld(48_000, 2, 25),
+        Self::AAC_ELD,
         pcm(48_000, 24, 1, 16),
         pcm(44_100, 24, 1, 12),
         pcm(48_000, 16, 1, 14),
         pcm(44_100, 16, 1, 10),
+        eld(48_000, 1, 32),
+        eld(44_100, 1, 31),
         pcm(32_000, 16, 2, 9),
         pcm(32_000, 16, 1, 8),
         pcm(24_000, 16, 2, 7),
         pcm(24_000, 16, 1, 6),
+        eld(24_000, 1, 27),
         pcm(16_000, 16, 2, 5),
         pcm(16_000, 16, 1, 4),
+        eld(16_000, 1, 26),
         pcm(8_000, 16, 2, 3),
         pcm(8_000, 16, 1, 2),
     ];
@@ -96,13 +151,47 @@ impl Format {
         self.rate
     }
 
-    /// Bits a sample.
+    /// Bits a sample: coded from, for a lossy codec.
     pub fn bits(self) -> u8 {
         self.bits
     }
 
     pub fn channels(self) -> u8 {
         self.channels
+    }
+
+    /// Frames in each packet: the stream SETUP's `spf`.
+    pub fn frames(self) -> usize {
+        match self.codec {
+            Codec::Pcm | Codec::Alac => FRAMES_PER_PACKET,
+            Codec::AacEld => ELD_FRAMES,
+        }
+    }
+
+    /// Whether the crate codes it itself, without an `Encoder`.
+    pub(crate) fn coded_here(self) -> bool {
+        matches!(self.codec, Codec::Pcm | Codec::Alac)
+    }
+
+    /// The AudioSpecificConfig of AAC-ELD that receivers decode by: they
+    /// aren't sent one, so a sender's must be this. Raw frames of 480,
+    /// without SBR or the resilience tools. None for other codecs, and
+    /// rates AAC doesn't index.
+    pub fn audio_specific_config(self) -> Option<[u8; 4]> {
+        if self.codec != Codec::AacEld {
+            return None;
+        }
+        let rates = [
+            96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025,
+            8_000, 7_350,
+        ];
+        let index = rates.iter().position(|&rate| rate == self.rate)? as u32;
+        // 31 then 7: object type 39, ER AAC ELD. Then the rate's index, the
+        // channels, 480 frames; no resilience tools, no SBR, no
+        // extensions; and the error protection, none.
+        let bits =
+            (31 << 27) | (7 << 21) | (index << 17) | (u32::from(self.channels) << 13) | (1 << 12);
+        Some(bits.to_be_bytes())
     }
 
     /// The next format down in `ALL`, if any.
@@ -113,10 +202,7 @@ impl Format {
 
     /// What it's kept as: such as `PCM/48000/24/2`.
     pub fn name(self) -> String {
-        let codec = match self.codec {
-            Codec::Pcm => "PCM",
-            Codec::Alac => "ALAC",
-        };
+        let codec = self.codec.name();
         format!("{codec}/{}/{}/{}", self.rate, self.bits, self.channels)
     }
 
@@ -136,8 +222,8 @@ impl Format {
 
     /// The formats of a speaker whose `cn` lists `codecs`, the best first:
     /// ALAC where it takes it, as iTunes sends it; PCM where it lists that,
-    /// or lists none, as a speaker found only on `_airplay._tcp` does.
-    /// None where it takes neither.
+    /// or lists none, as a speaker found only on `_airplay._tcp` does;
+    /// AAC-ELD where it takes it. None where it takes none of them.
     pub fn for_codecs(codecs: &[u8]) -> Vec<Self> {
         let mut formats = Vec::new();
         if codecs.contains(&CN_ALAC) {
@@ -145,6 +231,9 @@ impl Format {
         }
         if codecs.is_empty() || codecs.contains(&CN_PCM) {
             formats.push(Self::PCM);
+        }
+        if codecs.contains(&CN_AAC_ELD) {
+            formats.push(Self::AAC_ELD);
         }
         formats
     }
@@ -177,6 +266,7 @@ impl Format {
         match self.codec {
             Codec::Pcm => 1,
             Codec::Alac => 2,
+            Codec::AacEld => 8,
         }
     }
 
@@ -185,32 +275,45 @@ impl Format {
         1 << self.bit
     }
 
-    /// What the ANNOUNCE's `rtpmap` names it, for the formats AirPlay 1
-    /// takes.
-    pub(crate) fn rtpmap(self) -> Option<&'static str> {
+    /// What the ANNOUNCE's `rtpmap` and `fmtp` say of it, after the
+    /// payload type, for the formats AirPlay 1 takes.
+    pub(crate) fn sdp(self) -> Option<(&'static str, &'static str)> {
+        // ALAC's parameters: frames, version, bits, the history's
+        // multiplier, start and limit, channels, the longest run, the most
+        // bytes and the bit rate unsaid, and the rate. PCM is sent them too.
+        let alac = "352 0 16 40 10 14 2 255 0 0 44100";
         match self {
-            Self::PCM => Some("L16/44100/2"),
-            Self::ALAC => Some("AppleLossless"),
+            Self::PCM => Some(("L16/44100/2", alac)),
+            Self::ALAC => Some(("AppleLossless", alac)),
+            Self::AAC_ELD => Some((
+                "mpeg4-generic/44100/2",
+                "mode=AAC-eld; constantDuration=480",
+            )),
             _ => None,
         }
     }
 
-    /// A packet's frames, interleaved stereo from -1 to 1, coded: mixed to
-    /// mono for a mono format, rounded to its depth, louder held at full.
-    pub(crate) fn encode(self, samples: &[f32]) -> Vec<u8> {
-        let mono: Vec<f32>;
-        let samples = if self.channels == 1 {
-            mono = samples
+    /// Interleaved stereo in its channels: mixed to mono for a mono
+    /// format.
+    pub(crate) fn channelled(self, samples: &[f32]) -> Cow<'_, [f32]> {
+        if self.channels == 1 {
+            samples
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|[left, right]| (left + right) / 2.0)
-                .collect();
-            &mono
+                .collect()
         } else {
-            samples
-        };
+            Cow::Borrowed(samples)
+        }
+    }
+
+    /// A packet's frames, interleaved in its channels from -1 to 1, coded
+    /// here: rounded to its depth, louder held at full. Nothing for a
+    /// codec coded elsewhere.
+    pub(crate) fn encode(self, samples: &[f32]) -> Vec<u8> {
         match (self.codec, self.bits) {
+            (Codec::AacEld, _) => Vec::new(),
             (Codec::Alac, _) => {
                 let samples: Vec<i16> = samples.iter().map(|&sample| to_16(sample)).collect();
                 alac::encode(&samples)
@@ -230,10 +333,12 @@ impl Format {
     }
 
     /// A packet's samples back, interleaved, from -1 to 1: none where it
-    /// isn't what this codes.
+    /// isn't what this codes, and none at all for a codec coded
+    /// elsewhere, which its frame alone is kept of.
     #[cfg(any(test, feature = "receiver"))]
     pub(crate) fn decode(self, payload: &[u8]) -> Option<Vec<f32>> {
         match (self.codec, self.bits) {
+            (Codec::AacEld, _) => Some(Vec::new()),
             (Codec::Alac, _) => Some(
                 alac::decode(payload)?
                     .into_iter()
@@ -272,38 +377,49 @@ impl Format {
             .find(|known| known.audio_format() == format)
     }
 
-    /// The 44.1 kHz 16-bit stereo format of AirPlay 2's `ct`, for a SETUP
+    /// The 44.1 kHz stereo format of AirPlay 2's `ct`, for a SETUP
     /// without `audioFormat`.
     #[cfg(any(test, feature = "receiver"))]
     pub(crate) fn from_compression_type(ct: u64) -> Option<Self> {
-        [Self::PCM, Self::ALAC]
+        [Self::PCM, Self::ALAC, Self::AAC_ELD]
             .into_iter()
             .find(|format| format.compression_type() == ct)
     }
 
-    /// The format an ANNOUNCE's `rtpmap` names, after its payload type.
+    /// The format an ANNOUNCE's SDP names by its `rtpmap` and, where two
+    /// share one, its `fmtp`.
     #[cfg(any(test, feature = "receiver"))]
-    pub(crate) fn from_rtpmap(rtpmap: &str) -> Option<Self> {
-        let name = rtpmap.split_whitespace().nth(1)?;
-        [Self::PCM, Self::ALAC]
+    pub(crate) fn from_sdp(sdp: &str) -> Option<Self> {
+        let attribute = |name: &str| {
+            sdp.lines().find_map(|line| {
+                let value = line.strip_prefix("a=")?.strip_prefix(name)?;
+                let value = value.strip_prefix(':')?.trim();
+                // After the payload type.
+                Some(value.split_once(' ').map_or("", |(_, rest)| rest))
+            })
+        };
+        let (rtpmap, fmtp) = (attribute("rtpmap")?, attribute("fmtp").unwrap_or_default());
+        [Self::PCM, Self::ALAC, Self::AAC_ELD]
             .into_iter()
-            .find(|format| format.rtpmap() == Some(name))
+            .find(|format| {
+                format.sdp().is_some_and(|(name, parameters)| {
+                    name == rtpmap && (format.codec != Codec::AacEld || parameters == fmtp)
+                })
+            })
     }
 }
 
 impl fmt::Display for Format {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let codec = match self.codec {
-            Codec::Pcm => "PCM",
-            Codec::Alac => "ALAC",
-        };
+        let codec = self.codec.name();
         let kilohertz = f64::from(self.rate) / 1000.0;
         let channels = if self.channels == 1 { "mono" } else { "stereo" };
-        write!(
-            f,
-            "{codec}, {}-bit {channels} at {kilohertz} kHz",
-            self.bits
-        )
+        if self.coded_here() {
+            let bits = self.bits;
+            write!(f, "{codec}, {bits}-bit {channels} at {kilohertz} kHz")
+        } else {
+            write!(f, "{codec}, {channels} at {kilohertz} kHz")
+        }
     }
 }
 

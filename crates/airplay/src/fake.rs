@@ -420,11 +420,7 @@ impl Owner for Fake {
 /// its SETUP's `audioFormat`.
 fn asked_format(request: &Received) -> Option<Format> {
     if request.method == "ANNOUNCE" {
-        let sdp = String::from_utf8_lossy(&request.body);
-        let rtpmap = sdp
-            .lines()
-            .find_map(|line| line.strip_prefix("a=rtpmap:"))?;
-        return Format::from_rtpmap(rtpmap);
+        return Format::from_sdp(&String::from_utf8_lossy(&request.body));
     }
     let stream = request
         .dictionary()

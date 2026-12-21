@@ -23,6 +23,9 @@ Plays does not do yet but that are possible, see
   stereo AAC, with their HDR fitted to SDR. This is because their AirPlay
   player sometimes shows no HEVC. The player of a VisionMaster projector
   shows none.
+- On Linux, Plays sends no AAC-ELD to AirPlay speakers. No AAC-ELD
+  encoder is free to ship under the LGPL. A speaker that takes AAC-ELD
+  alone gets no sound.
 - If no keychain takes the pairing of a TV, Plays keeps it in its own
   folder, which belongs only to its owner. This happens on Linux without a
   Secret Service (GNOME Keyring, KWallet), or with the Secret Service

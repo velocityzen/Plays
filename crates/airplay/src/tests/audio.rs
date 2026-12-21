@@ -1,5 +1,6 @@
 use super::*;
 use crate::fake::{FakeReceiver, Kind};
+use crate::rtp::FRAMES_PER_PACKET;
 
 #[test]
 fn volume_goes_from_minus_30_db_to_0_and_silence_is_minus_144() {
@@ -111,6 +112,7 @@ fn a_writer_behind_its_time_sends_what_is_past_due_at_once() {
         None,
         &Sender::new("Plays test"),
         None,
+        &|_| None,
         clock.clone(),
     )
     .unwrap();

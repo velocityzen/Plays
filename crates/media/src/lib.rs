@@ -30,6 +30,7 @@ pub mod raw;
 #[path = "tests/mod_samples.rs"]
 mod samples;
 pub mod source;
+pub mod speaker_encoders;
 pub mod speech;
 pub mod still;
 pub mod subtitles;

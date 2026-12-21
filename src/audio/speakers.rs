@@ -195,23 +195,28 @@ impl Speakers {
         let credentials = self.pairings.credentials_for(&receiver);
         let sender = self.pairings.sender();
         let start = self.formats.start_for(&receiver.id);
-        let (mut stream, events) =
-            match AudioStream::connect_from(&receiver, credentials.as_ref(), &sender, start) {
-                Ok(connected) => connected,
-                Err(airplay::Error::NeedsPin) => return Err(OpenError::NeedsPin),
-                Err(airplay::Error::NeedsPassword) => return Err(OpenError::NeedsPassword),
-                // It no longer knows us, as after it's reset: paired again,
-                // which replaces what's kept. Kept till then: a receiver
-                // turning its pairing down isn't to be taken at its word.
-                Err(airplay::Error::Forgotten(why)) => {
-                    log::info!("airplay: {} turned down its pairing: {why}", receiver.name);
-                    return Err(OpenError::NeedsPin);
-                }
-                Err(airplay::Error::Refused) => {
-                    return Err(OpenError::Failed(anyhow::anyhow!(turned_away(&receiver))));
-                }
-                Err(err) => return Err(OpenError::Failed(anyhow::Error::new(err))),
-            };
+        let (mut stream, events) = match AudioStream::connect_from(
+            &receiver,
+            credentials.as_ref(),
+            &sender,
+            start,
+            &media::speaker_encoders::encoder,
+        ) {
+            Ok(connected) => connected,
+            Err(airplay::Error::NeedsPin) => return Err(OpenError::NeedsPin),
+            Err(airplay::Error::NeedsPassword) => return Err(OpenError::NeedsPassword),
+            // It no longer knows us, as after it's reset: paired again,
+            // which replaces what's kept. Kept till then: a receiver
+            // turning its pairing down isn't to be taken at its word.
+            Err(airplay::Error::Forgotten(why)) => {
+                log::info!("airplay: {} turned down its pairing: {why}", receiver.name);
+                return Err(OpenError::NeedsPin);
+            }
+            Err(airplay::Error::Refused) => {
+                return Err(OpenError::Failed(anyhow::anyhow!(turned_away(&receiver))));
+            }
+            Err(err) => return Err(OpenError::Failed(anyhow::Error::new(err))),
+        };
         match stream.volume() {
             Ok(volume) => {
                 if let Err(err) = stream.set_volume(volume, false) {

@@ -132,6 +132,7 @@ fn speaking_by(
         None,
         &Sender::new("Plays"),
         None,
+        &|_| None,
         clock.clone(),
     )
     .expect("connected to the fake");
@@ -262,6 +263,51 @@ fn a_speaker_gets_the_mix_in_alac_that_ffmpeg_decodes() {
         frames.len()
     );
     assert_eq!(decoded_by_ffmpeg(&frames), mixed);
+}
+
+/// On macOS, a speaker that lists AAC-ELD alone gets the mix in it, coded
+/// by AudioToolbox a packet of 480 frames at a time, heard as much later
+/// as the encoder holds it back.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_speaker_that_lists_aac_eld_alone_gets_the_mix_in_it() {
+    let eld = airplay::Format::AAC_ELD;
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    speaker.state().list_formats(eld.audio_format());
+    let (stream, events) = AudioStream::connect_from(
+        &speaker.device(),
+        None,
+        &Sender::new("Plays"),
+        None,
+        &crate::speaker_encoders::encoder,
+    )
+    .expect("connected to the fake");
+    assert_eq!(stream.format(), eld);
+    let buffer = Duration::from_secs_f64(1.5);
+    assert!(stream.latency() > buffer, "and the encoder's delay");
+    let mixer = Mixer::new(48_000, 1.0);
+    tone_in(&mixer, 10.0);
+    let mut output = AudioOutput::with_mixer(mixer.clone());
+    output
+        .play_to_speaker(stream, events, "airplay:s".into(), "S".into(), |_| {})
+        .expect("playing through it");
+    assert!(speaker.wait_for(|state| state.packets.len() >= 10));
+    drop(output);
+
+    let state = speaker.state();
+    let times: Vec<u32> = state.packets.keys().copied().collect();
+    assert!(
+        times.windows(2).all(|pair| pair[1] - pair[0] == 480),
+        "{times:?}"
+    );
+    assert!(state.packets.values().all(|packet| packet.format == eld));
+    assert!(
+        state
+            .packets
+            .values()
+            .any(|packet| packet.frame.len() > 100),
+        "the tone, coded"
+    );
 }
 
 /// A speaker that lists PCM, 24-bit stereo at 48 kHz, gets the mix in it:
