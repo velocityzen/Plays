@@ -1,10 +1,10 @@
 //! A text field, adapted from gpui's input example: selection with mouse
 //! and keyboard, clipboard, IME composition, and scrolling so the cursor
-//! stays visible in long URLs. A field of one line takes no line breaks. A
-//! field of several (`multi_line`) breaks its text into lines at each one,
-//! which Return types, and Up and Down move between them. A field for a
-//! password hides it, a dot for each character, and keeps it off the
-//! clipboard.
+//! stays visible in long URLs. A field of one line takes no line breaks:
+//! lines pasted in it go in a space apart. A field of several
+//! (`multi_line`) breaks its text into lines at each one, which Return
+//! types, and Up and Down move between them. A field for a password hides
+//! it, a dot for each character, and keeps it off the clipboard.
 
 use std::ops::Range;
 
@@ -442,13 +442,13 @@ impl TextInput {
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             // One line only: a URL copied with a trailing newline should
-            // still work.
+            // still work, and URLs copied a line each stay apart.
             let text = if self.is_multi_line() {
-                &text
+                text
             } else {
-                text.trim()
+                one_line(&text)
             };
-            self.replace_text_in_range(None, text, window, cx);
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
@@ -761,6 +761,16 @@ fn within(text: &str, range: Range<usize>) -> Range<usize> {
     let start = text.floor_char_boundary(range.start);
     let end = text.floor_char_boundary(range.end);
     start.min(end)..start.max(end)
+}
+
+/// `text` pasted in a field of one line: each of its lines trimmed, those
+/// with nothing on them left out, and the rest a space apart.
+fn one_line(text: &str) -> String {
+    let lines: Vec<&str> = (text.split(['\n', '\r']))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join(" ")
 }
 
 /// Where each line of `text` starts: the first at 0, each other after a

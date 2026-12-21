@@ -43,3 +43,15 @@ fn the_lines_of_any_text_make_it_again_and_each_offset_is_on_the_one_that_holds_
         );
     }
 }
+
+#[hegel::test]
+fn any_text_made_one_line_has_no_line_break_and_the_same_words(tc: TestCase) {
+    let text = tc.draw(gs::text().alphabet("ab \t\n\r").max_size(24));
+    let line = one_line(&text);
+    assert!(!line.contains(['\n', '\r']), "{line:?}");
+    assert_eq!(line, line.trim(), "{line:?}");
+    assert!(
+        line.split_whitespace().eq(text.split_whitespace()),
+        "{text:?} made {line:?}"
+    );
+}

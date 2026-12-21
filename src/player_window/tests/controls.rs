@@ -18,6 +18,9 @@ use crate::testing::{
 /// password it's watched with, which the URL sent keeps.
 const URL: &str = "rtsp://viewer:secret@192.0.2.1/live";
 
+/// Another stream, opened with the first.
+const SECOND_URL: &str = "https://192.0.2.2/live/stream.m3u8";
+
 /// The API's name for block `at` in `window`.
 fn block_name(window: PlayerWindowHandle, at: usize, cx: &VisualTestContext) -> String {
     window
@@ -203,6 +206,21 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
         testing::takes_keys(window, &mut cx),
         "the window takes them back"
     );
+
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.show_open_url(cx)
+        })
+        .unwrap();
+    cx.simulate_input(&format!("{SECOND_URL} {URL}"));
+    press(&mut cx, "enter");
+    assert_eq!(
+        sent(&mut cx),
+        [Invocation::new("app.open")
+            .with_args(json!({"urls": [SECOND_URL, URL]}))
+            .in_window(window_name(window, &cx))],
+        "several at once, in order"
+    );
 }
 
 #[gpui::test]
@@ -232,5 +250,18 @@ fn an_empty_windows_buttons_and_url_form_send_theirs_to_it(cx: &mut TestAppConte
     assert_eq!(
         sent(&mut cx),
         [in_window("app.open", json!({"urls": [URL]}))]
+    );
+
+    // Several, a space apart, open at once.
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.show_open_url(cx)
+        })
+        .unwrap();
+    cx.simulate_input(&format!("{URL} {SECOND_URL}"));
+    press(&mut cx, "enter");
+    assert_eq!(
+        sent(&mut cx),
+        [in_window("app.open", json!({"urls": [URL, SECOND_URL]}))]
     );
 }

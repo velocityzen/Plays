@@ -192,13 +192,13 @@ fn a_block_moved_to_a_window_of_its_own_and_the_window_closed_are_told_in_order(
     cx: &mut TestAppContext,
 ) {
     let (window, mut cx) = testing::start(cx);
-    open(window, &mut cx, &["clip.mp4"], true);
+    open(window, &mut cx, &["clip.mp4", "tone.m4a"], true);
     let (w, t) = (window_id(window, &cx), block_id(window, &cx));
     let mut all = listen(&mut cx, Scope::All, false);
     let mut app = listen(&mut cx, Scope::App, false);
     let mut first = listen(&mut cx, Scope::Window(w), false);
 
-    // To a window of its own, where it plays on.
+    // To a window of its own, where it plays on, the other staying.
     run(&mut cx, Invocation::new("block.move_to_new_window"));
     let moved = told(&mut all);
     assert_eq!(
@@ -275,9 +275,45 @@ fn a_block_moved_to_a_window_of_its_own_and_the_window_closed_are_told_in_order(
     );
     assert_eq!(
         closed[2].payload,
-        json!({"window_id": w.to_string(), "window_title": "Plays"})
+        json!({"window_id": w.to_string(), "window_title": "tone.m4a"})
     );
     assert_eq!(kinds(&mut first), ["window.active_changed"]);
+}
+
+#[gpui::test]
+fn a_window_its_last_block_left_is_told_closed_after_the_block_moved(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], true);
+    let w = window_id(window, &cx);
+    let mut all = listen(&mut cx, Scope::All, false);
+    let mut first = listen(&mut cx, Scope::Window(w), false);
+
+    run(&mut cx, Invocation::new("block.move_to_new_window"));
+    let moved = told(&mut all);
+    assert_eq!(
+        moved.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        [
+            "app.command_run",
+            "window.created",
+            "block.moved",
+            "window.layout_changed",
+            "block.active_changed",
+            "window.closed",
+            "window.active_changed",
+        ]
+    );
+    let x = moved[1].payload["window_id"].clone();
+    assert_eq!(
+        moved[5].payload,
+        json!({"window_id": w.to_string(), "window_title": "clip.mp4"}),
+        "the window it left"
+    );
+    assert_eq!(moved[6].payload["window_id"], x, "the new one in front");
+    assert_eq!(
+        kinds(&mut first),
+        ["block.moved", "window.closed"],
+        "the window it left hears it go, then closes"
+    );
 }
 
 #[gpui::test]

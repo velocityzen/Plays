@@ -472,9 +472,30 @@ fn a_field_of_one_line_takes_no_line_break_typed_or_pasted(cx: &mut TestAppConte
     cx.simulate_keystrokes("enter");
     cx.simulate_input("cd");
     assert_eq!(state(cx, &input), ("abcd".to_owned(), 4..4));
-    cx.write_to_clipboard(ClipboardItem::new_string("\ne\r\nf\n".into()));
+    cx.write_to_clipboard(ClipboardItem::new_string("\ne\n".into()));
     cx.simulate_keystrokes("secondary-v");
-    assert_eq!(state(cx, &input), ("abcdef".to_owned(), 6..6));
+    assert_eq!(
+        state(cx, &input),
+        ("abcde".to_owned(), 5..5),
+        "a line pasted goes in without its breaks"
+    );
+    cx.write_to_clipboard(ClipboardItem::new_string(" f\r\n\n g \rh\n".into()));
+    cx.simulate_keystrokes("secondary-v");
+    assert_eq!(
+        state(cx, &input),
+        ("abcdef g h".to_owned(), 10..10),
+        "lines pasted go in a space apart"
+    );
+}
+
+#[test]
+fn lines_made_one_are_trimmed_and_a_space_apart_without_empty_ones() {
+    assert_eq!(one_line("https://a.example/x"), "https://a.example/x");
+    assert_eq!(one_line("  a b  \n"), "a b", "spaces inside a line kept");
+    assert_eq!(one_line("a\nb\r\nc\rd"), "a b c d");
+    assert_eq!(one_line("\n a \r\n\r\n\t\n b \n"), "a b");
+    assert_eq!(one_line(" \n\r\n "), "");
+    assert_eq!(one_line(""), "");
 }
 
 #[gpui::test]

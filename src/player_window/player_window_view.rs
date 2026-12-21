@@ -29,6 +29,7 @@ use crate::app::updates;
 use crate::block::{Graveyard, update_note};
 use crate::hooks::Unhooked;
 use crate::settings::Settings;
+use media::Source;
 use media::nudge::Nudge;
 use ui::fade::{Fade, Fades};
 use ui::frame::{framed, handles_only};
@@ -84,8 +85,9 @@ impl PlayerWindowView {
             cx.observe_window_appearance(window, |_, window, _| window.refresh()),
             cx.observe_window_bounds(window, |this, window, cx| this.note_size(window, cx)),
             cx.subscribe_in(&url_form, window, |this, form, event, window, cx| {
-                if let OpenUrlEvent::Open(source) = event {
-                    this.send("app.open", json!({"urls": [source.address()]}), cx);
+                if let OpenUrlEvent::Open(sources) = event {
+                    let urls: Vec<String> = sources.iter().map(Source::address).collect();
+                    this.send("app.open", json!({"urls": urls}), cx);
                 }
                 form.update(cx, |form, cx| form.clear(cx));
                 this.empty.url_form_open = false;
@@ -137,10 +139,12 @@ impl PlayerWindowView {
         match event {
             PlayerWindowEvent::LetGo { block, closed } => {
                 self.let_go(block, *closed, cx);
-                // Where Plays runs on with no window, a window closes with
-                // the last file closed in it.
-                let emptied = *closed && self.player_window.read(cx).blocks().is_empty();
-                if emptied && !cx.global::<Settings>().quit_with_last_window {
+                // A window closes with its last block moved to another,
+                // which is still open; and, where Plays runs on with no
+                // window, with the last file closed in it.
+                let emptied = self.player_window.read(cx).blocks().is_empty();
+                let quits = cx.global::<Settings>().quit_with_last_window;
+                if emptied && (!*closed || !quits) {
                     window.remove_window();
                 }
                 cx.notify();

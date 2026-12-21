@@ -16,6 +16,7 @@ use crate::audio::AudioEngine;
 use crate::block::cast_to;
 use crate::cast::pairing_view::{PairingDialog, PairingEvent};
 use crate::palette::{Listing, PaletteEvent, PaletteView};
+use media::Source;
 use ui::components::name_sheet::{NameEvent, NameSheet};
 
 /// The sheets over a window, each up till it's answered or dismissed.
@@ -136,8 +137,9 @@ impl PlayerWindowView {
         }
         let dialog = cx.new(|cx| OpenUrlDialog::new(window, cx));
         let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
-            if let OpenUrlEvent::Open(source) = event {
-                this.send("app.open", json!({"urls": [source.address()]}), cx);
+            if let OpenUrlEvent::Open(sources) = event {
+                let urls: Vec<String> = sources.iter().map(Source::address).collect();
+                this.send("app.open", json!({"urls": urls}), cx);
             }
             this.sheets.open_url = None;
             this.take_keys_back(window, cx);
