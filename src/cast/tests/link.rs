@@ -970,6 +970,7 @@ fn a_player_shows_hdr_only_where_its_screen_does() {
         own: stream_server::Adjustments::default(),
         container_aspect: false,
         interlaced: false,
+        in_band: false,
     };
     let screen = |hdr: &[Hdr]| Profile {
         hdr: hdr.to_vec(),

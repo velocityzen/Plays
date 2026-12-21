@@ -673,6 +673,7 @@ fn clip(start: f64, autoplay: bool) -> Load {
         duration: Some(60.0),
         live: false,
         segments: None,
+        file: true,
         start,
         autoplay,
         volume: 1.0,

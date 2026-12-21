@@ -95,6 +95,7 @@ fn protocols() -> Vec<Protocol> {
         pairings: Arc::new(Pairings::load(&folder, None)),
         certificates: Arc::new(Certificates::load(&folder)),
         plays: Arc::new(PlaysPairings::load(&folder, None)),
+        hls_only: Arc::default(),
     };
     cast::protocols(known)
         .iter()

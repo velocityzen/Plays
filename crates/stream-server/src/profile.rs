@@ -77,6 +77,10 @@ pub struct Profile {
     /// the media. Where it doesn't, as a DLNA TV seldom shows the SRT it's
     /// given, they're drawn into the video.
     pub text_subtitles: bool,
+    /// Takes text subtitles beside a file it plays as it is, as a
+    /// Chromecast or a DLNA TV does. One that takes them from the HLS
+    /// playlist alone, as an AirPlay TV does, gets HLS while it shows them.
+    pub subtitles_beside: bool,
     /// A progressive MPEG-TS stream, as DLNA TVs take.
     pub stream: bool,
     /// Containers it takes a progressive stream of the sound alone in, as
@@ -98,6 +102,10 @@ pub struct Profile {
     /// Of Dolby Vision, where `hdr` has it, the profiles it shows in a file
     /// as it is, as a TV lists those it decodes; `None`, any.
     pub dolby_vision: Option<Vec<u8>>,
+    /// Plays a file as it is whose video may carry its parameter sets in
+    /// its pictures (`VideoInfo::in_band`). Apple's players show no picture
+    /// for one: they get it repackaged, tagged `hvc1` or `dvh1`.
+    pub in_band: bool,
     pub max_channels: u16,
     /// The shape of the screen it stretches every picture to fill,
     /// whatever shape the picture says it is, as some TVs' AirPlay does:
@@ -126,6 +134,7 @@ impl Default for Profile {
             hls: Some(Segments::Ts),
             hls_subtitles: true,
             text_subtitles: true,
+            subtitles_beside: true,
             stream: false,
             sound_stream: Vec::new(),
             fetches_urls: true,
@@ -135,6 +144,7 @@ impl Default for Profile {
             max_bit_depth: 8,
             hdr: Vec::new(),
             dolby_vision: None,
+            in_band: true,
             max_channels: 2,
             fills: None,
             player: false,

@@ -19,7 +19,7 @@ use crate::audio::AudioEngine;
 use crate::block::CAST_POLL;
 use crate::cast::airplay::{AirPlayTarget, START_LIMIT};
 use crate::cast::pairings::Said;
-use crate::cast::{AppPairings, Casting, Pairings, Protocol};
+use crate::cast::{AppPairings, Casting, HlsOnly, Pairings, Protocol};
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, hover, press, shows};
 use crate::time::Seconds;
@@ -55,8 +55,22 @@ fn start_timed_by(
     playing: bool,
     clock: Clock,
 ) -> (PlayerWindowHandle, VisualTestContext) {
+    start_with(cx, tv, (file, playing), clock, Arc::default())
+}
+
+/// As `start_timed_by`, the target giving HLS alone to the TVs `hls_only`
+/// has.
+fn start_with(
+    cx: &mut TestAppContext,
+    tv: &FakeReceiver,
+    (file, playing): (&str, bool),
+    clock: Clock,
+    hls_only: Arc<HlsOnly>,
+) -> (PlayerWindowHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
-    let target = AirPlayTarget::with(vec![tv.device()], pairings(&mut cx)).timed_by(clock);
+    let target = AirPlayTarget::with(vec![tv.device()], pairings(&mut cx))
+        .timed_by(clock)
+        .hls_only(hls_only);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(target)])));
     open(window, &mut cx, &[file], playing);
     if !playing {
@@ -462,7 +476,7 @@ fn a_paired_tv_plays_the_front_block_from_where_it_is_with_subtitles_in_the_play
     assert_eq!(play.rate, 1.0, "playing, as the block was");
 
     let url = play.url;
-    assert!(url.ends_with("master.m3u8"), "always HLS: {url}");
+    assert!(url.ends_with("master.m3u8"), "Matroska goes as HLS: {url}");
     let (status, master) = get(&url);
     assert_eq!(status, 200);
     let master = String::from_utf8(master).unwrap();
@@ -500,6 +514,108 @@ fn a_paired_tv_plays_the_front_block_from_where_it_is_with_subtitles_in_the_play
         !String::from_utf8(master).unwrap().contains("SUBTITLES"),
         "none now"
     );
+}
+
+/// `fixture`'s bytes, in `tests/fixtures`.
+fn fixture_bytes(fixture: &str) -> Vec<u8> {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(fixture),
+    )
+    .unwrap()
+}
+
+/// An MP4 it plays goes to a TV that plays files as it is, but while
+/// subtitles show, which go in the playlist of HLS alone. They're turned
+/// off as it plays: it's given the file from where it is.
+#[gpui::test]
+fn a_file_goes_as_it_is_but_as_hls_while_subtitles_show(cx: &mut TestAppContext) {
+    let tv = tv();
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", true);
+    paired_before(&mut cx, &tv);
+    let view = block(window, &cx);
+    cast(&mut cx, &tv);
+    let play = last_play(&tv);
+    assert!(play.url.ends_with("master.m3u8"), "{}", play.url);
+    wait(&mut cx, "the block to say where it plays", |cx| {
+        shows(cx, "play-here")
+    });
+
+    tv.state()
+        .playback
+        .insert("position".into(), Value::Real(1.5));
+    let asked = tv.state().asked;
+    wait(&mut cx, "it to be asked where it is", |_| {
+        tv.state().asked > asked
+    });
+    view.update(&mut cx, |view, cx| {
+        view.select_track(TrackKind::Subtitle, None, cx);
+    });
+    wait(&mut cx, "it to be told to play again", |_| {
+        plays(&tv).len() == 2
+    });
+    let again = last_play(&tv);
+    assert!(!again.url.contains(".m3u8"), "the file: {}", again.url);
+    assert_eq!(again.start, 1.5);
+    assert_eq!(again.rate, 1.0);
+    let (status, body) = get(&again.url);
+    assert_eq!(status, 200);
+    assert!(body == fixture_bytes("clip.mp4"), "as it is");
+    assert!(view.read_with(&cx, |view, _| view.casting().is_some()));
+}
+
+/// A TV that says it can't play a file as it is goes on playing it, given
+/// as HLS from where it was, and is given HLS alone from then on.
+#[gpui::test]
+fn a_tv_that_cant_play_the_file_as_it_is_is_given_hls_from_where_it_was(cx: &mut TestAppContext) {
+    let tv = tv();
+    let hls_only = Arc::new(HlsOnly::default());
+    let (window, mut cx) = start_with(
+        cx,
+        &tv,
+        ("clip-one-key.mp4", true),
+        Clock::system(),
+        Arc::clone(&hls_only),
+    );
+    paired_before(&mut cx, &tv);
+    let view = block(window, &cx);
+    cast(&mut cx, &tv);
+    let file = last_play(&tv);
+    let (status, body) = get(&file.url);
+    assert_eq!(status, 200);
+    assert!(body == fixture_bytes("clip-one-key.mp4"), "as it is");
+    wait(&mut cx, "the block to say where it plays", |cx| {
+        shows(cx, "play-here")
+    });
+
+    tv.state()
+        .playback
+        .insert("position".into(), Value::Real(1.5));
+    let asked = tv.state().asked;
+    wait(&mut cx, "it to be asked where it is", |_| {
+        tv.state().asked > asked
+    });
+    let mut error = Dictionary::new();
+    error.insert("domain".into(), "AVFoundationErrorDomain".into());
+    error.insert("code".into(), Value::Integer((-11828).into()));
+    tv.state()
+        .playback
+        .insert("error".into(), Value::Dictionary(error));
+    wait(&mut cx, "it to be told to play again", |_| {
+        plays(&tv).len() == 2
+    });
+    let again = last_play(&tv);
+    assert!(again.url.ends_with("master.m3u8"), "HLS: {}", again.url);
+    assert_eq!(again.start, 1.5, "from where it was");
+    assert_eq!(again.rate, 1.0, "playing, as it was");
+    assert!(
+        tv.state().requests("POST", "/stop").is_empty(),
+        "not stopped"
+    );
+    assert!(hls_only.contains(&tv.device().id));
+    assert!(view.read_with(&cx, |view, _| view.casting().is_some()));
+    assert_eq!(view.read_with(&cx, |view, _| view.noted()), None);
 }
 
 #[gpui::test]

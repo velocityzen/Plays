@@ -166,6 +166,14 @@ A URL that the receiver plays itself. If the URL of a stream has a user
 name or a password, the stream server of Plays fetches the stream and
 serves it. The receiver never gets the password.
 
+A TV with bit 0 gets an MP4 or MOV file as it is, if it plays its codecs.
+It gets HLS while subtitles show, because subtitles go only in the HLS
+playlist. It also gets HLS for video tagged `hev1` or `dvhe`, because
+Apple's players show no picture for it. A TV that says it cannot play the
+file, or does not start it in 30 seconds, gets HLS from where it was. Plays
+keeps that TV in `airplay-hls-only.json`, beside `airplay.json`, and sends
+it HLS from then on.
+
 | Feature                           | How                                                                                                                                                                           | 1   | 2 legacy | 2 modern | Plays |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
 | Told with `/play` alone           | `POST /play` (`Content-Location`, `Start-Position` as a fraction), `/rate`, `/scrub`, `/stop`, `/playback-info`, with no session                                              | ✓   |          |          | ⬜     |
@@ -177,7 +185,7 @@ serves it. The receiver never gets the password.
 | What it loaded                    | `loadedTimeRanges`, `seekableTimeRanges`                                                                                                                                      | ✓   | ✓        |          | ⬜     |
 | Its logs                          | `/getProperty` `playbackAccessLog`, `playbackErrorLog`                                                                                                                        | ✓   | ✓        |          | ⬜     |
 | Told what it is doing             | Reverse HTTP, `/reverse`: `POST /event` loading, playing, paused, stopped                                                                                                     | ✓   |          |          | ⬜     |
-| A file, unchanged                 | MP4, downloaded as it plays. Bit 0                                                                                                                                            | ✓   | ✓        | ✓        | ⬜     |
+| A file, unchanged                 | MP4 or MOV, downloaded as it plays. Bit 0                                                                                                                                     | ✓   | ✓        | ✓        | ✅     |
 | HLS                               | Bit 4                                                                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
 | Lighter versions                  | The master playlist lists lighter versions, but not for a live stream. The receiver picks one that it can play. Plays makes a version only when the receiver asks for it      | ✓   | ✓        | ✓        | ✅     |
 | Subtitles                         | WebVTT in the HLS playlist                                                                                                                                                    | ✓   | ✓        | ✓        | ✅     |

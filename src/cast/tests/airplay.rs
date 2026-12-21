@@ -111,7 +111,7 @@ fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
     let target = AirPlayTarget::with(vec![tv.device()], pairings);
     let device = target.devices().remove(0);
     let mut session = target.connect(&device).unwrap();
-    assert_eq!(session.profile(), profile("AppleTV3,1", None));
+    assert_eq!(session.profile(), profile("AppleTV3,1", None, true));
     session
         .load(&Load {
             url: "http://192.0.2.1:8080/stream/master.m3u8".into(),
@@ -121,6 +121,7 @@ fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
             duration: Some(60.0),
             live: false,
             segments: Some(Segments::Ts),
+            file: false,
             start: 0.0,
             autoplay: true,
             volume: 1.0,
@@ -158,6 +159,7 @@ fn an_older_apple_tv_plays_from_where_the_block_is() {
         duration,
         live: duration.is_none(),
         segments: Some(Segments::Ts),
+        file: false,
         start: 300.0,
         autoplay: true,
         volume: 1.0,
@@ -316,7 +318,7 @@ fn a_tv_that_shows_a_pin_is_asked_for_it() {
 #[test]
 fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4() {
     for model in ["AppleTV6,2", "AppleTV11,1", "AppleTV14,1"] {
-        let tv = profile(model, None);
+        let tv = profile(model, None, true);
         assert_eq!(tv.video, [VideoCodec::H264, VideoCodec::Hevc], "{model}");
         assert_eq!(tv.max_size, Some(UHD), "{model}");
         assert_eq!(tv.max_bit_depth, 10, "{model}");
@@ -339,7 +341,7 @@ fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4()
 
 #[test]
 fn an_apple_tv_hd_gets_hevc_without_hdr_up_to_1080p() {
-    let hd = profile("AppleTV5,3", None);
+    let hd = profile("AppleTV5,3", None, true);
     assert_eq!(hd.video, [VideoCodec::H264, VideoCodec::Hevc]);
     assert_eq!(hd.max_size, Some(FULL_HD));
     assert_eq!(hd.max_bit_depth, 10);
@@ -354,12 +356,12 @@ fn an_apple_tv_hd_gets_hevc_without_hdr_up_to_1080p() {
 #[test]
 fn an_older_apple_tv_gets_aac_sound_alone_up_to_5_1() {
     for model in ["AppleTV2,1", "AppleTV3,1", "AppleTV3,2"] {
-        let old = profile(model, None);
+        let old = profile(model, None, true);
         assert_eq!(old.audio, [AudioCodec::Aac], "{model}");
         assert_eq!(old.max_channels, 6, "{model}");
     }
     for model in ["AppleTV5,3", "AppleTV6,2", "AppleTV14,1"] {
-        let newer = profile(model, None);
+        let newer = profile(model, None, true);
         assert_eq!(
             newer.audio,
             [
@@ -376,12 +378,12 @@ fn an_older_apple_tv_gets_aac_sound_alone_up_to_5_1() {
 
 #[test]
 fn an_older_apple_tv_and_any_other_tv_get_h264() {
-    let old = profile("AppleTV3,2", None);
+    let old = profile("AppleTV3,2", None, true);
     assert_eq!(old.video, [VideoCodec::H264]);
     assert_eq!(old.max_size, Some(FULL_HD));
     assert_eq!(old.hls, Some(Segments::Ts));
     for model in ["UN55TU8000", "VisionMaster", "AppleTV", "", "AppleTVx,1"] {
-        let other = profile(model, None);
+        let other = profile(model, None, true);
         assert_eq!(other.video, [VideoCodec::H264], "{model}");
         assert_eq!(other.audio, [AudioCodec::Aac], "{model}");
         assert_eq!(other.max_channels, 2, "{model}");
@@ -425,7 +427,7 @@ fn a_tv_of_another_make_gets_h264_whatever_hdr_its_screen_lists() {
     let target = AirPlayTarget::with(vec![projector], pairings);
     let mut session = target.connect(&target.devices().remove(0)).unwrap();
     let served = session.profile();
-    assert_eq!(served, profile("VisionMaster", None));
+    assert_eq!(served, profile("VisionMaster", None, true));
     assert_eq!(served.video, [VideoCodec::H264]);
     assert!(served.hdr.is_empty(), "fitted to SDR");
     assert_eq!(served.max_size, Some(FULL_HD));
@@ -447,7 +449,7 @@ fn a_tv_of_another_make_gets_video_of_another_shape_fitted_to_its_screen() {
         hdr: Vec::new(),
         dolby_vision: Vec::new(),
     };
-    let fills = |model: &str, screen: Option<&Screen>| profile(model, screen).fills;
+    let fills = |model: &str, screen: Option<&Screen>| profile(model, screen, true).fills;
     for model in ["VisionMaster", "UN55TU8000", ""] {
         assert_eq!(fills(model, None), Some(16.0 / 9.0), "{model}");
         assert_eq!(
@@ -510,15 +512,182 @@ fn only_a_tv_of_another_make_is_asked_its_screen() {
     assert_eq!(tv.state().requests("GET", "/info").len(), 1);
 }
 
+/// A TV that plays files is given an MP4 or MOV it plays as it is, but
+/// with subtitles, which go in the playlist of HLS alone, and video whose
+/// parameter sets may come in its pictures, which Apple's players show no
+/// picture of. One that doesn't play files gets HLS.
 #[test]
-fn everything_goes_as_hls_with_subtitles_in_the_playlist() {
+fn a_tv_that_plays_files_gets_an_mp4_as_it_is_and_hls_with_subtitles() {
     for model in ["AppleTV11,1", "AppleTV5,3", "AppleTV3,2", "UN55TU8000"] {
-        let tv = profile(model, None);
-        assert!(tv.files.is_empty(), "{model}");
-        assert!(tv.hls_subtitles, "{model}");
+        let tv = profile(model, None, true);
+        assert_eq!(tv.files, [Container::Mp4], "{model}");
+        assert!(tv.hls_subtitles && !tv.subtitles_beside, "{model}");
+        assert!(!tv.in_band, "{model}");
         assert!(tv.fetches_urls, "{model}");
         assert!(!tv.stream && tv.sound_stream.is_empty(), "{model}");
+        let hls_alone = Profile {
+            files: Vec::new(),
+            ..tv
+        };
+        assert_eq!(profile(model, None, false), hls_alone, "{model}");
     }
+}
+
+/// A TV is given files where it lists feature bit 0 and hasn't failed to
+/// play one: one with AirPlay built in that lists bit 49 alone, or one
+/// given HLS alone, gets HLS.
+#[test]
+fn only_a_tv_that_lists_files_and_hasnt_failed_one_is_given_them() {
+    use ::airplay::Features;
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::OldTv);
+    assert!(plays_files(&tv.device()));
+    let mut built_in = tv.device();
+    built_in.features =
+        Features(built_in.features.0 & !(1 << Features::VIDEO) | 1 << Features::VIDEO_V2);
+    assert!(built_in.shows_video());
+    assert!(!plays_files(&built_in));
+
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
+    let files = |hls_only: Arc<HlsOnly>| {
+        let target =
+            AirPlayTarget::with(vec![tv.device()], Arc::clone(&pairings)).hls_only(hls_only);
+        let mut session = target.connect(&target.devices().remove(0)).unwrap();
+        let files = session.profile().files;
+        session.stop().unwrap();
+        files
+    };
+    assert_eq!(files(Arc::default()), [Container::Mp4]);
+    let hls_only = Arc::new(HlsOnly::default());
+    hls_only.add(&tv.device().id);
+    assert!(files(hls_only).is_empty());
+}
+
+const FILE_URL: &str = "http://192.0.2.1:8080/stream/clip.mp4";
+const HLS_URL: &str = "http://192.0.2.1:8080/stream/master.m3u8";
+
+/// Media at `url` from `start`, played: a file as it is where `file`, else
+/// HLS.
+fn given(url: &str, file: bool, start: f64) -> Load {
+    Load {
+        url: url.into(),
+        mime: if file {
+            "video/mp4"
+        } else {
+            "application/vnd.apple.mpegurl"
+        }
+        .into(),
+        protocol_info: String::new(),
+        title: "Clip".into(),
+        duration: Some(60.0),
+        live: false,
+        segments: (!file).then_some(Segments::Ts),
+        file,
+        start,
+        autoplay: true,
+        volume: 1.0,
+        muted: false,
+        subtitles: None,
+        picture_here: false,
+        starts_at_url: false,
+        played: None,
+        cast_id: String::new(),
+    }
+}
+
+/// `tv` says it can't play what it was given.
+fn cant_play(tv: &::airplay::fake::FakeReceiver) {
+    let mut error = plist::Dictionary::new();
+    error.insert("domain".into(), "AVFoundationErrorDomain".into());
+    error.insert("code".into(), plist::Value::Integer((-11828).into()));
+    tv.state()
+        .playback
+        .insert("error".into(), plist::Value::Dictionary(error));
+}
+
+/// A TV that says it can't play a file as it is goes on, to be given it as
+/// HLS from where it was, and is given HLS alone from then on, on the next
+/// connection too. Given HLS it can't play, it's stopped, as before.
+#[test]
+fn a_tv_that_cant_play_a_file_is_given_hls_from_then_on() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::OldTv);
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
+    let hls_only = Arc::new(HlsOnly::default());
+    let target = AirPlayTarget::with(vec![tv.device()], pairings).hls_only(Arc::clone(&hls_only));
+    let device = target.devices().remove(0);
+    let mut session = target.connect(&device).unwrap();
+    session.load(&given(FILE_URL, true, 12.0)).unwrap();
+    cant_play(&tv);
+    assert!(
+        matches!(
+            session.status(),
+            Err(Error::FileRefused { from, playing: true }) if (from - 12.0).abs() < 1e-9
+        ),
+        "to be given it again from where it was, playing"
+    );
+    assert!(
+        tv.state().requests("POST", "/stop").is_empty(),
+        "not stopped"
+    );
+    assert!(session.profile().files.is_empty());
+    assert!(hls_only.contains(&device.id));
+
+    session.load(&given(HLS_URL, false, 12.0)).unwrap();
+    assert_eq!(session.status().unwrap().state, State::Playing);
+    cant_play(&tv);
+    assert_eq!(session.status().err(), Some(Error::Unplayable));
+    assert_eq!(tv.state().requests("POST", "/stop").len(), 1);
+
+    let mut again = target.connect(&device).unwrap();
+    assert!(again.profile().files.is_empty(), "HLS alone");
+    again.stop().unwrap();
+}
+
+/// A TV that doesn't start a file within `START_LIMIT` is given it as HLS,
+/// from where it was sent meanwhile, paused as it was; HLS it doesn't
+/// start in time, it's stopped.
+#[test]
+fn a_tv_that_doesnt_start_a_file_in_time_is_given_hls() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::Tv { pin: "1234" });
+    tv.state().never_ready = true;
+    let clock = Clock::stepped(Instant::now());
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
+    AirPlayPairing::start(tv.device(), Arc::clone(&pairings))
+        .and_then(|pairing| pairing.finish("1234"))
+        .unwrap();
+    let hls_only = Arc::new(HlsOnly::default());
+    let target = AirPlayTarget::with(vec![tv.device()], pairings)
+        .hls_only(Arc::clone(&hls_only))
+        .timed_by(clock.clone());
+    let device = target.devices().remove(0);
+    let mut session = target.connect(&device).unwrap();
+    session.load(&given(FILE_URL, true, 0.0)).unwrap();
+    session.seek(Seconds(5.0)).unwrap();
+    session.pause().unwrap();
+    clock.step(START_LIMIT - Duration::from_secs(1));
+    assert_eq!(session.status().unwrap().state, State::Buffering);
+    assert!(!hls_only.contains(&device.id), "not yet");
+
+    clock.step(Duration::from_secs(1));
+    assert!(
+        matches!(
+            session.status(),
+            Err(Error::FileRefused { from, playing: false }) if (from - 5.0).abs() < 1e-9
+        ),
+        "from where it was sent, paused"
+    );
+    assert!(hls_only.contains(&device.id));
+    assert!(tv.state().requests("POST", "/stop").is_empty());
+
+    session.load(&given(HLS_URL, false, 5.0)).unwrap();
+    clock.step(START_LIMIT);
+    assert_eq!(session.status().err(), Some(Error::NotStarted));
+    assert_eq!(tv.state().requests("POST", "/stop").len(), 1);
 }
 
 #[test]

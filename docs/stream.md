@@ -125,7 +125,9 @@ in code. If a sample is missing, the tests skip it.
 
 ## Casting
 
-- Files as they are: MP4, M4A, Matroska
+- Files as they are: MP4, M4A, Matroska. To an AirPlay TV, an MP4 without
+  subtitles and not tagged `hev1` or `dvhe`, and HLS once the TV cannot
+  play it
 - HLS of MPEG-TS and fragmented MP4:
   - H.264 copied or re-encoded, FFV1 to HEVC 10-bit, AC-3 and E-AC-3
     copied, sound to AAC or AC-3, delayed, and live

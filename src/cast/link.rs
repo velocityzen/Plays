@@ -20,8 +20,8 @@ use futures::future::{Either, select};
 use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
 use stream_server::{
-    Adjustments, Cast, CastRequest, Delivery, Hdr, Pick, Profile, Server, Source, SubtitleSource,
-    TextDrawing, VideoInfo, VideoPlan,
+    Adjustments, Cast, CastRequest, Container, Delivery, Hdr, Pick, Profile, Server, Source,
+    SubtitleSource, TextDrawing, VideoInfo, VideoPlan,
 };
 
 use super::target::{
@@ -774,7 +774,11 @@ impl Worker {
             ) {
                 self.since = None;
             }
-            match self.apply(command) {
+            let applied = match self.apply(command) {
+                Err(Error::FileRefused { from, playing }) => self.as_made(from, playing),
+                applied => applied,
+            };
+            match applied {
                 Ok(()) => {}
                 Err(Error::Failed(why)) => {
                     log::warn!("casting: {why}");
@@ -785,6 +789,13 @@ impl Worker {
         }
         let status = match self.session.status() {
             Ok(status) => in_reason(status),
+            Err(Error::FileRefused { from, playing }) => {
+                self.since = None;
+                return match self.as_made(from, playing) {
+                    Ok(()) => Round::Going,
+                    Err(over) => self.over(over),
+                };
+            }
             Err(Error::Failed(why)) => {
                 log::debug!("casting: no status: {why}");
                 return Round::Going;
@@ -872,9 +883,13 @@ impl Worker {
                     text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
                     ..self.request.clone()
                 };
-                let drawn = self.cast.planned(&request).and_then(|plan| plan.subtitles);
+                let planned = self.cast.planned(&request);
+                let drawn = planned.as_ref().and_then(|plan| plan.subtitles.clone());
                 let redrawn = drawn.is_some() && request.text != self.request.text;
-                if drawn != self.cast.plan().subtitles || redrawn {
+                // A file as it is goes as HLS while its subtitles go in the
+                // playlist alone, and back once they're off.
+                let moved = planned.is_some_and(|plan| plan.delivery != self.cast.plan().delivery);
+                if drawn != self.cast.plan().subtitles || redrawn || moved {
                     // In the picture: served again, at URLs of its own, so
                     // nothing made with the old ones is fetched.
                     return self.serve_again(request, subtitles, start, autoplay);
@@ -1016,6 +1031,24 @@ impl Worker {
         loaded
     }
 
+    /// Give the device the media as the stream server makes it for what it
+    /// now says it plays, as it couldn't play the file as it is
+    /// (`Error::FileRefused`): from `from`, played as `playing` says. It's
+    /// stopped where it can't be.
+    fn as_made(&mut self, from: f64, playing: bool) -> Result<(), Error> {
+        self.profile = self.session.profile();
+        let request = CastRequest {
+            profile: self.profile.clone(),
+            ..self.request.clone()
+        };
+        let given = self.serve_again(request, self.subtitles.clone(), from, playing);
+        if let Err(err) = &given {
+            log::warn!("casting: can't serve it again for what it plays: {err}");
+            let _ = self.session.stop();
+        }
+        given
+    }
+
     /// Whether the media goes as `request` would have it already: its
     /// subtitles delayed and sped as they are, and its sound and picture
     /// as they would be planned.
@@ -1143,6 +1176,11 @@ fn load_for(cast: &Cast) -> Load {
         segments: match cast.plan().delivery {
             Delivery::Hls(segments) => Some(segments),
             _ => None,
+        },
+        file: match cast.plan().delivery {
+            Delivery::File => true,
+            Delivery::Direct => cast.media().container != Container::Hls,
+            _ => false,
         },
         start: 0.0,
         autoplay: true,

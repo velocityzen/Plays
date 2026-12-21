@@ -7,22 +7,27 @@
 //! it, is stopped, which takes it back to where it was.
 //!
 //! What one plays goes by its model: an Apple TV 4K HEVC and HDR, as Apple
-//! lists. Everything goes as HLS, so subtitles go in its playlist, which
-//! the receiver draws in its own style; other subtitles have it play the
-//! media again from where it is, as it reads the playlist only once. A TV
-//! of another make stretches every picture to fill its screen, so video of
-//! another shape goes to it fitted to its screen's, black around it.
+//! lists. A TV that plays files (feature bit 0) is given an MP4 or MOV it
+//! plays as it is, without subtitles. One that says it can't play such a
+//! file, or doesn't start it within `START_LIMIT`, is given it as HLS from
+//! where it was, and HLS alone from then on (`HlsOnly`). Everything else
+//! goes as HLS, with subtitles in its playlist, which the receiver draws in
+//! its own style; other subtitles have it play the media again from where
+//! it is, as it reads the playlist only once. A TV of another make
+//! stretches every picture to fill its screen, so video of another shape
+//! goes to it fitted to its screen's, black around it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ::airplay::{
-    Browser, Clock, Credentials, Event, PasswordPairing, PinPairing, PlaybackInfo, PlaybackState,
-    Screen, Sender, VideoSession,
+    Browser, Clock, Credentials, Event, Features, PasswordPairing, PinPairing, PlaybackInfo,
+    PlaybackState, Screen, Sender, VideoSession,
 };
 use futures::channel::mpsc::Receiver;
-use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
+use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 
+use super::hls_only::HlsOnly;
 use super::pairings::{Pairings, Said};
 use super::session::{Core, Playback, Remote};
 use super::target::{
@@ -39,19 +44,22 @@ pub struct AirPlayTarget {
     /// Looking for receivers until dropped; tests have their fakes instead.
     browser: Option<Browser>,
     pairings: Arc<Pairings>,
+    /// The TVs given HLS alone, as they couldn't play a file as it is.
+    hls_only: Arc<HlsOnly>,
     /// What a test has it find, and keep time by: nothing outside tests.
     hooks: Hooked,
 }
 
 impl AirPlayTarget {
     /// Look for receivers on every network this computer is on, connecting
-    /// to them as `pairings` say.
-    pub fn start(pairings: Arc<Pairings>) -> ::airplay::Result<Self> {
+    /// to them as `pairings` say, giving HLS alone to those `hls_only` has.
+    pub fn start(pairings: Arc<Pairings>, hls_only: Arc<HlsOnly>) -> ::airplay::Result<Self> {
         // What's found is asked for when wanted, so news of it goes unheard.
         let (browser, _found) = Browser::start()?;
         Ok(Self {
             browser: Some(browser),
             pairings,
+            hls_only,
             hooks: Hooked::default(),
         })
     }
@@ -105,11 +113,12 @@ impl Target for AirPlayTarget {
         let screen = (!by_apple(&receiver.model))
             .then(|| Screen::ask(&receiver))
             .flatten();
+        let files = plays_files(&receiver) && !self.hls_only.contains(&receiver.id);
         match self.hooks.connect(&receiver, credentials.as_ref(), &sender) {
             Ok((session, events)) => Ok(Box::new(AirPlaySession::new(
-                session,
-                events,
-                profile(&receiver.model, screen.as_ref()),
+                (session, events),
+                profile(&receiver.model, screen.as_ref(), files),
+                (receiver.id, Arc::clone(&self.hls_only)),
             ))),
             Err(::airplay::Error::NeedsPin) => Err(Error::NeedsPin),
             Err(::airplay::Error::NeedsPassword) => Err(Error::NeedsPassword),
@@ -186,6 +195,12 @@ pub(crate) fn turned_away(receiver: &::airplay::Device) -> String {
     format!("it lets only some devices play to it. {change}")
 }
 
+/// Whether `receiver` plays a file it's told the URL of, downloading it as
+/// it plays: feature bit 0.
+fn plays_files(receiver: &::airplay::Device) -> bool {
+    receiver.features.has(Features::VIDEO)
+}
+
 /// How the stream server serves a receiver, by its model: an Apple TV 4K
 /// (`AppleTV6,2` and later) HEVC up to 2160p with HDR10, HLG and Dolby
 /// Vision, profiles 5 and 8 as they are; an Apple TV HD (`AppleTV5,3`) HEVC up to 1080p; an older Apple
@@ -198,12 +213,21 @@ pub(crate) fn turned_away(receiver: &::airplay::Device) -> String {
 /// TV's plays its sound over a black picture, nor start on fragmented MP4,
 /// asking for no `init.mp4`; and as it stretches every picture to fill its
 /// `screen`, whatever shape the picture says it is, video of another shape
-/// goes fitted to the screen's, 16:9 where it doesn't say. Always as HLS,
-/// never a file as it is, so subtitles go in the playlist.
-fn profile(model: &str, screen: Option<&Screen>) -> Profile {
+/// goes fitted to the screen's, 16:9 where it doesn't say. Where it plays
+/// `files`, an MP4 or MOV it plays goes as it is, but with subtitles, which
+/// go in the playlist of HLS alone, and video tagged as only having its
+/// parameter sets in its pictures, `hev1` or `dvhe`, which Apple's players
+/// show no picture of.
+fn profile(model: &str, screen: Option<&Screen>, files: bool) -> Profile {
     let plain = Profile {
-        files: Vec::new(),
+        files: if files {
+            vec![Container::Mp4]
+        } else {
+            Vec::new()
+        },
         hls_subtitles: true,
+        subtitles_beside: false,
+        in_band: false,
         ..Profile::default()
     };
     let Some(generation) = apple_tv(model) else {
@@ -343,8 +367,14 @@ impl Remote for VideoSession {
 struct AirPlaySession {
     core: Core<VideoSession>,
     profile: Profile,
+    /// The receiver's id, and the TVs given HLS alone, which it joins once
+    /// it can't play a file as it is.
+    id: String,
+    hls_only: Arc<HlsOnly>,
     /// The URL it was last given.
     url: Option<String>,
+    /// Whether that's a file as it is (`Load::file`).
+    file: bool,
     /// How many times it was given the media again for other subtitles:
     /// each time at a URL of its own, so it reads the playlist anew.
     given: u32,
@@ -361,12 +391,19 @@ struct AirPlaySession {
 }
 
 impl AirPlaySession {
-    fn new(session: VideoSession, events: Receiver<Event>, profile: Profile) -> Self {
+    fn new(
+        (session, events): (VideoSession, Receiver<Event>),
+        profile: Profile,
+        (id, hls_only): (String, Arc<HlsOnly>),
+    ) -> Self {
         let clock = Hooked::clock_of(&session);
         Self {
             core: Core::new(session, events),
             profile,
+            id,
+            hls_only,
             url: None,
+            file: false,
             given: 0,
             info: PlaybackInfo {
                 state: PlaybackState::Loading,
@@ -427,7 +464,7 @@ impl AirPlaySession {
         if info.state != PlaybackState::Loading {
             self.waiting = None;
         } else if self.waited_too_long() {
-            return Err(self.end(Error::NotStarted));
+            return Err(self.give_up(Error::NotStarted));
         }
         let position = match self.waiting {
             Some(_) => self.info.position,
@@ -451,17 +488,38 @@ impl AirPlaySession {
             .is_some_and(|since| now.saturating_duration_since(since) >= START_LIMIT)
     }
 
-    /// `err`, ending the session when it leaves the receiver stuck on what
-    /// it was given: what it can't play, or, past `START_LIMIT`, can't say
+    /// `err`, giving up on what it was given when it leaves the receiver
+    /// stuck on it: what it can't play, or, past `START_LIMIT`, can't say
     /// it's doing.
     fn end_if_stuck(&mut self, err: Error) -> Error {
         match err {
-            Error::Unplayable => self.end(err),
+            Error::Unplayable => self.give_up(err),
             Error::Failed(why) if self.waited_too_long() => {
                 log::warn!("airplay: no word of it playing: {why}");
-                self.end(Error::NotStarted)
+                self.give_up(Error::NotStarted)
             }
             err => err,
+        }
+    }
+
+    /// Give up on what it was given, `why`: a file as it is, it's to be
+    /// given HLS instead, from now on, and goes on; anything else, it's
+    /// stopped.
+    fn give_up(&mut self, why: Error) -> Error {
+        if !self.file {
+            return self.end(why);
+        }
+        log::info!(
+            "airplay: {} can't play a file as it is ({why}): HLS alone from now on",
+            self.id
+        );
+        self.hls_only.add(&self.id);
+        self.profile.files.clear();
+        self.file = false;
+        self.waiting = None;
+        Error::FileRefused {
+            from: self.info.position,
+            playing: self.playback == Playback::Playing,
         }
     }
 
@@ -480,6 +538,7 @@ impl Session for AirPlaySession {
 
     fn load(&mut self, load: &Load) -> Result<(), Error> {
         self.url = Some(load.url.clone());
+        self.file = load.file;
         self.given = 0;
         self.volume = load.volume;
         self.muted = load.muted;
