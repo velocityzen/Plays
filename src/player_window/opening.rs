@@ -155,6 +155,11 @@ impl PlayerWindow {
         self.active = Some(first);
         self.keyboard_focus = false;
         self.opened = Some(first);
+        // Closed one by one from the first, they come in front in the
+        // order they opened: each noted as opened after the one after it.
+        for &id in opened.iter().rev() {
+            self.note_added_block(id);
+        }
         self.note_front_block(first);
         self.blocks_changed(cx);
         self.fit_when_known(opened, cx);
