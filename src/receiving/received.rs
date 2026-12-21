@@ -19,16 +19,17 @@ use subtitles::captions::Kind;
 
 use crate::api::commands::window::opened;
 use crate::block::{Block, BlockEvent, PlayedAs};
-use crate::media::decoder;
-use crate::media::fitting::{Speed, speeds};
-use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
-use crate::media::hdr::ToneCurve;
-use crate::media::picture::Tone;
-use crate::media::tracks::TrackKind;
-use crate::media::{Orientation, Source};
 use crate::player_window::{Opening, PlayerWindowHandle};
 use crate::receiving::Receiving;
 use crate::settings::{Deblocking, SeveralFiles};
+use crate::time::Seconds;
+use media::decoder;
+use media::fitting::{Speed, speeds};
+use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
+use media::hdr::ToneCurve;
+use media::picture::Tone;
+use media::tracks::TrackKind;
+use media::{Orientation, Source};
 
 /// What a command is refused with while nothing plays.
 const NOTHING: &str = "nothing plays";
@@ -163,7 +164,7 @@ impl ReceivedCast {
                 .map(|()| self.played_on()),
             Command::Pause => self.with_block(cx, |block, _| block.pause()),
             Command::Seek { time } => self
-                .with_block(cx, |block, _| block.seek(time))
+                .with_block(cx, |block, _| block.seek(Seconds(time)))
                 .map(|()| self.played_on()),
             Command::Volume { volume, muted } => self.with_block(cx, |block, _| {
                 block.set_volume(volume);
@@ -400,7 +401,7 @@ impl ReceivedCast {
         self.show(waiting.subtitles, cx);
         block.update(cx, |block, cx| {
             if waiting.start > 0.0 {
-                block.seek(waiting.start);
+                block.seek(Seconds(waiting.start));
             }
             if waiting.autoplay {
                 block.play();

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use file_types::{Format, Kind};
 
 use crate::app::default_player::{Made, Opener, Openers};
-use crate::ui::sentence::capitalized;
+use ui::sentence::capitalized;
 
 /// What the pane shows and has picked, which the Settings window keeps.
 #[derive(Default)]

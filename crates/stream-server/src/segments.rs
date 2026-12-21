@@ -18,7 +18,7 @@ use ffmpeg_next as ffmpeg;
 use network::lock;
 
 use crate::Error;
-use crate::media::{self, MediaInfo, Source};
+use crate::media::{self, MediaInfo, Opener, Source};
 use crate::plan::{Plan, VideoPlan};
 use crate::playlist::Extent;
 use crate::profile::Container;
@@ -152,7 +152,7 @@ pub(crate) fn cuts(
     media: &MediaInfo,
     plan: &Plan,
     target: f64,
-    source: &Source,
+    source: (&Source, &Opener),
 ) -> Arc<Cuts> {
     match timeline(input, media, plan, target) {
         Ok(timeline) => Cuts::whole(timeline),
@@ -297,7 +297,12 @@ impl Cuts {
     /// thread of its own, which ends once all are found or nothing holds
     /// them. With no keyframes found, the video is cut every `target`
     /// seconds, as where it's re-encoded.
-    pub fn scan(source: &Source, media: &MediaInfo, stream: usize, target: f64) -> Arc<Self> {
+    pub fn scan(
+        (source, opener): (&Source, &Opener),
+        media: &MediaInfo,
+        stream: usize,
+        target: f64,
+    ) -> Arc<Self> {
         let timeline = Timeline {
             starts: Vec::new(),
             end: media.start,
@@ -307,12 +312,12 @@ impl Cuts {
         let cuts = Arc::new(Self::new(timeline, false, true, media.start, target));
         let held = Arc::downgrade(&cuts);
         let stop = Arc::clone(&cuts.stop);
-        let (source, end) = (source.clone(), end(media, target));
+        let (source, opener, end) = (source.clone(), opener.clone(), end(media, target));
         let spawned = thread::Builder::new()
             .name("stream-server keyframes".into())
             .spawn(move || {
                 let scanned = sync::unwound("finding keyframes", || {
-                    scan(&held, &source, stream, target, &stop)
+                    scan(&held, (&source, &opener), stream, target, &stop)
                 });
                 if let Err(err) = scanned {
                     log::warn!("{}: {err}", source.location());
@@ -570,12 +575,12 @@ impl Known<'_> {
 /// is set, the file ends, or nothing holds them.
 fn scan(
     held: &Weak<Cuts>,
-    source: &Source,
+    (source, opener): (&Source, &Opener),
     stream: usize,
     target: f64,
     stop: &Arc<AtomicBool>,
 ) -> Result<(), Error> {
-    let mut input = media::open(source, Arc::clone(stop))?;
+    let mut input = opener.open(source, Arc::clone(stop))?;
     let Some(time_base) = input
         .stream(stream)
         .map(|found| f64::from(found.time_base()))

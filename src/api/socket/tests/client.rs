@@ -60,16 +60,16 @@ fn a_file_whose_name_isnt_utf8_is_handed_over_whole() {
     assert!(handed.starts_with("file:///"), "{handed}");
     assert_ne!(handed, address(other));
     assert_eq!(
-        crate::media::Source::from_open_url(&handed),
-        Some(crate::media::Source::File(here.join(one)))
+        media::Source::from_open_url(&handed),
+        Some(media::Source::File(here.join(one)))
     );
 
     let url = OsStr::new("https://example.com/live.m3u8");
     assert_eq!(address(url), "https://example.com/live.m3u8");
     let named = OsStr::from_bytes(b"a\xff://b.mp4");
     assert_eq!(
-        crate::media::Source::from_open_url(&address(named)),
-        Some(crate::media::Source::File(here.join(named)))
+        media::Source::from_open_url(&address(named)),
+        Some(media::Source::File(here.join(named)))
     );
 }
 

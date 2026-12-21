@@ -13,14 +13,14 @@ use super::block::Block;
 use super::block_view::BlockView;
 use super::controls_view::{BlockControlsView, chapter_name};
 use crate::api::{self, Invocation};
-use crate::media::chapters::Chapter;
 use crate::settings::fields::{self, setting};
 use crate::settings::{Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::time::{self, Seconds};
-use crate::ui::components::{Badge, MenuRow, Panel, Popover};
-use crate::ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, menu, overlay};
+use media::chapters::Chapter;
+use ui::components::{Badge, MenuRow, Panel, Popover};
+use ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, menu, overlay};
 
 /// Where a file is, for the time under its seek bar.
 pub(super) struct Place {

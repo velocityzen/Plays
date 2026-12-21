@@ -11,9 +11,9 @@ use super::form::{Group, Row, group, row};
 use super::{Pane, SettingsView};
 use crate::app::default_player::{Opener, System};
 use crate::settings::Settings;
-use crate::ui::components::{Button, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::DEFAULT_PLAYER_COLOR;
+use ui::components::{Button, Switch};
+use ui::theme::Theme;
+use ui::theme::settings::DEFAULT_PLAYER_COLOR;
 
 /// The pane's name, which the command opens Settings at.
 pub const NAME: &str = "Default Player";

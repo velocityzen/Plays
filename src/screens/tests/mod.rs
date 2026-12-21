@@ -6,7 +6,7 @@ use gpui::{Bounds, DevicePixels, TestAppContext, point, px, size};
 
 use super::hooks::remember;
 use super::{beside, connected, list, next_to, on_change, pixels, seen, shows_hdr, watch};
-use crate::ui::theme::layout::WINDOW_GAP;
+use ui::theme::layout::WINDOW_GAP;
 
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]

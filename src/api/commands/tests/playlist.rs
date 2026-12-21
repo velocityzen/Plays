@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 
 use crate::api::{self, Error, Invocation};
 use crate::files::test_folder;
-use crate::media::{Source, playlist_file};
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
+use media::{Source, playlist_file};
 
 /// A window's block playing `files` one after another, waiting, once its
 /// first has opened.

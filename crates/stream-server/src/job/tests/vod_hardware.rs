@@ -6,7 +6,7 @@ use ::subtitles::SubtitleStyle;
 use decoders::pool::{Policy, Pool};
 
 use super::*;
-use crate::media::{self, MediaInfo, Source};
+use crate::media::{MediaInfo, Source};
 use crate::plan::{Plan, VideoPlan};
 use crate::profile::Segments;
 use crate::subtitles::SubtitleSource;
@@ -21,7 +21,9 @@ fn re_encoded(name: &str, subtitles: Option<usize>, pool: &'static Pool) -> (Med
         .join("../../tests/fixtures")
         .join(name);
     let source = Source::File(path);
-    let mut input = media::open(&source, Arc::default()).unwrap();
+    let mut input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .unwrap();
     let info = MediaInfo::read(&input, &source.location());
     let profile = Profile {
         hls: Some(Segments::Ts),
@@ -36,9 +38,16 @@ fn re_encoded(name: &str, subtitles: Option<usize>, pool: &'static Pool) -> (Med
         matches!(plan.video, Some(VideoPlan::Encode { .. })),
         "{name}"
     );
-    let cuts = crate::segments::cuts(&mut input, &info, &plan, 1.0, &source);
+    let cuts = crate::segments::cuts(
+        &mut input,
+        &info,
+        &plan,
+        1.0,
+        (&source, &Default::default()),
+    );
     let media = Media {
         source,
+        opener: Default::default(),
         kind: plan.segments(),
         info,
         plan,
@@ -152,7 +161,9 @@ fn re_encoded_video_cut_at_copied_keyframes_shows_what_the_copy_does() {
 fn shows_as_copied(path: PathBuf, segment: f64, profile: &Profile) {
     let source = Source::File(path);
     let name = source.location();
-    let mut input = media::open(&source, Arc::default()).unwrap();
+    let mut input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .unwrap();
     let info = MediaInfo::read(&input, &name);
     let request = CastRequest::new(source.clone(), profile.clone());
     let copied = crate::plan::plan(&info, &request).unwrap();
@@ -178,6 +189,7 @@ fn shows_as_copied(path: PathBuf, segment: f64, profile: &Profile) {
     let cuts = Cuts::whole(timeline);
     let media = |plan: Plan| Media {
         source: source.clone(),
+        opener: Default::default(),
         kind: plan.segments(),
         info: info.clone(),
         plan,
@@ -223,6 +235,7 @@ fn as_planned(media: &Media, plan: Plan) -> Media {
     assert!(media.text.is_none());
     Media {
         source: media.source.clone(),
+        opener: Default::default(),
         info: media.info.clone(),
         kind: plan.segments(),
         plan,

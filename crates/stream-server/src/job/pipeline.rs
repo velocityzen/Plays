@@ -25,7 +25,7 @@ use network::lock;
 use super::{Broken, EPSILON, Keys, Mark, Media, Out, Start};
 use crate::Error;
 use crate::encode::{AudioEncoder, VideoEncoder};
-use crate::media::{self, StreamKind};
+use crate::media::StreamKind;
 use crate::mux::Muxer;
 use crate::segments::{Domain, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
@@ -164,7 +164,7 @@ impl Pipeline {
         domain: Domain,
         stop: Arc<AtomicBool>,
     ) -> Result<Self, Error> {
-        let mut input = media::open(&media.source, stop)?;
+        let mut input = media.opener.open(&media.source, stop)?;
         let video = media.plan.video_stream();
         // Dolby Vision's enhancement layer, where it's composed and has a
         // track of its own.

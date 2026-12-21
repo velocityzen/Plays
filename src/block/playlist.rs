@@ -4,8 +4,9 @@
 //! plays plays on, out of it, where it was, and the playlist goes on from
 //! there once it ends.
 
-use crate::media::Source;
+use media::Source;
 
+#[derive(Clone, PartialEq)]
 pub struct Playlist {
     sources: Vec<Source>,
     /// Where the one playing is in it; or, once it's taken out, how many

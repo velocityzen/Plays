@@ -93,7 +93,7 @@ fn a_framed_window_is_sized_with_its_margins(cx: &mut gpui::TestAppContext) {
     use gpui::{Decorations, Tiling};
 
     use crate::testing;
-    use crate::ui::theme::frame::EDGE;
+    use ui::theme::frame::EDGE;
 
     let (_, mut cx) = testing::start(cx);
     let content = size(px(640.), px(360.));
@@ -206,9 +206,9 @@ fn a_window_waits_for_a_stream_saying_nothing_only_so_long(cx: &mut gpui::TestAp
 
     use gpui::{AppContext, VisualTestContext};
 
-    use crate::media::Source;
     use crate::player_window::PlayerWindowHandle;
     use crate::testing;
+    use media::Source;
 
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/clip.mp4", silent.local_addr().unwrap());

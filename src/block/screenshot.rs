@@ -26,15 +26,15 @@ use subtitles::Showing;
 use subtitles::render::{CueLayout, Places, paint_cues, picture_painter};
 
 use super::Block;
-use crate::media::canvas::{Canvas, Encoding};
-use crate::media::framing::{Adjustments, Framing};
-use crate::media::hdr::ToneMapping;
-use crate::media::picture::{self, Look};
-use crate::media::still::{self, Still};
-use crate::media::{Orientation, Picture, Source};
 use crate::settings::{ScreenshotFormat, ScreenshotSettings, Settings, SubtitleStyle};
 use crate::time::{Clock, Seconds};
-use crate::ui::theme::Theme;
+use media::canvas::{Canvas, Encoding};
+use media::framing::{Adjustments, Framing};
+use media::hdr::ToneMapping;
+use media::picture::{self, Look};
+use media::still::{self, Still};
+use media::{Orientation, Picture, Source};
+use ui::theme::Theme;
 
 impl Block {
     /// Save the frame showing as a file, in the background, and say where

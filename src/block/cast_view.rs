@@ -18,14 +18,14 @@ use crate::api::commands::{output, window as windows};
 use crate::audio::outputs::{self, SYSTEM_DEFAULT};
 use crate::audio::{AudioEngine, airplay_id, output_kind};
 use crate::cast::{Casting, Device, Phase, Protocol, Shows, plays};
-use crate::media::decoder::MediaInfo;
-use crate::media::output::DeviceInfo;
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Settings};
-use crate::ui::components::{Button, Dismiss, Icon, MenuRow, Panel, Popover};
-use crate::ui::theme::Theme;
-use crate::ui::theme::player::{CAST_MENU_WIDTH, ERROR_MAX_WIDTH, PIP_ICON, TRACK_MENU_OFFSET};
-use crate::ui::theme::text::TextStyle;
+use media::decoder::MediaInfo;
+use media::output::DeviceInfo;
+use ui::components::{Button, Dismiss, Icon, MenuRow, Panel, Popover};
+use ui::theme::Theme;
+use ui::theme::player::{CAST_MENU_WIDTH, ERROR_MAX_WIDTH, PIP_ICON, TRACK_MENU_OFFSET};
+use ui::theme::text::TextStyle;
 
 /// What a Bluetooth output says it is.
 const BLUETOOTH: &str = "Bluetooth";

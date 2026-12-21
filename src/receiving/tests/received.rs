@@ -471,7 +471,7 @@ fn load_with_subtitles(
     title: &str,
     cast: &str,
 ) -> (Entity<Block>, PathBuf) {
-    let at = crate::media::tests::http::serve(
+    let at = media::testing::http::serve(
         crate::testing::fixture("clip.srt").parent().unwrap().into(),
         None,
     );
@@ -572,7 +572,7 @@ fn subtitles_fetched_for_a_block_gone_meanwhile_are_deleted_at_once(cx: &mut Tes
     let served = std::env::temp_dir().join(format!("plays-served-{:016x}", rand_id()));
     std::fs::create_dir_all(&served).unwrap();
     std::fs::copy(crate::testing::fixture("clip.srt"), served.join(&name)).unwrap();
-    let (at, asked) = crate::media::tests::http::serve_noting(served.clone(), None);
+    let (at, asked) = media::testing::http::serve_noting(served.clone(), None);
 
     // The block closes, then the fetch it asked for is done, the cast still
     // there.

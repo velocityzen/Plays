@@ -28,15 +28,14 @@ use crate::api::{self, Invocation};
 use crate::app::updates;
 use crate::block::{Graveyard, update_note};
 use crate::hooks::Unhooked;
-use crate::media::nudge::Nudge;
 use crate::settings::Settings;
-use crate::ui;
-use crate::ui::fade::{Fade, Fades};
-use crate::ui::frame::{framed, handles_only};
-use crate::ui::theme::Theme;
-use crate::ui::theme::layout::DROP_GLOW;
-use crate::ui::theme::motion::QUICK;
-use crate::ui::theme::panel;
+use media::nudge::Nudge;
+use ui::fade::{Fade, Fades};
+use ui::frame::{framed, handles_only};
+use ui::theme::Theme;
+use ui::theme::layout::DROP_GLOW;
+use ui::theme::motion::QUICK;
+use ui::theme::panel;
 
 /// Draws a player window, its root view.
 pub struct PlayerWindowView {

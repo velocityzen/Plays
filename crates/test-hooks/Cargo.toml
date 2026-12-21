@@ -1,0 +1,22 @@
+[package]
+name = "test-hooks"
+version = "0.1.0"
+edition = "2024"
+description = "Where code tells a test what it does: changes a test waits for, counts it reads, and gates it holds work at, each nothing outside tests"
+license = "MIT"
+publish = false
+
+# `testing`: the hooks at work, for other crates' tests: a change said is
+# heard (`testing`), and a count counts.
+[features]
+testing = []
+
+[dependencies]
+parking_lot = { workspace = true }
+
+# A child process stopped by a signal, in the tests of `Ending`.
+[dev-dependencies]
+libc = { workspace = true }
+
+[lints]
+workspace = true

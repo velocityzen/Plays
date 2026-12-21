@@ -18,6 +18,8 @@ mod error;
 pub mod fake;
 mod message;
 mod property_list;
+#[cfg(any(test, feature = "receiver"))]
+pub mod receiver;
 mod rsa;
 mod rtp;
 mod screen;

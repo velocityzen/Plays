@@ -8,13 +8,13 @@ use serde_json::{Value, json};
 use super::block_view::BlockView;
 use super::controls_view::BlockControlsView;
 use super::tracks::{TrackChoice, shows_forced, track_choices, track_heading};
-use crate::media::decoder::MediaInfo;
-use crate::media::tracks::TrackKind;
-use crate::ui::components::{MenuRow, Panel};
-use crate::ui::theme::Theme;
-use crate::ui::theme::menu;
-use crate::ui::theme::player::TRACK_MENU_WIDTH;
-use crate::ui::theme::text::TextStyle;
+use media::decoder::MediaInfo;
+use media::tracks::TrackKind;
+use ui::components::{MenuRow, Panel};
+use ui::theme::Theme;
+use ui::theme::menu;
+use ui::theme::player::TRACK_MENU_WIDTH;
+use ui::theme::text::TextStyle;
 
 impl BlockControlsView {
     /// The menu of tracks: a column each for audio and subtitles (when the

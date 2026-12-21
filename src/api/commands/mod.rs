@@ -25,8 +25,8 @@ use super::events::{EventKind, PanelEvents};
 use super::registry::{Args, Outcome, Spec};
 use super::{Error, Run};
 use crate::block::Block;
-use crate::media::tracks::TrackKind;
 use crate::player_window::all::Blocks;
+use media::tracks::TrackKind;
 
 /// Every namespace's commands.
 pub const ALL: [&[Spec]; 13] = [

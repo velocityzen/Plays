@@ -10,9 +10,13 @@ publish = false
 workspace = true
 
 [features]
+# A receiver: a TV or a speaker that senders pair with and play to,
+# announced over mDNS, telling its owner what they do. PlayCast's devices
+# are its owners.
+receiver = []
 # A pretend receiver on this computer, for tests here and in what uses the
 # crate, and sessions timed by a clock the test steps.
-fake = ["network/testing"]
+fake = ["receiver", "network/testing"]
 
 [dependencies]
 aes = "0.8"

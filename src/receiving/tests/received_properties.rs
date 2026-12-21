@@ -4,7 +4,7 @@ use hegel::generators as gs;
 
 use super::*;
 use crate::cast::Changes;
-use crate::media::hdr::ToneMapping;
+use media::hdr::ToneMapping;
 
 /// Whether `name` is one a file is kept by: of letters, digits, dots,
 /// dashes and underscores, at most 64 of them, not starting with a dot.

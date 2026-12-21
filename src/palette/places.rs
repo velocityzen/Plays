@@ -158,13 +158,13 @@ fn in_folder(window: &Target, lookup: &dyn Lookup) -> Vec<Place> {
         .into_iter()
         .map(|file| {
             let current = playing.as_ref() == Some(&file);
-            let added = adding(&files::address(&file), window);
+            let added = adding(&media::source::address(&file), window);
             Place::new(
                 Kind::InFolder,
                 files::name(&file),
                 invocation(
                     "block.playback.play_file",
-                    json!({"path": files::address(&file)}),
+                    json!({"path": media::source::address(&file)}),
                     window.clone(),
                 ),
             )
@@ -182,7 +182,7 @@ fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
         .recent_files()
         .into_iter()
         .map(|file| {
-            let path = files::addressed(&file);
+            let path = media::source::addressed(&file);
             let path = path.as_path();
             let folder = path.parent().map(files::shown);
             Place::new(

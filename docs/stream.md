@@ -121,7 +121,7 @@ in code. If a sample is missing, the tests skip it.
 - HTTP with and without ranges, and HTTP that stalls or fails
 - HLS: VOD of MPEG-TS and of fragmented MP4 segments, live streams with a
   sliding window, master playlists with variants, redirects and missing
-  variants
+  variants, `EXT-X-DEFINE` variables, byte ranges, and HLS saved on disk
 
 ## Casting
 

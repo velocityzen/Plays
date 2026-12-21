@@ -27,16 +27,14 @@ impl Hooks for Hooked {
         executor.now()
     }
 
-    /// As long ago as by the system's, the first time it says so, and
-    /// where that was each time after.
+    /// Now, the first time it says so, and where that was each time
+    /// after: the test's time doesn't go by the system's.
     fn heard_at(&mut self, at: Instant, now: Instant) -> Instant {
         match self.heard {
             Some((said, on_test)) if said == at => on_test,
             _ => {
-                let ago = Instant::now().saturating_duration_since(at);
-                let on_test = now.checked_sub(ago).unwrap_or(now);
-                self.heard = Some((at, on_test));
-                on_test
+                self.heard = Some((at, now));
+                now
             }
         }
     }

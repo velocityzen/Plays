@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::details::{AudioDetails, ContainerDetails, VideoDetails};
+use media::details::{AudioDetails, ContainerDetails, VideoDetails};
 
 #[test]
 fn numbers_read_as_people_write_them() {
@@ -237,8 +237,8 @@ fn says_how_frames_are_filtered_where_they_are() {
 
 #[test]
 fn says_the_subtitles_speed_where_theyre_sped_up_or_slowed_down() {
-    use crate::media::fitting::speeds;
-    use crate::media::tracks::Track;
+    use media::fitting::speeds;
+    use media::tracks::Track;
 
     let info = MediaInfo {
         tracks: vec![Track {

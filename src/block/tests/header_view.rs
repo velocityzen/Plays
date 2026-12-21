@@ -9,11 +9,11 @@ use serde_json::json;
 
 use super::{MARK_ROOM, Shown, Widths, fitting};
 use crate::api::{self, Invocation};
-use crate::media::Source;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{ControlsVisibility, FileNames, Save, Settings};
 use crate::testing::{self, fixture};
-use crate::ui::theme::{Theme, backdrop};
+use media::Source;
+use ui::theme::{Theme, backdrop};
 
 #[gpui::test]
 fn each_button_says_what_it_does_and_its_keys(cx: &mut TestAppContext) {

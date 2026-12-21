@@ -1,0 +1,17 @@
+[package]
+name = "hls"
+version = "0.1.0"
+edition = "2024"
+description = "HLS playlists as RFC 8216 writes them: a master playlist's variants and renditions, a media playlist's segments and variables, and a live stream's timeline as its playlists are read again"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+url = { workspace = true }
+
+[dev-dependencies]
+# The property tests.
+hegeltest = { workspace = true }

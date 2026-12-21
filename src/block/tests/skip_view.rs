@@ -9,12 +9,13 @@ use super::*;
 use crate::api::{self, Invocation, Target};
 use crate::block::playlist::Playlist;
 use crate::block::skip::After;
-use crate::media::Source;
-use crate::media::chapters::Part;
-use crate::media::tests::made::{kept, made_in};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, fixture};
+use crate::time::Seconds;
+use media::Source;
+use media::chapters::Part;
+use media::testing::made::{kept, made_in};
 
 /// `from`, copied as `name` in the media made for the tests, and again
 /// once it's made another way.
@@ -77,7 +78,7 @@ pub(super) fn opened(
     let block = block(cx).unwrap();
     block.update(cx, |view, cx| {
         view.pause();
-        view.seek(0.0);
+        view.seek(Seconds(0.0));
         cx.notify();
     });
     block
@@ -90,7 +91,7 @@ pub(super) fn skip_at(
     cx: &mut VisualTestContext,
 ) -> Option<Skip> {
     block.update(cx, |view, cx| {
-        view.seek(time);
+        view.seek(Seconds(time));
         cx.notify();
     });
     testing::wait_until(cx, |cx| {
@@ -294,7 +295,7 @@ pub(super) fn opened_before(
     block.update(cx, |view, cx| {
         view.pause();
         view.set_playlist(playlist.into(), cx);
-        view.seek(0.0);
+        view.seek(Seconds(0.0));
         cx.notify();
     });
     block
@@ -315,7 +316,7 @@ pub(super) fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTe
     let time = block.update(cx, |view, cx| {
         let time = view.duration().expect("its length") - left;
         view.pause();
-        view.seek(time);
+        view.seek(Seconds(time));
         cx.notify();
         time
     });
@@ -331,7 +332,7 @@ pub(super) fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTe
 pub(super) fn play_out(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
-        view.seek_to(duration - 0.2, cx);
+        view.seek_to(Seconds(duration - 0.2), cx);
         view.play();
     });
     let ended = (0..100).any(|_| {

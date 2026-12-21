@@ -64,6 +64,21 @@ test on over SSH; its header says how.
 it first to run your build. Tests and smoke runs take no socket, unless
 `PLAYS_SOCKET` names one.
 
+### Casting to PlayCast
+
+`cargo run -p playcast` opens PlayCast (`crates/playcast`), a device to cast
+to: an Apple TV or a TV with AirPlay, picked in its window. Plays finds it
+as the real one, on this computer too. It fetches what Plays sends at the
+speed its slider sets, and its Cut button stops the network. It picks the
+version of HLS to fetch as dash.js does, with the `abr` crate, and reads
+its playlists with the `hls` crate, as Plays does. Its Answers
+slider makes each answer to Plays wait a random time, up to 2 s. Its graphs
+show the throughput, what is loaded ahead and the version fetched over the
+last 2 minutes. It shows the video, with its subtitles, and plays the sound
+on this computer's speakers. It keeps who it is in `playcast` in the config
+folder. Plays' build leaves it out. On macOS, allow it to accept incoming
+connections when the firewall asks: till then, Plays can't reach it.
+
 ### Bundling, installing, releasing
 
 - `script/bundle-macos` makes `target/release/Plays.app`, with its own
@@ -175,15 +190,19 @@ mod tests;
   with no deadline and no sleep. A wait for what never comes holds the
   test: the test runner names it after 60 seconds, and CI stops the run
   after 60 minutes.
-- `crate::testing` clicks, types and finds by debug selector;
-  `api::intercept` and `api::record` note the commands sent.
+- `ui::testing`, which `crate::testing` names again, clicks, types and
+  finds by debug selector. Its `set_up` sets up the UI alone, for
+  `crates/ui`'s tests. `api::intercept` and `api::record` note the
+  commands sent.
 - Run a command with `TestAppContext::update(cx, |cx| api::run(..))`, not
   `VisualTestContext::update`, which holds its window.
 
 ### Fixtures
 
 `tests/fixtures` is committed; `script/make-fixtures` makes it again
-(`ffmpeg` with `libx264`), only to change it. Other projects' subtitle
+(`ffmpeg` with `libx264`), only to change it. `media::testing` makes the
+other media tests play with `ffmpeg`, again only when how it's made
+changes (`made`), and serves it over HTTP (`http`). Other projects' subtitle
 files go in `ignore/subtitles`, not committed, skipped when missing:
 
 - FFmpeg's samples (`fate-suite.ffmpeg.org/sub`)

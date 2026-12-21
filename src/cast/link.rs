@@ -29,14 +29,20 @@ use super::target::{
     Target,
 };
 use crate::hooks::{Unhooked, changed};
-use crate::media::decoder::pool;
-use crate::media::framing;
-use crate::media::hdr::ToneMapping;
-use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
+use crate::time::Seconds;
+use media::decoder::pool;
+use media::framing;
+use media::hdr::ToneMapping;
+use media::text_encoding;
 
 /// How often the device is asked what it's doing.
 pub(super) const STATUS_POLL: Duration = Duration::from_millis(500);
+
+/// How far behind where it's shown a device playing on can say it is, and
+/// be taken to be late in saying so: it says where it was as it was asked,
+/// some while before its answer came. Further behind, it fell behind.
+const LATE: Duration = Duration::from_secs(2);
 
 /// The furthest a device is taken to be in its media, or to say it lasts,
 /// in seconds: a hundred years, past a live stream's time since 1970.
@@ -159,7 +165,7 @@ pub enum Phase {
 enum Command {
     Play,
     Pause,
-    Seek(f64),
+    Seek(Seconds),
     Volume {
         volume: f32,
         muted: bool,
@@ -315,20 +321,26 @@ impl Link {
 
     /// Where the device is, and whether it plays: what it last said, moved
     /// on by the time since once it's seen moving; or what was last asked
-    /// of it, until it has done that.
+    /// of it, until it has done that. Loading, it plays where it was asked
+    /// to, once it can: a TV loading what it was given paused, or never
+    /// ready to play it, doesn't play.
     fn shown(&self) -> (f64, bool) {
         let shared = self.shared.lock();
         match shared.status {
             Some((status, at)) if shared.done >= self.sent => {
-                let mut position = status.position;
+                let mut position = status.position.0;
                 if status.state == State::Playing && shared.moving {
                     let since = now(&self.executor).saturating_duration_since(at);
                     position += since.as_secs_f64();
                 }
-                if let Some(duration) = status.duration.or(shared.duration) {
+                if let Some(duration) = status.duration.map(|d| d.0).or(shared.duration) {
                     position = position.min(duration);
                 }
-                let playing = matches!(status.state, State::Playing | State::Buffering);
+                let playing = match status.state {
+                    State::Playing => true,
+                    State::Buffering => self.asked.playing,
+                    State::Paused | State::Ended => false,
+                };
                 (position.max(0.0), playing)
             }
             _ => (self.asked.position, self.asked.playing),
@@ -367,7 +379,7 @@ impl Link {
         let shared = self.shared.lock();
         shared
             .status
-            .and_then(|(status, _)| status.duration)
+            .and_then(|(status, _)| status.duration.map(|d| d.0))
             .or(shared.duration)
     }
 
@@ -403,14 +415,14 @@ impl Link {
         );
     }
 
-    pub fn seek(&mut self, time: f64) {
+    pub fn seek(&mut self, Seconds(time): Seconds) {
         let time = match self.duration() {
             Some(duration) => time.clamp(0.0, duration),
             None => time.max(0.0),
         };
         let playing = self.is_playing();
         self.send(
-            Command::Seek(time),
+            Command::Seek(Seconds(time)),
             Asked {
                 position: time,
                 playing,
@@ -562,12 +574,33 @@ async fn run(
         while let Ok(command) = commands.try_recv() {
             batch.push(command);
         }
-        let round = worker.serve_once(batch, now(executor));
+        let round = worker.serve_once(batch, || now(executor));
         changed();
         if round == Round::Over {
             return;
         }
     }
+}
+
+/// What a device says, `heard` at the time with it, against what it said
+/// `before`, where it was seen playing on both times: where it was shown
+/// moving on from before, if it's now behind that by no more than `LATE`,
+/// as late in saying so; else what it says now.
+fn late_or_not(before: Option<(Status, Instant)>, heard: (Status, Instant)) -> (Status, Instant) {
+    let (status, at) = heard;
+    let Some((was, was_at)) = before else {
+        return heard;
+    };
+    let shown = was.position.0 + at.saturating_duration_since(was_at).as_secs_f64();
+    let behind = shown - status.position.0;
+    if behind > 0.0 && behind <= LATE.as_secs_f64() {
+        let status = Status {
+            position: was.position,
+            ..status
+        };
+        return (status, was_at);
+    }
+    heard
 }
 
 /// The time now, by `executor`'s clock: in a test, the time the test moves
@@ -602,7 +635,7 @@ struct Worker {
     state: State,
     /// Where it was first heard playing since it was last told where to
     /// be: it's moving once it's somewhere else.
-    since: Option<f64>,
+    since: Option<Seconds>,
     /// Commands done so far.
     done: u64,
     /// What it tells a test, and asks of it: in one, when the device last
@@ -727,8 +760,9 @@ impl Worker {
     }
 
     /// A round: do `commands`, what the block asked since the last, and ask
-    /// the device what it's doing, heard `now` where it doesn't say when.
-    fn serve_once(&mut self, commands: Vec<Command>, now: Instant) -> Round {
+    /// the device what it's doing, heard as it answers, by `now`, where it
+    /// doesn't say when.
+    fn serve_once(&mut self, commands: Vec<Command>, now: impl Fn() -> Instant) -> Round {
         self.done += commands.len() as u64;
         for command in coalesce(commands) {
             if matches!(
@@ -757,6 +791,8 @@ impl Worker {
             }
             Err(over) => return self.over(over),
         };
+        // Not as the round began: an answer may take a while to come.
+        let heard = now();
         self.state = status.state;
         if status.state == State::Ended && self.looping && !self.load.live {
             self.since = None;
@@ -772,9 +808,10 @@ impl Worker {
         if status.state != State::Playing {
             self.since = None;
         }
-        let at = status.at.map_or(now, |at| self.hooks.heard_at(at, now));
+        let at = status.at.map_or(heard, |at| self.hooks.heard_at(at, heard));
         let mut shared = self.shared.lock();
-        shared.status = Some((status, at));
+        let before = shared.status.filter(|_| shared.moving && moving);
+        shared.status = Some(late_or_not(before, (status, at)));
         shared.moving = moving;
         shared.done = self.done;
         Round::Going
@@ -997,7 +1034,7 @@ impl Worker {
 
     /// Play again from the start.
     fn restart(&mut self) -> Result<(), Error> {
-        self.session.seek(0.0)?;
+        self.session.seek(Seconds(0.0))?;
         self.session.play()
     }
 
@@ -1135,9 +1172,9 @@ fn with_encoding(mut choice: SubtitleChoice) -> SubtitleChoice {
 /// What a device says it's doing, as far as it can be: at a time no media
 /// is, it's at its start, and media longer than any it says nothing of.
 fn in_reason(status: Status) -> Status {
-    let time = |time: f64| (0.0..=LONGEST).contains(&time).then_some(time);
+    let time = |time: Seconds| (0.0..=LONGEST).contains(&time.0).then_some(time);
     Status {
-        position: time(status.position).unwrap_or(0.0),
+        position: time(status.position).unwrap_or_default(),
         duration: status.duration.and_then(time),
         ..status
     }

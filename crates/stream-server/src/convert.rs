@@ -449,7 +449,7 @@ pub(crate) struct Tone {
     curve: [f32; TONE_PARAMS],
 }
 
-const _: () = assert!(SCENE_PARAMS == 20 && SHOT_PARAMS == 16 && TONE_PARAMS == 16);
+const _: () = assert!(SCENE_PARAMS == 20 && SHOT_PARAMS == 32 && TONE_PARAMS == 32);
 
 impl Tone {
     /// For `decoded`, made as `mode` says, fitted as `tone` says for a

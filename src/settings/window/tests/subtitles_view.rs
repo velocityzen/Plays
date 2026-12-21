@@ -3,11 +3,11 @@
 use gpui::{SharedString, TestAppContext, VisualTestContext, px, size};
 
 use super::SettingsView;
-use crate::settings::fonts::installed_fonts;
 use crate::settings::{Save, Settings};
 use crate::testing::{
     self, click, find, lit, open_settings, painted, press, ringed, shows, tab_to,
 };
+use ui::fonts::installed_fonts;
 
 #[gpui::test]
 fn picking_a_font_shuts_its_menu(cx: &mut TestAppContext) {

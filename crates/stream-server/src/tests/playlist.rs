@@ -338,7 +338,9 @@ fn clip() -> (Input, MediaInfo) {
     let path =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4");
     let source = crate::Source::File(path);
-    let input = crate::media::open(&source, std::sync::Arc::default()).expect("the fixture");
+    let input = crate::media::Opener::default()
+        .open(&source, std::sync::Arc::default())
+        .expect("the fixture");
     let info = MediaInfo::read(&input, &source.location());
     (input, info)
 }

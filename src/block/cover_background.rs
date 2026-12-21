@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::{Bounds, DevicePixels, ImageId, Pixels, RenderImage, Size, point, px, size};
 use image::{Frame, RgbaImage};
 
-use crate::ui::theme::player::{
+use ui::theme::player::{
     COVER_BACKGROUND_BLUR, COVER_BACKGROUND_SATURATION, COVER_BACKGROUND_SIDE,
 };
 
@@ -142,18 +142,21 @@ fn span(at: u32, count: u32, length: u32) -> Vec<u32> {
 
 /// The average of the cover's texels at `columns` and `rows`, `width`
 /// wide, by how opaque each is: blue, green and red, each times the
-/// alpha, then the alpha, from 0 to 1.
+/// alpha, then the alpha, from 0 to 1. Its bytes are added as they are,
+/// and divided once, so texels alike average alike, however many are read.
 fn average(bytes: &[u8], width: u32, columns: &[u32], rows: &[u32]) -> [f32; 4] {
-    let mut sum = [0f32; 4];
+    let mut sum = [0u32; 4];
     for &y in rows {
         for &x in columns {
             let at = (y as usize * width as usize + x as usize) * 4;
-            let [b, g, r, a] = [0, 1, 2, 3].map(|c| f32::from(bytes[at + c]) / 255.);
+            let [b, g, r, a] = [0, 1, 2, 3].map(|c| u32::from(bytes[at + c]));
             sum = [sum[0] + b * a, sum[1] + g * a, sum[2] + r * a, sum[3] + a];
         }
     }
     let count = (columns.len() * rows.len()).max(1) as f32;
-    sum.map(|channel| channel / count)
+    let [b, g, r, a] = sum.map(|channel| channel as f32);
+    let colors = 255. * 255. * count;
+    [b / colors, g / colors, r / colors, a / (255. * count)]
 }
 
 /// A Gaussian of `deviation`, from its middle out to three deviations

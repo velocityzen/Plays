@@ -6,7 +6,7 @@ use ::subtitles::SubtitleStyle;
 
 use super::*;
 use crate::job::tests::{copied_in, tone_in, video_in};
-use crate::media::{self, MediaInfo, Source};
+use crate::media::{MediaInfo, Source};
 use crate::plan::{Plan, VideoPlan};
 use crate::profile::Segments;
 
@@ -95,7 +95,9 @@ fn unindexed() -> (Media, Timeline) {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip-no-duration.mkv");
     let source = Source::File(path);
-    let mut input = media::open(&source, Arc::default()).unwrap();
+    let mut input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .unwrap();
     let mut info = MediaInfo::read(&input, &source.location());
     info.duration = Some(12.0);
     let plan = Plan {
@@ -112,12 +114,19 @@ fn unindexed() -> (Media, Timeline) {
         tone: ::hdr::ToneMapping::default(),
         filters: filters::Filters::default(),
     };
-    let cuts = crate::segments::cuts(&mut input, &info, &plan, 2.0, &source);
+    let cuts = crate::segments::cuts(
+        &mut input,
+        &info,
+        &plan,
+        2.0,
+        (&source, &Default::default()),
+    );
     let mut known = cuts.known();
     assert!(known.all(&AtomicBool::new(false)));
     assert_eq!(known.timeline.len(), 6);
     let media = Media {
         source,
+        opener: Default::default(),
         kind: Segments::Ts,
         info,
         plan,
@@ -204,7 +213,12 @@ fn a_job_cuts_segments_as_a_scan_finds_where_they_end() {
 fn a_job_cuts_copied_video_where_a_scan_found_it_cut() {
     for (segment, count, forced) in [(2.0, 6, 0), (0.1, 24, 12)] {
         let media = copied_in("clip-no-duration.mkv", segment);
-        let cuts = Cuts::scan(&media.source, &media.info, 0, segment);
+        let cuts = Cuts::scan(
+            (&media.source, &Default::default()),
+            &media.info,
+            0,
+            segment,
+        );
         let mut known = cuts.known();
         assert!(known.all(&AtomicBool::new(false)));
         let timeline = known.timeline;
@@ -276,7 +290,7 @@ fn closing_stops_finding_keyframes() {
     let host = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
     let source = Source::Stream { url, live: false };
-    let cuts = Cuts::scan(&source, &media.info, 0, 2.0);
+    let cuts = Cuts::scan((&source, &Default::default()), &media.info, 0, 2.0);
     let vod = Vod::new(Arc::new(media), cuts);
     let (mut held, _) = host.accept().unwrap();
     vod.close();

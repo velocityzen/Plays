@@ -12,13 +12,13 @@ use gpui::{
 use super::Receiving;
 use crate::player_window::float_with_players;
 use crate::screens;
-use crate::ui::APP_ID;
-use crate::ui::components::{Button, Icon};
-use crate::ui::frame::{framed, title_bar};
-use crate::ui::theme::Theme;
-use crate::ui::theme::layout::TRAFFIC_LIGHTS;
-use crate::ui::theme::pin::WINDOW_SIZE;
-use crate::ui::theme::text::TextStyle;
+use ui::APP_ID;
+use ui::components::{Button, Icon};
+use ui::frame::{framed, title_bar};
+use ui::theme::Theme;
+use ui::theme::layout::TRAFFIC_LIGHTS;
+use ui::theme::pin::WINDOW_SIZE;
+use ui::theme::text::TextStyle;
 
 pub struct PinView {
     pin: String,

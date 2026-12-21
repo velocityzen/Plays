@@ -14,11 +14,11 @@ use super::SettingsView;
 use crate::api::{self, Invocation};
 use crate::settings::fields::{self, Field, Kind};
 use crate::settings::{Rgb, Save, Settings};
-use crate::ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
-use crate::ui::focus::{self, KeyFocus};
-use crate::ui::theme::Theme;
-use crate::ui::theme::controls;
-use crate::ui::theme::settings::SWATCH;
+use ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
+use ui::focus::{self, KeyFocus};
+use ui::theme::Theme;
+use ui::theme::controls;
+use ui::theme::settings::SWATCH;
 
 /// Set `field` to `value` with `app.settings.set`, once the event is
 /// handled, as every control does.

@@ -178,6 +178,11 @@ impl Accessory {
         self.pin.is_some()
     }
 
+    /// The PIN pair-setup takes now, if any: the one a TV shows.
+    pub fn pin(&self) -> Option<&str> {
+        self.pin.as_ref().map(|pin| pin.code.as_str())
+    }
+
     /// Take `pin` for transient pairing, which gives a session without a
     /// pairing: a PIN everyone knows, or a password.
     pub fn take_transient(&mut self, pin: &str) {

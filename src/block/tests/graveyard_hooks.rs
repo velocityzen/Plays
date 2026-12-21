@@ -8,7 +8,7 @@ use std::time::Instant;
 use gpui::BackgroundExecutor;
 
 use super::{Graveyard, Hooks};
-use crate::media::Picture;
+use media::Picture;
 
 /// A test's hooks: the images dropped so far, shared by its clones.
 #[derive(Clone, Default)]

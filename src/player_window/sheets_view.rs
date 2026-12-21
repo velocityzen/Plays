@@ -16,7 +16,7 @@ use crate::audio::AudioEngine;
 use crate::block::cast_to;
 use crate::cast::pairing_view::{PairingDialog, PairingEvent};
 use crate::palette::{Listing, PaletteEvent, PaletteView};
-use crate::ui::components::name_sheet::{NameEvent, NameSheet};
+use ui::components::name_sheet::{NameEvent, NameSheet};
 
 /// The sheets over a window, each up till it's answered or dismissed.
 #[derive(Default)]

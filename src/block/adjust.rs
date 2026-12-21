@@ -9,11 +9,11 @@ use gpui::Context;
 
 use super::Block;
 use super::osd::{Reel, ReelRow, Roll};
-use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
-use crate::media::hdr::ToneMapping;
-use crate::media::picture::{Offered, Tone};
 use crate::settings::fields::{DEBLOCKINGS, UPSCALINGS};
 use crate::settings::{Deblocking, Settings, Upscaling, VideoFit};
+use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
+use media::hdr::ToneMapping;
+use media::picture::{Offered, Tone};
 
 impl Block {
     /// A quarter turn clockwise (`1`) or the other way (`-1`).

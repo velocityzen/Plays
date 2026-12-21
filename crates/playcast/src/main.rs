@@ -1,0 +1,64 @@
+//! PlayCast: a streaming device emulator to cast to while developing. It
+//! acts as an Apple TV, a TV or a set-top box, which Plays finds, pairs
+//! with and casts to as it does to the real one, and shows what senders
+//! do and what it plays.
+
+mod airplay;
+mod assets;
+mod buffer;
+mod decode;
+mod decoder;
+mod device;
+mod fetch;
+mod graphs;
+mod kept;
+mod loader;
+mod logged;
+mod picture;
+mod player;
+mod screen;
+mod session;
+mod speaker;
+mod speed;
+#[cfg(test)]
+mod testing;
+mod video;
+mod window;
+
+use gpui::{Application, KeyBinding, Menu, MenuItem, actions};
+
+actions!(playcast, [Quit]);
+
+/// What it's called: its binary is named so, as macOS's menu bar names a
+/// program run outside an app bundle by its file's name.
+const NAME: &str = "PlayCast";
+
+/// What's logged where `RUST_LOG` doesn't say: PlayCast's and the AirPlay
+/// crate's info.
+const LOG: &str = concat!(env!("CARGO_CRATE_NAME"), "=info,airplay=info");
+
+fn main() {
+    let logged = logged::init(LOG);
+    Application::new().with_assets(assets::Assets).run(|cx| {
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        let quit = if cfg!(target_os = "macos") {
+            "cmd-q"
+        } else {
+            "ctrl-q"
+        };
+        cx.bind_keys([KeyBinding::new(quit, Quit, None)]);
+        cx.set_menus(vec![Menu {
+            name: NAME.into(),
+            items: vec![MenuItem::action(format!("Quit {NAME}"), Quit)],
+        }]);
+        // It's the window: closed, it's gone.
+        cx.on_window_closed(|cx| cx.quit()).detach();
+        window::set_up(cx);
+        window::open(window::Setup::app(logged), cx);
+        cx.activate(true);
+    });
+}
+
+#[cfg(test)]
+#[path = "tests/main.rs"]
+mod tests;

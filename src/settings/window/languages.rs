@@ -2,9 +2,9 @@
 //! change: a language moved to another's place, taken off, or added last
 //! from those a search finds.
 
-use crate::media::tracks::{languages, same_language};
 use crate::settings::Settings;
 use crate::settings::fields::{Field, setting};
+use media::tracks::{languages, same_language};
 
 /// Which list of languages: one pane's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

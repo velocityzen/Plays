@@ -14,11 +14,11 @@ use crate::cast::{AppPlaysPairings, Casting, Looking, Protocol, computer, plays}
 use crate::receiving::Receiving;
 use crate::settings::Settings;
 use crate::settings::fields::{self, setting};
-use crate::ui::components::{Button, Switch};
-use crate::ui::sentence::capitalized;
-use crate::ui::text_input::TextInput;
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::PLAYS_ON_PLAYS_COLOR;
+use ui::components::{Button, Switch};
+use ui::sentence::capitalized;
+use ui::text_input::TextInput;
+use ui::theme::Theme;
+use ui::theme::settings::PLAYS_ON_PLAYS_COLOR;
 
 pub(super) struct PlaysOnPlaysPane;
 

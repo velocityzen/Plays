@@ -15,13 +15,15 @@
 //! know, so later versions can add them.
 //!
 //! What changed is found by looking (`look`): at what the app, its windows
-//! and blocks are like, against what the last look saw (`seen`), once each
-//! command has run and every `LOOK_EVERY` while anyone listens. So each change
-//! is told once, whatever made it: a command, a click, or the file itself,
-//! opening or ending. Settings, which change where they're kept, are told
-//! as they change. Nothing is looked at while no one listens. As the app
-//! quits (`quit`), each window still open is told closing, then `app.quit`,
-//! which every listener hears, one window's too.
+//! and blocks are like, against what the last look saw (`seen`), as
+//! whatever changes tells of it (`crate::app::changes`): a command done, a
+//! window, or a block's change record as it ticks. So each change is told
+//! once, whatever made it: a command, a click, or the file itself, opening
+//! or ending. Settings, which change where they're kept, are told as they
+//! change. Nothing is looked at while no one listens, nor while nothing
+//! changes. A block that plays tells where it is as it ticks (`moved`).
+//! As the app quits (`quit`), each window still open is told closing, then
+//! `app.quit`, which every listener hears, one window's too.
 //!
 //! A listener may set cues too (`cues`): a block reaching a time or a
 //! frame, told to it alone, once, as the block ticks there.
@@ -50,11 +52,6 @@ use super::{Invocation, target};
 use crate::hotkeys;
 use crate::id::Id;
 use crate::settings::{FloatOnTop, Settings, fields};
-
-/// How often the app is looked at while anyone listens, for what changed
-/// that no command did: a file opening or ending, a block the mouse goes
-/// to, a window coming to the front.
-pub const LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How often a block's position is told, at most, to those who ask.
 pub const POSITION_EVERY: Duration = Duration::from_secs(1);
@@ -231,8 +228,6 @@ struct Events {
     settings: Option<Settings>,
     /// When each block's position was told last, and what it was.
     told: HashMap<Id, (Instant, f64)>,
-    /// It looks every `LOOK_EVERY`.
-    looking: bool,
 }
 
 impl Global for Events {}
@@ -243,7 +238,8 @@ pub fn register(cx: &mut App) {
 }
 
 /// Hear `scope`'s events from now on, and, with `positions`, where each
-/// block is as it plays. Dropping what this hands back stops them.
+/// block is, to start with and as it plays. Dropping what this hands back
+/// stops them.
 #[cfg(test)]
 pub fn listen(
     scope: Scope,
@@ -265,15 +261,16 @@ pub fn listen_into(scope: Scope, positions: bool, sender: UnboundedSender<Event>
         let events = cx.default_global::<Events>();
         events.seen = Some(seen);
         events.settings = Some(settings);
-        if !std::mem::replace(&mut events.looking, true) {
-            keep_looking(cx);
-        }
     }
     cx.default_global::<Events>().listening.push(Listening {
         scope,
         positions,
         sender,
     });
+    if positions {
+        // Where each block is, to start with.
+        look(cx);
+    }
 }
 
 /// Whether anyone listens, forgetting those who stopped; when no one does,
@@ -290,11 +287,7 @@ fn listened(cx: &mut App) -> bool {
         .listening
         .retain(|listening| !listening.sender.is_closed());
     if events.listening.is_empty() {
-        // Looking stops at its next look.
-        *events = Events {
-            looking: events.looking,
-            ..Events::default()
-        };
+        *events = Events::default();
     }
     !events.listening.is_empty()
 }
@@ -307,27 +300,6 @@ pub fn listeners(cx: &mut App) -> usize {
         return 0;
     }
     cx.global::<Events>().listening.len()
-}
-
-/// Look every `LOOK_EVERY`, until no one listens.
-fn keep_looking(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor().timer(LOOK_EVERY).await;
-            let listened = cx.update(|cx| {
-                look(cx);
-                let listened = listened(cx);
-                if !listened {
-                    cx.global_mut::<Events>().looking = false;
-                }
-                listened
-            });
-            if !matches!(listened, Ok(true)) {
-                break;
-            }
-        }
-    })
-    .detach();
 }
 
 /// Tell `event` to those who hear it.
@@ -349,6 +321,10 @@ fn tell(event: &Event, cx: &App) {
 pub fn look(cx: &mut App) {
     if !listened(cx) {
         return;
+    }
+    #[cfg(test)]
+    {
+        cx.default_global::<Looked>().0 += 1;
     }
     let seen = see(cx);
     let events = cx.global_mut::<Events>();
@@ -412,10 +388,18 @@ pub fn quit(cx: &mut App) {
     tell(&Event::to_everyone("app.quit", json!({})), cx);
 }
 
+/// For tests: how often the app was looked at for what changed.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Looked(pub usize);
+
+#[cfg(test)]
+impl Global for Looked {}
+
 /// Tell where each block that has opened is, to those who asked, at most
 /// once every `POSITION_EVERY`, and only once it has moved.
 fn positions(seen: &Seen, cx: &mut App) {
-    let now = crate::ui::now(cx);
+    let now = ui::now(cx);
     let events = cx.global_mut::<Events>();
     if !events.listening.iter().any(|listening| listening.positions) {
         events.told.clear();
@@ -429,21 +413,60 @@ fn positions(seen: &Seen, cx: &mut App) {
     });
     for window in &seen.windows {
         for block in window.blocks.iter().filter(|block| block.opened.is_some()) {
-            let due = told.get(&block.id).is_none_or(|&(at, position)| {
-                now.duration_since(at) >= POSITION_EVERY && position != block.position
-            });
-            if due {
+            if due(&told, block.id, block.position, now) {
                 told.insert(block.id, (now, block.position));
-                let mut payload = block.playhead(block.position);
-                payload["duration"] = json!(block.duration);
-                tell(
-                    &Event::block("block.playback.position", window, block, payload),
-                    cx,
-                );
+                tell(&position_at(window, block, block.position), cx);
             }
         }
     }
     cx.global_mut::<Events>().told = told;
+}
+
+/// Whether anyone listening asked where each block is.
+pub fn positions_wanted(cx: &App) -> bool {
+    cx.try_global::<Events>().is_some_and(|events| {
+        (events.listening.iter())
+            .any(|listening| listening.positions && !listening.sender.is_closed())
+    })
+}
+
+/// The block `id` is at `position` as it ticks: told to those who asked,
+/// as `positions` tells it, once it has opened, as the last look saw.
+pub fn moved(id: Id, position: f64, cx: &mut App) {
+    let now = ui::now(cx);
+    let Some(events) = cx.try_global::<Events>() else {
+        return;
+    };
+    let Some(seen) = &events.seen else {
+        return;
+    };
+    let found = seen.windows.iter().find_map(|window| {
+        let block = window.blocks.iter().find(|block| block.id == id)?;
+        Some((window, block))
+    });
+    let Some((window, block)) = found.filter(|(_, block)| block.opened.is_some()) else {
+        return;
+    };
+    if !due(&events.told, id, position, now) {
+        return;
+    }
+    let event = position_at(window, block, position);
+    cx.global_mut::<Events>().told.insert(id, (now, position));
+    tell(&event, cx);
+}
+
+/// Whether where the block `id` is, `position`, is due to be told `now`:
+/// never told, or told `POSITION_EVERY` before and moved since.
+fn due(told: &HashMap<Id, (Instant, f64)>, id: Id, position: f64, now: Instant) -> bool {
+    told.get(&id)
+        .is_none_or(|&(at, was)| now.duration_since(at) >= POSITION_EVERY && was != position)
+}
+
+/// That `block`, in `window`, is at `position`.
+fn position_at(window: &WindowSeen, block: &BlockSeen, position: f64) -> Event {
+    let mut payload = block.playhead(position);
+    payload["duration"] = json!(block.duration);
+    Event::block("block.playback.position", window, block, payload)
 }
 
 /// `invocation` is about to run, from where it came: told to the app's
@@ -475,14 +498,6 @@ pub fn client_left(client: u64, cx: &App) {
         &Event::app("app.client_left", json!({"client_id": client})),
         cx,
     );
-}
-
-/// A command has run: look for what it changed once what it set off has
-/// settled, as a window it opened is numbered once it's made.
-pub fn command_done(cx: &mut App) {
-    if listened(cx) {
-        cx.defer(look);
-    }
 }
 
 /// Each way player windows float on top, and the events of it starting

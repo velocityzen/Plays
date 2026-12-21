@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gpui::{BackgroundExecutor, Window};
 
 use crate::hooks::Unhooked;
-use crate::media::Picture;
+use media::Picture;
 
 /// Frames that were on screen wait here for a few display frames before they
 /// are released, so a frame still in flight on the GPU keeps its texture (or,

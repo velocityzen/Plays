@@ -18,7 +18,7 @@ use crate::testing::{
     self, click, double_click, drag, drag_by, drag_from, find, fixture, hold_from, shows,
     wait_until,
 };
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// How many times each block's picture has moved the window.
 fn window_moves(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<usize> {

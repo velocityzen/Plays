@@ -27,7 +27,6 @@ use gpui::{App, Bounds, Global, Pixels, Point};
 use crate::player_window::PlayerWindowHandle;
 use crate::screens;
 use crate::settings::Settings;
-use crate::ui;
 
 /// What a cover can go over: a screen.
 #[derive(Clone, PartialEq, Debug)]

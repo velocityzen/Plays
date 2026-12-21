@@ -40,29 +40,30 @@ fn any_numbers_a_device_says_are_taken_within_reason(tc: TestCase) {
     ]));
     let said = Status {
         state,
-        position,
+        position: Seconds(position),
         at: None,
-        duration,
+        duration: duration.map(Seconds),
     };
     let taken = in_reason(said);
     assert!(
-        (0.0..=LONGEST).contains(&taken.position),
+        (0.0..=LONGEST).contains(&taken.position.0),
         "{position} as {}",
-        taken.position
+        taken.position.0
     );
     assert!(
         taken
             .duration
-            .is_none_or(|taken| (0.0..=LONGEST).contains(&taken)),
+            .is_none_or(|taken| (0.0..=LONGEST).contains(&taken.0)),
         "{duration:?}"
     );
     let reasonable = |time: f64| (0.0..=LONGEST).contains(&time);
     if reasonable(position) {
-        assert_eq!(taken.position.to_bits(), position.to_bits());
+        assert_eq!(taken.position.0.to_bits(), position.to_bits());
     } else {
         // Out of reason, from the start.
-        assert_eq!(taken.position.to_bits(), 0.0_f64.to_bits(), "{position}");
+        assert_eq!(taken.position.0.to_bits(), 0.0_f64.to_bits(), "{position}");
     }
-    assert_eq!(taken.duration, duration.filter(|&time| reasonable(time)));
+    let duration = duration.filter(|&time| reasonable(time));
+    assert_eq!(taken.duration, duration.map(Seconds));
     assert_eq!(taken.state, state);
 }

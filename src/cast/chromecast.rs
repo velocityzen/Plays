@@ -26,8 +26,9 @@ use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 use crate::hooks::Unhooked;
-use crate::media::tracks::language_tag;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
+use crate::time::Seconds;
+use media::tracks::language_tag;
 
 /// The subtitle track's id among what's cast.
 const TRACK: u32 = 1;
@@ -462,7 +463,7 @@ impl Session for ChromecastSession {
         self.answered(|session| session.pause())
     }
 
-    fn seek(&mut self, time: f64) -> Result<(), Error> {
+    fn seek(&mut self, Seconds(time): Seconds) -> Result<(), Error> {
         self.hear();
         if let Playback::Finished { start_over } = &mut self.playback {
             *start_over = Some(time);
@@ -545,9 +546,9 @@ impl Session for ChromecastSession {
         });
         Ok(Status {
             state,
-            position,
+            position: Seconds(position),
             at: None,
-            duration: self.duration,
+            duration: self.duration.map(Seconds),
         })
     }
 }

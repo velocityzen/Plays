@@ -304,7 +304,7 @@ fn the_search_finds_its_rows_and_casting_lists_no_plays(cx: &mut TestAppContext)
 fn it_has_the_color_of_plays_icon() {
     assert_eq!(
         PlaysOnPlaysPane.color(),
-        crate::ui::theme::settings::DEFAULT_PLAYER_COLOR
+        ui::theme::settings::DEFAULT_PLAYER_COLOR
     );
 }
 

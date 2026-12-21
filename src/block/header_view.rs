@@ -17,12 +17,12 @@ use serde_json::Value;
 use super::block::Block;
 use super::block_view::{BlockView, Reveal};
 use super::controls_view::{command_tooltip, measure};
-use crate::media::decoder::MediaInfo;
 use crate::pip;
 use crate::settings::{FileNames, Settings};
-use crate::ui::components::Button;
-use crate::ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
-use crate::ui::theme::{Theme, backdrop, overlay};
+use media::decoder::MediaInfo;
+use ui::components::Button;
+use ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
+use ui::theme::{Theme, backdrop, overlay};
 
 /// Between the name, where it is in its playlist and what the file is.
 const NAMES_GAP: Rems = Rems(0.5);

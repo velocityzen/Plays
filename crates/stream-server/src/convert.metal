@@ -63,8 +63,8 @@ struct Convert {
 // scene, then Plays' own.
 struct Tone {
   float scene_curve[20];
-  float shot_curve[16];
-  float tone_curve[16];
+  float shot_curve[32];
+  float tone_curve[32];
 };
 
 float3 by_rows(constant float4 *rows, float3 v) {

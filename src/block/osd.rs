@@ -9,8 +9,7 @@ use gpui::{Context, SharedString};
 
 use super::Block;
 use crate::block::tracks::TrackChoice;
-use crate::ui;
-use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
+use ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 
 /// The note over a block on what a shortcut did.
 pub(in crate::block) enum Osd {
@@ -125,50 +124,39 @@ impl Block {
     /// Show a note on what's wrong, or why a shortcut did nothing: these
     /// show with notes hidden too.
     pub fn note(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.osd = Some((Osd::Text(text.into()), ui::now(cx)));
+        self.overlays.note(text.into(), ui::now(cx));
         cx.notify();
     }
 
     /// Show a note on what a shortcut changed, like the volume, unless the
     /// block has notes hidden.
     pub fn note_change(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        if self.over_video().notes {
-            self.note(text, cx);
-        } else {
-            cx.notify();
-        }
+        self.overlays.note_change(text.into(), ui::now(cx));
+        cx.notify();
     }
 
     /// Roll the reel to what a shortcut picked, unless the block has the
     /// switcher hidden.
     pub(in crate::block) fn roll_reel(&mut self, reel: Reel, cx: &mut Context<Self>) {
-        if self.over_video().track_switcher {
-            self.osd = Some((Osd::Reel(reel), ui::now(cx)));
-        }
+        self.overlays.roll(reel, ui::now(cx));
         cx.notify();
     }
 
     /// Let go of the note once it's been shown as long as it lasts, by
     /// `now`.
     pub(in crate::block) fn let_go_of_shown_note(&mut self, now: Instant) {
-        if self
-            .osd
-            .as_ref()
-            .is_some_and(|(osd, shown)| now.saturating_duration_since(*shown) > osd.lasts())
-        {
-            self.osd = None;
-        }
+        self.overlays.let_go_of_shown(now);
     }
 
     /// The note or reel showing, and when it was shown.
     pub(in crate::block) fn osd(&self) -> Option<(&Osd, Instant)> {
-        self.osd.as_ref().map(|(osd, shown)| (osd, *shown))
+        self.overlays.showing()
     }
 
     /// The note showing, if it's a line of text.
     #[cfg(test)]
     pub fn noted(&self) -> Option<String> {
-        match &self.osd {
+        match self.osd() {
             Some((Osd::Text(text), _)) => Some(text.to_string()),
             _ => None,
         }
@@ -177,7 +165,7 @@ impl Block {
     /// Whether a reel shows.
     #[cfg(test)]
     pub fn reels(&self) -> bool {
-        matches!(self.osd, Some((Osd::Reel(_), _)))
+        matches!(self.osd(), Some((Osd::Reel(_), _)))
     }
 }
 

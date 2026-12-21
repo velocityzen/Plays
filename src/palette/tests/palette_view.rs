@@ -16,9 +16,9 @@ use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, press, shows, wait_until};
-use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
-use crate::ui::theme::menu;
-use crate::ui::theme::palette::{FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
+use ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::theme::menu;
+use ui::theme::palette::{FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
 
 /// Open the palette over the window in front with its keys.
 pub(in crate::palette) fn open_palette(cx: &mut VisualTestContext) {
@@ -693,7 +693,7 @@ fn the_row_picked_and_the_heading_over_it_stay_in_view(cx: &mut TestAppContext) 
     let listed = listed(window, &cx);
     let headed = sections(window, &cx);
     assert!(
-        listed.len() + headed.len() > crate::ui::theme::palette::ROWS,
+        listed.len() + headed.len() > ui::theme::palette::ROWS,
         "more than show at once"
     );
     for (at, id) in listed.iter().enumerate() {

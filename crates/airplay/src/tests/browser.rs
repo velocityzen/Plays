@@ -50,26 +50,66 @@ fn a_receiver_goes_once_both_its_records_have() {
     assert_eq!(directory.devices().len(), 1);
 }
 
+/// An Apple TV's two records, saying `model` or no model, at this
+/// computer's first address beside their own when `here`.
+fn receiver(model: Option<&str>, here: bool) -> (Record, Record) {
+    let (mut airplay, mut raop) = apple_tv();
+    for (record, key) in [(&mut airplay, "model"), (&mut raop, "am")] {
+        if here {
+            record.addresses.push(this_computer()[0]);
+        }
+        match model {
+            Some(model) => record.txt.insert(key.into(), model.into()),
+            None => record.txt.remove(key),
+        };
+    }
+    (airplay, raop)
+}
+
+/// The receivers found from `records`, both of them resolved.
+fn found((airplay, raop): (Record, Record)) -> Vec<Device> {
+    let mut directory = Directory::<AirPlay>::default();
+    directory.resolved(AIRPLAY, "airplay.here".into(), airplay);
+    directory.resolved(RAOP, "raop.here".into(), raop);
+    directory.devices()
+}
+
 #[test]
 fn this_computers_own_receiver_is_left_out() {
     let here = this_computer();
     assert!(!here.is_empty(), "this computer is on a network");
     assert!(here.iter().all(|ip| !ip.is_loopback()), "{here:?}");
+    let (airplay, raop) = receiver(Some("Mac14,2"), true);
     let mut directory = Directory::<AirPlay>::default();
-    let (mut airplay, mut raop) = apple_tv();
-    for record in [&mut airplay, &mut raop] {
-        record.addresses.push(here[0]);
-    }
     assert_eq!(
         directory.resolved(AIRPLAY, "airplay.mac".into(), airplay),
         []
     );
     assert_eq!(directory.resolved(RAOP, "raop.mac".into(), raop), []);
     assert!(directory.devices().is_empty());
+    for model in [Some("iMac21,1"), Some("MacBookPro18,3"), None] {
+        assert_eq!(found(receiver(model, true)), [], "{model:?} here");
+    }
     // Another receiver is found as ever.
     let (airplay, _) = speaker();
     directory.resolved(AIRPLAY, "airplay.kitchen".into(), airplay);
     assert_eq!(directory.devices().len(), 1);
+}
+
+#[test]
+fn an_apple_tv_on_this_computer_is_found() {
+    let [tv] = found(receiver(Some("AppleTV11,1"), true))
+        .try_into()
+        .expect("one receiver");
+    assert_eq!(tv.model, "AppleTV11,1");
+    assert!(tv.is_at(&this_computer()));
+}
+
+#[test]
+fn a_mac_elsewhere_is_found() {
+    for model in [Some("Mac14,2"), Some("iMac21,1"), None] {
+        assert_eq!(found(receiver(model, false)).len(), 1, "{model:?}");
+    }
 }
 
 #[test]

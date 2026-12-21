@@ -6,7 +6,7 @@ use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Deblocking, Upscaling, VideoFit};
 use crate::testing::{self, fixture};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// The blocks of `window` once `files` have opened in it.
 fn opened(

@@ -24,7 +24,7 @@ use crate::adjust::Adjustments;
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
 use crate::listening::{Kept, Listening, Places, local_address};
-use crate::media::{self, MediaInfo, Source, StreamKind};
+use crate::media::{MediaInfo, Opener, Source, StreamKind};
 use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
@@ -116,6 +116,8 @@ pub struct Server {
     /// Where it listens, while a cast there has a URL of the server's:
     /// media it sends, or subtitles beside media the device fetches itself.
     places: Mutex<Places>,
+    /// What opens each cast's source.
+    opener: Opener,
 }
 
 /// How much a server serves now.
@@ -143,6 +145,14 @@ impl Server {
         Self::segmented(address, SEGMENT)
     }
 
+    /// Opening each cast's source with `opener`, not FFmpeg: the app's,
+    /// which reads an HLS stream's playlists as Plays reads them.
+    #[must_use]
+    pub fn opening(mut self, opener: Opener) -> Self {
+        self.opener = opener;
+        self
+    }
+
     /// With segments about `segment` seconds long.
     pub(crate) fn segmented(address: SocketAddr, segment: f64) -> Self {
         Self {
@@ -152,6 +162,7 @@ impl Server {
             }),
             address,
             places: Mutex::default(),
+            opener: Opener::default(),
         }
     }
 
@@ -221,14 +232,15 @@ impl Server {
     ) -> Result<Cast, Error> {
         crate::init();
         let stop = Arc::new(AtomicBool::new(false));
-        let mut input = media::open(&request.source, Arc::clone(cancel))?;
+        let mut input = self.opener.open(&request.source, Arc::clone(cancel))?;
         let mut info = MediaInfo::read(&input, &request.source.location());
         info.find_enhancements(&mut input);
         let mut plan = plan::plan(&info, &request)?;
         let live = request.source.is_live() || info.duration.is_none();
         let segment = self.shared.segment;
-        let cuts = (matches!(plan.delivery, Delivery::Hls(_)) && !live)
-            .then(|| cut(&mut input, &info, &mut plan, &request, segment, cancel));
+        let hls = matches!(plan.delivery, Delivery::Hls(_)) && !live;
+        let opened = (&request, &self.opener);
+        let cuts = hls.then(|| cut(&mut input, &info, &mut plan, opened, segment, cancel));
         let versions = versions(&info, &request, &plan, cuts.is_some());
         let variants = std::iter::once(&plan)
             .chain(&versions)
@@ -242,11 +254,12 @@ impl Server {
                 request.source.location()
             )));
         }
-        let text = drawn_text(&info, &plan, &request, &stop);
+        let text = drawn_text(&info, &plan, &request, &self.opener, &stop);
         let subtitle_style = subtitle_style(&request);
         let media_of = |info: MediaInfo, plan: Plan, hvcc: Option<Vec<u8>>| {
             Arc::new(Media {
                 source: request.source.clone(),
+                opener: self.opener.clone(),
                 kind: plan.segments(),
                 info,
                 plan,
@@ -798,7 +811,8 @@ impl CastState {
         };
         // Read under the lock: a `close` that's taken it has set this.
         let stop = Arc::new(AtomicBool::new(self.stop.load(Ordering::Relaxed)));
-        let reading = Reading::start(source, self.media.source.clone(), Arc::clone(&stop), false);
+        let (media, opener) = (self.media.source.clone(), self.media.opener.clone());
+        let reading = Reading::start(source, media, opener, Arc::clone(&stop), false);
         *slot = Some(Arc::new(Subtitles {
             name,
             language,
@@ -1228,19 +1242,19 @@ fn cut(
     input: &mut Input,
     info: &MediaInfo,
     plan: &mut Plan,
-    request: &CastRequest,
+    (request, opener): (&CastRequest, &Opener),
     segment: f64,
     cancel: &AtomicBool,
 ) -> Arc<segments::Cuts> {
     let source = &request.source;
-    let cuts = segments::cuts(input, info, plan, segment, source);
+    let cuts = segments::cuts(input, info, plan, segment, (source, opener));
     let copied = matches!(plan.video, Some(VideoPlan::Copy { .. }));
     let longest = cuts.longest_at_first(cancel);
     if !copied || longest <= segment * segments::LONGEST_COPIED {
         return cuts;
     }
     match plan::re_encode_video(plan, info, request) {
-        Ok(()) => segments::cuts(input, info, plan, segment, source),
+        Ok(()) => segments::cuts(input, info, plan, segment, (source, opener)),
         Err(err) => {
             log::warn!(
                 "{}: keyframes {longest:.0} s apart, copied as they are: {err}",
@@ -1283,13 +1297,16 @@ fn drawn_text(
     info: &MediaInfo,
     plan: &Plan,
     request: &CastRequest,
+    opener: &Opener,
     stop: &Arc<AtomicBool>,
 ) -> Option<DrawnText> {
     let (source, drawing) = plan.subtitles.as_ref().zip(request.text.as_ref())?;
+    let media = request.source.clone();
     plan::is_text(info, source).then(|| DrawnText {
         reading: Reading::start(
             source.clone(),
-            request.source.clone(),
+            media,
+            opener.clone(),
             Arc::clone(stop),
             true,
         ),

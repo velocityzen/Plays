@@ -1,8 +1,8 @@
 //! About: the app's version, repository, copyright and license; where
 //! updating is, with what can be done about it, and once an update's found,
-//! what's new in it; and what the app is built with: FFmpeg, dav1d, GPUI and
-//! Lua, from `resources/attributions.json` (which `script/attributions`
-//! writes), each opening to its license.
+//! what's new in it; and what the app is built with: FFmpeg, dav1d, GPUI,
+//! Lua and dash.js, from `resources/attributions.json` (which
+//! `script/attributions` writes), each opening to its license.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,16 +18,16 @@ use super::form::{Group, Row, group, row, set};
 use super::{Pane, SettingsView};
 use crate::app::about::{self, LICENSE};
 use crate::app::updates::{self, Found, State};
-use crate::media::ffmpeg_version;
 use crate::settings::Settings;
 use crate::settings::fields::setting;
-use crate::ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
-use crate::ui::focus;
-use crate::ui::markdown;
-use crate::ui::sentence::capitalized;
-use crate::ui::theme::settings::{ABOUT_COLOR, CREDIT_LICENSE_MAX_WIDTH};
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, controls, radius};
+use media::ffmpeg_version;
+use ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
+use ui::focus;
+use ui::markdown;
+use ui::sentence::capitalized;
+use ui::theme::settings::{ABOUT_COLOR, CREDIT_LICENSE_MAX_WIDTH};
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, controls, radius};
 
 /// The pane's name, which Check for Updates opens Settings at.
 pub const NAME: &str = "About";
@@ -35,7 +35,7 @@ pub const NAME: &str = "About";
 /// What `script/attributions` writes.
 #[derive(Deserialize)]
 struct Attributions {
-    /// FFmpeg, dav1d, GPUI and Lua.
+    /// FFmpeg, dav1d, GPUI, Lua and dash.js.
     libraries: Vec<Credit>,
     /// The license texts, which credits refer to by index.
     texts: Vec<String>,
@@ -297,6 +297,9 @@ fn credit(library: &'static Credit, texts: &'static [String]) -> Entry {
         "dav1d" => entry.hint("Decodes AV1 video, in FFmpeg."),
         "GPUI" => entry.hint("Draws the windows. Made by the Zed team at Zed Industries."),
         "Lua" => entry.hint("Runs the scripts plays do runs."),
+        "dash.js" => {
+            entry.hint("Picks the version of a stream to fetch, its rules ported to Rust.")
+        }
         _ => entry,
     }
 }

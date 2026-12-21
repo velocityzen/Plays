@@ -11,7 +11,7 @@ use crate::block::console_window_view::ConsoleWindowView;
 impl Block {
     /// Whether its console window is open.
     pub fn shows_console_window(&self) -> bool {
-        self.console_window.is_some()
+        self.console_window.is_open()
     }
 }
 
@@ -24,7 +24,7 @@ pub fn turn_console_window(
     turn: impl FnOnce(bool) -> bool,
     cx: &mut App,
 ) {
-    let open = block.read(cx).console_window;
+    let open = block.read(cx).console_window.open();
     match (open, turn(open.is_some())) {
         (Some(handle), true) => {
             handle
@@ -39,7 +39,7 @@ pub fn turn_console_window(
         }
         (None, true) => match ConsoleWindowView::open_window(block, window, cx) {
             Ok(handle) => block.update(cx, |block, cx| {
-                block.console_window = Some(handle);
+                block.console_window.opened(handle);
                 cx.notify();
             }),
             Err(err) => log::error!("could not open the console window: {err:#}"),
@@ -56,8 +56,7 @@ pub(in crate::block) fn closed(
     cx: &mut App,
 ) {
     block.update(cx, |block, cx| {
-        if block.console_window == Some(handle) {
-            block.console_window = None;
+        if block.console_window.closed(handle) {
             cx.notify();
         }
     });

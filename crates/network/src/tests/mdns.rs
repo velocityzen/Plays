@@ -377,15 +377,23 @@ fn on_a_network() -> bool {
     true
 }
 
-/// A service of the tests', on a host of its own: another advert's going
-/// would withdraw its addresses too.
-fn service(instance: &str) -> Service {
+/// A service of the tests', with `txt`.
+fn advertised(instance: &str, txt: &[(&str, &str)]) -> Service {
     Service {
         kind: "_plays-test._tcp.local.".into(),
         instance: instance.into(),
-        host: format!("plays-test-{}", rand_suffix()),
         port: 7000,
+        txt: txt
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
     }
+}
+
+/// A host of its own: another advert's going would withdraw its
+/// addresses too.
+fn host() -> String {
+    format!("plays-test-{}.local.", rand_suffix())
 }
 
 /// An id no other test's advert has.
@@ -424,7 +432,8 @@ fn an_advert_is_found_told_of_and_gone_once_let_go_of() {
     // Named apart from those of tests running elsewhere on the network,
     // which would be renamed otherwise.
     let name = format!("Living Room {id}");
-    let mut advert = Advert::start(service(&name), &[("id", &id), ("dec", "h264")]).unwrap();
+    let mut advert =
+        Advert::start(&host(), advertised(&name, &[("id", &id), ("dec", "h264")])).unwrap();
 
     let Found::Added(record) = found(&mut events, &id, |found| matches!(found, Found::Added(_)))
     else {
@@ -471,7 +480,8 @@ fn an_advert_renamed_is_found_by_its_new_name() {
     }
     let (_browser, mut events) = Browser::<Advertised>::start().unwrap();
     let id = unique("renamed");
-    let mut advert = Advert::start(service(&format!("Study {id}")), &[("id", &id)]).unwrap();
+    let mut advert =
+        Advert::start(&host(), advertised(&format!("Study {id}"), &[("id", &id)])).unwrap();
     found(&mut events, &id, |found| matches!(found, Found::Added(_)));
     let (study, kitchen) = (format!("Study {id}"), format!("Kitchen {id}"));
     advert.rename(&kitchen).unwrap();
@@ -492,15 +502,16 @@ fn an_advert_renamed_is_found_by_its_new_name() {
 /// same one again isn't sent.
 #[test]
 fn a_txt_record_refused_leaves_the_one_before() {
-    let mut advert = Advert::start(service(&unique("refused")), &[("id", "1")]).unwrap();
+    let mut advert =
+        Advert::start(&host(), advertised(&unique("refused"), &[("id", "1")])).unwrap();
     let long = "v".repeat(300);
     assert!(matches!(
         advert.set_txt(&[("id", &long)]),
         Err(AdvertError::Txt(_))
     ));
-    assert_eq!(advert.txt, [("id".to_owned(), "1".to_owned())]);
+    assert_eq!(advert.service().txt, [("id".to_owned(), "1".to_owned())]);
     assert!(matches!(
-        Advert::start(service(&unique("hall")), &[("id", &long)]),
+        Advert::start(&host(), advertised(&unique("hall"), &[("id", &long)])),
         Err(AdvertError::Txt(_))
     ));
 }
@@ -510,16 +521,98 @@ fn a_txt_record_refused_leaves_the_one_before() {
 /// before and take them for another's.
 #[test]
 fn only_a_name_not_held_yet_is_asked_for_first() {
-    let service = service("Den");
-    let txt = [("id".to_owned(), "1".to_owned())];
+    let service = advertised("Den", &[("id", "1")]);
     assert!(
-        service_info(&service, &txt, Probe::First)
+        service_info(&host(), &service, Probe::First)
             .unwrap()
             .requires_probe()
     );
     assert!(
-        !service_info(&service, &txt, Probe::Held)
+        !service_info(&host(), &service, Probe::Held)
             .unwrap()
             .requires_probe()
     );
+}
+
+/// The tests' own port for mDNS, which no device on the network hears.
+const TESTS_PORT: u16 = 5454;
+
+fn service(instance: &str, txt: &[(&str, &str)]) -> Service {
+    Service {
+        kind: Named::SERVICES[FIRST].into(),
+        instance: instance.into(),
+        port: 7000,
+        txt: txt
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
+    }
+}
+
+#[test]
+fn an_announced_service_is_found_and_gone_once_dropped() {
+    // Another run of the tests at once announces its own.
+    let instance = format!("Announced {}", std::process::id());
+    let (browser, mut found) = Browser::<Named>::start_on(TESTS_PORT).expect("browsing");
+    let announced = Announced::start_on(
+        TESTS_PORT,
+        "announced-test.local.",
+        &[service(&instance, &[("id", &instance)])],
+    )
+    .expect("announced");
+    let added = Found::Added(instance.clone());
+    assert_eq!(
+        crate::events::wait_for(&mut found, |news| *news == added),
+        Some(added)
+    );
+    assert!(browser.devices().contains(&instance));
+
+    drop(announced);
+    let removed = Found::Removed(instance.clone());
+    assert_eq!(
+        crate::events::wait_for(&mut found, |news| *news == removed),
+        Some(removed)
+    );
+    assert!(!browser.devices().contains(&instance));
+}
+
+/// The addresses `daemon` goes on, on every interface it uses.
+fn addresses(daemon: &ServiceDaemon) -> Vec<IpAddr> {
+    let status = daemon.status().expect("asked").recv().expect("answered");
+    let mdns_sd::DaemonStatus::Running(running) = status else {
+        panic!("running")
+    };
+    let joined = running.enabled_intfs().iter();
+    joined
+        .flat_map(|interface| interface.ipv4().into_iter().chain(interface.ipv6()))
+        .flat_map(|membership| membership.addrs().iter().copied())
+        .collect()
+}
+
+/// On a test's port, the browser and what's announced go on this
+/// computer's loopback alone, which no device on the network hears.
+#[test]
+fn on_a_tests_port_mdns_goes_on_loopback_alone() {
+    let (browser, _found) = Browser::<Named>::start_on(TESTS_PORT).expect("browsing");
+    let service = service("Loopback", &[("id", "loopback")]);
+    let announced =
+        Announced::start_on(TESTS_PORT, "loopback-test.local.", &[service]).expect("announced");
+    for daemon in [&browser.daemon, &announced.daemon] {
+        let at = addresses(daemon);
+        assert!(!at.is_empty(), "on loopback");
+        assert!(at.iter().all(IpAddr::is_loopback), "{at:?}");
+    }
+}
+
+#[test]
+fn a_service_with_a_txt_record_mdns_cannot_carry_is_not_announced() {
+    let long = "x".repeat(300);
+    for txt in [[("a=b", "c")], [("long", long.as_str())]] {
+        let announced = Announced::start_on(
+            TESTS_PORT,
+            "refused-test.local.",
+            &[service("Fine", &[("id", "fine")]), service("Refused", &txt)],
+        );
+        assert!(announced.is_err(), "{txt:?}");
+    }
 }

@@ -4,7 +4,7 @@ use super::*;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
 use crate::testing::{self, press};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Open another player window, behind the one in front, as the test
 /// platform leaves new windows.

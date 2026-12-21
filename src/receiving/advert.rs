@@ -25,13 +25,12 @@ impl Advertised for Advert {
     }
 }
 
-/// Advertise a service with its TXT record.
-pub type Advertise =
-    Rc<dyn Fn(Service, &[(&str, &str)]) -> Result<Box<dyn Advertised>, AdvertError>>;
+/// Advertise a service, its addresses going by a host name.
+pub type Advertise = Rc<dyn Fn(&str, Service) -> Result<Box<dyn Advertised>, AdvertError>>;
 
 /// Advertised on the network, as Plays is.
 pub fn on_the_network() -> Advertise {
-    Rc::new(|service, txt| Ok(Box::new(Advert::start(service, txt)?)))
+    Rc::new(|host, service| Ok(Box::new(Advert::start(host, service)?)))
 }
 
 /// Advertised nowhere, as in tests: it does as if it was.
@@ -50,8 +49,8 @@ pub fn nowhere() -> Advertise {
     Rc::new(|_, _| Ok(Box::new(Nowhere)))
 }
 
-/// The label this Plays' addresses go by under `.local.`, its own, from
-/// its id.
+/// The name this Plays' addresses go by, its own, from its id: as
+/// `plays-3f2a1b0c.local.`.
 pub fn host(id: &str) -> String {
-    format!("plays-{}", id.get(..8).unwrap_or(id))
+    format!("plays-{}.local.", id.get(..8).unwrap_or(id))
 }

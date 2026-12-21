@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use gpui::{TestAppContext, VisualTestContext, px, size};
 
 use super::*;
-use crate::media::output::DeviceInfo;
 use crate::settings::Save;
 use crate::testing::{self, click, open_settings, painted, shows};
+use media::output::DeviceInfo;
 
 #[gpui::test]
 fn each_screen_is_listed_to_pick_what_its_speakers_do(cx: &mut TestAppContext) {

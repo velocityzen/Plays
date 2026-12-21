@@ -623,8 +623,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.console.window.toggle",
         "Show/Hide Console Window",
         "Show the block's console window beside the window that the block is in, or close it. It \
-         tells what the file is and how it plays, and you can change its tracks, picture and \
-         delays there.",
+         tells what the file or stream is and how it plays. There you can play, pause and skip \
+         it, and change its tracks, picture and delays.",
         Scope::Block,
         |_, target, cx| turn_console_window(Switch::Toggle, target, cx),
     )
@@ -638,8 +638,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.console.window.on",
         "Show Console Window",
         "Show the block's console window beside the window that the block is in. It tells what the \
-         file is and how it plays, and you can change its tracks, picture and delays there. If it \
-         is open already, it comes to the front.",
+         file or stream is and how it plays. There you can play, pause and skip it, and change its \
+         tracks, picture and delays. If it is open already, it comes to the front.",
         Scope::Block,
         |_, target, cx| turn_console_window(Switch::On, target, cx),
     )

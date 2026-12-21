@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::cli::Unanswered;
 use crate::cli::tests::{Ran, command_line};
 use crate::files::test_folder;
-use crate::media::probe::tests::everything;
+use media::testing::everything;
 
 pub(super) fn path(path: &Path) -> &str {
     path.to_str().unwrap()

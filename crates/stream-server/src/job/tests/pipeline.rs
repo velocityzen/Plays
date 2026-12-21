@@ -74,8 +74,10 @@ fn frames_held_for_subtitles_are_drawn_once_the_source_is_read_past_them() {
 /// `start` shows, in seconds: a fixture's, or a file's in `ignore/`.
 pub(super) fn keyframe_read_from(path: &std::path::Path, start: Start) -> f64 {
     crate::init();
-    let source = media::Source::File(path.to_path_buf());
-    let mut input = media::open(&source, Arc::default()).unwrap();
+    let source = crate::media::Source::File(path.to_path_buf());
+    let mut input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .unwrap();
     let video = (input.streams().best(ffmpeg::media::Type::Video))
         .unwrap()
         .index();

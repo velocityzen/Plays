@@ -1,5 +1,5 @@
 use super::*;
-use crate::fit;
+use crate::{CmVersion, fit};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -190,7 +190,7 @@ fn params_say_which_curve_they_are() {
 #[test]
 fn a_shots_own_curve_is_for_dolbys_100_nit_white() {
     let shot = [0.1, 0.4, 0.75];
-    let fitted = fit(shot, 0.75, &[], 100.0);
+    let fitted = fit(CmVersion::V2_9, shot, 0.75, &[], 100.0);
     assert_eq!(fitted.white, GRADED_WHITE_NITS);
     assert_eq!(fitted.params()[14], GRADED_WHITE_NITS);
     assert_eq!(fitted.params()[0], 1.0);

@@ -1,0 +1,15 @@
+[package]
+name = "abr"
+version = "0.1.0"
+edition = "2024"
+description = "Which version of a stream to fetch next, and when to drop a fetch that comes too slowly, as dash.js decides it by default"
+# A port of dash.js, whose license is in LICENSE-dash.js.
+license = "MIT AND BSD-3-Clause"
+publish = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The property tests.
+hegeltest = { workspace = true }

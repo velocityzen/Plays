@@ -22,9 +22,8 @@ use crate::cast::airplay::{AirPlayPairing, turned_away};
 use crate::cast::target::{Error, Pairing};
 use crate::cast::{AppPairings, Pairings, Protocol};
 use crate::hooks::Unhooked;
-use crate::media::AudioOutput;
-use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
-use crate::player_window::all;
+use media::AudioOutput;
+use media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 
 /// What a speaker's id starts with among the outputs, after which comes
 /// its id among AirPlay receivers.
@@ -45,21 +44,12 @@ pub fn output_kind(id: &str) -> Option<Protocol> {
 
 /// Forget AirPlay receiver `id`, which then asks for its PIN, or its
 /// password, again, and play through it no longer: what picked it as an
-/// output no longer does (`AudioEngine::unpick`), and a block cast to it
-/// plays here again.
+/// output no longer does (`AudioEngine::unpick`).
 pub fn forget_receiver(id: &str, cx: &mut App) {
     if let Some(pairings) = cx.try_global::<AppPairings>() {
         pairings.0.forget(id);
     }
     AudioEngine::unpick(&format!("{PREFIX}{id}"), cx);
-    for view in all::views(cx) {
-        view.update(cx, |view, cx| {
-            let cast = view.casting();
-            if cast.is_some_and(|device| device.kind == Protocol::AirPlay && device.id == id) {
-                view.cast_to(None, cx);
-            }
-        });
-    }
 }
 
 /// Hold AirPlay receiver `id` while a block is cast to it: outputs playing

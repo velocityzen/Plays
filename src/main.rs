@@ -8,10 +8,10 @@ mod block;
 mod cast;
 mod cli;
 mod files;
+mod folded;
 mod hooks;
 mod hotkeys;
 mod id;
-mod media;
 mod palette;
 mod pip;
 mod player_window;
@@ -25,7 +25,13 @@ mod telemetry;
 #[cfg(test)]
 mod testing;
 mod time;
-mod ui;
+
+#[cfg(test)]
+#[path = "tests/desktop_file.rs"]
+mod desktop_file;
+#[cfg(test)]
+#[path = "tests/gpui_shaders.rs"]
+mod gpui_shaders;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -33,7 +39,7 @@ use std::path::PathBuf;
 use ffmpeg_next as ffmpeg;
 use gpui::Application;
 
-use crate::media::Source;
+use media::Source;
 
 /// What's logged where `RUST_LOG` doesn't say: Plays' info, the AirPlay
 /// crate's, and the stream server's warnings.
@@ -56,8 +62,7 @@ fn main() {
     #[cfg(feature = "smoke")]
     app::smoke::init_logging();
     #[cfg(not(feature = "smoke"))]
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG))
-        .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG)).init();
 
     // One Plays runs: another, started with files, hands them to it and
     // goes, before setting anything up.

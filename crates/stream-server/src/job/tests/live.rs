@@ -103,7 +103,9 @@ fn live_copied_video_with_keyframes_too_far_apart_is_cut_between_them() {
 fn a_live_segment_holds_the_most_bytes_at_most() {
     let most = 2048;
     let media = copied_in("clip-one-key.mp4", 10.0);
-    let mut input = crate::media::open(&media.source, Arc::default()).unwrap();
+    let mut input = crate::media::Opener::default()
+        .open(&media.source, Arc::default())
+        .unwrap();
     let mut fit: Vec<usize> = vec![0];
     let mut bytes = 0;
     for (_, packet) in input.packets() {

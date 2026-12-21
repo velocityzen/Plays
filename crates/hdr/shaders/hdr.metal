@@ -147,27 +147,44 @@ float3 scene_tone_map(float3 rgb, float headroom, constant float *curve) {
   return rgb * (scene_curve(brightest, curve) * headroom / brightest);
 }
 
-// Light relative to SDR white by Dolby Vision's curve for the shot and its
-// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
-// through the curve, then the trims between the screen's black and peak,
-// the others scaled with it; then the colors' saturation (SMPTE ST
-// 2094-10's equation 9). Relative to the screen's SDR white, which Dolby
-// grades at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
-float3 shot_tone_map(float3 rgb, constant float *shot) {
-  float brightest = max(rgb.r, max(rgb.g, rgb.b));
-  if (brightest <= 0.0) {
-    return rgb;
+// A PQ signal through Dolby Vision's curve for the shot, before the
+// screen's black and peak, as the hdr crate's ShotShape: CM v4's where
+// `shot` says (its first float 2), Hermite's cubic between its anchors and
+// lines past them; else ST 2094-10's, signals outside the shot's darkest
+// and brightest taken as them.
+float shot_curve_at(float x, constant float *shot) {
+  if (shot[0] == 2.0) {
+    float x1 = shot[1];
+    float x2 = shot[15];
+    float x3 = shot[2];
+    if (x <= x1) {
+      return shot[3] + (x - x1) * shot[16];
+    }
+    if (x >= x3) {
+      return shot[5] + (x - x3) * shot[18];
+    }
+    bool below = x < x2;
+    float xa = below ? x1 : x2;
+    float run = (below ? x2 : x3) - xa;
+    float ya = below ? shot[3] : shot[4];
+    float yb = below ? shot[4] : shot[5];
+    float sa = below ? shot[16] : shot[17];
+    float sb = below ? shot[17] : shot[18];
+    float t = (x - xa) / run;
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return (2.0 * t3 - 3.0 * t2 + 1.0) * ya + (t3 - 2.0 * t2 + t) * run * sa +
+           (-2.0 * t3 + 3.0 * t2) * yb + (t3 - t2) * run * sb;
   }
   float low = shot[1];
-  float x = clamp(nits_to_pq(brightest * REFERENCE_WHITE_NITS), low, shot[2]);
-  float u = x - low;
-  float black = shot[6];
-  float peak = shot[7];
-  float range = peak - black;
-  float y = clamp((shot[3] + shot[4] * u) / (1.0 + shot[5] * u), black, peak);
-  float trimmed = pow(saturate(shot[8] * (y - black) / range + shot[9]), shot[10]);
-  float nits = pq_to_nits(float3(black + trimmed * range)).x;
-  float3 fitted = rgb * (nits / shot[14] / brightest);
+  float u = clamp(x, low, shot[2]) - low;
+  return (shot[3] + shot[4] * u) / (1.0 + shot[5] * u);
+}
+
+// `fitted`, BT.709 light relative to the screen's SDR white, its colors'
+// saturation changed by a shot's trims, as the hdr crate's `saturated`
+// (SMPTE ST 2094-10's equation 9). `shot` is as ShotFit::params.
+float3 shot_saturated(float3 fitted, constant float *shot) {
   float gain = shot[12];
   if (gain == 0.0) {
     return fitted;
@@ -179,6 +196,74 @@ float3 shot_tone_map(float3 rgb, constant float *shot) {
   float3 ratio = (1.0 + shot[11]) * fitted / luminance;
   float3 saturated = min(fitted * pow(max(ratio, 1e-30), gain), shot[13]);
   return select(fitted, saturated, ratio > 0.0);
+}
+
+// An angle in radians, a whole number of turns added to it, in 0..2π.
+float in_one_turn(float angle) {
+  float turn = 6.2831855;
+  return angle - turn * floor(angle / turn);
+}
+
+// `rgb`, BT.709 light relative to the screen's SDR white, its chroma in
+// ICtCp (BT.2100) scaled and turned by a shot's six-vector trims, each
+// mixed between those for the two of BT.709's primaries and secondaries
+// either side of its hue, as the hdr crate's `six_vectored` and
+// `vector_at`. `shot` is as ShotFit::params.
+float3 shot_six_vectored(float3 rgb, constant float *shot) {
+  bool none = true;
+  for (int i = 20; i < 32; i++) {
+    none = none && shot[i] == 0.0;
+  }
+  if (none) {
+    return rgb;
+  }
+  float white = shot[14];
+  float3 lms = BT709_TO_LMS * (rgb * white);
+  float3 ictcp = LMS_TO_ICTCP * float3(nits_to_pq(lms.x), nits_to_pq(lms.y), nits_to_pq(lms.z));
+  float hue = atan2(ictcp.z, ictcp.y);
+  int from = 0;
+  float past = 7.0;
+  for (int k = 0; k < 6; k++) {
+    float round_from = in_one_turn(hue - SIX_VECTOR_HUES[k]);
+    if (round_from < past) {
+      from = k;
+      past = round_from;
+    }
+  }
+  int next = (from + 1) % 6;
+  float t = min(past / in_one_turn(SIX_VECTOR_HUES[next] - SIX_VECTOR_HUES[from]), 1.0);
+  float2 here = float2(shot[20 + from], shot[26 + from]);
+  float2 there = float2(shot[20 + next], shot[26 + next]);
+  float2 mixed = here + (there - here) * t;
+  float scale = 1.0 + mixed.x;
+  float sine = mixed.y;
+  float cosine = 1.0 - sine * sine / 2.0;
+  float3 turned = float3(ictcp.x, scale * (ictcp.y * cosine - ictcp.z * sine),
+                         scale * (ictcp.y * sine + ictcp.z * cosine));
+  float3 nits = pq_to_nits(saturate(ICTCP_TO_LMS * turned));
+  return min(LMS_TO_BT709 * nits / white, shot[13]);
+}
+
+// Light relative to SDR white by Dolby Vision's curve for the shot and its
+// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
+// through the curve, then the trims between the screen's black and peak,
+// the others scaled with it; then the colors' saturation, then the
+// six-vector trims. Relative to the screen's SDR white, which Dolby grades
+// at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
+float3 shot_tone_map(float3 rgb, constant float *shot) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  float x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+  float black = shot[6];
+  float peak = shot[7];
+  float range = peak - black;
+  float y = clamp(shot_curve_at(x, shot), black, peak);
+  float trimmed = pow(saturate(shot[8] * (y - black) / range + shot[9]), shot[10]);
+  float nits = pq_to_nits(float3(black + trimmed * range)).x;
+  float3 fitted = rgb * (nits / shot[14] / brightest);
+  return shot_six_vectored(shot_saturated(fitted, shot), shot);
 }
 
 // Light relative to SDR white by BT.2390's EETF, as the hdr crate's Bt2390:

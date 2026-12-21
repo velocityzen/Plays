@@ -8,7 +8,7 @@ use crate::player_window::PlayerWindowHandle;
 use crate::player_window::TOOLBAR_SPACE;
 use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, find, fixture};
-use crate::ui::theme::panel;
+use ui::theme::panel;
 
 /// A block playing a clip, its console showing.
 fn console_on(cx: &mut TestAppContext) -> (VisualTestContext, PlayerWindowHandle, Entity<Block>) {

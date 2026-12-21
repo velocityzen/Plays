@@ -12,10 +12,10 @@ use peers::{Event, Load, Paired, Pick, Sender, State, Subtitles};
 
 use super::*;
 use crate::block::Block;
-use crate::media::tests::http;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Save;
 use crate::testing::{self, fixture, wait_until};
+use media::testing::http;
 
 /// What was advertised, in turn: `start <instance> <port>`, `rename
 /// <instance>`, `withdraw`; and what each TXT record said it can do, as
@@ -34,13 +34,14 @@ impl Adverts {
 
     fn advertise(&self) -> Advertise {
         let Self(said, told) = self.clone();
-        Rc::new(move |service, txt| {
+        Rc::new(move |host, service| {
+            let txt = super::pairs(&service.txt);
             let id = txt.iter().find(|(key, _)| *key == "id").map(|(_, id)| *id);
             assert_eq!(service.kind, peers::SERVICE);
-            assert_eq!(Some(service.host.as_str()), id.map(advert::host).as_deref());
+            assert_eq!(Some(host), id.map(advert::host).as_deref());
             said.borrow_mut()
                 .push(format!("start {} {}", service.instance, service.port));
-            told.borrow_mut().push(read(txt));
+            told.borrow_mut().push(read(&txt));
             Ok(Box::new(Recorded(said.clone(), told.clone())))
         })
     }
@@ -256,9 +257,9 @@ fn it_goes_by_a_name_fitted_as_settings_take_one() {
 }
 
 #[test]
-fn its_addresses_go_by_a_label_of_its_own() {
-    assert_eq!(advert::host("0123456789abcdef"), "plays-01234567");
-    assert_eq!(advert::host("abc"), "plays-abc");
+fn its_addresses_go_by_a_name_of_its_own() {
+    assert_eq!(advert::host("0123456789abcdef"), "plays-01234567.local.");
+    assert_eq!(advert::host("abc"), "plays-abc.local.");
 }
 
 fn screen(id: u32, across: f32, down: f32) -> screens::Screen {
@@ -376,11 +377,11 @@ fn it_says_its_screen_in_the_pixels_its_display_says(cx: &mut TestAppContext) {
 
 /// Opens the default output as six channels, and any other as two.
 fn open_any(
-    _: &mut crate::media::AudioOutput,
+    _: &mut media::AudioOutput,
     id: Option<&str>,
-    _: Box<dyn Fn(crate::media::output::DeviceEvent) + Send>,
-) -> Result<crate::media::output::Playing, crate::media::output::OpenError> {
-    Ok(crate::media::output::Playing {
+    _: Box<dyn Fn(media::output::DeviceEvent) + Send>,
+) -> Result<media::output::Playing, media::output::OpenError> {
+    Ok(media::output::Playing {
         id: id.map(str::to_owned),
         name: id.unwrap_or("Speakers").into(),
         rate: 48_000,
@@ -742,8 +743,8 @@ fn another_load_plays_in_place_in_the_same_block(cx: &mut TestAppContext) {
 }
 
 /// The source a URL loaded plays.
-pub(super) fn source_of(url: &str) -> crate::media::Source {
-    crate::media::Source::parse_url(url).expect("a URL")
+pub(super) fn source_of(url: &str) -> media::Source {
+    media::Source::parse_url(url).expect("a URL")
 }
 
 #[gpui::test]
@@ -820,9 +821,9 @@ pub(super) fn ask<T: Send + 'static>(
 
 #[gpui::test]
 fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
-    use crate::media::framing::{ASPECT_RATIOS, CROPS};
-    use crate::media::tracks::TrackKind;
     use crate::settings::Deblocking;
+    use media::framing::{ASPECT_RATIOS, CROPS};
+    use media::tracks::TrackKind;
 
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
@@ -841,7 +842,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         (subtitle, Some(audio), other)
     });
 
-    let curve = crate::media::hdr::ToneCurve::ALL[1];
+    let curve = media::hdr::ToneCurve::ALL[1];
     let changes = peers::Changes {
         audio_delay: 0.25,
         subtitle_delay: -0.5,
@@ -868,15 +869,12 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
     ask(&mut cx, &sender, move |s| s.set_subtitles(Some(shown))).unwrap();
     block.read_with(&cx, |block, _| {
         let adjustments = block.adjustments();
-        assert_eq!(
-            adjustments.orientation,
-            crate::media::Orientation::new(1, true)
-        );
+        assert_eq!(adjustments.orientation, media::Orientation::new(1, true));
         assert_eq!(adjustments.aspect, Some(ASPECT_RATIOS[3]));
         assert_eq!(adjustments.crop, None);
         assert_eq!(block.player().audio_delay(), 0.25);
         assert_eq!(block.player().subtitle_delay(), -0.5);
-        assert_eq!(block.tone(), crate::media::picture::Tone::Curve(curve));
+        assert_eq!(block.tone(), media::picture::Tone::Curve(curve));
         assert!(block.deinterlaces());
         assert_eq!(block.deblocking(), Deblocking::Strong);
         let info = block.player().info().unwrap();
@@ -899,7 +897,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
     ask(&mut cx, &sender, |s| s.set_subtitles(None)).unwrap();
     block.read_with(&cx, |block, _| {
         assert_eq!(block.adjustments().crop, Some(CROPS[0]));
-        assert_eq!(block.tone(), crate::media::picture::Tone::Auto);
+        assert_eq!(block.tone(), media::picture::Tone::Auto);
         assert_eq!(block.deblocking(), Deblocking::Strong, "left as it was");
         let info = block.player().info().unwrap();
         assert_eq!(info.audio_track, audio);
@@ -924,7 +922,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_subtitle_file_beside_the_stream_is_fetched_and_shown(cx: &mut TestAppContext) {
-    use crate::media::tracks::TrackKind;
+    use media::tracks::TrackKind;
 
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
@@ -964,7 +962,7 @@ fn a_stream_at_another_scheme_plays_here_from_its_own_url(cx: &mut TestAppContex
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
     let sender = std::sync::Arc::new(sender);
-    let at = crate::media::tests::tcp::serve(fixture("clip-chapters.mkv"));
+    let at = media::testing::tcp::serve(fixture("clip-chapters.mkv"));
     let url = format!("TCP://{at}");
     let load = Load {
         url: url.clone(),
@@ -973,7 +971,7 @@ fn a_stream_at_another_scheme_plays_here_from_its_own_url(cx: &mut TestAppContex
     ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
     let (_, block) = received(&mut cx);
     let source = block.read_with(&cx, |block, _| block.player().source().clone());
-    assert_eq!(source, crate::media::Source::Url(format!("tcp://{at}")));
+    assert_eq!(source, media::Source::Url(format!("tcp://{at}")));
 }
 
 #[gpui::test]

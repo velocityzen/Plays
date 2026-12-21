@@ -128,6 +128,55 @@ fn closed_at_once(mut open: TcpStream) -> bool {
     )
 }
 
+/// A server given an opener opens each cast's source with it, FFmpeg
+/// never: to plan the cast, and again as a job makes its segments.
+#[test]
+fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
+    let (opener, opened) = crate::tests::noting(None);
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(opener);
+    let clip = crate::tests::fixture("clip.mp4");
+    let profile = crate::tests::hls(Segments::Fmp4);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let cast = server
+        .add(CastRequest::new(Source::File(clip.clone()), profile), here)
+        .unwrap();
+    let clip = clip.display().to_string();
+    assert_eq!(*lock(&opened), [(clip.clone(), false)], "to plan it");
+    let (video, _) = crate::tests::fetch(&cast.url(), Segments::Fmp4, 0);
+    assert!(!video.times.is_empty());
+    let opened = lock(&opened).clone();
+    assert!(opened.len() > 1, "as its segment is made: {opened:?}");
+    assert!(
+        opened.iter().all(|read| *read == (clip.clone(), false)),
+        "{opened:?}"
+    );
+    server.remove(&cast);
+}
+
+/// What an opener says of a source it can't open is what the cast says,
+/// and a cast called off has it told to stop at once.
+#[test]
+fn a_source_its_opener_cannot_open_is_not_cast() {
+    let (opener, opened) = crate::tests::noting(Some("refused"));
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(opener);
+    let clip = crate::tests::fixture("clip.mp4");
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let request = || CastRequest::new(Source::File(clip.clone()), Profile::default());
+    let refused = server.add(request(), here).map(|cast| cast.url());
+    let said = format!("can't open {}: refused", clip.display());
+    assert!(
+        matches!(&refused, Err(Error::Source(why)) if *why == said),
+        "{refused:?}"
+    );
+    assert_eq!(port_of(&server), None, "nothing to serve");
+
+    let called_off = Arc::new(AtomicBool::new(true));
+    let refused = server.add_unless(request(), here, &called_off);
+    assert!(refused.is_err());
+    let told: Vec<bool> = lock(&opened).iter().map(|(_, stop)| *stop).collect();
+    assert_eq!(told, [false, true]);
+}
+
 /// The server listens from the first cast with a URL of it, on one port,
 /// until the last is gone, and again for the next.
 #[test]
@@ -346,10 +395,9 @@ fn listens_where_each_device_reaches_it_alone() {
     assert_eq!(server.listening(), []);
 }
 
-/// Cast to a device on a network, the server listens at this computer's
-/// address there alone, not at its own (loopback), nor any other.
-#[test]
-fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
+/// This computer's address on a network the tests can listen on, if it
+/// has one; skipped, saying why, if not.
+fn network_address() -> Option<IpAddr> {
     let Some(address) = if_addrs::get_if_addrs()
         .unwrap()
         .into_iter()
@@ -357,7 +405,7 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
         .map(|interface| interface.ip())
     else {
         skipped::skip(skipped::Need::Network, "no address but this computer's own");
-        return;
+        return None;
     };
     // Where this computer doesn't let the tests on the local network, as
     // macOS may not, there's no listening there.
@@ -366,8 +414,13 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
             skipped::Need::Network,
             &format!("can't listen at {address}: {err}"),
         );
-        return;
+        return None;
     }
+    Some(address)
+}
+
+/// A server, and its cast of the clip to a device at `address`.
+fn cast_to(address: IpAddr) -> (Server, Cast) {
     let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
     let cast = server
         .add(
@@ -375,6 +428,14 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
             SocketAddr::new(address, 0),
         )
         .unwrap();
+    (server, cast)
+}
+
+/// That `server` listens for `cast`, to a device at `address`, there
+/// alone: its one listener is bound to `address`, as the system says. So
+/// it takes connections to that address alone, none to this computer's
+/// own (loopback), where something else may listen at the same port.
+fn listened_at_alone(server: &Server, cast: &Cast, address: IpAddr) {
     let listening = server.listening();
     let [at] = listening[..] else {
         panic!("{listening:?}");
@@ -382,13 +443,33 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
     assert_eq!(at.ip(), address);
     assert!(cast.url().contains(&format!("/{at}/")), "{cast:?}");
     assert!(TcpStream::connect(at).is_ok());
-    for elsewhere in [
-        IpAddr::from(Ipv4Addr::LOCALHOST),
-        Ipv6Addr::LOCALHOST.into(),
-    ] {
-        let elsewhere = SocketAddr::new(elsewhere, at.port());
-        assert!(TcpStream::connect(elsewhere).is_err(), "{elsewhere}");
-    }
+}
+
+/// Cast to a device on a network, the server listens at this computer's
+/// address there alone, not at its own (loopback), nor any other.
+#[test]
+fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
+    let Some(address) = network_address() else {
+        return;
+    };
+    let (server, cast) = cast_to(address);
+    listened_at_alone(&server, &cast, address);
+    server.remove(&cast);
+}
+
+/// Something else listening at this computer's own address (loopback), at
+/// the port the server took on a network, as another program may, isn't
+/// taken for the server.
+#[test]
+fn another_listening_at_loopback_at_the_port_taken_on_a_network_isnt_the_server() {
+    let Some(address) = network_address() else {
+        return;
+    };
+    let (server, cast) = cast_to(address);
+    let port = port_of(&server).unwrap();
+    let _other = TcpListener::bind(local(port));
+    assert!(listened_at(port), "nothing at {}", local(port));
+    listened_at_alone(&server, &cast, address);
     server.remove(&cast);
 }
 
@@ -549,7 +630,7 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
         assert!(asked.starts_with("GET /recording.ts "), "{asked}");
         assert!(!adding.is_finished(), "waits on the host");
         cancel.store(true, Ordering::Relaxed);
-        media::told::until(&cancel);
+        crate::media::told::until(&cancel);
         assert!(adding.join().unwrap().is_err());
     });
     assert!(server.casts().is_empty());
@@ -566,6 +647,7 @@ fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
     let media = &state.media;
     Arc::new(Media {
         source: media.source.clone(),
+        opener: Default::default(),
         info: media.info.clone(),
         plan: media.plan.clone(),
         kind,
@@ -861,6 +943,7 @@ fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
     });
     let media = Arc::new(Media {
         source: state.media.source.clone(),
+        opener: Default::default(),
         info: state.media.info.clone(),
         plan: state.media.plan.clone(),
         kind: state.media.kind,
@@ -1083,6 +1166,7 @@ fn versions_of(
     let media = in_segments(&cast.state, kind);
     let media = Arc::new(Media {
         source: media.source.clone(),
+        opener: Default::default(),
         info: media.info.clone(),
         plan: Plan {
             delivery: Delivery::Hls(kind),

@@ -16,10 +16,10 @@ use crate::player_window::screen_speakers;
 use crate::screens;
 use crate::settings::fields::setting;
 use crate::settings::{AudioDevice, ScreenSpeakers, Settings, fields};
-use crate::ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::menu;
-use crate::ui::theme::settings::{
+use ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
+use ui::theme::Theme;
+use ui::theme::menu;
+use ui::theme::settings::{
     AUDIO_COLOR, DEVICE_BUTTON_WIDTH, DEVICE_MENU_WIDTH, MENU_TOP, OUTPUT_MAX_WIDTH,
 };
 

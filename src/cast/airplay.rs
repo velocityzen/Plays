@@ -29,6 +29,7 @@ use super::target::{
     Asks, Device, Error, Load, Pairing, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 use crate::hooks::Unhooked;
+use crate::time::Seconds;
 
 /// How long a receiver has to start playing what it was given: one that
 /// can't get it says nothing of why, and shows a spinner till stopped.
@@ -503,7 +504,7 @@ impl Session for AirPlaySession {
         self.core.tell(|session| session.pause())
     }
 
-    fn seek(&mut self, time: f64) -> Result<(), Error> {
+    fn seek(&mut self, Seconds(time): Seconds) -> Result<(), Error> {
         if let Playback::Finished { start_over } = &mut self.playback {
             *start_over = Some(time);
             return Ok(());
@@ -562,9 +563,9 @@ impl Session for AirPlaySession {
             .unwrap_or((state(self.info.state), self.info.position));
         Ok(Status {
             state,
-            position,
+            position: Seconds(position),
             at: None,
-            duration: self.info.duration,
+            duration: self.info.duration.map(Seconds),
         })
     }
 }

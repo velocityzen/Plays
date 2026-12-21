@@ -29,6 +29,7 @@ use super::target::{
     Device, Error, Load, Pairing, Played, PlayedSubtitles, Protocol, Session, Shows, State, Status,
     Subtitles, Target,
 };
+use crate::time::Seconds;
 
 /// The version of Plays this is, as others are told.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -391,8 +392,8 @@ impl Session for PlaysSession {
         self.core.tell(|sender| sender.pause())
     }
 
-    fn seek(&mut self, time: f64) -> Result<(), Error> {
-        self.core.tell(|sender| sender.seek(time))
+    fn seek(&mut self, time: Seconds) -> Result<(), Error> {
+        self.core.tell(|sender| sender.seek(time.0))
     }
 
     fn set_volume(&mut self, volume: f32, muted: bool) -> Result<(), Error> {
@@ -452,9 +453,9 @@ impl Session for PlaysSession {
                 peers::State::Paused => State::Paused,
                 peers::State::Ended => State::Ended,
             },
-            position: status.position,
+            position: Seconds(status.position),
             at: None,
-            duration: status.duration,
+            duration: status.duration.map(Seconds),
         })
     }
 }

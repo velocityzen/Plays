@@ -10,12 +10,13 @@ use gpui::{TestAppContext, VisualTestContext};
 
 use super::casting::{block, get, wait};
 use super::open;
-use crate::block::CAST_POLL;
+use crate::block::{Block, CAST_POLL};
 use crate::cast::dlna::DlnaTarget;
 use crate::cast::{Casting, Shows};
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, press, shows};
+use crate::time::Seconds;
+use media::tracks::TrackKind;
 
 /// The app with a DLNA target that has found `renderer`, and `file` open
 /// in its window, playing or paused.
@@ -95,7 +96,7 @@ fn picking_a_tv_casts_the_front_block_there_from_where_it_is_with_subtitles(
     let view = block(window, &cx);
     view.update(&mut cx, |view, cx| {
         view.select_track(TrackKind::Subtitle, Some(2), cx);
-        view.seek(1.0);
+        view.seek(Seconds(1.0));
     });
 
     cast(&mut cx, &tv);
@@ -281,15 +282,18 @@ fn a_videos_sound_goes_to_a_speaker_as_a_stream_asked_where_it_is_often(cx: &mut
     assert!(every < Duration::from_millis(300), "asked every {every:?}");
 
     // Seen moving, it plays on from when it was first heard where it is,
-    // as a renderer moves its position on only now and then.
+    // as a renderer moves its position on only now and then. It's asked
+    // where it is each time and what it's doing only every few times, so
+    // it's heard where it is first, then playing there, and then it moves.
     let view = block(window, &cx);
-    {
-        let mut state = speaker.state();
-        state.transport = "PLAYING".into();
-        state.position = 0.5;
-    }
+    let at_half = |view: &Block| (view.position() - 0.5).abs() < 1e-9;
+    speaker.state().position = 0.5;
     wait(&mut cx, "the bar to be where it is", |cx| {
-        view.read_with(cx, |view, _| (view.position() - 0.5).abs() < 1e-9)
+        view.read_with(cx, |view, _| at_half(view))
+    });
+    speaker.state().transport = "PLAYING".into();
+    wait(&mut cx, "it to be heard playing there", |cx| {
+        view.read_with(cx, |view, _| view.is_playing() && at_half(view))
     });
     speaker.state().position = 0.6;
     wait(&mut cx, "the picture to play with it", |cx| {
@@ -313,7 +317,7 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
     let speaker = FakeRenderer::start(Kind::Speaker);
     let (window, mut cx) = start(cx, &speaker, "clip.mp4", false);
     let view = block(window, &cx);
-    view.update(&mut cx, |view, _| view.seek(1.0));
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.0)));
     cast(&mut cx, &speaker);
     let (uri, metadata) = {
         let state = speaker.state();
@@ -366,7 +370,7 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
             assert!(speaker.wait_for(again));
             speaker.state().answers_held = false;
         });
-        view.update(&mut cx, |view, _| view.seek(0.5));
+        view.update(&mut cx, |view, _| view.seek(Seconds(0.5)));
         wait(&mut cx, "it to play it from there", |cx| {
             seen.push(view.read_with(cx, |view, _| view.position()));
             asked(&speaker, "Play") == 2
@@ -524,7 +528,7 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
     let view = block(window, &cx);
     // Between seconds, as a block that plays is: the TV goes to the whole
     // second, as its seek says.
-    view.update(&mut cx, |view, _| view.seek(1.4));
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.4)));
 
     cast(&mut cx, &tv);
     wait(&mut cx, "the TV to play", |_| asked(&tv, "Play") > 0);

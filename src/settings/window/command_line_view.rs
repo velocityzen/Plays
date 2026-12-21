@@ -12,9 +12,9 @@ use crate::api::socket::NotListening;
 use crate::api::{self, Invocation};
 use crate::settings::Settings;
 use crate::settings::fields::setting;
-use crate::ui::components::{Button, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::COMMAND_LINE_COLOR;
+use ui::components::{Button, Switch};
+use ui::theme::Theme;
+use ui::theme::settings::COMMAND_LINE_COLOR;
 
 pub(super) struct CommandLinePane;
 

@@ -6,13 +6,7 @@ use std::{
     sync::Arc,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
-use std::{
-    ffi::OsString,
-    fs::File,
-    io::Read as _,
-    os::fd::{AsFd, AsRawFd},
-    time::Duration,
-};
+use std::{ffi::OsString, fs::File, os::fd::AsFd, time::Duration};
 
 use anyhow::{Context as _, anyhow};
 use async_task::Runnable;
@@ -712,11 +706,11 @@ pub(super) fn get_xkb_compose_state(cx: &xkb::Context) -> Option<xkb::compose::S
     state
 }
 
-/// Plays: how long a read from another program, of the clipboard or of
-/// files dropped, waits for more. One that never sends, nor closes its end,
-/// hung the app.
+// Plays: see `read_fd_waiting`.
 #[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) const READ_FD_WAIT: Duration = Duration::from_secs(2);
+mod fd_read;
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) use fd_read::{FdRead, READ_FD_WAIT, read_fd_waiting, read_ready};
 
 /// Plays: what's sent down `fd` till the other end closes it, or a
 /// `TimedOut` error once nothing has come for `READ_FD_WAIT`. It reads
@@ -725,73 +719,6 @@ pub(super) const READ_FD_WAIT: Duration = Duration::from_secs(2);
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn read_fd(fd: filedescriptor::FileDescriptor) -> Result<Vec<u8>> {
     read_fd_waiting(fd, READ_FD_WAIT)?.sent()
-}
-
-/// Plays: what a read of a pipe from another program got.
-#[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) enum FdRead {
-    /// All that was sent: the other end closed the pipe.
-    Done(Vec<u8>),
-    /// What came before nothing more did for the wait, and the pipe, made
-    /// non-blocking, to read the rest from.
-    Waiting(filedescriptor::FileDescriptor, Vec<u8>),
-}
-
-#[cfg(any(feature = "wayland", feature = "x11"))]
-impl FdRead {
-    /// All that was sent, or a `TimedOut` error if the read gave up.
-    pub(super) fn sent(self) -> Result<Vec<u8>> {
-        match self {
-            FdRead::Done(read) => Ok(read),
-            FdRead::Waiting(..) => Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
-        }
-    }
-}
-
-/// Plays: what's sent down `fd`, waiting `wait` at most for each part.
-#[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) fn read_fd_waiting(
-    mut fd: filedescriptor::FileDescriptor,
-    wait: Duration,
-) -> Result<FdRead> {
-    fd.set_non_blocking(true)?;
-    let mut buffer = Vec::new();
-    while !read_ready(&mut fd, &mut buffer)? {
-        let mut ready = [filedescriptor::pollfd {
-            fd: fd.as_raw_fd(),
-            events: filedescriptor::POLLIN,
-            revents: 0,
-        }];
-        match filedescriptor::poll(&mut ready, Some(wait)) {
-            Ok(0) => return Ok(FdRead::Waiting(fd, buffer)),
-            Ok(_) => {}
-            Err(filedescriptor::Error::Poll(err))
-                if err.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(err) => return Err(err.into()),
-        }
-    }
-    Ok(FdRead::Done(buffer))
-}
-
-/// Plays: adds what non-blocking `fd` has now to `buffer`, and says
-/// whether the other end has closed it.
-#[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) fn read_ready(
-    fd: &mut filedescriptor::FileDescriptor,
-    buffer: &mut Vec<u8>,
-) -> std::io::Result<bool> {
-    use std::io::ErrorKind;
-
-    let mut part = [0; 8192];
-    loop {
-        match fd.read(&mut part) {
-            Ok(0) => return Ok(true),
-            Ok(read) => buffer.extend_from_slice(&part[..read]),
-            Err(err) if err.kind() == ErrorKind::Interrupted => {}
-            Err(err) if err.kind() == ErrorKind::WouldBlock => return Ok(false),
-            Err(err) => return Err(err),
-        }
-    }
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -1208,92 +1135,5 @@ mod tests {
         }
         // The letters, the digits and the eleven symbols' keys, each twice.
         assert_eq!(named, 2 * (26 + 10 + 11));
-    }
-
-    // Plays
-    #[cfg(any(feature = "wayland", feature = "x11"))]
-    #[test]
-    fn read_fd_reads_till_the_other_end_closes_waiting_as_long_as_more_comes() {
-        use std::io::Write as _;
-
-        let pipe = filedescriptor::Pipe::new().unwrap();
-        let mut write = pipe.write;
-        let writer = std::thread::spawn(move || {
-            for part in [b"one ", b"two ", b"six "] {
-                std::thread::sleep(Duration::from_millis(60));
-                write.write_all(part).unwrap();
-            }
-        });
-        // Each part comes within the wait, all of them only after it.
-        let read = read_fd_waiting(pipe.read, Duration::from_millis(150))
-            .unwrap()
-            .sent()
-            .unwrap();
-        writer.join().unwrap();
-        assert_eq!(read, b"one two six ");
-    }
-
-    // Plays
-    #[cfg(any(feature = "wayland", feature = "x11"))]
-    #[test]
-    fn read_fd_reads_what_was_sent_before_the_other_end_closed() {
-        use std::io::Write as _;
-
-        let mut pipe = filedescriptor::Pipe::new().unwrap();
-        pipe.write.write_all(b"clipboard").unwrap();
-        drop(pipe.write);
-        assert_eq!(read_fd(pipe.read).unwrap(), b"clipboard");
-    }
-
-    // Plays
-    #[cfg(any(feature = "wayland", feature = "x11"))]
-    #[test]
-    fn read_fd_gives_up_on_an_end_that_sends_nothing() {
-        let pipe = filedescriptor::Pipe::new().unwrap();
-        let start = std::time::Instant::now();
-        let read = read_fd_waiting(pipe.read, Duration::from_millis(100)).unwrap();
-        let waited = start.elapsed();
-        drop(pipe.write);
-        assert!(matches!(&read, FdRead::Waiting(_, read) if read.is_empty()));
-        let err = read
-            .sent()
-            .unwrap_err()
-            .downcast::<std::io::Error>()
-            .unwrap();
-        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
-        assert!(waited >= Duration::from_millis(100), "{waited:?}");
-        assert!(waited < Duration::from_secs(2), "{waited:?}");
-    }
-
-    // Plays
-    #[cfg(any(feature = "wayland", feature = "x11"))]
-    #[test]
-    fn a_read_that_gave_up_reads_on_from_its_pipe() {
-        use std::io::Write as _;
-
-        let mut pipe = filedescriptor::Pipe::new().unwrap();
-        pipe.write.write_all(b"early ").unwrap();
-        let FdRead::Waiting(mut fd, mut read) =
-            read_fd_waiting(pipe.read, Duration::from_millis(20)).unwrap()
-        else {
-            panic!("read to the end of a pipe still open");
-        };
-        assert_eq!(read, b"early ");
-        assert!(!read_ready(&mut fd, &mut read).unwrap());
-        pipe.write.write_all(b"late").unwrap();
-        drop(pipe.write);
-        assert!(read_ready(&mut fd, &mut read).unwrap());
-        assert_eq!(read, b"early late");
-    }
-
-    // Plays
-    #[cfg(any(feature = "wayland", feature = "x11"))]
-    #[test]
-    fn read_ready_passes_on_an_error_other_than_one_to_wait_out() {
-        let pipe = filedescriptor::Pipe::new().unwrap();
-        let mut write = pipe.write;
-        let mut read = Vec::new();
-        // Reading the end that only writes.
-        assert!(read_ready(&mut write, &mut read).is_err());
     }
 }

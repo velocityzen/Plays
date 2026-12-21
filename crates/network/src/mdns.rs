@@ -5,7 +5,7 @@
 //! counts. Anyone on the network can claim any id, so records of an id at
 //! addresses the first heard of doesn't have make a device of their own,
 //! till the first's are gone. What a protocol makes of the records is its
-//! `Protocol`.
+//! `Protocol`. And announcing services, as a device does (`Announced`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -14,7 +14,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo, instance_name_unescaped};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo, instance_name_unescaped};
 
 use crate::events::{Events, Receiver, events};
 use crate::{Found, claimed, lock};
@@ -99,6 +99,9 @@ pub struct Directory<P: Protocol> {
     devices: BTreeMap<String, P::Device>,
     /// What each id's devices are kept as.
     claims: HashMap<String, Vec<String>>,
+    /// Whether records at loopback are kept, as on this computer's
+    /// loopback alone, where nothing else is.
+    keeps_loopback: bool,
 }
 
 impl<P: Protocol> Default for Directory<P> {
@@ -108,6 +111,7 @@ impl<P: Protocol> Default for Directory<P> {
             records: vec![HashMap::new(); P::SERVICES.len()],
             devices: BTreeMap::new(),
             claims: HashMap::new(),
+            keeps_loopback: false,
         }
     }
 }
@@ -121,18 +125,19 @@ struct Claim<'a> {
 
 impl<P: Protocol> Directory<P> {
     /// A record of the `service`th type resolved, new or again. Its
-    /// loopback addresses are left out: what's cast to one would go to
-    /// whatever listens there on this computer. A record with no others
-    /// is taken as gone.
+    /// loopback addresses are left out, but on this computer's loopback
+    /// alone: what's cast to one would go to whatever listens there on this
+    /// computer. A record with no others is taken as gone.
     pub fn resolved(
         &mut self,
         service: usize,
         fullname: String,
         mut record: Record,
     ) -> Vec<Found<P::Device>> {
+        let keeps_loopback = self.keeps_loopback;
         record
             .addresses
-            .retain(|ip| !ip.is_loopback() && !ip.is_unspecified());
+            .retain(|ip| (keeps_loopback || !ip.is_loopback()) && !ip.is_unspecified());
         if record.addresses.is_empty() {
             return self.removed(service, &fullname);
         }
@@ -361,16 +366,35 @@ impl<P: Protocol> Browser<P> {
     /// Start looking; what's found comes over the channel too, as long as
     /// it's read.
     pub fn start() -> Result<Started<P>, Error> {
-        let daemon = ServiceDaemon::new().map_err(Error::Mdns)?;
+        Self::start_with(mdns_sd::MDNS_PORT, false)
+    }
+
+    /// As `start`, with mDNS on `port`, and on this computer's loopback
+    /// alone, where what's found there is kept: a test's, which only those
+    /// on it hear, and which no firewall holds back.
+    pub fn start_on(port: u16) -> Result<Started<P>, Error> {
+        Self::start_with(port, true)
+    }
+
+    /// As `start`, with mDNS on `port`, and on loopback alone if `here`.
+    fn start_with(port: u16, here: bool) -> Result<Started<P>, Error> {
+        let daemon = ServiceDaemon::new_with_port(port).map_err(Error::Mdns)?;
         // Past the most waiting, news is let go of, as `devices` says how
         // they are.
         let (sender, receiver) = events();
+        let directory = Directory {
+            keeps_loopback: here,
+            ..Directory::default()
+        };
         // Dropped partway, it stops what it started.
         let mut browser = Self {
             daemon,
-            directory: Arc::default(),
+            directory: Arc::new(Mutex::new(directory)),
             threads: Vec::new(),
         };
+        if here {
+            on_loopback_alone(&browser.daemon)?;
+        }
         for (service, kind) in P::SERVICES.iter().enumerate() {
             let events = browser.daemon.browse(kind).map_err(Error::Mdns)?;
             let directory = Arc::clone(&browser.directory);
@@ -406,43 +430,113 @@ impl<P: Protocol> Drop for Browser<P> {
     }
 }
 
+/// Have `daemon` go on this computer's IPv4 loopback alone.
+fn on_loopback_alone(daemon: &ServiceDaemon) -> Result<(), Error> {
+    daemon
+        .disable_interface(IfKind::All)
+        .and_then(|()| daemon.enable_interface(IfKind::LoopbackV4))
+        .map_err(Error::Mdns)
+}
+
+/// A service a device announces: its type, as `_airplay._tcp.local.`, the
+/// name of this instance of it, the port it takes it at, and its TXT
+/// record.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Service {
+    pub kind: String,
+    pub instance: String,
+    pub port: u16,
+    pub txt: Vec<(String, String)>,
+}
+
+/// Services announced over mDNS till dropped, then said to be gone, at
+/// every IPv4 address of this computer's networks, as they change: where
+/// the devices here listen.
+pub struct Announced {
+    daemon: ServiceDaemon,
+}
+
+impl Announced {
+    /// Announce `services` of a device whose addresses go by `host`, as
+    /// `playcast-021122.local.`: a name of its own, as this computer's is
+    /// its own responder's.
+    pub fn start(host: &str, services: &[Service]) -> Result<Self, Error> {
+        Self::start_with(mdns_sd::MDNS_PORT, false, host, services)
+    }
+
+    /// As `start`, with mDNS on `port`, and on this computer's loopback
+    /// alone, at its loopback address: a test's, which only those on it
+    /// hear, and which no firewall holds back.
+    pub fn start_on(port: u16, host: &str, services: &[Service]) -> Result<Self, Error> {
+        Self::start_with(port, true, host, services)
+    }
+
+    /// As `start`, with mDNS on `port`, and on loopback alone if `here`.
+    fn start_with(port: u16, here: bool, host: &str, services: &[Service]) -> Result<Self, Error> {
+        let daemon = ServiceDaemon::new_with_port(port).map_err(Error::Mdns)?;
+        // Dropped partway, it says what it announced is gone, and stops.
+        let announced = Self { daemon };
+        announced
+            .daemon
+            .disable_interface(IfKind::IPv6)
+            .map_err(Error::Mdns)?;
+        if here {
+            on_loopback_alone(&announced.daemon)?;
+        }
+        for service in services {
+            let info = ServiceInfo::new(
+                &service.kind,
+                &service.instance,
+                host,
+                "",
+                service.port,
+                service.txt.as_slice(),
+            )
+            .map_err(Error::Mdns)?
+            .enable_addr_auto();
+            announced.daemon.register(info).map_err(Error::Mdns)?;
+        }
+        Ok(announced)
+    }
+}
+
+impl Drop for Announced {
+    fn drop(&mut self) {
+        // Stopping, it says each is gone, as devices hearing it then forget
+        // it.
+        if let Ok(stopped) = self.daemon.shutdown() {
+            let _ = stopped.recv();
+        }
+    }
+}
+
 /// The longest TXT entry, `key=value`: its length goes in a byte.
 const MOST_IN_A_TXT_ENTRY: usize = 255;
-
-/// A service of this computer's, as an `Advert` has it.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Service {
-    /// Its type, as `_plays._tcp.local.`.
-    pub kind: String,
-    /// The name it's shown by.
-    pub instance: String,
-    /// The label its addresses go by, as `plays-3f2a`, under `.local.`:
-    /// its own, as an advert withdrawn withdraws its host's addresses.
-    pub host: String,
-    pub port: u16,
-}
 
 /// A service of this computer's, advertised over mDNS with its TXT record
 /// at each of its addresses on the network, so those browsing find it:
 /// till it's let go of, which withdraws it.
 pub struct Advert {
     daemon: ServiceDaemon,
+    /// The name its addresses go by, as `plays-3f2a.local.`: its own, as
+    /// an advert withdrawn withdraws its host's addresses.
+    host: String,
     service: Service,
-    txt: Vec<(String, String)>,
     /// What it's advertised as, to withdraw.
     fullname: String,
 }
 
 impl Advert {
-    /// Advertise `service`, with `txt`.
-    pub fn start(service: Service, txt: &[(&str, &str)]) -> Result<Self, AdvertError> {
-        let txt = checked(txt)?;
+    /// Advertise `service`, its addresses going by `host`. A TXT record
+    /// it can't carry is refused.
+    pub fn start(host: &str, service: Service) -> Result<Self, AdvertError> {
+        checked(&service.txt)?;
         let daemon = ServiceDaemon::new().map_err(AdvertError::Mdns)?;
-        let fullname = register(&daemon, &service, &txt, Probe::First)?;
+        let fullname = register(&daemon, host, &service, Probe::First)?;
         Ok(Self {
             daemon,
+            host: host.to_owned(),
             service,
-            txt,
             fullname,
         })
     }
@@ -455,9 +549,13 @@ impl Advert {
     /// it can't carry is refused, and the one before stays.
     pub fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
         let txt = checked(txt)?;
-        if txt != self.txt {
-            register(&self.daemon, &self.service, &txt, Probe::Held)?;
-            self.txt = txt;
+        if txt != self.service.txt {
+            let service = Service {
+                txt,
+                ..self.service.clone()
+            };
+            register(&self.daemon, &self.host, &service, Probe::Held)?;
+            self.service = service;
         }
         Ok(())
     }
@@ -472,7 +570,7 @@ impl Advert {
             instance: instance.to_owned(),
             ..self.service.clone()
         };
-        let fullname = register(&self.daemon, &service, &self.txt, Probe::First)?;
+        let fullname = register(&self.daemon, &self.host, &service, Probe::First)?;
         withdraw(&self.daemon, &self.fullname);
         self.service = service;
         self.fullname = fullname;
@@ -492,9 +590,12 @@ impl Drop for Advert {
 
 /// `txt`, if mDNS carries it as it is: not cut short, nor one of two
 /// entries of a key left out.
-fn checked(txt: &[(&str, &str)]) -> Result<Vec<(String, String)>, AdvertError> {
+fn checked<K: AsRef<str>, V: AsRef<str>>(
+    txt: &[(K, V)],
+) -> Result<Vec<(String, String)>, AdvertError> {
     let mut keys = Vec::new();
     for (key, value) in txt {
+        let (key, value) = (key.as_ref(), value.as_ref());
         if key.is_empty()
             || !key
                 .bytes()
@@ -522,7 +623,7 @@ fn checked(txt: &[(&str, &str)]) -> Result<Vec<(String, String)>, AdvertError> {
     }
     Ok(txt
         .iter()
-        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .map(|(key, value)| (key.as_ref().to_owned(), value.as_ref().to_owned()))
         .collect())
 }
 
@@ -538,34 +639,30 @@ enum Probe {
     Held,
 }
 
-/// Advertise `service` on `daemon`, or again with another TXT record: what
-/// it's advertised as.
+/// Advertise `service` on `daemon`, its addresses going by `host`, or
+/// again with another TXT record: what it's advertised as.
 fn register(
     daemon: &ServiceDaemon,
+    host: &str,
     service: &Service,
-    txt: &[(String, String)],
     probe: Probe,
 ) -> Result<String, AdvertError> {
-    let info = service_info(service, txt, probe)?;
+    let info = service_info(host, service, probe)?;
     let fullname = info.get_fullname().to_owned();
     daemon.register(info).map_err(AdvertError::Mdns)?;
     Ok(fullname)
 }
 
 /// What mDNS advertises `service` as, at each of this computer's
-/// addresses, with `txt`.
-fn service_info(
-    service: &Service,
-    txt: &[(String, String)],
-    probe: Probe,
-) -> Result<ServiceInfo, AdvertError> {
+/// addresses, which go by `host`.
+fn service_info(host: &str, service: &Service, probe: Probe) -> Result<ServiceInfo, AdvertError> {
     let mut info = ServiceInfo::new(
         &service.kind,
         &service.instance,
-        &format!("{}.local.", service.host),
+        host,
         "",
         service.port,
-        txt,
+        service.txt.as_slice(),
     )
     .map_err(AdvertError::Mdns)?
     .enable_addr_auto();

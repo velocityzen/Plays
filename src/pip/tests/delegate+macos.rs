@@ -5,6 +5,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver};
 use objc2::runtime::ProtocolObject;
 use objc2_av_foundation::AVSampleBufferDisplayLayer;
 use objc2_av_kit::AVPictureInPictureControllerContentSource;
+use objc2_core_media::{kCMTimeIndefinite, kCMTimeInvalid};
 use objc2_foundation::ns_string;
 
 use super::*;
@@ -37,6 +38,26 @@ fn controller(delegate: &Delegate) -> Retained<AVPictureInPictureController> {
             );
         msg_send![AVPictureInPictureController::alloc(), initWithContentSource: &*source]
     }
+}
+
+/// Press `controller`'s skip button for `interval`, as AVKit sends it to
+/// `delegate`, which is done with it at once.
+fn skip(delegate: &Delegate, controller: &AVPictureInPictureController, interval: CMTime) {
+    let skipped = Arc::new(AtomicBool::new(false));
+    let done = RcBlock::new({
+        let skipped = Arc::clone(&skipped);
+        move || skipped.store(true, Ordering::Relaxed)
+    });
+    // SAFETY: sent as AVKit's protocol declares it.
+    let _: () = unsafe {
+        msg_send![
+            delegate,
+            pictureInPictureController: controller,
+            skipByInterval: interval,
+            completionHandler: &*done
+        ]
+    };
+    assert!(skipped.load(Ordering::Relaxed), "done");
 }
 
 // Sent each method as AVKit sends it, through the runtime, which checks
@@ -78,19 +99,8 @@ fn the_delegate_answers_for_the_block_and_tells_it_what_the_window_asks() {
             "live"
         );
 
-        let skipped = Arc::new(AtomicBool::new(false));
-        let done = RcBlock::new({
-            let skipped = Arc::clone(&skipped);
-            move || skipped.store(true, Ordering::Relaxed)
-        });
-        let _: () = msg_send![
-            &delegate,
-            pictureInPictureController: controller,
-            skipByInterval: time(-15.0),
-            completionHandler: &*done
-        ];
-        assert!(skipped.load(Ordering::Relaxed), "done");
-        assert!(matches!(next(), Some(PipEvent::Skip(-15.0))));
+        skip(&delegate, controller, time(-15.0));
+        assert!(matches!(next(), Some(PipEvent::Skip(Seconds(-15.0)))));
 
         let restored = Arc::new(Mutex::new(None));
         let done = RcBlock::new({
@@ -129,18 +139,37 @@ fn the_delegate_answers_for_the_block_and_tells_it_what_the_window_asks() {
         let paused: bool =
             msg_send![&delegate, pictureInPictureControllerIsPlaybackPaused: controller];
         assert!(paused);
-        skipped.store(false, Ordering::Relaxed);
-        let done = RcBlock::new({
-            let skipped = Arc::clone(&skipped);
-            move || skipped.store(true, Ordering::Relaxed)
-        });
-        let _: () = msg_send![
-            &delegate,
-            pictureInPictureController: controller,
-            skipByInterval: time(15.0),
-            completionHandler: &*done
-        ];
-        assert!(skipped.load(Ordering::Relaxed));
+        skip(&delegate, controller, time(15.0));
     }
     assert!(next().is_none(), "nothing more");
+}
+
+#[test]
+fn a_skip_by_an_interval_that_isnt_a_number_of_seconds_goes_nowhere() {
+    assert!(supported(), "Picture in Picture of sample buffers");
+    let playback = Playback {
+        playing: false,
+        position: 0.0,
+        duration: Some(90.0),
+    };
+    let (delegate, _shared, mut sent) = delegate(playback);
+    let controller = controller(&delegate);
+    skip(&delegate, &controller, time(15.0));
+    assert!(matches!(
+        sent.try_recv().ok(),
+        Some(PipEvent::Skip(Seconds(15.0)))
+    ));
+    // SAFETY: reading CoreMedia's constants.
+    let intervals = unsafe {
+        [
+            kCMTimeInvalid,
+            kCMTimeIndefinite,
+            kCMTimePositiveInfinity,
+            kCMTimeNegativeInfinity,
+        ]
+    };
+    for interval in intervals {
+        skip(&delegate, &controller, interval);
+        assert!(sent.try_recv().is_err(), "skipped by {}", seconds(interval));
+    }
 }

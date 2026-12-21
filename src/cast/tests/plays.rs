@@ -10,10 +10,10 @@ use crate::cast::link::{Link, Phase, Request, STATUS_POLL};
 use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
 use crate::files::Folder;
-use crate::media::Orientation;
-use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS};
-use crate::media::tests::http;
 use crate::testing::{fixture, wait_until};
+use media::Orientation;
+use media::framing::{ASPECT_RATIOS, Adjustments, CROPS};
+use media::testing::http;
 
 /// A Plays whose hardware decodes `codecs`, its screen showing `hdr`.
 fn able(codecs: &[Codec], hdr: &[peers::Hdr]) -> Capabilities {
@@ -426,7 +426,7 @@ fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_stream_at_another_scheme_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
     let fake = Fake::start();
-    let at = crate::media::tests::tcp::serve(fixture("clip-chapters.mkv"));
+    let at = media::testing::tcp::serve(fixture("clip-chapters.mkv"));
     let url = format!("tcp://{at}");
     let stream = Source::Stream {
         url: url.clone(),
@@ -622,9 +622,9 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             aspect: Some(ASPECT_RATIOS[1]),
             crop: None,
         },
-        tone: crate::media::hdr::ToneMapping {
+        tone: media::hdr::ToneMapping {
             own: false,
-            curve: crate::media::hdr::ToneCurve::DolbyStatic203,
+            curve: media::hdr::ToneCurve::DolbyStatic203,
         },
         filters: filters::Filters {
             deinterlace: true,

@@ -18,6 +18,11 @@ crate gives bits 38 and 48 other names.
   a play queue for video. This stream is the only way that tvOS 18 and later
   take a URL.
 
+The `airplay` crate can also be a receiver. PlayCast (`crates/playcast`)
+uses it to act as an Apple TV 4K, an Apple TV HD, an Apple TV 3 or a TV
+with AirPlay 2 built in. You cast to PlayCast while you work on Plays. See
+[CONTRIBUTING.md](../CONTRIBUTING.md#casting-to-playcast).
+
 ## Finding receivers
 
 | Feature                  | How                                                                                                   | 1   | 2 legacy | 2 modern | Plays |
@@ -29,6 +34,7 @@ crate gives bits 38 and 48 other names.
 | Who it is                | `GET /server-info`                                                                                    | ✓   |          |          | ⬜     |
 | Its screen               | `GET /info`: `displays`, their size, HDR and Dolby Vision codecs                                      |     | ✓        | ✓        | ✅     |
 | Its group                | `gid`, `igl`, `gcgl`, `pgid`, `pgcgl`, `gpn`. Its Home: `hgid`, `hmid`                                |     |          | ✓        | ⬜     |
+| On this computer         | A receiver at an address of this computer. Plays leaves out one whose `model` is a Mac's or missing   | ✓   | ✓        | ✓        | ✅     |
 | Without a shared network | Peer-to-peer over AWDL                                                                                | ✓   | ✓        | ✓        | ⬜     |
 
 ## Pairing and encryption
@@ -48,6 +54,10 @@ crate gives bits 38 and 48 other names.
 | Encrypted control connection          | Bit 38. ChaCha20-Poly1305 frames, with keys by HKDF-SHA-512 from the secret of the pairing                                                                                      |     |          | ✓        | ✅     |
 | Encrypted event connection            | As for the control connection, with `Events-Salt`                                                                                                                               |     |          | ✓        | ✅     |
 
+Plays gives a kept password only to a receiver that says the same key
+(`pk`) and AirPlay version as when Plays kept it. If either changed, Plays
+asks for the password again.
+
 ## Sound
 
 | Feature                  | How                                                                                                                                                    | 1   | 2 legacy | 2 modern | Plays |
@@ -59,7 +69,7 @@ crate gives bits 38 and 48 other names.
 | Realtime                 | RTP over UDP: audio 96, sync 84. Stream type 96                                                                                                        | ✓   | ✓        | ✓        | ✅     |
 | Lost packets sent again  | Resend requests 85, replies 86                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
 | Redundant packets        | Bit 11. RFC 2198, bit 61                                                                                                                               | ✓   | ✓        | ✓        | ⬜     |
-| Timed by NTP             | Timing requests 82, replies 83. Bit 45 (2)                                                                                                             | ✓   | ✓        |          | ✅     |
+| Timed by NTP             | Timing requests 82, replies 83. Bit 45 (2). Plays answers only the receiver                                                                            | ✓   | ✓        |          | ✅     |
 | The receiver's latency   | `Audio-Latency` (1). `latencyMin`, `latencyMax` (2)                                                                                                    | ✓   | ✓        | ✓        | ✅     |
 | Buffered                 | Bit 40. Stream type 103 over TCP, sent ahead                                                                                                           |     |          | ✓        | ⬜     |
 | Timed by PTP             | Bit 41. `timingPeerInfo`, `SETPEERS`, `SETPEERSX` (bit 52)                                                                                             |     |          | ✓        | ⬜     |
@@ -111,7 +121,9 @@ AirPlay 1 names a format by `cn`. AirPlay 2 names it by a bit of
 
 ## Video
 
-A URL that the receiver plays itself.
+A URL that the receiver plays itself. If the URL of a stream has a user
+name or a password, the stream server of Plays fetches the stream and
+serves it. The receiver never gets the password.
 
 | Feature                           | How                                                                                                                                                                           | 1   | 2 legacy | 2 modern | Plays |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
@@ -126,6 +138,7 @@ A URL that the receiver plays itself.
 | Told what it is doing             | Reverse HTTP, `/reverse`: `POST /event` loading, playing, paused, stopped                                                                                                     | ✓   |          |          | ⬜     |
 | A file, unchanged                 | MP4, downloaded as it plays. Bit 0                                                                                                                                            | ✓   | ✓        | ✓        | ⬜     |
 | HLS                               | Bit 4                                                                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
+| Lighter versions                  | The master playlist lists lighter versions, but not for a live stream. The receiver picks one that it can play. Plays makes a version only when the receiver asks for it      | ✓   | ✓        | ✓        | ✅     |
 | Subtitles                         | WebVTT in the HLS playlist                                                                                                                                                    | ✓   | ✓        | ✓        | ✅     |
 | Sound: AAC, up to 5.1             | In the HLS                                                                                                                                                                    | ✓   | ✓        | ✓        | ✅     |
 | Sound: AC-3, E-AC-3, ALAC, 7.1    | In the HLS. An Apple TV 3 reads the playlist of such a stream and fetches none of it                                                                                          |     | ✓        | ✓        | ✅     |

@@ -3,9 +3,9 @@
 
 use gpui::{Context, Window};
 
-use crate::media::nudge::Nudge;
 use crate::player_window::PlayerWindow;
 use crate::screens;
+use media::nudge::Nudge;
 
 impl PlayerWindow {
     /// Put the window full screen on screen `id`. One full screen

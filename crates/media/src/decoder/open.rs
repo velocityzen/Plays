@@ -1,0 +1,680 @@
+//! Opening a file or stream for the decode thread: the input, the subtitle
+//! files beside it and the tracks that play from the start, what the player
+//! shows of it, and the demux thread that reads it.
+
+use std::ffi::CStr;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, Result, bail};
+use ffmpeg::format::stream::Disposition;
+use ffmpeg::media;
+use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::DolbyVision;
+use parking_lot::{Condvar, Mutex};
+
+use super::audio::AudioDecoder;
+use super::captions::VideoCaptions;
+use super::decoders::Decoders;
+use super::demux::{
+    Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
+};
+use super::hooks::Hooks as _;
+use super::ladder::{self, Ladder};
+use super::versions::{Switching, Versions};
+use super::video::VideoDecoder;
+use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, timeshift};
+use crate::added::{Added, AddedKind};
+use crate::chapters::Chapter;
+use crate::clock::Time;
+use crate::details::{AudioDetails, ContainerDetails, VideoDetails};
+use crate::external;
+use crate::picking::{Showing, Wanted};
+use crate::source::Source;
+use crate::tracks::{Track, TrackKind};
+
+/// How often waiting for the subtitle files beside a file checks it's
+/// still open: a share that's stopped answering may keep them for ever.
+const SUBTITLE_FILES_WAIT: Duration = Duration::from_millis(50);
+/// How long the subtitles to show are picked within, the subtitle files
+/// beside it found or not, as they may be those to show: as long as a
+/// share may take to answer, though one may never.
+const PICK_WAIT: Duration = Duration::from_secs(5);
+
+/// Open the file or stream; network reads give up once `stop` says so. An
+/// HLS stream (`ladder`) opens in its variant to play within
+/// `max_short_side`, or else in the next that opens, the lightest last, as
+/// Plays serves it, and stays in it. The stream server opens what Plays
+/// casts with it too.
+pub fn open_input(
+    source: &Source,
+    max_short_side: Option<u32>,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
+) -> Result<ffmpeg::format::context::Input> {
+    opened(source, max_short_side, stop, ffmpeg::Dictionary::new())
+}
+
+/// Open the file at `path` whole, as `open_input` does: an HLS playlist
+/// read by Plays, any other file by FFmpeg with `options`.
+pub(crate) fn open_file(
+    path: &Path,
+    options: ffmpeg::Dictionary<'static>,
+) -> Result<ffmpeg::format::context::Input> {
+    opened(&Source::File(path.to_owned()), None, || false, options)
+}
+
+/// `open_input`'s, opening what isn't HLS with `options`.
+fn opened(
+    source: &Source,
+    max_short_side: Option<u32>,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
+    options: ffmpeg::Dictionary<'static>,
+) -> Result<ffmpeg::format::context::Input> {
+    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
+        return open(source.location(), source, stop, options);
+    };
+    let ladders = ladder::ladders(&master, reach, max_short_side, false);
+    let opens = |ladder| Switching::open_alone(source, ladder, stop.clone());
+    let (input, _) = open_ladders(source, ladders, &stop, opens)?;
+    Ok(input)
+}
+
+/// Open the file or stream to play, as `open_input` does: an HLS stream
+/// with what switches it between its versions as it plays (`versions`),
+/// its network reads giving up as `shared` says.
+pub(super) fn open_playing(
+    source: &Source,
+    max_short_side: Option<u32>,
+    shared: &Arc<Shared>,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
+) -> Result<(ffmpeg::format::context::Input, Option<Switching>)> {
+    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
+        let options = ffmpeg::Dictionary::new();
+        return Ok((open(source.location(), source, stop, options)?, None));
+    };
+    let ladders = ladder::ladders(&master, reach, max_short_side, true);
+    let opens = |ladder| Switching::open(source, ladder, shared);
+    let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
+    Ok((input, Some(switching)))
+}
+
+/// The first of `ladders` that `opens` opens, tried in turn: an error
+/// naming why each would not, or why the one tried as `stop` said to stop
+/// would not.
+fn open_ladders(
+    source: &Source,
+    ladders: Vec<Ladder>,
+    stop: &impl Fn() -> bool,
+    opens: impl Fn(Ladder) -> Result<(ffmpeg::format::context::Input, Switching)>,
+) -> Result<(ffmpeg::format::context::Input, Switching)> {
+    if ladders.is_empty() {
+        bail!("{source} lists no version Plays reaches from it");
+    }
+    let mut failed = Vec::new();
+    for ladder in ladders {
+        let version = &ladder.versions[ladder.start];
+        let named = format!("{} of {} bit/s", version.playlist, version.bandwidth);
+        match opens(ladder) {
+            Ok(opened) => return Ok(opened),
+            Err(err) if stop() => return Err(err),
+            Err(err) => {
+                log::warn!("{source}: {named} won't open, so the next is tried: {err:#}");
+                failed.push(format!("{named}: {err:#}"));
+            }
+        }
+    }
+    bail!("no version of {source} opens: {}", failed.join("; "))
+}
+
+/// Open `location`, where `source` is: a file with `options`.
+fn open(
+    location: &Path,
+    source: &Source,
+    stop: impl Fn() -> bool + Send + 'static,
+    options: ffmpeg::Dictionary<'static>,
+) -> Result<ffmpeg::format::context::Input> {
+    if source.is_network() {
+        ffmpeg_safe::input_stream(location, stop)
+    } else {
+        // Reaching only files, as what a file names isn't followed elsewhere.
+        ffmpeg_safe::input_file_with(location, stop, options)
+    }
+    .with_context(|| format!("could not open {source}"))
+}
+
+/// Look for the subtitle files beside a file, and open the files `added`
+/// to it before, on a thread of their own, which says what it found: their
+/// tracks, in turn; and rings `shared` once it has.
+pub(super) fn look_for_files(
+    source: &Source,
+    added: &[Added],
+    shared: &Arc<Shared>,
+) -> Option<Receiver<Vec<Track>>> {
+    let video = match source {
+        Source::File(path) => Some(path.clone()),
+        Source::Url(_) if added.is_empty() => return None,
+        Source::Url(_) => None,
+    };
+    let added = added.to_vec();
+    let (found, finding) = std::sync::mpsc::sync_channel(1);
+    let shared = Arc::clone(shared);
+    let looking = shared.hooks().looking_for_files();
+    thread::Builder::new()
+        .name("subtitle files".into())
+        .spawn(move || {
+            shared.hooks().looking_here();
+            let mut tracks = video.as_deref().map(external::tracks).unwrap_or_default();
+            for added in &added {
+                tracks.extend(added.tracks(video.as_deref()));
+            }
+            found.send(tracks).ok();
+            drop(looking);
+            shared.ring();
+        })
+        .inspect_err(|err| log::warn!("{source}: not looking for subtitle files: {err}"))
+        .ok()
+        .map(|_| finding)
+}
+
+/// What `looking` finds, none if it failed; or an error once it's
+/// `stopped` first, the search left to end alone, as it may not.
+pub(super) fn found<T>(looking: &Receiver<T>, stopped: impl Fn() -> bool) -> Result<Option<T>> {
+    loop {
+        match looking.recv_timeout(SUBTITLE_FILES_WAIT) {
+            Ok(found) => return Ok(Some(found)),
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(RecvTimeoutError::Timeout) if stopped() => {
+                bail!("closed while looking for the subtitle files beside it")
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// Whether it waits for the files `added` to it before as it opens: where
+/// one was added for its sound, which may be the sound to play.
+pub(super) fn waits_for_files(added: &[Added]) -> bool {
+    added.iter().any(|added| added.kind == AddedKind::Audio)
+}
+
+/// The subtitle files beside it, and those added to it before, looked for
+/// while it plays (`look_for_files`): their tracks added after those it
+/// has, and the subtitles to show picked as `wanted` says once they're
+/// found, or once it's waited `PICK_WAIT` for them.
+pub(super) struct Looking {
+    found: Receiver<Vec<Track>>,
+    wanted: Wanted,
+    /// When the subtitles are picked by, found or not; none once they are.
+    pick_by: Option<Instant>,
+}
+
+impl Looking {
+    /// Picking by `PICK_WAIT` after `now`.
+    pub(super) fn new(found: Receiver<Vec<Track>>, wanted: Wanted, now: Instant) -> Self {
+        Self {
+            found,
+            wanted,
+            pick_by: Some(now + PICK_WAIT),
+        }
+    }
+
+    /// When it picks the subtitles to show by, found or not, while it's
+    /// yet to.
+    pub(super) fn pick_by(&self) -> Option<Instant> {
+        self.pick_by
+    }
+
+    /// Whether the subtitles to show are yet to be picked.
+    pub(super) fn picking(&self) -> bool {
+        self.pick_by.is_some()
+    }
+
+    /// Add the tracks found, if they are, to those it has; and pick the
+    /// subtitles to show once they are, or once it's waited long enough
+    /// for them, as a pick of them plays: from the packets kept of them.
+    /// Whether it's done looking.
+    pub(super) fn look(
+        &mut self,
+        decoders: &mut Decoders,
+        demuxer: &Demuxer,
+        shared: &Arc<Shared>,
+        session: &Session,
+    ) -> bool {
+        let name = session.name;
+        let found = match self.found.try_recv() {
+            Ok(found) => found,
+            // It failed, finding nothing.
+            Err(TryRecvError::Disconnected) => Vec::new(),
+            Err(TryRecvError::Empty) => {
+                if self.pick_by.is_some_and(|by| shared.time().now() >= by) {
+                    log::info!(
+                        "{name}: picking its subtitles before the subtitle files beside it are found"
+                    );
+                    self.pick(decoders, demuxer, shared, session);
+                }
+                return false;
+            }
+        };
+        let mut found = found;
+        found.retain(|track| track.file.is_some());
+        if shared.add_tracks(&mut found) {
+            decoders.add(&found);
+        }
+        if self.picking() {
+            self.pick(decoders, demuxer, shared, session);
+        }
+        true
+    }
+
+    /// Show the subtitles `wanted` picks from those it has, unless others
+    /// have been picked since it opened.
+    fn pick(
+        &mut self,
+        decoders: &mut Decoders,
+        demuxer: &Demuxer,
+        shared: &Arc<Shared>,
+        session: &Session,
+    ) {
+        self.pick_by = None;
+        let audio = decoders.selected(TrackKind::Audio);
+        let showing = (shared.info())
+            .filter(|_| !shared.subtitles_picked())
+            .and_then(|info| self.wanted.subtitle_track(&info.tracks, audio));
+        if let Some(Showing { index, forced }) = showing {
+            shared.hooks().picking(shared.time());
+            let index = Some(index);
+            decoders.switch(TrackKind::Subtitle, index, 0, demuxer, shared, session);
+            if forced {
+                decoders.show_forced(true, 0, demuxer, shared, session.name);
+            }
+        }
+        shared.settle_subtitles();
+    }
+}
+
+/// Add the tracks of other files `found`, the subtitle files beside it and
+/// those added to it before, to its tracks, after its own streams.
+pub(super) fn add_files(
+    found: Option<Vec<Track>>,
+    tracks: &mut Vec<Track>,
+    decoders: &mut Decoders,
+) {
+    let mut found = found.unwrap_or_default();
+    found.retain(|track| track.file.is_some());
+    for track in &mut found {
+        track.index = decoders.streams.len() + decoders.files.len();
+        decoders.add(std::slice::from_ref(track));
+    }
+    tracks.extend(found);
+}
+
+/// The video stream of `input` that plays: FFmpeg's best, else its first,
+/// but never Dolby Vision's enhancement layer, which plays with its base
+/// layer. It may be a picture attached to the file, its cover.
+pub(crate) fn best_video(
+    input: &ffmpeg::format::context::Input,
+) -> Option<ffmpeg::format::stream::Stream<'_>> {
+    let shown = |stream: &ffmpeg::format::stream::Stream| {
+        !DolbyVision::of(&stream.parameters()).is_some_and(DolbyVision::is_layer_only)
+    };
+    input
+        .streams()
+        .best(media::Type::Video)
+        .filter(shown)
+        .or_else(|| {
+            input
+                .streams()
+                .find(|s| s.parameters().medium() == media::Type::Video && shown(s))
+        })
+}
+
+/// Play the best video stream, or keep it as the cover when it is a
+/// picture attached to the file, which is returned.
+pub(super) fn open_best_video(
+    input: &ffmpeg::format::context::Input,
+    decoders: &mut Decoders,
+    options: DecodeOptions,
+    (source, time): (&Source, &Time),
+) -> Option<VideoDecoder> {
+    let mut cover: Option<VideoDecoder> = None;
+    if let Some(stream) = best_video(input) {
+        let is_cover = stream.disposition().contains(Disposition::ATTACHED_PIC);
+        let hardware = options.hardware && !is_cover;
+        let info = &decoders.streams[stream.index()];
+        match VideoDecoder::timed(info, options.max_short_side, hardware, time) {
+            Ok(decoder) if is_cover => cover = Some(decoder),
+            Ok(decoder) => {
+                decoders.canvas = info.coded_size();
+                decoders.frame_rate = info.frame_rate;
+                decoders.captions = VideoCaptions::of(info);
+                decoders.video = Some(decoder.with_layers(info, &decoders.streams));
+            }
+            Err(err) => log::warn!("{source}: skipping video: {err:#}"),
+        }
+    }
+    cover
+}
+
+/// Play the audio stream `wanted` (`picking::Wanted`), else the best one.
+/// With no audio device, or sound that can't play, a video plays without
+/// it, and sound alone says why it can't.
+pub(super) fn open_audio(
+    input: &ffmpeg::format::context::Input,
+    wanted: Option<usize>,
+    decoders: &mut Decoders,
+    shared: &Shared,
+    source: &Source,
+) -> Result<()> {
+    let best = || input.streams().best(media::Type::Audio).map(|s| s.index());
+    if let Some(index) = wanted.or_else(best) {
+        match shared.audio() {
+            Some(output) => match AudioDecoder::new(&decoders.streams[index], output.clone()) {
+                Ok(decoder) => decoders.audio = Some(decoder),
+                Err(err) if decoders.video.is_none() => return Err(err),
+                Err(err) => log::warn!("{source}: skipping audio: {err:#}"),
+            },
+            None if decoders.video.is_none() => bail!("no audio output device is available"),
+            None => log::warn!("{source}: no audio device, playing video only"),
+        }
+    }
+    Ok(())
+}
+
+/// Start the subtitles to show from the start, as `showing` has them, if
+/// any, as `picking::Wanted` picks them.
+pub(super) fn start_subtitles(
+    showing: Option<Showing>,
+    decoders: &mut Decoders,
+    shared: &Arc<Shared>,
+    name: &str,
+) {
+    if let Some(Showing { index, forced }) = showing {
+        decoders.forced_alone = forced;
+        let started = decoders.read_subtitles(index, shared).and_then(|read| {
+            if !read {
+                let decoder = decoders.open_subtitles(index)?;
+                decoders.subtitle = Some(decoder.forced_alone(forced));
+            }
+            Ok(())
+        });
+        if let Err(err) = started {
+            log::warn!("{name}: skipping subtitles: {err:#}");
+        }
+    }
+}
+
+/// Where the media starts: the earliest start of the video and audio
+/// playing, when each of them says.
+pub(super) fn media_start(decoders: &Decoders) -> Option<f64> {
+    let start_times: Vec<Option<f64>> = [TrackKind::Video, TrackKind::Audio]
+        .into_iter()
+        .filter_map(|kind| decoders.selected(kind))
+        .map(|index| decoders.streams[index].start_time)
+        .collect();
+    if start_times.iter().all(Option::is_some) {
+        Some(
+            start_times
+                .into_iter()
+                .flatten()
+                .fold(f64::INFINITY, f64::min),
+        )
+    } else {
+        None
+    }
+}
+
+/// What the player shows of the media opened, before anything plays.
+pub(super) fn media_info(
+    source: &Source,
+    input: &ffmpeg::format::context::Input,
+    decoders: &Decoders,
+    tracks: Vec<Track>,
+    start_offset: Option<f64>,
+) -> MediaInfo {
+    let duration = (input.duration() > 0).then(|| input.duration() as f64 / AV_TIME_BASE);
+    // On the playback timeline, which starts where the streams do.
+    let offset = start_offset.unwrap_or(0.0);
+    let chapters = chapters(input, offset);
+    let video = decoders.video.as_ref();
+    let audio = decoders.audio.as_ref();
+    // A file with only sound may keep its tags on it, as Ogg does.
+    let sound = video
+        .is_none()
+        .then(|| decoders.selected(TrackKind::Audio))
+        .flatten();
+    let tag = |key| tag(input, sound, key);
+    let live = source.is_network() && duration.is_none();
+    MediaInfo {
+        duration,
+        live,
+        // Or in what's recorded of it, for other live streams.
+        seeks_back: live && input.format().name() == "hls",
+        has_video: video.is_some(),
+        has_audio: audio.is_some(),
+        video_size: video.map(|v| v.display_size()),
+        orientation: video.map(|v| v.orientation).unwrap_or_default(),
+        frame_rate: video.map(|v| 1.0 / v.frame_duration),
+        video_codec: video.map(|v| v.codec_name()),
+        audio_codec: audio.map(|a| a.codec_name()),
+        hardware: None,
+        alpha: false,
+        title: tag(c"title"),
+        artist: tag(c"artist"),
+        album: tag(c"album"),
+        album_artist: tag(c"album_artist"),
+        video_track: decoders.selected(TrackKind::Video),
+        audio_track: decoders.selected(TrackKind::Audio),
+        subtitle_track: decoders.selected(TrackKind::Subtitle),
+        forced_subtitles: decoders.forced_alone && decoders.selected(TrackKind::Subtitle).is_some(),
+        tracks,
+        container: ContainerDetails::of(input),
+        video_details: video.map(|v| VideoDetails::of(&v.decoder)),
+        audio_details: audio.map(|a| AudioDetails::of(&a.decoder)),
+        chapters,
+        start: offset,
+    }
+}
+
+/// The file's tag `key`, or the stream `sound`'s if the file has none.
+fn tag(input: &ffmpeg::format::context::Input, sound: Option<usize>, key: &CStr) -> Option<String> {
+    ffmpeg_safe::tag(&input.metadata(), key).or_else(|| {
+        sound
+            .and_then(|index| input.stream(index))
+            .and_then(|stream| ffmpeg_safe::tag(&stream.metadata(), key))
+    })
+}
+
+/// The file's chapters, in order, on the playback timeline, which starts
+/// `offset` into the file.
+pub(crate) fn chapters(input: &ffmpeg::format::context::Input, offset: f64) -> Vec<Chapter> {
+    let mut chapters: Vec<Chapter> = input
+        .chapters()
+        .map(|chapter| {
+            let base = chapter.time_base();
+            let seconds =
+                |at: i64| at as f64 * f64::from(base.numerator()) / f64::from(base.denominator());
+            Chapter {
+                start: (seconds(chapter.start()) - offset).max(0.0),
+                end: seconds(chapter.end()) - offset,
+                title: ffmpeg_safe::tag(&chapter.metadata(), c"title"),
+            }
+        })
+        .collect();
+    chapters.sort_by(|a, b| a.start.total_cmp(&b.start));
+    chapters
+}
+
+/// Whether a read of the input should give up, as `shared` says; once it's
+/// `recorded`, only as it stops, a seek being in the recording.
+pub(super) fn interrupt(
+    shared: &Arc<Shared>,
+    recorded: &Arc<AtomicBool>,
+) -> impl Fn() -> bool + Clone + Send + Sync + 'static {
+    let (shared, recorded) = (shared.clone(), recorded.clone());
+    move || {
+        if recorded.load(Ordering::Relaxed) {
+            shared.stopped()
+        } else {
+            shared.interrupted()
+        }
+    }
+}
+
+/// A live stream's recording of up to `capacity` bytes, to seek back in,
+/// unless its server keeps what it plays, as HLS's does, or none is asked
+/// for; none if it can't be made. Seeks go by the picture the decoders
+/// play, else the sound.
+pub(super) fn recorder(
+    input: &ffmpeg::format::context::Input,
+    decoders: &Decoders,
+    live: bool,
+    capacity: u64,
+    name: &str,
+) -> Option<timeshift::Recorder> {
+    if !live || capacity == 0 || input.format().name() == "hls" {
+        return None;
+    }
+    let streams = input
+        .streams()
+        .map(|stream| timeshift::Stream {
+            time_base: f64::from(stream.time_base()),
+            picture: stream.parameters().medium() == media::Type::Video
+                && !stream.disposition().contains(Disposition::ATTACHED_PIC),
+        })
+        .collect();
+    let by = decoders
+        .selected(TrackKind::Video)
+        .or(decoders.selected(TrackKind::Audio))
+        .unwrap_or(0);
+    timeshift::record(streams, by, capacity)
+        .inspect_err(|err| log::warn!("{name}: it won't seek, as it can't be recorded: {err}"))
+        .ok()
+}
+
+/// How the demux thread reads what was opened.
+pub(super) enum Feeding {
+    /// From its recording, while a thread of its own records it with the
+    /// recorder: a live stream.
+    Recorded(timeshift::Recorder),
+    /// In the versions it switches between: an HLS stream.
+    Switched(Switching),
+    /// As it was opened, and opened again for a seek that fails.
+    Opened,
+}
+
+/// Start the demux thread reading the tracks the decoders play, and the
+/// other subtitle tracks' packets to keep, from `input` as `feeding` says.
+pub(super) fn start_demuxer(
+    input: ffmpeg::format::context::Input,
+    feeding: Feeding,
+    source: &Source,
+    decoders: &Decoders,
+    cover: Option<&VideoDecoder>,
+    serial: u64,
+    shared: &Arc<Shared>,
+) -> Result<Arc<Demuxer>> {
+    let name = source.name();
+    let queue = |kind: TrackKind| {
+        decoders.selected(kind).map(|index| {
+            let stream = &decoders.streams[index];
+            PacketQueue::new(index, f64::from(stream.time_base)).ending_at(stream.end)
+        })
+    };
+    let demuxer = Arc::new(Demuxer {
+        packets: Mutex::new(Packets {
+            video: decoders
+                .video
+                .as_ref()
+                .and_then(|video| decoders.video_queue(video)),
+            audio: queue(TrackKind::Audio),
+            // A file's subtitles don't come from the demuxer, and are still
+            // being read.
+            subtitle: decoders
+                .subtitle
+                .as_ref()
+                .map(|s| PacketQueue::new(s.index, f64::from(decoders.streams[s.index].time_base))),
+            spare: decoders
+                .streams
+                .iter()
+                .filter(|s| ffmpeg_safe::is_subtitles(&s.parameters))
+                .map(|s| PacketQueue::new(s.index, f64::from(s.time_base)))
+                .collect(),
+            cover_index: cover.map(|c| c.index),
+            cover: None,
+            cover_seen: false,
+            bytes: 0,
+            ..Packets::new(serial)
+        }),
+        wake: Condvar::new(),
+        limits: if source.is_network() {
+            STREAM_READ_AHEAD
+        } else {
+            FILE_READ_AHEAD
+        },
+        shared: shared.clone(),
+        publishes: true,
+    });
+    if let Feeding::Recorded(mut recorder) = feeding {
+        let reader = {
+            let shared = shared.clone();
+            recorder.reader(move || shared.interrupted())
+        };
+        let (shared, name) = (shared.clone(), name.to_owned());
+        spawn_demux(reader, &demuxer, name.clone())?;
+        thread::Builder::new()
+            .name(format!("record {name}"))
+            .spawn(move || {
+                guarded(&shared, &name, || {
+                    timeshift::keep(input, &mut recorder, || shared.stopped(), &name);
+                    Ok(())
+                });
+            })
+            .context("starting the recording thread")?;
+    } else if let Feeding::Switched(switching) = feeding {
+        spawn_demux(Versions::new(input, switching), &demuxer, name.to_owned())?;
+    } else {
+        let (source, max_short_side) = (source.clone(), decoders.options.max_short_side);
+        // Given up for a seek, as it was first opened.
+        let reopen = {
+            let shared = shared.clone();
+            move || {
+                let shared = shared.clone();
+                open_input(&source, max_short_side, move || shared.interrupted())
+            }
+        };
+        spawn_demux(Opened { input, reopen }, &demuxer, name.to_owned())?;
+    }
+    Ok(demuxer)
+}
+
+/// Start the demux thread reading `feed` into `demuxer`'s queues.
+pub(super) fn spawn_demux(
+    feed: impl Feed + Send + 'static,
+    demuxer: &Arc<Demuxer>,
+    name: String,
+) -> Result<()> {
+    let demuxer = demuxer.clone();
+    demuxer.shared.hooks().demux_starts(&demuxer);
+    thread::Builder::new()
+        .name(format!("demux {name}"))
+        .spawn(move || {
+            guarded(&demuxer.shared, &name, || {
+                demux(feed, &demuxer, &name);
+                Ok(())
+            });
+        })
+        .context("starting the demux thread")?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "tests/open.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "tests/open_samples.rs"]
+mod samples;

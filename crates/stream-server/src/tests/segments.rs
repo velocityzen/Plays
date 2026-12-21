@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::*;
-use crate::media::{self, Source};
+use crate::media::Source;
 use crate::plan::Delivery;
 use crate::profile::{Segments, VideoCodec};
 
@@ -18,7 +18,9 @@ fn source(name: &str) -> Source {
 fn opened(name: &str) -> (Input, MediaInfo) {
     crate::init();
     let source = source(name);
-    let input = media::open(&source, Arc::default()).expect("the fixture");
+    let input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .expect("the fixture");
     let info = MediaInfo::read(&input, &source.location());
     (input, info)
 }
@@ -71,7 +73,13 @@ fn a_file_claiming_to_last_for_ever_has_no_more_than_the_most_segments() {
     for (name, plan) in [("clip.mp4", copied(0)), ("tone.m4a", sound())] {
         let (mut input, mut info) = opened(name);
         info.duration = Some(10.0 * most);
-        let cuts = cuts(&mut input, &info, &plan, target, &source(name));
+        let cuts = cuts(
+            &mut input,
+            &info,
+            &plan,
+            target,
+            (&source(name), &Default::default()),
+        );
         let cut = whole(&cuts);
         assert!(cut.len() <= MOST_SEGMENTS, "{name}: {} segments", cut.len());
         assert!(cut.end - info.start <= most, "{name}: ends at {}", cut.end);
@@ -118,7 +126,7 @@ fn a_scan_finds_the_keyframes_starting_segments() {
         &info,
         &copied(0),
         2.0,
-        &source("clip-no-duration.mkv"),
+        (&source("clip-no-duration.mkv"), &Default::default()),
     );
     let cut = whole(&cuts);
     assert_eq!(cut.starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
@@ -139,8 +147,19 @@ fn a_scan_finds_the_keyframes_starting_segments() {
         }
     );
     // At keyframes alone, the first a second and a half after the last.
-    let cuts = Cuts::scan(&source("clip-no-duration.mkv"), &info, 0, 1.5);
+    let cuts = Cuts::scan(
+        (&source("clip-no-duration.mkv"), &Default::default()),
+        &info,
+        0,
+        1.5,
+    );
     assert_eq!(whole(&cuts).starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+    // Its keyframes found by reading it as the cast's media is opened.
+    let (opener, opened) = crate::tests::noting(None);
+    let cuts = Cuts::scan((&source("clip-no-duration.mkv"), &opener), &info, 0, 1.5);
+    assert_eq!(whole(&cuts).starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+    let path = source("clip-no-duration.mkv").location();
+    assert_eq!(*network::lock(&opened), [(path, false)]);
 }
 
 /// Keyframes a second apart, further than segments a tenth of a second
@@ -150,7 +169,12 @@ fn a_scan_finds_the_keyframes_starting_segments() {
 #[test]
 fn a_scan_cuts_between_keyframes_further_apart_than_a_segment_may_be() {
     let (_, info) = unindexed();
-    let cuts = Cuts::scan(&source("clip-no-duration.mkv"), &info, 0, 0.1);
+    let cuts = Cuts::scan(
+        (&source("clip-no-duration.mkv"), &Default::default()),
+        &info,
+        0,
+        0.1,
+    );
     let cut = whole(&cuts);
     let keys = (0..12).flat_map(|second| [second * 1000, second * 1000 + 520]);
     assert_eq!(cut.keyframes, Some((keys.collect(), Domain::Pts)));
@@ -188,14 +212,25 @@ fn a_scan_cuts_between_keyframes_further_apart_than_a_segment_may_be() {
 
 /// Cuts of `name`'s video, copied, in segments `target` long.
 fn cuts_of(input: &mut Input, info: &MediaInfo, name: &str, target: f64) -> Arc<Cuts> {
-    cuts(input, info, &copied(0), target, &source(name))
+    cuts(
+        input,
+        info,
+        &copied(0),
+        target,
+        (&source(name), &Default::default()),
+    )
 }
 
 #[test]
 fn a_scan_finding_no_keyframes_cuts_every_target_length() {
     let (_, info) = unindexed();
     // The file has no second video stream.
-    let cuts = Cuts::scan(&source("clip-no-duration.mkv"), &info, 1, 5.0);
+    let cuts = Cuts::scan(
+        (&source("clip-no-duration.mkv"), &Default::default()),
+        &info,
+        1,
+        5.0,
+    );
     let cut = whole(&cuts);
     assert_eq!(cut.starts, [0.0, 5.0, 10.0]);
     assert!(cut.keyframes.is_none());
@@ -331,7 +366,7 @@ fn the_longest_at_first_is_found_as_far_as_a_scan_reads_or_too_long() {
         &info,
         &copied(0),
         2.0,
-        &source("clip-no-duration.mkv"),
+        (&source("clip-no-duration.mkv"), &Default::default()),
     );
     assert_eq!(found.longest_at_first(&not), 2.0);
     let (mut input, info) = opened("clip-one-key.mp4");
@@ -340,7 +375,7 @@ fn the_longest_at_first_is_found_as_far_as_a_scan_reads_or_too_long() {
         &info,
         &copied(0),
         1.0,
-        &source("clip-one-key.mp4"),
+        (&source("clip-one-key.mp4"), &Default::default()),
     );
     let longest = found.longest_at_first(&not);
     assert!(longest > 5.0, "{longest}");
@@ -446,7 +481,7 @@ fn a_scan_ends_once_closed_or_nothing_holds_its_cuts() {
     let (_, info) = unindexed();
     for close in [true, false] {
         let (host, source) = hung();
-        let cuts = Cuts::scan(&source, &info, 0, 2.0);
+        let cuts = Cuts::scan((&source, &Default::default()), &info, 0, 2.0);
         let stop = Arc::clone(&cuts.stop);
         let (mut held, _) = host.accept().unwrap();
         assert!(asked(&mut held).starts_with(b"GET /recording.ts "));
@@ -456,7 +491,7 @@ fn a_scan_ends_once_closed_or_nothing_holds_its_cuts() {
         } else {
             drop(cuts);
         }
-        media::told::until(&stop);
+        crate::media::told::until(&stop);
         until_let_go(&mut held);
     }
 }
@@ -489,7 +524,7 @@ fn the_longest_at_first_is_known_once_a_scan_has_read_far_enough_of_a_file_still
     // Segments half a second long, cut at its keyframes, a second
     // apart: ten of them five seconds in, and the first 24,000 bytes
     // seven seconds of it.
-    let cuts = Cuts::scan(&source, &info, 0, 0.5);
+    let cuts = Cuts::scan((&source, &Default::default()), &info, 0, 0.5);
     let mut held = send_part(&host, "clip-no-duration.mkv", 24_000);
     // Never called off: waiting for the rest, it waits on.
     let longest = cuts.longest_at_first(&AtomicBool::new(false));
@@ -499,6 +534,6 @@ fn the_longest_at_first_is_known_once_a_scan_has_read_far_enough_of_a_file_still
     assert!(cuts.listed() >= 5, "{} listed", cuts.listed());
     assert!(!lock(&cuts.found).done, "the rest is still to come");
     cuts.close();
-    media::told::until(&cuts.stop);
+    crate::media::told::until(&cuts.stop);
     until_let_go(&mut held);
 }

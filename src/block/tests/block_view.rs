@@ -11,8 +11,6 @@ use gpui::{
 
 use crate::api::{self, Invocation};
 use crate::block::BlockView;
-use crate::media::Source;
-use crate::media::tests::{http, stream_media};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{
     BlockFocus, ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit,
@@ -20,9 +18,12 @@ use crate::settings::{
 use crate::testing::{
     self, A_MOMENT, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
-use crate::ui::double_click;
-use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::theme::motion::MOUSE_IDLE;
+use crate::time::Seconds;
+use media::Source;
+use media::testing::{http, stream_media};
+use ui::double_click;
+use ui::theme::layout::WINDOW_SIZE;
+use ui::theme::motion::MOUSE_IDLE;
 
 /// Parts of the header and of the controls.
 const BARS: [&str; 4] = ["block-title", "maximize", "seek", "volume"];
@@ -858,7 +859,7 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
     // all along, in each frame, and nothing more.
     block.update(&mut cx, |block, cx| {
         let duration = block.duration().expect("its length");
-        block.seek_to(duration - 0.2, cx);
+        block.seek_to(Seconds(duration - 0.2), cx);
     });
     let mut next_plays = false;
     for _ in 0..625 {

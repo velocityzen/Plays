@@ -8,27 +8,26 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::open;
-use crate::api::events::{self, Event, LOOK_EVERY, POSITION_EVERY, Scope};
+use crate::api::events::{self, Event, POSITION_EVERY, Scope};
 use crate::api::{self, Invocation};
 use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::id::Id;
-use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, click, wait_until};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use media::output::DeviceInfo;
+use ui::theme::layout::WINDOW_SIZE;
 
 fn listen(cx: &mut VisualTestContext, scope: Scope, positions: bool) -> UnboundedReceiver<Event> {
     TestAppContext::update(cx, |cx| events::listen(scope, positions, cx))
 }
 
-/// Look now for what changed, as the app does every `LOOK_EVERY`.
+/// Let what changed be told, as it tells of it.
 fn look(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    TestAppContext::update(cx, events::look);
 }
 
 /// What `listener` has been told since last asked, by type.
@@ -62,6 +61,25 @@ fn block_id(window: PlayerWindowHandle, cx: &VisualTestContext) -> Id {
         .unwrap()
 }
 
+/// What `heard` told, but the subtitle file beside clip.mp4, clip.srt,
+/// told turned on once it's found and picked, as its block ticks: after it
+/// opened, before it plays or after, as fast as the machine finds it; or
+/// not at all, found as it opened.
+fn without_found_subtitles<'a>(heard: &[&'a str]) -> Vec<&'a str> {
+    let found = ["block.playback.track_changed", "block.subtitles.on"];
+    let (subtitles, rest): (Vec<&str>, Vec<&str>) =
+        heard.iter().partition(|kind| found.contains(kind));
+    assert!(subtitles.is_empty() || subtitles == found, "{heard:?}");
+    let opened = heard
+        .iter()
+        .position(|&kind| kind == "block.playback.opened");
+    assert!(
+        subtitles.is_empty() || heard.iter().position(|&kind| kind == found[0]) > opened,
+        "after it opened: {heard:?}"
+    );
+    rest
+}
+
 #[gpui::test]
 fn a_block_opened_renamed_and_its_window_full_screen_and_video_only_are_told_once_in_order(
     cx: &mut TestAppContext,
@@ -76,19 +94,22 @@ fn a_block_opened_renamed_and_its_window_full_screen_and_video_only_are_told_onc
     look(&mut cx);
     let t = block_id(window, &cx);
     let opened = told(&mut all);
+    let heard: Vec<&str> = opened.iter().map(|event| event.kind).collect();
     assert_eq!(
-        opened.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        without_found_subtitles(&heard),
         [
             "block.created",
             "window.layout_changed",
             "block.active_changed",
             "block.playback.opened",
             "block.playback.playing",
-        ]
+        ],
+        "{heard:?}"
     );
-    assert_eq!(opened[3].payload["block_id"], json!(t.to_string()));
-    assert_eq!(opened[3].payload["title"], json!("clip.mp4"));
-    assert!(opened[3].payload["duration"].as_f64().unwrap() > 0.0);
+    let opened = &opened[3];
+    assert_eq!(opened.payload["block_id"], json!(t.to_string()));
+    assert_eq!(opened.payload["title"], json!("clip.mp4"));
+    assert!(opened.payload["duration"].as_f64().unwrap() > 0.0);
     assert!(kinds(&mut app).is_empty(), "a window's own");
     look(&mut cx);
     assert!(kinds(&mut all).is_empty(), "told once");
@@ -297,16 +318,15 @@ fn a_file_set_to_play_is_told_playing_once_it_moves_where_it_is_then(cx: &mut Te
     open(window, &mut cx, &["clip.mp4"], false);
     let w = window_id(window, &cx);
     let mut heard = listen(&mut cx, Scope::Window(w), false);
-    // Sought, and set to play, at once: looked at as the commands finish,
-    // before the window draws again and takes what it plays from, however
-    // soon that's decoded.
+    // Sought, and set to play, at once: told sought as the commands
+    // finish, and playing once it has moved, as it ticks: as the window
+    // draws, if what it plays from is decoded by then, or later.
     let inspected = TestAppContext::update(&cx, |cx| {
         let seek = Invocation::new("block.playback.seek").with_args(json!({"time": 1.0}));
         api::run(seek, cx).unwrap();
         api::run(Invocation::new("block.playback.play"), cx).unwrap();
         api::run(Invocation::new("block.inspect"), cx).unwrap()
     });
-    assert_eq!(kinds(&mut heard), ["block.playback.seeked"]);
     assert_eq!(
         (&inspected["playing"], &inspected["buffering"]),
         (&json!(true), &json!(true)),
@@ -318,9 +338,9 @@ fn a_file_set_to_play_is_told_playing_once_it_moves_where_it_is_then(cx: &mut Te
     let told = told(&mut heard);
     assert_eq!(
         told.iter().map(|event| event.kind).collect::<Vec<_>>(),
-        ["block.playback.playing"]
+        ["block.playback.seeked", "block.playback.playing"]
     );
-    let time = told[0].payload["time"].as_f64().unwrap();
+    let time = told[1].payload["time"].as_f64().unwrap();
     assert!(
         (1.0..1.1).contains(&time),
         "from where it was sought: {time}"
@@ -438,24 +458,21 @@ fn a_file_played_to_its_end_is_told_ended_not_paused(cx: &mut TestAppContext) {
     let duration = run(&mut cx, Invocation::new("block.inspect"))["duration"]
         .as_f64()
         .unwrap();
-    // Half a second from its end, in its last chapter, and looked at each
-    // step: a busy machine takes a while to start it, and a look that
-    // finds it ended, not playing, tells only that.
+    // Half a second from its end, in its last chapter, told as it ticks
+    // with no one looking.
     run(
         &mut cx,
         Invocation::new("block.playback.seek").with_args(json!({"time": duration - 0.5})),
     );
     run(&mut cx, Invocation::new("block.playback.play_pause"));
-    let ended = testing::play_until(&mut cx, |cx| {
-        look(cx);
-        let inspected =
-            TestAppContext::update(cx, |cx| api::run(Invocation::new("block.inspect"), cx));
-        inspected.unwrap()["ended"] == json!(true)
+    let mut heard_kinds = Vec::new();
+    let ended = testing::play_until(&mut cx, |_| {
+        heard_kinds.extend(kinds(&mut heard));
+        heard_kinds.contains(&"block.playback.ended")
     });
-    assert!(ended, "it didn't play to its end");
-    look(&mut cx);
+    assert!(ended, "it didn't play to its end: {heard_kinds:?}");
     assert_eq!(
-        kinds(&mut heard),
+        heard_kinds,
         [
             "block.playback.seeked",
             "block.playback.chapter_changed",
@@ -493,8 +510,8 @@ fn positions_are_told_only_to_those_who_ask_once_a_second_at_most(cx: &mut TestA
     look(&mut cx);
     assert!(positions(&mut asked).is_empty(), "not again so soon");
 
-    // As it plays, the app looking on its own: each a second or more
-    // after the last, on the app's clock.
+    // As it plays, told as it ticks: each a second or more after the
+    // last, on the app's clock.
     let mut at = Vec::new();
     let mut steps = 0;
     let played = testing::play_until(&mut cx, |_| {
@@ -564,7 +581,6 @@ fn outputs_devices_and_casts_are_told_as_found_and_started(cx: &mut TestAppConte
             cx,
         );
     });
-    cx.executor().advance_clock(LOOK_EVERY);
     cx.run_until_parked();
     let found = told(&mut all);
     assert_eq!(
@@ -666,8 +682,8 @@ fn tracks_and_a_file_opened_in_place_of_another_are_told_as_they_change(cx: &mut
         "the same block, its tracks as the file has them: {kinds:?}"
     );
 
-    // Opened in place by no command, and known before the app looks: told
-    // as another file still.
+    // Opened in place by no command, and known before it ticks, with the
+    // clock still: told as another file still, as it ticks.
     let view = window
         .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
@@ -678,11 +694,19 @@ fn tracks_and_a_file_opened_in_place_of_another_are_told_as_they_change(cx: &mut
             .unwrap();
         inspected["title"] == json!("clip-subs.mkv") && inspected["duration"].is_number()
     });
-    look(&mut cx);
-    let opened: Vec<Event> = told(&mut heard)
-        .into_iter()
-        .filter(|event| event.kind == "block.playback.opened")
-        .collect();
+    let mut opened = Vec::new();
+    let heard_opened = testing::play_until(&mut cx, |_| {
+        let told = told(&mut heard).into_iter();
+        opened.extend(told.filter(|event| event.kind == "block.playback.opened"));
+        !opened.is_empty()
+    });
+    assert!(heard_opened, "not told");
+    testing::play_on(&mut cx, 5);
+    opened.extend(
+        told(&mut heard)
+            .into_iter()
+            .filter(|event| event.kind == "block.playback.opened"),
+    );
     assert_eq!(opened.len(), 1, "{opened:?}");
     assert_eq!(opened[0].payload["title"], json!("clip-subs.mkv"));
 }
@@ -735,20 +759,29 @@ fn as_the_app_quits_each_window_is_told_closing_then_quit_to_everyone(cx: &mut T
     let mut all = listen(&mut cx, Scope::All, false);
     let mut app = listen(&mut cx, Scope::App, false);
     let mut first = listen(&mut cx, Scope::Window(w), false);
-    // Another, not looked at yet: told opening, then closing.
+    // Another, told opening as it opens, then closing.
     let other = cx
         .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .unwrap();
     cx.run_until_parked();
     let x = window_id(other, &cx);
     let mut second = listen(&mut cx, Scope::Window(x), false);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
+        .unwrap();
 
-    TestAppContext::update(&cx, events::quit);
+    // Labeled by no command as the app quits, not looked at yet: told
+    // before it closes.
+    TestAppContext::update(&cx, |cx| {
+        block.update(cx, |block, cx| block.set_label(Some("news".into()), cx));
+        events::quit(cx);
+    });
     let quitting = told(&mut all);
     assert_eq!(
         quitting.iter().map(|event| event.kind).collect::<Vec<_>>(),
         [
             "window.created",
+            "block.label_changed",
             "block.closed",
             "window.closed",
             "window.closed",
@@ -757,25 +790,26 @@ fn as_the_app_quits_each_window_is_told_closing_then_quit_to_everyone(cx: &mut T
         ]
     );
     let w = w.to_string();
+    assert_eq!(quitting[1].payload["label"], json!("news"));
     assert_eq!(
-        quitting[1].payload,
+        quitting[2].payload,
         json!({
             "window_id": w,
-            "window_title": "clip.mp4",
+            "window_title": "news",
             "block_id": t.to_string(),
-            "block_title": "clip.mp4",
+            "block_title": "news",
         })
     );
     assert_eq!(
-        quitting[3].payload,
+        quitting[4].payload,
         json!({"window_id": x.to_string(), "window_title": "Plays"})
     );
     assert_eq!(
-        quitting[4].payload,
+        quitting[5].payload,
         json!({"window_id": null, "window_title": null}),
         "none in front"
     );
-    assert_eq!(quitting[5].payload, json!({}));
+    assert_eq!(quitting[6].payload, json!({}));
     assert_eq!(
         kinds(&mut app),
         [
@@ -788,11 +822,13 @@ fn as_the_app_quits_each_window_is_told_closing_then_quit_to_everyone(cx: &mut T
     );
     assert_eq!(
         kinds(&mut first),
-        ["block.closed", "window.closed", "app.quit"],
+        [
+            "block.label_changed",
+            "block.closed",
+            "window.closed",
+            "app.quit"
+        ],
         "its own closing, and quit"
     );
-    assert_eq!(
-        kinds(&mut second),
-        ["window.created", "window.closed", "app.quit"]
-    );
+    assert_eq!(kinds(&mut second), ["window.closed", "app.quit"]);
 }

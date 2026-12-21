@@ -79,7 +79,7 @@ fn picture_in_pictures_buttons_run_the_blocks_commands(cx: &mut gpui::TestAppCon
     });
     block.update(&mut cx, |view, cx| {
         view.pause();
-        view.seek(0.0);
+        view.seek(Seconds(0.0));
         cx.notify();
     });
     let view = testing::view_of(window, &block, &cx);
@@ -109,16 +109,16 @@ fn picture_in_pictures_buttons_run_the_blocks_commands(cx: &mut gpui::TestAppCon
     );
     assert!(!block.read_with(&cx, |view, _| view.is_playing()));
     block.update(&mut cx, |view, cx| {
-        view.seek(0.0);
+        view.seek(Seconds(0.0));
         cx.notify();
     });
     comes_to(|at| at.abs() < 0.05, &mut cx);
 
-    assert_eq!(press(PipEvent::Skip(-15.), &mut cx), [seek(0.)]);
+    assert_eq!(press(PipEvent::Skip(Seconds(-15.)), &mut cx), [seek(0.)]);
     comes_to(|at| at.abs() < 0.05, &mut cx);
-    assert_eq!(press(PipEvent::Skip(1.), &mut cx), [seek(1.)]);
+    assert_eq!(press(PipEvent::Skip(Seconds(1.)), &mut cx), [seek(1.)]);
     comes_to(|at| (at - 1.).abs() < 0.05, &mut cx);
     // A clip two seconds long.
-    assert_eq!(press(PipEvent::Skip(15.), &mut cx), [seek(16.)]);
+    assert_eq!(press(PipEvent::Skip(Seconds(15.)), &mut cx), [seek(16.)]);
     comes_to(|at| at > 1.5, &mut cx);
 }

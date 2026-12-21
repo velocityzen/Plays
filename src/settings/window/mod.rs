@@ -36,7 +36,7 @@ use gpui::{AnyElement, Context, KeyDownEvent, Window};
 use form::Group;
 
 use crate::settings::Settings;
-use crate::ui::theme::Theme;
+use ui::theme::Theme;
 
 /// A pane of the Settings window, and its entry in the sidebar.
 trait Pane {

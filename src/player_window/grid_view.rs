@@ -18,7 +18,7 @@ use super::arrangement::{Axis, Node, Side};
 use super::{PlayerWindowHandle, PlayerWindowView};
 use crate::app::front_to_back;
 use crate::block::{Block, BlockLayout, BlockView, BlockViewEvent, DraggedBlock};
-use crate::ui::theme::layout::BLOCK_GAP;
+use ui::theme::layout::BLOCK_GAP;
 
 /// What draws the window's blocks.
 #[derive(Default)]

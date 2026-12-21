@@ -17,6 +17,10 @@ use core_graphics::event::CGKeyCode;
 use objc::{msg_send, sel, sel_impl};
 use std::{borrow::Cow, ffi::c_void};
 
+// Plays: see `us_key`.
+mod us_layout;
+use us_layout::us_key;
+
 const BACKSPACE_KEY: u16 = 0x7f;
 const SPACE_KEY: u16 = b' ' as u16;
 const ENTER_KEY: u16 = 0x0d;
@@ -481,61 +485,6 @@ unsafe fn parse_keystroke(native_event: id) -> Keystroke {
     }
 }
 
-/// Plays: the key at `code` as the US layout types it, and with shift:
-/// the letters, digits and symbols, which other layouts move about.
-pub(crate) fn us_key(code: CGKeyCode) -> Option<(&'static str, &'static str)> {
-    Some(match code {
-        0 => ("a", "A"),
-        1 => ("s", "S"),
-        2 => ("d", "D"),
-        3 => ("f", "F"),
-        4 => ("h", "H"),
-        5 => ("g", "G"),
-        6 => ("z", "Z"),
-        7 => ("x", "X"),
-        8 => ("c", "C"),
-        9 => ("v", "V"),
-        11 => ("b", "B"),
-        12 => ("q", "Q"),
-        13 => ("w", "W"),
-        14 => ("e", "E"),
-        15 => ("r", "R"),
-        16 => ("y", "Y"),
-        17 => ("t", "T"),
-        18 => ("1", "!"),
-        19 => ("2", "@"),
-        20 => ("3", "#"),
-        21 => ("4", "$"),
-        22 => ("6", "^"),
-        23 => ("5", "%"),
-        24 => ("=", "+"),
-        25 => ("9", "("),
-        26 => ("7", "&"),
-        27 => ("-", "_"),
-        28 => ("8", "*"),
-        29 => ("0", ")"),
-        30 => ("]", "}"),
-        31 => ("o", "O"),
-        32 => ("u", "U"),
-        33 => ("[", "{"),
-        34 => ("i", "I"),
-        35 => ("p", "P"),
-        37 => ("l", "L"),
-        38 => ("j", "J"),
-        39 => ("'", "\""),
-        40 => ("k", "K"),
-        41 => (";", ":"),
-        42 => ("\\", "|"),
-        43 => (",", "<"),
-        44 => ("/", "?"),
-        45 => ("n", "N"),
-        46 => ("m", "M"),
-        47 => (".", ">"),
-        50 => ("`", "~"),
-        _ => return None,
-    })
-}
-
 fn always_use_command_layout() -> bool {
     if chars_for_modified_key(0, NO_MOD).is_ascii() {
         return false;
@@ -611,68 +560,4 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
         let _: () = msg_send![keyboard, release];
     }
     String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
-}
-
-// Plays
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::platform::mac::kTISPropertyInputSourceID;
-    use core_foundation::array::{CFArray, CFArrayRef};
-    use core_foundation::base::{CFType, TCFType};
-    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
-    use core_foundation::string::CFString;
-
-    #[link(name = "Carbon", kind = "framework")]
-    unsafe extern "C" {
-        fn TISCreateInputSourceList(properties: CFDictionaryRef, all: bool) -> CFArrayRef;
-    }
-
-    /// What the US layout types at `code` with `modifiers`, as
-    /// `chars_for_modified_key` asks the layout that's on.
-    fn us_types(code: CGKeyCode, modifiers: u32) -> String {
-        unsafe {
-            let id = CFString::wrap_under_get_rule(kTISPropertyInputSourceID);
-            let us = CFString::from_static_string("com.apple.keylayout.US");
-            let query = CFDictionary::from_CFType_pairs(&[(id.as_CFType(), us.as_CFType())]);
-            let sources: CFArray<CFType> = CFArray::wrap_under_create_rule(
-                TISCreateInputSourceList(query.as_concrete_TypeRef(), true),
-            );
-            let source = sources.get(0).expect("macOS has the US layout");
-            let data = TISGetInputSourceProperty(
-                source.as_CFTypeRef() as *mut _,
-                kTISPropertyUnicodeKeyLayoutData as *const c_void,
-            ) as CFDataRef;
-            let mut dead = 0;
-            let mut buffer = [0u16; 4];
-            let mut length = 0;
-            UCKeyTranslate(
-                CFDataGetBytePtr(data) as *const c_void,
-                code,
-                0,
-                modifiers,
-                LMGetKbdType() as u32,
-                0,
-                &mut dead,
-                buffer.len(),
-                &mut length,
-                buffer.as_mut_ptr(),
-            );
-            String::from_utf16(&buffer[..length]).unwrap()
-        }
-    }
-
-    #[test]
-    fn each_key_is_named_as_the_us_layout_types_it() {
-        let mut named = 0;
-        for code in 0..128 {
-            if let Some((plain, shifted)) = us_key(code) {
-                assert_eq!(plain, us_types(code, NO_MOD), "key {code}");
-                assert_eq!(shifted, us_types(code, SHIFT_MOD), "key {code} with shift");
-                named += 1;
-            }
-        }
-        // The letters, the digits and the eleven symbols' keys.
-        assert_eq!(named, 26 + 10 + 11);
-    }
 }

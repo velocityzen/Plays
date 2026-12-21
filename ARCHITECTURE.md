@@ -26,10 +26,10 @@ flowchart TB
         end
         pip["Picture in Picture<br/>src/pip, macOS"]
         screens["Screens<br/>src/screens"]
-        ui["Generic components<br/>src/ui"]
+        ui["Generic components<br/>crates/ui"]
     end
 
-    subgraph media ["Media engine (src/media)"]
+    subgraph media ["Media engine (crates/media)"]
         player["Player<br/>one per block"]
         threads["Demux and decode threads<br/>two per file or stream"]
         clock["Clock<br/>one per player"]
@@ -97,7 +97,7 @@ Threads:
 
 - UI: gpui's main thread, which runs the app, its windows and the API
 - Per player: demux and decode, and a recorder for a live stream but HLS
-  (`src/media/decoder`)
+  (`crates/media/src/decoder`)
 - Per audio output: one opening its devices, and its callback mixing
 - Per casting block: its link (`src/cast`); the protocol crates have their
   own
@@ -170,10 +170,13 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 
 | Crate | What it is |
 | --- | --- |
-| `chromecast`, `dlna`, `airplay` | Finding and driving Google Cast, UPnP and AirPlay devices |
-| `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS |
+| `chromecast`, `dlna`, `airplay` | Finding and driving Google Cast, UPnP and AirPlay devices; an AirPlay receiver, with `airplay`'s `receiver` feature |
+| `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS found, announced and advertised |
 | `pairing` | HomeKit's pairing with a PIN, both sides, and the encrypted channel it leads to |
 | `peers` | Finding other Plays, pairing with one, and casting to it or being cast to |
+| `playcast` | PlayCast, a streaming device emulator to cast to while developing; Plays doesn't depend on it |
+| `abr` | Which version of a stream to fetch, and when to drop a slow fetch, as dash.js decides it; its rustdoc says how |
+| `hls` | HLS playlists read, as Plays and PlayCast read every one, and where each reload of one lies |
 | `stream-server` | Serves media to devices over HTTP: as is, repackaged or re-encoded |
 | `subtitles` | Subtitles read and timed; drawn, with its `gpui` feature |
 | `hdr` | PQ, HLG, tone mapping, Dolby Vision's reshaping, on the CPU and as a prelude for Metal and WGSL shaders |
@@ -188,6 +191,9 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `completions` | Shell completion scripts |
 | `skipped` | Tests skipped for what a machine lacks |
 | `test-timers` | The timers left in test files, counted so that none is added |
+| `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work, test folders |
+| `media` | The playback engine: decoding, the audio mixer and its outputs, clocks, framing and speeds; `decoder/`: its threads; and media made for tests |
+| `ui` | Generic components, the theme, the fonts installed, the text field, Markdown, the window's frame, the debug gallery, and helpers that drive windows in tests |
 | `screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:
@@ -201,7 +207,6 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `audio/` | The audio engine and its outputs: devices, AirPlay speakers, Bluetooth |
 | `player_window/` | A player window: its blocks, toolbar, grid, fitting, placing, sound |
 | `block/` | A block: what it plays and how it's drawn |
-| `media/` | The playback engine, framing and speeds; `decoder/`: its threads |
 | `cast/` | Casting blocks to TVs, speakers and other Plays |
 | `receiving/` | Letting other Plays cast here: the advert, pairing with a PIN, a window for each cast |
 | `palette/` | The command palette and Go to… |
@@ -209,7 +214,6 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `screens/` | Screens; `blackout/`: covering the others |
 | `pip/` | Picture in Picture, macOS |
 | `telemetry/` | The telemetry window of the whole app's state, in debug builds |
-| `ui/` | Generic components, the theme, the window's frame |
 | `testing/` | Helpers for tests |
 
 ## Naming
@@ -218,7 +222,9 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   `<thing>.rs` (`Block`, `PlayerWindow`, `Palette`); what draws it is
   `<thing>_view.rs` (`BlockView`, `PlayerWindowView`, `PaletteView`), and
   each part a view draws is a `<part>_view.rs` of its own.
-- `src/ui` names no feature; `src/ui/tests/generic.rs` checks.
+- `src/audio` names no window. It asks the windows through
+  `audio::Windows`, which the app sets. `src/audio/tests/windowless.rs`
+  checks.
 - Code one OS builds is in `<file>+macos.rs` or `<file>+linux.rs` beside
   the shared file (`mod+linux.rs` for a `mod.rs`), declared with `#[path]`
   under its `cfg`, as `mod os` where each OS has one, else `mod macos` or

@@ -1,6 +1,6 @@
 //! Screenshots drawn with no window, which needs a GPU.
 
-use crate::media::canvas::tests::canvas;
+use media::testing::canvas;
 
 use super::*;
 

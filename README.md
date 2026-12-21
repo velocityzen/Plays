@@ -34,6 +34,10 @@ GPU-accelerated UI framework of Zed.
 - Gapless: sound files in a playlist play with no gap between them
 - Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream
   and seek back in it
+- An HLS stream, live or not, plays in the versions its network keeps up
+  with, picked as dash.js picks them, within the resolution limit
+- HLS playlists with `EXT-X-DEFINE` variables, over the network or saved
+  on disk
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - The keys 1 to 9 seek to 10% to 90% of the file
 - Frame-accurate scrubbing and frame stepping
@@ -277,8 +281,8 @@ supports, see [docs/airplay.md](docs/airplay.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR
   screen there yet.
-- The tone mapping of Dolby Vision leaves out its tone detail, and the
-  mid-contrast, clip and color vector trims of level 8.
+- The tone mapping of Dolby Vision leaves out its tone detail, and the clip
+  trim of level 8.
 - On Linux, Plays copies frames decoded on the GPU back from the GPU to draw
   them. If you play many large videos, lower Settings → Video → Resolution
   limit.
@@ -305,8 +309,10 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | Bluetooth headphones                                            | ✅    | ⬜    |
 | AirPlay 2 speaker                                               | ✅    | ⬜    |
 | AirPlay 1 speaker, such as an AirPort Express                   | ⬜    | ⬜    |
-| Apple TV                                                        | ✅    | ⬜    |
+| Apple TV 4K                                                     | ✅    | ⬜    |
+| Apple TV 3                                                      | ✅    | ⬜    |
 | TV of another make with AirPlay                                 | ✅    | ⬜    |
+| Streaming box of another make with AirPlay, such as a Roku      | ✅    | ⬜    |
 | Chromecast                                                      | ⬜    | ⬜    |
 | Google TV                                                       | ⬜    | ⬜    |
 | Nest speaker or display                                         | ⬜    | ⬜    |

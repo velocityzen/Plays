@@ -225,10 +225,7 @@ fn fits_a_scene_by_its_hdr10_plus_curve_where_asked() {
 /// colorist's trims for a 100-nit display darkening it: slope 0.8, power
 /// 1.1.
 fn darkened_shot() -> ([u16; 3], Trim) {
-    let trim = Trim {
-        target: 2081,
-        codes: [1229, 2048, 2458, 2048, 2048],
-    };
+    let trim = Trim::new(2081, [1229, 2048, 2458, 2048, 2048]);
     ([0, 2081, 3079], trim)
 }
 

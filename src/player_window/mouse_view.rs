@@ -14,10 +14,9 @@ use gpui::{
 use super::focus::mouse_brings_blocks;
 use super::{PlayerWindowView, TOOLBAR, toolbar_view};
 use crate::settings::{ControlsVisibility, Settings};
-use crate::ui;
-use crate::ui::fade::Fades;
-use crate::ui::theme::motion::MOUSE_IDLE;
-use crate::ui::traffic_lights;
+use ui::fade::Fades;
+use ui::theme::motion::MOUSE_IDLE;
+use ui::traffic_lights;
 
 /// The mouse in the window, as its blocks are drawn.
 pub(super) struct Mouse {

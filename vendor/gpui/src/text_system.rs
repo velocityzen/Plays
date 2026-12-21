@@ -1,19 +1,28 @@
+// Plays: see `TextSystem::add_fonts`.
+mod added_fonts;
 mod font_fallbacks;
 mod font_features;
+// Plays: see `TextSystem::rasterize_line_glyph`.
+mod glyph_raster;
 mod line;
 mod line_layout;
 mod line_wrapper;
+// Plays: see `TextSystem::win_metrics`.
+mod subtitle_metrics;
 
 pub use font_fallbacks::*;
 pub use font_features::*;
+pub use glyph_raster::*;
 pub use line::*;
 pub use line_layout::*;
 pub use line_wrapper::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
+pub(crate) use subtitle_metrics::win_metrics_from_os2;
 
 use crate::{
-    Bounds, DevicePixels, Hsla, IsZero, Pixels, PlatformTextSystem, Point, Result, SharedString, Size,
+    Bounds, DevicePixels, Hsla, Pixels, PlatformTextSystem, Point, Result, SharedString, Size,
     StrikethroughStyle, UnderlineStyle, px,
 };
 use anyhow::{Context as _, anyhow};
@@ -24,7 +33,6 @@ use itertools::Itertools;
 use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard};
 use smallvec::{SmallVec, smallvec};
 use std::{
-    borrow::Cow,
     cmp,
     fmt::{Debug, Display, Formatter},
     hash::{Hash, Hasher},
@@ -55,14 +63,14 @@ pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
     font_ids_by_font: RwLock<FxHashMap<Font, Result<FontId>>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
-    win_metrics: RwLock<FxHashMap<FontId, Option<[f32; 2]>>>,
+    /// Plays: see `TextSystem::win_metrics`.
+    win_metrics: subtitle_metrics::WinMetrics,
     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<LineWrapper>>>,
     font_runs_pool: Mutex<Vec<Vec<FontRun>>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
-    /// Plays: a hash of each font added, keyed for this process, for each
-    /// to be added once, however often it's handed over.
-    added_fonts: Mutex<(std::hash::RandomState, collections::HashSet<u64>)>,
+    /// Plays: see `TextSystem::add_fonts`.
+    added_fonts: added_fonts::AddedFonts,
 }
 
 impl TextSystem {
@@ -70,12 +78,12 @@ impl TextSystem {
         TextSystem {
             platform_text_system,
             font_metrics: RwLock::default(),
-            win_metrics: RwLock::default(),
+            win_metrics: Default::default(),
             raster_bounds: RwLock::default(),
             font_ids_by_font: RwLock::default(),
             wrapper_pool: Mutex::default(),
             font_runs_pool: Mutex::default(),
-            added_fonts: Mutex::default(),
+            added_fonts: Default::default(),
             fallback_font_stack: smallvec![
                 // TODO: Remove this when Linux have implemented setting fallbacks.
                 font(".ZedMono"),
@@ -104,30 +112,6 @@ impl TextSystem {
         names.sort();
         names.dedup();
         names
-    }
-
-    /// Add a font's data to the text system.
-    ///
-    /// Plays: those not added yet, and forget which fonts were found for
-    /// which, as those added may now be found for some, those not found
-    /// before too; how many were new.
-    pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<usize> {
-        use std::hash::BuildHasher as _;
-        let fonts: Vec<_> = {
-            let mut added = self.added_fonts.lock();
-            let (key, hashes) = &mut *added;
-            fonts
-                .into_iter()
-                .filter(|font| hashes.insert(key.hash_one(font.as_ref())))
-                .collect()
-        };
-        if fonts.is_empty() {
-            return Ok(0);
-        }
-        let count = fonts.len();
-        let added = self.platform_text_system.add_fonts(fonts);
-        self.font_ids_by_font.write().clear();
-        added.map(|()| count)
     }
 
     /// Get the FontId for the configure font family and style.
@@ -279,17 +263,6 @@ impl TextSystem {
         self.read_metrics(font_id, |metrics| metrics.x_height(font_size))
     }
 
-    /// Plays: where the font's underline goes, from the baseline (below it
-    /// if less than 0), as subtitles draw underlines.
-    pub fn underline_position(&self, font_id: FontId, font_size: Pixels) -> Pixels {
-        self.read_metrics(font_id, |metrics| metrics.underline_position(font_size))
-    }
-
-    /// Plays: how thick the font's underline is.
-    pub fn underline_thickness(&self, font_id: FontId, font_size: Pixels) -> Pixels {
-        self.read_metrics(font_id, |metrics| metrics.underline_thickness(font_size))
-    }
-
     /// Get the recommended distance from the baseline for the given font
     pub fn ascent(&self, font_id: FontId, font_size: Pixels) -> Pixels {
         self.read_metrics(font_id, |metrics| metrics.ascent(font_size))
@@ -299,20 +272,6 @@ impl TextSystem {
     /// in single spaced text.
     pub fn descent(&self, font_id: FontId, font_size: Pixels) -> Pixels {
         self.read_metrics(font_id, |metrics| metrics.descent(font_size))
-    }
-
-    /// Plays: the font's OS/2 win ascent and descent, in ems, if it has
-    /// them and they add up to more or less than none, as libass sizes
-    /// subtitles by them.
-    pub fn win_metrics(&self, font_id: FontId) -> Option<[f32; 2]> {
-        if let Some(&metrics) = self.win_metrics.read().get(&font_id) {
-            return metrics;
-        }
-        *self
-            .win_metrics
-            .write()
-            .entry(font_id)
-            .or_insert_with(|| self.platform_text_system.win_metrics(font_id))
     }
 
     /// Get the recommended baseline offset for the given font and line height.
@@ -380,60 +339,6 @@ impl TextSystem {
         self.platform_text_system
             .rasterize_glyph(params, raster_bounds)
     }
-
-    /// Plays: rasterize a glyph of a line into memory, as
-    /// `Window::paint_glyph` (or `paint_emoji`) would draw it at
-    /// `scale_factor`. `None` for a glyph without pixels, such as a space.
-    pub fn rasterize_line_glyph(
-        &self,
-        glyph: &LineGlyph,
-        scale_factor: f32,
-    ) -> Result<Option<GlyphRaster>> {
-        let origin = glyph.origin.scale(scale_factor);
-        // The same steps as `paint_glyph` and `paint_emoji`.
-        let subpixel_variant = if glyph.is_emoji {
-            Point::default()
-        } else {
-            Point {
-                x: (origin.x.0.fract() * SUBPIXEL_VARIANTS_X as f32).floor() as u8,
-                y: (origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,
-            }
-        };
-        let params = RenderGlyphParams {
-            font_id: glyph.font_id,
-            glyph_id: glyph.glyph_id,
-            font_size: glyph.font_size,
-            subpixel_variant,
-            scale_factor,
-            is_emoji: glyph.is_emoji,
-        };
-        let raster_bounds = self.raster_bounds(&params)?;
-        if raster_bounds.is_zero() {
-            return Ok(None);
-        }
-        let (size, bytes) = self.rasterize_glyph(&params)?;
-        let origin = Point {
-            x: DevicePixels(origin.x.0.floor() as i32) + raster_bounds.origin.x,
-            y: DevicePixels(origin.y.0.floor() as i32) + raster_bounds.origin.y,
-        };
-        Ok(Some(GlyphRaster {
-            origin,
-            size,
-            bytes,
-        }))
-    }
-}
-
-/// Plays: a glyph rasterized into memory.
-#[derive(Clone, Debug)]
-pub struct GlyphRaster {
-    /// Where its top left pixel goes, in device pixels.
-    pub origin: Point<DevicePixels>,
-    /// Its width and height, in device pixels.
-    pub size: Size<DevicePixels>,
-    /// A byte of coverage a pixel, row by row; for emoji four, BGRA with
-    /// straight alpha.
-    pub bytes: Vec<u8>,
 }
 
 /// The GPUI text layout subsystem.

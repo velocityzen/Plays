@@ -1,8 +1,11 @@
-//! The console in a window of its own (`console_window`): what its block
-//! plays, as the console over it says, kept up to date, under headings;
-//! and with them what changes how it plays: its tracks, and files added
-//! to them, how its picture fits it, its aspect ratio and crop, and the
-//! sound's delay and the subtitles'. It's called what the block is.
+//! The console in a window of its own (`console_window`): the block's
+//! transport, as its controls have it, in the middle of its title bar,
+//! which shows no title; then what it plays, as the console over it says,
+//! kept up to date, under headings; and with them what changes how it
+//! plays: its tracks, and files added to them, how its picture fits it,
+//! its aspect ratio and crop, and the sound's delay and the subtitles'.
+//! It's called what the block is, as the Window menu says. Its groups and
+//! rows are small, as PlayCast's are.
 
 use gpui::prelude::*;
 use gpui::{
@@ -15,24 +18,27 @@ use super::block::{self, Block};
 use super::console::{DELAY, Row, Topic};
 use super::console_view::lines;
 use super::console_window;
+use super::controls_view::{self, command_tooltip};
 use super::tracks::{track_choices, track_heading};
 use super::tracks_view::{select_command, track_row};
 use crate::api::Run;
 use crate::api::commands::video;
+use crate::folded;
 use crate::id::Id;
-use crate::media::decoder::MediaInfo;
-use crate::media::fitting::Speed;
-use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::media::tracks::TrackKind;
 use crate::player_window::float_with_players;
 use crate::screens;
 use crate::settings::VideoFit;
 use crate::settings::fields::FITS;
-use crate::ui::APP_ID;
-use crate::ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
-use crate::ui::frame::{framed, title_bar};
-use crate::ui::theme::Theme;
-use crate::ui::theme::console::{FONT, REFRESH, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use media::decoder::MediaInfo;
+use media::fitting::Speed;
+use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use media::tracks::TrackKind;
+use ui::APP_ID;
+use ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
+use ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
+use ui::theme::Theme;
+use ui::theme::console::{FONT, REFRESH, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
 
 pub struct ConsoleWindowView {
     pub(super) block: WeakEntity<Block>,
@@ -68,14 +74,17 @@ impl ConsoleWindowView {
             }
         };
         let title = title_of(block.read(cx));
+        // On macOS its transport is in the title bar, with the traffic
+        // lights, as the playlist window's tools are.
+        let mac = cfg!(target_os = "macos");
         let handle = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 display_id: screen,
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.clone()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
+                    appears_transparent: mac,
+                    traffic_light_position: mac.then_some(TRAFFIC_LIGHTS),
                 }),
                 window_min_size: Some(WINDOW_MIN_SIZE),
                 app_id: Some(APP_ID.into()),
@@ -108,6 +117,7 @@ impl ConsoleWindowView {
             }
         })
         .detach();
+        folded::observe(cx);
         // What it shows changes as the block plays, which draws nothing
         // here.
         let refresh = cx.spawn(async move |this, cx| {
@@ -142,9 +152,12 @@ impl ConsoleWindowView {
 impl Render for ConsoleWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let groups = match self.block.upgrade() {
-            Some(block) => self.groups(&block, &theme, window, cx),
-            None => Vec::new(),
+        let (transport, groups) = match self.block.upgrade() {
+            Some(block) => (
+                Some(self.transport(&block, cx)),
+                self.groups(&block, &theme, window, cx),
+            ),
+            None => (None, Vec::new()),
         };
         let content = div()
             .size_full()
@@ -153,17 +166,19 @@ impl Render for ConsoleWindowView {
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(theme.font.clone())
-            .children(title_bar(Some(self.title.clone()), true, window))
+            .child(top(transport, window))
             .child(
                 div()
                     .id("console-window")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_4()
+                    // Its title bar has room enough over the first group.
+                    .px_3()
+                    .pb_3()
                     .flex()
                     .flex_col()
-                    .gap_5()
+                    .gap_4()
                     .children(groups),
             );
         framed(content, true, window, &theme)
@@ -171,6 +186,33 @@ impl Render for ConsoleWindowView {
 }
 
 impl ConsoleWindowView {
+    /// The block's transport, as its controls have it, in the middle: the
+    /// file before, skip back, play or pause, skip forward, and the file
+    /// after.
+    fn transport(&self, block: &Entity<Block>, cx: &mut Context<Self>) -> gpui::Div {
+        let keys = {
+            let block = block.read(cx);
+            let info = block.player().info();
+            controls_view::transport(block, info.as_deref())
+        };
+        let keys = keys.map(|key| {
+            let command = key.command;
+            Button::icon(key.id, key.icon)
+                .small()
+                .tooltip(command_tooltip(command, cx))
+                .disabled(key.disabled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.send(command, Value::Null, cx);
+                }))
+        });
+        div()
+            .debug_selector(|| "transport".into())
+            .flex()
+            .justify_center()
+            .gap_1()
+            .children(keys)
+    }
+
     /// A group for each thing the console says, each with what changes
     /// it.
     fn groups(
@@ -233,13 +275,16 @@ impl ConsoleWindowView {
     ) -> FormGroup {
         let (delay, rows): (Vec<Row>, Vec<Row>) =
             rows.into_iter().partition(|&(label, _)| label == DELAY);
-        let mut group = FormGroup::new().title(heading(topic)).child(
-            lines(rows, theme.text_muted)
-                .px_3()
-                .py_2p5()
-                .font_family(FONT)
-                .text_xs(),
-        );
+        let mut group = folded::CONSOLE
+            .group(heading(topic, state.stream), cx)
+            .small()
+            .child(
+                lines(rows, theme.text_muted)
+                    .px_3()
+                    .py_2p5()
+                    .font_family(FONT)
+                    .text_xs(),
+            );
         let kind = match topic {
             Topic::File => return group,
             Topic::Video => TrackKind::Video,
@@ -247,7 +292,7 @@ impl ConsoleWindowView {
             Topic::Subtitles => TrackKind::Subtitle,
         };
         if let Some((_, value)) = delay.into_iter().next() {
-            group = group.child(FormRow::new(DELAY, self.delay(kind, value, state, cx)));
+            group = group.child(FormRow::new(DELAY, self.delay(kind, value, state, cx)).small());
         }
         let Some(info) = info else {
             return group;
@@ -420,25 +465,30 @@ impl ConsoleWindowView {
                 Segmented::new("fit", &FITS, state.fit)
                     .small()
                     .on_select(move |&value, _, cx| fit(video::set_fit(value), cx)),
-            ),
+            )
+            .small(),
             FormRow::new(
                 "Aspect ratio",
                 Segmented::new("aspect-ratio", &aspects, state.aspect)
                     .small()
                     .on_select(move |&value, _, cx| aspect(video::set_aspect_ratio(value), cx)),
-            ),
+            )
+            .small(),
             FormRow::new(
                 "Crop",
                 Segmented::new("crop", &crops, state.crop)
                     .small()
                     .on_select(move |&value, _, cx| crop(video::set_crop(value), cx)),
-            ),
+            )
+            .small(),
         ]
     }
 }
 
 /// What the controls show of the block: how it plays now.
 struct State {
+    /// Whether it plays a stream, from a URL.
+    stream: bool,
     audio_delay: f64,
     subtitle_delay: f64,
     subtitle_speed: Speed,
@@ -452,6 +502,7 @@ impl State {
         let player = block.player();
         let adjustments = block.adjustments();
         Self {
+            stream: player.is_network(),
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed(),
@@ -462,13 +513,46 @@ impl State {
     }
 }
 
+/// What runs along its window's top, over what scrolls: the block's
+/// `transport`, in the middle. On macOS that's its title bar, with the
+/// traffic lights. Where the app draws the window's decorations, it's the
+/// strip that moves the window, with as much room on each side as the
+/// window's buttons take. Elsewhere it's under the system's title bar.
+fn top(transport: Option<gpui::Div>, window: &Window) -> gpui::Div {
+    let moves = drawn_by_app(window);
+    let height = if cfg!(target_os = "macos") {
+        TOP
+    } else {
+        TOOLBAR_HEIGHT
+    };
+    let drag = |id: &'static str| {
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_1()
+            .h_full()
+            .when(moves, moves_window)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(height)
+        .px(buttons_room(true, window))
+        .child(drag("drag-start"))
+        .children(transport)
+        .child(drag("drag-end"))
+}
+
 /// Its window's title: the console of what the block is called.
 fn title_of(block: &Block) -> SharedString {
     format!("Console — {}", block.header_title()).into()
 }
 
-fn heading(topic: Topic) -> &'static str {
+/// The heading of `topic`'s group: a `stream`'s first is its own.
+fn heading(topic: Topic, stream: bool) -> &'static str {
     match topic {
+        Topic::File if stream => "Stream",
         Topic::File => "File",
         Topic::Video => "Video",
         Topic::Audio => "Audio",

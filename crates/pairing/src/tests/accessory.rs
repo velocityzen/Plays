@@ -83,6 +83,27 @@ fn with_no_pin_shown_pair_setup_is_refused() {
     );
 }
 
+/// The PIN taken is the one to show: a kept one through wrong tries, an
+/// offered one till it's tried, and none once withdrawn.
+#[test]
+fn the_pin_taken_is_shown_till_spent_or_withdrawn() {
+    let mut accessory = new("receiver");
+    assert_eq!(accessory.pin(), None, "none offered yet");
+
+    accessory.keep_pin("1234");
+    assert_eq!(pair(&mut accessory, "0000").unwrap_err(), Error::WrongPin);
+    assert_eq!(accessory.pin(), Some("1234"), "kept through a wrong try");
+
+    accessory.offer_pin("2468");
+    assert_eq!(accessory.pin(), Some("2468"));
+    assert_eq!(pair(&mut accessory, "0000").unwrap_err(), Error::WrongPin);
+    assert_eq!(accessory.pin(), None, "spent on its one try");
+
+    accessory.keep_pin("1357");
+    accessory.withdraw_pin();
+    assert_eq!(accessory.pin(), None);
+}
+
 /// Transient pairing gives a session to anyone who knows its PIN, so it's
 /// refused unless it was asked for.
 #[test]

@@ -53,15 +53,15 @@ use crate::audio::{AudioEngine, OutputLease};
 use crate::block::Block;
 use crate::cast::{self, Casting};
 use crate::id::Id;
-use crate::media::picture;
-use crate::media::picture::Tone;
 use crate::palette::Listing;
 use crate::progress;
 use crate::screens;
 use crate::settings::{Deblocking, OverVideo, Settings, Upscaling, VideoFit};
-use crate::ui::APP_ID;
-use crate::ui::theme;
-use crate::ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
+use media::picture;
+use media::picture::Tone;
+use ui::APP_ID;
+use ui::theme;
+use ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 
 /// What a window tells what draws it.
 pub enum PlayerWindowEvent {
@@ -165,7 +165,8 @@ pub struct PlayerWindow {
     /// Where it was before Output Device put it full screen elsewhere.
     home: Option<Home>,
     /// The screen it was on as it last moved, but while Output Device had
-    /// it away, its sound following it from there (`note_screen`).
+    /// it away, its sound following it from there (`note_screen`): none
+    /// till it's known what plays where, as it opens.
     on_screen: Option<u32>,
     /// The speakers of the screen Output Device sent it to, which its
     /// blocks without an output of their own play through instead of the
@@ -176,6 +177,9 @@ pub struct PlayerWindow {
     _casting_subscription: Subscription,
     _activation_subscription: Subscription,
     _bounds_subscription: Subscription,
+    /// Its screen's speakers looked at again as the outputs, or the app's,
+    /// change: as it opens, before they're known.
+    _outputs_subscription: Subscription,
 }
 
 impl EventEmitter<PlayerWindowEvent> for PlayerWindow {}
@@ -311,6 +315,8 @@ impl PlayerWindow {
                 block.update(cx, |block, _| block.set_previews(previews));
             }
         }
+        // The output the app plays through may be known now.
+        self.note_screen(window, cx);
         cx.notify();
     }
 
@@ -334,6 +340,16 @@ impl PlayerWindow {
         let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
             this.note_place(window, cx);
             this.note_screen(window, cx);
+        });
+        let outputs_subscription = cx
+            .observe_global_in::<AudioEngine>(window, |this, window, cx| {
+                this.note_screen(window, cx)
+            });
+        // Where it opens, once it's made.
+        let this = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            this.update(cx, |this, cx| this.note_screen(window, cx))
+                .ok();
         });
         cx.on_release(|this, cx| {
             this.closed(cx);
@@ -368,7 +384,7 @@ impl PlayerWindow {
             moving_to: None,
             place: Place::of(window, cx),
             home: None,
-            on_screen: screens::of(window, cx),
+            on_screen: None,
             screen_sound: None,
             gamma: cx.global::<Settings>().gamma(),
             tone: cx.global::<Settings>().tone_mapping,
@@ -381,6 +397,7 @@ impl PlayerWindow {
             _casting_subscription: casting_subscription,
             _activation_subscription: activation_subscription,
             _bounds_subscription: bounds_subscription,
+            _outputs_subscription: outputs_subscription,
         }
     }
 }

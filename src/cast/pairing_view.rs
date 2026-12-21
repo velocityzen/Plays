@@ -15,10 +15,10 @@ use gpui::{
 use super::Casting;
 use super::pairing::{Pairer, StartPairing, Step};
 use super::target::Asks;
-use crate::ui::components::{Button, Icon, Panel, Sizable};
-use crate::ui::text_input::TextInput;
-use crate::ui::theme::text::TextStyle;
-use crate::ui::theme::{Theme, dialog, radius};
+use ui::components::{Button, Icon, Panel, Sizable};
+use ui::text_input::TextInput;
+use ui::theme::text::TextStyle;
+use ui::theme::{Theme, dialog, radius};
 
 /// How often the sheet looks at how pairing goes.
 const PAIRING_POLL: Duration = Duration::from_millis(100);

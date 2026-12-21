@@ -4,8 +4,8 @@
 //! cast to, then the one cast to while it isn't found.
 
 use crate::cast::Device;
-use crate::media::output::DeviceInfo;
 use crate::settings::AudioDevice;
+use media::output::DeviceInfo;
 
 /// The app's output, while none is picked.
 pub const SYSTEM_DEFAULT: &str = "System Default";

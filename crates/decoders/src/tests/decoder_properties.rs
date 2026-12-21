@@ -11,7 +11,7 @@ use super::*;
 use crate::pool::Policy;
 use crate::testing::{
     av1_clip, bigger_clip, clip, decoded, garbled, open_gop_clip, packets, pool, prores_clip,
-    setup, vp9_clip, without_its_gpu,
+    refused, setup, vp9_clip, without_its_gpu,
 };
 
 /// A pool that keeps decoders let go of, for others to take again.
@@ -93,8 +93,9 @@ struct Seek {
 /// One decoder of a clip of any codec there's one of, on the GPU or not,
 /// on any threads, at times one the pool kept, decoding from any of its
 /// keyframes (of the H.264 clip an IDR or an I-frame of an open GOP) after
-/// a seek, its end given or not: the clip, the threads, and its seeks.
-fn seeked(tc: &TestCase, hardware: bool) -> (PathBuf, usize, Vec<Seek>) {
+/// a seek, its end given or not: the clip, the threads, and its seeks. None
+/// where the GPU refused it, said so.
+fn seeked(tc: &TestCase, hardware: bool) -> Option<(PathBuf, usize, Vec<Seek>)> {
     let clips = vec![open_gop_clip(), av1_clip(), vp9_clip(), prores_clip()];
     let path = tc.draw(gs::sampled_from(clips));
     let in_software = tc.draw(threads());
@@ -127,6 +128,9 @@ fn seeked(tc: &TestCase, hardware: bool) -> (PathBuf, usize, Vec<Seek>) {
         let frames = (decoded(&mut decoder, &packets[from..to], end).iter())
             .map(said)
             .collect();
+        if refused(&decoder) {
+            return None;
+        }
         let on_gpu = decoder.hardware().is_some();
         if on_gpu {
             tc.event(format!("on the GPU, {:?}", decoder.id()));
@@ -139,7 +143,7 @@ fn seeked(tc: &TestCase, hardware: bool) -> (PathBuf, usize, Vec<Seek>) {
             frames,
         });
     }
-    (path, in_software, done)
+    Some((path, in_software, done))
 }
 
 /// The times of `frames`.
@@ -153,7 +157,9 @@ fn times(frames: &[Said]) -> Vec<Option<i64>> {
 #[hegel::test(test_cases = 60)]
 fn after_a_seek_to_any_keyframe_it_decodes_as_a_fresh_decoder_does(tc: TestCase) {
     let hardware = tc.draw(gs::booleans());
-    let (path, in_software, seeks) = seeked(&tc, hardware);
+    let Some((path, in_software, seeks)) = seeked(&tc, hardware) else {
+        return;
+    };
     let (_, _, packets) = stream(&path);
     for seek in seeks {
         let (from, to) = (seek.from, seek.to);
@@ -161,6 +167,9 @@ fn after_a_seek_to_any_keyframe_it_decodes_as_a_fresh_decoder_does(tc: TestCase)
         let want: Vec<_> = (decoded(&mut fresh, &packets[from..to], seek.end).iter())
             .map(said)
             .collect();
+        if refused(&fresh) {
+            return;
+        }
         assert_eq!(seek.on_gpu, fresh.hardware().is_some(), "where it decodes");
         assert_eq!(times(&seek.frames), times(&want), "from {from} to {to}");
         assert!(seek.frames == want, "pixels from {from} to {to}");
@@ -172,7 +181,9 @@ fn after_a_seek_to_any_keyframe_it_decodes_as_a_fresh_decoder_does(tc: TestCase)
 /// threads, which hold frames back as many.
 #[hegel::test(test_cases = 60)]
 fn after_a_seek_to_any_keyframe_on_the_gpu_its_frames_are_those_software_gives(tc: TestCase) {
-    let (path, in_software, seeks) = seeked(&tc, true);
+    let Some((path, in_software, seeks)) = seeked(&tc, true) else {
+        return;
+    };
     let (parameters, _, packets) = stream(&path);
     let threads = Threads::of(&parameters, in_software);
     for seek in seeks {
@@ -444,6 +455,9 @@ fn in_memory_it_gives_each_frame_it_decodes_copied_from_the_gpu(tc: TestCase) {
                 want.push(said(&decoded));
             }
         }
+    }
+    if refused(&in_memory) || refused(&as_decoded) {
+        return;
     }
     assert_eq!(given, want);
 }

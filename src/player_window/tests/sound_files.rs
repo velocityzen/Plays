@@ -9,11 +9,9 @@ use super::{drawn_in, open};
 use crate::settings::{Save, Settings, ThemeMode, Visualizer};
 use crate::testing::view_of;
 use crate::testing::{self, find, fixture, shows, wait_until};
-use crate::ui::theme::Theme;
-use crate::ui::theme::panel;
-use crate::ui::theme::player::{
-    COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE, SPEAKER_OPACITY,
-};
+use ui::theme::Theme;
+use ui::theme::panel;
+use ui::theme::player::{COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE, SPEAKER_OPACITY};
 
 #[gpui::test]
 fn a_tagged_song_shows_its_title_artist_album_and_quality(cx: &mut TestAppContext) {

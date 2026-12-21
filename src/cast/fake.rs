@@ -11,6 +11,7 @@ use stream_server::Profile;
 use super::target::{
     Device, Error, Load, Played, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
+use crate::time::Seconds;
 
 /// What a fake device was told.
 #[derive(Clone, PartialEq, Debug)]
@@ -36,6 +37,8 @@ pub struct Screen {
     pub gone: bool,
     /// What it plays, as the stream server is to serve it.
     pub profile: Profile,
+    /// How many times it was asked what it's doing.
+    pub asked: u32,
 }
 
 /// Each device, and its side.
@@ -61,12 +64,13 @@ impl FakeTarget {
             calls: Vec::new(),
             status: Status {
                 state: State::Paused,
-                position: 0.0,
+                position: Seconds(0.0),
                 at: None,
                 duration: None,
             },
             gone: false,
             profile: Profile::default(),
+            asked: 0,
         };
         devices.push((device.clone(), Arc::new(Mutex::new(screen))));
         device
@@ -154,9 +158,9 @@ impl Session for FakeSession {
                 } else {
                     State::Paused
                 },
-                position: load.start,
+                position: Seconds(load.start),
                 at: None,
-                duration: load.duration,
+                duration: load.duration.map(Seconds),
             }
         })
     }
@@ -169,8 +173,8 @@ impl Session for FakeSession {
         self.told(Call::Pause, |status| status.state = State::Paused)
     }
 
-    fn seek(&mut self, time: f64) -> Result<(), Error> {
-        self.told(Call::Seek(time), |status| status.position = time)
+    fn seek(&mut self, time: Seconds) -> Result<(), Error> {
+        self.told(Call::Seek(time.0), |status| status.position = time)
     }
 
     fn set_volume(&mut self, volume: f32, muted: bool) -> Result<(), Error> {
@@ -190,7 +194,8 @@ impl Session for FakeSession {
     }
 
     fn status(&mut self) -> Result<Status, Error> {
-        let screen = self.screen.lock();
+        let mut screen = self.screen.lock();
+        screen.asked += 1;
         if screen.gone {
             Err(Error::Gone)
         } else {

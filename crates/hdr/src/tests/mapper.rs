@@ -2,8 +2,8 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
-use crate::shot::{GRADED_WHITE_NITS, TABLE_STEPS, saturated};
-use crate::{MOST_ANCHORS, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
+use crate::shot::{GRADED_WHITE_NITS, TABLE_STEPS, saturated, six_vectored};
+use crate::{CmVersion, MOST_ANCHORS, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -307,9 +307,18 @@ fn shot_curve(tc: &TestCase) -> Option<ShotCurve> {
             .map(|_| Trim {
                 target: code(),
                 codes: std::array::from_fn(|_| code()),
+                mid_contrast: code(),
+                vectors: std::array::from_fn(|_| {
+                    std::array::from_fn(|_| tc.draw(gs::integers::<u8>()))
+                }),
             })
             .collect();
-        ShotCurve::new(level1, level3, code(), &trims)
+        let version = if tc.draw(gs::booleans()) {
+            CmVersion::V4_0
+        } else {
+            CmVersion::V2_9
+        };
+        ShotCurve::new(level1, level3, code(), &trims).for_version(version)
     })
 }
 
@@ -396,7 +405,7 @@ fn faint(shot: &ShotCurve, light: [f32; 3]) -> f32 {
     let fitted = shot.fitted(GRADED_WHITE_NITS);
     let steps = TABLE_STEPS as f32;
     let mut faint = 0.0;
-    let [darkest, brightest_in_shot] = fitted.source;
+    let [darkest, brightest_in_shot] = fitted.shape.ends();
     if (brightest_in_shot - darkest) * steps <= 4.0 {
         let step = (nits_to_pq(brightest * REFERENCE_WHITE_NITS) * steps)
             .floor()
@@ -432,7 +441,8 @@ fn fitted_by(
         let lit = fitted.light(brightest);
         let [.., chroma, saturation] = fitted.trims;
         let rgb = rgb.map(|c| c * lit / brightest);
-        return saturated(rgb, chroma, saturation, fitted.peak_light);
+        let rgb = saturated(rgb, chroma, saturation, fitted.peak_light);
+        return six_vectored(rgb, fitted.vectors, fitted.white, fitted.peak_light);
     }
     let fitted = curve.and_then(|curve| {
         let peak = curve.peak / REFERENCE_WHITE_NITS;

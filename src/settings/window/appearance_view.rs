@@ -8,9 +8,9 @@ use super::form::{Group, Row, group, row, row_for, set, swatches_of};
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
-use crate::ui::components::{Segmented, Switch};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::APPEARANCE_COLOR;
+use ui::components::{Segmented, Switch};
+use ui::theme::Theme;
+use ui::theme::settings::APPEARANCE_COLOR;
 
 pub(super) struct AppearancePane;
 

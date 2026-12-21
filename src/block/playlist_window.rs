@@ -13,7 +13,7 @@ use crate::block::playlist_window_view::PlaylistWindowView;
 impl Block {
     /// Whether its playlist window is open.
     pub fn shows_playlist_window(&self) -> bool {
-        self.playlist_window.is_some()
+        self.playlist_window.is_open()
     }
 }
 
@@ -26,7 +26,7 @@ pub fn turn_playlist_window(
     turn: impl FnOnce(bool) -> bool,
     cx: &mut App,
 ) {
-    let open = block.read(cx).playlist_window;
+    let open = block.read(cx).playlist_window.open();
     match (open, turn(open.is_some())) {
         (Some(handle), true) => {
             handle
@@ -41,7 +41,7 @@ pub fn turn_playlist_window(
         }
         (None, true) => match PlaylistWindowView::open_window(block, window, cx) {
             Ok(handle) => block.update(cx, |block, cx| {
-                block.playlist_window = Some(handle);
+                block.playlist_window.opened(handle);
                 cx.notify();
             }),
             Err(err) => log::error!("could not open the playlist window: {err:#}"),
@@ -55,7 +55,7 @@ pub fn turn_playlist_window(
 /// it's closed, and brought to the front for the keys.
 pub fn ask_for_playlist_urls(block: &Entity<Block>, window: AnyWindowHandle, cx: &mut App) {
     turn_playlist_window(block, window, |_| true, cx);
-    if let Some(handle) = block.read(cx).playlist_window {
+    if let Some(handle) = block.read(cx).playlist_window.open() {
         handle
             .update(cx, |view, window, cx| {
                 window.activate_window();
@@ -73,8 +73,7 @@ pub(in crate::block) fn closed(
     cx: &mut App,
 ) {
     block.update(cx, |block, cx| {
-        if block.playlist_window == Some(handle) {
-            block.playlist_window = None;
+        if block.playlist_window.closed(handle) {
             cx.notify();
         }
     });

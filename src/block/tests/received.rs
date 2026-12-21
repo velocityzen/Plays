@@ -2,11 +2,11 @@ use gpui::TestAppContext;
 
 use super::super::tests::opened;
 use super::*;
-use crate::media::Orientation;
-use crate::media::fitting::speeds;
-use crate::media::framing::{ASPECT_RATIOS, CROPS};
-use crate::media::hdr::ToneCurve;
 use crate::testing::{self, fixture};
+use media::Orientation;
+use media::fitting::speeds;
+use media::framing::{ASPECT_RATIOS, CROPS};
+use media::hdr::ToneCurve;
 
 #[gpui::test]
 fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppContext) {

@@ -19,11 +19,11 @@ use crate::api::args::{Arg, Kind};
 use crate::api::commands::output;
 use crate::api::{self, Spec, Target};
 use crate::files;
-use crate::media::tempo::{SPEEDS, speed_text};
-use crate::media::tracks;
 use crate::settings::fields::{self, Field};
 use crate::time::Seconds;
-use crate::ui::sentence::capitalized;
+use media::tempo::{SPEEDS, speed_text};
+use media::tracks;
+use ui::sentence::capitalized;
 
 /// One of the things to pick for an argument.
 #[derive(Clone, Debug, PartialEq)]
@@ -360,14 +360,14 @@ fn tracks(kind: &str, none: Option<&'static str>, on: &mut On) -> Vec<Choice> {
 }
 
 /// The media files in the front block's folder, the one it plays picked,
-/// each named whole (`files::address`).
+/// each named whole (`media::source::address`).
 fn folder_files(on: &mut On) -> Vec<Choice> {
     let (files, playing) = on.lookup.folder_files(on.window);
     files
         .into_iter()
         .map(|file| {
             let current = playing.as_ref() == Some(&file);
-            let path = files::address(&file);
+            let path = media::source::address(&file);
             Choice::new(files::name(&file), json!({ "path": path })).current(current)
         })
         .collect()

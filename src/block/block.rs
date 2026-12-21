@@ -8,37 +8,39 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
-use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task, WindowHandle};
+use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task};
 
-use self::osd::Osd;
 use self::playback::Playback;
+use super::around::{Around, Step};
 use super::console_window_view::ConsoleWindowView;
+use super::overlays::Overlays;
 use super::playlist::Playlist;
 use super::playlist_window_view::PlaylistWindowView;
-use crate::api::events::cues;
+use super::routing::Routing;
+use super::side::Side;
+use crate::api::events::{self, cues};
 use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
 use crate::cast::Device;
 use crate::hooks::Unhooked;
 use crate::id::Id;
-use crate::media::added::Added;
-use crate::media::chapters;
-use crate::media::clock::Time;
-use crate::media::decoder::MediaInfo;
-use crate::media::filtering::SharedFilters;
-use crate::media::fitting::Speed;
-use crate::media::framing::{Adjustments, Framing};
-use crate::media::nudge::Nudge;
-use crate::media::picking::{Carried, Picked, Wanted};
-use crate::media::picture::SharedTone;
-use crate::media::player::Tick;
-use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
 use crate::recents;
 use crate::settings::{AudioDevice, OverVideo, Settings, Upscaling, VideoFit};
 use crate::time::Seconds;
+use media::added::Added;
+use media::chapters;
+use media::clock::Time;
+use media::decoder::MediaInfo;
+use media::filtering::SharedFilters;
+use media::fitting::Speed;
+use media::framing::{Adjustments, Framing};
+use media::nudge::Nudge;
+use media::picking::{Carried, Picked, Wanted};
+use media::picture::SharedTone;
+use media::player::Tick;
+use media::{Mixer, Picture, PlayerOptions, Source};
 
 // The model's own files, which alone reach its fields besides this one:
 // what draws it goes through its methods.
@@ -87,7 +89,7 @@ pub enum BlockEvent {
     PictureInPicture(bool),
     /// It was told where to play (`cast_to`): its cast menu has done.
     CastTo,
-    /// What the menus show of it changed by itself, with no command
+    /// What the menus show of it, or events tell of it, changed
     /// (`Block::tell_changes`).
     Changed,
 }
@@ -102,20 +104,47 @@ pub enum PictureInPicture {
     Open,
 }
 
-/// What the menus show of a block that changes by itself, and whether its
-/// file failed, as it last told of them (`Block::tell_changes`).
+/// A block's change record: what the menus show of it and events tell of
+/// it, but where it is, as it last told of it (`Block::tell_changes`).
 #[derive(Default)]
 struct Told {
     /// What its file holds, held: changed, it is another (`Arc::make_mut`).
     info: Option<Arc<MediaInfo>>,
-    /// The chapter it's in.
-    chapter: Option<usize>,
     /// The device it casts to.
     casting: Option<Device>,
-    /// Whether it played through to its end and stopped.
-    played_out: bool,
-    /// Whether its file failed to play.
-    failed: bool,
+    playlist: Option<Playlist>,
+    /// The rest of it.
+    shown: Shown,
+}
+
+/// What `Told` has of a block, but what's compared in place.
+#[derive(Default, PartialEq)]
+struct Shown {
+    /// The chapter it's in.
+    chapter: Option<usize>,
+    label: Option<String>,
+    title: SharedString,
+    /// Counts the files opened in it.
+    opening: u64,
+    /// It knows what its file holds.
+    known: bool,
+    failed: Option<String>,
+    /// It plays, and has moved since it was set to.
+    playing: bool,
+    ended: bool,
+    /// Counts the seeks, and where the last went.
+    seeks: (u64, f64),
+    duration: Option<f64>,
+    volume: f32,
+    muted: bool,
+    speed: f64,
+    picture_in_picture: bool,
+    looping: bool,
+    deinterlace: bool,
+    console: bool,
+    console_window: bool,
+    playlist_window: bool,
+    over_video: OverVideo,
 }
 
 pub struct Block {
@@ -135,26 +164,14 @@ pub struct Block {
     title: SharedString,
     /// Its title without its extension, where it has one.
     stem: Option<SharedString>,
-    /// The files before and after this one in its folder, for the previous
-    /// and next buttons; `None` while the folder is being listed.
-    neighbors: Option<Neighbors>,
-    /// Lists the folder (`find_neighbors`).
-    finding_neighbors: Task<()>,
-    /// The files opened with this one, to play one after another, as
-    /// Settings → Playback can have them; for the previous and next
-    /// buttons in place of its folder's.
-    playlist: Option<Playlist>,
-    /// Counts the changes to its playlist, for its window to see them.
-    playlist_edits: u64,
-    /// Going on to the next file at the end of this one is called off, as
-    /// its countdown's cross does (`stay`).
-    stays: bool,
+    /// What plays before and after this file: its playlist, else its
+    /// folder's files; and whether it goes on to the next at its end.
+    around: Around,
     /// Where the seek bar is dragged to, until it plays from there.
     scrub: Option<f64>,
-    /// The panels it shows over its video.
-    over_video: OverVideo,
-    /// A note on what a shortcut did, and when it was shown.
-    osd: Option<(Osd, Instant)>,
+    /// The panels it shows over its video, and the note on what a shortcut
+    /// did.
+    overlays: Overlays,
     /// The subtitles hidden with a shortcut, to show again.
     hidden_subtitles: Option<usize>,
     /// Its subtitles being fitted to its sound, stopped as it's let go.
@@ -185,20 +202,14 @@ pub struct Block {
     /// The console, while it shows: what keeps it up to date.
     console: Option<Task<()>>,
     /// The console's window of its own, while it's open.
-    console_window: Option<WindowHandle<ConsoleWindowView>>,
+    console_window: Side<ConsoleWindowView>,
     /// Its playlist's window, while it's open.
-    playlist_window: Option<WindowHandle<PlaylistWindowView>>,
+    playlist_window: Side<PlaylistWindowView>,
     /// Picture in Picture, as the view drawing it says.
     picture_in_picture: PictureInPicture,
-    /// The output it plays through of its own, picked for it, instead of
-    /// its window's: the app's, or a screen's speakers. It takes it along
-    /// to another window, and lets go of it as it closes.
-    sound: Option<OutputLease>,
-    /// The speakers of the screen its window follows, which it plays
-    /// through unless it has an output of its own.
-    screen_sound: Option<AudioDevice>,
-    /// What the menus show of it that changes by itself, as last told
-    /// (`tell_changes`).
+    /// Where its sound goes: an output of its own, or its window's.
+    routing: Routing,
+    /// Its change record, as last told (`tell_changes`).
     told: Told,
     /// What a test makes of it: nothing outside tests.
     pub(crate) hooks: Hooked,
@@ -329,8 +340,8 @@ impl Block {
     ) -> Self {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
-        let playlist = Playlist::new(playlist);
-        let wanted = wanted(&source, playlist.is_some(), cx);
+        let around = Around::new(playlist);
+        let wanted = wanted(&source, around.has_playlist(), cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::default();
@@ -364,14 +375,9 @@ impl Block {
             held_cover: None,
             title,
             stem,
-            neighbors: None,
-            finding_neighbors: Task::ready(()),
-            playlist,
-            playlist_edits: 0,
-            stays: false,
+            around,
             scrub: None,
-            over_video: settings.over_video,
-            osd: None,
+            overlays: Overlays::new(settings.over_video),
             hidden_subtitles: None,
             syncing: None,
             picked,
@@ -383,11 +389,10 @@ impl Block {
             fit: settings.video_fit,
             upscaling: settings.upscaling,
             console: None,
-            console_window: None,
-            playlist_window: None,
+            console_window: Side::new(),
+            playlist_window: Side::new(),
             picture_in_picture: PictureInPicture::Closed,
-            sound: None,
-            screen_sound: None,
+            routing: Routing::new(),
             told: Told::default(),
             hooks: Hooked::default(),
         }
@@ -396,17 +401,17 @@ impl Block {
     /// Find the files before and after this one in its folder, in the
     /// background: the folder may be on a network drive.
     pub fn find_neighbors(&mut self, cx: &mut Context<Self>) {
-        self.neighbors = None;
         let source = self.playback.local().source().clone();
         let listing = cx.background_spawn(async move { source.neighbors() });
-        self.finding_neighbors = cx.spawn(async move |this, cx| {
+        let listing = cx.spawn(async move |this, cx| {
             let neighbors = listing.await;
             this.update(cx, |this, cx| {
-                this.neighbors = Some(neighbors);
+                this.around.listed(neighbors);
                 cx.notify();
             })
             .ok();
         });
+        self.around.list_folder(listing);
     }
 
     /// What it's called, as its header shows it.
@@ -423,22 +428,13 @@ impl Block {
     /// Where what it plays is in its playlist, as its header says: "2 of
     /// 5"; none without one.
     pub fn playlist_counter(&self) -> Option<String> {
-        self.playlist.as_ref().map(Playlist::counter)
+        self.around.playlist().map(Playlist::counter)
     }
 
     /// There's a file before (`-1`) or after (`1`) this one: in its
     /// playlist, if it has one, else in its folder, once looked through.
     pub fn has_beside(&self, direction: i32) -> bool {
-        if let Some(playlist) = &self.playlist {
-            return playlist.beside(direction).is_some();
-        }
-        self.neighbors.as_ref().is_some_and(|neighbors| {
-            if direction < 0 {
-                neighbors.previous.is_some()
-            } else {
-                neighbors.next.is_some()
-            }
-        })
+        self.around.has_beside(direction)
     }
 
     /// Play the media file before (`-1`) or after (`1`) this one instead:
@@ -446,36 +442,22 @@ impl Block {
     /// Without one, say so, as only a shortcut gets here then.
     pub fn open_neighbor(&mut self, direction: i32, cx: &mut Context<Self>) {
         let side = if direction < 0 { "previous" } else { "next" };
-        if let Some(playlist) = &mut self.playlist {
-            match playlist.step(direction) {
-                Some(source) => {
-                    let playing = self.is_playing();
-                    self.switch_to(source, playing, cx);
-                }
-                None => self.note(format!("No {side} file in its playlist"), cx),
+        match self.around.step(direction) {
+            Step::InPlaylist(source) => {
+                let playing = self.is_playing();
+                self.switch_to(source, playing, cx);
             }
-            return;
+            Step::PastPlaylist => self.note(format!("No {side} file in its playlist"), cx),
+            Step::InFolder(path) => self.play_instead(path, cx),
+            Step::PastFolder => self.note(format!("No {side} file in its folder"), cx),
+            Step::Listing => self.note("Still looking through its folder", cx),
         }
-        let Some(neighbors) = &self.neighbors else {
-            self.note("Still looking through its folder", cx);
-            return;
-        };
-        let neighbor = if direction < 0 {
-            neighbors.previous.clone()
-        } else {
-            neighbors.next.clone()
-        };
-        let Some(path) = neighbor else {
-            self.note(format!("No {side} file in its folder"), cx);
-            return;
-        };
-        self.play_instead(path, cx);
     }
 
     /// The file in its folder numbered one more than this one, where there's
     /// one (`Neighbors::next_episode`).
     pub(super) fn next_episode(&self) -> Option<&Path> {
-        self.neighbors.as_ref()?.next_episode(self.file()?)
+        self.around.next_episode(self.file()?)
     }
 
     /// Once this file has played to its end, play on, playing, as
@@ -484,20 +466,15 @@ impl Block {
     /// A file in a playlist that can't play while it's set to gives way to
     /// the next, saying so.
     fn play_on(&mut self, cx: &mut Context<Self>) {
-        let failed = self.playlist.is_some()
+        let failed = self.around.has_playlist()
             && self.casting().is_none()
             && self.playback.local().failed_playing();
         if !(self.playback.played_out() || failed) || !self.skip_state(cx).plays_on() {
             return;
         }
         let failed = failed.then(|| self.title.clone());
-        let next = match &mut self.playlist {
-            Some(playlist) => playlist.step(1),
-            None => self
-                .next_episode()
-                .map(|next| Source::File(next.to_owned())),
-        };
-        if let Some(next) = next {
+        let file = self.file().map(Path::to_owned);
+        if let Some(next) = self.around.play_on(file.as_deref()) {
             self.switch_to(next, true, cx);
             if let Some(title) = failed {
                 self.note(format!("Couldn't play {title}"), cx);
@@ -508,9 +485,7 @@ impl Block {
     /// The media files in its file's folder, by name, once it has been
     /// looked through; none for a stream.
     pub fn folder_files(&self) -> Option<&[PathBuf]> {
-        self.neighbors
-            .as_ref()
-            .map(|neighbors| neighbors.all.as_slice())
+        self.around.folder_files()
     }
 
     /// What it shows of its file, and its title: the sound file's before,
@@ -565,13 +540,7 @@ impl Block {
     /// playlist, it plays on from there; not, it ends the playlist.
     pub fn play_instead(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let source = Source::File(path);
-        if self
-            .playlist
-            .as_mut()
-            .is_some_and(|playlist| !playlist.go_to(&source))
-        {
-            self.playlist = None;
-        }
+        self.around.go_to(&source);
         let playing = self.is_playing();
         self.switch_to(source, playing, cx);
     }
@@ -590,7 +559,7 @@ impl Block {
     /// paused as it opens, whatever Settings say: for another Plays casting
     /// here, which says how it plays (`crate::receiving`).
     pub fn open_in_place(&mut self, source: Source, cx: &mut Context<Self>) {
-        self.playlist = None;
+        self.around.end_playlist();
         self.reopen_as(source, false, cx);
     }
 
@@ -614,7 +583,7 @@ impl Block {
             player.audio_delay(),
             (player.subtitle_delay(), player.subtitle_speed()),
         );
-        let wanted = wanted(&source, self.playlist.is_some(), cx);
+        let wanted = wanted(&source, self.around.has_playlist(), cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
         self.added.clone_from(&wanted.added);
@@ -651,8 +620,8 @@ impl Block {
         self.scrub = None;
         self.hidden_subtitles = None;
         self.syncing = None;
-        self.osd = None;
-        self.stays = false;
+        self.overlays.opened();
+        self.around.opened();
         if let Some(device) = casting {
             self.cast_once_known(device, autoplay, cx);
         }
@@ -699,11 +668,8 @@ impl Block {
         {
             return None;
         }
-        let next = match &self.playlist {
-            Some(playlist) => playlist.beside(1)?.clone(),
-            None => Source::File(self.next_episode()?.to_owned()),
-        };
-        let in_playlist = self.playlist.is_some();
+        let next = self.around.next(self.file())?;
+        let in_playlist = self.around.has_playlist();
         let resumes = matches!(&next, Source::File(path)
             if progress::recall(path, in_playlist, cx).is_some());
         (!resumes).then_some(next)
@@ -723,7 +689,7 @@ impl Block {
                 .as_deref()
                 .map_or(&[][..], |info| info.tracks.as_slice());
             let carried = self.carried.clone().on(self.picked, tracks);
-            let wanted = wanted(&next, self.playlist.is_some(), cx).carrying(&carried);
+            let wanted = wanted(&next, self.around.has_playlist(), cx).carrying(&carried);
             let options = self.options(wanted, false, cx);
             self.playback.open_next(&next, options);
         }
@@ -740,10 +706,10 @@ impl Block {
             (player.subtitle_delay(), player.subtitle_speed()),
         );
         if own.0 == 0.0 {
-            self.playback.set_audio_delay(audio);
+            self.playback.set_audio_delay(Seconds(audio));
         }
         if own.1 == (0.0, Speed::AsTimed) {
-            self.playback.set_subtitle_delay(subtitles);
+            self.playback.set_subtitle_delay(Seconds(subtitles));
             self.playback.set_subtitle_speed(speed);
         }
     }
@@ -773,8 +739,9 @@ impl Block {
     }
 
     /// Move playback along, as its window draws a frame: frame queues, end
-    /// of file, looping; tell the cues set on it where it is, and whoever
-    /// draws it what changed by itself (`tell_changes`). What it hands
+    /// of file, looping; tell the cues set on it where it is, whoever draws
+    /// it what changed (`tell_changes`), and those listening for it where
+    /// it is (`events::moved`). What it hands
     /// back, the view drawing it takes: the picture it retired, and whether
     /// anything moves.
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) -> Tick {
@@ -782,43 +749,68 @@ impl Block {
         let tick = self.playback.tick();
         self.watch_cues(cx);
         self.tell_changes(cx);
+        if events::positions_wanted(cx) {
+            events::moved(self.id, self.position(), cx);
+        }
         tick
     }
 
-    /// Tell whoever draws it (`BlockEvent::Changed`) if what the menus show
-    /// of it changed by itself since it last told: what its file holds, as
-    /// it opens or its tracks are picked, the chapter it's in, the device
-    /// it casts to, as a cast starts or ends, or that it played to its end;
-    /// or that its file failed, which another Plays casting here is told
-    /// at once (`crate::receiving`).
+    /// Tell whoever draws it (`BlockEvent::Changed`) if its change record
+    /// (`Told`) changed since it last told: what the menus show of it or
+    /// events tell of it, but where it is. Whatever changed it, a command
+    /// or the file itself as it opens, reaches a chapter or ends, it is
+    /// told once, at the tick after.
     fn tell_changes(&mut self, cx: &mut Context<Self>) {
         let info = self.playback.local().info();
-        let failed = self.playback.local().error().is_some();
-        let chapter =
-            (info.as_ref()).and_then(|info| chapters::at(&info.chapters, self.position()));
-        let casting = self.casting();
-        let played_out = self.playback.played_out();
+        let shown = self.shown(info.as_deref());
         let told = &self.told;
         let same_info = match (&told.info, &info) {
             (Some(told), Some(now)) => Arc::ptr_eq(told, now),
             (told, now) => told.is_none() && now.is_none(),
         };
-        if same_info
-            && told.chapter == chapter
-            && told.casting.as_ref() == casting
-            && told.played_out == played_out
-            && told.failed == failed
-        {
+        let same_casting = told.casting.as_ref() == self.casting();
+        let same_playlist = told.playlist.as_ref() == self.around.playlist();
+        if same_info && same_casting && same_playlist && told.shown == shown {
             return;
         }
+        let playlist = match same_playlist {
+            true => self.told.playlist.take(),
+            false => self.around.playlist().cloned(),
+        };
         self.told = Told {
-            casting: casting.cloned(),
             info,
-            chapter,
-            played_out,
-            failed,
+            casting: self.casting().cloned(),
+            playlist,
+            shown,
         };
         cx.emit(BlockEvent::Changed);
+    }
+
+    /// The rest of its change record (`Told`), as it is now.
+    fn shown(&self, info: Option<&MediaInfo>) -> Shown {
+        let player = self.playback.local();
+        Shown {
+            chapter: info.and_then(|info| chapters::at(&info.chapters, self.position())),
+            label: self.label.clone(),
+            title: self.title.clone(),
+            opening: self.playback.openings(),
+            known: player.is_known(),
+            failed: player.error(),
+            playing: self.has_started(),
+            ended: self.has_ended(),
+            seeks: self.playback.seeks(),
+            duration: self.duration(),
+            volume: player.volume(),
+            muted: player.is_muted(),
+            speed: player.speed(),
+            picture_in_picture: self.in_picture_in_picture(),
+            looping: self.is_looping(),
+            deinterlace: self.deinterlaces(),
+            console: self.shows_console(),
+            console_window: self.shows_console_window(),
+            playlist_window: self.shows_playlist_window(),
+            over_video: self.overlays.panels(),
+        }
     }
 
     /// Keeps playback moving (frame queues, end of file, looping) while the
@@ -868,19 +860,20 @@ impl Block {
         let Source::File(path) = self.playback.local().source() else {
             return;
         };
-        let in_playlist = self.playlist.is_some();
+        let in_playlist = self.around.has_playlist();
         let (kept, position) = (
             progress::kept(path, in_playlist, cx),
             progress::recall(path, in_playlist, cx),
         );
         self.adjustments = kept.picture;
-        self.playback.set_audio_delay(kept.audio_delay);
-        self.playback.set_subtitle_delay(kept.subtitle_delay);
+        self.playback.set_audio_delay(Seconds(kept.audio_delay));
+        self.playback
+            .set_subtitle_delay(Seconds(kept.subtitle_delay));
         self.playback.set_subtitle_speed(kept.subtitle_speed);
         let Some(position) = position else {
             return;
         };
-        self.playback.seek(position);
+        self.playback.seek(Seconds(position));
         self.note_change(format!("Resumed at {}", Seconds(position)), cx);
     }
 
@@ -894,35 +887,33 @@ impl Block {
         own: Option<OutputLease>,
         screen: Option<AudioDevice>,
     ) {
-        let mixer = own.as_ref().map(|own| own.mixer().clone()).or(mixer);
+        let mixer = self.routing.route(mixer, own, screen);
         self.playback.set_mixer(mixer);
-        self.screen_sound = screen;
-        self.sound = own;
     }
 
     /// The output it plays through of its own, if any.
     pub fn sound_device(&self) -> Option<&AudioDevice> {
-        self.sound.as_ref().map(OutputLease::device)
+        self.routing.own()
     }
 
     /// The speakers of the screen its window follows, if they're known.
     pub(super) fn screen_sound(&self) -> Option<&AudioDevice> {
-        self.screen_sound.as_ref()
+        self.routing.screen()
     }
 
     /// Let go of the output it plays through of its own, as it closes.
     pub fn let_go_of_sound(&mut self) {
-        self.sound = None;
+        self.routing.let_go_of_own();
     }
 
     /// The panels it shows over its video.
     pub fn over_video(&self) -> OverVideo {
-        self.over_video
+        self.overlays.panels()
     }
 
     /// Show the panels `shown` has over its video, and hide the others.
     pub fn set_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
-        self.over_video = shown;
+        self.overlays.show_panels(shown);
         cx.notify();
     }
 

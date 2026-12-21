@@ -303,6 +303,12 @@ pub(crate) struct X11Client(Rc<RefCell<X11ClientState>>);
 
 impl X11Client {
     pub(crate) fn new() -> anyhow::Result<Self> {
+        Self::connect(None)
+    }
+
+    /// Plays: a client of the X server on `display`, as `DISPLAY` names
+    /// one, or of `DISPLAY`'s with `None`.
+    pub(crate) fn connect(display: Option<&str>) -> anyhow::Result<Self> {
         let event_loop = EventLoop::try_new()?;
 
         let (common, main_receiver) = LinuxCommon::new(event_loop.get_signal());
@@ -327,7 +333,8 @@ impl X11Client {
                 anyhow!("Failed to initialize event loop handling of foreground tasks: {err:?}")
             })?;
 
-        let (xcb_connection, x_root_index) = XCBConnection::connect(None)?;
+        let display_name = display.map(std::ffi::CString::new).transpose()?;
+        let (xcb_connection, x_root_index) = XCBConnection::connect(display_name.as_deref())?;
         xcb_connection.prefetch_extension_information(xkb::X11_EXTENSION_NAME)?;
         xcb_connection.prefetch_extension_information(randr::X11_EXTENSION_NAME)?;
         xcb_connection.prefetch_extension_information(render::X11_EXTENSION_NAME)?;
@@ -448,7 +455,7 @@ impl X11Client {
             .reply()
             .context("Failed to initialize cursor theme handler")?;
 
-        let clipboard = Clipboard::new().context("Failed to initialize clipboard")?;
+        let clipboard = Clipboard::new(display).context("Failed to initialize clipboard")?;
 
         let xcb_connection = Rc::new(xcb_connection);
 
@@ -1658,7 +1665,18 @@ impl LinuxClient for X11Client {
             return;
         };
 
-        event_loop.run(None, &mut self.clone(), |_| {}).log_err();
+        // Plays: a request that waits for its reply, made outside the X11
+        // event source (by a task, a timer or a draw), reads in the events
+        // that came before the reply, into the connection's queue. The
+        // socket then has nothing to read, so the source isn't woken for
+        // them, and they wait there till something else comes. After each
+        // round, before the loop waits again, the queued ones are handled.
+        let xcb_connection = self.0.borrow().xcb_connection.clone();
+        event_loop
+            .run(None, &mut self.clone(), |client| {
+                client.process_x11_events(&xcb_connection).log_err();
+            })
+            .log_err();
     }
 
     fn active_window(&self) -> Option<AnyWindowHandle> {
@@ -2543,3 +2561,7 @@ fn get_dpi_factor((width_px, height_px): (u32, u32), (width_mm, height_mm): (u64
 fn valid_scale_factor(scale_factor: f32) -> bool {
     scale_factor.is_sign_positive() && scale_factor.is_normal()
 }
+
+#[cfg(test)]
+#[path = "tests/client.rs"]
+mod tests;

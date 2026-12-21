@@ -4,6 +4,7 @@
 
 pub mod about;
 mod awake;
+mod changes;
 pub mod default_player;
 mod history;
 mod icon;
@@ -32,23 +33,23 @@ pub(crate) use windows::{
     players as player_windows, recent as recent_window, step as step_window,
 };
 
-use crate::api::{self, Invocation};
-use crate::audio::AudioEngine;
+use crate::api::{self, Invocation, Target};
+use crate::audio::{self, AudioEngine};
 use crate::cast::{
     self, AppPairings, AppPlaysPairings, Casting, Certificates, Known, Looker, Pairings,
     PlaysPairings,
 };
 use crate::files::{self, Folder};
-use crate::media::nudge::Nudge;
-use crate::media::{Source, picture};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
 use crate::receiving::{self, Advertise, Receiving};
 use crate::screens::{self, blackout};
 use crate::settings::Settings;
-use crate::ui::fade::Fades;
-use crate::ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
+use media::nudge::Nudge;
+use media::{Source, picture};
+use ui::fade::Fades;
+use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
 /// With `settings` from the app's folder: `opened` brings the URLs the
 /// system asks the app to open; `listener`, if it took the socket, the
@@ -69,7 +70,7 @@ pub fn run(
         receiving::on_the_network,
     );
     awake::watch(cx);
-    crate::media::pressure::watch();
+    media::pressure::watch();
     icon::follow(cx);
     updates::start(cx);
     blackout::watch(cx);
@@ -165,6 +166,7 @@ fn set_up(
     let plays = Arc::new(plays.saved_by(files::Saver::of(cx)));
     cx.set_global(AppPlaysPairings(Arc::clone(&plays)));
     audio(cx);
+    serve_audio(cx);
     let certificates = Certificates::load(&folder).saved_by(files::Saver::of(cx));
     let known = Known {
         pairings,
@@ -187,11 +189,27 @@ fn set_up(
     menus::register(cx);
     keymap::bind_keys(cx);
     keymap::watch_hotkeys(cx);
-    menus::watch_settings(cx);
-    menus::watch_outputs(cx);
-    menus::watch_app(cx);
+    changes::watch(cx);
     follow_over_video_settings(cx);
     Fades::UI.set(cx);
+}
+
+/// What the audio engine asks of the windows: the one in front asks for
+/// the PIN an output wants, and each lets go of an output picked no
+/// longer.
+fn serve_audio(cx: &mut App) {
+    cx.set_global(audio::Windows {
+        ask_for_pin: Rc::new(|device, asks, start, cx| {
+            api::in_window_later(Target::default(), cx, move |player_window, _, cx| {
+                player_window.pair_output(device, asks, start, cx);
+            });
+        }),
+        unpick: Rc::new(|id, cx| {
+            for window in cx.windows().into_iter().filter_map(PlayerWindowHandle::of) {
+                let _ = window.update(cx, |player_window, _, cx| player_window.unpick(id, cx));
+            }
+        }),
+    });
 }
 
 /// The theme looks as Settings → Appearance has it, now and whenever

@@ -13,6 +13,7 @@ use subtitles::captions::Kind;
 
 use super::link::Changes;
 use crate::settings::SubtitleStyle;
+use crate::time::Seconds;
 
 /// How often a device is asked where it is while a picture here follows
 /// its sound.
@@ -281,12 +282,13 @@ pub struct Subtitles {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Status {
     pub state: State,
-    /// Where it is in the media, in seconds.
-    pub position: f64,
-    /// When it was there, where it says; otherwise it was when asked.
+    /// Where it is in the media.
+    pub position: Seconds,
+    /// When it was there, where it says; otherwise it was there as it
+    /// answered.
     pub at: Option<Instant>,
     /// How long the media is, when the device says.
-    pub duration: Option<f64>,
+    pub duration: Option<Seconds>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -310,7 +312,7 @@ pub trait Session: Send {
 
     fn pause(&mut self) -> Result<(), Error>;
 
-    fn seek(&mut self, time: f64) -> Result<(), Error>;
+    fn seek(&mut self, time: Seconds) -> Result<(), Error>;
 
     /// The block's volume, 0 to 1. Where the protocol has a volume for the
     /// media apart from the device's own, it is that one.

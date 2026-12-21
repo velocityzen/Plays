@@ -99,7 +99,7 @@ fn padded(number: &BigUint, size: usize) -> Vec<u8> {
 
 /// The key fake speakers hold, made for them: its private half is no
 /// secret, and has nothing to do with the AirPort's.
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 const FAKE_MODULUS: &str = concat!(
     "ba873b838c9435f61d6dfc4ab45bb7f086adf96068b788e0b55a76fe7ea6d55d",
     "df50dd0a0dace637e7f9935fa50b00532191bedc9aba8eaf27afa8ef437a3d1d",
@@ -110,7 +110,7 @@ const FAKE_MODULUS: &str = concat!(
     "7b37781ea6d77cb0dbad7e141b93eea4bf920344b88f6499c44ffdbad6de48ae",
     "b3bc6788a5ea76e0ec1954973b5f1bed20e09de9c342f6efa49d5848ab2760d7",
 );
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 const FAKE_PRIVATE_EXPONENT: &str = concat!(
     "0dc90bcd7398ca8a276fa6fb306c2ce27259ae3a01533b22fc5434c227431636",
     "cb57d316389f841e329f3fd48c428d621773898b0d4667602b8b306d8a6ba0d3",
@@ -123,13 +123,13 @@ const FAKE_PRIVATE_EXPONENT: &str = concat!(
 );
 
 /// A private key, for a fake speaker to unwrap the sound's key with.
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 pub struct PrivateKey {
     public: PublicKey,
     exponent: BigUint,
 }
 
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 impl PrivateKey {
     pub fn fake() -> Self {
         Self {
@@ -139,6 +139,8 @@ impl PrivateKey {
         }
     }
 
+    /// Its public half, which senders here wrap keys for the fakes with.
+    #[cfg(any(test, feature = "fake"))]
     pub fn public(&self) -> &PublicKey {
         &self.public
     }

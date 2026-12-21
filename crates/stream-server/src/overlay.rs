@@ -16,6 +16,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::slice;
+use std::sync::Arc;
 
 use ffmpeg::codec::subtitle::{Bitmap, Rect};
 use ffmpeg::format::context::Input;
@@ -28,7 +29,7 @@ use subtitles::placing::risen_alone;
 use crate::Error;
 use crate::encode::Colors;
 use crate::layer::{Drawn, Layer};
-use crate::media::Source;
+use crate::media::{Opener, Source};
 use crate::subtitles::Decoded;
 
 /// Leeway for times read from timestamps, in seconds.
@@ -271,18 +272,17 @@ impl Overlay {
         Self::of(input, stream, size, coding, palette.as_deref())
     }
 
-    /// For the subtitles in `stream` of the file at `path`, timed from
-    /// the media's `start`, read from a while before `from` as the video
-    /// plays, over video of `size`, drawn into frames coded as `coding`
-    /// says.
+    /// For the subtitles in `stream` of the file at `path`, which `opener`
+    /// opens, timed from the media's `start`, read from a while before
+    /// `from` as the video plays, over video of `size`, drawn into frames
+    /// coded as `coding` says.
     pub fn file(
-        (path, stream): (&Path, usize),
+        (path, stream, opener): (&Path, usize, &Opener),
         (start, from): (f64, f64),
         size: (u32, u32),
         coding: Coding,
     ) -> Result<Self, Error> {
-        let mut input = ffmpeg_safe::input_file(path)
-            .map_err(|err| Error::Source(format!("can't open {}: {err}", path.display())))?;
+        let mut input = opener.open(&Source::File(path.to_owned()), Arc::default())?;
         let mut overlay = Self::of(&input, stream, size, coding, None)?;
         let before = from - start - LOOKBACK;
         if before > 0.0 {

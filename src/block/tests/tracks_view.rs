@@ -3,8 +3,8 @@ use serde_json::Value;
 
 use crate::api::{self, Invocation};
 use crate::block::Block;
-use crate::media::tests::forced_media;
 use crate::testing::{self, checked, click, hover, shows};
+use media::testing::forced_media;
 
 /// The menu of tracks, opened over `block`.
 fn menu(cx: &mut VisualTestContext) {

@@ -21,7 +21,7 @@ use crate::api::socket::tests::{Talking, drive, serving, socket, talk};
 use crate::files::permissions_hold_here;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, fixture, wait_until};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 #[cfg(target_os = "macos")]
 #[path = "cli+macos.rs"]
@@ -1045,7 +1045,8 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
                     })
                     .unwrap()
         });
-        // What changed is told now, as the app does every `LOOK_EVERY`.
+        // What changed is told now, as blocks tell it as they tick, and
+        // they don't tick while the clock stands.
         cx.update(api::events::look);
     };
     let ran = plays_stepping(
@@ -1165,7 +1166,8 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
             listening(cx, 1);
             drop_files(window, cx, &files);
             wait_until(cx, |cx| testing::all_started(window, files.len(), cx));
-            // What changed is told now, as the app does every `LOOK_EVERY`.
+            // What changed is told now, as blocks tell it as they tick, and
+            // they don't tick while the clock stands.
             cx.update(api::events::look);
         },
     );
@@ -1800,7 +1802,7 @@ fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
     use crate::settings::{ScreenshotFormat, Settings};
     let folder = Folder::for_test("cli-screenshot-settings");
     let mut saved = Settings {
-        tone_mapping: crate::media::picture::Tone::Curve(::hdr::ToneCurve::ALL[1]),
+        tone_mapping: media::picture::Tone::Curve(::hdr::ToneCurve::ALL[1]),
         sdr_gamma: 1.1,
         hdr_gamma: 0.9,
         master_volume: 0.5,

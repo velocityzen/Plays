@@ -1,21 +1,23 @@
 //! A test's reads of the Wayland covers: the outputs gpui has, and each
 //! cover's screen and size.
 
-use std::thread;
-use std::time::Duration;
+use std::sync::mpsc;
 
 use gpui::{Bounds, Pixels};
 
 use super::{Covers, Size, Wayland};
 
 impl Covers {
-    /// Wait for the connection being made, as the tests' first look does.
+    /// Wait for the connection being made, as the tests' first look does:
+    /// for the compositor's answer, however long it takes.
     fn connected(&mut self) -> Option<&mut Wayland> {
-        for _ in 0..500 {
-            if self.wayland().is_some() || self.connecting.is_none() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
+        if self.wayland.is_none() {
+            self.connect();
+        }
+        if let Some(answer) = self.connecting.as_ref().and_then(|c| c.recv().ok()) {
+            let (made, answered) = mpsc::sync_channel(1);
+            made.send(answer).ok();
+            self.connecting = Some(answered);
         }
         self.wayland()
     }

@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 
-use crate::media::hdr::ToneCurve;
-use crate::media::picture::Tone;
-use crate::media::still::At;
 use crate::time::{Seconds, whole};
+use media::hdr::ToneCurve;
+use media::picture::Tone;
+use media::still::At;
 
 /// Plays from a terminal.
 #[derive(Debug, Parser)]

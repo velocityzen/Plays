@@ -42,6 +42,7 @@ use super::target::{
     Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 use crate::hooks::{Count, Counting as _, changed};
+use crate::time::Seconds;
 
 /// What subtitles go as.
 const SRT: &str = "text/srt";
@@ -691,7 +692,7 @@ impl DlnaSession {
         self.media = Some(media);
         self.playing = false;
         if start > 0.0 && !self.starts_at_url {
-            self.seek(start)?;
+            self.seek(Seconds(start))?;
         }
         if play {
             self.play()?;
@@ -809,7 +810,7 @@ impl Session for DlnaSession {
         }
     }
 
-    fn seek(&mut self, time: f64) -> Result<(), Error> {
+    fn seek(&mut self, Seconds(time): Seconds) -> Result<(), Error> {
         if self.starts_at_url {
             let Some(media) = self.media.clone() else {
                 return Ok(());
@@ -936,9 +937,9 @@ impl Session for DlnaSession {
         let heard = state != State::Ended && self.pending_seek.is_none() && heard_there;
         Ok(Status {
             state,
-            position,
+            position: Seconds(position),
             at: status.position_at.filter(|_| heard),
-            duration,
+            duration: duration.map(Seconds),
         })
     }
 }

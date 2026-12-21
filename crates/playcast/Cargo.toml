@@ -1,0 +1,74 @@
+[package]
+name = "playcast"
+version = "0.1.0"
+edition = "2024"
+description = "A streaming device emulator to cast to while developing: an Apple TV, a TV or a set-top box that Plays finds, pairs with and plays on"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+# Named as the menu bar shows it: macOS names a program run outside an app
+# bundle by its file's name.
+[[bin]]
+name = "PlayCast"
+path = "src/main.rs"
+
+[dependencies]
+# Which version of HLS to fetch, as dash.js picks it.
+abr = { path = "../abr" }
+# The AirPlay receiver it acts as, which tells it what senders do.
+airplay = { path = "../airplay", features = ["receiver"] }
+# Its sound, played through the default output.
+cpal = "0.18"
+# Video decoded on the GPU where it can, as Plays decodes it.
+decoders = { workspace = true }
+# Where it keeps who it is and what it acts as.
+dirs = "5"
+env_logger = "0.11"
+# How late each answer to a sender comes, when it's set to answer late.
+fastrand = "2"
+# What it fetches, demuxed and decoded, with the workspace's FFmpeg.
+ffmpeg-next = { workspace = true }
+ffmpeg-safe = { workspace = true }
+# The receiver's threads nudge the window to draw what changed.
+futures = "0.3"
+gpui = { workspace = true }
+# HDR and Dolby Vision fitted to SDR, as Plays fits them.
+hdr = { workspace = true }
+# HLS playlists, read as Plays reads them.
+hls = { path = "../hls" }
+# A picture's frame, as gpui draws it.
+image = { workspace = true }
+# This computer's addresses, which it shows.
+if-addrs = { workspace = true }
+log = { workspace = true }
+# Announcing it over mDNS, and the clock its receivers go by.
+network = { workspace = true, features = ["mdns"] }
+# What a TV with AirPlay built in says of its screen.
+plist = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The subtitles' WebVTT, read.
+subtitles = { workspace = true }
+# Its window, drawn with Plays' components and theme.
+ui = { workspace = true }
+# Fetching what it plays over plain HTTP, as a device does.
+ureq = { version = "3", default-features = false }
+url = { workspace = true }
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }
+
+[dev-dependencies]
+# The window, headless.
+gpui = { workspace = true, features = ["test-support"] }
+# Menus that open and close at once, by the tests' clock.
+ui = { workspace = true, features = ["testing"] }
+# A clock the tests step.
+network = { workspace = true, features = ["mdns", "testing"] }
+# Tests that can't run here said: a file not in `ignore/`, or no encoder.
+skipped = { workspace = true }
+# Segments made as Plays casts them, from a file in `ignore/`.
+stream-server = { path = "../stream-server", features = ["testing"] }

@@ -23,9 +23,9 @@ use metal::{
 };
 use stream_server::Textures;
 
-use crate::media::Orientation;
-use crate::media::dovi::Reshaping;
-use crate::media::hdr::Transfer;
+use media::Orientation;
+use media::dovi::Reshaping;
+use media::hdr::Transfer;
 
 /// Threads a group, each way.
 const GROUP: u64 = 16;

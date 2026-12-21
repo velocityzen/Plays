@@ -1,12 +1,12 @@
 use super::*;
 
 #[test]
-fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_and_lua_each_with_its_license() {
+fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_lua_and_dash_js_each_with_its_license() {
     let credits = built_with();
     let names: Vec<&str> = credits.iter().map(|entry| entry.name.as_ref()).collect();
     assert_eq!(
         names,
-        ["FFmpeg", "dav1d", "GPUI", "Lua"],
+        ["FFmpeg", "dav1d", "GPUI", "Lua", "dash.js"],
         "and no crate besides"
     );
     for entry in &credits {
@@ -15,7 +15,7 @@ fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_and_lua_each_with_its_license() 
         assert_eq!(links, ["Website", "Source code"], "{}", entry.name);
     }
 
-    let [ffmpeg, dav1d, gpui, lua] = credits.as_slice() else {
+    let [ffmpeg, dav1d, gpui, lua, dash_js] = credits.as_slice() else {
         unreachable!()
     };
     assert_eq!(ffmpeg.version, ffmpeg_version(), "the one it runs with");
@@ -53,6 +53,19 @@ fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_and_lua_each_with_its_license() 
         lua.texts
             .iter()
             .any(|text| text.contains("Lua.org, PUC-Rio"))
+    );
+    assert_eq!(dash_js.license.as_ref(), "BSD-3-Clause");
+    assert!(
+        dash_js
+            .hint
+            .as_ref()
+            .is_some_and(|hint| hint.contains("version of a stream"))
+    );
+    assert!(
+        dash_js
+            .texts
+            .iter()
+            .any(|text| text.contains("Dash Industry Forum"))
     );
 
     let plays = license();

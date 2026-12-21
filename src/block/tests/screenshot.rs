@@ -4,10 +4,10 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::files::test_folder;
-use crate::media::Source;
-use crate::media::tests::{http, stream_media};
 use crate::settings::{JPEG_QUALITY_RANGE, Save, ScreenshotFormat, Settings};
 use crate::testing;
+use media::Source;
+use media::testing::{http, stream_media};
 
 #[test]
 fn names_files_by_media_and_position() {

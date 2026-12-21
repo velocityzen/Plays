@@ -2,12 +2,12 @@
 //! as Plays waits on one. FFmpeg follows what a file names, a playlist's
 //! segments and keys, over any protocol it has: a file opened without a
 //! whitelist fetches from wherever it says, and a stream from this
-//! computer's own files.
+//! computer's own files. An input opened can be made to say no length.
 
 use std::path::Path;
 
 use ffmpeg_next::format::context::Input;
-use ffmpeg_next::{Dictionary, Error, format};
+use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 /// What a file on disk may reach: files, the decryption of an HLS
 /// segment's, and `data:` URIs.
@@ -66,6 +66,22 @@ pub fn input_stream<P: AsRef<Path> + ?Sized>(
         return Err(Error::Exit);
     }
     format::input_with_interrupt_and_dictionary(url, interrupt, network_options())
+}
+
+/// Make `input` say no length, nor any of its streams, as a live stream's
+/// input says none: as one opened from what its server listed, cut to a
+/// list that ends, would.
+pub fn forget_length(input: &mut Input) {
+    // SAFETY: the context is valid and borrowed mutably, and its streams,
+    // `nb_streams` of them, live as long as it does. Their lengths are
+    // plain numbers.
+    unsafe {
+        let context = input.as_mut_ptr();
+        (*context).duration = ffi::AV_NOPTS_VALUE;
+        for at in 0..(*context).nb_streams as usize {
+            (**(*context).streams.add(at)).duration = ffi::AV_NOPTS_VALUE;
+        }
+    }
 }
 
 #[cfg(test)]

@@ -158,7 +158,13 @@ fn drawn(path: PathBuf, typesetter: Arc<dyn Typesetter>) -> DrawnText {
         class: None,
     };
     let media = Source::File(fixture("clip.mp4"));
-    let reading = Reading::start(subtitles, media, Arc::new(AtomicBool::new(false)), true);
+    let reading = Reading::start(
+        subtitles,
+        media,
+        Default::default(),
+        Arc::new(AtomicBool::new(false)),
+        true,
+    );
     drawn_from(reading, typesetter)
 }
 
@@ -471,7 +477,7 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
             held.recv().unwrap();
             crate::subtitles::read(
                 &subtitles,
-                &media,
+                (&media, &Default::default()),
                 Arc::new(AtomicBool::new(false)),
                 true,
                 None,
@@ -550,6 +556,58 @@ fn cues_are_drawn_as_far_as_theyre_read() {
         "cleared"
     );
     go.send(()).unwrap();
+}
+
+/// A frame at the time a cue starts shows it, and every other starting
+/// then: read as far as that time, another may still start at it, so
+/// the frame waits till they're read past it.
+#[test]
+fn a_frame_at_the_time_cues_start_shows_every_one() {
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let reading = Reading::timed_by(
+        move |reading| {
+            let mut gathered = crate::subtitles::Gathered::handing_on(Some(reading));
+            let words = |text| vec![subtitles::text::parse_plain(text).unwrap()];
+            gathered.take((1.0, Some(3.0), words("First")));
+            held.recv().unwrap();
+            gathered.take((1.0, Some(2.0), words("Second")));
+            gathered.passed(5.0);
+            Ok(gathered.cues())
+        },
+        Clock::stepped(Instant::now()),
+    );
+    let text = drawn_from(Arc::clone(&reading), bars());
+    let mut overlay = overlay(&text, 0.0);
+    assert!(
+        overlay.read.to == 1.0,
+        "read as far as 1 s: {}",
+        overlay.read.to
+    );
+    // Each cue's bar, the first's lowest.
+    let tall = SIZE.1 as usize / 10;
+    let bar = |at: usize| SIZE.1 as usize - (at + 2) * tall..SIZE.1 as usize - (at + 1) * tall;
+    // Just before, none, read far enough for it.
+    let before = reading.waits();
+    let just_before = drawn_at(&mut overlay, 1.0_f64.next_down());
+    assert_eq!(lit(&just_before, 0..SIZE.1 as usize), 0);
+    assert_eq!(reading.waits(), before);
+    let reading_on = std::thread::spawn({
+        let reading = Arc::clone(&reading);
+        move || {
+            reading.waited(before + 1);
+            go.send(()).unwrap();
+        }
+    });
+    let mut layer = Layer::new(SIZE);
+    let at_start = shown_at(&mut overlay, &mut layer, 1.0);
+    assert!(lit(&at_start, bar(0)) > 50, "the first, at its start");
+    assert!(lit(&at_start, bar(1)) > 50, "the second, at its start");
+    reading_on.join().unwrap();
+    assert_eq!(reading.waits(), before + 1);
+    // Once the second is over, the first alone.
+    let later = shown_at(&mut overlay, &mut layer, 2.5);
+    assert!(lit(&later, bar(0)) > 50);
+    assert_eq!(lit(&later, bar(1)), 0);
 }
 
 /// A frame past what's read waits for it, a while in all: the first

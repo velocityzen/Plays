@@ -34,6 +34,12 @@ is marked "Plays" in the code.
   `VK_EXT_queue_family_foreign` where it is.
 - `shaderStorageImageExtendedFormats` is enabled where it's there, for
   storage images of 8 and 16 bit integers.
+- A context makes its instance and device, destroys them, and names an
+  object holding one lock, `LOADER_DEVICES`. The Vulkan loader (1.4.309,
+  as in Debian 13) looks a device up under one lock to name an object,
+  adds or takes a device under another, and fills an instance's drivers
+  under none, so contexts made and dropped on other threads crashed one
+  naming an object.
 
 `src/lib.rs`, `src/util.rs`, and each backend's formats: `R8Uint`,
 `Rg8Uint`, `R16Uint` and `Rg16Uint`, as video's planes hold their samples.

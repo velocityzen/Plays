@@ -153,12 +153,12 @@ impl Receiving {
         let service = Service {
             kind: peers::SERVICE.to_owned(),
             instance: name.clone(),
-            host: advert::host(receiver.id()),
             port: receiver.port(),
+            txt: peers::advert(receiver.id(), VERSION, &told),
         };
         log::info!("receiving: as {name}, saying it can do {told:?}");
-        let txt = peers::advert(receiver.id(), VERSION, &told);
-        let advert = (cx.global::<Self>().advertise)(service, &pairs(&txt))
+        let host = advert::host(receiver.id());
+        let advert = (cx.global::<Self>().advertise)(&host, service)
             .inspect_err(|err| log::error!("receiving: can't advertise it: {err}"))
             .ok();
         let hearing = cx.spawn(async move |cx| {

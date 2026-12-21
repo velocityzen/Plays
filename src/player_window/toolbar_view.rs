@@ -11,10 +11,10 @@ use serde_json::Value;
 use super::{PlayerWindowView, all};
 use crate::api::{self, Invocation, Run};
 use crate::block::Block;
-use crate::ui::components::Button;
-use crate::ui::frame::{self, buttons_room, drawn_by_app, moves_window};
-use crate::ui::theme::Theme;
-use crate::ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
+use ui::components::Button;
+use ui::frame::{self, buttons_room, drawn_by_app, moves_window};
+use ui::theme::Theme;
+use ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
 
 /// The toolbar's own part of drawing a window.
 #[derive(Default)]

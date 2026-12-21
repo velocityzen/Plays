@@ -10,7 +10,7 @@ use crate::block::Block;
 use crate::player_window::arrangement::{Node, Side};
 use crate::player_window::blocks::columns;
 use crate::player_window::{PlayerWindow, PlayerWindowEvent};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 impl PlayerWindow {
     /// How its blocks are laid out: as arranged by hand, or in rows as

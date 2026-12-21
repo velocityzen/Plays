@@ -31,7 +31,7 @@ pub(crate) use stream::{Chunks, Stream, stream};
 pub(crate) use vod::Vod;
 
 use crate::Error;
-use crate::media::{MediaInfo, Source};
+use crate::media::{MediaInfo, Opener, Source};
 use crate::mux::Muxer;
 use crate::plan::Plan;
 use crate::profile::Segments;
@@ -56,6 +56,8 @@ pub(crate) const OVERLAP: usize = 5;
 /// What a cast's jobs make.
 pub(crate) struct Media {
     pub source: Source,
+    /// What opens it, each time a job reads it.
+    pub opener: Opener,
     pub info: MediaInfo,
     pub plan: Plan,
     pub kind: Segments,

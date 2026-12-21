@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::CastRequest;
-use crate::media;
 use crate::plan::plan;
 use crate::profile::{AudioCodec, Profile};
 use crate::segments::Timeline;
@@ -15,7 +14,9 @@ pub(super) fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
     crate::init();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tone.m4a");
     let source = Source::File(path);
-    let mut input = media::open(&source, Arc::default()).unwrap();
+    let mut input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .unwrap();
     let info = MediaInfo::read(&input, &source.location());
     let mut profile = Profile {
         files: Vec::new(),
@@ -28,6 +29,7 @@ pub(super) fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
     assert_eq!(timeline.len(), 10);
     let media = Media {
         source,
+        opener: Default::default(),
         kind: plan.segments(),
         info,
         plan,
@@ -50,7 +52,9 @@ pub(super) fn copied_in(name: &str, segment: f64) -> Media {
         .join("../../tests/fixtures")
         .join(name);
     let source = Source::File(path);
-    let input = media::open(&source, Arc::default()).unwrap();
+    let input = crate::media::Opener::default()
+        .open(&source, Arc::default())
+        .unwrap();
     let mut info = MediaInfo::read(&input, &source.location());
     info.duration = Some(12.0);
     let plan = crate::plan::Plan {
@@ -69,6 +73,7 @@ pub(super) fn copied_in(name: &str, segment: f64) -> Media {
     };
     Media {
         source,
+        opener: Default::default(),
         kind: Segments::Ts,
         info,
         plan,

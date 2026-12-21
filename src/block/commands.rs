@@ -4,10 +4,11 @@ use gpui::{App, ClipboardItem, Context};
 
 use super::Block;
 use super::osd::{Reel, Roll};
+use super::playback::Direction;
 use crate::block::tracks::{shows_forced, track_choices};
-use crate::media::chapters::{self, Chapter};
-use crate::media::tracks::TrackKind;
 use crate::time::Seconds;
+use media::chapters::{self, Chapter};
+use media::tracks::TrackKind;
 
 /// How far into a chapter, in seconds, going to the one before goes back to
 /// its start instead.
@@ -23,14 +24,14 @@ impl Block {
         cx.notify();
     }
 
-    pub fn seek_by(&mut self, seconds: f64, cx: &mut Context<Self>) {
-        self.playback.seek_by(seconds);
+    pub fn seek_by(&mut self, by: Seconds, cx: &mut Context<Self>) {
+        self.playback.seek_by(by);
         cx.notify();
     }
 
     /// Play from `time`, in seconds, here or there (each stops at the
     /// end): where the seek bar was let go, say, which shows it until then.
-    pub fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
+    pub fn seek_to(&mut self, time: Seconds, cx: &mut Context<Self>) {
         self.scrub = None;
         self.playback.seek(time);
         cx.notify();
@@ -41,7 +42,7 @@ impl Block {
     /// stream, it says so.
     pub fn seek_to_percent(&mut self, percent: f64, cx: &mut Context<Self>) {
         match self.duration() {
-            Some(duration) => self.seek_to(duration * percent / 100.0, cx),
+            Some(duration) => self.seek_to(Seconds(duration * percent / 100.0), cx),
             None => self.note("No length to seek in", cx),
         }
     }
@@ -49,8 +50,8 @@ impl Block {
     /// Show the seek bar at `time` as it's dragged there, the picture
     /// following it here (or, while it casts, waiting for it): from where
     /// the drag `starts`, it plays on once it's let go if it played.
-    pub fn scrub(&mut self, time: f64, starts: bool, cx: &mut Context<Self>) {
-        self.scrub = Some(time);
+    pub fn scrub(&mut self, time: Seconds, starts: bool, cx: &mut Context<Self>) {
+        self.scrub = Some(time.0);
         if starts {
             self.playback.begin_scrub(time);
         } else {
@@ -61,7 +62,7 @@ impl Block {
 
     /// The seek bar was let go at `time`: it shows there until it plays
     /// from there, as `seek_to` has it.
-    pub fn let_go_of_bar(&mut self, time: f64, cx: &mut Context<Self>) {
+    pub fn let_go_of_bar(&mut self, Seconds(time): Seconds, cx: &mut Context<Self>) {
         self.scrub = Some(time);
         cx.notify();
     }
@@ -97,7 +98,7 @@ impl Block {
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {
-        self.seek(0.0);
+        self.seek(Seconds(0.0));
         cx.notify();
     }
 
@@ -133,7 +134,7 @@ impl Block {
             Some(index) => self.go_to_chapter(index, cx),
             None if chapters.is_empty() => self.note("No chapters", cx),
             None => {
-                self.seek(0.0);
+                self.seek(Seconds(0.0));
                 cx.notify();
             }
         }
@@ -145,12 +146,13 @@ impl Block {
         let Some(chapter) = chapters.get(index) else {
             return;
         };
-        self.seek(chapter.start);
+        self.seek(Seconds(chapter.start));
         self.note_change(chapter.name(index), cx);
     }
 
-    /// Pause and show the next frame (`1`) or the one before (`-1`).
-    pub fn step_frame(&mut self, direction: f64, cx: &mut Context<Self>) {
+    /// Pause and show the next frame or the one before, as `direction`
+    /// says.
+    pub fn step_frame(&mut self, direction: Direction, cx: &mut Context<Self>) {
         if let Some(device) = self.casting() {
             let note = format!("Can't step through frames on {}", device.name);
             self.note(note, cx);

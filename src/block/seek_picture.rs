@@ -16,12 +16,12 @@ use gpui::{
 
 use super::block::Block;
 use super::graveyard::Graveyard;
-use crate::media::Picture;
-use crate::media::decoder::{Previewed, Thumbnail};
-use crate::media::framing::Framing;
-use crate::ui::components::ComponentSize;
-use crate::ui::theme::controls::SEEK_PICTURE;
-use crate::ui::theme::radius;
+use media::Picture;
+use media::decoder::{Previewed, Thumbnail};
+use media::framing::Framing;
+use ui::components::ComponentSize;
+use ui::theme::controls::SEEK_PICTURE;
+use ui::theme::radius;
 
 /// The picture over the seek bar's tip, shared by the frames that draw it.
 #[derive(Clone, Default)]

@@ -154,7 +154,6 @@ impl Covers {
             }
         }
     }
-
 }
 
 /// The wait after `failed` tries in a row that failed.

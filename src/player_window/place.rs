@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::files::{self, Folder};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::screens::{self, Screen};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use ui::theme::layout::WINDOW_SIZE;
 
 /// Where a window was: its screen, and its bounds there.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

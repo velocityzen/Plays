@@ -1,0 +1,274 @@
+use std::thread;
+use std::time::Duration;
+
+use super::*;
+
+fn picture(time: f64) -> Picture {
+    Picture {
+        time,
+        version: None,
+        width: 2,
+        height: 2,
+        bgra: vec![0; 16],
+        light: Light::Sdr,
+    }
+}
+
+/// Sound at `rate`, `frames` long, each sample `value`.
+fn sound(time: f64, rate: u32, frames: usize, value: f32) -> Sound {
+    Sound {
+        time,
+        rate,
+        samples: vec![value; frames * 2],
+    }
+}
+
+fn shown(screen: &Screen, clock: f64) -> Option<f64> {
+    screen.picture_at(clock).map(|frame| frame.time)
+}
+
+/// The picture shown is the last at or before where it plays; the first
+/// since a seek shows at once, and the last holds.
+#[test]
+fn the_picture_shown_is_the_one_of_the_moment() {
+    let screen = Screen::new(Buffer::new());
+    assert_eq!(shown(&screen, 0.0), None);
+    let mut out = screen.out(0);
+    for time in [1.0, 1.04, 1.08] {
+        assert!(out.picture(picture(time)));
+    }
+    assert_eq!(shown(&screen, 0.0), Some(1.0));
+    assert_eq!(shown(&screen, 1.05), Some(1.04));
+    assert_eq!(shown(&screen, 1.06), Some(1.04));
+    // It doesn't go back.
+    assert_eq!(shown(&screen, 1.0), Some(1.04));
+    assert_eq!(shown(&screen, 9.0), Some(1.08));
+    assert_eq!(shown(&screen, 10.0), Some(1.08));
+}
+
+/// What's decoded before a seek is let go of, and what's decoded for it
+/// after is refused; then pictures come for the seek.
+#[test]
+fn a_seek_lets_go_of_what_was_decoded() {
+    let buffer = Buffer::new();
+    let screen = Screen::new(Arc::clone(&buffer));
+    let mut before = screen.out(0);
+    assert!(before.picture(picture(1.0)));
+    assert!(before.sound(sound(1.0, 1000, 10, 0.5)));
+    assert_eq!(shown(&screen, 1.0), Some(1.0));
+    buffer.seek(30.0);
+    assert!(!before.picture(picture(1.04)));
+    assert!(!before.sound(sound(1.01, 1000, 10, 0.5)));
+    screen.sought(1);
+    assert_eq!(shown(&screen, 30.0), None);
+    let mut after = screen.out(1);
+    assert!(after.picture(picture(30.0)));
+    assert_eq!(shown(&screen, 30.0), Some(30.0));
+    // A stop refuses all.
+    buffer.stop();
+    assert!(!after.picture(picture(30.04)));
+}
+
+/// The speaker plays the sound from where it plays: silence where none
+/// is, and none while it doesn't play. What's heard is the clock.
+#[test]
+fn sound_is_played_from_where_it_plays() {
+    let screen = Screen::new(Buffer::new());
+    let mut out = screen.out(0);
+    // At 1000 a second: 1.0–1.1, a gap, then 1.2–1.3.
+    assert!(out.sound(sound(0.5, 1000, 100, 0.1)));
+    assert!(out.sound(sound(1.0, 1000, 100, 0.5)));
+    assert!(out.sound(sound(1.2, 1000, 100, 0.25)));
+    let now = Instant::now();
+    let mut heard = vec![1.0; 600];
+    screen.fill(&mut heard, 1000, 0.05, now);
+    assert!(heard.iter().all(|&sample| sample == 0.0));
+    assert_eq!(screen.clock(now, 7.0, 1.0), 7.0);
+    screen.follow(now, 1.0, true);
+    screen.fill(&mut heard, 1000, 0.05, now);
+    assert!(heard[..200].iter().all(|&sample| sample == 0.5));
+    assert!(heard[200..400].iter().all(|&sample| sample == 0.0));
+    assert!(heard[400..].iter().all(|&sample| sample == 0.25));
+    // What's heard at `now` started 0.05 s before.
+    let later = now + Duration::from_millis(100);
+    assert!((screen.clock(later, 7.0, 1.0) - 1.05).abs() < 1e-9);
+    // It's played; none is left.
+    screen.fill(&mut heard, 1000, 0.05, later);
+    assert!(heard.iter().all(|&sample| sample == 0.0));
+    assert_eq!(screen.clock(later, 7.0, 1.0), 7.0);
+    // Paused, it plays none.
+    assert!(out.sound(sound(1.3, 1000, 100, 0.5)));
+    screen.follow(later, 1.3, false);
+    screen.fill(&mut heard, 1000, 0.05, later);
+    assert!(heard.iter().all(|&sample| sample == 0.0));
+}
+
+/// Sound that strays from where its player says it plays goes there.
+#[test]
+fn sound_that_strays_goes_where_it_plays() {
+    let screen = Screen::new(Buffer::new());
+    let mut out = screen.out(0);
+    assert!(out.sound(sound(0.0, 1000, 5000, 0.5)));
+    let now = Instant::now();
+    screen.follow(now, 1.0, true);
+    let mut heard = vec![0.0; 200];
+    screen.fill(&mut heard, 1000, 0.0, now);
+    assert!((screen.clock(now, 0.0, 1.0) - 1.0).abs() < 1e-9);
+    // Near where it plays: left as it is.
+    screen.follow(now, 1.15, true);
+    screen.fill(&mut heard, 1000, 0.0, now);
+    assert!((screen.clock(now, 0.0, 1.0) - 1.1).abs() < 1e-9);
+    // Far from it: there.
+    screen.follow(now, 3.0, true);
+    screen.fill(&mut heard, 1000, 0.0, now);
+    assert!((screen.clock(now, 0.0, 1.0) - 3.0).abs() < 1e-9);
+}
+
+/// Sound at another rate than the speaker's isn't played.
+#[test]
+fn sound_at_another_rate_is_not_played() {
+    let screen = Screen::new(Buffer::new());
+    assert!(screen.out(0).sound(sound(0.0, 44_100, 100, 0.5)));
+    screen.follow(Instant::now(), 0.0, true);
+    let mut heard = vec![1.0; 20];
+    screen.fill(&mut heard, 48_000, 0.0, Instant::now());
+    assert!(heard.iter().all(|&sample| sample == 0.0));
+}
+
+/// The decoder waits for room once it holds as many pictures, or as
+/// much sound, as it keeps, till one's shown or played, or till it's
+/// stopped.
+#[test]
+fn decoding_waits_for_room() {
+    // Full, but for the last.
+    let full = || {
+        let buffer = Buffer::new();
+        let screen = Screen::new(Arc::clone(&buffer));
+        let mut out = screen.out(0);
+        assert!((0..MOST_PICTURES).all(|index| out.picture(picture(index as f64))));
+        drop(out);
+        let last = {
+            let screen = Arc::clone(&screen);
+            thread::spawn(move || screen.out(0).picture(picture(MOST_PICTURES as f64)))
+        };
+        (buffer, screen, last)
+    };
+    let (_buffer, screen, last) = full();
+    assert_eq!(screen.when_one_waits(), (MOST_PICTURES, 0));
+    // Shown far on, it makes room for the last.
+    assert_eq!(shown(&screen, 100.0), Some(MOST_PICTURES as f64 - 1.0));
+    assert!(last.join().unwrap());
+    assert_eq!(shown(&screen, 100.0), Some(MOST_PICTURES as f64));
+
+    let (buffer, screen, last) = full();
+    assert_eq!(screen.when_one_waits(), (MOST_PICTURES, 0));
+    buffer.stop();
+    assert!(!last.join().unwrap());
+
+    // Sound of a second each, as much as it keeps.
+    let screen = Screen::new(Buffer::new());
+    let held = MOST_SOUND as usize;
+    let mut out = screen.out(0);
+    for at in 0..held {
+        assert!(out.sound(sound(at as f64, 1000, 1000, 0.5)));
+    }
+    drop(out);
+    let last = {
+        let screen = Arc::clone(&screen);
+        thread::spawn(move || screen.out(0).sound(sound(held as f64, 1000, 1000, 0.5)))
+    };
+    assert_eq!(screen.when_one_waits(), (0, held));
+    // Played, it makes room.
+    screen.follow(Instant::now(), 0.0, true);
+    let mut heard = vec![0.0; 2000];
+    screen.fill(&mut heard, 1000, 0.0, Instant::now());
+    assert!(last.join().unwrap());
+}
+
+/// Where no speaker plays the sound, what's a second behind the picture
+/// shown is let go of, so decoding goes on.
+#[test]
+fn sound_no_speaker_plays_is_let_go_of() {
+    let screen = Screen::new(Buffer::new());
+    let mut out = screen.out(0);
+    for at in 0..4 {
+        assert!(out.sound(sound(f64::from(at), 1000, 1000, 0.5)));
+        assert!(out.picture(picture(f64::from(at))));
+    }
+    assert_eq!(screen.held(), (4, 4));
+    // Ends at 1 s and 2 s: more than a second behind 3.5 s.
+    assert_eq!(shown(&screen, 3.5), Some(3.0));
+    assert_eq!(screen.held(), (1, 2));
+    // Played by a speaker, it's kept for it.
+    let screen = Screen::new(Buffer::new());
+    assert!(screen.out(0).sound(sound(0.0, 1000, 1000, 0.5)));
+    screen.follow(Instant::now(), 0.0, true);
+    assert_eq!(shown(&screen, 10.0), None);
+    assert_eq!(screen.held(), (0, 1));
+}
+
+/// A picture let go of, never shown, as it came too late, is counted as
+/// dropped; one shown isn't, nor what a seek lets go of.
+#[test]
+fn pictures_that_come_too_late_are_dropped() {
+    let buffer = Buffer::new();
+    let screen = Screen::new(Arc::clone(&buffer));
+    let mut out = screen.out(0);
+    for index in 0..10 {
+        assert!(out.picture(picture(f64::from(index))));
+    }
+    drop(out);
+    assert_eq!(shown(&screen, 0.0), Some(0.0));
+    assert_eq!(shown(&screen, 1.0), Some(1.0));
+    assert_eq!(screen.dropped(), 0, "each shown");
+    // 2, 3 and 4 never shown.
+    assert_eq!(shown(&screen, 5.5), Some(5.0));
+    assert_eq!(screen.dropped(), 3);
+    assert_eq!(shown(&screen, 5.9), Some(5.0));
+    assert_eq!(screen.dropped(), 3);
+    buffer.seek(20.0);
+    screen.sought(1);
+    assert_eq!(screen.dropped(), 3, "none for a seek");
+    let mut out = screen.out(1);
+    for index in 20..23 {
+        assert!(out.picture(picture(f64::from(index))));
+    }
+    drop(out);
+    // The first since the seek shows till its time; then 21 is skipped.
+    assert_eq!(shown(&screen, 0.0), Some(20.0));
+    assert_eq!(shown(&screen, 22.0), Some(22.0));
+    assert_eq!(screen.dropped(), 4);
+}
+
+/// The version playing is that of the picture shown; what's decoded is
+/// as the decoder says.
+#[test]
+fn the_version_playing_and_what_is_decoded_are_kept() {
+    use crate::decode::{SoundStream, Streams};
+
+    let screen = Screen::new(Buffer::new());
+    assert_eq!(screen.playing(), None);
+    assert_eq!(screen.streams(), Streams::default());
+    let mut out = screen.out(0);
+    for (time, version) in [(0.0, 0), (1.0, 2)] {
+        let mut picture = picture(time);
+        picture.version = Some(version);
+        assert!(out.picture(picture));
+    }
+    let streams = Streams {
+        video: None,
+        sound: Some(SoundStream {
+            codec: "eac3".into(),
+            channels: 6,
+            rate: 48_000,
+        }),
+    };
+    out.streams(streams.clone());
+    drop(out);
+    assert_eq!(screen.streams(), streams);
+    assert_eq!(screen.playing(), None, "none shown yet");
+    shown(&screen, 0.5);
+    assert_eq!(screen.playing(), Some(0));
+    shown(&screen, 1.0);
+    assert_eq!(screen.playing(), Some(2));
+}

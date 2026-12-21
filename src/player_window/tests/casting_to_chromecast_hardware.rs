@@ -6,8 +6,8 @@ use chromecast::fake::{FakeDevice, Kind};
 use gpui::TestAppContext;
 
 use super::casting::block;
-use crate::media::tracks::TrackKind;
 use crate::testing::{self};
+use media::tracks::TrackKind;
 
 #[gpui::test]
 fn a_bitmap_subtitle_file_is_drawn_into_the_video_it_casts(cx: &mut TestAppContext) {

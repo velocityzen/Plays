@@ -14,10 +14,11 @@ use super::open;
 use crate::cast::chromecast::ChromecastTarget;
 use crate::cast::{Casting, Certificates, Shows};
 use crate::files::Folder;
-use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Rgb, Settings, SubtitleEdge};
 use crate::testing::{self, click, press, shows};
+use crate::time::Seconds;
+use media::tracks::TrackKind;
 
 const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 const RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
@@ -96,7 +97,7 @@ fn picking_a_tv_casts_the_front_block_there_from_where_it_is_with_styled_subtitl
     let view = block(window, &cx);
     view.update(&mut cx, |view, cx| {
         view.select_track(TrackKind::Subtitle, Some(2), cx);
-        view.seek(1.0);
+        view.seek(Seconds(1.0));
     });
 
     cast(&mut cx, &tv);
@@ -263,7 +264,7 @@ fn the_blocks_controls_reach_it_and_its_status_moves_the_bar(cx: &mut TestAppCon
         "the cast goes on at the end"
     );
     // Sent back from the end, it plays from there once told to.
-    view.update(&mut cx, |view, _| view.seek(1.0));
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.0)));
     wait(&mut cx, "the bar to go there", |cx| {
         view.read_with(cx, |view, _| (view.position() - 1.0).abs() < 1e-9)
     });
@@ -442,7 +443,7 @@ fn a_sami_files_language_is_cast_alone(cx: &mut TestAppContext) {
 fn a_subtitle_files_second_stream_is_cast_as_itself(cx: &mut TestAppContext) {
     let srt = |text| format!("1\n00:00:00,200 --> 00:00:01,000\n{text}\n");
     let (english, french) = (srt("Hello"), srt("Bonjour"));
-    let mks = crate::media::tests::made::made_from(
+    let mks = media::testing::made::made_from(
         "ffmpeg",
         "cast/two-languages.mks",
         &[("en.srt", &english), ("fr.srt", &french)],

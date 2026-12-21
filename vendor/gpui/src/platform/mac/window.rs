@@ -1,13 +1,22 @@
+// Plays: see `Behind`.
+mod behind;
+// Plays: see `floating_behavior`.
+mod on_top;
+pub(super) use on_top::NSFloatingWindowLevel;
+use on_top::{floating_behavior, in_mission_control, on_top_level};
+// Plays: see `Covering`.
+mod covering;
+use covering::{COVERING_PRESENTATION, Covering, toggle_covering};
+
 use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
 use crate::{
-    AnyWindowHandle, Behind, BehindRegion, Bounds, Capslock, DisplayLink, ExternalPaths,
-    FileDropEvent, ForegroundExecutor, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas,
-    PlatformDisplay, PlatformInput, PlatformWindow, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, SharedString, Size, SystemWindowTab, Timer, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
-    dispatch_get_main_queue, dispatch_sys::dispatch_async_f, platform::PlatformInputHandler, point,
-    px, size,
+    AnyWindowHandle, BehindRegion, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
+    ForegroundExecutor, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
+    PlatformInput, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    SharedString, Size, SystemWindowTab, Timer, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowKind, WindowParams, dispatch_get_main_queue,
+    dispatch_sys::dispatch_async_f, platform::PlatformInputHandler, point, px, size,
 };
 use block::ConcreteBlock;
 use cocoa::{
@@ -71,9 +80,6 @@ const NSWindowStyleMaskNonactivatingPanel: NSWindowStyleMask =
     NSWindowStyleMask::from_bits_retain(1 << 7);
 #[allow(non_upper_case_globals)]
 pub(super) const NSNormalWindowLevel: NSInteger = 0;
-// Plays: windows kept on top.
-#[allow(non_upper_case_globals)]
-pub(super) const NSFloatingWindowLevel: NSInteger = 3;
 #[allow(non_upper_case_globals)]
 const NSPopUpWindowLevel: NSInteger = 101;
 #[allow(non_upper_case_globals)]
@@ -1526,11 +1532,7 @@ impl PlatformWindow for MacWindow {
                     }
                     let full_screen =
                         covering || style.contains(NSWindowStyleMask::NSFullScreenWindowMask);
-                    window.setLevel_(if on_top && !full_screen {
-                        NSFloatingWindowLevel
-                    } else {
-                        NSNormalWindowLevel
-                    });
+                    window.setLevel_(on_top_level(on_top, full_screen));
                 }
             })
             .detach();
@@ -1549,12 +1551,7 @@ impl PlatformWindow for MacWindow {
         // SAFETY: the window is alive as long as this, on the main thread.
         let (level, behavior): (NSInteger, NSWindowCollectionBehavior) =
             unsafe { (msg_send![window, level], window.collectionBehavior()) };
-        let asked = NSWindowCollectionBehavior::NSWindowCollectionBehaviorManaged
-            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorParticipatesInCycle;
-        let left_out = NSWindowCollectionBehavior::NSWindowCollectionBehaviorTransient
-            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorStationary;
-        let normal = level == NSNormalWindowLevel && !behavior.intersects(left_out);
-        normal || behavior.contains(asked)
+        in_mission_control(level, behavior)
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -1716,25 +1713,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn set_behind_regions(&self, regions: &[BehindRegion]) {
-        let mut this = self.0.lock();
-        let this = &mut *this;
-        unsafe {
-            let content_view = this.native_window.contentView();
-            let height = NSView::bounds(content_view).size.height;
-            // In step with the frame drawn next, not animated.
-            let _: () = msg_send![class!(CATransaction), begin];
-            let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
-            place_behind(
-                &mut this.blur_views,
-                &mut this.glass_views,
-                regions,
-                content_view,
-                this.native_view.as_ptr() as id,
-                height,
-                glass_class(),
-            );
-            let _: () = msg_send![class!(CATransaction), commit];
-        }
+        self.0.lock().set_behind_regions(regions);
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -2214,120 +2193,6 @@ extern "C" fn window_did_change_occlusion_state(this: &Object, _: Sel, _: id) {
 extern "C" fn window_did_resize(this: &Object, _: Sel, _: id) {
     let window_state = unsafe { get_window_state(this) };
     window_state.as_ref().lock().move_traffic_light();
-}
-
-/// Plays: a window covering its display, full screen in the Space it is
-/// in, and what it was before.
-struct Covering {
-    frame: NSRect,
-    style: NSWindowStyleMask,
-    has_shadow: BOOL,
-    movable: BOOL,
-    /// The app's presentation options before, which come back whenever the
-    /// window isn't key.
-    presentation: NSUInteger,
-}
-
-/// Plays: the menu bar and Dock out of the way of a window covering its
-/// display, there again when the mouse goes to them: auto-hide each.
-const COVERING_PRESENTATION: NSUInteger = (1 << 0) | (1 << 2);
-
-/// Plays: cover the window's display with it, or put it back as it was.
-/// Outside any lock: AppKit calls back into the window as its frame changes.
-unsafe fn toggle_covering(state: &Arc<Mutex<MacWindowState>>) {
-    unsafe {
-        let mut lock = state.lock();
-        let window = lock.native_window;
-        let app = NSApplication::sharedApplication(nil);
-        if let Some(was) = lock.covering.take() {
-            let on_top = lock.on_top;
-            drop(lock);
-            let _: () = msg_send![app, setPresentationOptions: was.presentation];
-            window.setStyleMask_(was.style);
-            let _: () = msg_send![window, setHasShadow: was.has_shadow];
-            let _: () = msg_send![window, setMovable: was.movable];
-            show_window_buttons(window, true);
-            window.setFrame_display_(on_a_screen(was.frame, window), YES);
-            if on_top {
-                window.setLevel_(NSFloatingWindowLevel);
-            }
-            return;
-        }
-        let screen = window.screen();
-        if screen == nil {
-            return;
-        }
-        let style = window.styleMask();
-        lock.fullscreen_restore_bounds = lock.bounds();
-        lock.covering = Some(Covering {
-            frame: NSWindow::frame(window),
-            style,
-            has_shadow: msg_send![window, hasShadow],
-            movable: msg_send![window, isMovable],
-            presentation: msg_send![app, presentationOptions],
-        });
-        drop(lock);
-        window.setLevel_(NSNormalWindowLevel);
-        if window.isKeyWindow() == YES {
-            let _: () = msg_send![app, setPresentationOptions: COVERING_PRESENTATION];
-        }
-        window.setStyleMask_(style & !NSWindowStyleMask::NSResizableWindowMask);
-        let _: () = msg_send![window, setHasShadow: NO];
-        let _: () = msg_send![window, setMovable: NO];
-        show_window_buttons(window, false);
-        window.setFrame_display_(NSScreen::frame(screen), YES);
-    }
-}
-
-/// Plays: `frame` if any of it is on a screen; or else, as its screen has
-/// gone, centered on `window`'s screen, as much of it as fits.
-unsafe fn on_a_screen(frame: NSRect, window: id) -> NSRect {
-    let overlaps = |screen: NSRect| {
-        frame.origin.x < screen.origin.x + screen.size.width
-            && screen.origin.x < frame.origin.x + frame.size.width
-            && frame.origin.y < screen.origin.y + screen.size.height
-            && screen.origin.y < frame.origin.y + frame.size.height
-    };
-    unsafe {
-        use cocoa::foundation::NSArray;
-        let screens = NSScreen::screens(nil);
-        if (0..NSArray::count(screens)).any(|i| overlaps(NSScreen::frame(screens.objectAtIndex(i))))
-        {
-            return frame;
-        }
-        let screen = window.screen();
-        if screen == nil {
-            return frame;
-        }
-        let area = NSScreen::visibleFrame(screen);
-        let (width, height) = (
-            frame.size.width.min(area.size.width),
-            frame.size.height.min(area.size.height),
-        );
-        NSRect::new(
-            NSPoint::new(
-                area.origin.x + (area.size.width - width) / 2.,
-                area.origin.y + (area.size.height - height) / 2.,
-            ),
-            NSSize::new(width, height),
-        )
-    }
-}
-
-/// Plays: show or hide the traffic lights.
-unsafe fn show_window_buttons(window: id, show: bool) {
-    for kind in [
-        NSWindowButton::NSWindowCloseButton,
-        NSWindowButton::NSWindowMiniaturizeButton,
-        NSWindowButton::NSWindowZoomButton,
-    ] {
-        unsafe {
-            let button = window.standardWindowButton_(kind);
-            if button != nil {
-                let _: () = msg_send![button, setHidden: if show { NO } else { YES }];
-            }
-        }
-    }
 }
 
 extern "C" fn window_will_enter_fullscreen(this: &Object, _: Sel, _: id) {
@@ -2970,166 +2835,6 @@ unsafe fn display_id_for_screen(screen: id) -> CGDirectDisplayID {
     }
 }
 
-/// Plays: the regions of `regions` blurred, and those under glass where the
-/// system has it (`glass`), which elsewhere are blurred too.
-fn split_behind(regions: &[BehindRegion], glass: bool) -> (Vec<&BehindRegion>, Vec<&BehindRegion>) {
-    let (glassed, blurred) =
-        (regions.iter()).partition(|region| glass && region.behind == Behind::Glass);
-    (blurred, glassed)
-}
-
-/// Plays: views under `below` in `content_view`, `height` points tall, over
-/// what's behind the window in `regions`: the system's glass, `glass`,
-/// where there's any, for each one under glass, kept in `glass_views`, and
-/// a blur for each other one, kept in `blur_views`.
-unsafe fn place_behind(
-    blur_views: &mut Vec<id>,
-    glass_views: &mut Vec<id>,
-    regions: &[BehindRegion],
-    content_view: id,
-    below: id,
-    height: f64,
-    glass: Option<&Class>,
-) {
-    let (blurred, glassed) = split_behind(regions, glass.is_some());
-    unsafe {
-        let make = || new_blurred_view();
-        place_behind_views(blur_views, &blurred, content_view, below, height, &make);
-        if let Some(glass) = glass {
-            let make = || new_glass_view(glass);
-            place_behind_views(glass_views, &glassed, content_view, below, height, &make);
-        }
-    }
-}
-
-/// Plays: the system's glass, on macOS 26 and later.
-fn glass_class() -> Option<&'static Class> {
-    Class::get("NSGlassEffectView")
-}
-
-/// Plays: a view blurring what's behind the window, colorless, as the
-/// window's whole blur is, its layer's corners to be rounded.
-unsafe fn new_blurred_view() -> id {
-    unsafe {
-        let view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
-        let view =
-            NSView::initWithFrame_(view, NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.)));
-        view.setWantsLayer(YES);
-        view
-    }
-}
-
-/// Plays: a view of the system's glass, `class`, clear, the least frosted
-/// of its styles, as a panel over video is.
-unsafe fn new_glass_view(class: &Class) -> id {
-    unsafe {
-        let view: id = msg_send![class, alloc];
-        let view =
-            NSView::initWithFrame_(view, NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.)));
-        // `NSGlassEffectViewStyleClear`.
-        let _: () = msg_send![view, setStyle: 1 as NSInteger];
-        view
-    }
-}
-
-/// Plays: a view for each of `regions` under `below` in `content_view`,
-/// `height` tall, in order, made by `make` where there are too few and
-/// those left over taken away, each where its region is, faded as it is
-/// and its corners rounded as they are: a glass view's all by the largest,
-/// as it takes one radius, a blurred view's layer's each by its own.
-unsafe fn place_behind_views(
-    views: &mut Vec<id>,
-    regions: &[&BehindRegion],
-    content_view: id,
-    below: id,
-    height: f64,
-    make: &dyn Fn() -> id,
-) {
-    unsafe {
-        while views.len() > regions.len() {
-            if let Some(view) = views.pop() {
-                NSView::removeFromSuperview(view);
-            }
-        }
-        for (at, region) in regions.iter().enumerate() {
-            let view = match views.get(at) {
-                Some(&view) => view,
-                None => {
-                    let view = make();
-                    let _: () = msg_send![
-                        content_view,
-                        addSubview: view
-                        positioned: NSWindowOrderingMode::NSWindowBelow
-                        relativeTo: below
-                    ];
-                    let _: () = msg_send![view, release];
-                    views.push(view);
-                    view
-                }
-            };
-            let (frame, radius, corners) = behind_view_frame(region, height);
-            let _: () = msg_send![view, setFrame: frame];
-            let _: () = msg_send![view, setAlphaValue: f64::from(region.opacity)];
-            if region.behind == Behind::Glass {
-                let _: () = msg_send![view, setCornerRadius: radius];
-                continue;
-            }
-            let layer: id = msg_send![view, layer];
-            if layer.is_null() {
-                continue;
-            }
-            let _: () = msg_send![layer, setCornerRadius: radius];
-            let _: () = msg_send![layer, setMaskedCorners: corners];
-            let _: () = msg_send![layer, setMasksToBounds: YES];
-            let curves: BOOL = msg_send![layer, respondsToSelector: sel!(setCornerCurve:)];
-            if curves == YES {
-                let curve = if region.corner_smoothing > 0. {
-                    "continuous"
-                } else {
-                    "circular"
-                };
-                let _: () = msg_send![layer, setCornerCurve: ns_string(curve)];
-            }
-        }
-    }
-}
-
-/// Plays: where a view over what's behind the window in `region` goes in a
-/// content view `height` points tall, which counts up from its bottom; the
-/// radius it rounds corners by, the largest of `region`'s, at most half its
-/// shorter side; and which corners it rounds, as a `CACornerMask`: those
-/// `region` rounds.
-fn behind_view_frame(region: &BehindRegion, height: f64) -> (NSRect, f64, NSUInteger) {
-    let bounds = region.bounds;
-    let (width, tall) = (
-        f64::from(bounds.size.width.0),
-        f64::from(bounds.size.height.0),
-    );
-    let frame = NSRect::new(
-        NSPoint::new(
-            f64::from(bounds.origin.x.0),
-            height - f64::from(bounds.bottom().0),
-        ),
-        NSSize::new(width, tall),
-    );
-    let radii = &region.corner_radii;
-    // The layer's y goes up, as the view's does.
-    let corners = [
-        (radii.bottom_left, 1),
-        (radii.bottom_right, 2),
-        (radii.top_left, 4),
-        (radii.top_right, 8),
-    ];
-    let mask = (corners.iter())
-        .filter(|(radius, _)| radius.0 > 0.)
-        .fold(0, |mask, (_, corner)| mask | corner);
-    let radius = (corners.iter())
-        .map(|(radius, _)| f64::from(radius.0))
-        .fold(0., f64::max)
-        .min(width.min(tall) / 2.);
-    (frame, radius, mask)
-}
-
 extern "C" fn blurred_view_init_with_frame(this: &Object, _: Sel, frame: NSRect) -> id {
     unsafe {
         let view = msg_send![super(this, class!(NSVisualEffectView)), initWithFrame: frame];
@@ -3275,257 +2980,6 @@ extern "C" fn toggle_tab_bar(this: &Object, _sel: Sel, _id: id) {
             drop(lock);
             callback();
             window_state.lock().toggle_tab_bar_callback = Some(callback);
-        }
-    }
-}
-
-/// Plays: the collection behavior of a window raised above the normal
-/// level, from the one it has. macOS gives a window at the normal level a
-/// place in Mission Control and in ⌘`'s round of the app's windows, and
-/// lets it go full screen, but one above it none of these unless it asks:
-/// it asks to be managed (so neither transient nor stationary), to take
-/// part in the round, and, `resizable`, to go full screen.
-fn floating_behavior(
-    behavior: NSWindowCollectionBehavior,
-    resizable: bool,
-) -> NSWindowCollectionBehavior {
-    let left_out = NSWindowCollectionBehavior::NSWindowCollectionBehaviorTransient
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorStationary;
-    let mut behavior = (behavior - left_out)
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorManaged
-        | NSWindowCollectionBehavior::NSWindowCollectionBehaviorParticipatesInCycle;
-    if resizable {
-        behavior |= NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenPrimary;
-    }
-    behavior
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Bounds, Corners, point, px, size};
-
-    fn region(corner_radii: Corners<Pixels>) -> BehindRegion {
-        BehindRegion {
-            bounds: Bounds::new(point(px(20.), px(30.)), size(px(100.), px(50.))),
-            corner_radii,
-            corner_smoothing: 0.,
-            opacity: 1.,
-            behind: Behind::Blurred,
-        }
-    }
-
-    #[test]
-    fn a_view_behind_is_placed_from_the_bottom_with_its_rounded_corners_masked() {
-        let top = Corners {
-            top_left: px(6.),
-            top_right: px(8.),
-            ..Default::default()
-        };
-        let (frame, radius, mask) = behind_view_frame(&region(top), 300.);
-        assert_eq!(
-            (
-                frame.origin.x,
-                frame.origin.y,
-                frame.size.width,
-                frame.size.height
-            ),
-            (20., 220., 100., 50.)
-        );
-        assert_eq!((radius, mask), (8., 12));
-        // Each corner alone, by Core Animation's bit for it, its y going up.
-        let alone = [
-            (|corners: &mut Corners<Pixels>| corners.bottom_left = px(4.)) as fn(&mut _),
-            |corners| corners.bottom_right = px(4.),
-            |corners| corners.top_left = px(4.),
-            |corners| corners.top_right = px(4.),
-        ];
-        for (round, bit) in alone.into_iter().zip([1, 2, 4, 8]) {
-            let mut corners = Corners::default();
-            round(&mut corners);
-            let (_, radius, mask) = behind_view_frame(&region(corners), 300.);
-            assert_eq!((radius, mask), (4., bit));
-        }
-        // No more than half its shorter side.
-        let (_, radius, mask) = behind_view_frame(&region(Corners::all(px(40.))), 300.);
-        assert_eq!((radius, mask), (25., 15));
-        let (_, radius, mask) = behind_view_frame(&region(Corners::default()), 300.);
-        assert_eq!((radius, mask), (0., 0));
-    }
-
-    #[test]
-    fn regions_under_glass_get_glass_where_the_system_has_it_and_a_blur_elsewhere() {
-        let blurred = region(Corners::default());
-        let glass = BehindRegion {
-            behind: Behind::Glass,
-            ..region(Corners::all(px(4.)))
-        };
-        let regions = [glass.clone(), blurred.clone(), glass.clone()];
-        assert_eq!(
-            split_behind(&regions, true),
-            (vec![&blurred], vec![&glass, &glass])
-        );
-        assert_eq!(
-            split_behind(&regions, false),
-            (vec![&glass, &blurred, &glass], vec![])
-        );
-    }
-
-    /// The system's glass, or none and why, to skip a test.
-    fn glass() -> Option<&'static Class> {
-        let glass = glass_class();
-        if glass.is_none() {
-            eprintln!("skipped: no NSGlassEffectView, which macOS 26 brought");
-        }
-        glass
-    }
-
-    #[test]
-    fn a_glass_view_is_the_systems_clear_glass() {
-        let Some(class) = glass() else { return };
-        unsafe {
-            let view = new_glass_view(class);
-            let is: BOOL = msg_send![view, isKindOfClass: class];
-            let style: NSInteger = msg_send![view, style];
-            assert_eq!((is, style), (YES, 1));
-            let _: () = msg_send![view, release];
-        }
-    }
-
-    #[test]
-    fn views_behind_follow_their_regions_under_the_content_and_go_with_them() {
-        let Some(class) = glass() else { return };
-        unsafe {
-            let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-            let content: id = msg_send![class!(NSView), alloc];
-            let content = NSView::initWithFrame_(content, zero);
-            let drawn: id = msg_send![class!(NSView), alloc];
-            let drawn = NSView::initWithFrame_(drawn, zero);
-            let _: () = msg_send![content, addSubview: drawn];
-            let subviews = || -> Vec<id> {
-                let views: id = msg_send![content, subviews];
-                (0..NSArray::count(views))
-                    .map(|at| NSArray::objectAtIndex(views, at))
-                    .collect()
-            };
-            let mut views = Vec::new();
-            let glass = BehindRegion {
-                behind: Behind::Glass,
-                opacity: 0.5,
-                ..region(Corners::all(px(8.)))
-            };
-            let moved = BehindRegion {
-                bounds: Bounds::new(point(px(60.), px(10.)), size(px(30.), px(20.))),
-                ..glass
-            };
-            let place = |views: &mut Vec<id>, regions: &[&BehindRegion]| {
-                place_behind_views(views, regions, content, drawn, 300., &|| {
-                    new_glass_view(class)
-                })
-            };
-            place(&mut views, &[&glass, &moved]);
-            assert_eq!(views.len(), 2);
-            // Under what's drawn, in order.
-            assert_eq!(subviews(), [views[0], views[1], drawn]);
-            for (view, region) in views.iter().zip([&glass, &moved]) {
-                let frame: NSRect = msg_send![*view, frame];
-                let (want, radius, _) = behind_view_frame(region, 300.);
-                assert_eq!(
-                    (
-                        frame.origin.x,
-                        frame.origin.y,
-                        frame.size.width,
-                        frame.size.height
-                    ),
-                    (
-                        want.origin.x,
-                        want.origin.y,
-                        want.size.width,
-                        want.size.height
-                    )
-                );
-                let alpha: f64 = msg_send![*view, alphaValue];
-                let round: f64 = msg_send![*view, cornerRadius];
-                assert_eq!((alpha, round), (0.5, radius));
-            }
-            // One fewer: the last goes, the first is kept and moved.
-            let first = views[0];
-            place(&mut views, &[&moved]);
-            assert_eq!(views, [first]);
-            assert_eq!(subviews(), [first, drawn]);
-            let frame: NSRect = msg_send![first, frame];
-            assert_eq!((frame.origin.x, frame.origin.y), (60., 270.));
-            place(&mut views, &[]);
-            assert!(views.is_empty());
-            assert_eq!(subviews(), [drawn]);
-            let _: () = msg_send![drawn, release];
-            let _: () = msg_send![content, release];
-        }
-    }
-
-    #[test]
-    fn a_region_blurred_gets_a_blur_and_one_under_glass_the_systems_glass() {
-        unsafe {
-            let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-            let content: id = msg_send![class!(NSView), alloc];
-            let content = NSView::initWithFrame_(content, zero);
-            let drawn: id = msg_send![class!(NSView), alloc];
-            let drawn = NSView::initWithFrame_(drawn, zero);
-            let _: () = msg_send![content, addSubview: drawn];
-            let blurred = region(Corners::all(px(4.)));
-            let glass = BehindRegion {
-                behind: Behind::Glass,
-                ..region(Corners::all(px(6.)))
-            };
-            let regions = [blurred.clone(), glass, blurred];
-            // A blur's layer rounded by each one's radius.
-            let rounded = |blurs: &[id]| -> Vec<(BOOL, f64)> {
-                (blurs.iter())
-                    .map(|view| {
-                        let is: BOOL = msg_send![*view, isKindOfClass: class!(NSVisualEffectView)];
-                        let layer: id = msg_send![*view, layer];
-                        let round: f64 = msg_send![layer, cornerRadius];
-                        (is, round)
-                    })
-                    .collect()
-            };
-            match glass_class() {
-                Some(class) => {
-                    let (mut blurs, mut glasses) = (Vec::new(), Vec::new());
-                    place_behind(
-                        &mut blurs,
-                        &mut glasses,
-                        &regions,
-                        content,
-                        drawn,
-                        300.,
-                        Some(class),
-                    );
-                    assert_eq!(rounded(&blurs), [(YES, 4.), (YES, 4.)]);
-                    assert_eq!(glasses.len(), 1);
-                    let is: BOOL = msg_send![glasses[0], isKindOfClass: class];
-                    let round: f64 = msg_send![glasses[0], cornerRadius];
-                    assert_eq!((is, round), (YES, 6.));
-                }
-                None => {
-                    eprintln!("skipped the glass: no NSGlassEffectView, which macOS 26 brought")
-                }
-            }
-            // Where the system has no glass, one under glass is blurred.
-            let (mut blurs, mut glasses) = (Vec::new(), Vec::new());
-            place_behind(
-                &mut blurs,
-                &mut glasses,
-                &regions,
-                content,
-                drawn,
-                300.,
-                None,
-            );
-            assert_eq!(rounded(&blurs), [(YES, 4.), (YES, 6.), (YES, 4.)]);
-            assert!(glasses.is_empty());
-            let _: () = msg_send![drawn, release];
-            let _: () = msg_send![content, release];
         }
     }
 }

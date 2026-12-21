@@ -1,0 +1,264 @@
+//! Plays: 10-bit surfaces drawn by Metal, each a grey of known light, read
+//! back as the screen shows it, against the light the hdr crate fits.
+
+use core_foundation::base::{CFType, TCFType};
+use core_foundation::boolean::CFBoolean;
+use core_foundation::dictionary::CFDictionary;
+use core_video::buffer::{CVBufferSetAttachment, kCVAttachmentMode_ShouldPropagate};
+use core_video::image_buffer::{
+    kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferTransferFunction_ITU_R_709_2,
+    kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVImageBufferYCbCrMatrix_ITU_R_2020,
+};
+use core_video::pixel_buffer::{
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
+};
+use hdr::{Fit, ToneCurve, nits_to_pq, pq_to_nits, srgb_decode, srgb_encode};
+
+use super::super::OffscreenSurfaces;
+use super::*;
+use crate::{Bounds, DevicePixels, Pixels, point, px, size};
+
+/// Each surface's sides, in pixels.
+const SIDE: usize = 16;
+
+/// How a grey's samples code its light.
+#[derive(Clone, Copy)]
+enum Coded {
+    /// PQ, SMPTE ST 2084.
+    Pq,
+    /// BT.709's, which is SDR.
+    Sdr,
+}
+
+/// A grey as near `signal` (0 to 1) as 10 bits come, in `full` range or
+/// video range, tagged BT.2020 and `coded`: the surface, and the signal
+/// its samples hold.
+fn grey(signal: f32, full: bool, coded: Coded) -> (CVPixelBuffer, f32) {
+    let key = |key| unsafe { CFString::wrap_under_get_rule(key) };
+    let none: CFDictionary<CFString, CFType> = CFDictionary::from_CFType_pairs(&[]);
+    let options = CFDictionary::from_CFType_pairs(&[
+        (
+            key(unsafe { kCVPixelBufferIOSurfacePropertiesKey }),
+            none.as_CFType(),
+        ),
+        (
+            key(unsafe { kCVPixelBufferMetalCompatibilityKey }),
+            CFBoolean::true_value().as_CFType(),
+        ),
+    ]);
+    let (format, code, held) = if full {
+        let code = (signal * 1023.).round();
+        let format = kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+        (format, code, code / 1023.)
+    } else {
+        let code = (64. + signal * 876.).round();
+        let format = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+        (format, code, (code - 64.) / 876.)
+    };
+    let buffer = CVPixelBuffer::new(format, SIDE, SIDE, Some(&options)).unwrap();
+    assert_eq!(buffer.lock_base_address(0), 0);
+    // Each 10-bit code in a 16-bit sample's top bits; Cb and Cr in the
+    // middle, so grey.
+    for (plane, value) in [(0, (code as u16) << 6), (1, 512 << 6)] {
+        let rows = buffer.get_height_of_plane(plane);
+        let samples = buffer.get_bytes_per_row_of_plane(plane) * rows / 2;
+        unsafe {
+            let base = buffer.get_base_address_of_plane(plane) as *mut u16;
+            std::slice::from_raw_parts_mut(base, samples).fill(value);
+        }
+    }
+    buffer.unlock_base_address(0);
+    let transfer = match coded {
+        Coded::Pq => unsafe { kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ },
+        Coded::Sdr => unsafe { kCVImageBufferTransferFunction_ITU_R_709_2 },
+    };
+    for (tag, value) in unsafe {
+        [
+            (
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_2020,
+            ),
+            (
+                kCVImageBufferColorPrimariesKey,
+                kCVImageBufferColorPrimaries_ITU_R_2020,
+            ),
+            (kCVImageBufferTransferFunctionKey, transfer),
+        ]
+    } {
+        attach(&buffer, tag, value as *const _);
+    }
+    (buffer, held)
+}
+
+/// A PQ grey of `nits`, in video range: the surface, and the light its
+/// samples hold, relative to SDR white.
+fn pq_grey(nits: f32) -> (CVPixelBuffer, f32) {
+    let (buffer, held) = grey(nits_to_pq(nits), false, Coded::Pq);
+    (buffer, pq_to_nits(held) / hdr::REFERENCE_WHITE_NITS)
+}
+
+/// `value` attached to `buffer` as `key`, as Plays attaches it.
+fn attach(buffer: &CVPixelBuffer, key: CFStringRef, value: *const std::ffi::c_void) {
+    unsafe {
+        CVBufferSetAttachment(
+            buffer.as_concrete_TypeRef(),
+            key,
+            value,
+            kCVAttachmentMode_ShouldPropagate,
+        );
+    }
+}
+
+/// `nits` attached to `buffer` as its video's peak.
+fn attach_peak(buffer: &CVPixelBuffer, nits: f32) {
+    let key = CFString::from_static_string(PEAK_ATTACHMENT);
+    let peak = CFNumber::from(nits);
+    attach(buffer, key.as_concrete_TypeRef(), peak.as_CFTypeRef());
+}
+
+/// `buffer` drawn alone, by BT.2390's curve and `gamma`, on a screen whose
+/// headroom is `headroom`: the light the screen shows, relative to SDR
+/// white. The grey's every pixel is the same grey.
+fn shown(buffer: &CVPixelBuffer, headroom: f32, gamma: f32) -> f32 {
+    let at = size(DevicePixels(SIDE as i32), DevicePixels(SIDE as i32));
+    let bounds: Bounds<Pixels> = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(SIDE as f32), px(SIDE as f32)),
+    );
+    let look = crate::SurfaceLook {
+        gamma,
+        ..Default::default()
+    };
+    let drawn = OffscreenSurfaces::new(at, headroom).draw(&[(bounds, buffer.clone(), look)]);
+    let [r, g, b, a] = drawn[drawn.len() / 2 + SIDE / 2];
+    assert_eq!(a, 1.);
+    assert!(
+        (r - g).abs() <= 1e-3 * r && (r - b).abs() <= 1e-3 * r,
+        "{r} {g} {b} isn't grey"
+    );
+    assert!(drawn.iter().all(|pixel| *pixel == [r, g, b, a]));
+    srgb_decode(r)
+}
+
+/// `light`, relative to SDR white, fitted by BT.2390's curve under
+/// `headroom` for a video whose peak is `peak` nits where it's known.
+fn fitted(light: f32, headroom: f32, peak: Option<f32>) -> f32 {
+    let Fit::Bt2390(curve) = ToneCurve::Bt2390.fitted(headroom, peak) else {
+        unreachable!("BT.2390's curve fits as BT.2390's");
+    };
+    curve.light(light)
+}
+
+/// Whether `shown` is `expected`, to a hundredth of it.
+fn assert_near(shown: f32, expected: f32, what: &str) {
+    assert!(
+        (shown - expected).abs() <= 0.01 * expected,
+        "{what}: shown {shown}, not {expected}"
+    );
+}
+
+/// PQ's light is shown as BT.2390 fits it. On a screen with room for its
+/// every highlight, that leaves it as it is, past the black it raises.
+#[test]
+fn pq_is_shown_as_the_light_it_codes() {
+    for nits in [5., 100., 203., 600.] {
+        let (buffer, light) = pq_grey(nits);
+        let on_screen = shown(&buffer, 64., 1.);
+        assert_near(on_screen, fitted(light, 64., None), &format!("{nits} nits"));
+        if nits >= 100. {
+            assert_near(on_screen, light, &format!("{nits} nits, left alone"));
+        }
+    }
+}
+
+/// A 10-bit surface tagged with neither PQ nor HLG is SDR, its signal
+/// decoded by BT.1886's 2.4 power, not as PQ.
+#[test]
+fn a_10_bit_surface_tagged_sdr_is_shown_by_bt1886() {
+    for signal in [0.25, 0.5, 1.] {
+        let (sdr, held) = grey(signal, false, Coded::Sdr);
+        let on_screen = shown(&sdr, 64., 1.);
+        let expected = fitted(held.powf(2.4), 64., None);
+        assert_near(on_screen, expected, &format!("signal {signal}"));
+        let (pq, _) = grey(signal, false, Coded::Pq);
+        let as_pq = shown(&pq, 64., 1.);
+        assert!(
+            (on_screen - as_pq).abs() > 0.1 * as_pq,
+            "signal {signal} as PQ"
+        );
+    }
+}
+
+/// Full range and video range each code their own signal, and the same
+/// signal is shown the same in either.
+#[test]
+fn full_range_and_video_range_are_each_shown_as_they_code() {
+    for signal in [0.1, 0.5, 0.75] {
+        let shown_in = |full| {
+            let (buffer, held) = grey(signal, full, Coded::Pq);
+            let light = pq_to_nits(held) / hdr::REFERENCE_WHITE_NITS;
+            let on_screen = shown(&buffer, 64., 1.);
+            let what = format!("{signal}, full {full}");
+            assert_near(on_screen, fitted(light, 64., None), &what);
+            on_screen
+        };
+        let (full, video) = (shown_in(true), shown_in(false));
+        assert!(
+            (full - video).abs() <= 0.02 * video,
+            "{signal}: {full} and {video}"
+        );
+    }
+}
+
+/// Under a headroom of 2, a 1000 nit highlight is fitted to the peak its
+/// video attaches; without one, or with one that's no peak, to 1000
+/// nits, which it then reaches the headroom at.
+#[test]
+fn a_highlight_is_fitted_to_the_peak_its_video_attaches_or_to_1000_nits() {
+    let headroom = 2.;
+    let (known, light) = pq_grey(1000.);
+    attach_peak(&known, 4000.);
+    let to_its_peak = fitted(light, headroom, Some(4000.));
+    let to_1000 = fitted(light, headroom, None);
+    assert!(
+        to_its_peak < 0.95 * to_1000,
+        "{to_its_peak} and {to_1000} too alike"
+    );
+    assert_near(to_1000, headroom, "1000 nits at the headroom");
+    assert_near(
+        shown(&known, headroom, 1.),
+        to_its_peak,
+        "its peak attached",
+    );
+
+    let (unknown, _) = pq_grey(1000.);
+    assert_near(shown(&unknown, headroom, 1.), to_1000, "no peak");
+    for no_peak in [0., -4000., f32::NAN, f32::INFINITY] {
+        let (buffer, _) = pq_grey(1000.);
+        attach_peak(&buffer, no_peak);
+        assert_near(
+            shown(&buffer, headroom, 1.),
+            to_1000,
+            &format!("a peak of {no_peak}"),
+        );
+    }
+}
+
+/// A video's peak is shown at the screen's headroom whatever gamma bends
+/// what's drawn, as the headroom it's fitted under is bent first.
+#[test]
+fn a_videos_peak_is_shown_at_the_headroom_whatever_the_gamma() {
+    let headroom = 2.;
+    for gamma in [1., 0.9, 1.2] {
+        let (buffer, _) = pq_grey(4000.);
+        attach_peak(&buffer, 4000.);
+        assert_near(
+            shown(&buffer, headroom, gamma),
+            headroom,
+            &format!("gamma {gamma}"),
+        );
+    }
+    // Fitted under the headroom itself, gamma would take it elsewhere.
+    let unbent = srgb_decode(srgb_encode(headroom).powf(1. / 1.2));
+    assert!(unbent < 0.95 * headroom, "{unbent}");
+}

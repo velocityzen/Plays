@@ -12,6 +12,7 @@ use core_video::pixel_buffer::{
 };
 
 use super::*;
+use crate::platform::mac::alone::alone;
 use crate::platform::mac::metal_renderer::{InstanceBufferPool, read_back};
 use crate::{Backdrop, BackdropStyle, Background, ContentTransform, Upscaling, VideoFeed, px, rgb};
 
@@ -561,6 +562,9 @@ unsafe fn layers_in(content_view: id) -> (VideoLayers, id) {
 /// they go.
 #[test]
 fn the_layers_hold_their_view_till_they_go() {
+    if !alone(module_path!(), "the_layers_hold_their_view_till_they_go") {
+        return;
+    }
     unsafe {
         let content_view = content_view(100., 100.);
         let (layers, view) = layers_in(content_view);
@@ -587,6 +591,12 @@ fn the_layers_hold_their_view_till_they_go() {
 /// it, and let go of it.
 #[test]
 fn the_layers_going_first_take_their_view_out_of_the_content_view() {
+    if !alone(
+        module_path!(),
+        "the_layers_going_first_take_their_view_out_of_the_content_view",
+    ) {
+        return;
+    }
     unsafe {
         let content_view = content_view(100., 100.);
         let (layers, view) = layers_in(content_view);

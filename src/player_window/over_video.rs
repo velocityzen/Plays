@@ -9,7 +9,7 @@ use gpui::{App, Context, Decorations, Pixels, Tiling, Window, size};
 
 use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{OverVideo, Panel, Settings};
-use crate::ui::theme::layout::WINDOW_MIN_SIZE;
+use ui::theme::layout::WINDOW_MIN_SIZE;
 
 impl PlayerWindow {
     /// The panels its blocks show over their videos, as those opened in it

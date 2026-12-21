@@ -1,0 +1,339 @@
+//! What the tests share: a folder of a test's own, and an HTTP server.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use network::lock;
+use url::Url;
+
+use crate::kept::Folder;
+
+/// A folder of a test's own, gone once it's dropped.
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "playcast-tests-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&path);
+        Self(path)
+    }
+
+    /// What PlayCast keeps its files in, here.
+    pub fn folder(&self) -> Folder {
+        Folder::at(&self.0)
+    }
+
+    /// The file `name` in it.
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An HTTP server on this computer's loopback, for tests: it answers each
+/// path with what it's given, in the range asked for, and keeps what it
+/// was asked. It's gone once dropped.
+pub struct Served {
+    address: SocketAddr,
+    state: Arc<Mutex<Asked>>,
+    gone: Arc<AtomicBool>,
+}
+
+/// What a path answers.
+#[derive(Clone)]
+pub struct Answer {
+    pub status: u16,
+    pub kind: &'static str,
+    pub body: Arc<Vec<u8>>,
+    /// Whether it says how long it is and takes ranges; a stream does
+    /// neither.
+    pub ranged: bool,
+}
+
+impl Answer {
+    /// A playlist.
+    pub fn playlist(text: &str) -> Self {
+        Self {
+            status: 200,
+            kind: "application/vnd.apple.mpegurl",
+            body: Arc::new(text.as_bytes().to_vec()),
+            ranged: true,
+        }
+    }
+
+    /// `bytes` of media: answers cloned share them.
+    pub fn media(bytes: usize) -> Self {
+        Self {
+            status: 200,
+            kind: "video/mp4",
+            body: Arc::new(vec![0; bytes]),
+            ranged: true,
+        }
+    }
+
+    /// No body, with `status`.
+    pub fn status(status: u16) -> Self {
+        Self {
+            status,
+            kind: "text/plain",
+            body: Arc::default(),
+            ranged: true,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Asked {
+    answers: HashMap<String, Answer>,
+    /// Each path asked, and the range asked of it.
+    asked: Vec<(String, Option<String>)>,
+}
+
+impl Served {
+    pub fn start() -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let state = Arc::new(Mutex::new(Asked::default()));
+        let gone = Arc::new(AtomicBool::new(false));
+        let serving = Arc::clone(&state);
+        let going = Arc::clone(&gone);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                if going.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Ok(stream) = stream else { continue };
+                let serving = Arc::clone(&serving);
+                thread::spawn(move || answer(stream, &serving));
+            }
+        });
+        Self {
+            address,
+            state,
+            gone,
+        }
+    }
+
+    /// Its URL for `path`.
+    pub fn url(&self, path: &str) -> Url {
+        Url::parse(&format!("http://{}/{path}", self.address)).unwrap()
+    }
+
+    /// Answer `path` with `answer`.
+    pub fn answer(&self, path: &str, answer: Answer) {
+        lock(&self.state).answers.insert(format!("/{path}"), answer);
+    }
+
+    /// The paths asked, in turn, and the range asked of each.
+    pub fn asked(&self) -> Vec<(String, Option<String>)> {
+        lock(&self.state).asked.clone()
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::Relaxed);
+        // Wakes it to find it's gone.
+        let _ = TcpStream::connect(self.address);
+    }
+}
+
+/// Answer what `stream` asks, then close it.
+fn answer(stream: TcpStream, state: &Mutex<Asked>) {
+    let mut reading = BufReader::new(&stream);
+    let mut line = String::new();
+    if reading.read_line(&mut line).is_err() {
+        return;
+    }
+    let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
+    let mut range = None;
+    loop {
+        let mut header = String::new();
+        if reading.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("range")
+        {
+            range = Some(value.trim().to_owned());
+        }
+    }
+    let answer = {
+        let mut state = lock(state);
+        state.asked.push((path.clone(), range.clone()));
+        state.answers.get(&path).cloned()
+    };
+    let answer = answer.unwrap_or(Answer::status(404));
+    let whole = answer.body.len();
+    let asked = range
+        .filter(|_| answer.ranged && answer.status == 200)
+        .and_then(|range| {
+            let (first, last) = range.strip_prefix("bytes=")?.split_once('-')?;
+            let first: usize = first.parse().ok()?;
+            let last = match last {
+                "" => whole.checked_sub(1)?,
+                last => last.parse::<usize>().ok()?.min(whole.checked_sub(1)?),
+            };
+            (first <= last).then_some((first, last))
+        });
+    let mut head = String::new();
+    let body = match asked {
+        Some((first, last)) => {
+            head.push_str("HTTP/1.1 206 Partial Content\r\n");
+            head.push_str(&format!("Content-Range: bytes {first}-{last}/{whole}\r\n"));
+            &answer.body[first..=last]
+        }
+        None => {
+            head.push_str(&format!("HTTP/1.1 {} Answered\r\n", answer.status));
+            &answer.body[..]
+        }
+    };
+    head.push_str(&format!("Content-Type: {}\r\n", answer.kind));
+    if answer.ranged {
+        head.push_str(&format!(
+            "Content-Length: {}\r\nAccept-Ranges: bytes\r\n",
+            body.len()
+        ));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    let mut writing = &stream;
+    // One that stops reading, as a fetch of a range does, is let go.
+    let _ = writing.write_all(head.as_bytes());
+    let _ = writing.write_all(body);
+}
+
+/// A file in `ignore/`, other projects' test files, said to be skipped
+/// where it isn't there.
+pub fn ignored(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ignore")
+        .join(name);
+    let there = path.is_file();
+    if !there {
+        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+    }
+    there.then_some(path)
+}
+
+/// What the stream server makes of a file as Plays casts it to an Apple
+/// TV 4K: HLS of fMP4 segments, with lighter versions where this computer
+/// has an encoder for them.
+pub struct Cast {
+    _server: stream_server::Server,
+    client: crate::fetch::Client,
+    /// Its master playlist.
+    pub url: Url,
+    pub master: crate::loader::Master,
+}
+
+impl Cast {
+    /// Its subtitles too where `subtitles` gives their stream.
+    pub fn of(path: PathBuf, subtitles: Option<usize>) -> Self {
+        use stream_server::{
+            CastRequest, Hdr, Profile, Segments, Server, Source, SubtitleSource, VideoCodec,
+        };
+        let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let server = Server::on(local);
+        let profile = Profile {
+            files: Vec::new(),
+            hls: Some(Segments::Fmp4),
+            video: vec![VideoCodec::H264, VideoCodec::Hevc],
+            max_bit_depth: 10,
+            hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
+            dolby_vision: Some(vec![5, 8]),
+            ..Profile::default()
+        };
+        let mut request = CastRequest::new(Source::File(path), profile);
+        request.subtitles = subtitles.map(SubtitleSource::Track);
+        let cast = server.add(request, local).expect("it casts");
+        let url = Url::parse(&cast.url()).expect("a URL");
+        let client = crate::fetch::Client::default();
+        let text = String::from_utf8(get(&client, &url)).expect("a playlist");
+        let master = crate::loader::Master::read(&text, &url).expect("a master playlist");
+        Self {
+            _server: server,
+            client,
+            url,
+            master,
+        }
+    }
+
+    /// The media playlist of `version`, lightest first.
+    pub fn media(&self, version: usize) -> hls::MediaPlaylist {
+        let url = &self.master.versions[version].url;
+        let text = String::from_utf8(get(&self.client, url)).expect("a playlist");
+        crate::loader::read_media(&text, url, &self.master.variables).expect("a media playlist")
+    }
+
+    /// Segments `which` of `version`, as the loader keeps them.
+    pub fn segments(
+        &self,
+        version: usize,
+        which: std::ops::Range<usize>,
+    ) -> Vec<crate::buffer::Segment> {
+        let media = self.media(version);
+        let init = crate::loader::init_of(&media).map(|init| Arc::new(get(&self.client, init)));
+        let mut start = 0.0;
+        let mut segments = Vec::new();
+        for (index, segment) in media.segments.iter().enumerate() {
+            if which.contains(&index) {
+                segments.push(crate::buffer::Segment {
+                    name: crate::fetch::name(&segment.url),
+                    version,
+                    start,
+                    duration: segment.duration,
+                    init: init.clone(),
+                    bytes: get(&self.client, &segment.url),
+                    last: media.ended && index + 1 == media.segments.len(),
+                });
+            }
+            start += segment.duration;
+        }
+        segments
+    }
+
+    /// The cues' WebVTT of its subtitles, each as it's fetched.
+    pub fn cues(&self) -> Vec<String> {
+        let Some(subtitles) = &self.master.subtitles else {
+            return Vec::new();
+        };
+        let text = String::from_utf8(get(&self.client, subtitles)).expect("a playlist");
+        let variables = &self.master.variables;
+        let media =
+            crate::loader::read_media(&text, subtitles, variables).expect("a media playlist");
+        media
+            .segments
+            .iter()
+            .map(|cue| String::from_utf8_lossy(&get(&self.client, &cue.url)).into_owned())
+            .collect()
+    }
+}
+
+/// All of `url`.
+fn get(client: &crate::fetch::Client, url: &Url) -> Vec<u8> {
+    let mut body = client.open(url, None).expect("it's fetched");
+    let mut bytes = Vec::new();
+    loop {
+        let piece = body.piece().expect("it's read");
+        if piece.is_empty() {
+            return bytes;
+        }
+        bytes.extend_from_slice(&piece);
+    }
+}

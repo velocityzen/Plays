@@ -6,10 +6,11 @@
 use gpui::Context;
 
 use super::Block;
-use crate::media::fitting::Speed;
-use crate::media::framing::Adjustments;
-use crate::media::picture::Tone;
 use crate::settings::Deblocking;
+use crate::time::Seconds;
+use media::fitting::Speed;
+use media::framing::Adjustments;
+use media::picture::Tone;
 
 /// How a block plays, set as a whole (`Block::play_as`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +31,7 @@ impl Block {
     pub fn play_as(&mut self, played: PlayedAs, cx: &mut Context<Self>) {
         self.adjustments = played.picture;
         // To the millisecond, as the shortcuts set them.
-        let milliseconds = |seconds: f64| (seconds * 1000.0).round() / 1000.0;
+        let milliseconds = |seconds: f64| Seconds((seconds * 1000.0).round() / 1000.0);
         self.playback
             .set_audio_delay(milliseconds(played.audio_delay));
         self.playback.set_subtitle_speed(played.subtitle_speed);

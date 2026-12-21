@@ -12,7 +12,8 @@
 //! from headphones, Bluetooth or AirPlay. Settings → Audio may say Never
 //! for a screen, as an output named after it can have no speakers behind
 //! it, which Same as the App picked there says too; or Always, from
-//! anything.
+//! anything. A window that opens on a screen plays as one dragged there
+//! from the screen whose speakers the app plays through would.
 
 use std::sync::Arc;
 
@@ -20,11 +21,11 @@ use gpui::{App, Context, Entity, EntityId, Window};
 
 use crate::audio::{AudioEngine, OutputLease, Route};
 use crate::block::Block;
-use crate::media::Mixer;
-use crate::media::output::DeviceInfo;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
+use media::Mixer;
+use media::output::DeviceInfo;
 
 impl PlayerWindow {
     /// The speakers it plays through, sent to their screen, if any.
@@ -143,12 +144,15 @@ impl PlayerWindow {
         }
     }
 
-    /// Note the screen the window is on as it moves, unless Output Device
-    /// sent it away, so coming back is no move. One moved to another, as
-    /// dragged, plays through that screen's speakers as Settings say for
-    /// it: by default, unless they say not to, when it plays through a
-    /// screen's speakers now (its own, the app's output, or another's);
-    /// through the app's output where it doesn't.
+    /// Note the screen the window is on as it opens and as it moves,
+    /// unless Output Device sent it away, so coming back is no move. One
+    /// moved to another, as dragged, plays through that screen's speakers
+    /// as Settings say for it: by default, unless they say not to, when it
+    /// plays through a screen's speakers now (its own, the app's output,
+    /// or another's); through the app's output where it doesn't. One that
+    /// opens on a screen plays as one dragged there from the app's output
+    /// would, once the outputs are listed and the app's is known: as the
+    /// app starts, they may not be yet.
     pub(in crate::player_window) fn note_screen(
         &mut self,
         window: &Window,
@@ -157,18 +161,20 @@ impl PlayerWindow {
         if self.home.is_some() {
             return;
         }
-        let now = screens::of(window, cx);
-        let was = std::mem::replace(&mut self.on_screen, now);
-        let (Some(was), Some(now)) = (was, now) else {
+        let Some(now) = screens::of(window, cx) else {
             return;
         };
-        if was == now {
+        if self.on_screen == Some(now) {
             return;
         }
-        let settings = cx.global::<Settings>();
-        let connected = screens::connected(cx);
         let devices = AudioEngine::devices(cx);
         let app = app_output(cx);
+        if self.on_screen.is_none() && (devices.is_empty() || app.is_none()) {
+            return;
+        }
+        self.on_screen = Some(now);
+        let settings = cx.global::<Settings>();
+        let connected = screens::connected(cx);
         let screen = connected.iter().find(|screen| screen.id == now);
         let choice = screen.map(|screen| settings.speakers_of_screen(&screen.name));
         let follows = match choice.unwrap_or_default() {

@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "abr"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3274,6 +3281,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hls"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "url",
+]
+
+[[package]]
 name = "hmac"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4115,6 +4130,49 @@ dependencies = [
  "mio",
  "socket-pktinfo",
  "socket2",
+]
+
+[[package]]
+name = "media"
+version = "0.1.0"
+dependencies = [
+ "abr",
+ "airplay",
+ "alsa",
+ "anyhow",
+ "core-foundation 0.10.0",
+ "core-video",
+ "cpal",
+ "decoders",
+ "dirs 5.0.1",
+ "earshot",
+ "encoding_rs",
+ "enhancement",
+ "event-listener 5.4.2",
+ "ffmpeg-link",
+ "ffmpeg-next",
+ "ffmpeg-safe",
+ "file-types",
+ "filters",
+ "futures",
+ "gpui",
+ "hdr",
+ "hegeltest",
+ "hls",
+ "image",
+ "libc",
+ "log",
+ "parking_lot",
+ "parking_lot_core",
+ "png",
+ "rayon",
+ "serde",
+ "serde_json",
+ "skipped",
+ "stream-server",
+ "subtitles",
+ "test-hooks",
+ "url",
 ]
 
 [[package]]
@@ -5098,11 +5156,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "playcast"
+version = "0.1.0"
+dependencies = [
+ "abr",
+ "airplay",
+ "cpal",
+ "decoders",
+ "dirs 5.0.1",
+ "env_logger",
+ "fastrand 2.5.0",
+ "ffmpeg-link",
+ "ffmpeg-next",
+ "ffmpeg-safe",
+ "futures",
+ "gpui",
+ "hdr",
+ "hls",
+ "if-addrs",
+ "image",
+ "log",
+ "network",
+ "plist",
+ "serde",
+ "serde_json",
+ "skipped",
+ "stream-server",
+ "subtitles",
+ "ui",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "plays"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "airplay",
- "alsa",
  "anyhow",
  "ashpd",
  "block2",
@@ -5111,15 +5201,10 @@ dependencies = [
  "completions",
  "core-foundation 0.10.0",
  "core-video",
- "cpal",
  "decoders",
  "dirs 5.0.1",
  "dlna",
- "earshot",
- "encoding_rs",
- "enhancement",
  "env_logger",
- "event-listener 5.4.2",
  "ffmpeg-link",
  "ffmpeg-next",
  "ffmpeg-safe",
@@ -5134,6 +5219,7 @@ dependencies = [
  "keychain",
  "libc",
  "log",
+ "media",
  "metal",
  "mlua",
  "naga",
@@ -5150,19 +5236,18 @@ dependencies = [
  "objc2-quartz-core",
  "pairing",
  "parking_lot",
- "parking_lot_core",
  "peers",
  "plist",
  "png",
- "pulldown-cmark",
  "raw-window-handle",
- "rayon",
  "serde",
  "serde_json",
  "skipped",
  "socket2",
  "stream-server",
  "subtitles",
+ "test-hooks",
+ "ui",
  "unicode-segmentation",
  "updater",
  "url",
@@ -7050,6 +7135,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-hooks"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "parking_lot",
+]
+
+[[package]]
 name = "test-timers"
 version = "0.1.0"
 
@@ -7427,6 +7520,23 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hegeltest",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "pulldown-cmark",
+ "raw-window-handle",
+ "serde",
+ "test-hooks",
+ "unicode-segmentation",
+ "url",
 ]
 
 [[package]]
