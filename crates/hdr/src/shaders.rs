@@ -35,7 +35,7 @@ pub fn declared(source: &str) -> BTreeSet<&str> {
         .lines()
         .filter(|line| !line.starts_with(char::is_whitespace))
         .filter_map(|line| {
-            let head = line.split(['(', '=', '{', ':', ';']).next()?;
+            let head = line.split(['(', '=', '{', ':', ';', '[']).next()?;
             let mut words = head.split_whitespace();
             let first = words.next()?;
             if first.starts_with(['/', '#', '@']) || first == "using" {

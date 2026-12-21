@@ -56,6 +56,7 @@ fn trim(tc: &TestCase, least: u16) -> Trim {
         target: tc.draw(gs::integers::<u16>().min_value(least).max_value(4095)),
         codes: std::array::from_fn(|_| code(tc)),
         mid_contrast: code(tc),
+        vectors: std::array::from_fn(|_| std::array::from_fn(|_| tc.draw(gs::integers::<u8>()))),
     }
 }
 
@@ -216,6 +217,9 @@ fn kept_level1(tc: &TestCase) -> [u16; 3] {
     [tc.draw(codes(0, average)), average, brightest]
 }
 
+/// Any curve put on a frame comes back from it, but six-vector trims all
+/// 0, which FFmpeg can't tell from a block too short to have them, so
+/// they come back as none.
 #[hegel::test]
 fn a_frame_gives_back_any_curve_put_on_it(tc: TestCase) {
     let curve = ShotCurve {
@@ -225,7 +229,34 @@ fn a_frame_gives_back_any_curve_put_on_it(tc: TestCase) {
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
     frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
     assert!(curve.attach(&mut frame));
-    assert_eq!(ShotCurve::of(&frame), Some(curve));
+    let read: Vec<Trim> = (curve.trims().iter())
+        .map(|&trim| Trim {
+            vectors: trim
+                .vectors
+                .map(|codes| if codes == [0; 6] { [128; 6] } else { codes }),
+            ..trim
+        })
+        .collect();
+    let read = ShotCurve::new(curve.level1, curve.level3, curve.mastered, &read)
+        .for_version(curve.version);
+    assert_eq!(ShotCurve::of(&frame), Some(read));
+}
+
+#[hegel::test]
+fn six_vector_trims_never_pass_the_peak_and_none_leave_light_be(tc: TestCase) {
+    let peak = tc.draw(gs::floats::<f32>().min_value(1.0).max_value(16.0));
+    let rgb: [f32; 3] = std::array::from_fn(|_| unit(&tc) * peak);
+    let vectors = Trim {
+        vectors: std::array::from_fn(|_| std::array::from_fn(|_| tc.draw(gs::integers::<u8>()))),
+        ..Trim::new(2081, [2048; 5])
+    }
+    .values();
+    let vectors = [7, 13].map(|from| std::array::from_fn(|i| vectors[from + i]));
+    let white = tc.draw(gs::floats::<f32>().min_value(48.0).max_value(1000.0));
+    for c in six_vectored(rgb, vectors, white, peak) {
+        assert!(c <= peak && c.is_finite(), "{rgb:?}: {c}");
+    }
+    assert_eq!(six_vectored(rgb, [[0.0; 6]; 2], white, peak), rgb);
 }
 
 #[hegel::test]

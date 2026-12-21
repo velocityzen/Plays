@@ -155,12 +155,75 @@ fn shot_curve_at(x: f32, shot: array<vec4<f32>, 8>) -> f32 {
     return (param32(shot, 3) + param32(shot, 4) * u) / (1.0 + param32(shot, 5) * u);
 }
 
+// `fitted`, BT.709 light relative to the screen's SDR white, its colors'
+// saturation changed by a shot's trims, as the hdr crate's `saturated`
+// (SMPTE ST 2094-10's equation 9). `shot` is as ShotFit::params.
+fn shot_saturated(fitted: vec3<f32>, shot: array<vec4<f32>, 8>) -> vec3<f32> {
+    let gain = param32(shot, 12);
+    if (gain == 0.0) {
+        return fitted;
+    }
+    let luminance = dot(fitted, BT709_LUMA);
+    if (luminance <= 0.0) {
+        return fitted;
+    }
+    let ratio = (1.0 + param32(shot, 11)) * fitted / luminance;
+    let saturated = min(fitted * pow(max(ratio, vec3<f32>(1e-30)), vec3<f32>(gain)), vec3<f32>(param32(shot, 13)));
+    return select(fitted, saturated, ratio > vec3<f32>(0.0));
+}
+
+// An angle in radians, a whole number of turns added to it, in 0..2π.
+fn in_one_turn(angle: f32) -> f32 {
+    let turn = 6.2831855;
+    return angle - turn * floor(angle / turn);
+}
+
+// `rgb`, BT.709 light relative to the screen's SDR white, its chroma in
+// ICtCp (BT.2100) scaled and turned by a shot's six-vector trims, each
+// mixed between those for the two of BT.709's primaries and secondaries
+// either side of its hue, as the hdr crate's `six_vectored` and
+// `vector_at`. `shot` is as ShotFit::params.
+fn shot_six_vectored(rgb: vec3<f32>, shot: array<vec4<f32>, 8>) -> vec3<f32> {
+    var none = true;
+    for (var i = 20; i < 32; i++) {
+        none = none && param32(shot, i) == 0.0;
+    }
+    if (none) {
+        return rgb;
+    }
+    let white = param32(shot, 14);
+    let lms = BT709_TO_LMS * (rgb * white);
+    let ictcp = LMS_TO_ICTCP * vec3<f32>(nits_to_pq(lms.x), nits_to_pq(lms.y), nits_to_pq(lms.z));
+    let hue = atan2(ictcp.z, ictcp.y);
+    var hues = SIX_VECTOR_HUES;
+    var first = 0;
+    var past = 7.0;
+    for (var k = 0; k < 6; k++) {
+        let round_from = in_one_turn(hue - hues[k]);
+        if (round_from < past) {
+            first = k;
+            past = round_from;
+        }
+    }
+    let next = (first + 1) % 6;
+    let t = min(past / in_one_turn(hues[next] - hues[first]), 1.0);
+    let here = vec2<f32>(param32(shot, 20 + first), param32(shot, 26 + first));
+    let there = vec2<f32>(param32(shot, 20 + next), param32(shot, 26 + next));
+    let mixed = here + (there - here) * t;
+    let scale = 1.0 + mixed.x;
+    let sine = mixed.y;
+    let cosine = 1.0 - sine * sine / 2.0;
+    let turned = vec3<f32>(ictcp.x, scale * (ictcp.y * cosine - ictcp.z * sine), scale * (ictcp.y * sine + ictcp.z * cosine));
+    let nits = pq_to_nits(saturate(ICTCP_TO_LMS * turned));
+    return min(LMS_TO_BT709 * nits / white, vec3<f32>(param32(shot, 13)));
+}
+
 // Light relative to SDR white by Dolby Vision's curve for the shot and its
 // trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
 // through the curve, then the trims between the screen's black and peak,
-// the others scaled with it; then the colors' saturation (SMPTE ST
-// 2094-10's equation 9). Relative to the screen's SDR white, which Dolby
-// grades at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
+// the others scaled with it; then the colors' saturation, then the
+// six-vector trims. Relative to the screen's SDR white, which Dolby grades
+// at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
 fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 8>) -> vec3<f32> {
     let brightest = max(rgb.r, max(rgb.g, rgb.b));
     if (brightest <= 0.0) {
@@ -174,17 +237,7 @@ fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 8>) -> vec3<f32> {
     let trimmed = pow(saturate(param32(shot, 8) * (y - black) / range + param32(shot, 9)), param32(shot, 10));
     let nits = pq_to_nits(vec3<f32>(black + trimmed * range)).x;
     let fitted = rgb * (nits / param32(shot, 14) / brightest);
-    let gain = param32(shot, 12);
-    if (gain == 0.0) {
-        return fitted;
-    }
-    let luminance = dot(fitted, BT709_LUMA);
-    if (luminance <= 0.0) {
-        return fitted;
-    }
-    let ratio = (1.0 + param32(shot, 11)) * fitted / luminance;
-    let saturated = min(fitted * pow(max(ratio, vec3<f32>(1e-30)), vec3<f32>(gain)), vec3<f32>(param32(shot, 13)));
-    return select(fitted, saturated, ratio > vec3<f32>(0.0));
+    return shot_six_vectored(shot_saturated(fitted, shot), shot);
 }
 
 // Light relative to SDR white by BT.2390's EETF, as the hdr crate's Bt2390:

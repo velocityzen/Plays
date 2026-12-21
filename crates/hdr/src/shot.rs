@@ -7,7 +7,8 @@
 //! level 8's mid-contrast (US 12,573,352). Then the colorist's trims for
 //! that screen (levels 2 and 8), interpolated between the displays they
 //! were made for, as US 12,573,352 applies them; then their saturation, as
-//! ST 2094-10's equation 9. A level 1 out of order, or whose brightest is
+//! ST 2094-10's equation 9; then level 8's six-vector trims of saturation
+//! and hue, in ICtCp (US 11,803,948). A level 1 out of order, or whose brightest is
 //! under the least Dolby's tools give it, makes no curve: the frame is
 //! fitted as one without. A screen's SDR white is the 100 nits Dolby's
 //! trims are graded for. vendor/gpui fits it under the headroom it draws
@@ -19,7 +20,10 @@ use ffmpeg_next::frame;
 use ffmpeg_safe::sys;
 
 #[cfg(feature = "frames")]
-use crate::{BT709_LUMA, Tables, Transfer};
+use crate::{
+    BT709_LUMA, BT709_TO_LMS, ICTCP_TO_LMS, LMS_TO_BT709, LMS_TO_ICTCP, SIX_VECTOR_HUES, Tables,
+    Transfer, nits_to_pq,
+};
 use crate::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, pq_to_nits};
 
 /// The most trims a curve keeps, each for a display.
@@ -34,7 +38,11 @@ pub const SHOT_PARAMS: usize = 32;
 
 /// A trim's values (`Trim::values`): its display's peak, then what
 /// `trims_at` mixes.
-pub const TRIM_VALUES: usize = 7;
+pub const TRIM_VALUES: usize = 19;
+
+/// Where a fitted curve's shader parameters have its six-vector trims:
+/// their saturations, then their hues.
+const VECTOR_PARAMS: usize = 20;
 
 /// A screen's black, in nits.
 pub(crate) const BLACK_NITS: f64 = 0.005;
@@ -46,8 +54,16 @@ const STEP: f64 = 1.0 / 4095.0;
 const NEUTRAL: u16 = 2048;
 
 /// The trims that leave a shot as it is: slope, offset, power, chroma
-/// weight, saturation gain and mid-contrast.
-const NO_TRIMS: [f64; TRIM_VALUES - 1] = [1.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+/// weight, saturation gain, mid-contrast, then the six-vector trims.
+const NO_TRIMS: [f64; TRIM_VALUES - 1] = {
+    let mut none = [0.0; TRIM_VALUES - 1];
+    none[0] = 1.0;
+    none[2] = 1.0;
+    none
+};
+
+/// An 8-bit code that leaves a six-vector trim as it is.
+const NEUTRAL_VECTOR: u8 = 128;
 
 /// Where CM v4's curve keeps a shot's average, as a share of the screen's
 /// range from its black: past it, the average moves toward the middle as
@@ -110,26 +126,37 @@ pub struct Trim {
     pub codes: [u16; 5],
     /// Its mid-contrast, level 8's, a 12-bit code, 2048 leaving it be.
     pub mid_contrast: u16,
+    /// Its six-vector trims, level 8's: a saturation, then a hue, for each
+    /// of BT.709's red, yellow, green, cyan, blue and magenta, each an
+    /// 8-bit code, 128 leaving it be.
+    pub vectors: [[u8; 6]; 2],
 }
 
 impl Trim {
     /// Trims of these codes for the display whose peak is `target`, its
-    /// mid-contrast none.
+    /// mid-contrast and six-vector trims none.
     pub fn new(target: u16, codes: [u16; 5]) -> Self {
         Self {
             target,
             codes,
             mid_contrast: NEUTRAL,
+            vectors: [[NEUTRAL_VECTOR; 6]; 2],
         }
     }
 
     /// The display's peak as a PQ signal, then the slope, offset, power,
-    /// chroma weight and saturation gain (ETSI TS 103 572 §4.3), then the
+    /// chroma weight and saturation gain (ETSI TS 103 572 §4.3); then the
     /// mid-contrast, a slope added at the shot's average, read as the
-    /// others are, 0 leaving it be.
+    /// others are; then the six-vector trims: six saturations, each added
+    /// to 1 to scale chroma, from -1 to under 1, and six hues, each the
+    /// sine of an angle to turn it by, from -0.5 to under 0.5. Each 0
+    /// leaves it be.
     pub fn values(&self) -> [f32; TRIM_VALUES] {
         let [slope, offset, power, chroma, saturation] = self.codes.map(|c| f32::from(c) / 4096.0);
-        [
+        let [saturations, hues] = self.vectors;
+        let vector = |code: u8, scale: f32| (f32::from(code) - f32::from(NEUTRAL_VECTOR)) / scale;
+        let mut values = [0.0; TRIM_VALUES];
+        values[..7].copy_from_slice(&[
             f32::from(self.target) / 4095.0,
             slope + 0.5,
             offset - 0.5,
@@ -137,7 +164,10 @@ impl Trim {
             chroma - 0.5,
             saturation - 0.5,
             (f32::from(self.mid_contrast) - f32::from(NEUTRAL)) / 4096.0,
-        ]
+        ]);
+        values[7..13].copy_from_slice(&saturations.map(|code| vector(code, 128.0)));
+        values[13..].copy_from_slice(&hues.map(|code| vector(code, 256.0)));
+        values
     }
 }
 
@@ -255,6 +285,13 @@ impl ShotCurve {
                     trim.trim_saturation_gain,
                 ],
                 mid_contrast: mid_contrast(trim),
+                vectors: [trim.saturation_vector_field, trim.hue_vector_field].map(|codes| {
+                    if codes == [0; 6] {
+                        [NEUTRAL_VECTOR; 6]
+                    } else {
+                        codes
+                    }
+                }),
             })
         });
         let trims: Vec<Trim> = match version {
@@ -352,8 +389,8 @@ impl ShotCurve {
                 ms_weight: 0,
                 target_mid_contrast: trim.mid_contrast,
                 clip_trim: NEUTRAL,
-                saturation_vector_field: [0; 6],
-                hue_vector_field: [0; 6],
+                saturation_vector_field: trim.vectors[0],
+                hue_vector_field: trim.vectors[1],
             }));
             blocks.push(Block::L10(sys::DmLevel10 {
                 target_display_index: display,
@@ -374,7 +411,7 @@ impl ShotCurve {
 
 /// Level 8's mid-contrast code, 2048 where its block is too short to have
 /// it: FFmpeg leaves the fields a short block lacks at 0, so a 0 with
-/// nothing after it is none.
+/// nothing after it is none. Six-vector codes all 0 are none the same way.
 #[cfg(feature = "frames")]
 fn mid_contrast(trim: &sys::DmLevel8) -> u16 {
     let after = trim.clip_trim != 0
@@ -406,6 +443,9 @@ pub struct ShotFit {
     /// The trims for the screen: slope, offset, power, chroma weight and
     /// saturation gain.
     pub trims: [f32; 5],
+    /// The six-vector trims for the screen: saturations, then hues, as
+    /// `Trim::values` has them.
+    pub vectors: [[f32; 6]; 2],
     /// The screen's peak relative to its SDR white.
     pub peak_light: f32,
     /// The screen's SDR white, in nits.
@@ -521,7 +561,8 @@ impl ShotFit {
     /// CM v4's takes the shot's darkest, average and brightest; the
     /// screen's black and peak signals; the trims; the screen's peak
     /// relative to its SDR white; that white, in nits; then CM v4's: the
-    /// shot's average, and the slopes at its three anchors. 0 after.
+    /// shot's average, and the slopes at its three anchors; one float
+    /// kept; the six-vector trims' saturations, then hues.
     pub fn params(&self) -> [f32; SHOT_PARAMS] {
         let mut params = [0.0; SHOT_PARAMS];
         match self.shape {
@@ -549,6 +590,8 @@ impl ShotFit {
         params[8..13].copy_from_slice(&self.trims);
         params[13] = self.peak_light;
         params[14] = self.white;
+        params[VECTOR_PARAMS..VECTOR_PARAMS + 6].copy_from_slice(&self.vectors[0]);
+        params[VECTOR_PARAMS + 6..].copy_from_slice(&self.vectors[1]);
         params
     }
 }
@@ -586,8 +629,9 @@ pub(crate) fn fit_under(
     let x1 = low.clamp(0.0, 1.0 - 2.0 * STEP);
     let x3 = high.max(x1 + 2.0 * STEP).min(1.0);
     let x2 = mid.max(x1 + STEP).min(x3 - STEP);
-    let [slope, offset, power, chroma, saturation, contrast] =
-        trims_at(trims, f64::from(mastered), peak);
+    let mixed = trims_at(trims, f64::from(mastered), peak);
+    let [slope, offset, power, chroma, saturation, contrast] = [0, 1, 2, 3, 4, 5].map(|i| mixed[i]);
+    let vectors = [6, 12].map(|from| std::array::from_fn(|i| mixed[from + i]));
     let shape = match version {
         CmVersion::V2_9 => rational([x1, x2, x3], black, peak),
         CmVersion::V4_0 => spline([x1, x2, x3], black, peak, f64::from(contrast)),
@@ -596,6 +640,7 @@ pub(crate) fn fit_under(
         shape,
         target: [black as f32, peak as f32],
         trims: [slope, offset, power, chroma, saturation],
+        vectors,
         peak_light: (pq_nits(peak) / f64::from(white)) as f32,
         white,
     }
@@ -717,7 +762,7 @@ fn pq_nits(signal: f64) -> f64 {
 
 /// A shot's curve fitted to an SDR screen, for the CPU: a pixel's
 /// brightest channel looked up by its PQ signal in a table rather than
-/// worked out for each pixel, then its saturation.
+/// worked out for each pixel, then its saturation and six-vector trims.
 #[cfg(feature = "frames")]
 pub(crate) struct ShotTable {
     tables: &'static Tables,
@@ -726,6 +771,9 @@ pub(crate) struct ShotTable {
     /// The chroma weight and saturation gain.
     chroma: f32,
     saturation: f32,
+    /// The six-vector trims, as `ShotFit` has them, where any changes
+    /// light.
+    vectors: Option<[[f32; 6]; 2]>,
     /// The screen's peak relative to its SDR white.
     peak: f32,
 }
@@ -747,6 +795,7 @@ impl ShotTable {
             steps,
             chroma,
             saturation,
+            vectors: (fitted.vectors != [[0.0; 6]; 2]).then_some(fitted.vectors),
             peak: fitted.peak_light,
         }
     }
@@ -765,8 +814,69 @@ impl ShotTable {
         let past = at - step as f32;
         let light = self.steps[step] + (self.steps[step + 1] - self.steps[step]) * past;
         let fitted = rgb.map(|c| c * (light / brightest));
-        saturated(fitted, self.chroma, self.saturation, self.peak)
+        let saturated = saturated(fitted, self.chroma, self.saturation, self.peak);
+        match self.vectors {
+            Some(vectors) => six_vectored(saturated, vectors, GRADED_WHITE_NITS, self.peak),
+            None => saturated,
+        }
     }
+}
+
+/// `rgb`, BT.709 light relative to a screen's SDR white of `white` nits,
+/// its chroma in ICtCp (BT.2100) scaled and turned by Dolby Vision's
+/// six-vector trims `vectors`, saturations then hues, each mixed between
+/// those for the two of BT.709's primaries and secondaries either side of
+/// its hue (US 11,803,948, equations 18 to 20); no more than `peak`. Left as
+/// it is where they're all 0.
+#[cfg(feature = "frames")]
+pub(crate) fn six_vectored(
+    rgb: [f32; 3],
+    vectors: [[f32; 6]; 2],
+    white: f32,
+    peak: f32,
+) -> [f32; 3] {
+    if vectors == [[0.0; 6]; 2] {
+        return rgb;
+    }
+    let by_rows = |rows: [[f32; 3]; 3], v: [f32; 3]| {
+        rows.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+    };
+    let lms = by_rows(BT709_TO_LMS, rgb.map(|c| c * white)).map(nits_to_pq);
+    let [intensity, ct, cp] = by_rows(LMS_TO_ICTCP, lms);
+    let [scale, sine] = vector_at(cp.atan2(ct), vectors);
+    let scale = 1.0 + scale;
+    let cosine = 1.0 - sine * sine / 2.0;
+    let turned = [
+        intensity,
+        scale * (ct * cosine - cp * sine),
+        scale * (ct * sine + cp * cosine),
+    ];
+    let nits = by_rows(ICTCP_TO_LMS, turned).map(pq_to_nits);
+    by_rows(LMS_TO_BT709, nits).map(|c| (c / white).min(peak))
+}
+
+/// The six-vector trims `vectors` for a hue in ICtCp, in radians: the
+/// saturation and hue of the two of `SIX_VECTOR_HUES` either side of it,
+/// mixed by how far round it is from one to the other. The first is the
+/// one it's least far round from, and it's no further than the next, so a
+/// hue a rounding off one of them takes about that one's.
+#[cfg(feature = "frames")]
+pub(crate) fn vector_at(hue: f32, [saturations, hues]: [[f32; 6]; 2]) -> [f32; 2] {
+    let turn = std::f32::consts::TAU;
+    let round = |angle: f32| angle - turn * (angle / turn).floor();
+    let (mut from, mut past) = (0, f32::INFINITY);
+    for (k, vector) in SIX_VECTOR_HUES.iter().enumerate() {
+        let round_from = round(hue - vector);
+        if round_from < past {
+            (from, past) = (k, round_from);
+        }
+    }
+    let next = (from + 1) % 6;
+    let t = (past / round(SIX_VECTOR_HUES[next] - SIX_VECTOR_HUES[from])).min(1.0);
+    [
+        saturations[from] + (saturations[next] - saturations[from]) * t,
+        hues[from] + (hues[next] - hues[from]) * t,
+    ]
 }
 
 /// `rgb`, BT.709 light, its saturation changed as ST 2094-10's equation 9

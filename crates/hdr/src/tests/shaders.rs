@@ -2,19 +2,20 @@ use std::collections::BTreeSet;
 
 use crate::testing;
 use crate::{
-    BT709_LUMA, BT709_TO_BT2020, BT2020_LUMA, BT2020_TO_BT709, CmVersion, Fit, HLG_A, HLG_B, HLG_C,
-    HLG_GAMMA, HLG_PEAK_NITS, KNEE, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS,
-    REFERENCE_WHITE_NITS, SceneCurve, ShaderParams, ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim,
-    bt709_to_bt2020, bt2020_to_bt709, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
-    nits_to_pq, pq_to_nits, reinhard, scene_to_hlg, srgb_decode, srgb_encode, tone_map,
+    BT709_LUMA, BT709_TO_BT2020, BT709_TO_LMS, BT2020_LUMA, BT2020_TO_BT709, CmVersion, Fit, HLG_A,
+    HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS, ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP, PQ_C1,
+    PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES, SceneCurve,
+    ShaderParams, ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020, bt2020_to_bt709,
+    hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits, reinhard,
+    scene_to_hlg, srgb_decode, srgb_encode, tone_map,
 };
 #[cfg(target_os = "macos")]
 use crate::{SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
 
 use super::*;
 
-/// Each constant, as both preludes give its value: a number, a vector, or
-/// a matrix's columns.
+/// Each constant, as both preludes give its value: a number, a vector, a
+/// matrix's columns, or six numbers.
 fn constants() -> Vec<(&'static str, Vec<f32>)> {
     let columns = |rows: [[f32; 3]; 3]| (0..3).flat_map(|c| rows.map(|row| row[c])).collect();
     vec![
@@ -36,6 +37,11 @@ fn constants() -> Vec<(&'static str, Vec<f32>)> {
         ("BT709_LUMA", BT709_LUMA.to_vec()),
         ("BT2020_TO_BT709", columns(BT2020_TO_BT709)),
         ("BT709_TO_BT2020", columns(BT709_TO_BT2020)),
+        ("BT709_TO_LMS", columns(BT709_TO_LMS)),
+        ("LMS_TO_BT709", columns(LMS_TO_BT709)),
+        ("LMS_TO_ICTCP", columns(LMS_TO_ICTCP)),
+        ("ICTCP_TO_LMS", columns(ICTCP_TO_LMS)),
+        ("SIX_VECTOR_HUES", SIX_VECTOR_HUES.to_vec()),
     ]
 }
 
@@ -46,10 +52,10 @@ fn declared(prelude: &str, name: &str) -> Option<Vec<f32>> {
         let mut words = left.split_whitespace();
         matches!(words.next(), Some("constant" | "const")).then_some(())?;
         words
-            .any(|word| word.trim_end_matches(':') == name)
+            .any(|word| word.trim_end_matches(':').split('[').next() == Some(name))
             .then_some(())?;
         let numbers = right
-            .split(|c: char| "(),;".contains(c) || c.is_whitespace())
+            .split(|c: char| "(){},;".contains(c) || c.is_whitespace())
             .filter_map(|word| word.parse().ok())
             .collect();
         Some(numbers)
@@ -436,11 +442,17 @@ fn scaled(v: [f32; 3], curve: impl Fn(f32) -> f32) -> [f32; 3] {
     v.map(|c| c * (curve(brightest) / brightest))
 }
 
-/// `v` by a shot's curve fitted to a screen, then its saturation.
+/// `v` by a shot's curve fitted to a screen, then its saturation and
+/// six-vector trims.
 fn shot_mapped(fit: &ShotFit, v: [f32; 3]) -> [f32; 3] {
+    let brightest = v[0].max(v[1]).max(v[2]);
+    if brightest <= 0.0 {
+        return v;
+    }
     let [.., chroma, saturation] = fit.trims;
     let fitted = scaled(v, |light| fit.light(light));
-    crate::shot::saturated(fitted, chroma, saturation, fit.peak_light)
+    let saturated = crate::shot::saturated(fitted, chroma, saturation, fit.peak_light);
+    crate::shot::six_vectored(saturated, fit.vectors, fit.white, fit.peak_light)
 }
 
 /// A curve as a stream's HDR10+ gives it: made for 500 nits, for a scene
@@ -467,11 +479,17 @@ fn shot() -> ShotCurve {
 }
 
 /// `shot`'s for CM v4's curve, its trims for 100 and 600 nits making the
-/// shot's average steeper and flatter.
+/// shot's average steeper and flatter, and turning and scaling its colors'
+/// chroma, each of the six its own way.
 fn cm_v4_shot() -> ShotCurve {
     let mut trims = shot().trims().to_vec();
     trims[0].mid_contrast = 2048 + 600;
     trims[1].mid_contrast = 2048 - 400;
+    trims[0].vectors = [[200, 90, 128, 160, 40, 255], [100, 200, 128, 0, 150, 60]];
+    trims[1].vectors = [
+        [128, 160, 100, 128, 128, 128],
+        [128, 128, 180, 128, 90, 128],
+    ];
     ShotCurve::new([0, 1229, 2774], [2048, 1434, 2048], 3079, &trims).for_version(CmVersion::V4_0)
 }
 
@@ -564,23 +582,39 @@ impl Function {
         samples
     }
 
-    /// How far off the CPU the GPU can be, as `largest_error` measures it:
-    /// about twice as far as it is. The GPU's pow, exp and log are within
-    /// a few ulps, and PQ's decoding on the CPU keeps a few more bits of
-    /// bright light; curves through PQ make more of that, and Dolby
-    /// Vision's matrices, whose weights cancel, more again.
-    fn tolerance(self) -> f32 {
+    /// How far off the CPU the GPU can be with `case`, as `largest_error`
+    /// measures it: about twice as far as it is. The GPU's pow, exp and
+    /// log are within a few ulps, and PQ's decoding on the CPU keeps a few
+    /// more bits of bright light; curves through PQ make more of that, and
+    /// matrices whose weights cancel more again: Dolby Vision's, and those
+    /// a shot's six-vector trims take light back to RGB by.
+    fn tolerance(self, case: &Case) -> f32 {
         match self {
             DoviLight => 1e-3,
+            _ if self.cancels(case) => 1e-3,
             ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped => 1e-4,
             _ => 4e-5,
         }
     }
 }
 
+impl Function {
+    /// Whether it takes light by a matrix whose weights cancel with
+    /// `case`: a shot's six-vector trims, which take it through PQ to
+    /// ICtCp and back to RGB. A channel near none in a bright, saturated
+    /// pixel is then off by a share of the pixel's brightest channel.
+    fn cancels(self, case: &Case) -> bool {
+        let vectored = case
+            .shot
+            .is_some_and(|shot| (shot.trims().iter()).any(|trim| trim.vectors != [[128; 6]; 2]));
+        matches!(self, ShotToneMap | ToneMapped) && vectored
+    }
+}
+
 /// The largest error of `results` from what `case` gives on the CPU, as a
 /// share of the most a sample gives, or of what that sample gives, where
-/// that's more than a thousandth of the most.
+/// that's more than a thousandth of the most; or of its pixel's brightest
+/// channel, where `function` takes light by a matrix whose weights cancel.
 fn largest_error(
     case: &Case,
     function: Function,
@@ -597,8 +631,13 @@ fn largest_error(
         .fold(0.0f32, |most, v| most.max(v.abs()));
     let mut worst = (0.0f32, [0.0; 3]);
     for ((sample, want), got) in samples.iter().zip(&expected).zip(results) {
+        let pixel = if function.cancels(case) {
+            want.iter().fold(0.0f32, |most, w| most.max(w.abs()))
+        } else {
+            0.0
+        };
         for (w, g) in want.iter().zip(got) {
-            let scale = w.abs().max(most / 1000.0).max(f32::MIN_POSITIVE);
+            let scale = w.abs().max(most / 1000.0).max(pixel).max(f32::MIN_POSITIVE);
             let error = (w - g).abs() / scale;
             // NaN, once found, is the worst.
             if !worst.0.is_nan() && (error.is_nan() || error > worst.0) {
@@ -775,7 +814,7 @@ fn check(
             if std::env::var_os("HDR_SHADER_ERRORS").is_some() {
                 eprintln!("{language} {function:?} case {at}: {error:e} at {sample:?}");
             }
-            if error.is_nan() || error > function.tolerance() {
+            if error.is_nan() || error > function.tolerance(case) {
                 off.push(format!(
                     "{function:?}, case {at}: off by {error} at {sample:?}"
                 ));

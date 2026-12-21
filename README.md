@@ -275,7 +275,7 @@ supports, see [docs/airplay.md](docs/airplay.md).
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR
   screen there yet.
 - The tone mapping of Dolby Vision leaves out its tone detail, and the clip
-  and color vector trims of level 8.
+  trim of level 8.
 - On Linux, Plays copies frames decoded on the GPU back from the GPU to draw
   them. If you play many large videos, lower Settings → Video → Resolution
   limit.

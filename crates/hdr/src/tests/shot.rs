@@ -181,6 +181,45 @@ fn cm_v4s_rpu_without_level_8_gives_level_2s_trims() {
 /// mid-contrast of 0 with nothing after it is none, as CM v4.0's samples
 /// have it; one with a clip trim after it is the least.
 #[test]
+fn a_level_8s_six_vector_trims_are_read_and_a_block_too_short_for_them_has_none() {
+    let vectored = |saturations: [u8; 6], hues: [u8; 6]| {
+        let frame = rpu_frame(
+            TransferCharacteristic::SMPTE2084,
+            &[
+                CM_V4,
+                Block::L1(sys::DmLevel1 {
+                    min_pq: 0,
+                    max_pq: 2774,
+                    avg_pq: 1229,
+                }),
+                Block::L8(sys::DmLevel8 {
+                    target_display_index: 1,
+                    trim_slope: 2048,
+                    trim_offset: 2048,
+                    trim_power: 2048,
+                    trim_chroma_weight: 2048,
+                    trim_saturation_gain: 2048,
+                    ms_weight: 2048,
+                    target_mid_contrast: 2048,
+                    clip_trim: 2048,
+                    saturation_vector_field: saturations,
+                    hue_vector_field: hues,
+                }),
+            ],
+        );
+        ShotCurve::of(&frame).expect("a shot's curve").trims()[0].vectors
+    };
+    let saturations = [140, 128, 90, 128, 128, 200];
+    let hues = [128, 100, 128, 128, 170, 128];
+    assert_eq!(vectored(saturations, hues), [saturations, hues]);
+    // A 19-byte block has the saturations, not the hues.
+    assert_eq!(vectored(saturations, [0; 6]), [saturations, [128; 6]]);
+    assert_eq!(vectored([0; 6], [0; 6]), [[128; 6]; 2]);
+    // One 0 among them is the least.
+    assert_eq!(vectored([0, 128, 128, 128, 128, 128], [0; 6])[0][0], 0);
+}
+
+#[test]
 fn a_level_8_too_short_for_a_mid_contrast_has_none() {
     let short = |mid: u16, clip: u16| {
         let frame = rpu_frame(
@@ -302,7 +341,10 @@ fn a_frame_gives_back_the_curve_put_on_it() {
         [2048, 1434, 2048],
         3079,
         &[
-            contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST),
+            Trim {
+                vectors: [[0, 1, 128, 200, 255, 128], [128, 128, 60, 128, 128, 7]],
+                ..contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST)
+            },
             contrasted(2851, NONE, 0),
         ],
     );
@@ -338,10 +380,26 @@ fn a_curve_keeps_the_first_trims_for_each_display_the_dimmest_first_as_many_as_i
 #[test]
 fn trims_and_offsets_are_read_as_their_codes_say() {
     let none = trim(2081, NONE).values();
-    assert_eq!(none, [2081.0 / 4095.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
-    let [_, slope, offset, power, chroma, saturation, contrast] =
-        contrasted(2081, [2602, 2079, 2580, 993, 2089], MID_CONTRAST).values();
+    assert_eq!(none[..7], [2081.0 / 4095.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(none[7..], [0.0; 12]);
+    let values = contrasted(2081, [2602, 2079, 2580, 993, 2089], MID_CONTRAST).values();
+    let [_, slope, offset, power, chroma, saturation, contrast] = values[..7].try_into().unwrap();
     assert!(close(contrast, 0.150_39, 1e-5));
+    // Six-vector trims: a saturation of -1 up to under 1, a hue's sine of
+    // -0.5 up to under 0.5.
+    let vectored = Trim {
+        vectors: [[0, 64, 128, 192, 255, 129], [0, 64, 128, 192, 255, 129]],
+        ..trim(2081, NONE)
+    }
+    .values();
+    assert_eq!(
+        vectored[7..13],
+        [-1.0, -0.5, 0.0, 0.5, 127.0 / 128.0, 1.0 / 128.0]
+    );
+    assert_eq!(
+        vectored[13..],
+        [-0.5, -0.25, 0.0, 0.25, 127.0 / 256.0, 1.0 / 256.0]
+    );
     assert!(close(slope, 1.135_25, 1e-5));
     assert!(close(offset, 0.007_57, 1e-5));
     assert!(close(power, 1.129_88, 1e-5));
@@ -670,4 +728,180 @@ fn mid_contrast_steepens_cm_v4s_curve_at_the_shots_average_only() {
             100.0
         )
     );
+}
+
+/// `rgb`, BT.709 light relative to `white` nits, in ICtCp: its intensity,
+/// then its chroma's length and hue in radians.
+fn ictcp(rgb: [f32; 3], white: f32) -> [f32; 3] {
+    let by_rows = |rows: [[f32; 3]; 3], v: [f32; 3]| {
+        rows.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+    };
+    let lms = by_rows(crate::BT709_TO_LMS, rgb.map(|c| c * white)).map(crate::nits_to_pq);
+    let [i, ct, cp] = by_rows(crate::LMS_TO_ICTCP, lms);
+    [i, ct.hypot(cp), cp.atan2(ct)]
+}
+
+/// The six-vector trims of `saturations` and `hues`, BT.709's red,
+/// yellow, green, cyan, blue and magenta's, as `ShotFit` has them.
+fn vectors(saturations: [f32; 6], hues: [f32; 6]) -> [[f32; 6]; 2] {
+    [saturations, hues]
+}
+
+#[test]
+fn the_six_vectors_are_at_the_hues_of_bt709s_primaries_and_secondaries() {
+    let colors = [
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+    ];
+    for (color, hue) in colors.into_iter().zip(crate::SIX_VECTOR_HUES) {
+        let [.., at] = ictcp(color, GRADED_WHITE_NITS);
+        assert!(close(at, hue, 1e-4), "{color:?}: {at} {hue}");
+    }
+    // The matrices back are the inverses of those there.
+    let there_and_back = |there: [[f32; 3]; 3], back: [[f32; 3]; 3]| {
+        for (i, row) in back.iter().enumerate() {
+            for j in 0..3 {
+                let product: f32 = row.iter().zip(&there).map(|(b, t)| b * t[j]).sum();
+                let identity = if i == j { 1.0 } else { 0.0 };
+                assert!(close(product, identity, 1e-5), "{i}, {j}: {product}");
+            }
+        }
+    };
+    there_and_back(crate::BT709_TO_LMS, crate::LMS_TO_BT709);
+    there_and_back(crate::LMS_TO_ICTCP, crate::ICTCP_TO_LMS);
+}
+
+#[test]
+fn a_hue_between_two_vectors_takes_theirs_mixed_by_how_far_round_it_is() {
+    let hues = crate::SIX_VECTOR_HUES;
+    let trims = vectors(
+        [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+        [-0.1, -0.2, -0.3, -0.4, -0.5, -0.6],
+    );
+    let [saturations, turns] = trims;
+    for k in 0..6 {
+        let at = vector_at(hues[k], trims);
+        assert!(close(at[0], saturations[k], 1e-5) && close(at[1], turns[k], 1e-5));
+    }
+    // Halfway between red and yellow.
+    let [saturation, turn] = vector_at((hues[0] + hues[1]) / 2.0, trims);
+    assert!(close(saturation, 0.15, 1e-5) && close(turn, -0.15, 1e-5));
+    // A quarter of the way from yellow to green, past π.
+    let span = hues[2] + std::f32::consts::TAU - hues[1];
+    let quarter = hues[1] + span / 4.0 - std::f32::consts::TAU;
+    let [saturation, _] = vector_at(quarter, trims);
+    assert!(close(saturation, 0.225, 1e-5), "{saturation}");
+    // From magenta round to red, past 0 from blue.
+    let [saturation, _] = vector_at((hues[5] + hues[0]) / 2.0, trims);
+    assert!(close(saturation, 0.35, 1e-5), "{saturation}");
+    let [saturation, _] = vector_at(0.0, trims);
+    let t = -hues[4] / (hues[5] - hues[4]);
+    assert!(close(saturation, 0.5 + 0.1 * t, 1e-5), "{saturation}");
+}
+
+#[test]
+fn six_vector_trims_scale_and_turn_a_colors_chroma_by_its_hue() {
+    let white = GRADED_WHITE_NITS;
+    let red = [0.8, 0.1, 0.05];
+    let [i, chroma, hue] = ictcp(red, white);
+    // Red's saturation of 0.5 makes its chroma half as long again.
+    let mut saturations = [0.0; 6];
+    saturations[0] = 0.5;
+    let at = vector_at(hue, vectors(saturations, [0.0; 6]))[0];
+    let [i2, chroma2, hue2] = ictcp(
+        six_vectored(red, vectors(saturations, [0.0; 6]), white, 16.0),
+        white,
+    );
+    assert!(close(i2, i, 1e-4), "{i2} {i}");
+    assert!(
+        close(chroma2, chroma * (1.0 + at), 1e-4),
+        "{chroma2} {chroma} {at}"
+    );
+    assert!(close(hue2, hue, 1e-3), "{hue2} {hue}");
+    // Its hue's turned by an angle whose sine is about it.
+    let mut turns = [0.0; 6];
+    turns[0] = 0.25;
+    let sine = vector_at(hue, vectors([0.0; 6], turns))[1];
+    let [_, _, turned] = ictcp(
+        six_vectored(red, vectors([0.0; 6], turns), white, 16.0),
+        white,
+    );
+    let angle = sine.atan2(1.0 - sine * sine / 2.0);
+    assert!(close(turned - hue, angle, 1e-3), "{turned} {hue} {angle}");
+    // Cyan, opposite, is left as it is: its neighbors' trims are none.
+    let cyan = [0.0, 1.0, 1.0];
+    for (c, was) in six_vectored(cyan, vectors(saturations, turns), white, 16.0)
+        .into_iter()
+        .zip(cyan)
+    {
+        assert!(close(c, was, 1e-4), "{c} {was}");
+    }
+    // Each of the six at Dolby's white takes its own trims alone, none
+    // here: the others', however strong, leave it be, a rounding either
+    // side of its hue.
+    let colors = [
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+    ];
+    for (k, color) in colors.into_iter().enumerate() {
+        let mut saturations = [0.9; 6];
+        let mut turns = [0.4; 6];
+        (saturations[k], turns[k]) = (0.0, 0.0);
+        let kept = six_vectored(color, vectors(saturations, turns), white, 16.0);
+        for (c, was) in kept.into_iter().zip(color) {
+            assert!(close(c, was, 1e-3), "{color:?}: {kept:?}");
+        }
+    }
+    // A saturation of -1 everywhere leaves gray; gray is left gray.
+    let gray = six_vectored(red, vectors([-1.0; 6], [0.0; 6]), white, 16.0);
+    assert!(
+        close(gray[0], gray[1], 1e-4) && close(gray[1], gray[2], 1e-4),
+        "{gray:?}"
+    );
+    let still = six_vectored([0.3; 3], vectors([0.9; 6], [0.4; 6]), white, 16.0);
+    for c in still {
+        assert!(close(c, 0.3, 1e-4), "{still:?}");
+    }
+    // Never past the peak; none leave it be.
+    let bright = six_vectored([4.0, 0.0, 0.0], vectors([0.9; 6], [0.0; 6]), white, 4.0);
+    assert!(bright[0] <= 4.0, "{bright:?}");
+    assert_eq!(six_vectored(red, [[0.0; 6]; 2], white, 16.0), red);
+}
+
+#[test]
+fn a_fitted_curves_six_vector_trims_are_the_screens_and_in_its_params() {
+    let saturations = [140, 128, 90, 128, 128, 200];
+    let hues = [128, 100, 128, 128, 170, 128];
+    let vectored = Trim {
+        vectors: [saturations, hues],
+        ..trim(4095, NONE)
+    };
+    let curve =
+        ShotCurve::new([0, 1229, 2774], [2048; 3], 3079, &[vectored]).for_version(CmVersion::V4_0);
+    let fitted = curve.fitted(100.0);
+    let values = vectored.values();
+    assert_eq!(fitted.vectors[0], values[7..13]);
+    assert_eq!(fitted.vectors[1], values[13..]);
+    let params = fitted.params();
+    assert_eq!(params[20..26], values[7..13]);
+    assert_eq!(params[26..32], values[13..]);
+    // Eased to none past the brightest display, by the mastering peak.
+    let curve = ShotCurve::new(
+        [0, 1229, 2774],
+        [2048; 3],
+        3079,
+        &[Trim {
+            target: 2081,
+            ..vectored
+        }],
+    );
+    assert_eq!(curve.fitted(4000.0).vectors, [[0.0; 6]; 2]);
 }

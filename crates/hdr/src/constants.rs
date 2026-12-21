@@ -43,3 +43,37 @@ pub const BT709_TO_BT2020: [[f32; 3]; 3] = [
     [0.069_097, 0.919_540, 0.011_362],
     [0.016_391, 0.088_013, 0.895_595],
 ];
+
+/// Linear BT.709 (sRGB) RGB to BT.2100's LMS, by rows: BT.2020's to LMS
+/// (ICtCp's) after `BT709_TO_BT2020`.
+pub const BT709_TO_LMS: [[f32; 3]; 3] = [
+    [0.295_809_2, 0.623_101, 0.081_089_13],
+    [0.156_248_74, 0.727_325_4, 0.116_425_03],
+    [0.035_135_25, 0.156_574_42, 0.808_289_36],
+];
+/// BT.2100's LMS to linear BT.709 (sRGB) RGB, by rows: `BT709_TO_LMS`'s
+/// inverse.
+pub const LMS_TO_BT709: [[f32; 3]; 3] = [
+    [6.173_362_6, -5.320_38, 0.147_017_65],
+    [-1.324_31, 2.560_225_4, -0.235_914_43],
+    [-0.011_817_644, -0.264_671_68, 1.276_489_3],
+];
+/// PQ-encoded LMS to ICtCp, by rows (BT.2100).
+pub const LMS_TO_ICTCP: [[f32; 3]; 3] = [
+    [0.5, 0.5, 0.0],
+    [6610.0 / 4096.0, -13613.0 / 4096.0, 7003.0 / 4096.0],
+    [17933.0 / 4096.0, -17390.0 / 4096.0, -543.0 / 4096.0],
+];
+/// ICtCp to PQ-encoded LMS, by rows: `LMS_TO_ICTCP`'s inverse.
+pub const ICTCP_TO_LMS: [[f32; 3]; 3] = [
+    [1.0, 0.008_609_037, 0.111_029_625],
+    [1.0, -0.008_609_037, -0.111_029_625],
+    [1.0, 0.560_031_34, -0.320_627_18],
+];
+/// The hues in ICtCp, `atan2(Cp, Ct)` in radians, of BT.709's red, yellow,
+/// green, cyan, blue and magenta at Dolby's 100-nit SDR white, which
+/// Dolby Vision's six-vector trims are for: each a turn further round than
+/// the one before.
+pub const SIX_VECTOR_HUES: [f32; 6] = [
+    1.947_971, 2.990_98, -2.964_056, -1.644_523, -0.527_129, 0.462_999,
+];
