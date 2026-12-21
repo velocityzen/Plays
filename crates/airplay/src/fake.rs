@@ -155,6 +155,8 @@ pub struct State {
     pub packets: BTreeMap<u32, Packet>,
     /// The sequence numbers of packets sent again.
     pub resent: Vec<u16>,
+    /// The SSRCs of buffered packets dropped, as they name no format.
+    pub unnamed: Vec<u32>,
     /// Sync packets: RTP time less latency, NTP time, RTP time.
     pub syncs: Vec<(u32, u64, u32)>,
     /// The time it asked the sender's clock at, and the answer.
@@ -393,6 +395,7 @@ impl Owner for Fake {
                     }
                     Heard::Sync(sync) => state.syncs.push(sync),
                     Heard::Resent(seq) => state.resent.push(seq),
+                    Heard::Unnamed(ssrc) => state.unnamed.push(ssrc),
                     Heard::Told(_) | Heard::ShowPin(_) | Heard::Paired(_) => {}
                 }
             }
@@ -578,6 +581,7 @@ impl FakeReceiver {
                 audio_latency: 0,
                 packets: BTreeMap::new(),
                 resent: Vec::new(),
+                unnamed: Vec::new(),
                 syncs: Vec::new(),
                 timing: None,
                 event_reply: None,

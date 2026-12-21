@@ -243,17 +243,25 @@ fn write_as_due(stream: &mut AudioStream, clock: &Clock, samples: &[f32]) {
     }
 }
 
-/// A speaker that takes PCM buffered gets it so: its session timed by
+/// Wait for `count` buffered packets, named or not, and check each was
+/// named by its SSRC: one that names no format is dropped, and would
+/// never come.
+fn wait_for_named(fake: &FakeReceiver, count: usize) {
+    assert!(fake.wait_for(|state| state.packets.len() + state.unnamed.len() >= count));
+    assert_eq!(fake.state().unnamed, [], "SSRCs that name no format");
+}
+
+/// A speaker that takes ALAC buffered gets it so: its session timed by
 /// PTP, the speaker told we follow its clock, which is woken, and the
-/// stream's packets over TCP, played from a second and a half on its
-/// clock after the first goes.
+/// stream's packets over TCP, each named ALAC by its SSRC, played from a
+/// second and a half on its clock after the first goes.
 #[test]
 fn a_speaker_that_buffers_gets_sound_from_a_time_on_its_clock() {
-    let pcm = Format::PCM.audio_format();
-    let (fake, clock, ptp) = buffering(pcm, pcm);
+    let alac = Format::ALAC.audio_format();
+    let (fake, clock, ptp) = buffering(alac, alac);
     let start = clock.now();
     let (mut stream, _events) = connect(&fake.device(), &clock, &ptp);
-    assert_eq!(stream.sound(), Sound::buffered(Format::PCM));
+    assert_eq!(stream.sound(), Sound::buffered(Format::ALAC));
 
     let (sessions, streams) = setups(&fake);
     let here = Value::String("127.0.0.1".into());
@@ -274,7 +282,7 @@ fn a_speaker_that_buffers_gets_sound_from_a_time_on_its_clock() {
 
     let samples = tone(2);
     write_as_due(&mut stream, &clock, &samples);
-    assert!(fake.wait_for(|state| state.packets.len() == 2));
+    wait_for_named(&fake, 2);
     let first = latency(44_100);
     let state = fake.state();
     assert_eq!(
@@ -282,6 +290,12 @@ fn a_speaker_that_buffers_gets_sound_from_a_time_on_its_clock() {
         [first, first + 352]
     );
     assert_eq!(state.samples(), samples);
+    assert!(
+        state
+            .packets
+            .values()
+            .all(|packet| packet.format == Format::ALAC)
+    );
     let seqs: Vec<u16> = state.packets.values().map(|packet| packet.seq).collect();
     assert_eq!(seqs[1], seqs[0].wrapping_add(1));
     drop(state);
@@ -300,15 +314,46 @@ fn a_speaker_that_buffers_gets_sound_from_a_time_on_its_clock() {
     stream.stop();
 }
 
+/// A speaker that takes ALAC at 48 kHz and 24-bit buffered gets it so,
+/// each packet named so by its SSRC; one that lists PCM buffered, which
+/// no SSRC names, gets PCM in realtime, and no peers are sent.
+#[test]
+fn each_buffered_packet_names_its_format_and_one_none_names_goes_in_realtime() {
+    let deep = Format::named("ALAC/48000/24/2").unwrap();
+    let (fake, clock, ptp) = buffering(deep.audio_format(), deep.audio_format());
+    let (mut stream, _events) = connect(&fake.device(), &clock, &ptp);
+    assert_eq!(stream.sound(), Sound::buffered(deep));
+    let samples = tone(2);
+    let start = clock.now();
+    for (packet, samples) in samples.chunks(FRAMES_PER_PACKET * 2).enumerate() {
+        let due = start + frames((packet * FRAMES_PER_PACKET) as u64, 48_000);
+        clock.step(due.saturating_duration_since(clock.now()));
+        stream.write(samples).unwrap();
+    }
+    wait_for_named(&fake, 2);
+    let state = fake.state();
+    assert!(state.packets.values().all(|packet| packet.format == deep));
+    assert_eq!(state.samples(), samples);
+    drop(state);
+    stream.stop();
+
+    let pcm = Format::PCM.audio_format();
+    let (fake, clock, ptp) = buffering(pcm, pcm);
+    let (stream, _events) = connect(&fake.device(), &clock, &ptp);
+    assert_eq!(stream.sound(), Sound::realtime(Format::PCM));
+    assert!(sent(&fake, "SETPEERS").is_empty());
+    stream.stop();
+}
+
 /// Flushed, buffered sound is held and dropped up to the next packet; what
 /// comes after plays from a new time on the speaker's clock.
 #[test]
 fn a_buffered_flush_holds_drops_and_plays_from_a_new_time() {
-    let pcm = Format::PCM.audio_format();
-    let (fake, clock, ptp) = buffering(pcm, pcm);
+    let alac = Format::ALAC.audio_format();
+    let (fake, clock, ptp) = buffering(alac, alac);
     let (mut stream, _events) = connect(&fake.device(), &clock, &ptp);
     write_as_due(&mut stream, &clock, &tone(2));
-    assert!(fake.wait_for(|state| state.packets.len() == 2));
+    wait_for_named(&fake, 2);
     let last = *fake
         .state()
         .packets
@@ -332,7 +377,7 @@ fn a_buffered_flush_holds_drops_and_plays_from_a_new_time() {
 
     let again = clock.now();
     write_as_due(&mut stream, &clock, &tone(1));
-    assert!(fake.wait_for(|state| state.packets.len() == 3));
+    wait_for_named(&fake, 3);
     let anchors = sent(&fake, "SETRATEANCHORTIME");
     let played = NetworkTime::from_nanos(fake.master_time_at(again + Duration::from_millis(1_500)));
     assert_eq!(bits(&anchors[2], "rate"), Some(1));
@@ -346,8 +391,8 @@ fn a_buffered_flush_holds_drops_and_plays_from_a_new_time() {
 /// a session timed by NTP, once the wait for its clock is past.
 #[test]
 fn a_speaker_whose_clock_is_silent_gets_sound_in_realtime() {
-    let pcm = Format::PCM.audio_format();
-    let (fake, clock, ptp) = buffering(pcm, pcm);
+    let alac = Format::ALAC.audio_format();
+    let (fake, clock, ptp) = buffering(alac, alac);
     fake.state().ptp_silent = true;
     let (stream, _events) = std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -356,7 +401,7 @@ fn a_speaker_whose_clock_is_silent_gets_sound_in_realtime() {
         });
         connect(&fake.device(), &clock, &ptp)
     });
-    assert_eq!(stream.sound(), Sound::realtime(Format::PCM));
+    assert_eq!(stream.sound(), Sound::realtime(Format::ALAC));
     let (sessions, streams) = setups(&fake);
     let timing: Vec<_> = sessions
         .iter()
@@ -392,8 +437,8 @@ fn a_speaker_that_turns_a_buffered_stream_down_gets_the_next_one() {
 /// doesn't say it takes buffered sound timed by PTP.
 #[test]
 fn without_ptp_here_or_there_sound_goes_in_realtime() {
-    let pcm = Format::PCM.audio_format();
-    let (fake, clock, ptp) = buffering(pcm, pcm);
+    let alac = Format::ALAC.audio_format();
+    let (fake, clock, ptp) = buffering(alac, alac);
     let sender = Sender::new("Plays test");
     let (stream, _events) = AudioStream::connect_by(
         &fake.device(),
@@ -404,7 +449,7 @@ fn without_ptp_here_or_there_sound_goes_in_realtime() {
         clock.clone(),
     )
     .unwrap();
-    assert_eq!(stream.sound(), Sound::realtime(Format::PCM));
+    assert_eq!(stream.sound(), Sound::realtime(Format::ALAC));
     stream.stop();
     for bit in [Features::BUFFERED_AUDIO, Features::PTP] {
         let mut device = fake.device();
@@ -412,7 +457,7 @@ fn without_ptp_here_or_there_sound_goes_in_realtime() {
         let (stream, _events) = connect(&device, &clock, &ptp);
         assert_eq!(
             stream.sound(),
-            Sound::realtime(Format::PCM),
+            Sound::realtime(Format::ALAC),
             "without bit {bit}"
         );
         stream.stop();
@@ -424,12 +469,12 @@ fn without_ptp_here_or_there_sound_goes_in_realtime() {
 /// it, each in a dictionary.
 #[test]
 fn a_speaker_that_takes_setpeersx_is_told_its_peers_in_it() {
-    let pcm = Format::PCM.audio_format();
-    let (fake, clock, ptp) = buffering(pcm, pcm);
+    let alac = Format::ALAC.audio_format();
+    let (fake, clock, ptp) = buffering(alac, alac);
     let mut device = fake.device();
     device.features.0 |= 1 << Features::PEERS_EXTENDED;
     let (stream, _events) = connect(&device, &clock, &ptp);
-    assert_eq!(stream.sound(), Sound::buffered(Format::PCM));
+    assert_eq!(stream.sound(), Sound::buffered(Format::ALAC));
     assert!(sent(&fake, "SETPEERS").is_empty());
     let peers = sent(&fake, "SETPEERSX");
     let peer = &peers[0].as_array().unwrap()[0];

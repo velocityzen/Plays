@@ -141,12 +141,14 @@ pub mod receiver {
         })
     }
 
-    /// A buffered packet's sequence number, in 24 bits, and RTP time.
-    pub fn buffered(packet: &[u8]) -> Option<(u32, u32)> {
+    /// A buffered packet's sequence number, in 24 bits, RTP time and
+    /// SSRC.
+    pub fn buffered(packet: &[u8]) -> Option<(u32, u32, u32)> {
         (packet.len() >= 12 && packet[0] == 0x80).then(|| {
             (
                 u32::from_be_bytes(packet[0..4].try_into().unwrap()) & BUFFERED_SEQ,
                 u32::from_be_bytes(packet[4..8].try_into().unwrap()),
+                u32::from_be_bytes(packet[8..12].try_into().unwrap()),
             )
         })
     }

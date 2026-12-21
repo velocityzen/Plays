@@ -300,6 +300,8 @@ pub enum Heard {
     },
     Sync((u32, u64, u32)),
     Resent(u16),
+    /// A buffered packet dropped, as its SSRC names no format: the SSRC.
+    Unnamed(u32),
 }
 
 /// How an answer goes.
@@ -1252,7 +1254,7 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, ends: 
             return Reply::status(415);
         };
         if unsigned(stream.get("type")) == Some(BUFFERED) {
-            let Ok(data) = take_buffered(shared, encryption, format, ends) else {
+            let Ok(data) = take_buffered(shared, encryption, ends) else {
                 return Reply::status(500);
             };
             let mut answer = Dictionary::new();
@@ -1516,26 +1518,27 @@ enum EventLink {
     Ended,
 }
 
+/// An opened packet: its sequence number, RTP time, frame and samples.
+type Opened = (u16, u32, Vec<u8>, Vec<f32>);
+
 /// An audio packet's sequence number, RTP time and sound, decrypted: as
 /// coded, and decoded as `format`.
-fn open(
-    packet: &[u8],
-    encryption: &Encryption,
-    format: Format,
-) -> Option<(u16, u32, Vec<u8>, Vec<f32>)> {
+fn open(packet: &[u8], encryption: &Encryption, format: Format) -> Option<Opened> {
     let (seq, timestamp) = receiver::audio(packet)?;
     opened(packet, seq, timestamp, encryption, format)
 }
 
-/// A buffered packet's sound, as `open` gives a realtime one's: its
-/// sequence number's low 16 bits.
-fn open_buffered(
-    packet: &[u8],
-    encryption: &Encryption,
-    format: Format,
-) -> Option<(u16, u32, Vec<u8>, Vec<f32>)> {
-    let (seq, timestamp) = receiver::buffered(packet)?;
-    opened(packet, seq as u16, timestamp, encryption, format)
+/// A buffered packet's format and sound, as `open` gives a realtime
+/// one's: its sequence number's low 16 bits. It's decoded in the format
+/// its SSRC names, as Shairport Sync decodes it, whatever the SETUP said;
+/// none where its SSRC names none.
+fn open_buffered(packet: &[u8], encryption: &Encryption) -> Option<(Format, Opened)> {
+    let (seq, timestamp, ssrc) = receiver::buffered(packet)?;
+    let format = Format::from_buffered_ssrc(ssrc)?;
+    Some((
+        format,
+        opened(packet, seq as u16, timestamp, encryption, format)?,
+    ))
 }
 
 fn opened(
@@ -1544,7 +1547,7 @@ fn opened(
     timestamp: u32,
     encryption: &Encryption,
     format: Format,
-) -> Option<(u16, u32, Vec<u8>, Vec<f32>)> {
+) -> Option<Opened> {
     let payload = match encryption {
         Encryption::Sealed(key) => {
             // The header, the sealed samples, and the nonce's eight bytes.
@@ -1628,14 +1631,9 @@ fn take_sound(
     Ok((data_at.port(), control_at.port()))
 }
 
-/// Take buffered sound, in `format`, on a TCP port, which it gives: one
-/// connection, each packet after its length.
-fn take_buffered(
-    shared: &Arc<Shared>,
-    encryption: Encryption,
-    format: Format,
-    ends: Ends,
-) -> io::Result<u16> {
+/// Take buffered sound on a TCP port, which it gives: one connection,
+/// each packet after its length, in the format its SSRC names.
+fn take_buffered(shared: &Arc<Shared>, encryption: Encryption, ends: Ends) -> io::Result<u16> {
     let listener = TcpListener::bind((ends.here, 0))?;
     let at = listener.local_addr()?;
     let on_data = Arc::clone(shared);
@@ -1652,8 +1650,14 @@ fn take_buffered(
             if on_data.gone() {
                 break;
             }
-            if let Some((seq, timestamp, frame, samples)) =
-                open_buffered(&packet, &encryption, format)
+            if let Some((_, _, ssrc)) = receiver::buffered(&packet)
+                && Format::from_buffered_ssrc(ssrc).is_none()
+            {
+                on_data.heard(Heard::Unnamed(ssrc));
+                continue;
+            }
+            if let Some((format, (seq, timestamp, frame, samples))) =
+                open_buffered(&packet, &encryption)
             {
                 let at = on_data.clock.now();
                 let packet = Packet {

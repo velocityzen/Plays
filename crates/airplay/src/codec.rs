@@ -95,6 +95,15 @@ const fn pcm(rate: u32, bits: u8, channels: u8, bit: u8) -> Format {
     }
 }
 
+/// The SSRCs that name the formats of buffered packets, as Apple's
+/// senders write them and Shairport Sync reads them.
+const BUFFERED_SSRCS: [(u32, &str); 4] = [
+    (0x1200_0000, "ALAC/44100/16/2"),
+    (0x1500_0000, "ALAC/48000/24/2"),
+    (0x1600_0000, "AAC-LC/44100/16/2"),
+    (0x1700_0000, "AAC-LC/48000/16/2"),
+];
+
 /// ALAC in stereo.
 const fn alac(rate: u32, bits: u8, bit: u8) -> Format {
     Format {
@@ -306,15 +315,35 @@ impl Format {
     }
 
     /// The formats a speaker's `GET /info` says it takes as buffered
-    /// sound, the best first: `supportedFormats`' `bufferStream`. None
-    /// where it doesn't say.
+    /// sound, the best first: `supportedFormats`' `bufferStream`, of those
+    /// a buffered packet can name. None where it doesn't say.
     pub fn buffered_in(info: &Dictionary) -> Option<Vec<Self>> {
         let formats = info
             .get("supportedFormats")?
             .as_dictionary()?
             .get("bufferStream")?
             .as_unsigned_integer()?;
-        Some(Self::among(formats))
+        let mut formats = Self::among(formats);
+        formats.retain(|format| format.buffered_ssrc().is_some());
+        Some(formats)
+    }
+
+    /// What a buffered packet's SSRC says it is in, as Apple's senders
+    /// say it: a receiver decodes it by that, and drops a packet whose
+    /// SSRC names nothing. None for a format no SSRC names, which goes in
+    /// realtime alone.
+    pub(crate) fn buffered_ssrc(self) -> Option<u32> {
+        BUFFERED_SSRCS
+            .iter()
+            .find(|(_, name)| *name == self.name())
+            .map(|&(ssrc, _)| ssrc)
+    }
+
+    /// The format a buffered packet's SSRC names.
+    #[cfg(any(test, feature = "receiver"))]
+    pub(crate) fn from_buffered_ssrc(ssrc: u32) -> Option<Self> {
+        let (_, name) = BUFFERED_SSRCS.iter().find(|(named, _)| *named == ssrc)?;
+        Self::named(name)
     }
 
     /// AirPlay 2's compression type, `ct`.

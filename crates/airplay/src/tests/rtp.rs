@@ -55,11 +55,11 @@ fn a_buffered_header_has_a_24_bit_sequence_number() {
     assert_eq!(header[..4], [0x80, 103, 0x12, 0x34]);
     assert_eq!(
         receiver::buffered(&header),
-        Some((FIRST_BUFFERED | 0x1234, 0xA0B0_C0D0))
+        Some((FIRST_BUFFERED | 0x1234, 0xA0B0_C0D0, 7))
     );
     assert_eq!(header[8..], 7u32.to_be_bytes());
     let last = buffered_header(BUFFERED_SEQ, 0, 0);
-    assert_eq!(receiver::buffered(&last), Some((BUFFERED_SEQ, 0)));
+    assert_eq!(receiver::buffered(&last), Some((BUFFERED_SEQ, 0, 0)));
     assert_eq!(
         buffered_header(BUFFERED_SEQ + 1, 0, 0)[..4],
         [0x80, 0, 0, 0]

@@ -440,7 +440,11 @@ impl AudioStream {
             encryption,
             sound,
             encoder,
-            ssrc: rand::random(),
+            // A buffered packet's SSRC names its format; a realtime one's is
+            // any.
+            ssrc: (sound.buffered.then_some(format))
+                .and_then(Format::buffered_ssrc)
+                .unwrap_or_else(rand::random),
             seq,
             timestamp: latency(format.rate()),
             sealed: 0,

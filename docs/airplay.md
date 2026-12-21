@@ -80,14 +80,19 @@ asks for the password again.
 
 A speaker that sets bits 40 and 41 gets the formats that it lists in
 `bufferStream` buffered. Plays sends each such format buffered first, and
-then in realtime. Plays follows the speaker's PTP clock and keeps no clock
-of its own, as Shairport Sync's nqptp does. Plays listens on ports 319
-and 320, tells the speaker its peers, and takes the time from each
-Follow_Up. The first packet plays 1.5 s after it goes, on that clock.
-Plays sends the format in realtime in these cases: Plays reaches the
-speaker over IPv6, another program holds the ports, the speaker's clock
-says nothing for 3 s, or the speaker refuses the stream. Plays sends buffered packets as they are due, as in
-realtime.
+then in realtime. The SSRC of a buffered packet names its format, as
+Apple's senders write it, and Shairport Sync drops a packet whose SSRC
+names no format. So only these formats go buffered: ALAC at 44.1 kHz and
+16-bit (`0x12000000`), ALAC at 48 kHz and 24-bit (`0x15000000`), and
+AAC-LC at 44.1 kHz (`0x16000000`) and 48 kHz (`0x17000000`). Plays
+follows the speaker's PTP clock and keeps no clock of its own, as
+Shairport Sync's nqptp does. Plays listens on ports 319 and 320, tells the
+speaker its peers, and takes the time from each Follow_Up. The first
+packet plays 1.5 s after it goes, on that clock. Plays sends the format
+in realtime in these cases: Plays reaches the speaker over IPv6, another
+program holds the ports, the speaker's clock says nothing for 3 s, or the
+speaker refuses the stream. Plays sends buffered packets as they are due,
+as in realtime.
 
 ### Encryption
 

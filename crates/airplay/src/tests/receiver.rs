@@ -511,3 +511,29 @@ fn buffered_packets_come_after_their_length() {
     let mut nothing: &[u8] = &[];
     assert_eq!(framed(&mut nothing), None);
 }
+
+/// A buffered packet is decoded in the format its SSRC names, whatever the
+/// SETUP said; one whose SSRC names none is dropped.
+#[test]
+fn a_buffered_packet_is_decoded_in_the_format_its_ssrc_names() {
+    let sound: Vec<f32> = (0..crate::rtp::FRAMES_PER_PACKET * 2)
+        .map(|at| (at as f32 * 0.01).sin() / 2.0)
+        .collect();
+    let deep = Format::named("ALAC/48000/24/2").unwrap();
+    let packet = |format: Format, ssrc: u32| {
+        let first = crate::rtp::FIRST_BUFFERED | 5;
+        let mut packet = crate::rtp::buffered_header(first, 352, ssrc).to_vec();
+        packet.extend(format.encode(&sound));
+        packet
+    };
+    for format in [Format::ALAC, deep] {
+        let ssrc = format.buffered_ssrc().unwrap();
+        let (named, (seq, timestamp, _, samples)) =
+            open_buffered(&packet(format, ssrc), &Encryption::None).expect("decoded");
+        assert_eq!((named, seq, timestamp), (format, 5, 352));
+        assert_eq!(format.decode(&format.encode(&sound)), Some(samples));
+    }
+    assert!(open_buffered(&packet(Format::ALAC, 7), &Encryption::None).is_none());
+    let pcm_named_alac = packet(Format::PCM, Format::ALAC.buffered_ssrc().unwrap());
+    assert!(open_buffered(&pcm_named_alac, &Encryption::None).is_none());
+}

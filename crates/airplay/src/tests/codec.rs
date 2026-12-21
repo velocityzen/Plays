@@ -234,6 +234,12 @@ fn a_speaker_lists_its_formats_either_way_and_only_those_plays_sends_count() {
         ])),
     )]);
     assert_eq!(Format::listed_in(&shairport), Some(vec![Format::ALAC]));
+    let deep = Format::named("ALAC/48000/24/2").unwrap();
+    assert_eq!(
+        Format::buffered_in(&shairport),
+        Some(vec![deep, Format::ALAC]),
+        "but those no buffered packet names"
+    );
 
     let apple_tv = info(vec![(
         "audioFormats",
@@ -414,8 +420,8 @@ fn a_sound_steps_down_from_buffered_to_realtime_then_to_the_next_format() {
     );
 }
 
-/// The formats a speaker takes buffered are its `bufferStream`'s, which
-/// it may not say.
+/// The formats a speaker takes buffered are its `bufferStream`'s that a
+/// buffered packet can name, which it may not say.
 #[test]
 fn the_formats_taken_buffered_are_those_of_buffer_stream() {
     let mut supported = Dictionary::new();
@@ -430,11 +436,36 @@ fn the_formats_taken_buffered_are_those_of_buffer_stream() {
     );
     assert_eq!(Format::buffered_in(&info), None);
     let both = Format::ALAC.audio_format() | Format::AAC_LC.audio_format();
-    supported.insert("bufferStream".into(), Value::Integer(both.into()));
+    let pcm = Format::PCM.audio_format();
+    supported.insert("bufferStream".into(), Value::Integer((both | pcm).into()));
     info.insert("supportedFormats".into(), Value::Dictionary(supported));
     assert_eq!(
         Format::buffered_in(&info),
         Some(vec![Format::ALAC, Format::AAC_LC])
     );
     assert_eq!(Format::buffered_in(&Dictionary::new()), None);
+}
+
+/// Each format a buffered packet names, by the SSRC Apple's senders give
+/// it, and back; the rest are named by none.
+#[test]
+fn buffered_packets_name_their_formats_by_their_ssrc() {
+    let named: Vec<(String, u32)> = Format::ALL
+        .into_iter()
+        .filter_map(|format| Some((format.name(), format.buffered_ssrc()?)))
+        .collect();
+    let expected = [
+        ("ALAC/48000/24/2", 0x1500_0000),
+        ("ALAC/44100/16/2", 0x1200_0000),
+        ("AAC-LC/48000/16/2", 0x1700_0000),
+        ("AAC-LC/44100/16/2", 0x1600_0000),
+    ]
+    .map(|(name, ssrc)| (name.to_owned(), ssrc));
+    assert_eq!(named, expected);
+    for (name, ssrc) in expected {
+        assert_eq!(Format::from_buffered_ssrc(ssrc), Format::named(&name));
+    }
+    assert_eq!(Format::PCM.buffered_ssrc(), None);
+    assert_eq!(Format::from_buffered_ssrc(0), None);
+    assert_eq!(Format::from_buffered_ssrc(0x1200_0001), None);
 }
