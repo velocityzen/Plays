@@ -47,6 +47,11 @@ Plays does not do yet but that are possible, see
   video from a phone plays sideways, because MPEG-TS cannot say that the
   video is turned.
 
+## Dolby Vision
+
+- The tone mapping leaves out the clip trim of level 8. Dolby has not
+  published how a player applies it.
+
 ## Prompts
 
 - The firewall can ask about Plays while it casts. While the stream server
