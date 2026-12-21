@@ -103,11 +103,13 @@ impl Adjustments {
 }
 
 /// Crop `frame` as `adjustments` say, in place: its planes start further
-/// in and it is smaller.
-pub(crate) fn crop(frame: &mut frame::Video, adjustments: &Adjustments) {
-    let [left, top, right, bottom] = adjustments.cropped(frame.width(), frame.height());
+/// in and it is smaller. What went from its left, top, right and bottom,
+/// in pixels.
+pub(crate) fn crop(frame: &mut frame::Video, adjustments: &Adjustments) -> [u32; 4] {
+    let cropped = adjustments.cropped(frame.width(), frame.height());
+    let [left, top, right, bottom] = cropped;
     if left + top + right + bottom == 0 {
-        return;
+        return cropped;
     }
     // SAFETY: the frame is a decoded one of ours; cropping only moves its
     // planes' starts and shrinks its size, within what it has.
@@ -119,6 +121,7 @@ pub(crate) fn crop(frame: &mut frame::Video, adjustments: &Adjustments) {
         (*raw).crop_bottom = bottom as usize;
         ffi::av_frame_apply_cropping(raw, ffi::AV_FRAME_CROP_UNALIGNED as i32);
     }
+    cropped
 }
 
 /// The size to scale a frame to before it's turned into `width` ×

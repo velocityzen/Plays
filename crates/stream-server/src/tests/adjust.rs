@@ -75,20 +75,18 @@ fn crops_a_frame_by_moving_into_its_planes() {
             .fill(value);
     }
     let start = ffmpeg_safe::plane(&frame, 0).unwrap().0.as_ptr() as usize;
-    crop(
-        &mut frame,
-        &Adjustments {
-            crop: Some(1.0),
-            ..Adjustments::default()
-        },
-    );
+    let square = Adjustments {
+        crop: Some(1.0),
+        ..Adjustments::default()
+    };
+    assert_eq!(crop(&mut frame, &square), [14, 0, 14, 0], "what went");
     assert_eq!((frame.width(), frame.height()), (36, 36));
     assert_eq!(
         ffmpeg_safe::plane(&frame, 0).unwrap().0.as_ptr() as usize - start,
         14
     );
     // As it is, it stays.
-    crop(&mut frame, &Adjustments::default());
+    assert_eq!(crop(&mut frame, &Adjustments::default()), [0; 4]);
     assert_eq!((frame.width(), frame.height()), (36, 36));
 }
 

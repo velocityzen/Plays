@@ -134,7 +134,7 @@ fn adjusted() -> Kept {
         picture: Adjustments {
             orientation: Orientation::new(1, true),
             aspect: Some(ASPECT_RATIOS[5]),
-            crop: Some(CROPS[4]),
+            crop: Some(CROPS[5]),
         },
         audio_delay: 0.25,
         subtitle_delay: -1.5,

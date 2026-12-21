@@ -35,7 +35,7 @@ use media::clock::Time;
 use media::decoder::MediaInfo;
 use media::filtering::SharedFilters;
 use media::fitting::Speed;
-use media::framing::{Adjustments, Framing};
+use media::framing::{Adjustments, BARS_CUT, Framing};
 use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
@@ -187,6 +187,9 @@ pub struct Block {
     carried: Carried,
     /// How the picture is turned, reshaped and cropped.
     adjustments: Adjustments,
+    /// The part of the frame the shot on screen fills, where it cuts its
+    /// bars (`BARS_CUT`), as last drawn.
+    cut_to: Option<hdr::ActiveArea>,
     /// How HDR is tone mapped, from one file to the next, shared with the
     /// players that convert its pictures.
     tone: SharedTone,
@@ -384,6 +387,7 @@ impl Block {
             added,
             carried: Carried::default(),
             adjustments: Adjustments::default(),
+            cut_to: None,
             tone,
             filters,
             fit: settings.video_fit,
@@ -715,19 +719,40 @@ impl Block {
     }
 
     /// How the video shows, once its size is known: turned as the file
-    /// says, then as adjusted here.
+    /// says, then as adjusted here, the bars of the shot on screen cut
+    /// where it cuts them.
     pub fn framing(&self) -> Option<Framing> {
         self.framing_for(self.playback.local().info().as_deref())
     }
 
     pub(super) fn framing_for(&self, info: Option<&MediaInfo>) -> Option<Framing> {
         let info = info?;
+        let frame = self.playback.local().frame();
         let size = info
             .video_size
-            .or_else(|| self.playback.local().frame().map(|frame| frame.size()))?;
+            .or_else(|| frame.as_ref().map(Picture::size))?;
         let ycbcr = info.video_details.as_ref().and_then(|video| video.ycbcr);
+        let bars = frame.as_ref().and_then(Picture::active_area);
         Framing::new(size, info.orientation, &self.adjustments)
-            .map(|framing| framing.with_ycbcr(ycbcr))
+            .map(|framing| framing.with_ycbcr(ycbcr).with_bars(bars))
+    }
+
+    /// Where it cuts the bars of the shot on screen (`BARS_CUT`), have it
+    /// drawn again when the shot's picture fills another part of the
+    /// frame: its frames are drawn without it.
+    fn follow_bars(&mut self, cx: &mut Context<Self>) {
+        if self.adjustments.crop != Some(BARS_CUT) {
+            return;
+        }
+        let bars = self
+            .playback
+            .local()
+            .frame()
+            .and_then(|frame| frame.active_area());
+        if bars != self.cut_to {
+            self.cut_to = bars;
+            cx.notify();
+        }
     }
 
     /// How pictures look changed (gamma). Surfaces take it as they are
@@ -747,6 +772,7 @@ impl Block {
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) -> Tick {
         self.hooks.ticking();
         let tick = self.playback.tick();
+        self.follow_bars(cx);
         self.watch_cues(cx);
         self.tell_changes(cx);
         if events::positions_wanted(cx) {

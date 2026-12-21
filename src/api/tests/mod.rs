@@ -204,7 +204,7 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
         playback::go_to_chapter(2),
         video::set_aspect_ratio(Some(ASPECT_RATIOS[1])),
         video::set_aspect_ratio(None),
-        video::set_crop(Some(CROPS[1])),
+        video::set_crop(Some(CROPS[2])),
         video::set_crop(None),
         output::set_device(Some(&headphones)),
         output::set_device(None),
@@ -795,7 +795,7 @@ fn says_what_can_run_and_what_its_state_is(cx: &mut TestAppContext) {
         ),
         Err(Error::bad_args(
             "block.video.set_crop",
-            "crop is one of 1:1, 4:3, 16:9, 1.85:1, 2.39:1"
+            "crop is one of Bars cut, 1:1, 4:3, 16:9, 1.85:1, 2.39:1"
         ))
     );
     run_now(

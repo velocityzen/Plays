@@ -1401,3 +1401,79 @@ fn levels_2_and_8_give_their_tone_detail_and_level_2s_minus_1_is_none() {
     assert_eq!(read(&[weighted(-300)]), [0], "below none is none");
     assert_eq!(read(&[level8(48, NONE)]), [TONE_DETAIL]);
 }
+
+/// A 1080p frame whose RPU has a shot's level 1 and these bars as level
+/// 5's offsets: left, right, top and bottom.
+fn level5_frame([left, right, top, bottom]: [u16; 4]) -> frame::Video {
+    let mut frame = frame::Video::new(Pixel::YUV420P10LE, 1920, 1080);
+    frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    let (header, mapping, color) = profile5();
+    let blocks = [
+        Block::L1(sys::DmLevel1 {
+            min_pq: 12,
+            max_pq: 3026,
+            avg_pq: 1716,
+        }),
+        Block::L5(sys::DmLevel5 {
+            left_offset: left,
+            right_offset: right,
+            top_offset: top,
+            bottom_offset: bottom,
+        }),
+    ];
+    attach_rpu_blocks(&mut frame, &header, &mapping, &color, &blocks);
+    frame
+}
+
+#[test]
+fn a_level_5_gives_the_part_of_its_frames_the_picture_fills() {
+    // A 2.39:1 film's bars in a 16:9 frame.
+    let curve = ShotCurve::of(&level5_frame([0, 0, 138, 138])).expect("a shot");
+    let active = curve.active.expect("bars");
+    assert_eq!(active.bars(), [0, 0, 138, 138]);
+    let edges = [0.0, 138.0 / 1080.0, 1.0, 1.0 - 138.0 / 1080.0];
+    assert_eq!(active.edges(), edges);
+    let fit = curve.fitted(100.0, Primaries::Bt709);
+    assert_eq!(fit.picture, edges, "tone detail is held within it");
+    // Put on a frame of its size, it comes back as it was.
+    let mut same = frame::Video::new(Pixel::YUV420P10LE, 1920, 1080);
+    same.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    assert!(curve.attach(&mut same));
+    assert_eq!(ShotCurve::of(&same), Some(curve));
+    // Put on a frame half its size, its bars are half theirs.
+    let mut half = frame::Video::new(Pixel::YUV420P10LE, 960, 540);
+    half.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    assert!(curve.attach(&mut half));
+    let halved = ShotCurve::of(&half).and_then(|curve| curve.active);
+    assert_eq!(halved.map(|active| active.bars()), Some([0, 0, 69, 69]));
+    assert_eq!(halved.map(|active| active.edges()), Some(edges));
+}
+
+#[test]
+fn a_level_5_of_no_bars_or_bars_that_leave_no_picture_is_unsaid() {
+    for bars in [[0; 4], [960, 960, 0, 0], [0, 0, 540, 540], [0, 0, 1080, 0]] {
+        let curve = ShotCurve::of(&level5_frame(bars)).expect("a shot");
+        assert_eq!(curve.active, None, "{bars:?}");
+        let fit = curve.fitted(100.0, Primaries::Bt709);
+        assert_eq!(fit.picture, crate::WHOLE_PICTURE, "{bars:?}");
+    }
+    // A frame without one has none either.
+    assert_eq!(sample().active, None);
+    assert_eq!(
+        sample().fitted(100.0, Primaries::Bt709).picture,
+        crate::WHOLE_PICTURE
+    );
+}
+
+#[test]
+fn an_active_area_is_its_bars_in_frames_of_its_size() {
+    let active = ActiveArea::new([10, 30, 5, 15], [200, 100]).expect("a picture");
+    assert_eq!(active.edges(), [0.05, 0.05, 0.85, 0.85]);
+    assert_eq!(active.bars_in([200, 100]), [10, 30, 5, 15]);
+    assert_eq!(active.bars_in([100, 50]), [5, 15, 3, 8], "nearest");
+    // One pixel of picture left is a picture.
+    assert!(ActiveArea::new([199, 0, 0, 99], [200, 100]).is_some());
+    assert_eq!(ActiveArea::new([200, 0, 0, 0], [200, 100]), None);
+    assert_eq!(ActiveArea::new([0, 0, 0, 100], [200, 100]), None);
+    assert_eq!(ActiveArea::new([1, 0, 0, 0], [0, 0]), None, "no frame");
+}

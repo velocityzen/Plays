@@ -92,7 +92,7 @@ fn changes_the_aspect_ratio_before_turning() {
 
 #[test]
 fn crops_the_middle_as_it_shows() {
-    let square = framing(Orientation::UPRIGHT, None, Some(CROPS[0]));
+    let square = framing(Orientation::UPRIGHT, None, Some(CROPS[1]));
     assert_eq!(square.size, (1080.0, 1080.0));
     let expected = ContentTransform {
         origin: [0.21875, 0.0],
@@ -101,14 +101,60 @@ fn crops_the_middle_as_it_shows() {
     };
     assert!(close(square.content(), expected));
     // Wider than the picture: the top and bottom go.
-    let scope = framing(Orientation::UPRIGHT, None, Some(CROPS[4]));
+    let scope = framing(Orientation::UPRIGHT, None, Some(CROPS[5]));
     assert_eq!(scope.size.0, 1920.0);
     assert!((scope.size.1 - 1920.0 / 2.39).abs() < 0.01);
     // Turned on its side first: 1080 wide, so 16:9 keeps 1080x607.5 of
     // the 1920 tall picture, which is across the decoded one.
-    let turned = framing(Orientation::new(1, false), None, Some(CROPS[2]));
+    let turned = framing(Orientation::new(1, false), None, Some(CROPS[3]));
     assert!((turned.size.0 - 1080.0).abs() < 0.01);
     assert!((turned.size.1 - 607.5).abs() < 0.01);
+}
+
+fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
+}
+
+#[test]
+fn bars_cut_keeps_the_middle_that_the_shots_picture_fills() {
+    let bars = Some(BARS_CUT);
+    assert_eq!(CROPS[0], BARS_CUT, "the first crop");
+    // A 2.39:1 film in a 16:9 frame: 138 rows of bars above and below.
+    let film = ActiveArea::new([0, 0, 138, 138], [1920, 1080]);
+    let cut = framing(Orientation::UPRIGHT, None, bars).with_bars(film);
+    assert!(near(cut.size, (1920.0, 804.0)), "{:?}", cut.size);
+    let expected = ContentTransform {
+        origin: [0.0, 138.0 / 1080.0],
+        across: [1.0, 0.0],
+        down: [0.0, 804.0 / 1080.0],
+    };
+    assert!(close(cut.content(), expected));
+    // Turned on its side, the bars are at its left and right.
+    let turned = framing(Orientation::new(1, false), None, bars).with_bars(film);
+    assert!(near(turned.size, (804.0, 1920.0)), "{:?}", turned.size);
+    // Bars on every side go on every side.
+    let boxed = ActiveArea::new([240, 240, 60, 60], [1920, 1080]);
+    let cut = framing(Orientation::UPRIGHT, None, bars).with_bars(boxed);
+    assert!(near(cut.size, (1440.0, 960.0)), "{:?}", cut.size);
+    // At another aspect ratio, the same part is cut.
+    let square = Some(ASPECT_RATIOS[0]);
+    let cut = framing(Orientation::UPRIGHT, square, bars).with_bars(film);
+    assert!(near(cut.size, (1080.0, 804.0)), "{:?}", cut.size);
+}
+
+#[test]
+fn without_bars_or_cutting_them_the_picture_is_as_it_was() {
+    let film = ActiveArea::new([0, 0, 138, 138], [1920, 1080]);
+    // Till a shot's bars are known, and for a shot without, it's whole.
+    let whole = framing(Orientation::UPRIGHT, None, Some(BARS_CUT));
+    assert_eq!(whole.size, (1920.0, 1080.0));
+    assert!(close(whole.content(), ContentTransform::IDENTITY));
+    assert_eq!(whole.with_bars(None), whole);
+    // Other crops, and none, leave the bars.
+    for crop in [None, Some(CROPS[1]), Some(CROPS[5])] {
+        let framed = framing(Orientation::UPRIGHT, None, crop);
+        assert_eq!(framed.with_bars(film), framed, "{crop:?}");
+    }
 }
 
 /// A bitmap placed on the shown picture lands where the picture shows
@@ -155,8 +201,8 @@ fn goes_round_the_ratios_either_way_through_none() {
     let back = |ratio| step_ratio(ratio, &CROPS, true);
     assert_eq!(next(None), Some(CROPS[0]));
     assert_eq!(next(Some(CROPS[0])), Some(CROPS[1]));
-    assert_eq!(next(Some(CROPS[4])), None);
-    assert_eq!(back(None), Some(CROPS[4]));
+    assert_eq!(next(Some(CROPS[5])), None);
+    assert_eq!(back(None), Some(CROPS[5]));
     assert_eq!(back(Some(CROPS[1])), Some(CROPS[0]));
     assert_eq!(back(Some(CROPS[0])), None);
     // One not among them is taken as none.

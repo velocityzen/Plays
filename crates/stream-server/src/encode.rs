@@ -455,9 +455,9 @@ impl VideoEncoder {
             None if fitted.is_none() => self.scale(&decoded)?,
             None => self.scale_to(&decoded, width, height)?,
             Some(adjustments) => {
-                adjust::crop(&mut decoded, adjustments);
+                let cropped = adjust::crop(&mut decoded, adjustments);
                 let (width, height) = adjust::before_turning(adjustments, width, height);
-                let scaled = self.scale_to(&decoded, width, height)?;
+                let scaled = self.scale_cropped(&decoded, cropped, width, height)?;
                 adjust::finish(scaled, adjustments)
             }
         };
@@ -491,6 +491,19 @@ impl VideoEncoder {
         width: u32,
         height: u32,
     ) -> Result<frame::Video, Error> {
+        self.scale_cropped(decoded, [0; 4], width, height)
+    }
+
+    /// `decoded`, cropped by `cropped` pixels from its left, top, right and
+    /// bottom, at `width` × `height`, as `scale_to` makes it: its shot's
+    /// bars were of the frame before it was cropped.
+    fn scale_cropped(
+        &mut self,
+        decoded: &frame::Video,
+        cropped: [u32; 4],
+        width: u32,
+        height: u32,
+    ) -> Result<frame::Video, Error> {
         if !self.conversion_failed {
             let reshaping = self
                 .reshapes
@@ -505,7 +518,7 @@ impl VideoEncoder {
                 None => None,
             };
             if let Some(conversion) = conversion
-                && let Some(frame) = self.convert(decoded, conversion, width, height)
+                && let Some(frame) = self.convert(decoded, conversion, cropped, width, height)
             {
                 return Ok(frame);
             }
@@ -542,13 +555,14 @@ impl VideoEncoder {
         &mut self,
         decoded: &frame::Video,
         conversion: hdr::Conversion,
+        cropped: [u32; 4],
         width: u32,
         height: u32,
     ) -> Option<frame::Video> {
         let mut frame = reused(self.spare.take(), self.format, width, height);
         let converter = self.converter.get_or_insert_with(Box::default);
         converter.set_tone(self.tone);
-        if let Err(err) = converter.run(decoded, conversion, &mut frame) {
+        if let Err(err) = converter.run(decoded, conversion, cropped, &mut frame) {
             log::warn!("HDR video can't be converted, so it's only scaled: {err}");
             self.converter = None;
             self.conversion_failed = true;

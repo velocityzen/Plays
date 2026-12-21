@@ -126,7 +126,7 @@ pub struct Surface {
     scene_curve: Option<hdr::SceneCurve>,
     /// Dolby Vision's curve for its shot, if its RPU gives one: shared, as
     /// it's big for a surface cloned to be drawn.
-    shot_curve: Option<Arc<hdr::ShotCurve>>,
+    pub(crate) shot_curve: Option<Arc<hdr::ShotCurve>>,
     /// ProRes RAW's frame, if the buffer is its mosaic, which gpui
     /// develops as it draws it, kept to develop on the CPU for a
     /// screenshot.

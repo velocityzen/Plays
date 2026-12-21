@@ -22,6 +22,7 @@ use anyhow::{Context as _, Result};
 use gpui::{
     AppContext as _, Context, OffscreenRenderer, SharedString, TextSystem, Window, WindowTextSystem,
 };
+use hdr::ActiveArea;
 use subtitles::Showing;
 use subtitles::render::{CueLayout, Places, paint_cues, picture_painter};
 
@@ -78,6 +79,11 @@ impl Block {
             position,
             orientation: info.orientation,
             adjustments: self.adjustments,
+            bars: self
+                .playback
+                .local()
+                .frame()
+                .and_then(|frame| frame.active_area()),
             tone: self.tone_mapping(),
             subtitles: Subtitles {
                 cues,
@@ -124,6 +130,9 @@ pub struct Request {
     /// How the file says to turn the picture, and how it was adjusted.
     pub orientation: Orientation,
     pub adjustments: Adjustments,
+    /// The part of the frame its shot's picture fills, where Dolby
+    /// Vision's level 5 says it has bars: cut where they're cut.
+    pub bars: Option<ActiveArea>,
     /// How HDR is tone mapped, as the block does.
     pub tone: ToneMapping,
     pub subtitles: Subtitles,
@@ -188,7 +197,8 @@ fn drawn_and_saved(request: &Request) -> Result<PathBuf> {
         request.orientation,
         &request.adjustments,
     )
-    .context("the picture has no size")?;
+    .context("the picture has no size")?
+    .with_bars(request.bars);
     let mut canvas = canvas.framed(&framing);
     let size = (canvas.width, canvas.height);
     if let Some(subtitles) = request.subtitles.drawn(&framing, size)? {

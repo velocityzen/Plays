@@ -1,7 +1,8 @@
 use super::*;
+use hdr::ActiveArea;
 use media::Orientation;
 use media::details::VideoDetails;
-use media::framing::{ASPECT_RATIOS, CROPS};
+use media::framing::{ASPECT_RATIOS, BARS_CUT, CROPS};
 use media::tracks::{FileStream, Track};
 
 /// A video the file says to turn a quarter clockwise, sent with
@@ -31,7 +32,7 @@ fn adjusts_the_picture_there_as_it_shows_here() {
     let info = sideways(None);
     let plain = gamma(1.0, 1.0);
     assert_eq!(
-        picture_adjustments(&Adjustments::default(), &info, &plain),
+        picture_adjustments(&Adjustments::default(), &info, &plain, None),
         None,
         "as the file is, the device turns it as the file says"
     );
@@ -39,9 +40,9 @@ fn adjusts_the_picture_there_as_it_shows_here() {
     let adjusted = Adjustments {
         orientation: Orientation::new(1, true),
         aspect: Some(ASPECT_RATIOS[1]),
-        crop: Some(CROPS[0]),
+        crop: Some(CROPS[1]),
     };
-    let there = picture_adjustments(&adjusted, &info, &plain).unwrap();
+    let there = picture_adjustments(&adjusted, &info, &plain, None).unwrap();
     let shown = adjusted.orientation.after(info.orientation);
     assert_eq!(
         (there.turns, there.mirrored),
@@ -53,11 +54,45 @@ fn adjusts_the_picture_there_as_it_shows_here() {
     assert_eq!(there.gamma, 1.0);
 }
 
+/// Cutting the bars, a device is told to crop to the shape of the shot on
+/// screen, turned as the file says; without bars, it's sent as it is.
+#[test]
+fn cuts_the_bars_there_to_the_shape_of_the_shot_on_screen() {
+    let info = MediaInfo {
+        video_size: Some((1920, 1080)),
+        ..sideways(None)
+    };
+    let plain = gamma(1.0, 1.0);
+    let cut = Adjustments {
+        crop: Some(BARS_CUT),
+        ..Adjustments::default()
+    };
+    // A 2.39:1 film in a 16:9 frame, on its side: 804 across, 1920 down.
+    let film = ActiveArea::new([0, 0, 138, 138], [1920, 1080]);
+    let there = picture_adjustments(&cut, &info, &plain, film).unwrap();
+    let crop = there.crop.expect("a crop");
+    assert!((crop - 804.0 / 1920.0).abs() < 1e-4, "{crop}");
+    assert_eq!(there.turns, 1);
+    // No bars on screen, or no size known: nothing to cut.
+    assert_eq!(picture_adjustments(&cut, &info, &plain, None), None);
+    assert_eq!(
+        picture_adjustments(&cut, &sideways(None), &plain, film),
+        None
+    );
+    // Mirrored too, it's sent mirrored, uncropped.
+    let mirrored = Adjustments {
+        orientation: Orientation::UPRIGHT.flipped_horizontally(),
+        ..cut
+    };
+    let there = picture_adjustments(&mirrored, &info, &plain, None).unwrap();
+    assert_eq!((there.mirrored, there.crop), (true, None));
+}
+
 #[test]
 fn bends_the_picture_there_by_the_gamma_for_its_kind_of_video() {
     let settings = gamma(1.5, 0.8);
     let bent = |info: &MediaInfo| {
-        picture_adjustments(&Adjustments::default(), info, &settings).map(|there| there.gamma)
+        picture_adjustments(&Adjustments::default(), info, &settings, None).map(|there| there.gamma)
     };
     assert_eq!(bent(&sideways(None)), Some(1.5));
     assert_eq!(bent(&sideways(Some("bt709"))), Some(1.5));
@@ -73,12 +108,12 @@ fn bends_the_picture_there_by_the_gamma_for_its_kind_of_video() {
     assert_eq!(bent(&profile_5), Some(f64::from(0.8_f32)));
     // Turned as the file says once it is bent: the device is sent the
     // picture as it shows.
-    let there = picture_adjustments(&Adjustments::default(), &sideways(None), &settings);
+    let there = picture_adjustments(&Adjustments::default(), &sideways(None), &settings, None);
     assert_eq!(there.map(|there| there.turns), Some(1));
     // SDR at 1 isn't bent, whatever HDR's gamma.
     let sdr_only = gamma(1.0, 0.8);
     assert_eq!(
-        picture_adjustments(&Adjustments::default(), &sideways(None), &sdr_only),
+        picture_adjustments(&Adjustments::default(), &sideways(None), &sdr_only, None),
         None
     );
     // Sound has no picture to bend.
@@ -87,7 +122,7 @@ fn bends_the_picture_there_by_the_gamma_for_its_kind_of_video() {
         ..sideways(None)
     };
     assert_eq!(
-        picture_adjustments(&Adjustments::default(), &sound, &settings),
+        picture_adjustments(&Adjustments::default(), &sound, &settings, None),
         None
     );
 }

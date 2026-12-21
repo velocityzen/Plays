@@ -28,6 +28,9 @@ struct HdrSurfaceParams {
   // the screen's gamut, by the table the fragment's `gamut` texture holds; 0
   // where they aren't.
   float gamut_white;
+  // The part of its frames the shot's picture fills, as hdr's
+  // ShotFit::picture, which tone detail is held within.
+  float picture[4];
 };
 
 // sRGB's curve, extended past 1 and mirrored below 0 as extended sRGB is.
@@ -114,9 +117,15 @@ fragment float4 surface_dovi_fragment(
   return hdr_output(light, params, gamma, shot_detail_at(detail, position), gamut);
 }
 
+// The part of its frames a surface's picture fills.
+float4 surface_picture(constant HdrSurfaceParams *params) {
+  return float4(params->picture[0], params->picture[1], params->picture[2], params->picture[3]);
+}
+
 // Plays: the differences tone detail blurs (the prelude's
 // `shot_detail_difference`) of an HDR surface, at each texel of its luma,
-// into `differences`, of its size, which `shot_detail_blur` then blurs.
+// into `differences`, of its size, which `shot_detail_blur` then blurs,
+// held within its picture (`shot_detail_held`).
 kernel void surface_hdr_differences(
     texture2d<float> y_texture [[texture(0)]],
     texture2d<float> cb_cr_texture [[texture(1)]],
@@ -127,7 +136,8 @@ kernel void surface_hdr_differences(
   if (at.x >= size.x || at.y >= size.y) {
     return;
   }
-  float3 light = hdr_surface_light(y_texture, cb_cr_texture, (float2(at) + 0.5) / size, params);
+  float2 position = shot_detail_held((float2(at) + 0.5) / size, surface_picture(params), size);
+  float3 light = hdr_surface_light(y_texture, cb_cr_texture, position, params);
   float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
   differences.write(float4(shot_detail_difference(rgb, params->shot_curve)), at);
 }
@@ -144,7 +154,8 @@ kernel void surface_dovi_differences(
   if (at.x >= size.x || at.y >= size.y) {
     return;
   }
-  float3 light = dovi_surface_light(y_texture, cb_cr_texture, (float2(at) + 0.5) / size, dovi);
+  float2 position = shot_detail_held((float2(at) + 0.5) / size, surface_picture(params), size);
+  float3 light = dovi_surface_light(y_texture, cb_cr_texture, position, dovi);
   float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
   differences.write(float4(shot_detail_difference(rgb, params->shot_curve)), at);
 }

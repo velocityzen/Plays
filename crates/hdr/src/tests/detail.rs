@@ -8,7 +8,7 @@ fn close(a: f32, b: f32, within: f32) -> bool {
 /// `difference(x, y)`.
 fn readied(width: usize, height: usize, difference: impl Fn(usize, usize) -> f32 + Sync) -> Detail {
     let mut detail = Detail::default();
-    detail.ready(width, height, |y, row| {
+    detail.ready(width, height, crate::WHOLE_PICTURE, |y, row| {
         for (x, d) in row.iter_mut().enumerate() {
             *d = difference(x, y);
         }
@@ -121,7 +121,7 @@ fn rows_are_none_until_readied_after_its_forgotten_or_past_the_picture() {
     detail.forget();
     assert!(detail.rows(0).is_none(), "forgotten");
     // A picture of no pixels leaves it unready.
-    detail.ready(0, 3, |_, _| panic!("no rows to fill"));
+    detail.ready(0, 3, crate::WHOLE_PICTURE, |_, _| panic!("no rows to fill"));
     assert!(detail.rows(0).is_none());
 }
 
@@ -133,7 +133,7 @@ fn a_row_that_writes_less_has_none_of_the_row_before() {
         .expect("a thread");
     let mut detail = Detail::default();
     pool.install(|| {
-        detail.ready(8, 6, |y, row| {
+        detail.ready(8, 6, crate::WHOLE_PICTURE, |y, row| {
             if y % 2 == 0 {
                 row.fill(1.0);
             }
@@ -143,4 +143,66 @@ fn a_row_that_writes_less_has_none_of_the_row_before() {
         let row = &detail.across[y * 8..][..8];
         assert_eq!(row, [0.0; 8], "row {y}");
     }
+}
+
+/// `detail` readied for a `width` × `height` picture of these differences,
+/// the picture filling `picture`'s part of it.
+fn readied_within(
+    width: usize,
+    height: usize,
+    picture: [f32; 4],
+    difference: impl Fn(usize, usize) -> f32 + Sync,
+) -> Detail {
+    let mut detail = Detail::default();
+    detail.ready(width, height, picture, |y, row| {
+        for (x, d) in row.iter_mut().enumerate() {
+            *d = difference(x, y);
+        }
+    });
+    detail
+}
+
+#[test]
+fn bars_take_the_differences_of_the_pictures_edges_so_they_change_none_of_it() {
+    // A 20 × 12 frame, bars of 3 rows above the picture, 2 below, 4
+    // columns left and 1 right.
+    let (width, height) = (20, 12);
+    let picture = [4.0 / 20.0, 3.0 / 12.0, 19.0 / 20.0, 10.0 / 12.0];
+    let inside = |x: usize, y: usize| ((x * 7 + y * 13) % 11) as f32 / 10.0 - 0.5;
+    let in_picture = |x: usize, y: usize| (4..19).contains(&x) && (3..10).contains(&y);
+    let framed = |bars: f32| {
+        readied_within(width, height, picture, move |x, y| {
+            if in_picture(x, y) { inside(x, y) } else { bars }
+        })
+    };
+    let (bright, dark) = (framed(1.0), framed(-1.0));
+    // The picture alone, cropped out of its frame.
+    let alone = readied(15, 7, |x, y| inside(x + 4, y + 3));
+    for y in 3..10 {
+        let (bright, dark) = (bright.rows(y).expect("a row"), dark.rows(y).expect("a row"));
+        for x in 4..19 {
+            assert_eq!(bright.at(x), dark.at(x), "({x}, {y})");
+            let blur = blur_at(&alone, x - 4, y - 3);
+            assert!(close(bright.at(x)[0], blur, 1e-6), "({x}, {y})");
+        }
+    }
+    // Read as the rest of the frame, bars change the picture's edges.
+    let unheld = |bars: f32| {
+        readied(width, height, move |x, y| {
+            if in_picture(x, y) { inside(x, y) } else { bars }
+        })
+    };
+    let (bright, dark) = (unheld(1.0), unheld(-1.0));
+    assert!(blur_at(&bright, 4, 3) > blur_at(&dark, 4, 3) + 0.1);
+}
+
+#[test]
+fn a_picture_is_held_within_its_frame_one_pixel_at_least() {
+    assert_eq!(held_within(crate::WHOLE_PICTURE, 8, 6), [0, 0, 8, 6]);
+    assert_eq!(held_within([-0.5, -1.0, 2.0, 1.5], 8, 6), [0, 0, 8, 6]);
+    assert_eq!(held_within([0.25, 0.5, 0.75, 1.0], 8, 6), [2, 3, 6, 6]);
+    // A picture of none is a pixel at its left and top.
+    assert_eq!(held_within([0.5, 0.5, 0.5, 0.5], 8, 6), [4, 3, 5, 4]);
+    assert_eq!(held_within([1.0, 1.0, 1.0, 1.0], 8, 6), [7, 5, 8, 6]);
+    assert_eq!(held_within([f32::NAN; 4], 8, 6), [0, 0, 1, 1]);
 }

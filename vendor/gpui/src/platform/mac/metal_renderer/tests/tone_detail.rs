@@ -15,7 +15,7 @@ use core_video::pixel_buffer::{
     kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
 };
-use hdr::{ShotCurve, Trim, nits_to_pq, srgb_decode};
+use hdr::{ActiveArea, ShotCurve, Trim, nits_to_pq, srgb_decode};
 
 use super::super::OffscreenSurfaces;
 use super::*;
@@ -140,6 +140,31 @@ fn a_shots_tone_detail_adds_back_the_contrast_its_fitting_flattens() {
     let (none, half, all) = (contrast(0), contrast(2048), contrast(4095));
     assert!(none > 1., "the brighter stripe is the brighter: {none}");
     assert!(none < half && half < all, "{none}, {half}, {all}");
+}
+
+/// Stripes of 150 and 250 nits between bars of `bars` nits, 6 columns
+/// wide, at the left and right.
+fn pillarboxed(bars: f32) -> CVPixelBuffer {
+    columns(|x| match x {
+        6..26 if x % 2 == 0 => 150.,
+        6..26 => 250.,
+        _ => bars,
+    })
+}
+
+/// A shot's tone detail is held within the picture its level 5 gives:
+/// bars bright or black change none of it. Without a level 5, they change
+/// its edges.
+#[test]
+fn a_shots_tone_detail_is_held_within_its_picture() {
+    let pillars = ActiveArea::new([6, 6, 0, 0], [WIDTH as u32, HEIGHT as u32]);
+    let held = shot(4095).filling(pillars);
+    let (bright, dark) = (pillarboxed(1000.), pillarboxed(0.));
+    let (on_bright, on_dark) = (shown(&bright, held), shown(&dark, held));
+    assert_eq!(on_bright[6..26], on_dark[6..26]);
+    let (on_bright, on_dark) = (shown(&bright, shot(4095)), shown(&dark, shot(4095)));
+    let (a, b) = (on_bright[6], on_dark[6]);
+    assert!((a - b).abs() > 1e-2 * b, "{a} and {b}");
 }
 
 #[test]

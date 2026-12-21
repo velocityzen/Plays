@@ -1209,7 +1209,7 @@ fn both_preludes_blur_tone_detail_and_read_it_back_as_the_crate_does() {
     let (width, height) = (23, 9);
     let differences = differences(width, height);
     let mut cpu = crate::detail::Detail::default();
-    cpu.ready(width, height, |y, row| {
+    cpu.ready(width, height, crate::WHOLE_PICTURE, |y, row| {
         row.copy_from_slice(&differences[y * width..][..width]);
     });
     let (wgsl, names) = detail_gpu::wgsl_as_metal();

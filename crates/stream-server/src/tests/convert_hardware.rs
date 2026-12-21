@@ -421,6 +421,12 @@ fn a_pass_that_fails_leaves_its_frame_and_the_rest_to_the_cpu() {
 /// HDR10, 64 by 32 and 10 bits in memory, in video range, each plane's
 /// samples across its rows `code(plane, x)`.
 fn hdr10_picture(code: impl Fn(usize, usize) -> u16) -> frame::Video {
+    hdr10_frame(|plane, x, _| code(plane, x))
+}
+
+/// HDR10 as `hdr10_picture` makes it, each plane's sample at column `x`
+/// and row `y` `code(plane, x, y)`.
+fn hdr10_frame(code: impl Fn(usize, usize, usize) -> u16) -> frame::Video {
     let mut picture = frame::Video::new(Pixel::YUV420P10LE, 64, 32);
     picture.set_color_primaries(ffmpeg::color::Primaries::BT2020);
     picture.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::SMPTE2084);
@@ -430,14 +436,14 @@ fn hdr10_picture(code: impl Fn(usize, usize) -> u16) -> frame::Video {
         let width = picture.plane_width(plane) as usize;
         let rows = picture.plane_height(plane) as usize;
         let (data, stride) = ffmpeg_safe::plane_mut(&mut picture, plane).unwrap();
-        for row in data.chunks_mut(stride).take(rows) {
+        for (y, row) in data.chunks_mut(stride).take(rows).enumerate() {
             for (x, sample) in row[..width * 2]
                 .as_chunks_mut::<2>()
                 .0
                 .iter_mut()
                 .enumerate()
             {
-                *sample = code(plane, x).to_le_bytes();
+                *sample = code(plane, x, y).to_le_bytes();
             }
         }
     }
@@ -455,20 +461,55 @@ fn shot(code: u16, mastering: Option<::hdr::Gamut>) -> ::hdr::ShotCurve {
     ::hdr::ShotCurve::new([0, 1229, 3079], [2048; 3], 3079, &[trim]).mastered_in(mastering)
 }
 
-/// HDR10 of stripes two columns wide, of 150 and 250 nits, as
-/// `hdr10_picture` makes it, with the shot whose tone detail is `code`.
+/// PQ's 10-bit luma code in video range for `nits`.
+fn luma_code(nits: f32) -> u16 {
+    (64.0 + ::hdr::nits_to_pq(nits) * 876.0).round() as u16
+}
+
+/// The luma code at column `x` of stripes two columns wide, of 150 and
+/// 250 nits.
+fn stripe(x: usize) -> u16 {
+    luma_code(if (x / 2).is_multiple_of(2) {
+        150.0
+    } else {
+        250.0
+    })
+}
+
+/// HDR10 of `stripe`'s stripes, as `hdr10_picture` makes it, with the
+/// shot whose tone detail is `code`.
 fn striped_shot(code: u16) -> frame::Video {
-    let luma = |x: usize| {
-        let nits = if (x / 2).is_multiple_of(2) {
-            150.0
-        } else {
-            250.0
-        };
-        (64.0 + ::hdr::nits_to_pq(nits) * 876.0).round() as u16
-    };
-    let mut stripes = hdr10_picture(|plane, x| if plane == 0 { luma(x) } else { 512 });
+    let mut stripes = hdr10_picture(|plane, x| if plane == 0 { stripe(x) } else { 512 });
     assert!(shot(code, None).attach(&mut stripes));
     stripes
+}
+
+/// HDR10 of `stripe`'s stripes in rows 8 to 23, bars of `bars` nits above
+/// and below, with a shot that keeps all its tone detail, its picture
+/// filling `active` of the frame.
+fn barred_shot(bars: f32, active: Option<::hdr::ActiveArea>) -> frame::Video {
+    let mut barred = hdr10_frame(|plane, x, y| match plane {
+        0 if (8..24).contains(&y) => stripe(x),
+        0 => luma_code(bars),
+        _ => 512,
+    });
+    assert!(shot(4095, None).filling(active).attach(&mut barred));
+    barred
+}
+
+/// `frame`'s samples in its rows `rows`, as `samples` gives them: luma's,
+/// then chroma's in the rows that cover them.
+fn rows_of(frame: &frame::Video, rows: std::ops::Range<usize>) -> Vec<u16> {
+    let all = samples(frame);
+    let width = frame.width() as usize;
+    let luma = width * frame.height() as usize;
+    let across = width.div_ceil(2) * 2;
+    let chroma = rows.start / 2..rows.end.div_ceil(2);
+    [
+        &all[rows.start * width..rows.end * width],
+        &all[luma + chroma.start * across..luma + chroma.end * across],
+    ]
+    .concat()
 }
 
 /// HDR10 of BT.2020's green, out of BT.709's gamut, as `hdr10_picture`
@@ -501,6 +542,58 @@ fn works_out_a_shots_tone_detail_as_the_cpu_does() {
         let (_, largest) = apart(&made, &without);
         let unit = if ten_bit { 4 } else { 1 };
         assert!(largest > 3 * unit, "10-bit {ten_bit}: {largest} apart");
+    }
+}
+
+/// A shot's tone detail is held within the picture its level 5 gives, as
+/// the CPU holds it, within a code, the picture as it is or cropped. Bars
+/// bright or black change none of it. Without a level 5, the bars change
+/// its edges, codes apart.
+#[test]
+fn holds_a_shots_tone_detail_within_its_picture_as_the_cpu_does() {
+    let active = ::hdr::ActiveArea::new([0, 0, 8, 8], [64, 32]);
+    // 2 rows from the top and bottom, which leaves bars of 6.
+    let cropped = Adjustments {
+        crop: Some(64.0 / 28.0),
+        ..Adjustments::default()
+    };
+    for ten_bit in [false, true] {
+        for (adjustments, size, rows) in
+            [(None, (64, 32), 8..24), (Some(&cropped), (64, 28), 6..22)]
+        {
+            let mut encoder = encoder(size, ten_bit, None, false);
+            let bright = barred_shot(1000.0, active);
+            let cpu = encoder.on_cpu(another(&bright), adjustments, None).unwrap();
+            let made = on_gpu(&mut encoder, another(&bright), adjustments, None, false);
+            // 1,000-nit bars round the other way more often than stripes.
+            if let Err(err) = near(&made, &cpu, 0.5, 1) {
+                panic!("10-bit {ten_bit}, {size:?}: {err}");
+            }
+            let dark = barred_shot(0.0, active);
+            let cpu_dark = encoder.on_cpu(another(&dark), adjustments, None).unwrap();
+            let made_dark = on_gpu(&mut encoder, dark, adjustments, None, false);
+            let picture = |frame: &frame::Video| rows_of(frame, rows.clone());
+            assert_eq!(
+                picture(&made),
+                picture(&made_dark),
+                "10-bit {ten_bit}, {size:?}"
+            );
+            assert_eq!(
+                picture(&cpu),
+                picture(&cpu_dark),
+                "10-bit {ten_bit}, {size:?}"
+            );
+        }
+        let mut encoder = encoder((64, 32), ten_bit, None, false);
+        let bright = on_gpu(&mut encoder, barred_shot(1000.0, None), None, None, false);
+        let dark = on_gpu(&mut encoder, barred_shot(0.0, None), None, None, false);
+        let (bright, dark) = (rows_of(&bright, 8..24), rows_of(&dark, 8..24));
+        let largest = bright.iter().zip(&dark).map(|(a, b)| a.abs_diff(*b)).max();
+        let unit = if ten_bit { 4 } else { 1 };
+        assert!(
+            largest > Some(3 * unit),
+            "10-bit {ten_bit}: {largest:?} apart"
+        );
     }
 }
 

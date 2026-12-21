@@ -14,7 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
 use hdr::{
     GRADED_WHITE_NITS, GamutSqueeze, HUES, INTENSITIES, Primaries, REFERENCE_WHITE_NITS,
-    SCENE_PARAMS, SHOT_DETAIL_PARAM, SHOT_PARAMS, TONE_PARAMS,
+    SCENE_PARAMS, SHOT_DETAIL_PARAM, SHOT_PARAMS, TONE_PARAMS, WHOLE_PICTURE,
 };
 use std::sync::Arc;
 
@@ -54,6 +54,9 @@ pub(super) struct YuvParams {
     tone_curve: [[f32; 4]; TONE_PARAMS / 4],
     /// How a mosaic develops (`YuvFrame::raw`); none for other frames.
     raw: [[u32; 4]; RAW_PARAMS_SIZE / 16],
+    /// The part of its frames the shot's picture fills, which tone detail
+    /// is held within (`ShotFit::picture`).
+    picture: [f32; 4],
 }
 
 impl YuvParams {
@@ -107,6 +110,7 @@ impl YuvParams {
             raw: frame.raw().map_or([[0; 4]; RAW_PARAMS_SIZE / 16], |raw| {
                 bytemuck::cast::<[u8; RAW_PARAMS_SIZE], _>(*raw)
             }),
+            picture: shot_fit.map_or(WHOLE_PICTURE, |fit| fit.picture),
         }
     }
 

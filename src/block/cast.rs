@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Global, SharedString, Task};
+use hdr::ActiveArea;
 use serde_json::json;
 use stream_server::{Pick, SubtitleSource, TextDrawing};
 use subtitles::typeset::Typesetter;
@@ -27,7 +28,7 @@ use crate::settings::{Deblocking, Settings};
 use media::Source;
 use media::decoder::MediaInfo;
 use media::details::VideoDetails;
-use media::framing::Adjustments;
+use media::framing::{Adjustments, BARS_CUT, Framing};
 use media::tracks::TrackKind;
 
 /// How often a casting block looks at what its device last said, which
@@ -233,8 +234,9 @@ impl Block {
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed().ratio(),
-            adjustments: info
-                .and_then(|info| picture_adjustments(&self.adjustments, info, settings)),
+            adjustments: info.and_then(|info| {
+                picture_adjustments(&self.adjustments, info, settings, self.bars())
+            }),
             picture: self.adjustments,
             tone: self.tone_mapping(),
             filters: self.filters(),
@@ -351,7 +353,13 @@ impl Block {
         };
         let info = self.playback.local().info();
         let adjusts = info.as_ref().is_some_and(|info| {
-            picture_adjustments(&self.adjustments, info, cx.global::<Settings>()).is_some()
+            picture_adjustments(
+                &self.adjustments,
+                info,
+                cx.global::<Settings>(),
+                self.bars(),
+            )
+            .is_some()
         });
         let bitmap_subtitles = !drawn
             && info.as_ref().is_some_and(|info| {
@@ -459,14 +467,28 @@ pub(in crate::block) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<Su
     })
 }
 
+impl Block {
+    /// The part of the frame the shot on screen fills, where Dolby
+    /// Vision's level 5 says it has bars.
+    fn bars(&self) -> Option<ActiveArea> {
+        self.playback
+            .local()
+            .frame()
+            .and_then(|frame| frame.active_area())
+    }
+}
+
 /// What the viewer does to the picture, for a device re-encoding it to do
 /// too: turned and mirrored after the file's own orientation, at its
 /// aspect ratio and crop, and bent by the gamma for its kind of video.
-/// `None` while it shows as it is, or without a picture.
+/// Cutting the bars (`BARS_CUT`), it's cropped to the shape of the shot's
+/// picture on screen, which fills `bars` of the frame, and not at all
+/// without. `None` while it shows as it is, or without a picture.
 fn picture_adjustments(
     adjustments: &Adjustments,
     info: &MediaInfo,
     settings: &Settings,
+    bars: Option<ActiveArea>,
 ) -> Option<stream_server::Adjustments> {
     if !info.has_video {
         return None;
@@ -474,7 +496,21 @@ fn picture_adjustments(
     // The gamma for the video as it shows here.
     let hdr = info.video_details.as_ref().is_some_and(VideoDetails::hdr);
     let gamma = settings.gamma()[usize::from(hdr)];
-    if *adjustments == Adjustments::default() && gamma == 1.0 {
+    let crop = match adjustments.crop {
+        Some(BARS_CUT) => info
+            .video_size
+            .and_then(|size| Framing::new(size, info.orientation, adjustments))
+            .and_then(|whole| {
+                let cut = whole.with_bars(bars);
+                (cut != whole).then(|| f64::from(cut.size.0 / cut.size.1))
+            }),
+        crop => crop.map(|ratio| f64::from(ratio.value)),
+    };
+    let uncropped = Adjustments {
+        crop: None,
+        ..*adjustments
+    };
+    if uncropped == Adjustments::default() && crop.is_none() && gamma == 1.0 {
         return None;
     }
     let orientation = adjustments.orientation.after(info.orientation);
@@ -482,7 +518,7 @@ fn picture_adjustments(
         turns: orientation.clockwise_turns(),
         mirrored: orientation.is_mirrored(),
         aspect: adjustments.aspect.map(|ratio| f64::from(ratio.value)),
-        crop: adjustments.crop.map(|ratio| f64::from(ratio.value)),
+        crop,
         gamma: f64::from(gamma),
     })
 }

@@ -669,3 +669,22 @@ fn folders_already_gone_are_no_error_and_those_that_cant_go_are_said() {
     assert!(file.exists());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A sender cutting the bars has them cut here, per shot, as its own
+/// frames say; a shape Plays has no crop for is none.
+#[test]
+fn a_crop_of_0_cuts_the_bars_and_an_unknown_one_none() {
+    let cropped = |crop| {
+        let changes = peers::Changes {
+            crop,
+            ..peers::Changes::default()
+        };
+        played_as(&changes, Tone::Auto, Deblocking::Off)
+            .picture
+            .crop
+    };
+    assert_eq!(cropped(Some(0.0)), Some(media::framing::BARS_CUT));
+    assert_eq!(cropped(Some(1.0)), Some(CROPS[1]));
+    assert_eq!(cropped(Some(1.25)), None);
+    assert_eq!(cropped(None), None);
+}

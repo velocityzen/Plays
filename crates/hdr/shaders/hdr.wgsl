@@ -276,6 +276,17 @@ fn shot_detail_at(blurred: texture_2d<f32>, linear: sampler, position: vec2<f32>
     return shot_detail(textureSampleLevel(blurred, linear, position, 0.0).r, around);
 }
 
+// `position`, a point of a video as parts of its size, held at the middle
+// of the nearest texel of `picture`, the part of its frames the picture
+// fills (as ShotFit::picture), for a video `size` texels big: where the
+// differences tone detail blurs are read, so bars take those of the
+// picture's edge and the blur holds there, as the hdr crate's Detail.
+fn shot_detail_held(position: vec2<f32>, picture: vec4<f32>, size: vec2<f32>) -> vec2<f32> {
+    let first = min(floor(picture.xy * size + 0.5), size - 1.0);
+    let last = max(floor(picture.zw * size + 0.5) - 1.0, first);
+    return clamp(position, (first + 0.5) / size, (last + 0.5) / size);
+}
+
 // Tone detail's blur at the texel `at` of `differences`, a pass a way:
 // across its row by DETAIL_ACROSS, or down its column by DETAIL_DOWN where
 // `down`, its edges held.

@@ -888,7 +888,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         own_curves: true,
         ..peers::Changes::default()
     };
-    theirs.crop = Some(f64::from(CROPS[0].value));
+    theirs.crop = Some(f64::from(CROPS[1].value));
     ask(&mut cx, &sender, move |s| s.set_changes(&theirs)).unwrap();
     ask(&mut cx, &sender, |s| {
         s.set_tracks(Pick::Default, Pick::Default)
@@ -896,7 +896,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
     .unwrap();
     ask(&mut cx, &sender, |s| s.set_subtitles(None)).unwrap();
     block.read_with(&cx, |block, _| {
-        assert_eq!(block.adjustments().crop, Some(CROPS[0]));
+        assert_eq!(block.adjustments().crop, Some(CROPS[1]));
         assert_eq!(block.tone(), media::picture::Tone::Auto);
         assert_eq!(block.deblocking(), Deblocking::Strong, "left as it was");
         let info = block.player().info().unwrap();

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ::hdr::{
     GRADED_WHITE_NITS, GamutSqueeze, Primaries, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS,
     SHOT_DETAIL_PARAM, SHOT_PARAMS, SceneCurve, ShaderParams, ShotCurve, TONE_PARAMS, TV_GAMMA,
-    ToneMapping, Transfer, bt2020_to_bt709, peak_nits,
+    ToneMapping, Transfer, WHOLE_PICTURE, bt2020_to_bt709, peak_nits,
 };
 use ffmpeg::util::{chroma, color};
 use ffmpeg::{ffi, frame};
@@ -225,6 +225,7 @@ pub(crate) struct Convert {
     out_matrix: [[f32; 4]; 3],
     out_levels: [f32; 4],
     out_most: [f32; 4],
+    source: [f32; 4],
 }
 
 impl Convert {
@@ -303,6 +304,12 @@ impl Convert {
                 ((1u32 << out_bits) - 1) as f32,
                 peak.map_or(0.0, |nits| nits / REFERENCE_WHITE_NITS),
                 1.0 / TV_GAMMA,
+                0.0,
+            ],
+            source: [
+                source.size.0 as f32 / source.plane.0 as f32,
+                source.size.1 as f32 / source.plane.1 as f32,
+                0.0,
                 0.0,
             ],
         }
@@ -466,6 +473,9 @@ pub(crate) struct Tone {
     /// SDR white in nits where the shot's colors are squeezed into BT.709's
     /// gamut, by the table of `Tone::squeeze`; 0 where they aren't.
     gamut_white: f32,
+    /// The part of its frames the shot's picture fills, which tone detail
+    /// is held within (`ShotFit::picture`).
+    picture: [f32; 4],
 }
 
 const _: () = assert!(SCENE_PARAMS == 20 && SHOT_PARAMS == 32 && TONE_PARAMS == 32);
@@ -495,6 +505,7 @@ impl Tone {
             shot: fit.map_or([0.0; SHOT_PARAMS], |fit| fit.params()),
             curve: tone.curve.params(1.0, peak),
             gamut_white,
+            picture: fit.map_or(WHOLE_PICTURE, |fit| fit.picture),
         }
     }
 

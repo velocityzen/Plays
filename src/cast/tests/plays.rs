@@ -462,7 +462,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
         picture: Adjustments {
             orientation: Orientation::new(1, true),
             aspect: None,
-            crop: Some(CROPS[4]),
+            crop: Some(CROPS[5]),
         },
         ..Changes::default()
     };
@@ -491,7 +491,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
                 },
             ] if changes.audio_delay == 0.25
                 && changes.turns == 1
-                && changes.crop == Some(f64::from(CROPS[4].value))
+                && changes.crop == Some(f64::from(CROPS[5].value))
         ),
         "{told:?}"
     );

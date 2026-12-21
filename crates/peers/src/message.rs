@@ -99,7 +99,9 @@ pub struct Changes {
     /// The width over height to show the picture at, as decoded, instead
     /// of its own.
     pub aspect: Option<f64>,
-    /// The shape to crop the turned picture to, centered.
+    /// The shape to crop the turned picture to, centered; 0 to cut the
+    /// bars around each shot's picture, as Dolby Vision's level 5 gives
+    /// them.
     pub crop: Option<f64>,
     /// Whether HDR is fitted to the screen by the video's own curves where
     /// it has them.
@@ -303,7 +305,9 @@ fn checked_changes(changes: Changes) -> Result<Changes, String> {
     if changes.turns > 3 {
         return Err(format!("{} quarter turns", changes.turns));
     }
-    for shape in [changes.aspect, changes.crop].into_iter().flatten() {
+    // A crop of 0 cuts the bars.
+    let crop = changes.crop.filter(|&crop| crop != 0.0);
+    for shape in [changes.aspect, crop].into_iter().flatten() {
         if !(shape.is_finite() && (1.0 / MOST_SHAPE..=MOST_SHAPE).contains(&shape)) {
             return Err(format!("a picture's shape of {shape}"));
         }

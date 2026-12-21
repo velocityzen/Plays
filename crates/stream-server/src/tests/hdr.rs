@@ -102,7 +102,7 @@ fn fitted(from: &frame::Video, format: Pixel) -> frame::Video {
     let transfer = transfer(from).expect("HDR");
     let mut to = frame::Video::new(format, 32, 16);
     Converter::default()
-        .run(from, Conversion::ToSdr(transfer), &mut to)
+        .run(from, Conversion::ToSdr(transfer), [0; 4], &mut to)
         .unwrap();
     to
 }
@@ -211,7 +211,7 @@ fn fits_a_scene_by_its_hdr10_plus_curve_where_asked() {
             curve: ::hdr::ToneCurve::default(),
         });
         converter
-            .run(&frame, Conversion::ToSdr(Transfer::Pq), &mut to)
+            .run(&frame, Conversion::ToSdr(Transfer::Pq), [0; 4], &mut to)
             .unwrap();
         shown(luma(&to))
     };
@@ -244,7 +244,7 @@ fn fits_dolby_vision_by_its_shots_curve_and_trims_where_asked() {
             own: asked,
             curve: ::hdr::ToneCurve::default(),
         });
-        converter.run(from, conversion, &mut to).unwrap();
+        converter.run(from, conversion, [0; 4], &mut to).unwrap();
         shown(luma(&to))
     };
 
@@ -369,6 +369,7 @@ fn reshapes_ipt_into_hdr10_as_it_was_mastered_or_fits_it_to_sdr() {
                     reshaping: &reshaping,
                     hdr10,
                 },
+                [0; 4],
                 &mut to,
             )
             .unwrap();
