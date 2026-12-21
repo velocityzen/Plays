@@ -4,6 +4,7 @@
 //! its texture turned and cropped), so a change shows at once, paused or
 //! not, and costs nothing per frame.
 
+use ::hdr::ActiveArea;
 use gpui::{Bounds, ContentTransform, Pixels, px, size};
 use subtitles::YCbCr;
 
@@ -35,8 +36,13 @@ pub const ASPECT_RATIOS: [Ratio; 6] = [
     ratio("2.35:1", 2.35),
 ];
 
+/// The crop to the part of the frame the shot's picture fills, as Dolby
+/// Vision's level 5 gives it, its bars cut: no shape of its own.
+pub const BARS_CUT: Ratio = ratio("Bars cut", 0.0);
+
 /// The shapes a picture can be cropped to.
-pub const CROPS: [Ratio; 5] = [
+pub const CROPS: [Ratio; 6] = [
+    BARS_CUT,
     ratio("1:1", 1.0),
     ratio("4:3", 4.0 / 3.0),
     ratio("16:9", 16.0 / 9.0),
@@ -69,7 +75,8 @@ pub struct Adjustments {
     /// The width over height to show the picture at, as decoded (before
     /// it's turned), instead of its own.
     pub aspect: Option<Ratio>,
-    /// The shape to crop the picture to as it shows (turned), centered.
+    /// The shape to crop the picture to as it shows (turned), centered;
+    /// or, `BARS_CUT`, the shot's picture without its bars.
     pub crop: Option<Ratio>,
 }
 
@@ -86,6 +93,8 @@ pub struct Framing {
     video: (f32, f32),
     /// How its pictures are encoded as Y'CbCr, if they are.
     ycbcr: Option<YCbCr>,
+    /// Whether it cuts the bars of the shot's picture (`BARS_CUT`).
+    cuts_bars: bool,
 }
 
 impl Framing {
@@ -107,6 +116,8 @@ impl Framing {
             (width, height)
         };
         let kept = match adjustments.crop {
+            // As it is, till `with_bars` gives the shot's bars.
+            Some(BARS_CUT) => (1.0, 1.0),
             Some(crop) if width / height > crop.value => (height * crop.value / width, 1.0),
             Some(crop) => (1.0, width / crop.value / height),
             None => (1.0, 1.0),
@@ -117,7 +128,30 @@ impl Framing {
             kept,
             video: (video.0 as f32, video.1 as f32),
             ycbcr: None,
+            cuts_bars: adjustments.crop == Some(BARS_CUT),
         })
+    }
+
+    /// The same, where it cuts the bars of the shot's picture
+    /// (`BARS_CUT`), keeping the part of the frame `active` says the
+    /// picture fills, centered. As it is otherwise, or without bars.
+    #[must_use]
+    pub fn with_bars(self, active: Option<ActiveArea>) -> Self {
+        let Some(active) = active.filter(|_| self.cuts_bars) else {
+            return self;
+        };
+        let [left, top, right, bottom] = active.edges();
+        let (across, down) = (right - left, bottom - top);
+        let kept = if self.orientation.sideways() {
+            (down, across)
+        } else {
+            (across, down)
+        };
+        Self {
+            size: (self.size.0 * kept.0, self.size.1 * kept.1),
+            kept,
+            ..self
+        }
     }
 
     /// The same, its pictures encoded as `ycbcr` says.

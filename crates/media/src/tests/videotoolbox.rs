@@ -45,6 +45,48 @@ fn a_surface_carries_its_videos_peak_and_gives_it_back_read() {
     assert!((peak - 1000.6).abs() < 0.1, "{peak}");
 }
 
+/// A Dolby Vision surface gives the part of its frame its shot's picture
+/// fills, as level 5 says, scaled or not; one without bars, none.
+#[test]
+fn a_surface_gives_the_part_of_its_frame_its_shots_picture_fills() {
+    use ::hdr::ActiveArea;
+    use ::hdr::testing::{Block, attach_rpu_blocks, profile5};
+    use ffmpeg_safe::sys;
+
+    let barred = |[left, right, top, bottom]: [u16; 4]| {
+        let mut frame = pq_frame();
+        let (header, mapping, color) = profile5();
+        let level1 = Block::L1(sys::DmLevel1 {
+            min_pq: 12,
+            max_pq: 3026,
+            avg_pq: 1716,
+        });
+        let level5 = Block::L5(sys::DmLevel5 {
+            left_offset: left,
+            right_offset: right,
+            top_offset: top,
+            bottom_offset: bottom,
+        });
+        attach_rpu_blocks(&mut frame, &header, &mapping, &color, &[level1, level5]);
+        frame
+    };
+    let mut converter = Converter::new().unwrap();
+    let boxed = barred([2, 2, 3, 3]);
+    let area = ActiveArea::new([2, 2, 3, 3], [16, 16]);
+    assert!(area.is_some());
+    for size in [16, 8] {
+        let surface = converter.upload(&boxed, size, size).unwrap();
+        assert_eq!(surface.active_area(), area, "at {size}");
+        assert_eq!(crate::Picture::Frame(surface).active_area(), area);
+    }
+    let whole = converter.upload(&barred([0; 4]), 16, 16).unwrap();
+    assert_eq!(whole.active_area(), None);
+    assert_eq!(
+        converter.upload(&pq_frame(), 16, 16).unwrap().active_area(),
+        None
+    );
+}
+
 #[link(name = "IOSurface", kind = "framework")]
 unsafe extern "C" {
     fn IOSurfaceGetID(surface: *const c_void) -> u32;

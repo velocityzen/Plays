@@ -136,7 +136,9 @@ in code. If a sample is missing, the tests skip it.
     its place and in its own font. This happens where the video is
     re-encoded, for ASS and SSA, for a DLNA TV, or always
   - Turned and cropped video, and gamma. A gamma alone leaves Dolby
-    Vision that the device shows as it is, without the gamma
+    Vision that the device shows as it is, without the gamma. Bars cut
+    goes as the shape of the shot on screen when the cast starts or
+    changes
   - Video fitted to the screen of a device that stretches it, with black
     around it (AirPlay TVs of other makes)
   - Lighter versions in the master playlist: 2160p (HEVC only), 1440p,

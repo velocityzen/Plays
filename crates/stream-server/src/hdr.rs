@@ -132,11 +132,13 @@ impl Converter {
 
     /// `from` converted as `conversion` says into `to`, at its size and in
     /// its format, which it's tagged in: BT.709 for SDR, BT.2020 and PQ for
-    /// HDR10.
+    /// HDR10. `from` was cropped by `cropped` pixels from its left, top,
+    /// right and bottom, after its shot's bars were set.
     pub fn run(
         &mut self,
         from: &frame::Video,
         conversion: Conversion,
+        cropped: [u32; 4],
         to: &mut frame::Video,
     ) -> Result<(), Error> {
         let (width, height) = (to.width(), to.height());
@@ -153,7 +155,7 @@ impl Converter {
             Conversion::ToSdr(_) | Conversion::Reshaped { hdr10: false, .. }
         );
         let (scene, shot) = if fitted && self.tone.own {
-            (SceneCurve::of(from), ShotCurve::of(from))
+            (SceneCurve::of(from), ShotCurve::of_cropped(from, cropped))
         } else {
             (None, None)
         };

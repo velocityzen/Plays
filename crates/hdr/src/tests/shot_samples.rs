@@ -112,12 +112,16 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
         ),
         (
             "DV FEL All Layers Test (Woman at 80s).mkv",
-            Some(ShotCurve::new(
-                [2, 1170, 3061],
-                neutral,
-                3696,
-                &[detailed(trim(2081, [2097, 2048, 2072, 1835, 2370]), 512)],
-            )),
+            Some(
+                ShotCurve::new(
+                    [2, 1170, 3061],
+                    neutral,
+                    3696,
+                    &[detailed(trim(2081, [2097, 2048, 2072, 1835, 2370]), 512)],
+                )
+                // A 2.39:1 picture in a 4K frame.
+                .filling(ActiveArea::new([0, 0, 275, 276], [3840, 2160])),
+            ),
         ),
         (
             "DV FEL Test DT DL P7 CMV4.0 4000nits v3.mp4",

@@ -18,7 +18,7 @@ use crate::shot::ShotTable;
 use crate::tables::{nearest, unit};
 use crate::{
     REFERENCE_WHITE_NITS, Reshaping, SceneCurve, ShotCurve, TV_GAMMA, Tables, ToneCurve, Transfer,
-    bt2020_to_bt709, srgb_encode,
+    WHOLE_PICTURE, bt2020_to_bt709, srgb_encode,
 };
 
 /// Steps in the encoding tables, enough that dark tones don't band.
@@ -407,8 +407,14 @@ fn ready(
     height: usize,
     differences: impl Fn(&mut [f32], &ShotTable, usize) + Sync,
 ) {
+    let picture = shot
+        .curve
+        .and_then(|curve| curve.active)
+        .map_or(WHOLE_PICTURE, |active| active.edges());
     match shot.table.as_ref().filter(|table| table.detail() > 0.0) {
-        Some(table) => detail.ready(width, height, |y, out| differences(out, table, y)),
+        Some(table) => detail.ready(width, height, picture, |y, out| {
+            differences(out, table, y);
+        }),
         None => detail.forget(),
     }
 }

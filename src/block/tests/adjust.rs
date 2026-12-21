@@ -69,7 +69,7 @@ fn the_shape_reels_list_none_then_each_shape() {
     );
     assert_eq!((reel.at, reel.roll, reel.ends), (4, Roll::Forward, false));
     let reel = ratio_reel(Shape::Crop, None, Roll::Back);
-    assert_eq!(labels(&reel)[..2], ["No crop", "Crop 1:1"]);
+    assert_eq!(labels(&reel)[..3], ["No crop", "Crop Bars cut", "Crop 1:1"]);
     assert_eq!(reel.rows.len(), CROPS.len() + 1);
     assert_eq!((reel.at, reel.roll), (0, Roll::Back));
 }

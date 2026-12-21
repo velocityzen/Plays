@@ -304,6 +304,34 @@ fn a_shots_tone_detail_adds_back_the_contrast_its_fitting_flattens() {
     assert!(none < half && half < all, "{none}, {half}, {all}");
 }
 
+/// A shot's tone detail is held within the picture its level 5 gives:
+/// bars bright or black change none of it. Without a level 5, they change
+/// its edges.
+#[test]
+fn a_shots_tone_detail_is_held_within_its_picture() {
+    let Some(mut offscreen) = offscreen() else {
+        return;
+    };
+    // Stripes between bars 6 columns wide at the left and right.
+    let pillarboxed = |bars: f32| {
+        columns(|x| match x {
+            6..26 if x % 2 == 0 => 150.,
+            6..26 => 250.,
+            _ => bars,
+        })
+    };
+    let size = [DETAILED.width.0 as u32, DETAILED.height.0 as u32];
+    let held = shot(4095).filling(hdr::ActiveArea::new([6, 6, 0, 0], size));
+    let (bright, dark) = (pillarboxed(1000.), pillarboxed(0.));
+    let on_bright = drawn_by(&mut offscreen, &bright, held);
+    let on_dark = drawn_by(&mut offscreen, &dark, held);
+    assert_eq!(on_bright[6..26], on_dark[6..26]);
+    let on_bright = drawn_by(&mut offscreen, &bright, shot(4095));
+    let on_dark = drawn_by(&mut offscreen, &dark, shot(4095));
+    let (a, b) = (on_bright[6], on_dark[6]);
+    assert!((a - b).abs() > 1e-2 * b, "{a} and {b}");
+}
+
 /// A flat frame is drawn as without tone detail: there's no contrast to
 /// add back.
 #[test]

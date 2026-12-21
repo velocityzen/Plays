@@ -110,7 +110,7 @@ fn frames_are_cropped_and_shaped_as_the_block_shows_them() {
         };
         at += 1;
     });
-    let square = framing((1920, 1080), None, Some(CROPS[0]));
+    let square = framing((1920, 1080), None, Some(CROPS[1]));
     let four_three = framing((1920, 1080), Some(ASPECT_4_3), None);
     let mut fitting = Fitting::default();
     let fitted = |fitting: &mut Fitting, framing: &Framing| {
@@ -168,7 +168,7 @@ fn frames_converted_smaller_stay_as_big_as_they_are_until_the_window_opens() {
     let half = (960, 540);
     assert_eq!(fitting.size(half, &framing((1920, 1080), None, None)), half);
     // Cropped to 2.39:1, as tall as what's kept.
-    let wide = framing((1920, 1080), None, Some(CROPS[4]));
+    let wide = framing((1920, 1080), None, Some(CROPS[5]));
     assert_eq!(fitting.size(half, &wide), (960, 402));
     assert_eq!(fitting.size((0, 540), &wide), (0, 540), "nothing to show");
 }
@@ -397,7 +397,7 @@ fn frames_turned_as_theyre_made_are_cropped_as_they_show() {
     let turned = Orientation::new(1, false);
     let adjustments = Adjustments {
         orientation: turned,
-        crop: Some(CROPS[0]),
+        crop: Some(CROPS[1]),
         ..Adjustments::default()
     };
     let framing = Framing::new((1920, 1080), Orientation::UPRIGHT, &adjustments).unwrap();

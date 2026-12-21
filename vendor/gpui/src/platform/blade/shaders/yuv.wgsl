@@ -52,6 +52,9 @@ struct YuvParams {
     raw_clips: vec4<f32>,
     raw_window: vec4<u32>,
     raw_mosaic: vec4<u32>,
+    // The part of its frames the shot's picture fills, as hdr's
+    // ShotFit::picture, which tone detail is held within.
+    picture: vec4<f32>,
 }
 
 var<uniform> yuv_params: YuvParams;
@@ -206,11 +209,13 @@ fn yuv_hdr_encoded(light: vec3<f32>, detail: vec2<f32>) -> vec3<f32> {
 // Plays: the differences tone detail blurs (the prelude's
 // `shot_detail_difference`) at each of an HDR frame's luma samples, drawn
 // at its size, which `fs_yuv_detail_across` and `fs_yuv_detail_down` then
-// blur. `vs_raw_develop` covers the target.
+// blur, held within its picture (`shot_detail_held`). `vs_raw_develop`
+// covers the target.
 @fragment
 fn fs_yuv_differences(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(t_yuv_y, 0));
-    let light = yuv_hdr_light(yuv_signal(position.xy / size));
+    let held = shot_detail_held(position.xy / size, yuv_params.picture, size);
+    let light = yuv_hdr_light(yuv_signal(held));
     let rgb = (yuv_params.to_srgb_primaries * vec4<f32>(light, 0.0)).rgb;
     return vec4<f32>(shot_detail_difference(rgb, yuv_params.shot_curve), 0.0, 0.0, 0.0);
 }

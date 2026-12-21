@@ -28,7 +28,7 @@ use core_video::{
 };
 use hdr::{
     GRADED_WHITE_NITS, GamutSqueeze, Primaries, REFERENCE_WHITE_NITS, SCENE_PARAMS,
-    SHOT_DETAIL_PARAM, SHOT_PARAMS, TONE_PARAMS,
+    SHOT_DETAIL_PARAM, SHOT_PARAMS, TONE_PARAMS, WHOLE_PICTURE,
 };
 use objc::{msg_send, sel, sel_impl};
 
@@ -224,6 +224,9 @@ pub(super) struct HdrSurfaceParams {
     /// into the screen's gamut, by the texture of `gamut_squeeze`'s table;
     /// 0 where they aren't.
     gamut_white: f32,
+    /// The part of its frames the shot's picture fills, which tone detail
+    /// is held within (`ShotFit::picture`).
+    picture: [f32; 4],
 }
 
 impl HdrSurfaceParams {
@@ -296,6 +299,7 @@ impl HdrSurfaceParams {
             shot_curve,
             tone_curve,
             gamut_white,
+            picture: shot_fit.map_or(WHOLE_PICTURE, |fit| fit.picture),
         }
     }
 }

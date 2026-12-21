@@ -59,6 +59,9 @@ struct Convert {
   // The frame's most code; the video's peak relative to SDR white, 0 where
   // it isn't known; 1 over the TV's gamma (BT.1886).
   float4 out_most;
+  // The source's picture, from its luma plane's top left, as parts of the
+  // plane's width and height.
+  float4 source;
 };
 
 // How HDR's fitted to SDR, as the prelude's `tone_mapped` takes it under a
@@ -71,6 +74,9 @@ struct Tone {
   // SDR white in nits where the shot's colors are squeezed into BT.709's
   // gamut, by the table in the `gamut` texture; 0 where they aren't.
   float gamut_white;
+  // The part of its frames the shot's picture fills, as hdr's
+  // ShotFit::picture, which tone detail is held within.
+  float picture[4];
 };
 
 float3 by_rows(constant float4 *rows, float3 v) {
@@ -176,7 +182,7 @@ float3 converted_at(float2 at,
 // Tone detail's differences (the prelude's `shot_detail_difference`) at
 // each of the picture's pixels in the frame, into `differences`, of its
 // size, which the prelude's `shot_detail_blur` then blurs, across then
-// down.
+// down; read within the shot's picture (the prelude's `shot_detail_held`).
 kernel void differences(texture2d<float, access::sample> luma [[texture(0)]],
                         texture2d<float, access::sample> chroma [[texture(1)]],
                         texture2d<float, access::sample> chroma2 [[texture(2)]],
@@ -189,7 +195,10 @@ kernel void differences(texture2d<float, access::sample> luma [[texture(0)]],
     return;
   }
   float2 at = float2(c.picture.xy + p) + 0.5;
-  float3 light = source_light(source_at(at, c), luma, chroma, chroma2, c, dovi);
+  float4 picture = float4(tone.picture[0], tone.picture[1], tone.picture[2], tone.picture[3]);
+  float2 plane = float2(luma.get_width(), luma.get_height());
+  float2 s = shot_detail_held(source_at(at, c), picture * c.source.xyxy, plane);
+  float3 light = source_light(s, luma, chroma, chroma2, c, dovi);
   float3 rgb = by_rows(c.primaries, light);
   differences.write(float4(shot_detail_difference(rgb, tone.shot_curve)), p);
 }

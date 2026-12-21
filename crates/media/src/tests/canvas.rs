@@ -31,7 +31,7 @@ fn frames_the_picture_as_it_shows() {
         (4, 2),
         Orientation::UPRIGHT,
         &Adjustments {
-            crop: Some(crate::framing::CROPS[0]),
+            crop: Some(crate::framing::CROPS[1]),
             ..Adjustments::default()
         },
     )

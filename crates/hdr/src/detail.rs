@@ -3,7 +3,9 @@
 //! pixel's brightest channel down, in PQ, blurred over the whole picture
 //! before its rows are fitted, a row at a time on the CPU's cores. A row
 //! then reads the blur at each pixel and at the pixels around it, for the
-//! edge mask.
+//! edge mask. Bars around the picture (level 5's) take the differences of
+//! the picture's pixels nearest them, so the blur holds at the picture's
+//! edges as at the frame's.
 
 use rayon::prelude::*;
 
@@ -26,11 +28,14 @@ impl Detail {
     /// Ready for a `width` × `height` picture: each row's differences, as
     /// `differences` writes them for the row `y`, blurred across its row,
     /// then down its column, the picture's edges held, as the shaders'
-    /// `shot_detail_blur` blurs them.
+    /// `shot_detail_blur` blurs them. Outside `picture`, as `ShotFit`'s, a
+    /// pixel takes the differences of the one nearest it inside, as the
+    /// shaders' `shot_detail_held` holds them.
     pub(crate) fn ready(
         &mut self,
         width: usize,
         height: usize,
+        picture: [f32; 4],
         differences: impl Fn(usize, &mut [f32]) + Sync,
     ) {
         self.ready = false;
@@ -41,12 +46,16 @@ impl Detail {
         self.height = height;
         self.across.resize(len, 0.0);
         self.blurred.resize(len, 0.0);
+        let [left, top, right, bottom] = held_within(picture, width, height);
         self.across.par_chunks_mut(width).enumerate().for_each_init(
             || vec![0.0; width],
             |row, (y, across)| {
                 // Kept from the row before: a short row writes less.
                 row.fill(0.0);
-                differences(y, row);
+                differences(y.clamp(top, bottom - 1), row);
+                let (first, last) = (row[left], row[right - 1]);
+                row[..left].fill(first);
+                row[right..].fill(last);
                 blurred_across(row, across);
             },
         );
@@ -99,6 +108,21 @@ impl DetailRows<'_> {
         let around = [self.here[left], self.here[right], self.up[x], self.down[x]];
         [self.here[x], kept(around)]
     }
+}
+
+/// The pixels of a `width` × `height` picture, neither 0, that `picture`
+/// (as `ShotFit::picture`) covers: its first column and row, then the
+/// column and row past its last; the pixel edges nearest its, a pixel
+/// at least.
+pub(crate) fn held_within(picture: [f32; 4], width: usize, height: usize) -> [usize; 4] {
+    let span = |from: f32, to: f32, side: usize| {
+        let edge = |part: f32| ((part * side as f32).round().max(0.0) as usize).min(side);
+        let first = edge(from).min(side - 1);
+        (first, edge(to).max(first + 1))
+    };
+    let [left, top, right, bottom] = picture;
+    let ((left, right), (top, bottom)) = (span(left, right, width), span(top, bottom, height));
+    [left, top, right, bottom]
 }
 
 /// The share of tone detail a pixel keeps by the edge mask, from the blur

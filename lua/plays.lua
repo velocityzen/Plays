@@ -7197,7 +7197,7 @@ end
 ---@class plays.block.video.set_aspect_ratio.Args: plays.Block.video.set_aspect_ratio.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_crop.Args
----@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
+---@field crop? "Bars cut"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.block.video.set_crop.Args: plays.Block.video.set_crop.Args, plays.OnBlock
 
@@ -7227,7 +7227,7 @@ end
 ---@class plays.window.video.set_aspect_ratio.Args: plays.Window.video.set_aspect_ratio.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_crop.Args
----@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
+---@field crop? "Bars cut"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.window.video.set_crop.Args: plays.Window.video.set_crop.Args, plays.OnWindow
 
@@ -7253,7 +7253,7 @@ end
 ---@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio. With none, the picture has the aspect ratio of the file.
 
 ---@class plays.app.video.set_crop.Args
----@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
+---@field crop? "Bars cut"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.app.video.set_tone_mapping.Args
 ---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.

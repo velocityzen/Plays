@@ -22,7 +22,7 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         picture: Adjustments {
             orientation: Orientation::new(1, true),
             aspect: Some(ASPECT_RATIOS[3]),
-            crop: Some(CROPS[1]),
+            crop: Some(CROPS[2]),
         },
         audio_delay: 0.2504,
         subtitle_delay: -1.0,

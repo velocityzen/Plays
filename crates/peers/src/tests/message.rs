@@ -272,6 +272,8 @@ fn numbers_out_of_their_range_are_refused() {
     assert!(load(|load| load.changes.turns = 4).is_err());
     assert!(load(|load| load.changes.aspect = Some(0.0)).is_err());
     assert!(load(|load| load.changes.crop = Some(f64::NAN)).is_err());
+    assert!(load(|load| load.changes.crop = Some(-0.5)).is_err());
+    assert!(load(|load| load.changes.crop = Some(0.01)).is_err());
     assert!(load(|load| load.changes.tone_curve = "../../x".into()).is_err());
     assert!(load(|load| load.changes.deblock = "a".repeat(33)).is_err());
     assert!(Command::Seek { time: -0.1 }.checked().is_err());
@@ -298,6 +300,9 @@ fn numbers_out_of_their_range_are_refused() {
         })
         .is_ok()
     );
+    // A crop of 0 cuts the bars, but an aspect ratio of 0 is none.
+    assert!(load(|load| load.changes.crop = Some(0.0)).is_ok());
+    assert!(load(|load| load.changes.aspect = Some(0.0)).is_err());
 }
 
 #[test]

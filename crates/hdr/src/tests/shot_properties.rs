@@ -302,3 +302,33 @@ fn saturation_never_passes_the_peak_nor_touches_gray(tc: TestCase) {
         );
     }
 }
+
+/// Any bars that leave a picture in frames of any size make an area that
+/// is within its frames and comes back from a frame of that size; any that
+/// leave none make none.
+#[hegel::test]
+fn an_active_area_is_within_its_frames_and_comes_back_from_one(tc: TestCase) {
+    let size: [u32; 2] =
+        std::array::from_fn(|_| tc.draw(gs::integers::<u32>().min_value(1).max_value(64)));
+    let bars: [u16; 4] = std::array::from_fn(|_| tc.draw(gs::integers::<u16>().max_value(70)));
+    let [left, right, top, bottom] = bars.map(u32::from);
+    let leaves_some = left + right < size[0] && top + bottom < size[1];
+    let Some(active) = ActiveArea::new(bars, size) else {
+        assert!(bars == [0; 4] || !leaves_some, "{bars:?} in {size:?}");
+        return;
+    };
+    assert!(leaves_some && bars != [0; 4]);
+    let [x0, y0, x1, y1] = active.edges();
+    assert!(0.0 <= x0 && x0 < x1 && x1 <= 1.0, "{:?}", active.edges());
+    assert!(0.0 <= y0 && y0 < y1 && y1 <= 1.0, "{:?}", active.edges());
+    let mut frame = frame::Video::new(Pixel::YUV420P10LE, size[0], size[1]);
+    frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    let curve = ShotCurve {
+        level1: kept_level1(&tc),
+        ..curve(&tc)
+    }
+    .filling(Some(active));
+    assert!(curve.attach(&mut frame));
+    let read = ShotCurve::of(&frame).and_then(|curve| curve.active);
+    assert_eq!(read, Some(active));
+}

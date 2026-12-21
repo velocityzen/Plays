@@ -300,6 +300,17 @@ float2 shot_detail_at(texture2d<float> blurred, float2 position) {
   return shot_detail(blurred.sample(linear, position).r, around);
 }
 
+// `position`, a point of a video as parts of its size, held at the middle
+// of the nearest texel of `picture`, the part of its frames the picture
+// fills (as ShotFit::picture), for a video `size` texels big: where the
+// differences tone detail blurs are read, so bars take those of the
+// picture's edge and the blur holds there, as the hdr crate's Detail.
+float2 shot_detail_held(float2 position, float4 picture, float2 size) {
+  float2 first = min(floor(picture.xy * size + 0.5), size - 1.0);
+  float2 last = max(floor(picture.zw * size + 0.5) - 1.0, first);
+  return clamp(position, (first + 0.5) / size, (last + 0.5) / size);
+}
+
 // Tone detail's blur, a pass a way: `from`'s texels blurred across its rows
 // by DETAIL_ACROSS, or down its columns by DETAIL_DOWN where `down` isn't
 // 0, into `to`, of its size, its edges held.

@@ -1267,7 +1267,7 @@ fn the_menus_follow_the_picture_of_the_block_in_front_at_once(cx: &mut TestAppCo
             )
         })
     };
-    let crop = CROPS[0];
+    let crop = CROPS[1];
     let ratio = json!(ASPECT_RATIOS[0].name);
     let none = Value::Null;
 

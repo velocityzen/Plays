@@ -37,6 +37,85 @@ use crate::{
     pq_to_nits,
 };
 
+/// The whole frame, as `ShotFit::picture` has it: a picture without bars.
+pub const WHOLE_PICTURE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// The part of a frame a shot's picture fills, as level 5 gives it: how
+/// many pixels of bars are at the left, right, top and bottom of frames of
+/// its size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveArea {
+    bars: [u16; 4],
+    size: [u32; 2],
+}
+
+impl ActiveArea {
+    /// Bars of `bars` pixels, left, right, top and bottom, in frames `size`
+    /// big. None where there are none, or they leave no picture.
+    pub fn new(bars: [u16; 4], size: [u32; 2]) -> Option<Self> {
+        let [left, right, top, bottom] = bars.map(u32::from);
+        let [width, height] = size;
+        (bars != [0; 4] && left + right < width && top + bottom < height)
+            .then_some(Self { bars, size })
+    }
+
+    /// Its bars, left, right, top and bottom, as level 5 gives them.
+    pub fn bars(&self) -> [u16; 4] {
+        self.bars
+    }
+
+    /// Its picture's left, top, right and bottom edges, as parts of the
+    /// frame's width and height.
+    pub fn edges(&self) -> [f32; 4] {
+        let [left, right, top, bottom] = self.bars.map(f32::from);
+        let [width, height] = self.size.map(|side| side as f32);
+        [
+            left / width,
+            top / height,
+            1.0 - right / width,
+            1.0 - bottom / height,
+        ]
+    }
+
+    /// It in its frames cropped by `crop` pixels from their left, top,
+    /// right and bottom: none where the crop leaves no bars, or no frame.
+    pub fn cropped(self, [left, top, right, bottom]: [u32; 4]) -> Option<Self> {
+        let less =
+            |bar: u16, by: u32| u16::try_from(u32::from(bar).saturating_sub(by)).unwrap_or(0);
+        let [bar_left, bar_right, bar_top, bar_bottom] = self.bars;
+        let [width, height] = self.size;
+        let size = [
+            width.checked_sub(left + right)?,
+            height.checked_sub(top + bottom)?,
+        ];
+        let bars = [
+            less(bar_left, left),
+            less(bar_right, right),
+            less(bar_top, top),
+            less(bar_bottom, bottom),
+        ];
+        Self::new(bars, size)
+    }
+
+    /// Its bars in frames `size` big, scaled from its own, nearest.
+    pub fn bars_in(&self, size: [u32; 2]) -> [u16; 4] {
+        if size == self.size {
+            return self.bars;
+        }
+        let scale = |bar: u16, to: u32, from: u32| {
+            (f64::from(bar) * f64::from(to) / f64::from(from)).round() as u16
+        };
+        let [left, right, top, bottom] = self.bars;
+        let ([width, height], [own_width, own_height]) = (size, self.size);
+        [
+            scale(left, width, own_width),
+            scale(right, width, own_width),
+            scale(top, height, own_height),
+            scale(bottom, height, own_height),
+        ]
+    }
+}
+
 /// The most trims a curve keeps, each for a display.
 pub const MOST_TRIMS: usize = 8;
 
@@ -265,6 +344,9 @@ pub struct ShotCurve {
     /// The gamut of the display it was mastered on, level 9's, where it's
     /// known.
     pub mastering: Option<Gamut>,
+    /// The part of its frames its picture fills, level 5's, where it has
+    /// bars.
+    pub active: Option<ActiveArea>,
     /// Trims for displays, the dimmest first: `count` of them.
     trims: [Trim; MOST_TRIMS],
     count: usize,
@@ -297,6 +379,7 @@ impl ShotCurve {
             mastered,
             version: CmVersion::V2_9,
             mastering: None,
+            active: None,
             trims: kept,
             count,
         }
@@ -312,6 +395,11 @@ impl ShotCurve {
         Self { mastering, ..self }
     }
 
+    /// As it is, its picture filling `active` of its frames.
+    pub fn filling(self, active: Option<ActiveArea>) -> Self {
+        Self { active, ..self }
+    }
+
     /// `frame`'s, as its RPU gives it, if it gives a shot's level 1 that
     /// keeps the rules (`keeps_the_rules`) and the frame isn't HLG, which
     /// Dolby Vision's curves aren't for. CM v4.0's, whose RPU has a level
@@ -322,9 +410,18 @@ impl ShotCurve {
     /// of that number says, with its black and primaries. Dolby hasn't
     /// published a preset's black and primaries, which are taken as unsaid.
     /// Level 9 gives the mastering display's gamut, where its primaries are
-    /// those Dolby's tools number or ones that make a gamut.
+    /// those Dolby's tools number or ones that make a gamut. Level 5 gives
+    /// the bars around the picture, where they leave some of it.
     #[cfg(feature = "frames")]
     pub fn of(frame: &frame::Video) -> Option<Self> {
+        Self::of_cropped(frame, [0; 4])
+    }
+
+    /// `frame`'s, as `of` reads it, the frame cropped by `crop` pixels from
+    /// its left, top, right and bottom: level 5's bars were of the frame
+    /// before it was, and are now of what's left.
+    #[cfg(feature = "frames")]
+    pub fn of_cropped(frame: &frame::Video, crop: [u32; 4]) -> Option<Self> {
         if Transfer::of(frame) == Some(Transfer::Hlg) {
             return None;
         }
@@ -393,35 +490,23 @@ impl ShotCurve {
                 tone_detail: trim.ms_weight,
             })
         });
-        let trims: Vec<Trim> = match version {
-            // Level 2's for a display's peak, whatever primaries level 8's
-            // display has.
-            CmVersion::V2_9 => {
-                let level2: Vec<Trim> = level2.collect();
-                let unsaid = |trim: &Trim| level2.iter().all(|by| by.target != trim.target);
-                level2
-                    .iter()
-                    .copied()
-                    .chain(level8.filter(unsaid))
-                    .collect()
-            }
-            CmVersion::V4_0 => {
-                let level8: Vec<Trim> = level8.collect();
-                if level8.is_empty() {
-                    level2.collect()
-                } else {
-                    level8
-                }
-            }
-        };
+        let trims = trims_of(version, level2, level8);
         let mastering = rpu.block::<sys::DmLevel9>().and_then(mastering_gamut);
+        let active = rpu
+            .block::<sys::DmLevel5>()
+            .and_then(|level5| active_area(level5, frame, crop));
         let curve = Self::new(
             [level1.min_pq, level1.avg_pq, level1.max_pq],
             level3,
             rpu.color.source_max_pq,
             &trims,
         );
-        Some(curve.for_version(version).mastered_in(mastering))
+        Some(
+            curve
+                .for_version(version)
+                .mastered_in(mastering)
+                .filling(active),
+        )
     }
 
     /// Its trims, the dimmest display first.
@@ -472,24 +557,29 @@ impl ShotCurve {
     }
 
     /// Fitted to a screen whose peak is `display` nits, by its trims for
-    /// `screen`'s primaries (`trims_for`).
+    /// `screen`'s primaries (`trims_for`), its tone detail held within its
+    /// picture.
     pub fn fitted(&self, display: f32, screen: Primaries) -> ShotFit {
         let trims: Vec<[f32; TRIM_VALUES]> =
             self.trims_for(screen).iter().map(Trim::values).collect();
-        fit(
+        let fitted = fit(
             self.version,
             self.signals(),
             self.mastered_signal(),
             &trims,
             display,
-        )
+        );
+        ShotFit {
+            picture: self.active.map_or(WHOLE_PICTURE, |active| active.edges()),
+            ..fitted
+        }
     }
 
     /// Put it on `frame` as an RPU of these levels and trims, for a picture
     /// read back from the GPU, for `of` to find again: the mastering
     /// display's gamut level 9's, with D65's white for primaries of its
-    /// own, each trim level 8's, its display named by a level 10, and a
-    /// level 254 for CM v4.0; its
+    /// own, the bars level 5's, at the frame's size, each trim level 8's,
+    /// its display named by a level 10, and a level 254 for CM v4.0; its
     /// header, mapping and colors zero but the mastering display's peak.
     /// False if FFmpeg had no memory for it.
     #[must_use]
@@ -529,6 +619,15 @@ impl ShotCurve {
             blocks.push(Block::L9(sys::DmLevel9 {
                 source_primary_index: mastering.index(),
                 source_display_primaries: primaries,
+            }));
+        }
+        if let Some(active) = self.active {
+            let [left, right, top, bottom] = active.bars_in([frame.width(), frame.height()]);
+            blocks.push(Block::L5(sys::DmLevel5 {
+                left_offset: left,
+                right_offset: right,
+                top_offset: top,
+                bottom_offset: bottom,
             }));
         }
         for (display, trim) in (ATTACHED_DISPLAYS..).zip(self.trims()) {
@@ -641,6 +740,10 @@ pub struct ShotFit {
     pub vectors: [[f32; 6]; 2],
     /// The tone detail factor for the screen, from 0 for none to 1.
     pub detail: f32,
+    /// The part of the frame the picture fills, which tone detail is held
+    /// within: its left, top, right and bottom edges, as parts of the
+    /// frame's width and height (`ActiveArea::edges`).
+    pub picture: [f32; 4],
     /// The screen's peak relative to its SDR white.
     pub peak_light: f32,
     /// The screen's SDR white, in nits.
@@ -866,6 +969,7 @@ pub(crate) fn fit_under(
         trims: [slope, offset, power, chroma, saturation],
         vectors,
         detail,
+        picture: WHOLE_PICTURE,
         peak_light: (pq_nits(peak) / f64::from(white)) as f32,
         white,
     }
@@ -1196,7 +1300,7 @@ pub(crate) fn saturated(rgb: [f32; 3], chroma: f32, saturation: f32, peak: f32) 
     })
 }
 
-/// An extension block of an RPU. Only tests make levels 2, 5 and 6.
+/// An extension block of an RPU. Only tests make levels 2 and 6.
 #[cfg(feature = "frames")]
 #[derive(Clone, Copy, Debug)]
 pub enum Block {
@@ -1204,7 +1308,6 @@ pub enum Block {
     #[cfg(any(test, feature = "testing"))]
     L2(sys::DmLevel2),
     L3(sys::DmLevel3),
-    #[cfg(any(test, feature = "testing"))]
     L5(sys::DmLevel5),
     #[cfg(any(test, feature = "testing"))]
     L6(sys::DmLevel6),
@@ -1252,7 +1355,6 @@ pub(crate) fn attach_rpu(
                 #[cfg(any(test, feature = "testing"))]
                 Block::L2(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 Block::L3(value) => put(bytes, at(index), &sys::DmData::new(value)),
-                #[cfg(any(test, feature = "testing"))]
                 Block::L5(value) => put(bytes, at(index), &sys::DmData::new(value)),
                 #[cfg(any(test, feature = "testing"))]
                 Block::L6(value) => put(bytes, at(index), &sys::DmData::new(value)),
@@ -1283,6 +1385,53 @@ fn put<T>(bytes: &mut [u8], offset: usize, value: &T) -> bool {
         );
     }
     true
+}
+
+/// The trims a shot's curve takes from its RPU's `level2` and `level8`,
+/// as its content mapping's `version` takes them.
+#[cfg(feature = "frames")]
+fn trims_of(
+    version: CmVersion,
+    level2: impl Iterator<Item = Trim>,
+    level8: impl Iterator<Item = Trim>,
+) -> Vec<Trim> {
+    match version {
+        // Level 2's for a display's peak, whatever primaries level 8's
+        // display has.
+        CmVersion::V2_9 => {
+            let level2: Vec<Trim> = level2.collect();
+            let unsaid = |trim: &Trim| level2.iter().all(|by| by.target != trim.target);
+            level2
+                .iter()
+                .copied()
+                .chain(level8.filter(unsaid))
+                .collect()
+        }
+        CmVersion::V4_0 => {
+            let level8: Vec<Trim> = level8.collect();
+            if level8.is_empty() {
+                level2.collect()
+            } else {
+                level8
+            }
+        }
+    }
+}
+
+/// The part of `frame` its shot's picture fills, as `level5` gives it for
+/// the frame as it was before `crop` took its left, top, right and bottom
+/// pixels: none where it has no bars, or no picture.
+#[cfg(feature = "frames")]
+fn active_area(level5: &sys::DmLevel5, frame: &frame::Video, crop: [u32; 4]) -> Option<ActiveArea> {
+    let bars = [
+        level5.left_offset,
+        level5.right_offset,
+        level5.top_offset,
+        level5.bottom_offset,
+    ];
+    let [left, top, right, bottom] = crop;
+    let size = [frame.width() + left + right, frame.height() + top + bottom];
+    ActiveArea::new(bars, size)?.cropped(crop)
 }
 
 #[cfg(test)]

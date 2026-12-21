@@ -79,7 +79,8 @@ GPU-accelerated UI framework of Zed.
   squeezed into the screen's gamut from its mastering display's. Other HDR
   video uses BT.2390. Or pick one of the curves of Plays for each block,
   with B and Shift+B: BT.2390, Dolby static or Reinhard
-- Rotate, flip, aspect ratio and crop
+- Rotate, flip, aspect ratio and crop. Bars cut crops Dolby Vision to the
+  picture of each shot, without the black bars that its level 5 gives
 - Gamma for SDR and for HDR
 - Fit or fill
 - Upscaling: smooth, sharp, or nearest neighbor for pixel art, set for each
@@ -277,8 +278,9 @@ mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu
 
 These are things that Plays does not do yet but that are possible. For what
 platforms, devices and protocols do not allow, see
-[docs/failures.md](docs/failures.md). For the parts of AirPlay that Plays
-supports, see [docs/airplay.md](docs/airplay.md).
+[docs/failures.md](docs/failures.md). For the parts of each casting
+protocol that Plays supports, see [docs/airplay.md](docs/airplay.md),
+[docs/googlecast.md](docs/googlecast.md) and [docs/dlna.md](docs/dlna.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR
   screen there yet.

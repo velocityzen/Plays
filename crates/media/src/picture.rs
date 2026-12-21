@@ -58,6 +58,15 @@ impl Picture {
         }
     }
 
+    /// The part of it its shot's picture fills, where Dolby Vision's level
+    /// 5 says it has bars: none for an image.
+    pub fn active_area(&self) -> Option<::hdr::ActiveArea> {
+        match self {
+            Picture::Image(_) => None,
+            Picture::Frame(frame) => frame.active_area(),
+        }
+    }
+
     /// How many bytes its pixels take, as it's held.
     pub fn bytes(&self) -> usize {
         match self {

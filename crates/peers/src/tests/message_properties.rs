@@ -245,7 +245,12 @@ fn changes(tc: &TestCase, any: bool) -> Changes {
         turns: tc.draw(gs::integers::<u8>().max_value(if any { 255 } else { 3 })),
         mirrored: tc.draw(gs::booleans()),
         aspect: shape(tc),
-        crop: shape(tc),
+        // Or 0, to cut the bars.
+        crop: if tc.draw(gs::weighted_booleans(0.1)) {
+            Some(0.0)
+        } else {
+            shape(tc)
+        },
         own_curves: tc.draw(gs::booleans()),
         tone_curve: word(tc),
         deinterlace: tc.draw(gs::booleans()),
