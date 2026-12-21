@@ -48,25 +48,31 @@ fn a_speaker_that_takes_none_plays_sends_gets_nothing() {
     assert_eq!(Format::for_codecs(&[9]), []);
 }
 
-/// Each has a bit of its own, as `audioFormat` names them: 2 to 18 the
+/// Each has a bit of its own, as `audioFormat` names them: 2 to 21 the
 /// lossless ones, 22 and 23 AAC-LC, 24 to 27, 31 and 32 AAC-ELD.
 #[test]
 fn each_is_named_as_airplay_names_it() {
     let mut bits: Vec<u64> = Format::ALL.iter().map(|f| f.audio_format()).collect();
     bits.sort_unstable();
-    let expected: Vec<u64> = (2..=18)
-        .chain([22, 23, 24, 25, 26, 27, 31, 32])
-        .map(|bit| 1 << bit)
-        .collect();
+    let expected: Vec<u64> = (2..=27).chain([31, 32]).map(|bit| 1 << bit).collect();
     assert_eq!(bits, expected);
-    let pcm_48_24 = Format::ALL[0];
+    for (name, bit) in [
+        ("ALAC/48000/24/2", 0x20_0000),
+        ("ALAC/48000/16/2", 0x10_0000),
+        ("ALAC/44100/24/2", 0x8_0000),
+        ("PCM/48000/24/2", 0x2_0000),
+    ] {
+        let format = Format::named(name).unwrap();
+        assert_eq!(format.audio_format(), bit, "{name}");
+    }
+    let best = Format::ALL[0];
     assert_eq!(
-        (pcm_48_24.rate(), pcm_48_24.bits(), pcm_48_24.channels()),
-        (48_000, 24, 2)
+        (best.codec(), best.rate(), best.bits(), best.channels()),
+        (Codec::Alac, 48_000, 24, 2)
     );
     assert_eq!(
-        (pcm_48_24.audio_format(), pcm_48_24.compression_type()),
-        (0x20000, 1)
+        (best.audio_format(), best.compression_type()),
+        (0x20_0000, 2)
     );
     assert_eq!(
         (Format::PCM.compression_type(), Format::PCM.audio_format()),
@@ -103,7 +109,7 @@ fn each_is_named_as_airplay_names_it() {
         );
         assert_eq!(Format::from_sdp(&sdp(format.sdp().unwrap())), Some(format));
     }
-    assert_eq!(pcm_48_24.sdp(), None, "AirPlay 1 takes it not");
+    assert_eq!(best.sdp(), None, "AirPlay 1 takes it not");
     assert_eq!(Format::named("AAC-ELD/48000/16/2").unwrap().sdp(), None);
     assert_eq!(Format::from_audio_format(1 << 28), None, "Opus");
     assert_eq!(Format::from_audio_format(0x20800), None, "two at once");
@@ -186,13 +192,14 @@ fn aac_says_the_config_receivers_decode_it_by() {
 
 #[test]
 fn each_is_said_and_kept_by_a_name_of_its_own() {
-    assert_eq!(Format::ALL[0].to_string(), "PCM, 24-bit stereo at 48 kHz");
+    assert_eq!(Format::ALL[0].to_string(), "ALAC, 24-bit stereo at 48 kHz");
+    assert_eq!(Format::ALL[1].to_string(), "PCM, 24-bit stereo at 48 kHz");
     assert_eq!(Format::ALAC.to_string(), "ALAC, 16-bit stereo at 44.1 kHz");
     assert_eq!(Format::AAC_ELD.to_string(), "AAC-ELD, stereo at 44.1 kHz");
     assert_eq!(Format::AAC_ELD.name(), "AAC-ELD/44100/16/2");
     assert_eq!(Format::AAC_LC.to_string(), "AAC-LC, stereo at 44.1 kHz");
     assert_eq!(Format::AAC_LC.name(), "AAC-LC/44100/16/2");
-    assert_eq!(Format::ALL[0].name(), "PCM/48000/24/2");
+    assert_eq!(Format::ALL[0].name(), "ALAC/48000/24/2");
     for format in Format::ALL {
         assert_eq!(Format::named(&format.name()), Some(format));
     }
@@ -259,7 +266,7 @@ fn a_speaker_lists_its_formats_either_way_and_only_those_plays_sends_count() {
     )]);
     assert_eq!(
         Format::listed_in(&both_kinds),
-        Some(vec![Format::ALL[2], Format::PCM]),
+        Some(vec![Format::named("PCM/48000/16/2").unwrap(), Format::PCM]),
         "48 kHz before 44.1"
     );
 }
@@ -324,17 +331,20 @@ fn aac_is_coded_elsewhere_and_kept_as_it_came() {
 /// 16 bits, which round the finest away.
 #[test]
 fn twenty_four_bits_go_big_endian_and_keep_what_sixteen_round_away() {
-    let pcm_48_24 = Format::ALL[0];
+    let pcm_48_24 = Format::named("PCM/48000/24/2").unwrap();
     let finest = 1.0 / 8_388_608.0;
     let packet = pcm_48_24.encode(&[0.5, -finest]);
     assert_eq!(packet, [0x40, 0, 0, 0xff, 0xff, 0xff]);
     assert_eq!(pcm_48_24.decode(&packet), Some(vec![0.5, -finest]));
     assert_eq!(Format::PCM.encode(&[0.5, -finest]), [0x40, 0, 0, 0]);
+    let alac_48_24 = Format::named("ALAC/48000/24/2").unwrap();
+    let frame = alac_48_24.encode(&[0.5, -finest]);
+    assert_eq!(alac_48_24.decode(&frame), Some(vec![0.5, -finest]));
 }
 
 #[test]
 fn louder_than_full_goes_at_full() {
-    let pcm_48_24 = Format::ALL[0];
+    let pcm_48_24 = Format::named("PCM/48000/24/2").unwrap();
     assert_eq!(
         pcm_48_24.encode(&[2.0, -2.0]),
         [0x7f, 0xff, 0xff, 0x80, 0, 0]
@@ -344,6 +354,12 @@ fn louder_than_full_goes_at_full() {
     assert_eq!(
         Format::ALAC.decode(&alac),
         Some(vec![32_767.0 / 32_768.0, -1.0])
+    );
+    let alac_48_24 = Format::named("ALAC/48000/24/2").unwrap();
+    let alac = alac_48_24.encode(&[2.0, -2.0]);
+    assert_eq!(
+        alac_48_24.decode(&alac),
+        Some(vec![8_388_607.0 / 8_388_608.0, -1.0])
     );
 }
 

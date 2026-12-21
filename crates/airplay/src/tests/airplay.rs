@@ -1454,8 +1454,8 @@ fn an_airplay_2_speaker_that_lists_no_formats_gets_alac_or_the_pcm_it_takes() {
     }
 }
 
-/// One that lists every format gets the best: PCM, 24-bit stereo at 48
-/// kHz, its packets three bytes a sample, timed at 48 kHz, its finest
+/// One that lists every format gets the best: ALAC, 24-bit stereo at 48
+/// kHz, its packets smaller than PCM's, timed at 48 kHz, its finest
 /// samples kept.
 #[test]
 fn an_airplay_2_speaker_that_lists_every_format_gets_the_best() {
@@ -1472,7 +1472,51 @@ fn an_airplay_2_speaker_that_lists_every_format_gets_the_best() {
     )
     .unwrap();
     let best = Format::ALL[0];
+    assert_eq!(best.name(), "ALAC/48000/24/2");
     assert_eq!(stream.format(), best);
+
+    let finest = 1.0 / 8_388_608.0;
+    let mut sound = sound(2 * FRAMES_PER_PACKET);
+    sound[1] = finest;
+    write_due(&mut stream, &clock, &sound);
+    assert!(fake.wait_for(|state| state.packets.len() == 2));
+    let state = fake.state();
+    assert_eq!(state.samples(), sound);
+    let pcm = FRAMES_PER_PACKET * CHANNELS * 3;
+    let latency = latency(48_000);
+    for (at, (time, packet)) in state.packets.iter().enumerate() {
+        assert_eq!(*time, latency + (at * FRAMES_PER_PACKET) as u32);
+        assert!(packet.frame.len() < pcm, "{} bytes", packet.frame.len());
+    }
+    drop(state);
+    let setup = stream_setups(&fake).pop().expect("the stream's SETUP");
+    assert_eq!(number(&setup, "ct"), Some(2));
+    assert_eq!(number(&setup, "audioFormat"), Some(0x20_0000));
+    assert_eq!(number(&setup, "sr"), Some(48_000));
+    stream.stop();
+}
+
+/// One that lists every format but ALAC gets PCM, 24-bit stereo at 48
+/// kHz, its packets three bytes a sample, its finest samples kept.
+#[test]
+fn an_airplay_2_speaker_that_lists_every_pcm_gets_24_bits_at_48_khz() {
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let alac = Format::ALL
+        .iter()
+        .filter(|format| format.codec() == Codec::Alac)
+        .fold(0, |bits, format| bits | format.audio_format());
+    lists(&fake, EVERY & !alac);
+    let clock = stepped();
+    let (mut stream, _events) = AudioStream::connect_by(
+        &fake.device(),
+        None,
+        &sender(),
+        None,
+        &|_| None,
+        clock.clone(),
+    )
+    .unwrap();
+    assert_eq!(stream.format(), Format::named("PCM/48000/24/2").unwrap());
     assert_eq!(stream.latency(), Duration::from_millis(1500));
 
     let finest = 1.0 / 8_388_608.0;
@@ -1526,6 +1570,10 @@ fn a_speaker_that_turns_formats_down_gets_the_next_one_it_takes() {
     let fake = FakeReceiver::start(Kind::Speaker);
     lists(&fake, EVERY);
     fake.state().refuse_formats = Format::ALL[..2].to_vec();
+    let tried: Vec<Option<u64>> = Format::ALL[..3]
+        .iter()
+        .map(|format| Some(format.audio_format()))
+        .collect();
     let clock = stepped();
     let (mut stream, _events) = AudioStream::connect_by(
         &fake.device(),
@@ -1541,7 +1589,7 @@ fn a_speaker_that_turns_formats_down_gets_the_next_one_it_takes() {
         .iter()
         .map(|setup| number(setup, "audioFormat"))
         .collect();
-    assert_eq!(asked, [Some(0x20000), Some(0x2000), Some(0x8000)]);
+    assert_eq!(asked, tried);
     assert!(fake.wait_for(|state| state.connections == 3 && state.closed == 2));
     assert_eq!(fake.state().requests("GET", "/info").len(), 1, "asked once");
 
@@ -1790,7 +1838,15 @@ fn sound_the_encoder_fails_on_is_not_sent() {
 /// each before any mono.
 #[test]
 fn a_speaker_that_turns_lossless_stereo_down_gets_aac_before_mono() {
-    for (refused, next) in [(5, "AAC-LC/48000/16/2"), (7, "AAC-ELD/48000/16/2")] {
+    for next in ["AAC-LC/48000/16/2", "AAC-ELD/48000/16/2"] {
+        let refused = Format::ALL
+            .iter()
+            .position(|format| format.name() == next)
+            .unwrap();
+        let lossless = Format::ALL[..refused]
+            .iter()
+            .all(|format| format.channels() == 2 && format.coded_here());
+        assert!(lossless || next.starts_with("AAC-ELD"), "{next}");
         let fake = FakeReceiver::start(Kind::Speaker);
         lists(
             &fake,

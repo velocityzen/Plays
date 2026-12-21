@@ -372,42 +372,49 @@ fn a_speaker_that_buffers_gets_the_mix_buffered() {
     );
 }
 
-/// A speaker that lists PCM, 24-bit stereo at 48 kHz, gets the mix in it:
-/// the mixer at 48 kHz, finer than 16 bits.
+/// A speaker that lists ALAC or PCM, 24-bit stereo at 48 kHz, gets the
+/// mix in it: the mixer at 48 kHz, finer than 16 bits; in PCM, three bytes
+/// a sample, and in ALAC, fewer.
 #[test]
 fn a_speaker_that_lists_48_khz_24_bit_gets_the_mix_in_it() {
-    let speaker = FakeReceiver::start(Kind::Speaker);
-    speaker.state().list_formats(
-        airplay::Format::ALL[0].audio_format() | airplay::Format::ALAC.audio_format(),
-    );
-    let (stream, events) = connect(&speaker);
-    assert_eq!(stream.format(), airplay::Format::ALL[0]);
-    let mixer = Mixer::new(44_100, 1.0);
-    tone_in(&mixer, 10.0);
-    let mut output = AudioOutput::with_mixer(mixer.clone());
-    let playing = output
-        .play_to_speaker(stream, events, "airplay:s".into(), "S".into(), |_| {})
-        .expect("playing through it")
-        .clone();
-    assert_eq!((playing.rate, playing.channels), (48_000, 2));
-    assert!(speaker.wait_for(|state| state.packets.len() >= 40));
-    drop(output);
+    for name in ["ALAC/48000/24/2", "PCM/48000/24/2"] {
+        let format = airplay::Format::named(name).unwrap();
+        let speaker = FakeReceiver::start(Kind::Speaker);
+        speaker
+            .state()
+            .list_formats(format.audio_format() | airplay::Format::ALAC.audio_format());
+        let (stream, events) = connect(&speaker);
+        assert_eq!(stream.format(), format);
+        let mixer = Mixer::new(44_100, 1.0);
+        tone_in(&mixer, 10.0);
+        let mut output = AudioOutput::with_mixer(mixer.clone());
+        let playing = output
+            .play_to_speaker(stream, events, "airplay:s".into(), "S".into(), |_| {})
+            .expect("playing through it")
+            .clone();
+        assert_eq!((playing.rate, playing.channels), (48_000, 2), "{name}");
+        assert!(speaker.wait_for(|state| state.packets.len() >= 40));
+        drop(output);
 
-    let state = speaker.state();
-    assert!(
-        state
-            .packets
-            .values()
-            .all(|packet| packet.frame.len() == 352 * 2 * 3)
-    );
-    let mixed = state.samples();
-    assert!(mixed.iter().any(|&sample| sample > 0.25), "the tone, loud");
-    assert!(
-        mixed
-            .iter()
-            .any(|&sample| (sample * 32_768.0).fract() != 0.0),
-        "finer than 16 bits"
-    );
+        let state = speaker.state();
+        let pcm = 352 * 2 * 3;
+        let lengths: Vec<usize> = state.packets.values().map(|p| p.frame.len()).collect();
+        match format.codec() {
+            airplay::Codec::Pcm => assert!(lengths.iter().all(|&length| length == pcm)),
+            _ => assert!(lengths.iter().all(|&length| length < pcm), "{lengths:?}"),
+        }
+        let mixed = state.samples();
+        assert!(
+            mixed.iter().any(|&sample| sample > 0.25),
+            "{name}: the tone, loud"
+        );
+        assert!(
+            mixed
+                .iter()
+                .any(|&sample| (sample * 32_768.0).fract() != 0.0),
+            "{name}: finer than 16 bits"
+        );
+    }
 }
 
 /// A speaker that plays ten seconds without an error is said to have

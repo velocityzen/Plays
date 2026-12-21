@@ -105,8 +105,8 @@ realtime.
 AirPlay 1 names a format by `cn`. AirPlay 2 names it by a bit of
 `audioFormat` and by `ct`. An AirPlay 2 speaker lists its formats in
 `GET /info`. Plays tries the best format that a speaker lists first:
-PCM at 48 kHz and 24-bit, then lower rates and sizes, ALAC before PCM at
-44.1 kHz and 16-bit. At each rate, stereo goes before mono, and lossless
+lossless stereo at 48 kHz and 24-bit, then lower rates and sizes, ALAC
+before PCM of each. At each rate, stereo goes before mono, and lossless
 before AAC-LC, then AAC-ELD. If the speaker refuses the format, or lists
 no formats, Plays tries the next one. A speaker that plays a format for
 10 seconds without an error starts in that format next time. A speaker
@@ -114,6 +114,10 @@ lost before then starts one step lower: from buffered to realtime, and
 from realtime to the next format. Plays keeps these formats in
 `airplay-sound.json`, beside `airplay.json`. Plays sends no sound to a
 speaker that lists no format that Plays sends.
+
+Plays codes ALAC itself. Of 24-bit sound, it sends the low byte of each
+sample as it is, and codes the 16 bits above it, as Apple's encoder
+does.
 
 On macOS, AudioToolbox codes AAC-LC in packets of 1024 frames, and
 AAC-ELD in packets of 480 frames, without SBR. On Linux, FFmpeg's own
@@ -131,7 +135,7 @@ reference gives the frames in an Opus packet.
 | PCM, 16-bit stereo, 44.1 kHz                   | `cn` 0. Bit 11, `ct` 1                | ✓   | ✓        | ✓        | ✅     |
 | PCM, 8 to 48 kHz, 16 or 24-bit, mono or stereo | Bits 2 to 17                          |     | ✓        | ✓        | ✅     |
 | ALAC, 16-bit stereo, 44.1 kHz                  | `cn` 1. Bit 18, `ct` 2                | ✓   | ✓        | ✓        | ✅     |
-| ALAC, 48 kHz or 24-bit                         | Bits 19 to 21                         |     |          | ✓        | ⬜     |
+| ALAC, 48 kHz or 24-bit                         | Bits 19 to 21                         |     |          | ✓        | ✅     |
 | AAC-LC, stereo, 44.1 or 48 kHz                 | `cn` 2. Bits 22, 23, `ct` 4           | ✓   |          | ✓        | ✅     |
 | AAC, 5.1 and 7.1                               | Buffered                              |     |          | ✓        | ⬜     |
 | AAC-ELD, as in mirroring                       | `cn` 3. Bits 24 to 27, 31, 32, `ct` 8 | ✓   | ✓        | ✓        | ✅     |

@@ -1,15 +1,20 @@
-//! ALAC, Apple Lossless, as AirPlay sends it: a packet's frames of 16-bit
-//! stereo in one frame of the codec. Each channel is predicted from the
-//! samples before it, by a filter that adapts as it goes, and what the
+//! ALAC, Apple Lossless, as AirPlay sends it: a packet's frames of 16 or
+//! 24-bit stereo in one frame of the codec. Each channel is predicted from
+//! the samples before it, by a filter that adapts as it goes, and what the
 //! prediction misses is written in adaptive Golomb codes: about half the
-//! bytes of PCM, and the same samples back. A frame that would come out
-//! no smaller than its samples is sent as they are. Receivers decode it
-//! with AirPlay's fixed parameters, which the ANNOUNCE's `fmtp` lists.
+//! bytes of PCM, and the same samples back. Of 24-bit samples, the low
+//! byte of each is shifted off and sent as it is, and the 16 bits above it
+//! are coded as 16-bit samples are, as Apple's encoder does. A frame that
+//! would come out no smaller than its samples is sent as they are.
+//! Receivers decode it with AirPlay's fixed parameters, which the
+//! ANNOUNCE's `fmtp` lists, at the format's rate and depth.
 
 /// Frames in a whole frame, a packet's; one with fewer says how many it
 /// has.
 const FRAMES: usize = crate::rtp::FRAMES_PER_PACKET;
 const BIT_DEPTH: u32 = 16;
+/// The deeper of the two depths, whose low byte is shifted off.
+const DEEP: u32 = 24;
 /// Bits a channel's samples take once predicted: one more than the
 /// samples, as the difference of two channels takes.
 const CHANNEL_BITS: u32 = BIT_DEPTH + 1;
@@ -37,19 +42,30 @@ const MOST_ONES: u32 = 8;
 /// The longest run of zeros one code gives.
 const LONGEST_RUN: u32 = 0xffff;
 
-/// A packet's interleaved stereo samples as a frame: compressed, or as
-/// they are where that's no smaller.
+/// A packet's interleaved 16-bit stereo samples as a frame: compressed,
+/// or as they are where that's no smaller.
 pub fn encode(samples: &[i16]) -> Vec<u8> {
+    let samples: Vec<i32> = samples.iter().map(|&sample| i32::from(sample)).collect();
+    encode_in(&samples, BIT_DEPTH)
+}
+
+/// As `encode`, of 24-bit samples, each held in an `i32`.
+pub fn encode_24(samples: &[i32]) -> Vec<u8> {
+    encode_in(samples, DEEP)
+}
+
+/// `samples`, `depth` bits each, as a frame.
+fn encode_in(samples: &[i32], depth: u32) -> Vec<u8> {
     let (left, right): (Vec<i32>, Vec<i32>) = samples
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|&[left, right]| (i32::from(left), i32::from(right)))
+        .map(|&[left, right]| (left, right))
         .unzip();
-    let plain = header_bits(left.len()) + left.len() as u64 * 2 * u64::from(BIT_DEPTH) + 3;
-    match compressed(&left, &right) {
+    let plain = header_bits(left.len()) + left.len() as u64 * 2 * u64::from(depth) + 3;
+    match compressed(&left, &right, depth - BIT_DEPTH) {
         Some(bits) if (bits.len() as u64) < plain => bits.finish(),
-        _ => uncompressed(&left, &right),
+        _ => uncompressed(&left, &right, depth),
     }
 }
 
@@ -58,40 +74,45 @@ fn header_bits(frames: usize) -> u64 {
     3 + 4 + 12 + 4 + if frames == FRAMES { 0 } else { 32 }
 }
 
-fn header(bits: &mut Bits, frames: usize, escaped: bool) {
+/// A frame's header: of `frames`, sent as they are if `escaped`, `shift`
+/// bits of each sample shifted off.
+fn header(bits: &mut Bits, frames: usize, escaped: bool, shift: u32) {
     let partial = frames != FRAMES;
     bits.put(PAIR, 3);
     // The element's instance, and 12 bits unused.
     bits.put(0, 4);
     bits.put(0, 12);
     bits.put(u32::from(partial), 1);
-    // No bytes shifted off: 16 bits code whole.
-    bits.put(0, 2);
+    // The bytes shifted off.
+    bits.put(shift / 8, 2);
     bits.put(u32::from(escaped), 1);
     if partial {
         bits.put(frames as u32, 32);
     }
 }
 
-fn uncompressed(left: &[i32], right: &[i32]) -> Vec<u8> {
+fn uncompressed(left: &[i32], right: &[i32], depth: u32) -> Vec<u8> {
     let mut bits = Bits::default();
-    header(&mut bits, left.len(), true);
+    header(&mut bits, left.len(), true, 0);
     for (&left, &right) in left.iter().zip(right) {
-        bits.put(left as u32, BIT_DEPTH);
-        bits.put(right as u32, BIT_DEPTH);
+        bits.put(left as u32, depth);
+        bits.put(right as u32, depth);
     }
     bits.put(END, 3);
     bits.finish()
 }
 
-/// The frame compressed, or none where a decoder might not take it back
-/// as it is: where a prediction's sum overflows, which decoders round
+/// The frame compressed, `shift` low bits of each sample shifted off and
+/// sent as they are: or none where a decoder might not take it back as it
+/// is, where a prediction's sum overflows, which decoders round
 /// differently, or a code stands where they keep their history
 /// differently.
-fn compressed(left: &[i32], right: &[i32]) -> Option<Bits> {
-    let (weight, u, v) = mixed(left, right);
+fn compressed(left: &[i32], right: &[i32], shift: u32) -> Option<Bits> {
+    let high =
+        |channel: &[i32]| -> Vec<i32> { channel.iter().map(|&sample| sample >> shift).collect() };
+    let (weight, u, v) = mixed(&high(left), &high(right));
     let mut bits = Bits::default();
-    header(&mut bits, left.len(), false);
+    header(&mut bits, left.len(), false, shift);
     bits.put(MIX_BITS, 8);
     bits.put(weight as u32, 8);
     let channels = [predicted(&u)?, predicted(&v)?];
@@ -101,6 +122,13 @@ fn compressed(left: &[i32], right: &[i32]) -> Option<Bits> {
         bits.put(HISTORY_FACTOR << 5 | coefficients.len() as u32, 8);
         for &coefficient in coefficients {
             bits.put(u32::from(coefficient as u16), 16);
+        }
+    }
+    // What was shifted off, a frame's left then right, before the codes.
+    if shift > 0 {
+        for (&left, &right) in left.iter().zip(right) {
+            bits.put(left as u32, shift);
+            bits.put(right as u32, shift);
         }
     }
     for (_, residuals) in &channels {
@@ -366,6 +394,22 @@ impl Bits {
 /// stereo.
 #[cfg(any(test, feature = "receiver"))]
 pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
+    decode_in(frame, BIT_DEPTH)?
+        .into_iter()
+        .map(|sample| i16::try_from(sample).ok())
+        .collect()
+}
+
+/// As `decode`, a frame of 24-bit stereo.
+#[cfg(any(test, feature = "receiver"))]
+pub fn decode_24(frame: &[u8]) -> Option<Vec<i32>> {
+    decode_in(frame, DEEP)
+}
+
+/// A frame of `depth`-bit stereo decoded: compressed, only as this codes
+/// it, the bits above those shifted off coded as 16-bit samples are.
+#[cfg(any(test, feature = "receiver"))]
+fn decode_in(frame: &[u8], depth: u32) -> Option<Vec<i32>> {
     let mut reader = Reader {
         bytes: frame,
         at: 0,
@@ -378,10 +422,14 @@ pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
         return None;
     }
     let partial = reader.get(1)? == 1;
-    if reader.get(2)? != 0 {
+    let shifted = reader.get(2)? * 8;
+    let escaped = reader.get(1)? == 1;
+    // Sent as they are, nothing is shifted off, whatever it says, as
+    // Apple's decoder takes it.
+    let shift = if escaped { 0 } else { shifted };
+    if !escaped && depth.checked_sub(shift) != Some(BIT_DEPTH) {
         return None;
     }
-    let escaped = reader.get(1)? == 1;
     let frames = match partial {
         true => usize::try_from(reader.get(32)?).ok()?,
         false => FRAMES,
@@ -389,12 +437,14 @@ pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
     if frames > FRAMES {
         return None;
     }
+    let sign = |value: u32, bits: u32| ((value << (32 - bits)) as i32) >> (32 - bits);
+    let mut low = Vec::new();
     let (u, v, mix_bits, weight) = if escaped {
         let mut u = Vec::with_capacity(frames);
         let mut v = Vec::with_capacity(frames);
         for _ in 0..frames {
-            u.push(i32::from(reader.get(BIT_DEPTH)? as u16 as i16));
-            v.push(i32::from(reader.get(BIT_DEPTH)? as u16 as i16));
+            u.push(sign(reader.get(depth)?, depth));
+            v.push(sign(reader.get(depth)?, depth));
         }
         (u, v, 0, 0)
     } else {
@@ -417,6 +467,11 @@ pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
                 .collect::<Option<Vec<_>>>()?;
             filters.push((den_shift, factor, coefficients));
         }
+        if shift > 0 {
+            for _ in 0..frames * 2 {
+                low.push(reader.get(shift)? as i32);
+            }
+        }
         let mut channels = Vec::new();
         for (den_shift, factor, mut coefficients) in filters {
             let residuals = uncode(&mut reader, frames, HISTORY_MULTIPLIER * factor / 4)?;
@@ -429,8 +484,9 @@ pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
     if reader.get(3)? != END {
         return None;
     }
+    let range = -(1 << (depth - 1))..1 << (depth - 1);
     let mut samples = Vec::with_capacity(frames * 2);
-    for (u, v) in u.into_iter().zip(v) {
+    for (at, (u, v)) in u.into_iter().zip(v).enumerate() {
         let (left, right) = if weight == 0 {
             (u, v)
         } else {
@@ -439,8 +495,13 @@ pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
                 .wrapping_sub(weight.wrapping_mul(v) >> mix_bits);
             (left, left.wrapping_sub(v))
         };
-        samples.push(i16::try_from(left).ok()?);
-        samples.push(i16::try_from(right).ok()?);
+        for (channel, sample) in [left, right].into_iter().enumerate() {
+            let sample = match low.get(2 * at + channel) {
+                Some(&low) => sample.checked_mul(1 << shift)? | low,
+                None => sample,
+            };
+            samples.push(Some(sample).filter(|sample| range.contains(sample))?);
+        }
     }
     Some(samples)
 }

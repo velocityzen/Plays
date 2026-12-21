@@ -44,3 +44,41 @@ fn any_sound_comes_back_the_same_in_no_more_bytes_than_its_samples(tc: TestCase)
     let plain = (header_bits(frames) as usize + frames * 2 * 16 + 3).div_ceil(8);
     assert!(frame.len() <= plain, "{} bytes of {plain}", frame.len());
 }
+
+/// 24-bit stereo frames, up to a packet's: any samples, those near each
+/// other, or the loudest either way.
+fn sound_24(tc: &TestCase) -> Vec<i32> {
+    let frames = tc.draw(gs::integers::<usize>().min_value(1).max_value(FRAMES));
+    let kind = tc.draw(gs::integers::<u8>().max_value(2));
+    let (top, bottom) = ((1 << 23) - 1, -(1 << 23));
+    let mut sound = Vec::with_capacity(frames * 2);
+    let mut last = [0i32; 2];
+    for _ in 0..frames {
+        for (channel, last) in last.iter_mut().enumerate() {
+            let sample = match kind {
+                0 => tc.draw(gs::integers::<i32>().min_value(bottom).max_value(top)),
+                1 => (*last + tc.draw(gs::integers::<i32>().min_value(-70_000).max_value(70_000)))
+                    .clamp(bottom, top),
+                _ => match tc.draw(gs::booleans()) ^ (channel == 1) {
+                    true => top,
+                    false => bottom,
+                },
+            };
+            *last = sample;
+            sound.push(sample);
+        }
+    }
+    sound
+}
+
+/// Whatever the 24-bit sound, it comes back the same, in no more bytes
+/// than its samples take.
+#[hegel::test]
+fn any_24_bit_sound_comes_back_the_same_in_no_more_bytes_than_its_samples(tc: TestCase) {
+    let sound = sound_24(&tc);
+    let frames = sound.len() / 2;
+    let frame = encode_24(&sound);
+    assert_eq!(decode_24(&frame).as_ref(), Some(&sound));
+    let plain = (header_bits(frames) as usize + frames * 2 * 24 + 3).div_ceil(8);
+    assert!(frame.len() <= plain, "{} bytes of {plain}", frame.len());
+}

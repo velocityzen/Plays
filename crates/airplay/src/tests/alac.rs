@@ -20,6 +20,26 @@ fn tone(frames: usize) -> Vec<i16> {
     })
 }
 
+/// The tone in 24 bits: each sample 256 times the 16-bit one, and its low
+/// byte the finest detail, which goes as it is.
+fn tone_24(frames: usize) -> Vec<i32> {
+    tone(frames)
+        .into_iter()
+        .enumerate()
+        .map(|(at, sample)| i32::from(sample) << 8 | (at * 37 % 256) as i32)
+        .collect()
+}
+
+/// The bytes of a frame of 24-bit samples sent as they are.
+fn plain_bytes_24(frames: usize) -> usize {
+    (header_bits(frames) as usize + frames * 2 * 24 + 3).div_ceil(8)
+}
+
+/// The bytes shifted off, as a frame's header says.
+fn shifted(frame: &[u8]) -> u32 {
+    u32::from_be_bytes(frame[..4].try_into().unwrap()) >> 10 & 0b11
+}
+
 /// Samples no prediction gets near: noise from a fixed seed.
 fn noise(frames: usize) -> Vec<i16> {
     let mut seed = 0x2545_f491_u32;
@@ -143,4 +163,62 @@ fn what_isnt_a_whole_frame_of_16_bit_stereo_isnt_decoded() {
     longer[3] = 0xff;
     assert_eq!(decode(&longer), None, "more frames than a packet's");
     assert_eq!(decode(b"PCM, not ALAC"), None);
+}
+
+/// A 24-bit tone comes back the same: its low bytes shifted off and sent
+/// as they are, one byte, as its header says, and the rest coded, in well
+/// under the bytes of its samples.
+#[test]
+fn a_24_bit_tone_comes_back_the_same_its_low_bytes_sent_as_they_are() {
+    for frames in [FRAMES, 100, 1] {
+        let sound = tone_24(frames);
+        let frame = encode_24(&sound);
+        assert_eq!(decode_24(&frame).as_ref(), Some(&sound), "{frames} frames");
+        if frames == FRAMES {
+            assert_eq!(shifted(&frame), 1);
+            assert!(
+                frame.len() < plain_bytes_24(frames) * 3 / 4,
+                "{} bytes",
+                frame.len()
+            );
+        }
+    }
+}
+
+/// 24-bit noise goes as its samples are, three bytes each, nothing
+/// shifted off; the widest samples, either way, come back the same.
+#[test]
+fn noise_and_the_widest_samples_in_24_bits_come_back_the_same() {
+    let noise: Vec<i32> = noise(FRAMES)
+        .into_iter()
+        .enumerate()
+        .map(|(at, sample)| i32::from(sample) << 8 | (at * 151 % 256) as i32)
+        .collect();
+    let frame = encode_24(&noise);
+    assert_eq!(frame.len(), plain_bytes_24(FRAMES));
+    assert_eq!(shifted(&frame), 0);
+    assert_eq!(decode_24(&frame), Some(noise));
+    let (top, bottom) = ((1 << 23) - 1, -(1 << 23));
+    for sound in [
+        [top, bottom].repeat(FRAMES),
+        [bottom, top].repeat(FRAMES),
+        vec![top; FRAMES * 2],
+    ] {
+        assert_eq!(decode_24(&encode_24(&sound)), Some(sound));
+    }
+}
+
+/// A frame of one depth isn't taken for the other's, nor one that says
+/// more bytes are shifted off than this codes.
+#[test]
+fn a_frame_of_another_depth_isnt_decoded() {
+    let deep = encode_24(&tone_24(FRAMES));
+    let shallow = encode(&tone(FRAMES));
+    assert_eq!(decode(&deep), None, "24 bits as 16");
+    assert_eq!(decode_24(&shallow), None, "16 bits as 24");
+    let mut three = deep.clone();
+    three[2] |= 0b0000_1100;
+    assert_eq!(decode_24(&three), None, "three bytes shifted off");
+    assert_eq!(decode(&three), None);
+    assert_eq!(decode_24(&deep[..deep.len() / 2]), None, "cut short");
 }

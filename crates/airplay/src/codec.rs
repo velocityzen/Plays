@@ -95,6 +95,17 @@ const fn pcm(rate: u32, bits: u8, channels: u8, bit: u8) -> Format {
     }
 }
 
+/// ALAC in stereo.
+const fn alac(rate: u32, bits: u8, bit: u8) -> Format {
+    Format {
+        codec: Codec::Alac,
+        rate,
+        bits,
+        channels: 2,
+        bit,
+    }
+}
+
 /// AAC-ELD, coded from 16 bits' worth.
 const fn eld(rate: u32, channels: u8, bit: u8) -> Format {
     Format {
@@ -120,13 +131,7 @@ const fn lc(rate: u32, bit: u8) -> Format {
 impl Format {
     /// ALAC, 16-bit stereo at 44.1 kHz: what every speaker that takes
     /// ALAC takes.
-    pub const ALAC: Self = Self {
-        codec: Codec::Alac,
-        rate: 44_100,
-        bits: 16,
-        channels: 2,
-        bit: 18,
-    };
+    pub const ALAC: Self = alac(44_100, 16, 18);
     /// PCM, 16-bit stereo at 44.1 kHz: what every speaker takes.
     pub const PCM: Self = pcm(44_100, 16, 2, 11);
     /// AAC-LC and AAC-ELD, stereo at 44.1 kHz: what AirPlay 1 takes of
@@ -141,9 +146,12 @@ impl Format {
     /// and the faster first, ALAC before PCM of the same; of the lossy,
     /// AAC-LC before AAC-ELD, which gives up some of its sound for less
     /// delay.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 28] = [
+        alac(48_000, 24, 21),
         pcm(48_000, 24, 2, 17),
+        alac(44_100, 24, 19),
         pcm(44_100, 24, 2, 13),
+        alac(48_000, 16, 20),
         pcm(48_000, 16, 2, 15),
         Self::ALAC,
         Self::PCM,
@@ -365,6 +373,10 @@ impl Format {
     pub(crate) fn encode(self, samples: &[f32]) -> Vec<u8> {
         match (self.codec, self.bits) {
             (Codec::AacLc | Codec::AacEld, _) => Vec::new(),
+            (Codec::Alac, 24) => {
+                let samples: Vec<i32> = samples.iter().map(|&sample| to_24(sample)).collect();
+                alac::encode_24(&samples)
+            }
             (Codec::Alac, _) => {
                 let samples: Vec<i16> = samples.iter().map(|&sample| to_16(sample)).collect();
                 alac::encode(&samples)
@@ -390,6 +402,12 @@ impl Format {
     pub(crate) fn decode(self, payload: &[u8]) -> Option<Vec<f32>> {
         match (self.codec, self.bits) {
             (Codec::AacLc | Codec::AacEld, _) => Some(Vec::new()),
+            (Codec::Alac, 24) => Some(
+                alac::decode_24(payload)?
+                    .into_iter()
+                    .map(|sample| sample as f32 / FULL_24)
+                    .collect(),
+            ),
             (Codec::Alac, _) => Some(
                 alac::decode(payload)?
                     .into_iter()
