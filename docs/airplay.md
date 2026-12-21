@@ -71,12 +71,23 @@ asks for the password again.
 | Redundant packets        | Bit 11. RFC 2198, bit 61                                                                                                                               | ✓   | ✓        | ✓        | ⬜     |
 | Timed by NTP             | Timing requests 82, replies 83. Bit 45 (2). Plays answers only the receiver                                                                            | ✓   | ✓        |          | ✅     |
 | The receiver's latency   | `Audio-Latency` (1). `latencyMin`, `latencyMax` (2)                                                                                                    | ✓   | ✓        | ✓        | ✅     |
-| Buffered                 | Bit 40. Stream type 103 over TCP, sent ahead                                                                                                           |     |          | ✓        | ⬜     |
-| Timed by PTP             | Bit 41. `timingPeerInfo`, `SETPEERS`, `SETPEERSX` (bit 52)                                                                                             |     |          | ✓        | ⬜     |
-| Playing from a time      | `SETRATEANCHORTIME`, on the PTP clock                                                                                                                  |     |          | ✓        | ⬜     |
-| Flushing a range         | `FLUSHBUFFERED`                                                                                                                                        |     |          | ✓        | ⬜     |
+| Buffered                 | Bit 40. Stream type 103 over TCP, sent ahead                                                                                                           |     |          | ✓        | ✅     |
+| Timed by PTP             | Bit 41. `timingPeerInfo`, `SETPEERS`, `SETPEERSX` (bit 52)                                                                                             |     |          | ✓        | ✅     |
+| Playing from a time      | `SETRATEANCHORTIME`, on the PTP clock                                                                                                                  |     |          | ✓        | ✅     |
+| Flushing a range         | `FLUSHBUFFERED`                                                                                                                                        |     |          | ✓        | ✅     |
 | Several speakers in step | Buffered and PTP, with the `groupUUID` of a group                                                                                                      |     |          | ✓        | ⬜     |
 | From Apple's servers     | Bit 34, flag 6: the receiver fetches it                                                                                                                |     | ✓        | ✓        | ⬜     |
+
+A speaker that sets bits 40 and 41 gets the formats that it lists in
+`bufferStream` buffered. Plays sends each such format buffered first, and
+then in realtime. Plays follows the speaker's PTP clock and keeps no clock
+of its own, as Shairport Sync's nqptp does. Plays listens on ports 319
+and 320, tells the speaker its peers, and takes the time from each
+Follow_Up. The first packet plays 1.5 s after it goes, on that clock.
+Plays sends the format in realtime in these cases: Plays reaches the
+speaker over IPv6, another program holds the ports, the speaker's clock
+says nothing for 3 s, or the speaker refuses the stream. Plays sends buffered packets as they are due, as in
+realtime.
 
 ### Encryption
 
@@ -99,7 +110,8 @@ PCM at 48 kHz and 24-bit, then lower rates and sizes, ALAC before PCM at
 before AAC-LC, then AAC-ELD. If the speaker refuses the format, or lists
 no formats, Plays tries the next one. A speaker that plays a format for
 10 seconds without an error starts in that format next time. A speaker
-lost before then starts one format lower. Plays keeps these formats in
+lost before then starts one step lower: from buffered to realtime, and
+from realtime to the next format. Plays keeps these formats in
 `airplay-sound.json`, beside `airplay.json`. Plays sends no sound to a
 speaker that lists no format that Plays sends.
 

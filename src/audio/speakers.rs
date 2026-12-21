@@ -229,7 +229,7 @@ impl Speakers {
             Err(err) => log::info!("airplay: {} didn't say its volume: {err}", receiver.name),
         }
         let on_event =
-            speaker_formats::keeping(self.formats.clone(), receiver.id, stream.format(), on_event);
+            speaker_formats::keeping(self.formats.clone(), receiver.id, stream.sound(), on_event);
         output
             .play_to_speaker(stream, events, id.to_owned(), receiver.name, on_event)
             .cloned()

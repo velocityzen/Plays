@@ -46,3 +46,24 @@ fn a_resent_packet_is_the_original_wrapped() {
     assert_eq!(receiver::resent(&reply), Some(packet.as_slice()));
     assert_eq!(receiver::audio(&packet), Some((513, 9)));
 }
+
+/// A buffered packet's sequence number is in the 24 bits after its first
+/// byte, from 103 in the top one; it wraps around past them.
+#[test]
+fn a_buffered_header_has_a_24_bit_sequence_number() {
+    let header = buffered_header(FIRST_BUFFERED | 0x1234, 0xA0B0_C0D0, 7);
+    assert_eq!(header[..4], [0x80, 103, 0x12, 0x34]);
+    assert_eq!(
+        receiver::buffered(&header),
+        Some((FIRST_BUFFERED | 0x1234, 0xA0B0_C0D0))
+    );
+    assert_eq!(header[8..], 7u32.to_be_bytes());
+    let last = buffered_header(BUFFERED_SEQ, 0, 0);
+    assert_eq!(receiver::buffered(&last), Some((BUFFERED_SEQ, 0)));
+    assert_eq!(
+        buffered_header(BUFFERED_SEQ + 1, 0, 0)[..4],
+        [0x80, 0, 0, 0]
+    );
+    assert_eq!(receiver::buffered(&header[..11]), None);
+    assert_eq!(receiver::buffered(&audio_header(false, 1, 0, 0)[1..]), None);
+}

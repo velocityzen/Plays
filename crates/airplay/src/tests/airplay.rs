@@ -1589,7 +1589,7 @@ fn a_speaker_started_from_a_format_gets_that_or_the_next_it_lists() {
             &fake.device(),
             None,
             &sender(),
-            Some(start),
+            Some(Sound::realtime(start)),
             &|_| None,
             stepped(),
         )

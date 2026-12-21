@@ -497,3 +497,17 @@ fn an_airplay_1_speaker_is_announced_as_it_takes_sound() {
     assert_eq!(kept.0.lock().iter().find_map(sound), Some(packet));
     stream.stop();
 }
+
+/// Buffered sound's packets come each after its length, which counts its
+/// own two bytes: one too short for that, or cut off, ends them.
+#[test]
+fn buffered_packets_come_after_their_length() {
+    let mut stream: &[u8] = &[0, 5, 1, 2, 3, 0, 2, 0, 6, 9];
+    assert_eq!(framed(&mut stream), Some(vec![1, 2, 3]));
+    assert_eq!(framed(&mut stream), Some(vec![]));
+    assert_eq!(framed(&mut stream), None, "cut off");
+    let mut short: &[u8] = &[0, 1, 7];
+    assert_eq!(framed(&mut short), None);
+    let mut nothing: &[u8] = &[];
+    assert_eq!(framed(&mut nothing), None);
+}

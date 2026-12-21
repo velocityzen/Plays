@@ -322,6 +322,56 @@ fn a_speaker_that_lists_aac_eld_alone_gets_the_mix_in_it() {
     a_speaker_that_lists_alone_gets_the_mix_in(airplay::Format::AAC_ELD);
 }
 
+/// A speaker that takes PCM buffered gets the mix so: over TCP, played
+/// from a time on its PTP clock, which a follower here follows.
+#[test]
+fn a_speaker_that_buffers_gets_the_mix_buffered() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    let clock = network::clock::Clock::system();
+    let here = std::net::Ipv4Addr::LOCALHOST.into();
+    let me = 0x0200_00FF_FE00_0099;
+    let ptp = airplay::Ptp::listen(clock.clone(), me, here, (0, 0), speaker.ptp_port());
+    let ptp = Arc::new(ptp.expect("ports for PTP here"));
+    let pcm = airplay::Format::PCM.audio_format();
+    let mut state = speaker.state();
+    state.list_formats(pcm);
+    state.list_buffered(pcm);
+    state.ptp_port = Some(ptp.addresses().1.port());
+    drop(state);
+    let sender = Sender::new("Plays");
+    let (stream, events) = AudioStream::connect_following(
+        &speaker.device(),
+        None,
+        &sender,
+        None,
+        &|_| None,
+        clock,
+        &ptp,
+    )
+    .expect("connected to the fake");
+    let buffered = airplay::Sound::buffered(airplay::Format::PCM);
+    assert_eq!(stream.sound(), buffered);
+    let mixer = Mixer::new(44_100, 1.0);
+    tone_in(&mixer, 10.0);
+    let mut output = AudioOutput::with_mixer(mixer.clone());
+    output
+        .play_to_speaker(stream, events, "airplay:s".into(), "S".into(), |_| {})
+        .expect("playing through it");
+    assert!(speaker.wait_for(|state| state.packets.len() >= 10));
+    drop(output);
+
+    let state = speaker.state();
+    let anchored = |request: &airplay::fake::Received| request.method == "SETRATEANCHORTIME";
+    assert!(state.requests.iter().any(anchored), "told when to play");
+    assert!(
+        state
+            .packets
+            .values()
+            .any(|packet| packet.samples.iter().any(|sample| sample.abs() > 0.01)),
+        "the tone"
+    );
+}
+
 /// A speaker that lists PCM, 24-bit stereo at 48 kHz, gets the mix in it:
 /// the mixer at 48 kHz, finer than 16 bits.
 #[test]

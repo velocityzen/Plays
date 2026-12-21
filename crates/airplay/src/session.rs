@@ -220,6 +220,17 @@ impl Control {
     /// AirPlay 2's first SETUP: who we are, and where our clock is. Then
     /// the event connection it gives, and feedback.
     pub fn setup(&mut self, sender: &Sender) -> Result<()> {
+        self.setup_timed(sender, false)
+    }
+
+    /// As `setup`, for a stream timed by PTP: by the speaker's clock,
+    /// which it's told we follow, from this computer's address.
+    pub fn setup_by_ptp(&mut self, sender: &Sender) -> Result<()> {
+        self.setup_timed(sender, true)
+    }
+
+    fn setup_timed(&mut self, sender: &Sender, ptp: bool) -> Result<()> {
+        let local = self.connection().local;
         let mut body = Dictionary::new();
         let mut put = |key: &str, value: Value| {
             body.insert(key.to_owned(), value);
@@ -227,11 +238,20 @@ impl Control {
         put("deviceID", sender.id.clone().into());
         put("macAddress", sender.id.clone().into());
         put("sessionUUID", self.session_uuid.clone().into());
-        put(
-            "timingPort",
-            Value::Integer(u64::from(self.timing_port).into()),
-        );
-        put("timingProtocol", "NTP".into());
+        if ptp {
+            put("timingProtocol", "PTP".into());
+            put("timingPeerInfo", Value::Dictionary(peer(local)));
+            put(
+                "timingPeerList",
+                Value::Array(vec![Value::Dictionary(peer(local))]),
+            );
+        } else {
+            put(
+                "timingPort",
+                Value::Integer(u64::from(self.timing_port).into()),
+            );
+            put("timingProtocol", "NTP".into());
+        }
         put("isMultiSelectAirPlay", true.into());
         put("groupContainsGroupLeader", false.into());
         put("model", "iPhone14,3".into());
@@ -255,6 +275,22 @@ impl Control {
         // so at once, rather than waiting for an answer.
         self.answer_to = None;
         self.keep_alive(|| Request::rtsp("POST", "/feedback"))
+    }
+
+    /// Tell the speaker who its PTP clock is shared with: itself and us,
+    /// by address, as SETPEERSX does for one that takes it (features bit
+    /// 52), or SETPEERS.
+    pub fn set_peers(&self, peers: &[IpAddr], extended: bool) -> Result<()> {
+        let (method, peers) = if extended {
+            let peers = peers.iter().map(|ip| Value::Dictionary(peer(*ip)));
+            ("SETPEERSX", peers.collect())
+        } else {
+            let peers = peers.iter().map(|ip| Value::String(ip.to_string()));
+            ("SETPEERS", peers.collect())
+        };
+        let uri = self.uri();
+        self.exchange(Request::rtsp(method, uri).plist(Value::Array(peers)))?;
+        Ok(())
     }
 
     /// Connect to where the receiver talks back, and answer it: encrypted
@@ -413,6 +449,18 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<JoinHandle<
 }
 
 /// A number from a property list.
+/// A PTP peer, as SETUP and SETPEERSX name one: its addresses, and what
+/// it's known by, which is its address too.
+fn peer(ip: IpAddr) -> Dictionary {
+    let mut peer = Dictionary::new();
+    peer.insert(
+        "Addresses".into(),
+        Value::Array(vec![Value::String(ip.to_string())]),
+    );
+    peer.insert("ID".into(), Value::String(ip.to_string()));
+    peer
+}
+
 pub(crate) fn unsigned(value: Option<&Value>) -> Option<u64> {
     value?.as_unsigned_integer()
 }

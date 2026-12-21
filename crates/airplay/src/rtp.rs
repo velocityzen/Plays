@@ -45,6 +45,23 @@ pub fn audio_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12
     header
 }
 
+/// Buffered sound's sequence numbers, in 24 bits, from where the payload
+/// type is in realtime's header; the first packet's is 103 in its top byte
+/// and any 16 bits below, as receivers have taken it.
+pub const BUFFERED_SEQ: u32 = (1 << 24) - 1;
+pub const FIRST_BUFFERED: u32 = 103 << 16;
+
+/// A buffered packet's header: realtime's, but its sequence number in the
+/// 24 bits after the first byte.
+pub fn buffered_header(seq: u32, timestamp: u32, ssrc: u32) -> [u8; 12] {
+    let mut header = [0; 12];
+    header[0] = 0x80;
+    header[1..4].copy_from_slice(&(seq & BUFFERED_SEQ).to_be_bytes()[1..]);
+    header[4..8].copy_from_slice(&timestamp.to_be_bytes());
+    header[8..12].copy_from_slice(&ssrc.to_be_bytes());
+    header
+}
+
 /// Tells the receiver that the frame at RTP time `now` is sent at NTP time
 /// `ntp`, and to play it `latency` frames later.
 pub fn sync(first: bool, now: u32, latency: u32, ntp: u64) -> [u8; 20] {
@@ -119,6 +136,16 @@ pub mod receiver {
         (packet.len() >= 12 && packet[1] & !MARKER == AUDIO).then(|| {
             (
                 u16::from_be_bytes([packet[2], packet[3]]),
+                u32::from_be_bytes(packet[4..8].try_into().unwrap()),
+            )
+        })
+    }
+
+    /// A buffered packet's sequence number, in 24 bits, and RTP time.
+    pub fn buffered(packet: &[u8]) -> Option<(u32, u32)> {
+        (packet.len() >= 12 && packet[0] == 0x80).then(|| {
+            (
+                u32::from_be_bytes(packet[0..4].try_into().unwrap()) & BUFFERED_SEQ,
                 u32::from_be_bytes(packet[4..8].try_into().unwrap()),
             )
         })

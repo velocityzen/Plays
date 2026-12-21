@@ -5,7 +5,7 @@ use super::*;
 use crate::audio::speaker_formats::SpeakerFormats;
 use crate::cast::pairings::Said;
 use crate::files::Folder;
-use airplay::Format;
+use airplay::{Format, Sound};
 use media::Mixer;
 use media::output::DeviceEvent;
 
@@ -93,11 +93,11 @@ fn a_speaker_gets_its_best_format_or_starts_where_it_played_before() {
     assert_eq!(heard.recv(), Ok(DeviceEvent::Lost));
     assert_eq!(
         formats.start_for(&receiver),
-        Some(Format::ALL[1]),
-        "a format down"
+        Some(Sound::buffered(Format::ALL[1])),
+        "a format down, which it takes in realtime"
     );
 
-    formats.played(&receiver, Format::ALAC);
+    formats.played(&receiver, Sound::realtime(Format::ALAC));
     let playing = speakers.open(&mut output, id, |_| {}).expect("playing");
     assert_eq!(playing.rate, 44_100, "where it played before");
     assert!(speaker.wait_for(|state| {

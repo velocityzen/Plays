@@ -297,6 +297,18 @@ impl Format {
         Some(Self::among(formats))
     }
 
+    /// The formats a speaker's `GET /info` says it takes as buffered
+    /// sound, the best first: `supportedFormats`' `bufferStream`. None
+    /// where it doesn't say.
+    pub fn buffered_in(info: &Dictionary) -> Option<Vec<Self>> {
+        let formats = info
+            .get("supportedFormats")?
+            .as_dictionary()?
+            .get("bufferStream")?
+            .as_unsigned_integer()?;
+        Some(Self::among(formats))
+    }
+
     /// AirPlay 2's compression type, `ct`.
     pub(crate) fn compression_type(self) -> u64 {
         match self.codec {
@@ -463,6 +475,80 @@ impl fmt::Display for Format {
         } else {
             write!(f, "{codec}, {channels} at {kilohertz} kHz")
         }
+    }
+}
+
+/// How a speaker's sound goes: in a format, buffered or in realtime. Each
+/// format of `Format::ALL` goes buffered first, where the speaker takes
+/// it so: over TCP, sent ahead, and timed by the speaker's PTP clock, it
+/// rides out more of the network. Then in realtime.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct Sound {
+    pub format: Format,
+    pub buffered: bool,
+}
+
+impl Sound {
+    /// Suffixed to a buffered one's name.
+    const BUFFERED: &str = "/buffered";
+
+    pub fn realtime(format: Format) -> Self {
+        Self {
+            format,
+            buffered: false,
+        }
+    }
+
+    pub fn buffered(format: Format) -> Self {
+        Self {
+            format,
+            buffered: true,
+        }
+    }
+
+    /// Where it ranks among those Plays sends, the best first: none of a
+    /// format it doesn't send.
+    pub(crate) fn rank(self) -> Option<usize> {
+        let at = Format::ALL.iter().position(|known| *known == self.format)?;
+        Some(2 * at + usize::from(!self.buffered))
+    }
+
+    /// The next one down: buffered, the format in realtime; in realtime,
+    /// the next format down, buffered. None from the last.
+    pub fn below(self) -> Option<Self> {
+        if self.buffered {
+            return Some(Self::realtime(self.format));
+        }
+        self.format.below().map(Self::buffered)
+    }
+
+    /// What it's kept as: the format's name, such as `PCM/48000/24/2`,
+    /// with `/buffered` after it if it is.
+    pub fn name(self) -> String {
+        let name = self.format.name();
+        if self.buffered {
+            name + Self::BUFFERED
+        } else {
+            name
+        }
+    }
+
+    /// The one kept as `name`, if Plays sends it.
+    pub fn named(name: &str) -> Option<Self> {
+        match name.strip_suffix(Self::BUFFERED) {
+            Some(format) => Format::named(format).map(Self::buffered),
+            None => Format::named(name).map(Self::realtime),
+        }
+    }
+}
+
+impl fmt::Display for Sound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.format)?;
+        if self.buffered {
+            write!(f, ", buffered")?;
+        }
+        Ok(())
     }
 }
 

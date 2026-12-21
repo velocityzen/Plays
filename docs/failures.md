@@ -26,6 +26,10 @@ Plays does not do yet but that are possible, see
 - On Linux, Plays sends no AAC-ELD to AirPlay speakers. No AAC-ELD
   encoder is free to ship under the LGPL. A speaker that takes AAC-ELD
   alone gets no sound.
+- Plays sends buffered sound only if it can open ports 319 and 320 for
+  PTP. On Linux, these ports need root or `CAP_NET_BIND_SERVICE`. On
+  macOS, the AirPlay Receiver can hold them. Without them, speakers get
+  realtime sound.
 - If no keychain takes the pairing of a TV, Plays keeps it in its own
   folder, which belongs only to its owner. This happens on Linux without a
   Secret Service (GNOME Keyring, KWallet), or with the Secret Service

@@ -1,8 +1,9 @@
-//! The format each AirPlay speaker played in, kept in the app's folder
-//! (`airplay-sound.json`) by the speaker's id, so the next connection to
-//! it starts there rather than from the best it lists: what played ten
-//! seconds without an error, or a format down from one lost before then.
-//! Without a folder, as in tests, they're kept while the app runs.
+//! The format each AirPlay speaker played in, buffered or in realtime,
+//! kept in the app's folder (`airplay-sound.json`) by the speaker's id, so
+//! the next connection to it starts there rather than from the best it
+//! lists: what played ten seconds without an error, or one down from what
+//! was lost before then. Without a folder, as in tests, they're kept while
+//! the app runs.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use airplay::Format;
+use airplay::Sound;
 use media::output::DeviceEvent;
 use parking_lot::Mutex;
 
@@ -20,7 +21,7 @@ const FILE: &str = "airplay-sound.json";
 
 pub struct SpeakerFormats {
     file: Option<PathBuf>,
-    /// Each speaker's format, by its id, as `Format::name` gives it.
+    /// Each speaker's sound, by its id, as `Sound::name` gives it.
     kept: Mutex<BTreeMap<String, String>>,
 }
 
@@ -44,29 +45,27 @@ impl SpeakerFormats {
         }
     }
 
-    /// The format to start speaker `id` from, if one's kept that Plays
-    /// still sends.
-    pub fn start_for(&self, id: &str) -> Option<Format> {
-        self.kept
-            .lock()
-            .get(id)
-            .and_then(|name| Format::named(name))
+    /// Where to start speaker `id` from, if one's kept that Plays still
+    /// sends.
+    pub fn start_for(&self, id: &str) -> Option<Sound> {
+        self.kept.lock().get(id).and_then(|name| Sound::named(name))
     }
 
-    /// Speaker `id` played ten seconds in `format`: it starts there next.
-    pub fn played(&self, id: &str, format: Format) {
-        self.keep(id, Some(format));
+    /// Speaker `id` played ten seconds in `sound`: it starts there next.
+    pub fn played(&self, id: &str, sound: Sound) {
+        self.keep(id, Some(sound));
     }
 
-    /// Speaker `id` was lost in `format` before it played ten seconds: it
-    /// starts a format down next; lost in the last, from its best again.
-    pub fn lost(&self, id: &str, format: Format) {
-        self.keep(id, format.below());
+    /// Speaker `id` was lost in `sound` before it played ten seconds: it
+    /// starts one down next, from buffered to realtime, from realtime to
+    /// the next format; lost in the last, from its best again.
+    pub fn lost(&self, id: &str, sound: Sound) {
+        self.keep(id, sound.below());
     }
 
-    fn keep(&self, id: &str, format: Option<Format>) {
+    fn keep(&self, id: &str, sound: Option<Sound>) {
         let mut kept = self.kept.lock();
-        let name = format.map(Format::name);
+        let name = sound.map(Sound::name);
         if kept.get(id) == name.as_ref() {
             return;
         }
@@ -90,25 +89,25 @@ impl SpeakerFormats {
     }
 }
 
-/// What speaker `id`, playing in `format`, does, kept in `formats` as it
+/// What speaker `id`, playing in `sound`, does, kept in `formats` as it
 /// happens: settled, it played there; lost before it settled, it didn't.
 /// Then `on_event` hears it, but for its settling, which is kept alone.
 pub fn keeping(
     formats: Arc<SpeakerFormats>,
     id: String,
-    format: Format,
+    sound: Sound,
     on_event: impl Fn(DeviceEvent) + Send + 'static,
 ) -> impl Fn(DeviceEvent) + Send + 'static {
     let settled = AtomicBool::new(false);
     move |event| match event {
         DeviceEvent::Settled => {
             settled.store(true, Ordering::Relaxed);
-            formats.played(&id, format);
+            formats.played(&id, sound);
         }
         DeviceEvent::Lost => {
             if !settled.load(Ordering::Relaxed) {
-                log::info!("airplay: {id} was lost before it settled in {format}");
-                formats.lost(&id, format);
+                log::info!("airplay: {id} was lost before it settled in {sound}");
+                formats.lost(&id, sound);
             }
             on_event(event);
         }

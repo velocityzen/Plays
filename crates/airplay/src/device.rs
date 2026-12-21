@@ -20,6 +20,8 @@ impl Features {
     pub const HOMEKIT_PAIRING: u32 = 46;
     pub const COREUTILS_PAIRING: u32 = 48;
     pub const VIDEO_V2: u32 = 49;
+    /// SETPEERSX, which names each PTP peer in a dictionary.
+    pub const PEERS_EXTENDED: u32 = 52;
 
     /// From `0xLOW` or `0xLOW,0xHIGH`.
     pub fn parse(text: &str) -> Option<Self> {
@@ -172,6 +174,13 @@ impl Device {
 
     pub fn plays_audio(&self) -> bool {
         self.features.has(Features::AUDIO)
+    }
+
+    /// Whether it takes buffered sound, timed by PTP.
+    pub fn takes_buffered(&self) -> bool {
+        self.airplay2()
+            && self.features.has(Features::BUFFERED_AUDIO)
+            && self.features.has(Features::PTP)
     }
 
     /// Whether it speaks AirPlay 2, which pairs before anything else.

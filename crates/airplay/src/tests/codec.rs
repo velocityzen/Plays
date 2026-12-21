@@ -346,3 +346,79 @@ fn louder_than_full_goes_at_full() {
         Some(vec![32_767.0 / 32_768.0, -1.0])
     );
 }
+
+/// Every format, buffered and in realtime: the best first.
+fn every_sound() -> Vec<Sound> {
+    Format::ALL
+        .into_iter()
+        .flat_map(|format| [Sound::buffered(format), Sound::realtime(format)])
+        .collect()
+}
+
+/// A sound is kept by its format's name, with `/buffered` after a
+/// buffered one's, and read back; a realtime one's name is its format's.
+#[test]
+fn a_sound_is_kept_by_name_and_read_back() {
+    for sound in every_sound() {
+        assert_eq!(Sound::named(&sound.name()), Some(sound), "{sound}");
+    }
+    assert_eq!(Sound::realtime(Format::ALAC).name(), "ALAC/44100/16/2");
+    assert_eq!(
+        Sound::named("ALAC/44100/16/2/buffered"),
+        Some(Sound::buffered(Format::ALAC))
+    );
+    for name in [
+        "",
+        "/buffered",
+        "ALAC/44100/16/2/buffered/buffered",
+        "ALAC/buffered",
+    ] {
+        assert_eq!(Sound::named(name), None, "{name:?}");
+    }
+}
+
+/// Down from a buffered format is the same in realtime; down from that,
+/// the next format buffered; down from the last, nothing.
+#[test]
+fn a_sound_steps_down_from_buffered_to_realtime_then_to_the_next_format() {
+    let every = every_sound();
+    for pair in every.windows(2) {
+        assert_eq!(pair[0].below(), Some(pair[1]), "{}", pair[0]);
+        assert!(pair[0].rank() < pair[1].rank(), "{}", pair[0]);
+    }
+    assert_eq!(every.last().unwrap().below(), None);
+    assert_eq!(every[0].rank(), Some(0));
+    assert_eq!(
+        Sound::buffered(Format::PCM).to_string(),
+        "PCM, 16-bit stereo at 44.1 kHz, buffered"
+    );
+    assert_eq!(
+        Sound::realtime(Format::PCM).to_string(),
+        Format::PCM.to_string()
+    );
+}
+
+/// The formats a speaker takes buffered are its `bufferStream`'s, which
+/// it may not say.
+#[test]
+fn the_formats_taken_buffered_are_those_of_buffer_stream() {
+    let mut supported = Dictionary::new();
+    supported.insert(
+        "audioStream".into(),
+        Value::Integer(Format::PCM.audio_format().into()),
+    );
+    let mut info = Dictionary::new();
+    info.insert(
+        "supportedFormats".into(),
+        Value::Dictionary(supported.clone()),
+    );
+    assert_eq!(Format::buffered_in(&info), None);
+    let both = Format::ALAC.audio_format() | Format::AAC_LC.audio_format();
+    supported.insert("bufferStream".into(), Value::Integer(both.into()));
+    info.insert("supportedFormats".into(), Value::Dictionary(supported));
+    assert_eq!(
+        Format::buffered_in(&info),
+        Some(vec![Format::ALAC, Format::AAC_LC])
+    );
+    assert_eq!(Format::buffered_in(&Dictionary::new()), None);
+}
