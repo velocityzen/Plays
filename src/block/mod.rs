@@ -36,6 +36,7 @@ mod tracks;
 mod tracks_view;
 mod visualizer;
 
+pub(crate) use add_urls_view::urls;
 pub use block::Block;
 pub use block::playback::Direction;
 pub use block::screenshot;
