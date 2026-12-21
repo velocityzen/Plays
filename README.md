@@ -281,9 +281,6 @@ supports, see [docs/airplay.md](docs/airplay.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR
   screen there yet.
-- Plays picks a Dolby Vision shot's trims by the peak of the display that
-  they were made for. It leaves out that display's black and primaries
-  (level 10).
 - Plays does not use the primaries of the display that Dolby Vision was
   mastered on (level 9) to fit its colors to the screen.
 - On Linux, Plays copies frames decoded on the GPU back from the GPU to draw

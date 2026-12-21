@@ -3,7 +3,7 @@ use hegel::generators as gs;
 
 use super::*;
 use crate::shot::{GRADED_WHITE_NITS, TABLE_STEPS, saturated, six_vectored};
-use crate::{CmVersion, MOST_ANCHORS, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
+use crate::{CmVersion, MOST_ANCHORS, Primaries, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -312,6 +312,8 @@ fn shot_curve(tc: &TestCase) -> Option<ShotCurve> {
                     std::array::from_fn(|_| tc.draw(gs::integers::<u8>()))
                 }),
                 tone_detail: code(),
+                black: code(),
+                primaries: Primaries::of_index(tc.draw(gs::integers::<u8>().max_value(3))),
             })
             .collect();
         let version = if tc.draw(gs::booleans()) {
@@ -403,7 +405,7 @@ fn faint(shot: &ShotCurve, light: [f32; 3]) -> f32 {
     let brightest = crate::bt2020_to_bt709(light)
         .into_iter()
         .fold(0.0, f32::max);
-    let fitted = shot.fitted(GRADED_WHITE_NITS);
+    let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
     let steps = TABLE_STEPS as f32;
     let mut faint = 0.0;
     let [darkest, brightest_in_shot] = fitted.shape.ends();
@@ -438,7 +440,7 @@ fn fitted_by(
         if brightest <= 0.0 {
             return rgb;
         }
-        let fitted = shot.fitted(GRADED_WHITE_NITS);
+        let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
         let lit = fitted.light(brightest);
         let [.., chroma, saturation] = fitted.trims;
         let rgb = rgb.map(|c| c * lit / brightest);
@@ -860,7 +862,7 @@ fn tone_detail_adds_back_the_contrast_a_shots_fitting_flattens_as_far_as_it_says
     // share kept that its picture's detail gives there.
     let shot = detailed_shot(4095);
     let rows = fitted_rows(&mut mapper, &shot, &picture, true);
-    let fitted = shot.fitted(GRADED_WHITE_NITS);
+    let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
     for (x, y) in [(16, 8), (17, 8), (0, 0), (31, 15), (5, 0)] {
         let detail = mapper.detail.rows(y).expect("readied").at(x);
         let signal = f32::from(pq_code(stripes(x, y))) / 65535.0;
@@ -1010,7 +1012,7 @@ fn a_readied_pictures_pixels_come_out_as_their_detail_works_out(tc: TestCase) {
         .collect();
     let mut mapper = ToneMapper::new(Transfer::Pq);
     let rows = fitted_rows(&mut mapper, &shot, &picture, true);
-    let fitted = shot.fitted(GRADED_WHITE_NITS);
+    let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
     // A shot without tone detail readies none.
     assert_eq!(mapper.detail.rows(0).is_some(), code > 0);
     for (y, row) in rows.iter().enumerate() {

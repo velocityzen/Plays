@@ -108,7 +108,12 @@ impl MetalRenderer {
             {
                 continue;
             }
-            let params = HdrSurfaceParams::new(buffer, &surface.look, self.edr_headroom);
+            let params = HdrSurfaceParams::new(
+                buffer,
+                &surface.look,
+                self.edr_headroom,
+                self.screen_primaries,
+            );
             if params.tone_detail() <= 0. {
                 continue;
             }

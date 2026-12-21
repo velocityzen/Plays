@@ -6,7 +6,7 @@
 //! `Tone`) is worked out here; the pass is Metal's (`os`).
 
 use ::hdr::{
-    GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS, SHOT_DETAIL_PARAM,
+    GRADED_WHITE_NITS, Primaries, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS, SHOT_DETAIL_PARAM,
     SHOT_PARAMS, SceneCurve, ShaderParams, ShotCurve, TONE_PARAMS, TV_GAMMA, ToneMapping, Transfer,
     bt2020_to_bt709, peak_nits,
 };
@@ -483,7 +483,7 @@ impl Tone {
             .then(|| ShotCurve::of(decoded))
             .flatten()
             .map_or([0.0; SHOT_PARAMS], |curve| {
-                curve.fitted(GRADED_WHITE_NITS).params()
+                curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709).params()
             });
         Self {
             scene,

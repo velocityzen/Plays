@@ -12,8 +12,8 @@ use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
 use hdr::{
-    GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_DETAIL_PARAM, SHOT_PARAMS,
-    TONE_PARAMS,
+    GRADED_WHITE_NITS, Primaries, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_DETAIL_PARAM,
+    SHOT_PARAMS, TONE_PARAMS,
 };
 use std::sync::Arc;
 
@@ -89,8 +89,9 @@ impl YuvParams {
                 },
             )),
             shot_curve: bytemuck::cast(surface.shot_curve.map_or([0.; SHOT_PARAMS], |curve| {
-                // The swapchain's top is SDR white, Dolby's 100 nits.
-                curve.fitted(GRADED_WHITE_NITS).params()
+                // The swapchain's top is SDR white, Dolby's 100 nits, and
+                // its primaries BT.709's.
+                curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709).params()
             })),
             // Under the swapchain's top, SDR white.
             tone_curve: bytemuck::cast(surface.tone_curve.params(1., color.peak_nits)),

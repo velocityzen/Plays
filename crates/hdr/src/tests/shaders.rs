@@ -5,10 +5,10 @@ use crate::{
     BT709_LUMA, BT709_TO_BT2020, BT709_TO_LMS, BT2020_LUMA, BT2020_TO_BT709, CmVersion,
     DETAIL_ACROSS, DETAIL_DOWN, DETAIL_EDGES, Fit, HLG_A, HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS,
     ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
-    PQ_PEAK_NITS, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES, SceneCurve, ShaderParams, ShotCurve,
-    ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020, bt2020_to_bt709, hlg_nits_to_scene,
-    hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits, reinhard, scene_to_hlg, srgb_decode,
-    srgb_encode, tone_map,
+    PQ_PEAK_NITS, Primaries, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES, SceneCurve, ShaderParams,
+    ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020, bt2020_to_bt709,
+    hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits, reinhard,
+    scene_to_hlg, srgb_decode, srgb_encode, tone_map,
 };
 #[cfg(target_os = "macos")]
 use crate::{SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
@@ -398,7 +398,7 @@ impl Case {
     /// `shot` fitted to the screen, whose SDR white Dolby grades at 100
     /// nits.
     fn shot_fit(&self, shot: &ShotCurve) -> ShotFit {
-        shot.fitted(self.headroom * crate::GRADED_WHITE_NITS)
+        shot.fitted(self.headroom * crate::GRADED_WHITE_NITS, Primaries::Bt709)
     }
 
     /// What `function` gives `v` on the CPU.
@@ -511,9 +511,12 @@ fn shot() -> ShotCurve {
 
 /// `shot`'s for CM v4's curve, its trims for 100 and 600 nits making the
 /// shot's average steeper and flatter, and turning and scaling its colors'
-/// chroma, each of the six its own way.
+/// chroma, each of the six its own way, made for displays of a black of
+/// none and of a brighter one than a screen's.
 fn cm_v4_shot() -> ShotCurve {
     let mut trims = shot().trims().to_vec();
+    trims[0].black = 0;
+    trims[1].black = 300;
     trims[0].mid_contrast = 2048 + 600;
     trims[1].mid_contrast = 2048 - 400;
     trims[0].vectors = [[200, 90, 128, 160, 40, 255], [100, 200, 128, 0, 150, 60]];
@@ -524,11 +527,13 @@ fn cm_v4_shot() -> ShotCurve {
     ShotCurve::new([0, 1229, 2774], [2048, 1434, 2048], 3079, &trims).for_version(CmVersion::V4_0)
 }
 
-/// `shot`'s, or CM v4's, its trims for 100 and 600 nits with tone detail.
+/// `shot`'s, or CM v4's, its trims for 100 and 600 nits with tone detail,
+/// the first made for a display brighter in black than a screen.
 fn detailed(shot: ShotCurve) -> ShotCurve {
     let mut trims = shot.trims().to_vec();
     trims[0].tone_detail = 2048;
     trims[1].tone_detail = 512;
+    trims[0].black = 200;
     ShotCurve::new(shot.level1, shot.level3, shot.mastered, &trims).for_version(shot.version)
 }
 

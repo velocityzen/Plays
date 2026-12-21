@@ -2,7 +2,7 @@ use ::hdr::testing::{
     Block, NEUTRAL, attach_hdr10, attach_hdr10_plus, attach_rpu_blocks, level2, profile5,
 };
 use ::hdr::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2};
-use ::hdr::{ShotCurve, Trim};
+use ::hdr::{Primaries, ShotCurve, Trim};
 
 use super::*;
 
@@ -250,7 +250,11 @@ fn fits_dolby_vision_by_its_shots_curve_and_trims_where_asked() {
 
     let mut hdr10 = grey_at(600.0);
     assert!(curve.attach(&mut hdr10));
-    let want = f64::from(curve.fitted(100.0).light((600.0 / 203.0) as f32));
+    let want = f64::from(
+        curve
+            .fitted(100.0, Primaries::Bt709)
+            .light((600.0 / 203.0) as f32),
+    );
     let pq = Conversion::ToSdr(Transfer::Pq);
     let (followed, not) = (run(&hdr10, pq, true), run(&hdr10, pq, false));
     assert!((followed - want).abs() < 0.02, "{followed} {want}");
@@ -274,7 +278,7 @@ fn fits_dolby_vision_by_its_shots_curve_and_trims_where_asked() {
         reshaping: &reshaping,
         hdr10: false,
     };
-    let want = f64::from(curve.fitted(100.0).light(1.0));
+    let want = f64::from(curve.fitted(100.0, Primaries::Bt709).light(1.0));
     let (followed, not) = (run(&ipt, reshaped, true), run(&ipt, reshaped, false));
     assert!((followed - want).abs() < 0.02, "{followed} {want}");
     assert!(not - followed > 0.2, "{not} {followed}");

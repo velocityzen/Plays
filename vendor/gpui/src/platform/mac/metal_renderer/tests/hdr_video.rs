@@ -12,7 +12,10 @@ use core_video::image_buffer::{
 use core_video::pixel_buffer::{
     kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
 };
-use hdr::{Fit, ToneCurve, nits_to_pq, pq_to_nits, srgb_decode, srgb_encode};
+use hdr::{
+    Fit, GRADED_WHITE_NITS, Primaries, ShotCurve, ToneCurve, Trim, nits_to_pq, pq_to_nits,
+    srgb_decode, srgb_encode,
+};
 
 use super::super::OffscreenSurfaces;
 use super::*;
@@ -120,16 +123,29 @@ fn attach_peak(buffer: &CVPixelBuffer, nits: f32) {
 /// headroom is `headroom`: the light the screen shows, relative to SDR
 /// white. The grey's every pixel is the same grey.
 fn shown(buffer: &CVPixelBuffer, headroom: f32, gamma: f32) -> f32 {
-    let at = size(DevicePixels(SIDE as i32), DevicePixels(SIDE as i32));
-    let bounds: Bounds<Pixels> = Bounds::new(
-        point(px(0.), px(0.)),
-        size(px(SIDE as f32), px(SIDE as f32)),
-    );
     let look = crate::SurfaceLook {
         gamma,
         ..Default::default()
     };
-    let drawn = OffscreenSurfaces::new(at, headroom).draw(&[(bounds, buffer.clone(), look)]);
+    shown_as(buffer, look, OffscreenSurfaces::new(screen(), headroom))
+}
+
+/// The size of the screen a grey is drawn on.
+fn screen() -> crate::Size<DevicePixels> {
+    size(DevicePixels(SIDE as i32), DevicePixels(SIDE as i32))
+}
+
+/// `buffer` drawn alone as `look` says by `drawing`, as `shown` has it.
+fn shown_as(
+    buffer: &CVPixelBuffer,
+    look: crate::SurfaceLook,
+    mut drawing: OffscreenSurfaces,
+) -> f32 {
+    let bounds: Bounds<Pixels> = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(SIDE as f32), px(SIDE as f32)),
+    );
+    let drawn = drawing.draw(&[(bounds, buffer.clone(), look)]);
     let [r, g, b, a] = drawn[drawn.len() / 2 + SIDE / 2];
     assert_eq!(a, 1.);
     assert!(
@@ -261,4 +277,49 @@ fn a_videos_peak_is_shown_at_the_headroom_whatever_the_gamma() {
     // Fitted under the headroom itself, gamma would take it elsewhere.
     let unbent = srgb_decode(srgb_encode(headroom).powf(1. / 1.2));
     assert!(unbent < 0.95 * headroom, "{unbent}");
+}
+
+/// A shot's trims for 100 nits, one made for a P3 display, brighter, then
+/// one for a BT.709 display, darker: an SDR screen of either primaries shows
+/// a grey by the trim made for its own, and one of neither by the first.
+#[test]
+fn a_shot_is_shown_by_its_trims_for_the_screens_primaries() {
+    let made_for = |primaries, slope| Trim {
+        primaries: Some(primaries),
+        ..Trim::new(2081, [slope, 2048, 2048, 2048, 2048])
+    };
+    let shot = ShotCurve::new(
+        [0, 1229, 3079],
+        [2048; 3],
+        3079,
+        &[
+            made_for(Primaries::DisplayP3, 2600),
+            made_for(Primaries::Bt709, 1600),
+        ],
+    );
+    let (buffer, light) = pq_grey(20.);
+    let look = crate::SurfaceLook {
+        shot_curve: Some(shot),
+        ..Default::default()
+    };
+    let on = |primaries| {
+        shown_as(
+            &buffer,
+            look,
+            OffscreenSurfaces::new(screen(), 1.).on_screen_of(primaries),
+        )
+    };
+    let [bt709, p3] = [Primaries::Bt709, Primaries::DisplayP3].map(|primaries| {
+        let shown = on(primaries);
+        let fitted = shot.fitted(GRADED_WHITE_NITS, primaries).light(light);
+        assert_near(shown, fitted, &format!("{primaries:?}"));
+        shown
+    });
+    assert!(p3 > 1.2 * bt709, "{p3} {bt709}");
+    assert_eq!(on(Primaries::Bt2020), p3);
+    // A screen whose primaries it isn't told: BT.709's.
+    assert_eq!(
+        shown_as(&buffer, look, OffscreenSurfaces::new(screen(), 1.)),
+        bt709
+    );
 }
