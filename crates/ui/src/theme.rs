@@ -935,8 +935,8 @@ pub mod settings {
     pub const APPEARANCE_COLOR: u32 = light::GRAY;
     /// As Plays' own icon is.
     pub const DEFAULT_PLAYER_COLOR: u32 = 0xfc0a6e;
-    /// As Plays' own icon is, as Default Player is.
-    pub const PLAYS_ON_PLAYS_COLOR: u32 = DEFAULT_PLAYER_COLOR;
+    /// As PlayCast's own icon is.
+    pub const PLAYS_ON_PLAYS_COLOR: u32 = light::BLUE;
     /// Dark, as a terminal is.
     pub const COMMAND_LINE_COLOR: u32 = dark::GRAY3;
     pub const ABOUT_COLOR: u32 = light::TEAL;

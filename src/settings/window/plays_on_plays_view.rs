@@ -70,7 +70,7 @@ impl Pane for PlaysOnPlaysPane {
             Some(told) => plays::said(&told),
             None => "Told once other Plays can cast here.".to_owned(),
         };
-        let told = row("What it tells other Plays", Some(told.into()), div()).wrapped(|row| {
+        let told = row("This Plays:", Some(told.into()), div()).wrapped(|row| {
             div()
                 .debug_selector(|| "plays-told".into())
                 .child(row)

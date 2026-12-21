@@ -300,12 +300,10 @@ fn the_search_finds_its_rows_and_casting_lists_no_plays(cx: &mut TestAppContext)
     assert!(!shows(&mut settings, "found-Plays-Den"));
 }
 
+/// The blue of PlayCast's icon, as its glyph is PlayCast's.
 #[test]
-fn it_has_the_color_of_plays_icon() {
-    assert_eq!(
-        PlaysOnPlaysPane.color(),
-        ui::theme::settings::DEFAULT_PLAYER_COLOR
-    );
+fn it_has_the_color_of_playcasts_icon() {
+    assert_eq!(PlaysOnPlaysPane.color(), ui::theme::system::light::BLUE);
 }
 
 #[gpui::test]
