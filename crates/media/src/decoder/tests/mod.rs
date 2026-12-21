@@ -193,11 +193,13 @@ fn a_video_is_wide_by_its_size_and_its_pixels_shape_or_where_unknown() {
 }
 
 /// A scrub while the one before is decoding its way to its frame waits
-/// for that frame, taking its number for it and for what's read: so a drag
-/// faster than frames decode shows some. Far ahead, behind, and a little
+/// for that frame, taking its number for it and for what's read, what it
+/// decodes from then on that one's way: so a drag faster than frames
+/// decode shows some, where they're nearer. Far ahead, behind, and a little
 /// ahead, where decoding on would move where that one goes; not once that
 /// frame is there, the end reached, for a seek's decoding, before the
-/// scrub's landed, while the demuxer seeks, or with no picture.
+/// scrub's landed, while the demuxer seeks, or with no picture. Once it
+/// seeks, its own frames aren't on its way.
 #[test]
 fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
     let clip = fixture("clip.mp4");
@@ -231,7 +233,11 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
     for time in [25.0, 3.0, 19.5] {
         let serial = shared.new_serial();
         assert!(shared.frames().is_none(), "queued for the scrub before");
-        assert!(waits(&mut session, &decoders, &demuxer, serial), "{time}");
+        assert!(
+            waits(&mut session, &mut decoders, &demuxer, serial),
+            "{time}"
+        );
+        assert!(decoders.video.as_ref().unwrap().waited_for, "{time}");
         assert_eq!(session.serial, serial);
         assert_eq!(demuxer.packets.lock().serial, serial);
         assert!(
@@ -241,39 +247,50 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
     }
 
     let serial = shared.new_serial();
-    let none_waits = |session: &mut Session, decoders: &Decoders, why: &str| {
+    let none_waits = |session: &mut Session, decoders: &mut Decoders, why: &str| {
         assert!(!waits(session, decoders, &demuxer, serial), "{why}");
         assert_ne!(session.serial, serial, "{why}");
         assert_ne!(demuxer.packets.lock().serial, serial, "{why}");
     };
     let video = decoders.video.as_mut().unwrap();
     video.reached = true;
-    none_waits(&mut session, &decoders, "its frame there");
+    none_waits(&mut session, &mut decoders, "its frame there");
     let video = decoders.video.as_mut().unwrap();
     video.reached = false;
     video.finished = true;
-    none_waits(&mut session, &decoders, "the end reached");
+    none_waits(&mut session, &mut decoders, "the end reached");
     decoders.video.as_mut().unwrap().finished = false;
     session.scrub = false;
-    none_waits(&mut session, &decoders, "a seek's decoding");
+    none_waits(&mut session, &mut decoders, "a seek's decoding");
     session.scrub = true;
     session.settled = false;
-    none_waits(&mut session, &decoders, "not landed");
+    none_waits(&mut session, &mut decoders, "not landed");
     session.settled = true;
     demuxer.packets.lock().seek = Some(Seek {
         target: 0,
         serial: session.serial,
         mode: SeekMode::Scrub,
     });
-    none_waits(&mut session, &decoders, "the demuxer seeking");
+    none_waits(&mut session, &mut decoders, "the demuxer seeking");
     demuxer.packets.lock().seek = None;
     decoders.video = None;
-    none_waits(&mut session, &decoders, "no picture");
+    none_waits(&mut session, &mut decoders, "no picture");
     decoders.video = Some(VideoDecoder::new(&picture, None, false).unwrap());
     assert!(
-        waits(&mut session, &decoders, &demuxer, serial),
+        waits(&mut session, &mut decoders, &demuxer, serial),
         "and again"
     );
+    // The one it waited for reached its frame.
+    decoders.video.as_mut().unwrap().reached = true;
+    seek_to(
+        &mut session,
+        &mut decoders,
+        &demuxer,
+        19.5,
+        serial,
+        SeekMode::Scrub,
+    );
+    assert!(!decoders.video.as_ref().unwrap().waited_for);
 }
 
 /// The session of a player `playing` set up, landed, its media known,
@@ -400,14 +417,14 @@ fn a_scrub_waiting_for_the_one_under_way_takes_the_frame_its_making() {
     let serial = shared.new_serial();
     let at_work = giving_apart(|| watch.making());
     let (waited, steps) = stepping(&shared, &time, MAKING, at_work, || {
-        waits(&mut session, &decoders, &demuxer, serial)
+        waits(&mut session, &mut decoders, &demuxer, serial)
     });
     assert!(waited);
     assert_eq!(steps, 1, "made while it waited");
-    let queued: Vec<(f64, u64)> = (shared.frames().unwrap().iter())
-        .map(|frame| (frame.pts, frame.serial))
+    let queued: Vec<(f64, u64, bool)> = (shared.frames().unwrap().iter())
+        .map(|frame| (frame.pts, frame.serial, frame.lead))
         .collect();
-    assert_eq!(queued, [(18.0, serial)]);
+    assert_eq!(queued, [(18.0, serial, true)], "on its way");
 }
 
 #[test]
@@ -433,10 +450,10 @@ fn a_scrub_after_one_that_reached_its_frame_carries_the_frame_made_apart_over() 
         );
     });
     assert_eq!(steps, 1, "made while it sought");
-    let queued: Vec<(f64, u64)> = (shared.frames().unwrap().iter())
-        .map(|frame| (frame.pts, frame.serial))
+    let queued: Vec<(f64, u64, bool)> = (shared.frames().unwrap().iter())
+        .map(|frame| (frame.pts, frame.serial, frame.lead))
         .collect();
-    assert_eq!(queued, [(19.0, serial)], "shown till 3 s's");
+    assert_eq!(queued, [(19.0, serial, true)], "on 3 s's way");
 }
 
 #[test]

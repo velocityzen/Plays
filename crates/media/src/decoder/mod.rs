@@ -880,7 +880,7 @@ fn seek_to(
     let shared = session.shared;
     let scrub = mode == SeekMode::Scrub;
     // A scrub that waited took its serial already, and what's queued with
-    // it: the frame of the one before, to show till its own does.
+    // it: the frame of the one before, on its way.
     let renewed = serial != session.serial;
     // As does one after a scrub that reached its frame: the player, a
     // scrub or more on, may not have taken it yet.
@@ -939,15 +939,16 @@ fn scrubbing(session: &Session, decoders: &Decoders) -> bool {
 /// Whether a scrub waits for the one under way to reach its frame, rather
 /// than seeking now and throwing away what that decoded, or decoding on
 /// and moving where it goes: so a drag faster than frames decode shows
-/// some on its way. Waiting, it takes its `serial`, for the frame of the
-/// one under way to show.
-fn waits(session: &mut Session, decoders: &Decoders, demuxer: &Demuxer, serial: u64) -> bool {
+/// some on its way. Waiting, it takes its `serial`, for the frames of the
+/// one under way to show on its way (`VideoFrame::lead`).
+fn waits(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer, serial: u64) -> bool {
     if !scrubbing(session, decoders) || !demuxer.renumber(serial) {
         return false;
     }
     session.serial = serial;
-    if let Some(v) = &decoders.video {
+    if let Some(v) = &mut decoders.video {
         v.converted();
+        v.be_waited_for();
     }
     session.shared.renumber_frames(serial);
     true

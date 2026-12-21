@@ -114,6 +114,9 @@ pub(super) struct VideoDecoder {
     position: Option<f64>,
     /// In a scrub: whether the frame asked for has gone to the queue.
     pub(super) reached: bool,
+    /// In a scrub another waits for (`waits`): its frames go on that one's
+    /// way (`VideoFrame::lead`).
+    pub(super) waited_for: bool,
     /// Since a frame went to the queue: the one passed over last as it
     /// ends short of where the seek goes, shown once the packets end, the
     /// seek past where the last frame starts.
@@ -287,7 +290,7 @@ struct Waiting {
     pts: f64,
     timestamp: Option<i64>,
     on_gpu: bool,
-    /// A scrub's keyframe, shown first (`VideoFrame::lead`).
+    /// On a scrub's way (`VideoFrame::lead`).
     lead: bool,
 }
 
@@ -472,6 +475,7 @@ impl VideoDecoder {
             next_pts: 0.0,
             position: None,
             reached: false,
+            waited_for: false,
             short: None,
             made_to: None,
             ending: false,
@@ -697,6 +701,13 @@ impl VideoDecoder {
     /// Head for another frame of a scrub without seeking.
     pub(super) fn retarget(&mut self) {
         self.reached = false;
+        self.waited_for = false;
+    }
+
+    /// A scrub waits for the one under way: what that one decodes from
+    /// now on goes on its way (`VideoFrame::lead`).
+    pub(super) fn be_waited_for(&mut self) {
+        self.waited_for = true;
     }
 
     /// Decode `packet`, noting what decoding it took (`wake_cost`): not
@@ -1004,11 +1015,11 @@ impl VideoDecoder {
             }
             Pass::Over => return,
         }
-        self.show_decoded(pts, timestamp, after, lead, session);
+        self.show_decoded(pts, timestamp, after, lead || self.waited_for, session);
     }
 
-    /// Show the frame decoded, at `pts`, after the one at `after`: a
-    /// scrub's keyframe shown first, a `lead`.
+    /// Show the frame decoded, at `pts`, after the one at `after`: one on
+    /// a scrub's way, a `lead`, or not.
     fn show_decoded(
         &mut self,
         pts: f64,
@@ -1403,8 +1414,8 @@ impl VideoDecoder {
     }
 
     /// Show the frames `made` by filtering, each at its own time, a
-    /// field's halfway to the frame after it's from; a scrub's keyframe
-    /// shown first, a `lead`.
+    /// field's halfway to the frame after it's from; on a scrub's way, a
+    /// `lead`, or not.
     fn show_filtered(&mut self, made: Vec<Filtered>, lead: bool, session: &Session) {
         for filtered in made {
             let frame = &filtered.frame;

@@ -1386,7 +1386,7 @@ fn frames_passed_over_are_handed_back_to_be_freed_with_the_queue_let_go_of() {
 }
 
 #[test]
-fn a_scrubs_keyframe_shows_only_where_its_nearer_where_it_goes_than_the_frame_shown() {
+fn a_frame_on_a_scrubs_way_shows_only_where_its_nearer_where_it_goes_than_the_frame_shown() {
     let taking = |queued: &[(f64, bool)], to, shown| {
         let mut frames: VecDeque<_> = (queued.iter())
             .map(|&(pts, lead)| VideoFrame {
@@ -1415,19 +1415,29 @@ fn a_scrubs_keyframe_shows_only_where_its_nearer_where_it_goes_than_the_frame_sh
         taking(&[(2.0, true)], 5.0, Some(2.0)),
         (None, 0, vec![2.0], 0)
     );
-    // The frame of the scrub before, carried over, in its place.
+    // A frame of a scrub before, carried over or waited for, nearer, in
+    // its place; not one further off, as the frame shown may be a later
+    // scrub's, kept.
     assert_eq!(
-        taking(&[(5.3, false), (2.0, true)], 5.0, Some(5.2)),
-        (Some(5.3), 0, vec![2.0], 0)
+        taking(&[(5.1, true), (2.0, true)], 5.0, Some(5.3)),
+        (Some(5.1), 0, vec![2.0], 0)
     );
-    // Its own frame, there with it, or a frame waited for, further off.
+    assert_eq!(
+        taking(&[(5.3, true), (2.0, true)], 5.0, Some(5.2)),
+        (None, 0, vec![5.3, 2.0], 0)
+    );
+    assert_eq!(
+        taking(&[(9.5, true)], 5.0, Some(5.2)),
+        (None, 0, vec![9.5], 0)
+    );
+    // Its own frame, there with them, whatever's shown.
     assert_eq!(
         taking(&[(2.0, true), (5.0, false)], 5.0, Some(5.2)),
         (Some(5.0), 0, vec![2.0], 0)
     );
     assert_eq!(
-        taking(&[(9.5, false)], 5.0, Some(5.2)),
-        (Some(9.5), 0, vec![], 0)
+        taking(&[(4.96, false)], 5.0, Some(5.0)),
+        (Some(4.96), 0, vec![], 0)
     );
 }
 
@@ -3634,6 +3644,65 @@ fn far_past_its_keyframe_a_scrub_shows_the_keyframe_while_its_frame_decodes() {
     shown_till(&mut player, 40, &mut shown, &[40]);
     assert_eq!(shown, [140, 0, 50, 10, 40]);
     let_go_at(&mut player, &fixture, 40);
+}
+
+/// A drag that went on and came back holds still: a frame of a scrub
+/// before, further from where it holds than the frame shown, doesn't show
+/// on its way, as the frame shown is a later scrub's, kept. Neither one
+/// carried over to the scrub where it holds, nor one it waited for.
+#[test]
+fn held_still_a_drag_shows_no_frame_of_a_scrub_before_further_off_than_the_one_shown() {
+    let fixture = crate::testing::fixture("clip-one-key.mp4");
+    let mut player = Player::open(Source::File(fixture.clone()), None, stepped(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    // Its one keyframe is at 0. Shown, frame 100 is kept.
+    let mut shown = vec![0];
+    player.scrub(Seconds(mid(100)));
+    shown_till(&mut player, 100, &mut shown, &[0, 100]);
+    let queued = |player: &Player| -> Vec<i64> {
+        let frames = player.queued().into_iter();
+        frames.map(|pts| (pts * 25.0).round() as i64).collect()
+    };
+
+    // On to 110, decoded on to it, not shown yet; back to 100, kept, shown
+    // at once; and held at 104, the frame at 110 carried over to it, its
+    // decoder held in the middle of the keyframe it goes from.
+    player.scrub(Seconds(mid(110)));
+    until(|| queued(&player) == [110]);
+    player.decoder_looked_again();
+    player.scrub(Seconds(mid(100)));
+    assert_eq!(frame_number(&player), Some(100), "kept");
+    let decoding = Arc::new(Gate::default());
+    player.shared.hold_decoding(Arc::clone(&decoding));
+    player.scrub(Seconds(mid(104)));
+    decoding.wait_reached(1);
+    assert_eq!(queued(&player), [110], "carried over");
+    player.tick();
+    assert_eq!(frame_number(&player), Some(100), "not the one carried over");
+    decoding.open();
+    shown_till(&mut player, 104, &mut shown, &[104]);
+
+    // On to 112, its decoder held in the middle of the first frame it
+    // decodes on; back to 104, kept, shown at once; and held at 106,
+    // which waits for the frame at 112, then seeks, held.
+    let decoding = Arc::new(Gate::default());
+    player.shared.hold_decoding(Arc::clone(&decoding));
+    player.scrub(Seconds(mid(112)));
+    decoding.wait_reached(1);
+    player.scrub(Seconds(mid(104)));
+    assert_eq!(frame_number(&player), Some(104), "kept");
+    let seek = Arc::new(Gate::working());
+    player.shared().hold_seeking(Arc::clone(&seek));
+    player.scrub(Seconds(mid(106)));
+    decoding.open();
+    seek.wait_reached(1);
+    assert_eq!(queued(&player), [112], "waited for");
+    player.tick();
+    assert_eq!(frame_number(&player), Some(104), "not the one waited for");
+    seek.open();
+    shown_till(&mut player, 106, &mut shown, &[106]);
+    assert_eq!(shown, [0, 100, 104, 106]);
+    let_go_at(&mut player, &fixture, 106);
 }
 
 #[test]
